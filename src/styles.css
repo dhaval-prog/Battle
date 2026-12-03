@@ -318,8 +318,13 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 
 /* 4x scope view: black round the lens, fine crosshair, lit centre in the dot colour. */
 #sight .s-scope { display: none; }
-#sight.x4 .s-shade { background: radial-gradient(circle at var(--x) var(--y), transparent 0, transparent calc(42vmin - 1px), rgba(0,0,0,.92) 42vmin, #000 46vmin); }
-#sight.x4 .s-shade::after { content: ''; position: absolute; left: var(--x); top: var(--y); width: 84vmin; height: 84vmin; margin: -42vmin 0 0 -42vmin; border-radius: 50%; box-shadow: inset 0 0 6vmin 2vmin rgba(0,0,0,.75); }
+/* 4x: outside the scope the view is blurred and darkened with the same fade as the red dot, not black. */
+#sight.x4 .s-shade { background: radial-gradient(circle at var(--x) var(--y), transparent 0, transparent calc(42vmin - 1px), rgba(0,0,0,.45) 42vmin, rgba(0,0,0,.18) 45vmin, rgba(0,0,0,.3) 58vmin, rgba(0,0,0,.5) 80vmin); }
+#sight.x4 .s-shade::after { content: ''; position: absolute; left: var(--x); top: var(--y); width: 84vmin; height: 84vmin; margin: -42vmin 0 0 -42vmin; border-radius: 50%; box-shadow: inset 0 0 3vmin .5vmin rgba(0,0,0,.4); }
+#sightBlur { position: fixed; inset: 0; pointer-events: none; opacity: 0; --x: 50vw; --y: 50vh;
+  -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
+  -webkit-mask-image: radial-gradient(circle at var(--x) var(--y), transparent 0, transparent 41vmin, #000 45vmin);
+  mask-image: radial-gradient(circle at var(--x) var(--y), transparent 0, transparent 41vmin, #000 45vmin); }
 #sight.x4 .s-scope { display: block; position: absolute; left: var(--x); top: var(--y); width: 0; height: 0; }
 #sight.x4 .s-scope i { position: absolute; background: rgba(0,0,0,.85); }
 #sight.x4 .s-scope i.h { left: -42vmin; width: 84vmin; top: -.6px; height: 1.2px; }

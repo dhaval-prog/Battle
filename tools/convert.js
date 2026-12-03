@@ -214,7 +214,9 @@ window.convertGear = async ({ url, size, maxTex, name, keep = 1, parts = null })
 // root in centimetres (like the soldier), its own gun removed, loose patches
 // pinned to the nearest bone, and the soldier's animation clips copied in
 // (the hips' movement scaled to this character's leg length).
-window.convertChar = async ({ url, clipsFrom, maxTex, drop = [], pin = ['LeftArm', 'RightArm', 'Spine2'] }) => {
+// inflate: { skip: mesh-name pattern, bones: [[bone-name pattern, metres], ...] } pushes the
+// surface out along its (smoothed) normals by the bones' amounts, weighted by skinning: a bulkier build.
+window.convertChar = async ({ url, clipsFrom, maxTex, drop = [], pin = ['LeftArm', 'RightArm', 'Spine2'], inflate = null }) => {
   const gl = new GLTFLoader();
   const scene = (await gl.loadAsync(url)).scene;
   scene.updateMatrixWorld(true);
@@ -257,6 +259,39 @@ window.convertChar = async ({ url, clipsFrom, maxTex, drop = [], pin = ['LeftArm
       if (m[k]) m[k].userData.mimeType = k === 'map' && m.transparent ? 'image/png' : 'image/jpeg';
     }
   });
+  if (inflate) {
+    const done = new Set();
+    const skip = new RegExp(inflate.skip, 'i');
+    scene.updateMatrixWorld(true);
+    scene.traverse((o) => {
+      if (!o.isSkinnedMesh || skip.test(o.name) || done.has(o.geometry)) return;
+      done.add(o.geometry);
+      const g = o.geometry, pos = g.attributes.position, nor = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+      if (!nor) return;
+      const amt = o.skeleton.bones.map((b) => { const n = b.name.replace(/^mixamorig1/, ''); for (const [re, v] of inflate.bones) if (new RegExp(re).test(n)) return v; return 0; });
+      // Geometry units per metre.
+      g.computeBoundingBox();
+      const k = g.boundingBox.getSize(new THREE.Vector3()).length() / new THREE.Box3().setFromObject(o, true).getSize(new THREE.Vector3()).length();
+      // Normals averaged over vertices at the same spot, so split edges don't open up.
+      const q = 0.001 * k, key = (i) => `${Math.round(pos.getX(i) / q)},${Math.round(pos.getY(i) / q)},${Math.round(pos.getZ(i) / q)}`;
+      const sum = new Map();
+      for (let i = 0; i < pos.count; i++) {
+        const kk = key(i), v = sum.get(kk) || [0, 0, 0];
+        v[0] += nor.getX(i); v[1] += nor.getY(i); v[2] += nor.getZ(i);
+        sum.set(kk, v);
+      }
+      const n = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        let d = 0;
+        for (let j = 0; j < 4; j++) d += sw.getComponent(i, j) * amt[si.getComponent(i, j)];
+        if (!d) continue;
+        n.fromArray(sum.get(key(i))).normalize().multiplyScalar(d * k);
+        pos.setXYZ(i, pos.getX(i) + n.x, pos.getY(i) + n.y, pos.getZ(i) + n.z);
+      }
+      pos.needsUpdate = true;
+      g.computeBoundingBox(); g.computeBoundingSphere();
+    });
+  }
   // Animations: the soldier's clips, hips height scaled.
   const src = await gl.loadAsync(clipsFrom);
   src.scene.updateMatrixWorld(true);
