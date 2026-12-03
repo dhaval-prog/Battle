@@ -42,6 +42,8 @@
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
       <div id="crosshair">+</div>
+      <div id="sight" aria-hidden="true"><div class="s-shade"></div><div class="s-dot"></div><div class="s-ammo"></div></div>
+      <div id="hitMark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div id="hitDirs"></div>
       <div id="lowHp"></div>
       <div id="healBar" class="hidden"><div class="hb-label">Bandaging</div><div class="hb-track"><div class="hb-fill"></div></div></div>
@@ -100,6 +102,27 @@
           <div class="seg">
             <button data-peek="tap">Tap<small>Tap to lean, tap again to stand up straight</small></button>
             <button data-peek="hold">Hold<small>Lean while you hold the button (or Q / E), straighten up when you let go</small></button>
+          </div>
+        </div>
+        <div>
+          <div class="label">Aim</div>
+          <div class="seg">
+            <button data-aimmode="tap">Tap<small>Tap to aim, tap again to stop</small></button>
+            <button data-aimmode="hold">Hold<small>Aim while you hold the button (or the right mouse button)</small></button>
+          </div>
+          <div class="label">Aiming view</div>
+          <div class="seg">
+            <button data-aimview="sight">Through the sight<small>First person, looking through the red dot</small></button>
+            <button data-aimview="shoulder">Over the shoulder<small>Zoom in behind your player</small></button>
+          </div>
+          <div class="label">Aim sensitivity <b id="aimSensVal"></b></div>
+          <input id="aimSens" class="slider" type="range" min="20" max="100" step="5" aria-label="Aim sensitivity" />
+          <div class="note">How fast you turn while aiming, compared with normal.</div>
+          <div class="label">Red dot colour</div>
+          <div class="seg dots">
+            <button data-dot="red"><i style="background:#ff2b2b"></i>Red</button>
+            <button data-dot="green"><i style="background:#3dff5c"></i>Green</button>
+            <button data-dot="yellow"><i style="background:#ffe53a"></i>Yellow</button>
           </div>
         </div>
         <div class="touch-only">

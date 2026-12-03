@@ -32,6 +32,7 @@ Open http://localhost:5173. Viewer mode lets you orbit the soldier and switch an
 ## Graphics and effects
 
 - **Character:** the upper body turns so the rifle points at the crosshair, the head looks there too, and the left hand stays on the front grip (IK). The legs stand less sideways when still. Breathing, leaning into turns, bouncing hair, softer skin and fabric sheen (High).
+- **Aiming through the sight:** Aim moves the view behind the red dot in 0.18 s (out in 0.12 s) with a click and a light buzz; the zoom is light (1.35×) so the surroundings stay in view. The dot is drawn where the rifle actually points, so recoil and a slow breathing sway move it (steadier crouched, more while moving), and shots go where the dot is. The edges darken a little, the white crosshair hides, Jump / Bandage / Grenade fade back, low ammo (9 or fewer) shows under the dot, and peeking tilts the view. Reloading, bandaging, throwing or jumping leaves the sight and it comes back afterwards. Settings: Aim tap or hold, aiming view (through the sight, or the over-the-shoulder zoom), aim sensitivity, and red / green / yellow dot.
 - **Gun:** recoil (the rifle kicks, the aim climbs and partly settles back), muzzle flash variants, brass casings, tracers, dust and holes where bullets land, barrel smoke after a burst.
 - **Grenade:** flash, animated fireball and smoke flipbooks, sparks, dirt column, dust shockwave ring, screen ripple (High), lingering smoke drifting in the wind, scorch mark, camera shake.
 - **Bloom** (High) makes fire, flashes and tracers glow.

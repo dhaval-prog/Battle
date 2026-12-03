@@ -55,6 +55,22 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
   for (const o of peeks) o.addEventListener('click', () => { settings.peekMode = o.dataset.peek; saveSettings(); markPeek(); onPeekMode?.(); });
   toggle('vibrate', 'vibrate', () => { if (settings.vibrate) navigator.vibrate?.(30); });
 
+  // Aiming: tap / hold, view, sensitivity and dot colour, all applied straight away.
+  const choice = (attr, key, current = () => settings[key]) => {
+    const btns = sheet.querySelectorAll(`[data-${attr}]`);
+    const mark = () => btns.forEach((o) => o.classList.toggle('active', o.dataset[attr] === current()));
+    mark();
+    for (const o of btns) o.addEventListener('click', () => { settings[key] = o.dataset[attr]; saveSettings(); mark(); });
+  };
+  const touchDevice = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window; // same test as the game
+  choice('aimmode', 'aimMode', () => settings.aimMode ?? (touchDevice ? 'tap' : 'hold'));
+  choice('aimview', 'aimView');
+  choice('dot', 'dotColor');
+  const sens = sheet.querySelector('#aimSens'), sensVal = sheet.querySelector('#aimSensVal');
+  const showSens = () => { sens.value = Math.round(settings.aimSens * 100); sensVal.textContent = `${sens.value}%`; };
+  showSens();
+  sens.addEventListener('input', () => { settings.aimSens = sens.value / 100; saveSettings(); showSens(); });
+
   // Button layouts: pick one of three, edit it in a full-screen editor, or put it back to default.
   const layoutNote = sheet.querySelector('#layoutNote');
   const slots = sheet.querySelectorAll('[data-slot]');

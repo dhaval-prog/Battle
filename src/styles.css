@@ -278,3 +278,35 @@ body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .
 /* Round buttons stay round: the general 46 px minimum height for phone buttons
    made the 40 px peek buttons taller than wide. */
 body.touch .act { min-height: 0 !important; aspect-ratio: 1 / 1; }
+
+/* ---- Aiming through the red dot ---- */
+/* The sight: a soft dark edge round the view, centred on the dot, and the dot itself. */
+#sight { position: fixed; inset: 0; pointer-events: none; opacity: 0; --x: 50vw; --y: 50vh; --dot: #ff2b2b; }
+#sight .s-shade { position: absolute; inset: 0; background: radial-gradient(circle at var(--x) var(--y), transparent 0, transparent 26vmin, rgba(0,0,0,.18) 40vmin, rgba(0,0,0,.5) 75vmin); }
+#sight .s-dot { position: absolute; left: var(--x); top: var(--y); width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: var(--dot);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.55), 0 0 4px 1px var(--dot), 0 0 9px 2px color-mix(in srgb, var(--dot) 45%, transparent); }
+#sight .s-ammo { position: absolute; left: var(--x); top: calc(var(--y) + 26px); transform: translateX(-50%); font: 700 12px/1 system-ui, sans-serif; color: rgba(255,255,255,.75); text-shadow: 0 0 3px #000; letter-spacing: .04em; }
+#sight .s-ammo.empty { color: #ff6a5a; }
+body.ads #crosshair { opacity: 0; }
+/* Hit arcs move out, off the sight picture. */
+body.ads #hitDirs { transform: scale(1.8); }
+/* Buttons not used while aiming step back. */
+#actions [data-act] { transition: opacity .15s; }
+body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.ads #actions [data-act="grenade"] { --fade: .4; }
+
+/* Hit marker: four short white lines round the aim point. */
+/* (A real size, not 0 x 0: an animated element gets its own layer, which would clip the lines.) */
+#hitMark { position: fixed; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; pointer-events: none; opacity: 0; }
+#hitMark i { position: absolute; left: 14px; top: 3px; width: 2px; height: 7px; background: #fff; box-shadow: 0 0 2px rgba(0,0,0,.8); transform-origin: 1px 12px; }
+#hitMark i:nth-child(1) { transform: rotate(45deg); }
+#hitMark i:nth-child(2) { transform: rotate(135deg); }
+#hitMark i:nth-child(3) { transform: rotate(225deg); }
+#hitMark i:nth-child(4) { transform: rotate(315deg); }
+#hitMark.show { animation: hitMark .3s ease-out; }
+@keyframes hitMark { 0% { opacity: 1; transform: scale(1.3); } 60% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1); } }
+
+/* Settings: slider and dot colour swatches. */
+#settings .slider { width: 100%; margin: 4px 0 2px; accent-color: #f2e33a; }
+#settings .dots i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; box-shadow: 0 0 6px currentColor; }
+#settings .seg.dots { grid-template-columns: repeat(3, 1fr); }
+#settings .seg.dots button { display: flex; align-items: center; justify-content: center; }

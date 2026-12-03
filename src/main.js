@@ -238,6 +238,15 @@ function setMode(m) {
   document.getElementById('panel').classList.toggle('hidden', m !== 'viewer');
   document.getElementById('playHud').classList.toggle('hidden', m !== 'play');
   orbit.enabled = m === 'viewer';
+  // Out of the sight view whenever the mode changes.
+  adsT = ads = 0;
+  wasAim = false;
+  thirdFov = baseFov();
+  hero.setFirstPerson(false);
+  hero.recoilScale = 1;
+  document.body.classList.remove('ads');
+  sightEl.style.opacity = 0;
+  camera.near = 0.1;
   if (m === 'play') {
     yaw = hero.root.rotation.y + Math.PI;
     pitch = 0.03;
@@ -346,12 +355,12 @@ canvas.addEventListener('mousedown', (e) => {
   if (e.button === 2 && gren.down) { grenadeUp(true); return; } // right click cancels the grenade
   if (ctl.dead) return;
   if (e.button === 0) ctl.input.fire = true;
-  if (e.button === 2) ctl.input.aim = true;
+  if (e.button === 2) ctl.input.aim = aimHold() ? true : !ctl.input.aim;
 });
 addEventListener('mouseup', (e) => {
   if (!ctl || isTouch) return;
   if (e.button === 0) ctl.input.fire = false;
-  if (e.button === 2) ctl.input.aim = false;
+  if (e.button === 2 && aimHold()) ctl.input.aim = false;
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('pointerlockchange', () => {
@@ -363,12 +372,17 @@ document.addEventListener('pointerlockchange', () => {
 const settingsSheet = document.getElementById('settings');
 addEventListener('mousemove', (e) => {
   if (mode !== 'play' || document.pointerLockElement !== canvas) return;
-  look(e.movementX, e.movementY, 0.0025);
+  look(e.movementX, e.movementY, 0.0025 * lookScale());
 });
+
+// Aim: 'tap' turns it on and off, 'hold' aims while held. Default: tap on phones, hold on a mouse.
+const aimHold = () => (settings.aimMode ?? (isTouch ? 'tap' : 'hold')) === 'hold';
+// Turning is slower while aiming (Settings: aim sensitivity).
+const lookScale = () => (ctl?.input.aim ? settings.aimSens : 1);
 
 // ---- input: touch -------------------------------------------------------------------------
 const touch = createTouchControls(canvas, {
-  onLook: (dx, dy) => look(dx, dy, ctl?.input.aim ? 0.003 : 0.006),
+  onLook: (dx, dy) => look(dx, dy, 0.006 * lookScale()),
   enabled: () => mode === 'play',
 });
 // Action buttons. FIRE (either one) is held; AIM and PEEK toggle; GRENADE is
@@ -400,7 +414,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     lastButtonTouch = performance.now();
     buzz(12);
     if (act === 'fire' || act === 'fireL') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
-    else if (act === 'aim') ctl.input.aim = !ctl.input.aim;
+    else if (act === 'aim') ctl.input.aim = aimHold() ? true : !ctl.input.aim;
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
     else if (act === 'heal') toggleHeal();
     else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
@@ -412,7 +426,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     for (const t of e.changedTouches) {
       if (t.identifier !== id) continue;
       // Optional (Settings): a finger holding a button also turns the camera.
-      if (mode === 'play' && settings.buttonLook) look(t.clientX - lx, t.clientY - ly, ctl?.input.aim ? 0.003 : 0.006);
+      if (mode === 'play' && settings.buttonLook) look(t.clientX - lx, t.clientY - ly, 0.006 * lookScale());
       lx = t.clientX; ly = t.clientY;
       if (act === 'grenade') cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
     }
@@ -428,6 +442,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     lastButtonTouch = performance.now();
     if (act === 'fire' || act === 'fireL') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0; btn.classList.remove('on'); }
     if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
+    if (act === 'aim' && aimHold()) ctl.input.aim = false;
     if (act === 'grenade') {
       btn.classList.remove('on');
       // Let go over the X (or the touch was cancelled): put the grenade away.
@@ -614,6 +629,82 @@ async function goFullscreen() {
 
 // ---- loop ------------------------------------------------------------------------------------
 const clock = new THREE.Clock();
+// ---- aiming through the sight ----------------------------------------------------------------
+// ads: 0 = normal camera, 1 = looking through the red dot (eased). The camera
+// moves to the eye behind the sight; the red dot is drawn where the rifle
+// actually points, so recoil and sway move it, and shots go there.
+let adsT = 0, ads = 0, wasAim = false, swayT = 0;
+let thirdFov = 55;
+const thirdPos = new THREE.Vector3(), viewDir = new THREE.Vector3(), rayFrom = new THREE.Vector3();
+const sightEye = new THREE.Vector3(), lastEye = new THREE.Vector3(), sightFwd = new THREE.Vector3();
+const dotPoint = new THREE.Vector3(), dotNdc = new THREE.Vector3();
+const SIGHT_ZOOM = 1.35; // a red dot barely magnifies: keep the surroundings in view
+const sightFov = () => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov()) / 2) / SIGHT_ZOOM));
+const DOT_COLOURS = { red: '#ff2b2b', green: '#3dff5c', yellow: '#ffe53a' };
+const sightEl = document.getElementById('sight');
+const sightAmmo = sightEl.querySelector('.s-ammo');
+const hitMarkEl = document.getElementById('hitMark');
+const crossEl = document.getElementById('crosshair');
+let dotX = 0, dotY = 0;
+// Where the ray from `from` along `dir` meets the ground (or 250 m away).
+function rayTarget(out, from, dir) {
+  let d = 250;
+  if (dir.y < -1e-3) d = Math.min(d, -from.y / dir.y);
+  return out.copy(from).addScaledVector(dir, d);
+}
+// A short X on the aim point when a shot hits someone.
+function hitMark() {
+  const r = ads > 0.5 ? null : crossEl.getBoundingClientRect();
+  hitMarkEl.style.left = `${r ? r.left + r.width / 2 : dotX}px`;
+  hitMarkEl.style.top = `${r ? r.top + r.height / 2 : dotY}px`;
+  hitMarkEl.classList.remove('show');
+  void hitMarkEl.offsetWidth; // restart the animation
+  hitMarkEl.classList.add('show');
+  play('mark', { volume: 0.6, wet: 0, echo: 0 });
+  buzz(15);
+}
+
+// Runs after the character has moved (so the camera sits exactly behind the sight this frame).
+function placeCamera() {
+  hero.setFirstPerson(ads > 0.55);
+  hero.recoilScale = 1 - 0.6 * ads;
+  hero.rifle.updateMatrixWorld(true);
+  hero.sightEye(sightEye);
+  lastEye.copy(sightEye);
+  if (ads > 0) {
+    camera.position.lerpVectors(thirdPos, sightEye, ads);
+    camera.lookAt(rayFrom.copy(camera.position).add(viewDir));
+    camera.rotateZ(-hero.peek * 0.22 * ads); // peeking tilts the view too
+  }
+  camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads);
+  camera.near = ads > 0.01 ? 0.02 : 0.1;
+  camera.updateProjectionMatrix();
+  if (effects.shake > 0.01) {
+    const k = effects.shake * 0.06;
+    camera.rotation.x += (Math.random() - 0.5) * k;
+    camera.rotation.y += (Math.random() - 0.5) * k;
+  }
+  camera.updateMatrixWorld();
+
+  // The red dot: where the rifle points, far away, on screen.
+  hero.sightDir(sightFwd);
+  rayTarget(dotPoint, sightEye, sightFwd);
+  dotNdc.copy(sightEye).addScaledVector(sightFwd, 300).project(camera);
+  dotX = (dotNdc.x * 0.5 + 0.5) * innerWidth;
+  dotY = (-dotNdc.y * 0.5 + 0.5) * innerHeight;
+  const on = ads > 0.5;
+  document.body.classList.toggle('ads', on);
+  sightEl.style.opacity = Math.max(0, Math.min(1, (ads - 0.5) * 2.5));
+  sightEl.style.setProperty('--x', `${dotX}px`);
+  sightEl.style.setProperty('--y', `${dotY}px`);
+  sightEl.style.setProperty('--dot', DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red);
+  // Low ammo shows right under the dot, so you never look away from the sight.
+  const m = vitals.mag;
+  const txt = m === 0 ? 'RELOAD' : m <= 9 ? String(m) : '';
+  if (sightAmmo.textContent !== txt) sightAmmo.textContent = txt;
+  sightAmmo.classList.toggle('empty', m === 0);
+}
+
 let kick = 0; // small visual camera jolt per shot
 let recoilDebt = 0; // part of the recoil climb that recovers after the burst
 const muzzlePos = new THREE.Vector3();
@@ -670,13 +761,30 @@ function updatePlay(dt) {
     recoilDebt -= r;
   }
 
+  // Aiming: a click and a light buzz, then the view moves into the sight
+  // (0.18 s in, 0.12 s out). Not while reloading, throwing, bandaging or in the air;
+  // the sight comes back up afterwards if aim is still on.
+  if (inp.aim && !wasAim) { play('click', { volume: 0.5, wet: 0.05, echo: 0 }); buzz(8); }
+  wasAim = inp.aim;
+  const sightView = settings.aimView !== 'shoulder';
+  const adsWanted = sightView && inp.aim && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
+  adsT = adsWanted ? Math.min(1, adsT + dt / 0.18) : Math.max(0, adsT - dt / 0.12);
+  ads = adsT * adsT * (3 - 2 * adsT);
+  // Holding the rifle up: a slow breathing drift, steadier crouched, more when moving.
+  swayT += dt;
+  const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
+  const amp = (ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads;
+  const swayYaw = (Math.sin(swayT * 0.9) + 0.3 * Math.sin(swayT * 2.3)) * amp;
+  const swayPitch = Math.sin(swayT * 1.3 + 1) * amp * 0.7;
+
   // Close over-the-shoulder camera; zooms in while aiming.
   const aim = inp.aim ? 1 : 0;
-  camera.fov += (baseFov() - aim * 15 - camera.fov) * (1 - Math.exp(-10 * dt));
-  camera.updateProjectionMatrix();
-  const p = pitch - kick;
+  thirdFov += (baseFov() - aim * 15 - thirdFov) * (1 - Math.exp(-10 * dt));
+  const p = pitch - kick + swayPitch;
   const dist = 1.5 - aim * 0.3;
-  lookDir.set(-Math.sin(yaw) * Math.cos(p), -Math.sin(p), -Math.cos(yaw) * Math.cos(p));
+  const vy = yaw + swayYaw;
+  lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p));
+  viewDir.copy(lookDir);
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   const crouchDrop = ctl.crouched ? 0.45 : 0;
   pivot.copy(focus).y += 1.68 - crouchDrop;
@@ -688,11 +796,10 @@ function updatePlay(dt) {
   camera.position.copy(pivot).addScaledVector(lookDir, -dist);
   camera.position.y = Math.max(camera.position.y, 0.3);
   camera.lookAt(pivot.addScaledVector(lookDir, 10));
-  // Where the crosshair points: the ground, or far away into the sky.
-  camera.getWorldDirection(aimRay);
-  let dist2 = 250;
-  if (aimRay.y < -1e-3) dist2 = Math.min(dist2, -camera.position.y / aimRay.y);
-  aimPoint.copy(camera.position).addScaledVector(aimRay, dist2);
+  thirdPos.copy(camera.position);
+  // Where the crosshair points: the ground, or far away into the sky (seen
+  // from the eye behind the sight when aiming through it).
+  rayTarget(aimPoint, rayFrom.lerpVectors(thirdPos, lastEye, ads), aimRay.copy(lookDir));
   hero.aimDir = (hero.aimDir || new THREE.Vector3()).copy(aimPoint).sub(hero.rifle.getWorldPosition(aimFrom)).normalize();
   if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
   updateGrenadeAim(dt);
@@ -708,11 +815,6 @@ function updatePlay(dt) {
     healAdd: HEAL_HP,
   });
   actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);
-  if (effects.shake > 0.01) {
-    const k = effects.shake * 0.06;
-    camera.rotation.x += (Math.random() - 0.5) * k;
-    camera.rotation.y += (Math.random() - 0.5) * k;
-  }
 }
 
 // One bullet: tracer from the muzzle towards the crosshair (with a little
@@ -725,7 +827,8 @@ function fire(inp) {
   if (inp.aim) spread *= 0.5;
   if (ctl.crouched) spread *= 0.7;
   burstShots++;
-  shotDir.copy(aimPoint).sub(muzzlePos).normalize();
+  // Through the sight, the shot goes where the red dot is.
+  shotDir.copy(ads > 0.5 ? dotPoint : aimPoint).sub(muzzlePos).normalize();
   shotDir.x += rand(-spread, spread);
   shotDir.y += rand(-spread, spread);
   shotDir.z += rand(-spread, spread);
@@ -768,6 +871,7 @@ function tick(dt, render = true) {
       orbit.update();
     }
     hero.update(dt);
+    if (mode === 'play') placeCamera();
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
     const h = hero.root.position.y;
@@ -797,4 +901,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };
+window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };
