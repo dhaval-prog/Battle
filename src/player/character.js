@@ -72,8 +72,8 @@ const HELMET_HOOK = {
 // so its muzzle doesn't stand up past the head. With the place taken (the gun of the hands put
 // away), the second gun is packed in the bag: hidden, shown only in the bag panel.
 const BACK_SLOT = { m416: new THREE.Vector3(-0.175, -0.1, -0.1), shotgun: new THREE.Vector3(-0.175, -0.24, -0.1) };
-// The shotgun model is drawn this much smaller than its file (it looked too long beside the M416).
-export const SHOTGUN_SIZE = 0.88;
+// The shotgun model is drawn this much smaller than its file: 80 cm long (the file is 1 m).
+export const SHOTGUN_SIZE = 0.8;
 // Drawing a gun or putting it away: the upper body leans a little towards the right shoulder.
 const DRAW_LEAN = 5 * Math.PI / 180;
 // The shotgun's pump after each shot (seconds): the kick, then the left hand and the bolt go back
