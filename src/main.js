@@ -8,7 +8,7 @@ import { createTouchControls } from './ui/touch.js';
 import { createInventory } from './ui/inventory.js';
 import { Loot } from './world/loot.js';
 import { gearPictures } from './player/fitgear.js';
-import { Character } from './player/character.js';
+import { Character, SHOTGUN_SIZE } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -215,7 +215,7 @@ Promise.all([
   // Body armour, fitted to the soldier: the vest (level 1), plus combat gloves (level 2).
   loader.loadAsync('/models/armour.glb').then((g) => g.scene).catch(() => null),
   // The second gun, carried on the back.
-  loader.loadAsync('/models/shotgun.glb').then((g) => g.scene.getObjectByName('shotgun') || g.scene).catch(() => null),
+  loader.loadAsync('/models/shotgun.glb').then((g) => { const m = g.scene.getObjectByName('shotgun') || g.scene; m.scale.multiplyScalar(SHOTGUN_SIZE); return m; }).catch(() => null),
 ]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun]) => {
   hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: HIGH ? 'high' : 'low' });
   const armourPics = armour ? gearPictures(armour) : {};

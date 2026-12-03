@@ -68,10 +68,13 @@ const HELMET_HOOK = {
 // In the held frame (grip at the origin, barrel +Z, top +Y, metres): the muzzle, the left hand on
 // the fore-end, and the eye behind the bead along the top of the receiver.
 // Each gun's home on the back, always the same so the player learns it: the M416 on the right
-// shoulder (side 1), the shotgun on the left (-1). Both barrel up, tipped outwards a little, so
-// from behind they read as two guns and the muzzles stay clear of each other and of the head.
+// (side 1), the shotgun on the left (-1). Both straight up, right beside the bag and set into the
+// back. Grip position in the upper spine's frame (metres; x is mirrored by the side): the shotgun
+// hangs lower, so its muzzle doesn't stand up past the head.
 const BACK_SIDE = { m416: 1, shotgun: -1 };
-const BACK_TILT = 12 * Math.PI / 180;
+const BACK_SLOT = { m416: new THREE.Vector3(-0.175, -0.1, -0.1), shotgun: new THREE.Vector3(-0.175, -0.24, -0.1) };
+// The shotgun model is drawn this much smaller than its file (it looked too long beside the M416).
+export const SHOTGUN_SIZE = 0.88;
 // Drawing a gun or putting it away: the upper body leans a little towards that shoulder.
 const DRAW_LEAN = 5 * Math.PI / 180;
 // The shotgun's pump after each shot (seconds): the kick, then the left hand and the bolt go back
@@ -82,6 +85,7 @@ export const PUMP = { back0: 0.18, back1: 0.38, fwd1: 0.52, travel: 0.08 };
 // pushes it into the port (gun frame). push: the point of each shell's cycle where it goes in.
 export const SHELL_LOAD = { roll: 30 * Math.PI / 180, pouch: new THREE.Vector3(0.11, -0.3, 0.14), port: new THREE.Vector3(0, 0.055, 0.11), push: 0.7 };
 const SHOTGUN = { flip: true, grip: new THREE.Vector3(0, 0.05, 0.2), muzzle: new THREE.Vector3(0, 0.13, 0.7), gripL: new THREE.Vector3(0, 0.06, 0.4), eye: new THREE.Vector3(0, 0.175, -0.1) };
+for (const k of ['grip', 'muzzle', 'gripL', 'eye']) SHOTGUN[k].multiplyScalar(SHOTGUN_SIZE);
 // Bandaging, in the upper spine's frame (metres; +X is the left side).
 const BAND = {
   bag: new THREE.Vector3(-0.07, 0.22, -0.14), // right hand over the shoulder, into the top of the bag
@@ -999,18 +1003,17 @@ export class Character {
     }
   }
 
-  // A gun on the back, at its own home (BACK_SIDE): the M416 on the right shoulder, the shotgun on
-  // the left. Barrel up at the sky, tipped outwards by BACK_TILT. Default: the gun of the hands.
+  // A gun on the back, at its own home (BACK_SIDE, BACK_SLOT): the M416 on the right, the shotgun
+  // on the left, barrel straight up. Default: the gun of the hands.
   _slingPose(sc, gun = this.rifle) {
-    const side = BACK_SIDE[gun?.userData.gun] ?? 1;
-    // Barrel at the sky: world up seen from the spine (so it stays upright however the body leans),
-    // then tipped outwards about the spine's forward axis (+X is the left side).
+    const name = gun?.userData.gun;
+    const side = BACK_SIDE[name] ?? 1;
+    // Barrel at the sky: world up seen from the spine (so it stays upright however the body leans).
     const spine = this.bones.Spine2;
     const z = _b2.set(0, 1, 0).applyQuaternion(spine.getWorldQuaternion(_q3).invert()).add(BAND.slingLean).normalize();
-    z.applyAxisAngle(_b1.set(0, 0, 1), side * BACK_TILT);
     const y = _b3.set(0, 0, -1).addScaledVector(z, z.z).normalize(); // top of the rifle faces away from the back
     const x = _b5.crossVectors(y, z);
-    const pos = BAND.slingPos.clone();
+    const pos = (BACK_SLOT[name] ?? BAND.slingPos).clone();
     pos.x *= side;
     return { pos: pos.divideScalar(sc), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)), scale: new THREE.Vector3().setScalar(1 / sc) };
   }
