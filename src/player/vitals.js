@@ -3,6 +3,8 @@ export const MAX_HP = 100;
 export const MAX_ARMOUR = 100;
 export const MAX_HELMET = 100;
 export const MAG = 30;
+// Each gun's magazine and the rounds carried for it (the full load at the start).
+export const GUN_AMMO = { m416: { mag: 30, reserve: 120 }, shotgun: { mag: 7, reserve: 35 } };
 // The vest takes this part of each hit while it lasts (armour level 1: vest; level 2: vest and
 // combat gloves, a little more). No armour (level 0) takes nothing.
 const ARMOUR_SHARE = [0, 0.4, 0.5];
@@ -32,8 +34,21 @@ export class Vitals {
     this.cash = 4000;
     this.bandages = 5;
     this.grenades = 4;
+    this.gun = 'm416'; // whose rounds mag/reserve are; the other gun's wait in `stash`
+    this.magSize = MAG;
     this.mag = MAG;
-    this.reserve = 120;
+    this.reserve = GUN_AMMO.m416.reserve;
+    this.stash = {};
+  }
+  // The gun in the hands changed: its own magazine and rounds.
+  useGun(name) {
+    if (name === this.gun || !GUN_AMMO[name]) return;
+    this.stash[this.gun] = { mag: this.mag, reserve: this.reserve };
+    const a = this.stash[name] ?? GUN_AMMO[name];
+    this.gun = name;
+    this.mag = a.mag;
+    this.reserve = a.reserve;
+    this.magSize = GUN_AMMO[name].mag;
   }
 
   get alive() { return this.hp > 0; }
@@ -60,9 +75,9 @@ export class Vitals {
 
   heal(amount) { this.hp = Math.min(MAX_HP, this.hp + amount); }
 
-  canReload() { return this.mag < MAG && this.reserve > 0; }
+  canReload() { return this.mag < this.magSize && this.reserve > 0; }
   finishReload() {
-    const n = Math.min(MAG - this.mag, this.reserve);
+    const n = Math.min(this.magSize - this.mag, this.reserve);
     this.mag += n;
     this.reserve -= n;
   }

@@ -129,7 +129,7 @@ export function createInventory({ renderer, models, state, act }) {
       </div></section>
       <section class="inv-group"><h3>Loadout items</h3><div class="inv-row">
         <button class="inv-tile wide blue" data-slot="gun1" aria-label="M416: put it on the back or take it out"><span class="inv-dots"><i></i><i></i><i></i></span><span class="inv-tag" data-tag></span><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
-        <button class="inv-tile wide blue" data-slot="gun2" aria-label="M4 Super 90, on the back"><span class="inv-tag" data-tag>BACK</span><div class="inv-img"></div><div class="inv-lbl" data-lbl>M4 SUPER 90</div></button>
+        <button class="inv-tile wide blue" data-slot="gun2" aria-label="M4 Super 90: take it in the hands or put it on the back"><span class="inv-dots"><i></i><i></i><i></i></span><span class="inv-tag" data-tag></span><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
         <button class="inv-tile grey" data-slot="grenades" aria-label="Get a grenade ready to throw"><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
         <div class="inv-tile empty"></div>
         <div class="inv-tile empty"></div>
@@ -199,11 +199,13 @@ export function createInventory({ renderer, models, state, act }) {
       slot('spareArmour').classList.toggle('gone', !spare);
     }
     lbl('armour').textContent = String(Math.ceil(s.armour));
-    lbl('gun1').innerHTML = `${ICON.bullets}<span>${s.ammo}</span>`;
-    slot('gun1').classList.toggle('gone', !s.hasRifle);
-    slot('gun1').querySelector('[data-tag]').textContent = s.rifleOnBack && s.hasRifle ? 'BACK' : '';
-    slot('gun1').classList.toggle('off', !!s.rifleOnBack);
-    slot('gun2').classList.toggle('gone', !s.hasShotgun);
+    // Each gun: its rounds, and BACK when it is on the back (no tag: in the hands).
+    for (const [k, g] of [['gun1', s.guns.m416], ['gun2', s.guns.shotgun]]) {
+      lbl(k).innerHTML = `${ICON.bullets}<span>${g.ammo}</span>`;
+      slot(k).classList.toggle('gone', g.at === 'ground');
+      slot(k).querySelector('[data-tag]').textContent = g.at === 'back' ? 'BACK' : '';
+      slot(k).classList.toggle('off', g.at === 'back');
+    }
     slot('grenades').classList.toggle('gone', s.grenades <= 0);
     lbl('grenades').textContent = String(s.grenades);
     lbl('bandage').textContent = String(s.bandages);
@@ -325,6 +327,7 @@ export function createInventory({ renderer, models, state, act }) {
   tap(slot('spareArmour'), () => act.armour());
   tap(slot('armour'), () => act.armour());
   tap(slot('gun1'), () => act.gun1());
+  tap(slot('gun2'), () => act.gun2());
   tap(slot('bandage'), () => { if (act.bandage()) inv.hide(); });
   tap(slot('grenades'), () => { if (act.grenade()) inv.hide(); });
   // Anywhere outside the panel closes it.

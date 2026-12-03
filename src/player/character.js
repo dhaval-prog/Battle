@@ -65,7 +65,9 @@ const HELMET_HOOK = {
 };
 // The second gun (shotgun, 1 m long, its middle at the origin): which way its barrel points
 // and where its grip is from the middle (metres, after turning), so it hangs like the rifle.
-const SHOTGUN = { flip: true, grip: new THREE.Vector3(0, 0.05, 0.2) };
+// In the held frame (grip at the origin, barrel +Z, top +Y, metres): the muzzle, the left hand on
+// the fore-end, and the eye behind the bead along the top of the receiver.
+const SHOTGUN = { flip: true, grip: new THREE.Vector3(0, 0.05, 0.2), muzzle: new THREE.Vector3(0, 0.13, 0.7), gripL: new THREE.Vector3(0, 0.06, 0.4), eye: new THREE.Vector3(0, 0.175, -0.1) };
 // Bandaging, in the upper spine's frame (metres; +X is the left side).
 const BAND = {
   bag: new THREE.Vector3(-0.07, 0.22, -0.14), // right hand over the shoulder, into the top of the bag
@@ -659,7 +661,7 @@ export class Character {
   // placed on its front grip by IK.
   // Looking through the sight: the eye sits behind the sight on its line
   // (rifle space, metres). Without the red dot, the rifle's own rear sight.
-  sightEye(out) { return this.rifle.localToWorld(out.copy(this._sightEye ?? IRON_EYE)); }
+  sightEye(out) { return this.rifle.localToWorld(out.copy(this.rifle.userData.eye ?? this._sightEye ?? IRON_EYE)); }
   // Which sight is on the rail: 'red' (red dot) or '4x'. Returns the one in use.
   setSight(name) {
     if (name === '4x' && !this.scope4x) name = 'red';
@@ -1003,11 +1005,63 @@ export class Character {
       g.rotation.y = SHOTGUN.flip ? Math.PI : 0;
       g.position.copy(SHOTGUN.grip);
       this.backGun.add(g);
+      const m = new THREE.Object3D();
+      m.name = 'muzzle';
+      m.position.copy(SHOTGUN.muzzle);
+      this.backGun.add(m);
+      this.backGun.userData.gun = 'shotgun';
+      this.backGun.userData.gripL = SHOTGUN.gripL.clone();
+      this.backGun.userData.eye = SHOTGUN.eye.clone();
     }
     this.backGun.visible = !!model && this.backGun.children.length > 0;
     this._poseBackGun();
   }
   get hasBackGun() { return !!this.backGun?.visible; }
+
+  // ---- two guns: one in the hands (or on the back with the hands empty), one on the back ------
+  // `this.rifle` is the gun of the hands slot, `this.backGun` the one on the right of the back;
+  // they trade places. A gun on the ground leaves its slot empty (rifleGone / backGun hidden).
+  get activeGun() { return this.rifleGone ? null : this.rifle.userData.gun; }
+  // Where a gun is: 'hand' (in the hands or put on the back with the hands empty), 'back', 'ground'.
+  gunPlace(name) {
+    if (this.rifle.userData.gun === name) return this.rifleGone ? 'ground' : 'hand';
+    if (this.backGun?.userData.gun === name) return this.backGun.visible ? 'back' : 'ground';
+    return 'ground';
+  }
+  // The gun on the back into the hands; the one in the hands (if any) onto the back.
+  swapGuns() {
+    if (!this.backGun?.visible || this._band || this._helm || this._hol || this.handsBusy) return false;
+    const handObj = this.rifle, backObj = this.backGun, had = !this.rifleGone;
+    const spine = this.bones.Spine2;
+    this.model.updateMatrixWorld(true);
+    spine.attach(handObj);
+    handObj.visible = had;
+    this.backGun = handObj;
+    this.rifle = backObj;
+    this.rifleGone = false;
+    this.rifleHand = 'holster';
+    this._useGun();
+    this._poseBackGun();
+    return this.holster(false); // draw it from the back
+  }
+  // Muzzle flash, left hand and sight line follow the gun in the hands.
+  _useGun() {
+    const r = this.rifle;
+    this.muzzle = r.getObjectByName('muzzle');
+    if (this.flash) this.muzzle.add(this.flash.group, this.flashLight);
+    if (this._leftGrip) this._leftGrip.point = r.userData.gripL ?? this._leftGrip.point;
+  }
+  dropGun(name) {
+    const at = this.gunPlace(name);
+    if (at === 'hand') return this.setRifleCarried(false);
+    if (at === 'back') { this.backGun.visible = false; return true; }
+    return false;
+  }
+  returnGun(name) {
+    if (this.rifle.userData.gun === name && this.rifleGone) return this.setRifleCarried(true);
+    if (this.backGun?.userData.gun === name && !this.backGun.visible) { this.backGun.visible = true; this._poseBackGun(); return true; }
+    return false;
+  }
   _poseBackGun() {
     if (!this.backGun?.visible) return;
     const p = this._slingPose(this.bones.Spine2.getWorldScale(_b1).x, 1);
@@ -1370,6 +1424,8 @@ export class Character {
       palm: palmW.applyQuaternion(handQinv), // wrist -> palm, in hand space (world scale)
       point,
     };
+    rifle.userData.gun = 'm416';
+    rifle.userData.gripL = point.clone();
 
     this.play('idle', { fade: 0, restart: true });
     this.mixer.update(0);

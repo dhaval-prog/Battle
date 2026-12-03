@@ -90,8 +90,9 @@ export class GunFx {
   }
 
   // A shot: from the muzzle (world) along dir, landing at `hit` (or null = sky).
-  shot(rifle, muzzle, dir, hit, camera) {
-    this.burst++;
+  // opts: casing / smoke false for the extra pellets of a shotgun shot; port: the gun's ejection port.
+  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT } = {}) {
+    if (casing) this.burst++;
     this.sinceShot = 0;
     this.wisp = 0;
     const start = muzzle.getWorldPosition(new THREE.Vector3());
@@ -100,14 +101,15 @@ export class GunFx {
     const dist = hit ? hit.distanceTo(start) : 300;
     this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null });
     // Gas puff at the muzzle.
-    this.fx.smoke.spawn({
+    if (smoke) this.fx.smoke.spawn({
       pos: start.clone().addScaledVector(dir, 0.1), vel: dir.clone().multiplyScalar(rand(1.5, 3)), drag: 6, gravity: 0.3,
       size: 0.08, size1: rand(0.35, 0.5), life: rand(0.35, 0.55), frame0: 20, frame1: 63,
       color: [0.75, 0.74, 0.72], alpha: 0.28, fadeIn: 0.05, fadeOut: 0.3,
     });
     // Casing out of the ejection port, to the right, up and slightly back.
+    if (!casing) return;
     rifle.updateMatrixWorld(true);
-    const port = rifle.localToWorld(EJECT_PORT.clone());
+    const port = rifle.localToWorld(portAt.clone());
     const rq = rifle.getWorldQuaternion(new THREE.Quaternion());
     const vel = new THREE.Vector3(rand(-3.2, -2.3), rand(1.2, 2.2), rand(-0.6, 0.1)).applyQuaternion(rq);
     if (this.casings.length >= MAX_CASINGS) this.casings.shift();

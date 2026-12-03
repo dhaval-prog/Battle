@@ -162,7 +162,7 @@ export class PlayerController {
     if (inp.fire && empty && armed && !this.reloading && !this.busy && !this.healing && this.vitals.canReload()) inp.reload = true;
     const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint';
     if (shooting && this.fireTimer <= 0) {
-      this.fireTimer = FIRE_INTERVAL;
+      this.fireTimer = this.fireInterval ?? FIRE_INTERVAL;
       if (this.vitals) this.vitals.mag--;
       c.muzzleFlash();
       this.shotFired = true; // read by main.js for camera kick
