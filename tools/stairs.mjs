@@ -96,11 +96,13 @@ for (const node of doc.getRoot().listScenes()[0].listChildren()) {
     }
     return true;
   }
-  function reach(cells) {
+  function reach(cells, links = null) {
     const seen = new Map(), q = [];
     for (let ix = 0; ix < nx; ix++) for (const iz of [0, nz - 1]) { seen.set(`${ix},${iz},0`, true); q.push([ix, iz, 0]); }
     while (q.length) {
       const [ix, iz, y] = q.pop();
+      const ln = links?.get(`${ix},${iz},${y}`);
+      if (ln && !seen.has(ln.join(','))) { seen.set(ln.join(','), true); q.push(ln); }
       for (const [dx, dz] of DIRS) {
         const jx = ix + dx, jz = iz + dz;
         if (jx < 0 || jz < 0 || jx >= nx || jz >= nz) continue;
@@ -245,12 +247,79 @@ for (const node of doc.getRoot().listScenes()[0].listChildren()) {
     if (!took) break;
     flights.push(...took.fs);
   }
+  // ---- ladders, where no stairs fit --------------------------------------------------------
+  // Against an outside wall, from ground you can reach up to a floor just over its top (or a
+  // parapet with the floor behind it): a column of air in front for the climber, and a way over.
+  const ladders = [], links = new Map();
+  for (let round = 0; round < 2; round++) {
+    const cells = grid();
+    const seen = reach(cells, links);
+    const maxReached = Math.max(...[...seen.keys()].map((k) => +k.split(',')[2]));
+    const wantK = new Set();
+    for (let ix = 0; ix < nx; ix++) for (let iz = 0; iz < nz; iz++) for (const y of cells[ix * nz + iz]) {
+      if (!seen.has(`${ix},${iz},${y}`) && y > maxReached + 1.5) wantK.add(`${ix},${iz},${y}`);
+    }
+    if (!wantK.size) break;
+    const cands = [];
+    for (const k of seen.keys()) {
+      const [ix, iz, y0] = k.split(',').map(Number);
+      if (y0 > 0.6) continue; // ladders stand on the ground or a low slab
+      const bx = x0 + (ix + 0.5) * CELL, bz = z0 + (iz + 0.5) * CELL;
+      for (let dir = 0; dir < 4; dir++) {
+        const [dx, dz] = DIRS[dir];
+        ray.set(new THREE.Vector3(bx, y0 + 1.0, bz), new THREE.Vector3(dx, 0, dz));
+        const wall = bvh.raycastFirst(ray, THREE.DoubleSide, 0, 0.45);
+        if (!wall || Math.abs(wall.face.normal.y) > 0.3 || wall.distance < 0.15) continue;
+        const fx = bx + dx * wall.distance, fz = bz + dz * wall.distance; // the foot, at the wall
+        for (const kk of [0.35, 0.55, 0.75]) {
+          const tx = Math.floor((fx + dx * kk - x0) / CELL), tz = Math.floor((fz + dz * kk - z0) / CELL);
+          if (tx < 0 || tz < 0 || tx >= nx || tz >= nz) continue;
+          for (const y of cells[tx * nz + tz]) {
+            if (!wantK.has(`${tx},${tz},${y}`) || y - y0 < 1.6 || y - y0 > 7.5) continue;
+            // The lowest way over the top: straight onto the floor, or over a parapet.
+            let over = null;
+            for (const o of [0, 0.5, 1.0]) {
+              let free = true;
+              for (const hh of [0.6, 1.1, 1.6]) {
+                ray.set(new THREE.Vector3(bx, y + o + hh, bz), new THREE.Vector3(dx, 0, dz));
+                if (bvh.raycastFirst(ray, THREE.DoubleSide, 0, wall.distance + kk + 0.1)) { free = false; break; }
+              }
+              if (free) { over = o; break; }
+            }
+            if (over === null) continue;
+            // Air for the climber: 0.6 m wide, from the wall out 0.55 m, all the way up.
+            const px = dz, pz = dx;
+            const a = new THREE.Vector3(fx - dx * 0.55 - px * 0.3, y0 + 0.3, fz - dz * 0.55 - pz * 0.3);
+            const b = new THREE.Vector3(fx - dx * 0.03 + px * 0.3, y + over + 1.7, fz - dz * 0.03 + pz * 0.3);
+            const box = new THREE.Box3(a.clone().min(b), a.clone().max(b));
+            if (bvh.intersectsBox(box, new THREE.Matrix4()) || extra.some((e) => e.intersectsBox(box))) continue;
+            cands.push({ from: [ix, iz, y0], to: [tx, tz, y], l: { x: +fx.toFixed(3), z: +fz.toFixed(3), dir, y0: +y0.toFixed(3), y1: +y.toFixed(3), over }, score: y - y0 + over * 2 });
+          }
+        }
+      }
+    }
+    cands.sort((a, b) => a.score - b.score);
+    const lift = maxReached + 1;
+    const upCount = (sn) => [...sn.keys()].filter((k) => +k.split(',')[2] > lift).length;
+    const before = upCount(seen);
+    let took = null, tries = 0;
+    for (const c of cands) {
+      if (++tries > 300) break;
+      links.set(c.from.join(','), c.to);
+      const after = reach(cells, links);
+      if ((upCount(after) - before) * CELL * CELL >= 4) { took = c; break; }
+      links.delete(c.from.join(','));
+    }
+    if (!took) break;
+    ladders.push(took.l);
+  }
   const cells = grid();
-  const seen = reach(cells);
+  const seen = reach(cells, links);
   const top = Math.max(...[...seen.keys()].map((k) => +k.split(',')[2]));
+  for (const l of ladders) flights.push({ ladder: true, ...l });
   out[name] = flights;
-  const real = flights.filter((f) => !f.landing);
-  report.push(`${name}: ${real.length} flight(s) [${real.map((f) => `${f.steps} steps to ${(f.y0 + f.steps * f.rise).toFixed(2)} m`).join('; ')}], highest reached on foot ${top.toFixed(2)} m`);
+  const real = flights.filter((f) => !f.landing && !f.ladder);
+  report.push(`${name}: ${real.length} flight(s) [${real.map((f) => `${f.steps} steps to ${(f.y0 + f.steps * f.rise).toFixed(2)} m`).join('; ')}]${ladders.length ? `, ladder(s) to ${ladders.map((l) => l.y1.toFixed(2)).join(', ')} m` : ''}, highest reached on foot ${top.toFixed(2)} m`);
 }
 writeFileSync('src/world/stairs.json', JSON.stringify(out, null, 1) + '\n');
 console.log(report.join('\n'));

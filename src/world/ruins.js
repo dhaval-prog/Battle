@@ -64,6 +64,7 @@ const STAIR_DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 function stairGeometry(flights, houseSize) {
   const solid = [], rail = [];
   for (const f of flights) {
+    if (f.ladder) continue;
     const [dx, dz] = STAIR_DIRS[f.dir];
     for (let i = 0; i < f.steps; i++) {
       const a = (i + 0.5) * f.run, top = f.y0 + (f.rise ? (i + 1) * f.rise : 0) + (f.rise ? 0 : 0.0001);
@@ -101,6 +102,35 @@ function stairGeometry(flights, houseSize) {
   }
   if (!solid.length) return null;
   return { solid: mergeGeometries(solid), rail: rail.length ? mergeGeometries(rail) : null };
+}
+
+// A steel ladder against a wall (its own frame): two rails 0.45 m apart, 4 cm off the wall,
+// rungs every 30 cm, running 1 m above the top so there is something to hold stepping off.
+export const RUNG = 0.3;
+function ladderGeometry(l) {
+  const [dx, dz] = STAIR_DIRS[l.dir], px = dz, pz = dx;
+  const top = l.y1 + l.over + 1.0, h = top - l.y0, parts = [];
+  const bx = l.x - dx * 0.07, bz = l.z - dz * 0.07; // the rails' line, off the wall
+  for (const s of [-0.225, 0.225]) {
+    const r = new THREE.BoxGeometry(0.05, h, 0.05);
+    r.translate(bx + px * s, l.y0 + h / 2, bz + pz * s);
+    parts.push(r);
+  }
+  for (let y = l.y0 + RUNG; y < top - 0.05; y += RUNG) {
+    const r = new THREE.CylinderGeometry(0.016, 0.016, 0.45, 6);
+    r.rotateZ(Math.PI / 2);
+    if (dx) r.rotateY(Math.PI / 2);
+    r.translate(bx, y, bz);
+    parts.push(r);
+  }
+  // Two brackets fixing the top to the wall.
+  for (const s of [-0.225, 0.225]) {
+    const k = new THREE.BoxGeometry(dx ? 0.1 : 0.04, 0.04, dz ? 0.1 : 0.04);
+    k.translate(l.x - dx * 0.03 + px * s, l.y1 + l.over - 0.2, l.z - dz * 0.03 + pz * s);
+    parts.push(k);
+  }
+  for (const g of parts) for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
 }
 
 function rng(seed) {
@@ -142,6 +172,7 @@ export class Ruins {
     const sizes = houses.map((h) => h.userData.size ?? [8, 8, 8]);
     this.places = layout(sizes);
     const geos = [];
+    this.ladders = []; // { foot (at the wall, on the ground), dir (into the wall), y0, top (floor), over (parapet) }
     const stairMat = new THREE.MeshStandardMaterial({ map: concrete(), roughness: 0.95, metalness: 0 });
     const railMat = new THREE.MeshStandardMaterial({ color: 0x3b3d40, roughness: 0.6, metalness: 0.6 });
     houses.forEach((h, i) => {
@@ -173,7 +204,17 @@ export class Ruins {
       if (src) _m.premultiply(holder.matrixWorld); // the collision scene isn't in the world
       geos.push(worldPositions(from.geometry, _m));
       // Its stairs (and entry steps), solid too.
-      const st = STAIRS[h.name]?.length ? stairGeometry(STAIRS[h.name], sizes[i]) : null;
+      const st = STAIRS[h.name]?.some((f) => !f.ladder) ? stairGeometry(STAIRS[h.name], sizes[i]) : null;
+      // Ladders: not solid (you climb them), listed in world space for the player.
+      for (const l of STAIRS[h.name]?.filter((f) => f.ladder) ?? []) {
+        const mesh = new THREE.Mesh(ladderGeometry(l), railMat);
+        mesh.castShadow = true;
+        holder.add(mesh);
+        const [dx, dz] = STAIR_DIRS[l.dir];
+        const foot = new THREE.Vector3(l.x, l.y0, l.z).applyMatrix4(holder.matrixWorld);
+        const dir = new THREE.Vector3(dx, 0, dz).transformDirection(holder.matrixWorld).setY(0).normalize();
+        this.ladders.push({ foot, dir, y0: l.y0, top: l.y1, over: l.over });
+      }
       if (st) {
         const steps = new THREE.Mesh(st.solid, stairMat);
         steps.castShadow = steps.receiveShadow = true;

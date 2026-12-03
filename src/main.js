@@ -301,6 +301,8 @@ Promise.all([
     if (stage === 'back' && eject) gunFx.eject(hero.rifle, GUNS.shotgun.port, { shell: true });
     buzz(stage === 'back' ? 8 : 12);
   };
+  ctl.onRung = () => play('step_metal', { volume: 0.32, rate: rand(0.9, 1.1), pos: hero.root.position, camera, wet: 0.1, echo: 0 });
+  ctl.onClimb = () => play('step_' + surfaceUnder(hero.root.position), { volume: 0.4, rate: 0.85, pos: hero.root.position, camera, wet: 0.1, echo: 0 });
   ctl.onLand = (h) => {
     const d = fallDamage(h);
     if (d > 0) hurt(d, { why: 'fall', pierce: true });
@@ -1204,6 +1206,7 @@ function updatePlay(dt) {
   _stepFrom.copy(hero.root.position);
   ctl.update(dt, yaw + Math.PI);
   footsteps(dt);
+  climbPrompt();
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
   kick *= Math.exp(-14 * dt);
   fovPunch *= Math.exp(-12 * dt);
@@ -1413,6 +1416,22 @@ function footsteps(dt) {
   play('step_' + surfaceUnder(p), { volume: vol * rand(0.85, 1.1), rate: rand(0.92, 1.08), pos: p, camera, wet: 0.12, echo: 0 });
 }
 
+// What Jump would do here: climb up onto a ledge or vault over a sill or low wall.
+const ctxPromptEl = document.getElementById('ctxPrompt'), jumpBtn = document.querySelector('.act.jump');
+let ctxShown = '';
+function climbPrompt() {
+  const l = ctl.ledge();
+  const what = l ? (l.kind === 'vault' ? 'Vault' : 'Climb') : '';
+  if (what === ctxShown) return;
+  ctxShown = what;
+  ctxPromptEl.hidden = !what;
+  ctxPromptEl.querySelector('span').textContent = what;
+  jumpBtn?.classList.toggle('ctx', !!what);
+  const lbl = jumpBtn?.querySelector('.ctx-lbl');
+  if (lbl) lbl.textContent = what.toUpperCase();
+  jumpBtn?.setAttribute('aria-label', what || 'Jump');
+}
+
 // ---- indoors: eyes and ears ----------------------------------------------------------------
 // Under a roof the sound turns into a room and the eyes open up (the exposure rises slowly, so a
 // room is dark for a moment on the way in, and the daylight dazzles on the way out).
@@ -1448,6 +1467,7 @@ function tick(dt, render = true) {
     grenades?.update(dt, camera);
     if (mode === 'play') updatePlay(dt);
     else {
+      if (ctxShown) { ctxShown = ''; ctxPromptEl.hidden = true; jumpBtn?.classList.remove('ctx'); }
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
       orbit.target.x += dx; orbit.target.z += dz;
