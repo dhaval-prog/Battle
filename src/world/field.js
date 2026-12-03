@@ -21,14 +21,14 @@ function grassTexture() {
   return t;
 }
 
-export function createField(scene, size = 400) {
+export function createField(scene, { size = 400, mobile = false } = {}) {
   scene.background = new THREE.Color(0x9cc4e4);
   scene.fog = new THREE.Fog(0x9cc4e4, 60, 260);
 
-  scene.add(new THREE.HemisphereLight(0xcfe6ff, 0x4a5a2a, 1.1));
-  const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
+  scene.add(new THREE.HemisphereLight(0xe4f0ff, 0x6b7a4a, 1.8));
+  const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.setScalar(mobile ? 1024 : 2048);
   const sc = sun.shadow.camera;
   sc.left = sc.bottom = -15;
   sc.right = sc.top = 15;

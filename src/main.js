@@ -5,20 +5,32 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildRifle } from './player/rifle.js';
 import { createField } from './world/field.js';
+import { createTouchControls } from './ui/touch.js';
 
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+document.body.classList.toggle('touch', isTouch);
+// Phones: cap the pixel ratio so the GPU isn't drawing 3x the pixels.
+renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = isTouch ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.25;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 1500);
+// Portrait phones are narrow: widen the view so the whole player fits.
+const fitFov = () => { camera.fov = camera.aspect < 1 ? 72 : 55; camera.updateProjectionMatrix(); };
+fitFov();
 camera.position.set(2.6, 1.7, 3.6);
 
-const field = createField(scene);
+const field = createField(scene, { mobile: isTouch });
+
+// Soft light from the camera side so the player's front is never in shadow.
+const fill = new THREE.DirectionalLight(0xffffff, 1.1);
+scene.add(fill, fill.target);
 
 // ---- viewer camera -------------------------------------------------------------
 const orbit = new OrbitControls(camera, canvas);
@@ -53,6 +65,12 @@ new GLTFLoader().load(
         o.castShadow = true;
         o.receiveShadow = true;
         o.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
+        // Mixamo exports darken the textures (0.6 tint) - show them at full colour.
+        for (const m of [].concat(o.material)) {
+          m.color?.setRGB(1, 1, 1);
+          if (m.normalScale) m.normalScale.setScalar(0.7);
+          m.roughness = 0.75;
+        }
       }
     });
     player.add(model);
@@ -123,10 +141,12 @@ function setMode(m) {
   orbit.enabled = m === 'viewer';
   if (m === 'play') {
     yaw = player.rotation.y + Math.PI;
-    canvas.requestPointerLock?.();
+    if (isTouch) goFullscreen();
+    else canvas.requestPointerLock?.();
   } else {
     document.exitPointerLock?.();
     keys.clear();
+    touch.reset();
     play('idle');
     orbit.target.set(player.position.x, 1, player.position.z);
   }
@@ -141,9 +161,25 @@ document.addEventListener('pointerlockchange', () => {
 });
 addEventListener('mousemove', (e) => {
   if (mode !== 'play' || document.pointerLockElement !== canvas) return;
-  yaw -= e.movementX * 0.0025;
-  pitch = THREE.MathUtils.clamp(pitch + e.movementY * 0.0025, -0.5, 1.2);
+  look(e.movementX, e.movementY, 0.0025);
 });
+const look = (dx, dy, k) => {
+  yaw -= dx * k;
+  pitch = THREE.MathUtils.clamp(pitch + dy * k, -0.5, 1.2);
+};
+const touch = createTouchControls(canvas, {
+  onLook: (dx, dy) => look(dx, dy, 0.006),
+  enabled: () => mode === 'play',
+});
+
+// On phones, play full screen (and landscape where the browser allows it).
+async function goFullscreen() {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
+    await screen.orientation?.lock?.('landscape');
+  } catch { /* iOS Safari: not supported, the game still works */ }
+}
+
 addEventListener('keydown', (e) => keys.add(e.code));
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -162,10 +198,18 @@ function updatePlay(dt) {
   if (keys.has('KeyS') || keys.has('ArrowDown')) move.sub(fwd);
   if (keys.has('KeyD') || keys.has('ArrowRight')) move.add(right);
   if (keys.has('KeyA') || keys.has('ArrowLeft')) move.sub(right);
+  let amount = move.lengthSq() > 0 ? 1 : 0;
+  const { stick } = touch;
+  const stickLen = Math.hypot(stick.x, stick.y);
+  if (stickLen > 0.15) {
+    move.copy(fwd).multiplyScalar(stick.y).addScaledVector(right, stick.x);
+    amount = Math.min(1, stickLen);
+  }
 
-  if (move.lengthSq() > 0) {
+  if (amount > 0) {
     move.normalize();
-    player.position.addScaledVector(move, RUN_SPEED * dt);
+    player.position.addScaledVector(move, RUN_SPEED * amount * dt);
+    if (actions.run) actions.run.timeScale = 0.6 + 0.4 * amount;
     const lim = field.size / 2 - 2;
     player.position.x = THREE.MathUtils.clamp(player.position.x, -lim, lim);
     player.position.z = THREE.MathUtils.clamp(player.position.z, -lim, lim);
@@ -197,6 +241,8 @@ function frame() {
   if (mode === 'play') updatePlay(dt);
   else orbit.update();
   field.follow(player.position);
+  fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
+  fill.target.position.copy(player.position);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -204,7 +250,7 @@ frame();
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
+  fitFov();
   renderer.setSize(innerWidth, innerHeight);
 });
 

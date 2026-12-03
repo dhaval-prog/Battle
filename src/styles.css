@@ -13,3 +13,19 @@ button.primary { background: #c9542e; border-color: #c9542e; font-weight: 600; }
 #playHud .help { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); color: #fff; background: rgba(0,0,0,.45); padding: 8px 14px; border-radius: 8px; font-size: 13px; }
 #backBtn { position: fixed; left: 16px; top: 16px; background: rgba(15,20,15,.72); }
 #clickToLook { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #fff; background: rgba(0,0,0,.55); padding: 14px 22px; border-radius: 10px; pointer-events: none; }
+
+/* ---- mobile ---- */
+html, body { touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+#game { height: 100dvh; touch-action: none; }
+#panel { left: calc(12px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); }
+#backBtn { left: calc(12px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); }
+#playHud .help { bottom: calc(14px + env(safe-area-inset-bottom)); white-space: nowrap; }
+body:not(.touch) .touch-only, body.touch .desktop-only { display: none; }
+body.touch button { font-size: 16px; padding: 12px 16px; min-height: 46px; }
+body.touch #clickToLook { display: none; }
+@media (max-width: 520px) {
+  #panel { left: 12px; right: 12px; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  #panel .row button { flex: 1; }
+}
+.joy-base { position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.35); pointer-events: none; }
+.joy-knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(255,255,255,.55); }
