@@ -34,7 +34,6 @@ export class PlayerController {
     this.reloading = null; // reload clip playing on the upper body (the legs keep moving)
     this.dead = false;
     this.healing = null; // { t, dur } while putting on a bandage
-    this.gearing = null; // { t, dur } while taking the body armour off
     this.vitals = null; // ammo (set by the game); without it the rifle never runs dry
     this._peakY = 0; // highest point of the current jump or fall
     this.fireTimer = 0;
@@ -71,7 +70,7 @@ export class PlayerController {
       inp.reload = false;
       // Reloading plays on the upper body only, so you can keep walking
       // (or crouch-walking) while you reload.
-      if (!this.busy && !this.reloading && !(this.healing || this.gearing) && (!this.vitals || this.vitals.canReload())) {
+      if (!this.busy && !this.reloading && !this.healing && this.c.armed !== false && (!this.vitals || this.vitals.canReload())) {
         const name = this.crouched && c.has('crouch_reload') ? 'crouch_reload' : 'reloading';
         if (c.playUpper(name, { timeScale: name === 'crouch_reload' ? 1.8 : 1.15, fade: 0.25, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = name;
       }
@@ -96,7 +95,6 @@ export class PlayerController {
     // ---- movement ------------------------------------------------------------------
     let mx = inp.moveX, my = inp.moveY;
     let amount = Math.min(1, Math.hypot(mx, my));
-    if (this.gearing && (this.gearing.t += dt) >= this.gearing.dur) this.gearing = null;
     // Bandaging: slow, and pulling the trigger stops it.
     if (this.healing) {
       if (inp.fire) this.cancelHeal();
@@ -109,7 +107,7 @@ export class PlayerController {
     if (this.crouched) gait = 'crouch';
     else if (inp.aim || inp.walk || amount < 0.55) gait = 'walk';
     else if (inp.sprint || amount > 0.97) gait = 'sprint';
-    if (gait === 'sprint' && (inp.fire || my < 0.3 || this.reloading || this.healing || this.gearing || inp.peek)) gait = 'run'; // sprint only forwards, not while shooting or reloading
+    if (gait === 'sprint' && (inp.fire || my < 0.3 || this.reloading || this.healing || inp.peek)) gait = 'run'; // sprint only forwards, not while shooting or reloading
 
     // The character faces where the camera looks while moving, aiming or
     // shooting (strafing uses the 8-way clips). Standing still the upper body
@@ -160,8 +158,9 @@ export class PlayerController {
     this.fireTimer -= dt;
     const empty = this.vitals && this.vitals.mag <= 0;
     // Magazine empty: pulling the trigger reloads instead.
-    if (inp.fire && empty && !this.reloading && !this.busy && !(this.healing || this.gearing) && this.vitals.canReload()) inp.reload = true;
-    const shooting = inp.fire && !empty && !this.busy && !this.reloading && !(this.healing || this.gearing) && gait !== 'sprint';
+    const armed = this.c.armed !== false; // not with the rifle on the back
+    if (inp.fire && empty && armed && !this.reloading && !this.busy && !this.healing && this.vitals.canReload()) inp.reload = true;
+    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint';
     if (shooting && this.fireTimer <= 0) {
       this.fireTimer = FIRE_INTERVAL;
       if (this.vitals) this.vitals.mag--;
@@ -173,7 +172,7 @@ export class PlayerController {
     const t = c.aimTarget;
     const sprinting = moving && gait === 'sprint';
     if (this.reloading) Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
-    else if (this.healing || this.gearing) Object.assign(t, { yaw: 0.4, pitch: 0, ik: 1, head: 0.3 });
+    else if (this.healing) Object.assign(t, { yaw: 0.4, pitch: 0, ik: 1, head: 0.3 });
     else if (this.busy === 'toss_grenade') Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.6 });
     else if (sprinting) Object.assign(t, { yaw: 0, pitch: 0, ik: 1, head: 0.7 });
     else if (!this.grounded) Object.assign(t, { yaw: 1, pitch: 0.5, ik: 1, head: 1 });
@@ -204,7 +203,7 @@ export class PlayerController {
 
   // Pull out a grenade (returns false if the player can't right now).
   startGrenade() {
-    if (!this.grounded || this.busy || this.reloading || (this.healing || this.gearing) || this.dead) return false;
+    if (!this.grounded || this.busy || this.reloading || this.healing || this.dead) return false;
     this.crouched = false;
     this._toss = { grabbed: false, released: false };
     // Hand the rifle to the left hand now, while both hands are still on it.
@@ -215,15 +214,8 @@ export class PlayerController {
 
   // Start putting on a bandage (takes `dur` seconds; you can walk slowly).
   startHeal(dur) {
-    if (this.dead || this.busy || this.reloading || (this.healing || this.gearing) || !this.grounded) return false;
+    if (this.dead || this.busy || this.reloading || this.healing || !this.grounded) return false;
     this.healing = { t: 0, dur };
-    return true;
-  }
-
-  // Take the body armour off (`dur` s): no shooting, reloading or grenades meanwhile.
-  startGear(dur) {
-    if (this.dead || this.busy || this.reloading || this.healing || this.gearing || !this.grounded) return false;
-    this.gearing = { t: 0, dur };
     return true;
   }
 

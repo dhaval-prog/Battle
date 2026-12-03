@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { readdirSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect | gear-inspect [urls] | bag | scope | scope4x | bandage | helmet | bag-hd | armor | gloves | armour-fit
+const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect | gear-inspect [urls] | bag | scope | scope4x | bandage | helmet | bag-hd | armor | gloves | armour-fit | shotgun
 const KEEP = +(process.argv[3] ?? 0.2); // bag: share of triangles kept
 const clips = {};
 for (const f of readdirSync('raw/anims').filter((f) => f.endsWith('.fbx')).sort()) {
@@ -26,6 +26,9 @@ const GEAR = {
   bandage: { url: '/raw/gear/bandage_roll.glb', size: 0.075, maxTex: 512, name: 'bandage' },
   // Recon Helmet by McCarthy3D (Sketchfab, CC BY 4.0): sized to the head in the game.
   helmet: { url: '/raw/gear/recon_helmet.glb', size: 0.3, maxTex: 1024, name: 'helmet' },
+  // M4 Super 90 by 8sianDude (Sketchfab, CC BY 4.0): the second gun, carried on the back. About 1 m long
+  // (the loose 12-gauge shell left out).
+  shotgun: { url: '/raw/gun/m4_super90.glb', size: 1.0, maxTex: 1024, name: 'shotgun', parts: [0, 1, 2, 3, 4, 5, 6] },
   // Military Armor by Exactly (Sketchfab, CC BY 4.0): a plate carrier, fitted to the body in the game.
   // (armor / gloves: prepared into raw/gear/*-prep.glb, then `armour-fit` fits and rigs them to the
   // soldier and writes public/models/armour.glb.)
