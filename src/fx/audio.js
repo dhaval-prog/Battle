@@ -85,6 +85,8 @@ function buildGraph() {
   buffers.shotgun = [0, 1, 2].map((i) => make(2.2, (d, sr) => shotgunBlast(d, sr, i)));
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
   for (const kind of Object.keys(STEPS)) buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(STEPS[kind].len, (d, sr) => STEPS[kind].fn(d, sr, i)));
+  buffers.creak = [0, 1, 2].map((i) => make(0.8, (d, sr) => creak(d, sr, i)));
+  buffers.doorShut = [0, 1].map((i) => make(0.3, (d, sr) => doorShut(d, sr, i)));
   buffers.land = [0, 1].map((i) => make(0.25, (d, sr) => landThud(d, sr, i)));
 }
 
@@ -415,5 +417,33 @@ function landThud(d, sr, v) {
     const tc = t - 0.03 - v * 0.01;
     const rattle = tc > 0 ? n * Math.exp(-tc / 0.03) * 0.25 : 0;
     d[i] = lp * Math.exp(-t / 0.05) * 2.5 + Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t / 0.06) * 0.8 + rattle;
+  }
+}
+
+// A door hinge creaking: stick-slip friction, a train of little grabs whose pitch wanders.
+function creak(d, sr, v) {
+  let ph = 0, lp = 0;
+  const f0 = 180 + v * 45, len = d.length / sr;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, u = t / len;
+    const f = f0 * (1 + 0.35 * Math.sin(2 * Math.PI * (0.9 + v * 0.3) * t) + 0.15 * Math.sin(2 * Math.PI * 3.1 * t));
+    ph += f / sr;
+    const grab = Math.pow(ph % 1, 6); // a sharp pulse each cycle: the hinge grabbing and slipping
+    lp += (grab - lp) * 0.35;
+    const env = Math.sin(Math.PI * Math.min(1, u * 1.15)) * (0.6 + 0.4 * Math.sin(2 * Math.PI * 2.3 * t + v));
+    d[i] = (lp - 0.15) * env + noise() * 0.02 * env;
+  }
+}
+
+// A wooden door shutting: the leaf hitting the frame, then the latch clicking in.
+function doorShut(d, sr, v) {
+  let lp = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = noise();
+    lp += (n - lp) * 0.06;
+    const thump = lp * Math.exp(-t / 0.03) * 2 + Math.sin(2 * Math.PI * (95 + v * 10) * t) * Math.exp(-t / 0.05) * 0.8;
+    const tc = t - 0.012;
+    const latch = tc > 0 ? (n * 0.5 + Math.sin(2 * Math.PI * 2700 * tc)) * Math.exp(-tc / 0.005) * 0.5 : 0;
+    d[i] = thump + latch;
   }
 }

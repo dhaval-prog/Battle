@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import STAIRS from './stairs.json'; // found by tools/stairs.mjs
+import { makeBuildings, doorMaterials } from './buildings.js';
+import { Doors } from './doors.js';
 
 const AREA = 75; // houses stand within ±75 m of the middle
 const CLEAR = 14; // nothing within 14 m of the start (the player starts in the open)
@@ -169,12 +171,38 @@ export class Ruins {
     this.group = new THREE.Group();
     this.group.name = 'ruins';
     const houses = visual.children.filter((n) => n.isMesh || n.isGroup);
-    const sizes = houses.map((h) => h.userData.size ?? [8, 8, 8]);
+    // The intact buildings stand among the ruins, placed by the same layout.
+    const buildings = makeBuildings();
+    const sizes = houses.map((h) => h.userData.size ?? [8, 8, 8]).concat(buildings.map((b) => b.size));
     this.places = layout(sizes);
+    this.doors = new Doors();
     const geos = [];
     this.ladders = []; // { foot (at the wall, on the ground), dir (into the wall), y0, top (floor), over (parapet) }
     const stairMat = new THREE.MeshStandardMaterial({ map: concrete(), roughness: 0.95, metalness: 0 });
     const railMat = new THREE.MeshStandardMaterial({ color: 0x3b3d40, roughness: 0.6, metalness: 0.6 });
+    const addLadder = (holder, l) => {
+      const mesh = new THREE.Mesh(ladderGeometry(l), railMat);
+      mesh.castShadow = true;
+      holder.add(mesh);
+      const [dx, dz] = STAIR_DIRS[l.dir];
+      const foot = new THREE.Vector3(l.x, l.y0, l.z).applyMatrix4(holder.matrixWorld);
+      const dir = new THREE.Vector3(dx, 0, dz).transformDirection(holder.matrixWorld).setY(0).normalize();
+      this.ladders.push({ foot, dir, y0: l.y0, top: l.y1, over: l.over });
+    };
+    buildings.forEach((b, j) => {
+      const at = this.places[houses.length + j];
+      if (!at) return;
+      const holder = new THREE.Group();
+      holder.name = b.name;
+      holder.position.set(at.x, 0, at.z);
+      holder.rotation.set(0, at.yaw, 0);
+      holder.add(...b.meshes);
+      this.group.add(holder);
+      holder.updateMatrixWorld(true);
+      geos.push(worldPositions(b.solid, holder.matrixWorld));
+      for (const d of b.doors) this.doors.add(holder, d, doorMaterials());
+      for (const l of b.ladders) addLadder(holder, l);
+    });
     houses.forEach((h, i) => {
       const at = this.places[i];
       if (!at) return;
@@ -206,15 +234,7 @@ export class Ruins {
       // Its stairs (and entry steps), solid too.
       const st = STAIRS[h.name]?.some((f) => !f.ladder) ? stairGeometry(STAIRS[h.name], sizes[i]) : null;
       // Ladders: not solid (you climb them), listed in world space for the player.
-      for (const l of STAIRS[h.name]?.filter((f) => f.ladder) ?? []) {
-        const mesh = new THREE.Mesh(ladderGeometry(l), railMat);
-        mesh.castShadow = true;
-        holder.add(mesh);
-        const [dx, dz] = STAIR_DIRS[l.dir];
-        const foot = new THREE.Vector3(l.x, l.y0, l.z).applyMatrix4(holder.matrixWorld);
-        const dir = new THREE.Vector3(dx, 0, dz).transformDirection(holder.matrixWorld).setY(0).normalize();
-        this.ladders.push({ foot, dir, y0: l.y0, top: l.y1, over: l.over });
-      }
+      for (const l of STAIRS[h.name]?.filter((f) => f.ladder) ?? []) addLadder(holder, l);
       if (st) {
         const steps = new THREE.Mesh(st.solid, stairMat);
         steps.castShadow = steps.receiveShadow = true;
@@ -231,7 +251,7 @@ export class Ruins {
     this.geometry.computeBoundingBox();
     this.bvh = new MeshBVH(this.geometry);
     this.mesh = new THREE.Mesh(this.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-    this.footprints = this.places.filter(Boolean).map((p, i) => ({ x: p.x, z: p.z, r: Math.hypot(sizes[i][0], sizes[i][2]) / 2 }));
+    this.footprints = this.places.map((p, i) => p && { x: p.x, z: p.z, r: Math.hypot(sizes[i][0], sizes[i][2]) / 2 }).filter(Boolean);
   }
 
   // The first wall or floor along a ray (dir normalised), within `far` metres:
@@ -239,6 +259,8 @@ export class Ruins {
   raycast(origin, dir, far = Infinity) {
     _ray.set(origin, dir);
     const hit = this.bvh.raycastFirst(_ray, THREE.DoubleSide, 0, far);
+    const door = this.doors.list.length ? this.doors.raycast(origin, dir, hit ? hit.distance : far) : null;
+    if (door) return door;
     if (!hit) return null;
     const normal = hit.face.normal.clone();
     if (normal.dot(dir) > 0) normal.negate();
@@ -259,9 +281,10 @@ export class Ruins {
 
   // Pushes an upright body (feet at `pos`, a vertical capsule of `radius`, standing `height` tall,
   // its lowest STEP_UP left out so it walks up steps) out of walls, sideways only. Floors and
-  // ceilings (faces within 45° of flat) don't push. Returns true if it touched a wall.
-  pushOut(pos, radius, height) {
-    let touched = false;
+  // ceilings (faces within 45° of flat) don't push. Doors push too (and with `opener`, walking
+  // into a shut one opens it). Returns true if it touched a wall.
+  pushOut(pos, radius, height, opener = false) {
+    let touched = this.doors.pushOut(pos, radius, height, opener);
     for (let pass = 0; pass < 3; pass++) {
       _seg.start.set(pos.x, pos.y + STEP_UP + radius, pos.z);
       _seg.end.set(pos.x, pos.y + Math.max(STEP_UP + radius, height - radius), pos.z);
@@ -288,6 +311,7 @@ export class Ruins {
       });
       if (!moved) break;
     }
+    if (touched) this.doors.pushOut(pos, radius, height, false); // the wall may have pushed it into a leaf
     return touched;
   }
 

@@ -319,7 +319,7 @@ export class PlayerController {
 
     // ---- walls ------------------------------------------------------------------------
     const world = this.world;
-    if (world) world.pushOut(root.position, BODY_R, this.crouched ? BODY_H_CROUCH : BODY_H);
+    if (world) world.pushOut(root.position, BODY_R, this.crouched ? BODY_H_CROUCH : BODY_H, moving);
 
     // ---- vertical --------------------------------------------------------------------
     // What's underfoot: the field (0) or the top of a floor, slab or heap of rubble.

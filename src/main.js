@@ -231,6 +231,7 @@ Promise.all([
     buildCover(ruins);
     setCoverFn((p) => coverAt(p.x, p.y, p.z));
     effects.world = ruins;
+    ruins.doors.camera = camera;
   }
   gunFx.setWorld(ruins);
   setGrenadeWorld(ruins);
@@ -901,10 +902,21 @@ function pickUp(id) {
 let shownPickups = null;
 function updatePickups() {
   const near = loot && mode === 'play' && !ctl.dead && !inventory?.open ? loot.near(hero.root.position, 1.6).slice(0, 3) : [];
-  const key = near.map((it) => it.id).join(',');
+  const door = inventory?.open ? null : nearDoor()?.door;
+  const doorOpen = door ? ruins.doors.isOpen(door) : false;
+  const key = near.map((it) => it.id).join(',') + (door ? `|d${ruins.doors.list.indexOf(door)}${doorOpen}` : '');
   if (key === shownPickups) return;
   shownPickups = key;
   pickupsEl.textContent = '';
+  if (door) {
+    const b = document.createElement('button');
+    b.className = 'pickup door';
+    b.innerHTML = `<span class="pk-what">Door</span><span class="pk-act">${doorOpen ? 'Close' : 'Open'}</span>`;
+    const go = (e) => { e.preventDefault(); e.stopPropagation(); useDoor(door); };
+    b.addEventListener('click', go);
+    b.addEventListener('touchstart', go, { passive: false });
+    pickupsEl.appendChild(b);
+  }
   for (const it of near) {
     const b = document.createElement('button');
     b.className = 'pickup';
@@ -916,7 +928,21 @@ function updatePickups() {
     pickupsEl.appendChild(b);
   }
 }
-function pickUpNearest() { const it = loot?.near(hero.root.position, 1.6)[0]; if (it) pickUp(it.id); }
+// F: the nearest of a door (open / close) and anything to pick up.
+function pickUpNearest() {
+  const it = loot?.near(hero.root.position, 1.6)[0];
+  const d = nearDoor();
+  if (d && (!it || d.dist < Math.hypot(it.at.x - hero.root.position.x, it.at.z - hero.root.position.z))) return useDoor(d.door);
+  if (it) pickUp(it.id);
+}
+function nearDoor() {
+  return ruins && mode === 'play' && !ctl.dead && !ctl.move ? ruins.doors.nearest(hero.root.position, 1.5) : null;
+}
+function useDoor(door) {
+  ruins.doors.toggle(door, hero.root.position);
+  buzz(10);
+  shownPickups = null;
+}
 
 // ---- the guns: on the back (tap one in the bag), into the hands, swapped -----------------------
 // Where a gun is, for the bag: 'hand', 'back' or 'ground', and its rounds.
@@ -1462,6 +1488,7 @@ function tick(dt, render = true) {
     updateFocus(dt);
     if (mode !== 'play' || !ctl.input.fire) burstShots = 0;
     effects.update(dt, camera);
+    ruins?.doors.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
