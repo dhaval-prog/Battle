@@ -244,3 +244,37 @@ body.touch .vitals .v-supply { display: none; }
 #layoutEditor .reach-r { background: radial-gradient(ellipse at 100% 100%, rgba(110,255,140,.3), rgba(110,255,140,.1) 55%, transparent 72%); }
 body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .joy-base { visibility: hidden; }
 #pause .primary, #layoutEditor #lySave { background: #d9c98f !important; border-color: #d9c98f !important; color: #1b1b12 !important; }
+/* Thinner health and armour bars, lower down; the HP number sits to the right of the bar. */
+.vitals { bottom: calc(8px + env(safe-area-inset-bottom)); gap: 3px; }
+.vitals .v-row { gap: 6px; }
+.vitals .v-hp { height: 7px; border-radius: 4px; border-width: 1px; }
+.vitals .v-num { position: static; font: 800 11px/1 system-ui, sans-serif; min-width: 22px; text-align: left; }
+.vitals .v-armour { height: 3px; }
+.vitals .v-vest, .vitals .v-vest svg { width: 10px; height: 10px; }
+/* Heal: white plus, like the other icons. */
+.act.heal { color: #fff; }
+.act.reload .ico-svg { width: 30%; height: 30%; }
+.act.aim .ico-svg { width: 56%; height: 56%; }
+/* Reload: full-size icon (bullet in circling arrows); the ammo count sits in a pill on the bottom edge. */
+.act.reload { display: grid; }
+.act.reload .ico-svg { width: 34px; height: 34px; margin: 0; }
+.act.reload .ammo { position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); display: flex; align-items: baseline; gap: 1px; padding: 1px 6px; border-radius: 9px; background: #1f2620; border: 1px solid rgba(255,255,255,.6); white-space: nowrap; line-height: 1.2; }
+.act.reload .big { font-size: 12px; }
+.act.reload .small { font-size: 9px; }
+.act.crouch .ico-svg, .act.jump .ico-svg { width: 62%; height: 62%; }
+/* Grenade: the player's picture; a faint light edge keeps it readable on the dark button. */
+.act.grenade .gren-img { width: 40px; height: 40px; pointer-events: none; -webkit-user-drag: none; filter: drop-shadow(0 0 .6px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
+/* Jump and crouch: the player's pictures (white figures). Dark when the button is switched on (gold). */
+.act .icon-img { width: 40px; height: 40px; pointer-events: none; -webkit-user-drag: none; }
+.act.on .icon-img { filter: brightness(0) opacity(.85); }
+/* Fire (both): the player's bullet picture on a dark button with a yellow ring. */
+.act.fire { background: rgba(8,8,8,.78); border: 3px solid #f2e33a; color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.6); }
+.act.fire .fire-img { width: 62%; height: 62%; filter: none; pointer-events: none; -webkit-user-drag: none; }
+.act.fire.on { background: rgba(8,8,8,.9); border-color: #fff36a; box-shadow: 0 0 0 3px rgba(242,227,58,.45), 0 0 16px rgba(242,227,58,.7); }
+/* Peek: the player's leaning-soldier picture (mirrored for left). */
+.act.peek .peek-img { width: 30px; height: 30px; }
+/* Aim (scope): the player's crosshair picture. */
+.act.aim .aim-img { width: 42px; height: 42px; }
+/* Round buttons stay round: the general 46 px minimum height for phone buttons
+   made the 40 px peek buttons taller than wide. */
+body.touch .act { min-height: 0 !important; aspect-ratio: 1 / 1; }
