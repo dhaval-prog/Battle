@@ -44,6 +44,14 @@ const IRON_EYE = new THREE.Vector3(0, 0.17, -0.12);
 const SCOPE4X_EYE = new THREE.Vector3(0, 0.217, 0.0);
 // Helmet in the head bone's frame: size factor on the 30 cm model and offset (metres).
 const HELMET = { scale: 1.12, pos: new THREE.Vector3(-0.004, 0.083, -0.012) };
+// A removed helmet hangs from the right of the belt, in the hips' frame (metres; +X is the left
+// side). helmetPos / helmetQuat: the helmet under the strap, dome outwards, opening against the leg.
+const HELMET_HOOK = {
+  pos: new THREE.Vector3(-0.17, 0.04, -0.03),
+  strap: 0.06,
+  helmetPos: new THREE.Vector3(0.025, -0.19, 0),
+  helmetQuat: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2),
+};
 // Bandaging, in the upper spine's frame (metres; +X is the left side).
 const BAND = {
   bag: new THREE.Vector3(-0.07, 0.22, -0.14), // right hand over the shoulder, into the top of the bag
@@ -53,7 +61,7 @@ const BAND = {
   leftHand: new THREE.Vector3(-0.07, 0.04, 0.33), // left forearm across the chest
   leftPole: new THREE.Vector3(1, -0.8, 0),
   radius: 0.1, // the right wrist circles the forearm this far out
-  slingPos: new THREE.Vector3(-0.13, -0.1, -0.27), // grip, right side of the back, outside the bag
+  slingPos: new THREE.Vector3(-0.2, -0.1, -0.13), // grip, right beside the bag (its right edge is 14.5 cm out)
   slingPosNoBag: new THREE.Vector3(-0.13, 0.03, -0.21), // no bag: just off the vest, stock clear of a waist pouch
   slingLean: new THREE.Vector3(0, 0, -0.04), // barrel straight up at the sky (world up), tipped a touch off the back
   pouchPole: new THREE.Vector3(-1, -0.4, -0.7), // reaching behind into a waist pouch: elbow out and back
@@ -72,7 +80,7 @@ const STRAP_PATH = [
 ];
 // A flat band along a curve, facing away from the middle of the chest.
 function strapGeometry(curve, width) {
-  const n = 48, pos = [], idx = [];
+  const n = 48, pos = [], idx = [], uv = [];
   const p = new THREE.Vector3(), t = new THREE.Vector3(), out = new THREE.Vector3(), side = new THREE.Vector3();
   for (let i = 0; i <= n; i++) {
     curve.getPointAt(i / n, p);
@@ -81,17 +89,49 @@ function strapGeometry(curve, width) {
     out.addScaledVector(t, -out.dot(t)).normalize();
     side.crossVectors(t, out).multiplyScalar(width / 2);
     pos.push(p.x + side.x, p.y + side.y, p.z + side.z, p.x - side.x, p.y - side.y, p.z - side.z);
+    // u across the strap, v along it (one texture repeat per strap width).
+    const v = (i / n) * curve.getLength() / width;
+    uv.push(0, v, 1, v);
     if (i < n) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
   return g;
 }
+// Nylon webbing: a fine weave along the strap, darker hemmed edges and a line
+// of stitching near each edge (colour map + a matching bump map).
+let _webbing = null;
+function webbingTextures() {
+  if (_webbing) return _webbing;
+  const make = (draw) => {
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 64;
+    draw(c.getContext('2d'));
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    return t;
+  };
+  const weave = (x, dark, light, edge, stitch) => {
+    x.fillStyle = dark; x.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 64; i += 2) { x.fillStyle = (i / 2) % 2 ? light : dark; x.fillRect(4, i, 56, 1); } // weft ribs
+    for (let i = 6; i < 58; i += 3) { x.fillStyle = 'rgba(0,0,0,.12)'; x.fillRect(i, 0, 1, 64); } // warp threads
+    x.fillStyle = edge; x.fillRect(0, 0, 4, 64); x.fillRect(60, 0, 4, 64); // hemmed edges
+    x.fillStyle = stitch;
+    for (let i = 0; i < 64; i += 8) { x.fillRect(7, i + 1, 2, 5); x.fillRect(55, i + 1, 2, 5); } // stitching
+  };
+  const map = make((x) => weave(x, '#3a3126', '#463b2e', '#2a231b', '#8a7b62'));
+  map.colorSpace = THREE.SRGBColorSpace;
+  const bump = make((x) => weave(x, '#606060', '#9a9a9a', '#404040', '#c8c8c8'));
+  return (_webbing = { map, bump });
+}
 const _b1 = new THREE.Vector3(), _b2 = new THREE.Vector3(), _b3 = new THREE.Vector3(), _b4 = new THREE.Vector3(), _b5 = new THREE.Vector3();
 const _b6 = new THREE.Vector3(), _b7 = new THREE.Vector3(), _b8 = new THREE.Vector3(), _b9 = new THREE.Vector3();
 const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
+const _e1 = new THREE.Euler();
 
 export class Character {
   // opts.gun: a gun model (barrel +Z, origin at the pistol grip, 'muzzle' child).
@@ -179,6 +219,13 @@ export class Character {
     if (helmet) this._attachHelmet(helmet);
     this._setupBandage(bandage);
     this._measureThrow();
+    // High graphics: sharp textures at glancing angles (cloth, bag, helmet).
+    if (quality === 'high') {
+      this.root.traverse((o) => {
+        if (!o.isMesh) return;
+        for (const m of [].concat(o.material)) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) if (m[k]) m[k].anisotropy = 8;
+      });
+    }
     // Shouldered carry: the aiming pose on the upper body while moving (blended by carryTarget 0..1).
     this.carryTarget = 0;
     this.shoulderCarry = shoulder && !!this.clips.idle_aiming;
@@ -452,6 +499,7 @@ export class Character {
     this._applyRecoil(dt);
     if (w.ik > 0.01 && this.rifleHand === 'right') this._leftHandIK(w.ik);
     this._updateBandage(dt);
+    this._updateHelmet(dt);
     this._updateHair(dt);
 
     if (this.flashTime > 0) {
@@ -634,8 +682,8 @@ export class Character {
   setFirstPerson(on) {
     if (this._fp === on) return;
     this._fp = on;
-    for (const m of this._headMeshes ?? []) m.visible = !on && !(this.helmet && m.userData.underHelmet);
-    if (this.helmet) this.helmet.visible = !on;
+    for (const m of this._headMeshes ?? []) m.visible = !on && !(this.helmetOn && m.userData.underHelmet);
+    if (this.helmet) this.helmet.visible = !(on && this.helmetOn);
   }
 
   // Red dot on the M416's top rail, a little ahead of the rear sight.
@@ -711,7 +759,7 @@ export class Character {
 
   // Start the animation; `dur` is how long the bandage takes (s).
   startBandage(dur) {
-    if (!this._wrap || this._band || this.rifleHand !== 'right') return;
+    if (!this._wrap || this._band || this._helm || this.rifleHand !== 'right') return;
     const spine = this.bones.Spine2;
     this.model.updateMatrixWorld(true);
     spine.attach(this.rifle); // keeps its place; it now moves with the body
@@ -878,8 +926,116 @@ export class Character {
     g.add(h);
     head.add(g);
     this.helmet = g;
+    this.helmetOn = true;
+    this._helmetHome = { pos: g.position.clone(), quat: g.quaternion.clone() };
     // The hair would poke through the shell.
     for (const m of this._headMeshes ?? []) if (/hair/i.test(m.name)) { m.userData.underHelmet = true; m.visible = false; }
+    this._setupHelmetHook();
+  }
+
+  // Where a removed helmet hangs: a carabiner on the right of the belt and a
+  // short strap; the helmet swings under it like a keychain.
+  _setupHelmetHook() {
+    const hips = this.bones.Hips;
+    if (!hips) return;
+    const sc = hips.getWorldScale(new THREE.Vector3()).x;
+    const hook = new THREE.Group();
+    hook.scale.setScalar(1 / sc);
+    hook.position.copy(HELMET_HOOK.pos).divideScalar(sc);
+    hips.add(hook);
+    const swing = new THREE.Group(); // turned every frame: hangs down, swings with the body's movement
+    hook.add(swing);
+    const metal = new THREE.MeshStandardMaterial({ color: 0x8a8a86, roughness: 0.3, metalness: 0.9 });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0028, 8, 20), metal);
+    ring.scale.y = 1.5;
+    const web = webbingTextures();
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.016, HELMET_HOOK.strap, 0.003).translate(0, -HELMET_HOOK.strap / 2 - 0.015, 0),
+      new THREE.MeshStandardMaterial({ map: web.map, roughness: 0.92 }));
+    for (const o of [ring, strap]) { o.castShadow = true; o.visible = false; swing.add(o); }
+    this._hook = { hook, swing, parts: [ring, strap], ang: new THREE.Vector2(), vel: new THREE.Vector2(), lastPos: null, lastVel: new THREE.Vector3() };
+  }
+
+  get canToggleHelmet() { return !!this.helmet; }
+  get helmetBusy() { return !!this._helm; }
+  // Take the helmet off (onto the hip) or put it back on, with the left hand. Returns false if it can't now.
+  toggleHelmet() {
+    if (!this.helmet || this._helm || this._band || this.rifleHand !== 'right') return false;
+    this._helm = { t: 0, off: this.helmetOn, held: false, placed: false, from: null };
+    return true;
+  }
+
+  _updateHelmet(dt) {
+    const hk = this._hook;
+    if (!hk) return;
+    // The hanging strap: a damped pendulum pushed by the hips' acceleration.
+    const pos = hk.hook.getWorldPosition(_b1);
+    if (hk.lastPos && dt > 0) {
+      const v = _b2.subVectors(pos, hk.lastPos).divideScalar(dt);
+      const a = _b3.subVectors(v, hk.lastVel).divideScalar(dt);
+      hk.lastVel.copy(v);
+      // Into the hips' yaw frame: forward / sideways acceleration tilts it back / out.
+      const hq = this.bones.Hips.getWorldQuaternion(_q3);
+      const f = _b4.set(0, 0, 1).applyQuaternion(hq).setY(0).normalize();
+      const r = _b5.crossVectors(UP, f);
+      const tx = THREE.MathUtils.clamp(-a.dot(f) / 9.8, -0.6, 0.6), tz = THREE.MathUtils.clamp(a.dot(r) / 9.8, -0.6, 0.6);
+      for (const [i, tgt] of [[0, tx], [1, tz]]) {
+        const acc = -45 * (hk.ang.getComponent(i) - tgt) - 3.5 * hk.vel.getComponent(i);
+        hk.vel.setComponent(i, hk.vel.getComponent(i) + acc * dt);
+        hk.ang.setComponent(i, THREE.MathUtils.clamp(hk.ang.getComponent(i) + hk.vel.getComponent(i) * dt, -0.9, 0.9));
+      }
+      // Hang straight down in the world (only following the body's heading), then swing.
+      const yawQ = _q1.setFromUnitVectors(_b6.set(0, 0, 1), f);
+      const want = yawQ.multiply(_q2.setFromEuler(_e1.set(hk.ang.x, 0, hk.ang.y)));
+      hk.swing.quaternion.copy(hk.hook.getWorldQuaternion(_q2).invert().multiply(want));
+    } else hk.lastVel.set(0, 0, 0);
+    hk.lastPos = (hk.lastPos || new THREE.Vector3()).copy(pos);
+    hk.swing.updateMatrixWorld(true);
+
+    const h = this._helm;
+    if (!h) return;
+    h.t += dt;
+    const T = h.t;
+    const ss = (a, c, v) => { const k = THREE.MathUtils.clamp((v - a) / (c - a), 0, 1); return k * k * (3 - 2 * k); };
+    const spine = this.bones.Spine2;
+    const Dir = (v, out) => out.copy(v).transformDirection(spine.matrixWorld);
+    const g = this.helmet;
+    // Points the hand goes to: the top of the helmet on the head, and the hook.
+    const headTop = this.bones.Head.localToWorld(_b7.set(0, 0, 0)).add(_b8.set(0, 0.17, 0));
+    const hookAt = hk.swing.localToWorld(_b8.set(-0.05, -0.17, 0));
+    const [from, to] = h.off ? [headTop, hookAt] : [hookAt, headTop];
+    // 0-0.35 s reach, 0.35-0.85 s carry, 0.85-1.0 s settle, hand back to the rifle by 1.2 s.
+    const carry = ss(0.35, 0.85, T);
+    const target = _b9.lerpVectors(from, to, carry);
+    target.addScaledVector(Dir(_b6.set(-0.25, 0.1, 0.5), _b6), Math.sin(Math.PI * carry) * 0.35); // round the front of the body
+    const w = Math.min(ss(0, 0.3, T), 1 - ss(0.95, 1.2, T));
+    this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, target, Dir(_b5.set(1, -0.6, 0.2), _b5).normalize(), w);
+    if (!h.held && T >= 0.35) {
+      // Grab it: it now moves with the hand.
+      h.held = true;
+      this.bones.LeftHand.updateMatrixWorld(true);
+      this.bones.LeftHand.attach(g);
+      if (h.off) this._setHairUnderHelmet(false);
+      for (const o of hk.parts) o.visible = true; // the hook is always on the belt once used
+    }
+    if (h.held && !h.placed && T >= 0.85) {
+      h.placed = true;
+      (h.off ? hk.swing : this.bones.Head).attach(g);
+      h.from = { pos: g.position.clone(), quat: g.quaternion.clone() };
+    }
+    if (h.placed) {
+      // Settle into place on the hook / on the head.
+      const k = ss(0.85, 1.0, T);
+      g.position.lerpVectors(h.from.pos, h.off ? HELMET_HOOK.helmetPos : this._helmetHome.pos, k);
+      g.quaternion.slerpQuaternions(h.from.quat, h.off ? HELMET_HOOK.helmetQuat : this._helmetHome.quat, k);
+      if (!h.off && T >= 0.95) this._setHairUnderHelmet(true);
+    }
+    if (T >= 1.2) {
+      this.helmetOn = !h.off;
+      this._helm = null;
+    }
+  }
+  _setHairUnderHelmet(under) {
+    for (const m of this._headMeshes ?? []) if (m.userData.underHelmet) m.visible = !under && !this._fp;
   }
 
   // The bag sits on the upper back, flap outwards, worn on both shoulders,
@@ -908,12 +1064,29 @@ export class Character {
 
     // Two padded straps: from the top of the bag over each shoulder, down the
     // chest, and back under the arm to the bag's lower corner.
-    const mat = new THREE.MeshStandardMaterial({ color: 0x3d3326, roughness: 0.9, side: THREE.DoubleSide });
+    const web = webbingTextures();
+    const mat = new THREE.MeshStandardMaterial({ map: web.map, bumpMap: web.bump, bumpScale: 1.5, roughness: 0.92, side: THREE.DoubleSide });
+    // Plastic side-release buckle on the chest, and a metal slider lower down.
+    const buckleMat = new THREE.MeshStandardMaterial({ color: 0x1b1b1a, roughness: 0.55 });
+    const sliderMat = new THREE.MeshStandardMaterial({ color: 0x77736a, roughness: 0.35, metalness: 0.8 });
+    const buckleGeo = new THREE.BoxGeometry(0.05, 0.034, 0.009);
+    const sliderGeo = new THREE.BoxGeometry(0.05, 0.012, 0.006);
     for (const sx of [1, -1]) {
       const pts = STRAP_PATH.map(([x, y, z]) => new THREE.Vector3(x * sx, y, z));
-      const strap = new THREE.Mesh(strapGeometry(new THREE.CatmullRomCurve3(pts), 0.042), mat);
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const strap = new THREE.Mesh(strapGeometry(curve, 0.042), mat);
       strap.castShadow = true;
       pack.add(strap);
+      for (const [at, geo, m] of [[0.47, buckleGeo, buckleMat], [0.6, sliderGeo, sliderMat]]) {
+        const piece = new THREE.Mesh(geo, m);
+        const p = curve.getPointAt(at), t = curve.getTangentAt(at);
+        const out = new THREE.Vector3(p.x * 0.6, p.y + 0.02, p.z - 0.02).normalize();
+        out.addScaledVector(t, -out.dot(t)).normalize();
+        piece.position.copy(p).addScaledVector(out, 0.004);
+        piece.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(t, out), t, out));
+        piece.castShadow = true;
+        pack.add(piece);
+      }
     }
     this.bag = pack;
   }
