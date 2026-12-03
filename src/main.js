@@ -7,6 +7,7 @@ import { createField } from './world/field.js';
 import { createTouchControls } from './ui/touch.js';
 import { createInventory } from './ui/inventory.js';
 import { Loot } from './world/loot.js';
+import { Solids } from './world/solids.js';
 import { gearPictures } from './player/fitgear.js';
 import { Character, SHOTGUN_SIZE } from './player/character.js';
 import { PlayerController } from './player/controller.js';
@@ -202,6 +203,25 @@ let grenades = null;
 let heldGrenade = null;
 let inventory = null; // the bag panel
 
+// Buildings on the map: [model, x, y, z, facing in degrees (as the coordinates readout shows it),
+// boxes in the model's own space whose faces are taken out (a closed door left open)].
+const MAP = [
+  // "Old | House | Wooden | Enterable | Rusty" by YadroGames, CC-BY-4.0; its front door opened.
+  ['/models/oldhouse1.glb', 2.5, 0, 18.9, 263, [[-2.36, 0.12, -4.12, -1.14, 2.36, -3.8]]],
+];
+const solids = new Solids();
+for (const [url, x, y, z, deg, open = []] of MAP) {
+  loader.loadAsync(url).then((g) => {
+    const m = g.scene;
+    for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
+    m.position.set(x, y, z);
+    m.rotation.y = THREE.MathUtils.degToRad(deg);
+    m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
+    scene.add(m);
+    solids.add(m);
+  }).catch((e) => console.warn('map model', url, e));
+}
+
 Promise.all([
   loader.loadAsync(HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
   // M416 (falls back to the simple box rifle if it can't load).
@@ -268,6 +288,7 @@ Promise.all([
   hero.getCenter(focus);
   viewerHome();
   ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
+  ctl.solids = solids;
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); hero.wounds?.clearBlood(); buzz(25); }; // blood gone, the tears stay
   ctl.onHealCancel = () => hero.cancelBandage();
@@ -1029,8 +1050,33 @@ const hitMarkEl = document.getElementById('hitMark');
 const crossEl = document.getElementById('crosshair');
 let dotX = 0, dotY = 0;
 // Where the ray from `from` along `dir` meets the ground (or 250 m away).
+// Takes out the faces of a model whose centres lie inside `box` (in the model's own space).
+function cutOut(model, box) {
+  model.updateMatrixWorld(true);
+  const toModel = new THREE.Matrix4().copy(model.matrixWorld).invert(), v = new THREE.Vector3(), c = new THREE.Vector3();
+  model.traverse((o) => {
+    if (!o.isMesh || !o.geometry.index) return;
+    const P = o.geometry.attributes.position, I = o.geometry.index, m = new THREE.Matrix4().multiplyMatrices(toModel, o.matrixWorld), keep = [];
+    const add = (i) => c.add(v.fromBufferAttribute(P, i).applyMatrix4(m));
+    for (let i = 0; i < I.count; i += 3) {
+      c.set(0, 0, 0); add(I.getX(i)); add(I.getX(i + 1)); add(I.getX(i + 2));
+      if (!box.containsPoint(c.divideScalar(3))) keep.push(I.getX(i), I.getX(i + 1), I.getX(i + 2));
+    }
+    if (keep.length < I.count) o.geometry.setIndex(keep);
+  });
+}
+// A wall between the player's head and the camera: the camera comes in front of it.
+const _camDir = new THREE.Vector3();
+function keepCamOut(from, cam) {
+  _camDir.subVectors(cam, from);
+  const len = _camDir.length();
+  if (len < 1e-4) return;
+  _camDir.divideScalar(len);
+  const t = solids.ray(from, _camDir, len + 0.25);
+  if (t < len + 0.25) cam.copy(from).addScaledVector(_camDir, Math.max(0.1, t - 0.25));
+}
 function rayTarget(out, from, dir) {
-  let d = 250;
+  let d = Math.min(250, solids.ray(from, dir, 250));
   if (dir.y < -1e-3) d = Math.min(d, -from.y / dir.y);
   return out.copy(from).addScaledVector(dir, d);
 }
@@ -1220,6 +1266,7 @@ function updatePlay(dt) {
   pivot.addScaledVector(right, sideOffset + hero.peek * 0.45); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = Math.max(aimFromCam.y, 0.3);
+  keepCamOut(orbitCentre, aimFromCam);
   // Free look: orbit round the player (centred, a little further out); eases back when it ends.
   freeK += ((freeLook ? 1 : 0) - freeK) * (1 - Math.exp(-8 * dt));
   if (!freeLook) { const e = 1 - Math.exp(-7 * dt); freeYaw -= freeYaw * e; freePitch -= freePitch * e; }
@@ -1229,6 +1276,7 @@ function updatePlay(dt) {
     pivot.lerp(orbitCentre, freeK);
     camera.position.copy(pivot).addScaledVector(camDir, -(dist + 1.1 * freeK));
     camera.position.y = Math.max(camera.position.y, 0.3);
+    keepCamOut(orbitCentre, camera.position);
     camera.lookAt(pivot.addScaledVector(camDir, 10));
   } else {
     camera.position.copy(aimFromCam);
@@ -1334,11 +1382,9 @@ function fire(inp) {
       _up2.crossVectors(_side, base);
       shotDir.addScaledVector(_side, Math.cos(a) * r).addScaledVector(_up2, Math.sin(a) * r).normalize();
     }
-    let hit = null;
-    if (shotDir.y < -1e-3) {
-      const t = -muzzlePos.y / shotDir.y;
-      if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
-    }
+    let hit = null, t = solids.ray(muzzlePos, shotDir, 300); // walls first, then the ground
+    if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
+    if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
     gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1 });
   }
   if (G.pump) hero.pump();

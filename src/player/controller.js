@@ -54,6 +54,7 @@ export class PlayerController {
     this.state = '';
     this.exert = 0; // 0..1, out of breath after sprinting
     this._turning = false;
+    this.solids = null; // houses: walls stop the player, floors and stairs carry them (world/solids.js)
   }
 
   // camYaw: direction the camera looks, as a character yaw (0 = +Z).
@@ -150,6 +151,7 @@ export class PlayerController {
       const speed = SPEED[gait] * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
+      this.solids?.push(root.position, this.crouched);
       // Direction relative to where the character faces -> which 8-way clip.
       const ang = Math.atan2(mx, my) + (this.facing - camYaw);
       dirName = DIRS[((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8];
@@ -159,15 +161,22 @@ export class PlayerController {
     }
 
     // ---- vertical --------------------------------------------------------------------
+    // On a floor: up a step, down a step, or off the edge.
+    if (this.grounded && this.solids) {
+      const g = this.solids.ground(root.position.x, root.position.z, root.position.y);
+      if (g >= root.position.y - 0.3) root.position.y = g;
+      else { this.grounded = false; this.vy = 0; this._peakY = root.position.y; }
+    }
     if (!this.grounded) {
+      const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
       this.vy -= GRAVITY * dt;
       root.position.y += this.vy * dt;
       this._peakY = Math.max(this._peakY, root.position.y);
-      if (root.position.y <= 0) {
-        root.position.y = 0;
+      if (root.position.y <= floor) {
+        root.position.y = floor;
         this.vy = 0;
         this.grounded = true;
-        const fell = this._peakY;
+        const fell = this._peakY - floor;
         this._peakY = 0;
         this.onLand?.(fell); // how far it fell (fall damage)
         if (this.dead) return;

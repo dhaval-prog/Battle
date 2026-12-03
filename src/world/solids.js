@@ -1,0 +1,172 @@
+// Solid map pieces (houses): their triangles, kept in a grid on the ground, so the player
+// can't walk through walls, stands on floors and stairs, and shots and the camera stop at them.
+import * as THREE from 'three';
+
+const CELL = 2; // grid cell, metres
+const STEP = 0.45; // anything lower than this under the feet is stepped up onto
+const KNEE = 0.65; // walls lower than this don't stop the body (two stair steps ahead stay passable)
+const RADIUS = 0.3; // the player's body
+const BODY = [0.45, 0.95, 1.45]; // heights of the body spheres above the feet
+
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _p = new THREE.Vector3();
+const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _h = new THREE.Vector3(), _s = new THREE.Vector3(), _q = new THREE.Vector3();
+const _tri = new THREE.Triangle();
+const key = (x, z) => (x + 32768) * 65536 + (z + 32768);
+const AXES = ['x', 'y', 'z'];
+const BODY_LOW = BODY.slice(0, 2);
+
+export class Solids {
+  constructor() {
+    this.pos = []; // 9 floats per triangle
+    this.kind = []; // 0 wall, 1 floor (faces up or down)
+    this.top = []; // highest point of each triangle
+    this.cells = new Map();
+    this.box = new THREE.Box3();
+    this._stamp = new Uint32Array(0);
+    this._mark = 0;
+  }
+
+  // Adds every mesh under `obj` (placed in the scene, matrices up to date).
+  add(obj) {
+    obj.updateMatrixWorld(true);
+    obj.traverse((m) => {
+      if (!m.isMesh) return;
+      const g = m.geometry, P = g.attributes.position, I = g.index;
+      const n = I ? I.count : P.count;
+      for (let i = 0; i < n; i += 3) {
+        const ia = I ? I.getX(i) : i, ib = I ? I.getX(i + 1) : i + 1, ic = I ? I.getX(i + 2) : i + 2;
+        _a.fromBufferAttribute(P, ia).applyMatrix4(m.matrixWorld);
+        _b.fromBufferAttribute(P, ib).applyMatrix4(m.matrixWorld);
+        _c.fromBufferAttribute(P, ic).applyMatrix4(m.matrixWorld);
+        _e1.subVectors(_b, _a); _e2.subVectors(_c, _a); _h.crossVectors(_e1, _e2);
+        const area = _h.length();
+        if (area < 1e-6) continue;
+        const id = this.kind.length;
+        this.pos.push(_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, _c.x, _c.y, _c.z);
+        this.kind.push(Math.abs(_h.y / area) > 0.6 ? 1 : 0);
+        this.top.push(Math.max(_a.y, _b.y, _c.y));
+        this.box.expandByPoint(_a).expandByPoint(_b).expandByPoint(_c);
+        const x0 = Math.floor(Math.min(_a.x, _b.x, _c.x) / CELL), x1 = Math.floor(Math.max(_a.x, _b.x, _c.x) / CELL);
+        const z0 = Math.floor(Math.min(_a.z, _b.z, _c.z) / CELL), z1 = Math.floor(Math.max(_a.z, _b.z, _c.z) / CELL);
+        for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+          const k = key(x, z);
+          (this.cells.get(k) || this.cells.set(k, []).get(k)).push(id);
+        }
+      }
+    });
+    this._stamp = new Uint32Array(this.kind.length);
+  }
+
+  _load(id, a, b, c) {
+    const p = this.pos, o = id * 9;
+    a.set(p[o], p[o + 1], p[o + 2]); b.set(p[o + 3], p[o + 4], p[o + 5]); c.set(p[o + 6], p[o + 7], p[o + 8]);
+  }
+
+  // Each triangle in the cells round (x, z) within r, once.
+  _near(x, z, r, fn) {
+    if (!this.kind.length) return;
+    const m = ++this._mark;
+    for (let cx = Math.floor((x - r) / CELL); cx <= Math.floor((x + r) / CELL); cx++) {
+      for (let cz = Math.floor((z - r) / CELL); cz <= Math.floor((z + r) / CELL); cz++) {
+        const list = this.cells.get(key(cx, cz));
+        if (list) for (const id of list) if (this._stamp[id] !== m) { this._stamp[id] = m; fn(id); }
+      }
+    }
+  }
+
+  // Height of the floor under (x, z): the highest one no more than a step above y (0, the field, if none).
+  ground(x, z, y) {
+    let best = 0;
+    this._near(x, z, 0, (id) => {
+      if (!this.kind[id]) return;
+      this._load(id, _a, _b, _c);
+      const t = rayTri(_p.set(x, y + STEP, z), _q.set(0, -1, 0), _a, _b, _c);
+      if (t !== null) best = Math.max(best, y + STEP - t);
+    });
+    return best;
+  }
+
+  // Pushes the body standing at `pos` (feet) out of the walls. Returns true if it touched one.
+  push(pos, crouched = false) {
+    if (!this.kind.length || pos.x < this.box.min.x - 1 || pos.x > this.box.max.x + 1 || pos.z < this.box.min.z - 1 || pos.z > this.box.max.z + 1) return false;
+    let touched = false;
+    for (let it = 0; it < 3; it++) {
+      let moved = false;
+      for (const h of crouched ? BODY_LOW : BODY) {
+        _s.set(pos.x, pos.y + h, pos.z);
+        this._near(pos.x, pos.z, RADIUS, (id) => {
+          if (this.kind[id] || this.top[id] < pos.y + KNEE) return; // floors, and what is stepped onto
+          this._load(id, _a, _b, _c);
+          _tri.set(_a, _b, _c).closestPointToPoint(_s, _q);
+          const dx = _s.x - _q.x, dz = _s.z - _q.z, dy = _s.y - _q.y;
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 >= RADIUS * RADIUS) return;
+          const flat = Math.hypot(dx, dz);
+          if (flat < 1e-5) return;
+          const k = (Math.sqrt(RADIUS * RADIUS - dy * dy) - flat) / flat;
+          if (k <= 0) return;
+          pos.x += dx * k; pos.z += dz * k; _s.x = pos.x; _s.z = pos.z;
+          moved = touched = true;
+        });
+      }
+      if (!moved) break;
+    }
+    return touched;
+  }
+
+  // Distance along the ray (dir normalised) to the first triangle within max, or Infinity.
+  ray(from, dir, max = 300) {
+    if (!this.kind.length) return Infinity;
+    // Only the part of the ray inside the solids' box needs looking at.
+    const box = this.box;
+    let t0 = 0, t1 = max;
+    for (const ax of AXES) {
+      const o = from[ax], d = dir[ax], lo = box.min[ax] - 0.01, hi = box.max[ax] + 0.01;
+      if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) return Infinity; continue; }
+      let a = (lo - o) / d, b = (hi - o) / d;
+      if (a > b) { const t = a; a = b; b = t; }
+      t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+      if (t0 > t1) return Infinity;
+    }
+    // Walk the grid cells the ray crosses.
+    const m = ++this._mark;
+    let best = Infinity;
+    const sx = from.x + dir.x * t0, sz = from.z + dir.z * t0;
+    let cx = Math.floor(sx / CELL), cz = Math.floor(sz / CELL);
+    const stepX = dir.x > 0 ? 1 : -1, stepZ = dir.z > 0 ? 1 : -1;
+    const dtX = Math.abs(dir.x) > 1e-9 ? CELL / Math.abs(dir.x) : Infinity, dtZ = Math.abs(dir.z) > 1e-9 ? CELL / Math.abs(dir.z) : Infinity;
+    let tX = Math.abs(dir.x) > 1e-9 ? t0 + ((dir.x > 0 ? (cx + 1) * CELL - sx : sx - cx * CELL) / Math.abs(dir.x)) : Infinity;
+    let tZ = Math.abs(dir.z) > 1e-9 ? t0 + ((dir.z > 0 ? (cz + 1) * CELL - sz : sz - cz * CELL) / Math.abs(dir.z)) : Infinity;
+    let t = t0;
+    for (let guard = 0; t <= t1 && t <= best && guard < 4096; guard++) {
+      const list = this.cells.get(key(cx, cz));
+      if (list) for (const id of list) {
+        if (this._stamp[id] === m) continue;
+        this._stamp[id] = m;
+        this._load(id, _a, _b, _c);
+        const d = rayTri(from, dir, _a, _b, _c);
+        if (d !== null && d < best && d <= max) best = d;
+      }
+      if (tX < tZ) { t = tX; tX += dtX; cx += stepX; } else { t = tZ; tZ += dtZ; cz += stepZ; }
+    }
+    return best;
+  }
+}
+
+const _m1 = new THREE.Vector3(), _m2 = new THREE.Vector3(), _mh = new THREE.Vector3(), _ms = new THREE.Vector3(), _mq = new THREE.Vector3();
+// Möller–Trumbore, both faces; distance along dir or null.
+function rayTri(o, d, a, b, c) {
+  _m1.subVectors(b, a); _m2.subVectors(c, a);
+  _mh.crossVectors(d, _m2);
+  const det = _m1.dot(_mh);
+  if (Math.abs(det) < 1e-9) return null;
+  const f = 1 / det;
+  _ms.subVectors(o, a);
+  const u = f * _ms.dot(_mh);
+  if (u < 0 || u > 1) return null;
+  _mq.crossVectors(_ms, _m1);
+  const v = f * d.dot(_mq);
+  if (v < 0 || u + v > 1) return null;
+  const t = f * _m2.dot(_mq);
+  return t > 1e-4 ? t : null;
+}
