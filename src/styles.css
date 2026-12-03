@@ -271,3 +271,5 @@ body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .
 .act.fire { background: rgba(8,8,8,.78); border: 3px solid #f2e33a; color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.6); }
 .act.fire .fire-img { width: 62%; height: 62%; filter: none; pointer-events: none; -webkit-user-drag: none; }
 .act.fire.on { background: rgba(8,8,8,.9); border-color: #fff36a; box-shadow: 0 0 0 3px rgba(242,227,58,.45), 0 0 16px rgba(242,227,58,.7); }
+/* Peek: the player's leaning-soldier picture (mirrored for left). */
+.act.peek .peek-img { width: 30px; height: 30px; }
