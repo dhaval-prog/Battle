@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import STAIRS from './stairs.json'; // found by tools/stairs.mjs
 
 const AREA = 75; // houses stand within ±75 m of the middle
 const CLEAR = 14; // nothing within 14 m of the start (the player starts in the open)
@@ -30,6 +31,76 @@ function worldPositions(geo, m) {
   g.setAttribute('position', new THREE.BufferAttribute(a, 3));
   if (geo.index) g.setIndex(Array.from(geo.index.array));
   return g;
+}
+
+// Concrete for the stairs: grey with a little grain and stains.
+let concreteTex = null;
+function concrete() {
+  if (concreteTex) return concreteTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#8d8a84';
+  g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 1600; i++) {
+    const v = 110 + Math.random() * 60;
+    g.fillStyle = `rgba(${v},${v - 3},${v - 8},${0.25 + Math.random() * 0.3})`;
+    g.fillRect(Math.random() * 128, Math.random() * 128, 1 + Math.random() * 2, 1 + Math.random() * 2);
+  }
+  for (let i = 0; i < 6; i++) {
+    g.fillStyle = 'rgba(60,55,48,0.12)';
+    g.beginPath();
+    g.arc(Math.random() * 128, Math.random() * 128, 6 + Math.random() * 18, 0, Math.PI * 2);
+    g.fill();
+  }
+  concreteTex = new THREE.CanvasTexture(c);
+  concreteTex.colorSpace = THREE.SRGBColorSpace;
+  concreteTex.wrapS = concreteTex.wrapT = THREE.RepeatWrapping;
+  return concreteTex;
+}
+const STAIR_DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+// The stairs of one house (its own frame): solid concrete steps, and a pipe handrail along the
+// side away from the house. Returns { solid, rail } geometries (or null).
+function stairGeometry(flights, houseSize) {
+  const solid = [], rail = [];
+  for (const f of flights) {
+    const [dx, dz] = STAIR_DIRS[f.dir];
+    for (let i = 0; i < f.steps; i++) {
+      const a = (i + 0.5) * f.run, top = f.y0 + (f.rise ? (i + 1) * f.rise : 0) + (f.rise ? 0 : 0.0001);
+      const h = Math.max(0.05, top);
+      const box = new THREE.BoxGeometry(dx ? f.run : f.width, h, dz ? f.run : f.width);
+      // World-sized texture: 1 repeat per metre.
+      const uv = box.attributes.uv;
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * (dx ? f.run : f.width), uv.getY(k) * h);
+      box.translate(f.x + dx * a, h / 2, f.z + dz * a);
+      solid.push(box);
+    }
+    if (f.landing) continue;
+    // Handrail on the side further from the middle of the house, 0.9 m above the steps.
+    const sx = dz, sz = dx; // a side of the flight
+    const len = f.steps * f.run;
+    const midX = f.x + dx * len / 2, midZ = f.z + dz * len / 2;
+    const sgn = (midX + sx * 0.5) ** 2 + (midZ + sz * 0.5) ** 2 > (midX - sx * 0.5) ** 2 + (midZ - sz * 0.5) ** 2 ? 1 : -1;
+    const ox = sx * sgn * (f.width / 2 - 0.04), oz = sz * sgn * (f.width / 2 - 0.04);
+    const p0 = new THREE.Vector3(f.x + ox, f.y0 + 0.9, f.z + oz);
+    const p1 = new THREE.Vector3(f.x + dx * len + ox, f.y0 + f.steps * f.rise + 0.9, f.z + dz * len + oz);
+    const pipe = (a, b, r) => {
+      const d = b.clone().sub(a), l = d.length();
+      const c = new THREE.CylinderGeometry(r, r, l, 6);
+      c.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
+      c.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+      for (const k of Object.keys(c.attributes)) if (k !== 'position' && k !== 'normal') c.deleteAttribute(k);
+      rail.push(c);
+    };
+    pipe(p0, p1, 0.022);
+    for (let i = 0; i <= f.steps; i += 4) {
+      const t = Math.min(i, f.steps) / f.steps;
+      const top = p0.clone().lerp(p1, t);
+      pipe(top.clone().setY(top.y - 0.9), top, 0.016);
+    }
+  }
+  if (!solid.length) return null;
+  return { solid: mergeGeometries(solid), rail: rail.length ? mergeGeometries(rail) : null };
 }
 
 function rng(seed) {
@@ -71,6 +142,8 @@ export class Ruins {
     const sizes = houses.map((h) => h.userData.size ?? [8, 8, 8]);
     this.places = layout(sizes);
     const geos = [];
+    const stairMat = new THREE.MeshStandardMaterial({ map: concrete(), roughness: 0.95, metalness: 0 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x3b3d40, roughness: 0.6, metalness: 0.6 });
     houses.forEach((h, i) => {
       const at = this.places[i];
       if (!at) return;
@@ -99,6 +172,16 @@ export class Ruins {
       _m.copy(from.matrixWorld);
       if (src) _m.premultiply(holder.matrixWorld); // the collision scene isn't in the world
       geos.push(worldPositions(from.geometry, _m));
+      // Its stairs (and entry steps), solid too.
+      const st = STAIRS[h.name]?.length ? stairGeometry(STAIRS[h.name], sizes[i]) : null;
+      if (st) {
+        const steps = new THREE.Mesh(st.solid, stairMat);
+        steps.castShadow = steps.receiveShadow = true;
+        holder.add(steps);
+        if (st.rail) holder.add(new THREE.Mesh(st.rail, railMat));
+        holder.updateMatrixWorld(true);
+        geos.push(worldPositions(st.solid, holder.matrixWorld));
+      }
     });
     scene.add(this.group);
     this.group.updateMatrixWorld(true);
