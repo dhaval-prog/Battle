@@ -11,17 +11,22 @@ npm run dev
 
 Open http://localhost:5173. Viewer mode lets you orbit the soldier and switch animations; **Walk around** gives third-person WASD + mouse look.
 
+## Controls
+
+- **Desktop:** WASD move · Shift sprint · Alt walk · C crouch · Space jump · left mouse fire · right mouse aim · R reload · G grenade
+- **Phone:** left thumb joystick (push to the edge to sprint), right thumb look, buttons for fire / aim / jump / crouch / reload / grenade
+
 ## Adding Mixamo models / animations
 
-1. Download from Mixamo as FBX Binary, 30 fps, keyframe reduction none ("In Place" for locomotion).
-2. Put the files in `raw/` (git-ignored): `character.fbx`, `rifle_idle.fbx`, `rifle_run.fbx`, …
-3. Add the clip to the `clips` list in `tools/convert.mjs`, start `npx vite`, then run `node tools/convert.mjs`.
-   This writes `public/models/soldier.glb` (character + all clips, textures shrunk to 1024px).
+1. Download from Mixamo as FBX Binary, 30 fps, keyframe reduction none ("Without Skin" for animations).
+2. Put the character in `raw/character.fbx` and the animations in `raw/anims/` (git-ignored). The file name becomes the clip name (`run forward left.fbx` -> `run_forward_left`).
+3. Start `npx vite`, then run `node tools/convert.mjs`. This writes `public/models/soldier.glb` (character + every clip, textures shrunk to 1024px).
 
 ## Roadmap
 
 1. ~~Soldier model + idle/run on an empty field~~
-2. Field: terrain, buildings, cover
-3. Shooting, health, more animations (walk, crouch, aim, fire, death)
-4. CPU bots filling the 20 slots
-5. Login + multiplayer (Vercel + realtime service)
+2. ~~Full rifle animation set: 8-way walk/run/sprint, crouch, jump, aim, fire, reload, grenade, deaths~~
+3. Field: terrain, buildings, cover
+4. Bullets, health, damage, death
+5. CPU bots filling the 20 slots
+6. Login + multiplayer (Vercel + realtime service)

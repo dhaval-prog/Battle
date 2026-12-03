@@ -29,3 +29,34 @@ body.touch #clickToLook { display: none; }
 }
 .joy-base { position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.35); pointer-events: none; }
 .joy-knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(255,255,255,.55); }
+
+/* ---- animation browser ---- */
+#panel { max-width: min(420px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+#panel .wrap { flex-wrap: wrap; gap: 6px; }
+#panel .wrap button { padding: 6px 10px; font-size: 13px; min-height: 0; }
+.clips { display: flex; flex-wrap: wrap; gap: 6px; overflow-y: auto; max-height: 34dvh; }
+.clips button { padding: 6px 10px; font-size: 13px; min-height: 0 !important; text-transform: capitalize; }
+body.touch .clips button, body.touch #panel .wrap button { font-size: 14px; padding: 8px 11px; }
+@media (max-width: 520px) { .clips { max-height: 22dvh; } }
+@media (max-height: 500px) { #panel { padding: 10px; gap: 8px; } .clips { max-height: 30dvh; } #panel .title { display: none; } }
+
+/* ---- play HUD ---- */
+#crosshair { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); color: rgba(255,255,255,.85); font-size: 26px; font-weight: 300; text-shadow: 0 0 3px #000; pointer-events: none; }
+.state { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); color: #fff; font-size: 12px; background: rgba(0,0,0,.35); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
+#actions { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); width: 230px; height: 230px; pointer-events: none; }
+.act { position: absolute; pointer-events: auto; border-radius: 50%; width: 62px; height: 62px; padding: 0 !important; font-size: 11px !important; font-weight: 700; letter-spacing: .04em; background: rgba(0,0,0,.35); border: 2px solid rgba(255,255,255,.45); color: #fff; touch-action: none; }
+.act.on { background: #d9c98f; color: #1b1b12; }
+.act.fire { width: 86px; height: 86px; right: 0; bottom: 30px; background: rgba(201,84,46,.75); font-size: 14px !important; }
+.act.fire.on { background: #ff6a3a; color: #fff; }
+.act.aim { right: 96px; bottom: 116px; }
+.act.jump { right: 0; bottom: 128px; }
+.act.crouch { right: 96px; bottom: 42px; }
+.act.reload { right: 168px; bottom: 0; width: 54px; height: 54px; font-size: 9px !important; }
+.act.grenade { right: 168px; bottom: 82px; width: 54px; height: 54px; font-size: 20px !important; }
+body.touch #playHud .help.touch-only { bottom: auto; top: calc(14px + env(safe-area-inset-top)); }
+@media (max-height: 500px) {
+  body.touch #panel { max-width: 360px; }
+  body.touch #panel button { font-size: 12px; padding: 5px 9px; min-height: 0; }
+  body.touch #panel #playBtn { font-size: 14px; padding: 9px; }
+  body.touch .clips { max-height: 32dvh; }
+}

@@ -27,6 +27,10 @@ window.convert = async ({ character, clips, maxTex }) => {
     const a = await load(url);
     const clip = a.animations[0];
     clip.name = name;
+    // Only rotations matter for a shared skeleton (plus the hips' position);
+    // dropping the rest makes the file far smaller.
+    clip.tracks = clip.tracks.filter((t) => t.name.endsWith('.quaternion') || /Hips\.position$/.test(t.name));
+    clip.optimize();
     model.animations.push(clip);
   }
   model.traverse((c) => {

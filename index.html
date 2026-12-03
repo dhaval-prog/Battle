@@ -18,18 +18,25 @@
     <canvas id="game"></canvas>
     <div id="loading">Loading soldier… <span id="loadPct">0%</span></div>
     <div id="panel" class="hidden">
-      <div class="title">BATTLE · model test</div>
-      <div class="row">
-        <button data-anim="idle" class="active">Rifle idle</button>
-        <button data-anim="run">Rifle run</button>
-      </div>
+      <div class="title">BATTLE · animations</div>
+      <div id="groups" class="row wrap"></div>
+      <div id="clips" class="clips"></div>
       <button id="playBtn" class="primary">▶ Walk around</button>
     </div>
     <div id="playHud" class="hidden">
-      <div class="help desktop-only">WASD move · Mouse look · Esc to release mouse</div>
-      <div class="help touch-only">Left thumb: move · Right thumb: look</div>
-      <button id="backBtn">⟵ Back to viewer</button>
+      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · G grenade · Esc release mouse</div>
+      <button id="backBtn">⟵ Back</button>
       <div id="clickToLook" class="hidden">Click to look around</div>
+      <div id="state" class="state"></div>
+      <div id="actions" class="touch-only">
+        <button data-act="fire" class="act fire">FIRE</button>
+        <button data-act="aim" class="act aim">AIM</button>
+        <button data-act="jump" class="act jump">JUMP</button>
+        <button data-act="crouch" class="act crouch">CROUCH</button>
+        <button data-act="reload" class="act reload">RELOAD</button>
+        <button data-act="grenade" class="act grenade">💣</button>
+      </div>
+      <div id="crosshair">+</div>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>
