@@ -2,8 +2,10 @@
 // tap "Walk around" to control them (keyboard + mouse, or touch on phones).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
+import { Ruins } from './world/ruins.js';
 import { createTouchControls } from './ui/touch.js';
 import { createInventory } from './ui/inventory.js';
 import { Loot } from './world/loot.js';
@@ -24,7 +26,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { play } from './fx/audio.js';
-import { Grenades } from './weapons/grenades.js';
+import { Grenades, setGrenadeWorld } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
 
@@ -183,6 +185,8 @@ function previewClip(name) {
 }
 
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder); // the ruins are meshopt-compressed
+let ruins = null; // the ruined houses (solid), or null if they didn't load
 const setPct = (e) => {
   // Compressed downloads don't say their size: show how much has arrived instead.
   document.getElementById('loadPct').textContent = e.total ? Math.round((e.loaded / e.total) * 100) + '%' : (e.loaded / 1e6).toFixed(1) + ' MB';
@@ -216,7 +220,14 @@ Promise.all([
   loader.loadAsync('/models/armour.glb').then((g) => g.scene).catch(() => null),
   // The second gun, carried on the back.
   loader.loadAsync('/models/shotgun.glb').then((g) => { const m = g.scene.getObjectByName('shotgun') || g.scene; m.scale.multiplyScalar(SHOTGUN_SIZE); return m; }).catch(() => null),
-]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun]) => {
+  // The map: ruined houses (more detail and a sharper texture on high graphics), and the simple
+  // copy they collide with. Without them the field stays empty.
+  Promise.all([loader.loadAsync(HD ? '/models/ruins-hd.glb' : '/models/ruins.glb'), loader.loadAsync('/models/ruins-col.glb')])
+    .then(([v, c]) => new Ruins(scene, v.scene, c.scene)).catch((e) => { console.warn('ruins', e); return null; }),
+]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun, map]) => {
+  ruins = map;
+  gunFx.setWorld(ruins);
+  setGrenadeWorld(ruins);
   hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: HIGH ? 'high' : 'low' });
   const armourPics = armour ? gearPictures(armour) : {};
   // What a dropped item looks like on the ground.
@@ -269,6 +280,7 @@ Promise.all([
   viewerHome();
   ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
   ctl.vitals = vitals;
+  ctl.world = ruins;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); hero.wounds?.clearBlood(); buzz(25); }; // blood gone, the tears stay
   ctl.onHealCancel = () => hero.cancelBandage();
   ctl.onDryFire = () => { play('click', { volume: 0.5, rate: 1.2, wet: 0.03, echo: 0 }); buzz(8); }; // shotgun empty: click
@@ -729,7 +741,8 @@ const _hitV = new THREE.Vector3(), _hitFrom = new THREE.Vector3();
 function blast(at) {
   if (!ctl || ctl.dead || mode !== 'play') return;
   const chest = hero.root.position.clone().setY(hero.root.position.y + (ctl.crouched ? 0.7 : 1.1));
-  const d = blastDamage(chest.distanceTo(at));
+  // A wall between the blast and the player takes most of it.
+  const d = blastDamage(chest.distanceTo(at)) * (ruins && !ruins.clear(at, chest) ? 0.25 : 1);
   if (d > 0) hurt(d, { why: 'grenade', from: at });
 }
 
@@ -797,7 +810,15 @@ function dropAt() {
   // In front of the character, a little to one side, so things don't land on each other.
   const ry = hero.root.rotation.y, n = loot.near(hero.root.position, 1.2).length;
   const fwd = 0.7 + (n % 3) * 0.12, side = ((n % 2) ? 1 : -1) * (0.15 + 0.12 * n);
-  return new THREE.Vector3(hero.root.position.x + Math.sin(ry) * fwd + Math.cos(ry) * side, 0, hero.root.position.z + Math.cos(ry) * fwd - Math.sin(ry) * side);
+  const p = hero.root.position;
+  const at = new THREE.Vector3(p.x + Math.sin(ry) * fwd + Math.cos(ry) * side, 0, p.z + Math.cos(ry) * fwd - Math.sin(ry) * side);
+  if (ruins) {
+    // Not through a wall: then it drops at the feet. It lies on the floor there (or the field).
+    const chest = p.clone().setY(p.y + 0.8);
+    if (!ruins.clear(chest, at.clone().setY(p.y + 0.8))) at.set(p.x, 0, p.z);
+    at.y = ruins.groundAt(at.x, at.z, p.y + 0.5);
+  }
+  return at;
 }
 function dropFromBag(slot) {
   if (!loot || !ctl || ctl.dead || mode !== 'play') return false;
@@ -1028,11 +1049,25 @@ const sightAmmo = sightEl.querySelector('.s-ammo');
 const hitMarkEl = document.getElementById('hitMark');
 const crossEl = document.getElementById('crosshair');
 let dotX = 0, dotY = 0;
-// Where the ray from `from` along `dir` meets the ground (or 250 m away).
+// Where the ray from `from` along `dir` meets the ground or a wall (or 250 m away).
 function rayTarget(out, from, dir) {
   let d = 250;
   if (dir.y < -1e-3) d = Math.min(d, -from.y / dir.y);
+  const wall = ruins?.raycast(from, dir, d);
+  if (wall) d = wall.distance;
   return out.copy(from).addScaledVector(dir, d);
+}
+// The camera never goes into or behind a wall: if one is between the player's head and where the
+// camera would be, it comes in to just in front of the wall.
+const _camRay = new THREE.Vector3();
+let camClose = false; // a wall pushed the camera right up to the head: the head is hidden
+function keepCameraOut(pos, from) {
+  if (!ruins) return;
+  _camRay.subVectors(pos, from);
+  const len = _camRay.length();
+  if (len < 1e-3) return;
+  const hit = ruins.raycast(from, _camRay.divideScalar(len), len + 0.25);
+  if (hit) pos.copy(from).addScaledVector(_camRay, Math.max(0.05, hit.distance - 0.25));
 }
 // A short X on the aim point when a shot hits someone; pellets: how many of a shotgun's pellets hit
 // (more pellets, a bigger, longer X).
@@ -1052,7 +1087,7 @@ function hitMark(pellets = 1) {
 // Runs after the character has moved (so the camera sits exactly behind the sight this frame).
 function placeCamera() {
   const vs = viewSight(), S = SIGHTS[vs];
-  hero.setFirstPerson(ads > 0.55 && !S.back); // the red-dot view sits behind the head
+  hero.setFirstPerson((ads > 0.55 && !S.back) || camClose); // the red-dot view sits behind the head; so does a camera pushed in by a wall
   // Looking down the 4x scope: the scope picture replaces the rifle.
   const scoped = vs === '4x' && ads > 0.85;
   hero.hideRifle(scoped);
@@ -1199,6 +1234,7 @@ function updatePlay(dt) {
   pivot.addScaledVector(right, sideOffset + hero.peek * 0.45); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = Math.max(aimFromCam.y, 0.3);
+  keepCameraOut(aimFromCam, orbitCentre);
   // Free look: orbit round the player (centred, a little further out); eases back when it ends.
   freeK += ((freeLook ? 1 : 0) - freeK) * (1 - Math.exp(-8 * dt));
   if (!freeLook) { const e = 1 - Math.exp(-7 * dt); freeYaw -= freeYaw * e; freePitch -= freePitch * e; }
@@ -1208,12 +1244,14 @@ function updatePlay(dt) {
     pivot.lerp(orbitCentre, freeK);
     camera.position.copy(pivot).addScaledVector(camDir, -(dist + 1.1 * freeK));
     camera.position.y = Math.max(camera.position.y, 0.3);
+    keepCameraOut(camera.position, orbitCentre);
     camera.lookAt(pivot.addScaledVector(camDir, 10));
   } else {
     camera.position.copy(aimFromCam);
     camera.lookAt(pivot.addScaledVector(lookDir, 10));
   }
   thirdPos.copy(camera.position);
+  camClose = camera.position.distanceTo(orbitCentre) < 0.6;
   // Where the crosshair points: the ground, or far away into the sky (seen
   // from the eye behind the sight when aiming through it).
   rayTarget(aimPoint, rayFrom.lerpVectors(aimFromCam, lastEye, ads), aimRay.copy(lookDir));
@@ -1313,12 +1351,14 @@ function fire(inp) {
       _up2.crossVectors(_side, base);
       shotDir.addScaledVector(_side, Math.cos(a) * r).addScaledVector(_up2, Math.sin(a) * r).normalize();
     }
-    let hit = null;
-    if (shotDir.y < -1e-3) {
-      const t = -muzzlePos.y / shotDir.y;
-      if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
-    }
-    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1 });
+    // The first thing in the way: a wall or floor of the ruins, or the field.
+    let hit = null, normal = UP_V;
+    let far = 300;
+    if (shotDir.y < -1e-3) far = Math.min(far, -muzzlePos.y / shotDir.y);
+    const wall = ruins?.raycast(muzzlePos, shotDir, far);
+    if (wall) { hit = shotHit.copy(wall.point); normal = wall.normal; }
+    else if (far < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, far);
+    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1, normal });
   }
   if (G.pump) hero.pump();
   if (G.punch) fovPunch = G.punch;
@@ -1362,8 +1402,9 @@ function tick(dt, render = true) {
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
     const h = hero.root.position.y;
-    blob.position.set(hero.root.position.x, 0.01, hero.root.position.z);
-    blob.material.opacity = Math.max(0, 1 - h * 0.8);
+    const fy = ctl?.floorY ?? 0; // the blob shadow lies on what's underneath
+    blob.position.set(hero.root.position.x, fy + 0.01, hero.root.position.z);
+    blob.material.opacity = Math.max(0, 1 - (h - fy) * 0.8);
   }
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
   if (!render) return;
@@ -1388,4 +1429,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };
+window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get ruins() { return ruins; } };

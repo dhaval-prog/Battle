@@ -102,7 +102,8 @@ export class Effects {
     this.items.push({ obj, life, age: 0, update, done });
   }
 
-  explode(pos, camera) {
+  // surface: { point, normal } of a floor or wall of the ruins under it (else the mark is on the field).
+  explode(pos, camera, surface = null) {
     const P = (x = 0, y = 0, z = 0) => new THREE.Vector3(pos.x + x, pos.y + y, pos.z + z);
 
     // Flash: one huge, very bright fire frame.
@@ -197,7 +198,7 @@ export class Effects {
     this._add(glow, 1.1, (a) => { if (this._lightGen === owner) glow.intensity = 25 * Math.pow(1 - a / 1.1, 1.5); },
       () => { if (this._lightGen === owner) glow.intensity = 0; });
 
-    this.scorch.add(pos, rand(3, 3.8));
+    this.scorch.add(surface ? surface.point : pos, rand(3, 3.8), surface?.normal ?? null);
 
     // Shake + sound fall off with distance from the camera.
     const dist = camera ? camera.position.distanceTo(pos) : 10;

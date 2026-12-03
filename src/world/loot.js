@@ -10,7 +10,7 @@ export class Loot {
     this.items = []; // { id, kind, label, data, obj, at }
   }
 
-  // Put a copy of `model` on the ground at `at` (world; y ignored), turned by `yaw`.
+  // Put a copy of `model` on the ground at `at` (world; y: the height of the floor), turned by `yaw`.
   // size: longest side in metres (else the model's own size).
   drop({ kind, label, data = {}, model, at, yaw = 0, size = null }) {
     const holder = new THREE.Group();
@@ -34,7 +34,7 @@ export class Loot {
       lay.position.set(-c.x, -box.min.y + 0.003, -c.z);
       holder.add(lay);
     }
-    holder.position.set(at.x, 0, at.z);
+    holder.position.set(at.x, at.y ?? 0, at.z); // the field, or a floor of the ruins
     holder.rotation.y = yaw;
     this.scene.add(holder);
     const item = { id: nextId++, kind, label, data, obj: holder, at: holder.position.clone() };
@@ -42,11 +42,11 @@ export class Loot {
     return item;
   }
 
-  // Items within `r` metres of `pos` (ground distance), nearest first.
+  // Items within `r` metres of `pos` (ground distance, on about the same floor), nearest first.
   near(pos, r = 1.6) {
     return this.items
       .map((it) => ({ it, d: Math.hypot(it.at.x - pos.x, it.at.z - pos.z) }))
-      .filter((x) => x.d < r)
+      .filter((x) => x.d < r && Math.abs(x.it.at.y - pos.y) < 1.2)
       .sort((a, b) => a.d - b.d)
       .map((x) => x.it);
   }
