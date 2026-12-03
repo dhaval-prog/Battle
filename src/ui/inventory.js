@@ -1,8 +1,11 @@
 // The bag: an inventory panel over a blurred game. Three groups of tiles:
-//   RESOURCES       cash · helmet (tap: take off / put on) · body armour worn (level 1 vest, 2 vest + gloves)
-//   LOADOUT ITEMS   rifle in hand · second gun (empty for now) · grenades · two empty slots
+//   RESOURCES       cash · helmet (tap: take off / put on) · body armour worn (level 1 vest,
+//                   2 vest + gloves; long press: Remove, and it is thrown on the ground)
+//   LOADOUT ITEMS   rifle in hand · second gun (empty for now) · grenades (tap: get one ready
+//                   to throw) · two empty slots
 //   SMALL BACKPACK  bandages (tap: put one on) · the sight not on the rifle (tap: swap) ·
-//                   the body armour level not worn (tap: swap) · one empty
+//                   the body armour level not worn (tap: wear it) · one empty
+// Tapping anywhere outside the panel closes it.
 // Gun, sights, helmet and grenade tiles show pictures rendered from the game's own models.
 import * as THREE from 'three';
 
@@ -121,12 +124,12 @@ export function createInventory({ renderer, models, state, act }) {
       <section class="inv-group"><h3>Resources</h3><div class="inv-row">
         <div class="inv-tile wide gold" data-slot="cash"><div class="inv-img">${ICON.cash}</div><div class="inv-lbl" data-lbl></div></div>
         <button class="inv-tile blue" data-slot="helmet" aria-label="Helmet: take off or put on"><div class="inv-img"></div><span class="inv-tag" data-tag></span><div class="inv-lbl" data-lbl></div></button>
-        <button class="inv-tile purple" data-slot="armour" aria-label="Body armour worn"><div class="inv-img">${ICON.vest}</div><span class="inv-tag" data-tag></span><div class="inv-lbl" data-lbl></div></button>
+        <button class="inv-tile purple" data-slot="armour" aria-label="Body armour worn (long press to remove)"><div class="inv-img">${ICON.vest}</div><span class="inv-tag" data-tag></span><div class="inv-lbl" data-lbl></div></button>
       </div></section>
       <section class="inv-group"><h3>Loadout items</h3><div class="inv-row">
         <div class="inv-tile wide blue" data-slot="gun1"><span class="inv-dots"><i></i><i></i><i></i></span><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></div>
         <div class="inv-tile wide empty" data-slot="gun2"></div>
-        <div class="inv-tile grey" data-slot="grenades"><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></div>
+        <button class="inv-tile grey" data-slot="grenades" aria-label="Get a grenade ready to throw"><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
         <div class="inv-tile empty"></div>
         <div class="inv-tile empty"></div>
       </div></section>
@@ -136,7 +139,6 @@ export function createInventory({ renderer, models, state, act }) {
         <button class="inv-tile purple" data-slot="spareArmour" aria-label="Swap body armour"><div class="inv-img">${ICON.vest}</div><div class="inv-lbl" data-lbl></div></button>
         <div class="inv-tile empty"></div>
       </div></section>
-      <button class="inv-close" aria-label="Close the bag">✕</button>
     </div>`;
   document.body.appendChild(root);
   const slot = (n) => root.querySelector(`[data-slot="${n}"]`);
@@ -149,7 +151,7 @@ export function createInventory({ renderer, models, state, act }) {
     pics = {};
     const t = (k, obj, w, h, o) => { try { if (obj) pics[k] = renderThumb(renderer, obj, w, h, o); } catch (e) { console.warn('bag picture', k, e); } };
     t('gun', models.gun, 220, 100, { tilt: 0, pad: 1.04 });
-    t('grenade', models.grenade, 100, 100, { tilt: 0.25, yaw: 0.5, pad: 1.25 });
+    t('grenade', models.grenade, 100, 100, { upright: true, tilt: 0.12, yaw: 0.5, pad: 1.2 }); // standing, as modelled
     t('helmet', models.helmet, 100, 100, { tilt: 0.25, yaw: -0.7, pad: 1.15 });
     t('red', models.scope, 110, 100, { tilt: 0.15, yaw: 0.3, pad: 1.2 });
     t('4x', models.scope4x, 110, 100, { tilt: 0.15, yaw: 0.3, pad: 1.15 });
@@ -178,18 +180,27 @@ export function createInventory({ renderer, models, state, act }) {
     slot('helmet').classList.toggle('off', !s.helmetOn);
     slot('helmet').querySelector('[data-tag]').textContent = s.helmetOn ? '' : 'OFF';
     slot('helmet').classList.toggle('hidden', !s.hasHelmet);
-    lbl('armour').textContent = String(Math.ceil(s.armour));
-    // Worn armour level, and the other level in the backpack (tap either: swap).
-    if (s.armourLevel !== shownArmour) {
-      shownArmour = s.armourLevel;
-      const spare = s.armourLevel === 2 ? 1 : 2;
-      slot('armour').querySelector('[data-tag]').textContent = s.armourLevel ? `LV ${s.armourLevel}` : '';
-      if (pics?.[`arm${s.armourLevel}`]) setImg('armour', pics[`arm${s.armourLevel}`]);
-      if (pics?.[`arm${spare}`]) setImg('spareArmour', pics[`arm${spare}`]);
-      lbl('spareArmour').textContent = `LV ${spare}`;
+    // Worn armour level (none: an empty tile), and the level in the backpack (tap: wear it).
+    const key = `${s.armourLevel}/${s.spareArmour}`;
+    if (key !== shownArmour) {
+      shownArmour = key;
+      const worn = s.armourLevel, spare = s.spareArmour, a = slot('armour');
+      a.classList.toggle('purple', !!worn);
+      a.classList.toggle('empty', !worn);
+      a.querySelector('[data-tag]').textContent = worn ? `LV ${worn}` : '';
+      if (worn && pics?.[`arm${worn}`]) setImg('armour', pics[`arm${worn}`]);
+      a.querySelector('.inv-img').style.visibility = worn ? '' : 'hidden';
+      a.querySelector('.inv-lbl').style.visibility = worn ? '' : 'hidden';
+      if (spare && pics?.[`arm${spare}`]) setImg('spareArmour', pics[`arm${spare}`]);
+      lbl('spareArmour').textContent = spare ? `LV ${spare}` : '';
       slot('spareArmour').setAttribute('aria-label', spare === 2 ? 'Wear body armour level 2 (vest and gloves)' : 'Wear body armour level 1 (vest)');
-      slot('spareArmour').classList.toggle('hidden', !s.armourSwap);
+      slot('spareArmour').classList.toggle('hidden', !spare);
+      if (!worn) hideRemove();
     }
+    lbl('armour').textContent = String(Math.ceil(s.armour));
+    slot('armour').classList.toggle('busy', !!s.armourBusy);
+    slot('spareArmour').classList.toggle('busy', !!s.armourBusy);
+    slot('grenades').classList.toggle('used-up', s.grenades <= 0);
     lbl('gun1').innerHTML = `${ICON.bullets}<span>${s.ammo}</span>`;
     lbl('grenades').textContent = String(s.grenades);
     lbl('bandage').textContent = String(s.bandages);
@@ -216,6 +227,7 @@ export function createInventory({ renderer, models, state, act }) {
     },
     hide() {
       if (!inv.open) return;
+      hideRemove();
       root.classList.add('hidden');
       document.body.classList.remove('bag-open');
       inv.onHide?.();
@@ -225,16 +237,54 @@ export function createInventory({ renderer, models, state, act }) {
     refresh() { if (inv.open) refresh(); },
   };
 
-  // Taps: helmet and sight act and the bag stays open; a bandage starts and the bag closes.
-  const tap = (el, fn) => el.addEventListener('click', (e) => { e.stopPropagation(); fn(); refresh(); });
+  // Long press on the armour worn: a Remove button over it. Tapping Remove takes it off (the bag
+  // closes to show it); tapping anything else puts the button away.
+  let removeEl = null, pressTimer = 0, longPressed = false;
+  function hideRemove() { removeEl?.remove(); removeEl = null; }
+  const armourTile = slot('armour');
+  armourTile.addEventListener('pointerdown', () => {
+    longPressed = false;
+    clearTimeout(pressTimer);
+    if (!state().armourLevel) return;
+    pressTimer = setTimeout(() => {
+      longPressed = true;
+      hideRemove();
+      removeEl = document.createElement('button');
+      removeEl.className = 'inv-remove';
+      removeEl.setAttribute('aria-label', 'Remove the body armour');
+      removeEl.innerHTML = '<span>Remove</span>';
+      removeEl.addEventListener('click', (e) => { e.stopPropagation(); hideRemove(); if (act.removeArmour()) inv.hide(); });
+      armourTile.appendChild(removeEl);
+      navigator.vibrate?.(15);
+    }, 480);
+  });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) armourTile.addEventListener(ev, () => clearTimeout(pressTimer));
+  armourTile.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // Taps: helmet, sight and armour act and the bag stays open; a bandage or a grenade starts
+  // and the bag closes.
+  const tap = (el, fn) => el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (e.target.closest('.inv-remove')) return;
+    if (removeEl && !el.contains(removeEl)) hideRemove();
+    fn();
+    refresh();
+  });
   tap(slot('helmet'), () => act.helmet());
   tap(slot('sight'), () => act.sight());
   tap(slot('spareArmour'), () => act.armour());
-  tap(slot('armour'), () => act.armour());
+  tap(armourTile, () => {
+    if (longPressed) { longPressed = false; return; } // the press that showed Remove
+    if (removeEl) { hideRemove(); return; }
+    act.armour();
+  });
   tap(slot('bandage'), () => { if (act.bandage()) inv.hide(); });
-  root.querySelector('.inv-close').addEventListener('click', (e) => { e.stopPropagation(); inv.hide(); });
-  // Anywhere outside the panel closes it.
-  root.addEventListener('click', (e) => { if (!e.target.closest('.inv-panel')) inv.hide(); });
+  tap(slot('grenades'), () => { if (act.grenade()) inv.hide(); });
+  // Anywhere outside the panel closes it; elsewhere on the panel puts Remove away.
+  root.addEventListener('click', (e) => {
+    if (!e.target.closest('.inv-panel')) inv.hide();
+    else if (removeEl && !e.target.closest('.inv-remove')) hideRemove();
+  });
   // Keep the game's touch handlers off the panel.
   for (const ev of ['touchstart', 'touchmove', 'touchend']) root.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
   return inv;

@@ -22,6 +22,7 @@ const PEEK_ANGLE = 0.38; // radians of sideways lean when peeking
 const SPINE_SHARE = [['Spine', 0.25], ['Spine1', 0.35], ['Spine2', 0.4]];
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+const _m1 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
 const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
@@ -56,9 +57,9 @@ const HELMET = { scale: 1.12, pos: new THREE.Vector3(-0.004, 0.083, -0.012) };
 // A removed helmet hangs from the right of the belt, in the hips' frame (metres; +X is the left
 // side). helmetPos / helmetQuat: the helmet under the strap, dome outwards, opening against the leg.
 const HELMET_HOOK = {
-  pos: new THREE.Vector3(-0.17, 0.12, -0.03), // helmet top lands just under the bag's bottom edge
+  pos: new THREE.Vector3(-0.128, 0.1, -0.03), // on the belt, against the right hip, just under the vest
   strap: 0.06,
-  helmetPos: new THREE.Vector3(0.025, -0.19, 0),
+  helmetPos: new THREE.Vector3(-0.017, -0.17, 0), // hangs out past the thigh
   helmetQuat: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2),
 };
 // Bandaging, in the upper spine's frame (metres; +X is the left side).
@@ -488,6 +489,7 @@ export class Character {
     if (w.ik > 0.01 && this.rifleHand === 'right') this._leftHandIK(w.ik);
     this._updateBandage(dt);
     this._updateHelmet(dt);
+    this._updateDoff(dt);
     this._updateHair(dt);
 
     if (this.flashTime > 0) {
@@ -677,8 +679,8 @@ export class Character {
         const a = attachFitted(body, armour);
         this.vest = a.vest;
         this.gloves = a.gloves;
-        // The bag sits on the vest's back.
-        if (this.vest && this._bagModel) this._bagModel.position.z -= a.backOffset * body.getWorldScale(_v1).x;
+        // The bag sits on the vest's back (and back on the body without it).
+        if (this.vest && this._bagModel) this._bagVest = { z0: this._bagModel.position.z, off: a.backOffset * body.getWorldScale(_v1).x };
       } catch (e) {
         console.warn('armour failed', e);
       }
@@ -686,13 +688,226 @@ export class Character {
     this.setArmourLevel(this.vest ? 1 : 0);
   }
 
-  // 1: vest only; 2: vest and combat gloves. Returns the level worn.
+  // 0: none; 1: vest only; 2: vest and combat gloves. Returns the level worn.
   setArmourLevel(level) {
     if (!this.vest) return (this.armourLevel = 0);
-    this.armourLevel = level >= 2 && this.gloves?.length ? 2 : 1;
-    this.vest.visible = true;
+    this.armourLevel = level <= 0 ? 0 : level >= 2 && this.gloves?.length ? 2 : 1;
+    this.vest.visible = this.armourLevel > 0;
     for (const g of this.gloves ?? []) g.visible = this.armourLevel === 2;
+    this._bagOnVest(this.armourLevel > 0 ? 1 : 0);
     return this.armourLevel;
+  }
+  // The bag moves back by the vest's thickness when it is worn (k 0..1).
+  _bagOnVest(k) {
+    if (this._bagVest) this._bagModel.position.z = this._bagVest.z0 - this._bagVest.off * k;
+  }
+
+  // ---- taking the armour off, and picking it up again --------------------------------------
+  // The rifle goes on the back; with level 2 the hands meet in front and pull the gloves off
+  // each other; then both hands take the vest by its shoulders, lift it over the head and
+  // throw it down in front, where it lies (with the gloves) until picked up. Returns how long
+  // it takes (s), or 0 if it can't now.
+  startDoff() {
+    if (!this.vest || !this.armourLevel || this._doff || this._band || this._helm || this.rifleHand !== 'right' || this.pile) return 0;
+    const gloves = this.armourLevel === 2;
+    const v0 = gloves ? 1.15 : 0.35; // when the vest part starts
+    const dur = v0 + 2.0;
+    this.model.updateMatrixWorld(true);
+    this.bones.Spine2.attach(this.rifle);
+    this.rifleHand = 'sling';
+    this._doff = { t: 0, dur, v0, level: this.armourLevel, gloves, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() }, parts: [] };
+    return dur;
+  }
+  get armourBusy() { return !!this._doff || this.pile?.state === 'pickup'; }
+
+  // A rigid copy of a skinned piece as it is posed now, in a holder placed where it is (world).
+  _bake(sk) {
+    sk.updateMatrixWorld(true);
+    const g = sk.geometry.clone();
+    g.deleteAttribute('skinIndex');
+    g.deleteAttribute('skinWeight');
+    const pos = g.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      sk.getVertexPosition(i, v).applyMatrix4(sk.matrixWorld);
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    g.computeVertexNormals();
+    g.computeBoundingBox();
+    const c = g.boundingBox.getCenter(new THREE.Vector3());
+    g.translate(-c.x, -c.y, -c.z);
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, sk.material);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    const holder = new THREE.Group();
+    holder.position.copy(c);
+    holder.userData.yaw0 = this.root.rotation.y; // the copy's axes are the world's as it was worn
+    holder.add(m);
+    this.root.parent.add(holder);
+    return holder;
+  }
+
+  // Let go of a piece: it falls onto the ground at `rest` (root frame, metres), turned by
+  // `flat` from how it was worn (facing the way the body faced).
+  _dropPart(holder, rest, flat) {
+    holder.parent.updateMatrixWorld(true);
+    this.root.parent.attach(holder);
+    const size = holder.children[0].geometry.boundingBox.getSize(new THREE.Vector3());
+    const at = this.root.localToWorld(rest.clone());
+    const yaw = this.root.rotation.y + (Math.random() - 0.5) * 0.6;
+    const q = new THREE.Quaternion().setFromAxisAngle(UP, yaw).multiply(flat).multiply(_q3.setFromAxisAngle(UP, -holder.userData.yaw0));
+    // Height of its middle above the ground when lying that way.
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q.clone().invert());
+    at.y = Math.abs(up.x) * size.x / 2 + Math.abs(up.y) * size.y / 2 + Math.abs(up.z) * size.z / 2 + 0.005;
+    return { holder, t: 0, p0: holder.position.clone(), q0: holder.quaternion.clone(), p1: at, q1: q };
+  }
+
+  _updateDoff(dt) {
+    this._updatePile(dt);
+    const d = this._doff;
+    if (!d) return;
+    d.t += dt;
+    const T = d.t, D = d.dur;
+    const ss = (a, c, v) => { const k = THREE.MathUtils.clamp((v - a) / (c - a), 0, 1); return k * k * (3 - 2 * k); };
+    const spine = this.bones.Spine2;
+    const sc = spine.getWorldScale(_b1).x;
+    const P = (x, y, z, out) => spine.localToWorld(out.set(x, y, z).divideScalar(sc));
+    const Dir = (x, y, z, out) => out.set(x, y, z).transformDirection(spine.matrixWorld);
+    const L = [this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand];
+    const R = [this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand];
+    const lt = new THREE.Vector3(), rt = new THREE.Vector3(), lp = new THREE.Vector3(), rp = new THREE.Vector3();
+    let w = 0;
+
+    // Gloves: hands together in front, each pulls the other's glove off and drops it.
+    if (d.gloves && T < 1.1) {
+      w = Math.min(ss(0.15, 0.45, T), 1 - ss(0.95, 1.1, T));
+      const apart = ss(0.6, 0.9, T);
+      P(0.03 + apart * 0.22, -0.08, 0.3 - apart * 0.04, lt);
+      P(-0.03 - apart * 0.22, -0.08, 0.3 - apart * 0.04, rt);
+      Dir(1, -0.8, -0.2, lp).normalize();
+      Dir(-1, -0.8, -0.2, rp).normalize();
+      if (!d.glovesOff && T >= 0.6) {
+        d.glovesOff = true;
+        for (const g of this.gloves) {
+          const h = this._bake(g);
+          // The left glove goes with the right hand and the other way round.
+          (/left/i.test(g.name) ? this.bones.RightHand : this.bones.LeftHand).attach(h);
+          d.parts.push({ h, kind: 'glove', left: /left/i.test(g.name) });
+          g.visible = false;
+        }
+      }
+      if (d.glovesOff && !d.glovesDropped && T >= 0.9) {
+        d.glovesDropped = true;
+        for (const p of d.parts) if (p.kind === 'glove') p.fall = this._dropPart(p.h, new THREE.Vector3(p.left ? -0.12 : -0.6, 0, p.left ? 0.55 : 0.4), new THREE.Quaternion());
+      }
+    }
+
+    // Vest: hands to its shoulders, lift it over the head, then throw it down in front.
+    const tv = T - d.v0;
+    if (tv >= -0.1) {
+      const wv = Math.min(ss(-0.1, 0.3, tv), 1 - ss(1.25, 1.6, tv));
+      w = Math.max(w, wv);
+      const lift = ss(0.35, 0.95, tv), fwd = ss(0.95, 1.25, tv);
+      if (!d.vest && tv >= 0.35) {
+        const h = this._bake(this.vest);
+        // Lifted in the upper spine's frame; the hands hold its shoulders.
+        spine.attach(h);
+        d.vest = { h, pos0: h.position.clone(), quat0: h.quaternion.clone(), gripL: h.worldToLocal(P(0.11, 0.17, 0.09, new THREE.Vector3())), gripR: h.worldToLocal(P(-0.11, 0.17, 0.09, new THREE.Vector3())) };
+        d.parts.push({ h, kind: 'vest' });
+        this.vest.visible = false;
+        this.armourLevel = 0;
+      }
+      if (!d.vest) {
+        P(0.11, 0.17, 0.09, lt); P(-0.11, 0.17, 0.09, rt);
+        Dir(1, -0.3, -0.3, lp).normalize(); Dir(-1, -0.3, -0.3, rp).normalize();
+      } else if (!d.vest.fall) {
+        const v = d.vest;
+        // Over the head and a little forward, then out to the front right, tipping forward.
+        const off = _b2.set(-0.22 * fwd, 0.5 * lift - 0.35 * fwd, 0.12 * lift + 0.35 * fwd).divideScalar(sc);
+        v.h.position.copy(v.pos0).add(off);
+        v.h.quaternion.copy(v.quat0).premultiply(_q1.setFromAxisAngle(_b3.set(1, 0, 0), 0.9 * fwd));
+        v.h.updateMatrixWorld(true);
+        v.h.localToWorld(lt.copy(v.gripL));
+        v.h.localToWorld(rt.copy(v.gripR));
+        Dir(1, -0.3 + lift * 0.6, -0.3, lp).normalize();
+        Dir(-1, -0.3 + lift * 0.6, -0.3, rp).normalize();
+        this._bagOnVest(1 - ss(0.35, 0.8, tv));
+        if (tv >= 1.25) {
+          // On its back, front up.
+          v.fall = this._dropPart(v.h, new THREE.Vector3(-0.35, 0, 0.62), new THREE.Quaternion().setFromAxisAngle(_b3.set(1, 0, 0), -Math.PI / 2));
+          d.parts.find((p) => p.kind === 'vest').fall = v.fall;
+        }
+      } else if (d.vest?.fall) {
+        // Hands back down while it falls.
+        P(0.12, -0.25, 0.3, lt); P(-0.12, -0.25, 0.3, rt);
+        Dir(1, -1, 0, lp).normalize(); Dir(-1, -1, 0, rp).normalize();
+      }
+    }
+    if (w > 0.005) {
+      this._armIK(...L, lt, lp, w);
+      this._armIK(...R, rt, rp, w);
+    }
+    // Pieces falling to the ground.
+    for (const p of d.parts) if (p.fall) this._fall(p.fall, dt);
+
+    // Rifle: onto the back, and back into the hands at the end.
+    const sling = this._slingPose(sc);
+    if (T < D - 0.45) this._poseRifle(d.from, sling, ss(0, 0.4, T));
+    else this._poseRifle(sling, this._rifleInHandPose(), ss(D - 0.45, D, T));
+
+    if (T >= D) {
+      for (const p of d.parts) if (p.fall) { p.fall.t = 1; this._fall(p.fall, 0); }
+      // What lies on the ground: picked up by standing next to it.
+      const vp = d.parts.find((p) => p.kind === 'vest');
+      this.pile = { level: d.level, parts: d.parts.map((p) => p.h), at: vp ? vp.h.position.clone().setY(0) : this.root.position.clone(), state: 'rest' };
+      this._doff = null;
+      this.rifleHand = 'left'; // so rifleTo puts it back in the right hand
+      this.rifleTo('right');
+      this.onArmourDropped?.(this.pile);
+    }
+  }
+
+  // A dropped piece flying from the hand to where it lies (0.55 s), with a small bounce.
+  _fall(f, dt) {
+    f.t = Math.min(1, f.t + dt / 0.55);
+    const k = f.t;
+    const e = k * k; // falls faster and faster
+    f.holder.position.lerpVectors(f.p0, f.p1, e);
+    f.holder.position.y += Math.sin(Math.PI * k) * 0.15 + (k > 0.85 ? Math.sin((k - 0.85) / 0.15 * Math.PI) * 0.02 : 0);
+    f.holder.quaternion.slerpQuaternions(f.q0, f.q1, Math.min(1, k * 1.25));
+  }
+
+  // Walk up and pick it up: the pieces fly up to the chest and the armour is worn again.
+  pickUpArmour() {
+    const p = this.pile;
+    if (!p || p.state !== 'rest' || this._doff || this._band || this._helm) return false;
+    p.state = 'pickup';
+    p.t = 0;
+    p.from = p.parts.map((h) => ({ pos: h.position.clone(), quat: h.quaternion.clone(), scale: h.scale.clone() }));
+    return true;
+  }
+  _updatePile(dt) {
+    const p = this.pile;
+    if (!p || p.state !== 'pickup') return;
+    p.t += dt;
+    const k = Math.min(1, p.t / 0.45);
+    const chest = this.bones.Spine2.getWorldPosition(_b5);
+    p.parts.forEach((h, i) => {
+      h.position.lerpVectors(p.from[i].pos, chest, k * k);
+      h.scale.copy(p.from[i].scale).multiplyScalar(1 - 0.6 * k);
+    });
+    // The left hand reaches out to take it.
+    const w = Math.sin(Math.PI * k) * 0.8;
+    if (this.rifleHand === 'right' && w > 0.01) {
+      const target = _b6.copy(p.from[0].pos).lerp(chest, 0.6);
+      this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, target, _b7.set(0, -1, 0), w);
+    }
+    if (k >= 1) {
+      for (const h of p.parts) { h.removeFromParent(); h.children[0].geometry.dispose(); }
+      this.pile = null;
+      this.setArmourLevel(p.level);
+      this.onArmourPickedUp?.(p.level);
+    }
   }
 
   // A random spot on the body (world), weighted; lowDown favours the legs (grenade fragments).
@@ -710,14 +925,69 @@ export class Character {
 
   // Hit by something from `from` (world): torn cloth and blood where it lands. kind 'bullet':
   // one wound; 'blast': `count` fragment wounds on the side facing it.
+  // Only spots that can be seen count (not under the vest or the bag): a few tries each.
+  // A bullet goes through: an exit wound on the far side too (on the back, for a shot from in
+  // front), so blood shows from behind as well as from the front.
   wound(from, { kind = 'bullet', count = 1 } = {}) {
     if (!this.wounds || !this._woundBones.length) return;
     this.wounds.begin();
+    const ok = this._coverTest();
+    const type = kind === 'blast' ? 'shrapnel' : 'bullet';
     for (let i = 0; i < count; i++) {
-      const to = this._woundSpot(_v3, kind === 'blast');
-      this.wounds.hit(from, to, { kind: kind === 'blast' ? 'shrapnel' : 'bullet' });
+      for (let tries = 0; tries < 8; tries++) {
+        const to = this._woundSpot(_v3, kind === 'blast');
+        const at = this.wounds.hit(from, to, { kind: type, ok });
+        if (!at) continue;
+        if (kind === 'bullet') {
+          // Out through the far side: the first spot met coming back along the same line
+          // (through the whole body, else just through the limb it went in).
+          const d = _v4.subVectors(to, from).normalize();
+          for (const depth of [0.9, 0.3, 0.18, 0.11]) {
+            const back = d.clone().multiplyScalar(depth).add(at);
+            if (this.wounds.hit(back, at.clone().addScaledVector(d, 0.03), { kind: 'bullet', ok })) break;
+          }
+        }
+        break;
+      }
     }
     this.wounds.end();
+  }
+
+  // Whether a body point (world) shows: not within a few cm of the worn vest, nor inside the bag.
+  _coverTest() {
+    const cell = 0.025; // a body point within 2.5-5 cm of the vest is under it
+    const key = (x, y, z) => ((Math.floor(x / cell) + 512) * 1024 + Math.floor(y / cell) + 512) * 1024 + Math.floor(z / cell) + 512;
+    const vestCells = new Set();
+    const vest = this.vest?.visible ? this.vest : null;
+    if (vest) {
+      vest.updateMatrixWorld(true);
+      const v = new THREE.Vector3(), n = vest.geometry.attributes.position.count;
+      for (let i = 0; i < n; i += 3) {
+        vest.getVertexPosition(i, v);
+        v.applyMatrix4(vest.matrixWorld);
+        vestCells.add(key(v.x, v.y, v.z));
+      }
+    }
+    let bagBox = null, bagInv = null;
+    if (this.bag?.visible) {
+      this.bag.updateMatrixWorld(true);
+      bagInv = this.bag.matrixWorld.clone().invert();
+      bagBox = new THREE.Box3();
+      this.bag.traverse((o) => { if (o.isMesh) { o.geometry.computeBoundingBox(); bagBox.union(o.geometry.boundingBox.clone().applyMatrix4(_m1.copy(bagInv).multiply(o.matrixWorld))); } });
+      bagBox.expandByScalar(bagBox.getSize(new THREE.Vector3()).length() * 0.03);
+    }
+    const p = new THREE.Vector3();
+    return (x, y, z) => {
+      if (vestCells.size) {
+        const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+          if (!vestCells.has(((cx + a + 512) * 1024 + cy + b + 512) * 1024 + cz + c + 512)) continue;
+          return false;
+        }
+      }
+      if (bagBox && bagBox.containsPoint(p.set(x, y, z).applyMatrix4(bagInv))) return false;
+      return true;
+    };
   }
 
   setFirstPerson(on) {
@@ -800,7 +1070,7 @@ export class Character {
 
   // Start the animation; `dur` is how long the bandage takes (s).
   startBandage(dur) {
-    if (!this._wrap || this._band || this._helm || this.rifleHand !== 'right') return;
+    if (!this._wrap || this._band || this._helm || this._doff || this.rifleHand !== 'right') return;
     const spine = this.bones.Spine2;
     this.model.updateMatrixWorld(true);
     spine.attach(this.rifle); // keeps its place; it now moves with the body
@@ -992,7 +1262,7 @@ export class Character {
   get helmetBusy() { return !!this._helm; }
   // Take the helmet off (onto the hip) or put it back on, with the left hand. Returns false if it can't now.
   toggleHelmet() {
-    if (!this.helmet || this._helm || this._band || this.rifleHand !== 'right') return false;
+    if (!this.helmet || this._helm || this._band || this._doff || this.rifleHand !== 'right') return false;
     this._helm = { t: 0, off: this.helmetOn, held: false, placed: false, from: null };
     return true;
   }

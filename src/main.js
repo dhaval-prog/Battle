@@ -225,20 +225,26 @@ Promise.all([
     models: { gun, grenade: grenadeModel, helmet, scope, scope4x, armor: armourPics.vest, gloves: armourPics.gloves },
     state: () => ({
       cash: vitals.cash, helmet: vitals.helmet, helmetOn: hero.helmetOn, hasHelmet: hero.canToggleHelmet,
-      armour: vitals.armour, armourLevel: hero.armourLevel, armourSwap: !!hero.vest && hero.gloves?.length > 0, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight,
+      armour: vitals.armour, armourLevel: hero.armourLevel, spareArmour: armourBag.spare, armourBusy: hero.armourBusy || !!ctl?.gearing, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight,
     }),
     act: {
       helmet: () => toggleHelmet(),
       sight: () => setSight(sight === 'red' ? '4x' : 'red'),
+      // Wear the level in the backpack (the one worn, if any, goes into the backpack).
       armour: () => {
-        if (!hero.vest || !hero.gloves?.length) return;
-        vitals.armourLevel = hero.setArmourLevel(hero.armourLevel === 2 ? 1 : 2);
+        if (!armourBag.spare || hero.armourBusy || ctl?.gearing) return;
+        const worn = hero.armourLevel;
+        vitals.armourLevel = hero.setArmourLevel(armourBag.spare);
+        armourBag.spare = worn;
         play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
         buzz(12);
       },
+      removeArmour: () => removeArmour(),
+      grenade: () => grenadeFromBag(),
       bandage: () => { toggleHeal(); return !!ctl?.healing; },
     },
   });
+  armourBag.spare = hero.vest && hero.gloves?.length ? 2 : 0; // wearing level 1, level 2 in the backpack
   inventory.onHide = () => { if (mode === 'play' && !isTouch && !paused) canvas.requestPointerLock?.(); };
   scene.add(hero.root);
   hero.mixer.update(0);
@@ -424,6 +430,7 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && e.code === 'KeyV') setSight(sight === 'red' ? '4x' : 'red');
   if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
   if (!keys.has(e.code) && e.code === 'KeyK') toggleHelmet();
+  if (!keys.has(e.code) && e.code === 'KeyF') pickUpArmour();
   if (PEEK_KEYS[e.code] && !keys.has(e.code)) {
     const d = PEEK_KEYS[e.code];
     peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; // hold: lean while held; tap: on / off
@@ -442,6 +449,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (mode !== 'play' || isTouch || paused) return;
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
   if (e.button === 2 && gren.down) { grenadeUp(true); return; } // right click cancels the grenade
+  if (e.button === 0 && gren.latched) { grenadeUp(false); return; } // left click throws one taken from the bag
   if (ctl.dead) return;
   if (e.button === 0) ctl.input.fire = true;
   if (e.button === 2) ctl.input.aim = aimHold() ? true : !ctl.input.aim;
@@ -503,7 +511,8 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     btn.classList.add('pressed');
     lastButtonTouch = performance.now();
     buzz(12);
-    if (act === 'fire' || act === 'fireL') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
+    if ((act === 'fire' || act === 'fireL') && gren.latched) grenadeUp(false); // throw the grenade taken from the bag
+    else if (act === 'fire' || act === 'fireL') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
     else if (act === 'aim') ctl.input.aim = aimHold() ? true : !ctl.input.aim;
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
     else if (act === 'heal') toggleHeal();
@@ -575,26 +584,43 @@ function showAimUi(on) {
   gren.aiming = on;
   trajectory.visible = on;
   if (on) {
-    // The X sits just above the grenade button, wherever that has been placed.
+    // The X sits just above the grenade button, wherever that has been placed (beside the
+    // countdown at the top if the grenade button is hidden).
     const r = document.querySelector('.act.grenade').getBoundingClientRect();
-    cancelBtn.style.left = `${r.left + r.width / 2}px`;
-    cancelBtn.style.top = `${Math.max(30, r.top - 34)}px`;
+    if (r.width) {
+      cancelBtn.style.left = `${r.left + r.width / 2}px`;
+      cancelBtn.style.top = `${Math.max(30, r.top - 34)}px`;
+    } else {
+      const t = timerEl.getBoundingClientRect();
+      cancelBtn.style.left = `${innerWidth / 2 + 120}px`;
+      cancelBtn.style.top = `${Math.max(34, t.top + 18)}px`;
+    }
   }
   cancelBtn.classList.toggle('hidden', !on);
   cancelBtn.classList.remove('hot');
   timerEl.classList.toggle('hidden', !on);
+  document.getElementById('grenadeHint').classList.toggle('hidden', !(on && gren.latched));
   document.body.classList.toggle('grenade-aim', on);
 }
 function grenadeDown() {
   if (mode !== 'play' || !ctl || gren.down || ctl.dead || vitals.grenades <= 0) return false;
   if (!ctl.startGrenade()) return false;
-  Object.assign(gren, { active: true, down: true, aiming: false, thrown: false, t: 0, cook: 0 });
+  Object.assign(gren, { active: true, down: true, latched: false, aiming: false, thrown: false, t: 0, cook: 0 });
   ctl.input.grenadeHeld = true;
+  return true;
+}
+// From the bag: the pin comes out and aiming starts straight away, without holding a button.
+// Fire (or a click) throws, the X puts it away.
+function grenadeFromBag() {
+  if (!grenadeDown()) return false;
+  gren.latched = true;
+  gren.t = GREN_LONG;
   return true;
 }
 function grenadeUp(cancel) {
   if (!gren.down) return;
   gren.down = false;
+  gren.latched = false;
   showAimUi(false);
   document.querySelector('.act.grenade')?.classList.remove('on');
   if (cancel && ctl.cancelGrenade()) { gren.active = false; return; }
@@ -604,7 +630,7 @@ function grenadeUp(cancel) {
 }
 function updateGrenadeAim(dt) {
   if (!gren.active) return;
-  if (!ctl._toss) { Object.assign(gren, { active: false, down: false }); showAimUi(false); return; } // interrupted
+  if (!ctl._toss) { Object.assign(gren, { active: false, down: false, latched: false }); showAimUi(false); return; } // interrupted
   gren.cook += dt;
   if (gren.cook >= GREN_MAX) { blowUpInHand(); return; }
   if (!gren.down) return;
@@ -625,7 +651,7 @@ function blowUpInHand() {
   const at = new THREE.Vector3();
   if (heldGrenade) heldGrenade.getWorldPosition(at);
   else hero.root.localToWorld(at.copy(hero.throwOrigin));
-  Object.assign(gren, { active: false, down: false });
+  Object.assign(gren, { active: false, down: false, latched: false });
   showAimUi(false);
   document.querySelector('.act.grenade')?.classList.remove('on');
   ctl.input.grenadeHeld = false;
@@ -705,6 +731,43 @@ function toggleHeal() {
 
 // ---- helmet: off onto the right hip, or back on ----------------------------------------------
 // The helmet button takes it off (onto the belt) or puts it back on, straight away.
+// ---- body armour: worn (hero.armourLevel), the other level in the backpack, or on the ground --
+// Two sets: level 1 (the vest) and level 2 (vest and gloves). Long press in the bag: Remove,
+// and the character takes it off and throws it down; walk up to it and Pick up to wear it again.
+const armourBag = { spare: 2 };
+const pickupBtn = document.getElementById('pickupBtn');
+function removeArmour() {
+  if (!ctl || ctl.dead || ctl.healing || ctl.gearing || ctl.reloading || ctl.busy || mode !== 'play' || hero.helmetBusy) return false;
+  if (gren.down) grenadeUp(true);
+  const dur = hero.startDoff();
+  if (!dur) return false;
+  ctl.startGear(dur);
+  play('click', { volume: 0.4, rate: 0.6, wet: 0.05, echo: 0 });
+  return true;
+}
+function pickUpArmour() {
+  if (!hero?.pile || !ctl || ctl.dead || ctl.busy || ctl.gearing) return;
+  const level = hero.pile.level;
+  if (!hero.pickUpArmour()) return;
+  // Whatever is worn now goes into the backpack.
+  if (hero.armourLevel) armourBag.spare = hero.armourLevel;
+  hero.setArmourLevel(0);
+  hero.onArmourPickedUp = () => { vitals.armourLevel = hero.setArmourLevel(level); };
+  pickupBtn.classList.add('hidden');
+  play('click', { volume: 0.45, rate: 0.75, wet: 0.05, echo: 0 });
+  buzz(15);
+}
+pickupBtn.addEventListener('click', (e) => { e.stopPropagation(); pickUpArmour(); });
+pickupBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); pickUpArmour(); }, { passive: false });
+// The Pick up button shows while standing next to the armour on the ground.
+function updatePickup() {
+  const p = hero?.pile;
+  const near = !!p && p.state === 'rest' && !ctl.dead && !ctl.gearing && mode === 'play' && !inventory?.open
+    && Math.hypot(hero.root.position.x - p.at.x, hero.root.position.z - p.at.z) < 1.6;
+  if (near && pickupBtn.classList.contains('hidden')) pickupBtn.querySelector('[data-what]').textContent = p.level === 2 ? 'Body armour Lv 2' : 'Body armour Lv 1';
+  pickupBtn.classList.toggle('hidden', !near);
+}
+
 function toggleHelmet() {
   if (!ctl || ctl.dead || ctl.healing || ctl.reloading || ctl.busy || mode !== 'play') return;
   const willWear = !hero.helmetOn;
@@ -991,6 +1054,7 @@ function updatePlay(dt) {
   const up = hero.upper;
   vitals.helmetOn = hero.helmetOn; // a helmet on the belt protects nothing
   vitals.armourLevel = hero.armourLevel;
+  updatePickup();
   inventory?.refresh(); // live counts while the bag is open
   hero.wounds?.setBlood(Math.min(1, 0.3 + (1 - vitals.hp / MAX_HP) * 0.8)); // more health lost, more blood
   hud.update(dt, {
