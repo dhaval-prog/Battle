@@ -6,8 +6,10 @@
 import { settings, saveSettings, activeLayout } from '../settings.js';
 
 // Default centre of each button: r/b = px from the right/bottom edge, l/t =
-// px from the left/top edge (all inside the safe area), or fx/fy = a fraction
-// of the screen; d = its normal diameter.
+// px from the left/top edge (all inside the safe area), c = px from the middle of
+// the screen (- is left), or fx/fy = a fraction of the screen; d = its normal
+// diameter; h = hidden unless the player shows it in a layout (their actions
+// are also in the bag).
 //
 // The right thumb rests over Fire, near the bottom-right corner. Around it:
 // an inner arc (one small move) with Aim on the left and Crouch / Jump above,
@@ -20,15 +22,15 @@ const DEFAULTS = {
   crouch: { r: 141, b: 146, d: 62 },
   jump: { r: 70, b: 175, d: 62 },
   reload: { r: 240, b: 75, d: 52 },
-  grenade: { r: 222, b: 160, d: 52 },
-  heal: { r: 70, b: 250, d: 48 },
+  grenade: { r: 222, b: 160, d: 52, h: true },
+  heal: { r: 70, b: 250, d: 48, h: true },
   fireL: { fx: 0.18, fy: 0.4, d: 70 },
   peekL: { l: 30, t: 92, d: 40 },
   peekR: { l: 110, t: 92, d: 40 },
-  sight: { l: 190, t: 92, d: 40 },
+  sight: { l: 190, t: 92, d: 40, h: true },
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
-  helmet: { r: 96, t: 30, d: 40 },
-  bag: { r: 156, t: 30, d: 40 }, // opens the bag (inventory)
+  helmet: { r: 96, t: 30, d: 40, h: true },
+  bag: { c: -127, b: 20, d: 40 }, // opens the bag (inventory): left of the health bar
 };
 const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', helmet: 'Helmet', bag: 'Bag' };
 
@@ -70,10 +72,10 @@ function place(act, layout) {
   const d = DEFAULTS[act];
   const c = layout?.[act];
   const W = innerWidth, H = innerHeight;
-  const extra = { s: c?.s ?? 1, o: c?.o ?? 1, h: !!c?.h, d: d.d };
+  const extra = { s: c?.s ?? 1, o: c?.o ?? 1, h: !!(c?.h ?? d.h), d: d.d };
   if (c && typeof c.x === 'number') return { x: c.x * W, y: c.y * H, ...extra };
   const i = insets();
-  const x = d.fx !== undefined ? d.fx * W : d.l !== undefined ? 14 + i.l + d.l : W - 14 - i.r - d.r;
+  const x = d.fx !== undefined ? d.fx * W : d.c !== undefined ? W / 2 + d.c : d.l !== undefined ? 14 + i.l + d.l : W - 14 - i.r - d.r;
   const y = d.fy !== undefined ? d.fy * H : d.t !== undefined ? 14 + i.t + d.t : H - 14 - i.b - d.b;
   return { x, y, ...extra };
 }
@@ -154,7 +156,7 @@ export function openLayoutEditor({ onClose } = {}) {
   // Make a button's entry explicit (position as screen fractions) before changing it.
   const entry = (act) => {
     const p = place(act, draft());
-    draft()[act] = { x: p.x / innerWidth, y: p.y / innerHeight, s: p.s, o: p.o, ...(p.h ? { h: true } : {}) };
+    draft()[act] = { x: p.x / innerWidth, y: p.y / innerHeight, s: p.s, o: p.o, h: p.h };
     return draft()[act];
   };
   // Snap a dragged centre: line up with another button's centre if close, else to the grid.
@@ -215,7 +217,7 @@ export function openLayoutEditor({ onClose } = {}) {
   q('#lyHide').onclick = () => {
     snapshot();
     const c = entry(sel);
-    if (c.h) delete c.h; else c.h = true;
+    c.h = !c.h; // kept even when false: some buttons are hidden by default
     render();
   };
   q('#lyResetOne').onclick = () => { snapshot(); delete draft()[sel]; render(); };

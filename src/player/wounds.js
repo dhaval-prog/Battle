@@ -142,7 +142,9 @@ float wNoise(vec2 p) {
   // (smaller). Call begin() first when making several in one go (skins the body once).
   begin() { this._skin(); this._fresh = true; }
 
-  hit(from, towards, { kind = 'bullet' } = {}) {
+  // ok(x, y, z): whether a spot can be seen (not under the vest or the bag); if not, nothing is
+  // painted and null is returned.
+  hit(from, towards, { kind = 'bullet', ok = null } = {}) {
     if (!this._fresh) this._skin();
     const W = this.world;
     const d = new THREE.Vector3().subVectors(towards, from).normalize();
@@ -159,6 +161,7 @@ float wNoise(vec2 p) {
     }
     const k = best >= 0 ? best : near;
     if (k < 0) return null;
+    if (ok && !ok(W[k * 3], W[k * 3 + 1], W[k * 3 + 2])) return null;
     // Texture pixels per metre round the spot, from nearby vertices (median, so seams don't count).
     const ratios = [];
     const cx = W[k * 3], cy = W[k * 3 + 1], cz = W[k * 3 + 2];
