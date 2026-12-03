@@ -1,5 +1,5 @@
 // Thrown grenades: fly in an arc under gravity (with a little air drag),
-// bounce and roll on the ground, then explode when the fuse runs out.
+// bounce and roll on the ground (and off house walls and floors), then explode when the fuse runs out.
 // predict() runs exactly the same physics to draw the aiming arc.
 import * as THREE from 'three';
 
@@ -9,13 +9,52 @@ const RADIUS = 0.05;
 const STEP = 1 / 120; // fixed physics step, so the arc preview matches the real flight
 export const FUSE = 3.5; // seconds from release to explosion (quick throw)
 
-// One physics step for a grenade { pos, vel, spin }. Returns true if it hit the ground.
+// Houses (world/solids.js): grenades bounce off their walls and land on their floors.
+let solids = null;
+export function setSolids(s) { solids = s; }
+const _dir = new THREE.Vector3(), _n = new THREE.Vector3();
+
+// One physics step for a grenade { pos, vel, spin }. Returns true if it hit the ground or a wall.
 function stepBody(g, dt) {
   const p = g.pos, v = g.vel;
   v.multiplyScalar(1 - DRAG * dt);
   v.y -= GRAVITY * dt;
-  p.addScaledVector(v, dt);
   let hit = false;
+  const len = v.length() * dt;
+  const t = solids && len > 1e-6 ? solids.ray(p, _dir.copy(v).normalize(), len + RADIUS) : Infinity;
+  const pane = t < len + RADIUS ? solids.paneOf(solids.lastId) : null;
+  if (pane) {
+    // Glass: it breaks and the grenade carries on through, a little slower.
+    if (!g.preview) solids.breakPane(pane, p.clone().addScaledVector(_dir, t), _dir.clone());
+    v.multiplyScalar(0.75);
+    p.addScaledVector(v, dt);
+  } else if (t < len + RADIUS) {
+    // A wall or floor in the way: up to it, then bounce off it.
+    _n.copy(solids.lastNormal);
+    if (_n.dot(_dir) > 0) _n.negate();
+    p.addScaledVector(_dir, Math.max(0, t - RADIUS)).addScaledVector(_n, 0.002);
+    const vn = v.dot(_n);
+    if (_n.y > 0.6) {
+      // A floor: like the ground, a short hop that dies away, then it rolls.
+      hit = vn < -0.05;
+      v.addScaledVector(_n, -vn + (Math.abs(vn) > 1 ? -vn * 0.35 : 0));
+      if (hit) { v.x *= 0.65; v.z *= 0.65; g.spin?.multiplyScalar(0.6); }
+    } else {
+      // A wall: reflected, losing about half its speed into the wall and some along it.
+      hit = true;
+      v.addScaledVector(_n, -1.45 * vn).multiplyScalar(0.8);
+      g.spin?.multiplyScalar(-0.7);
+    }
+  } else p.addScaledVector(v, dt);
+  if (solids) {
+    const floor = solids.ground(p.x, p.z, p.y - 0.55); // the highest floor at or below the grenade
+    if (floor > 0 && p.y <= floor + RADIUS + 1e-3) {
+      if (p.y < floor + RADIUS) p.y = floor + RADIUS;
+      if (v.y < 0 && Math.abs(v.y) < 1) v.y = 0;
+      const f = Math.exp(-2.5 * dt);
+      v.x *= f; v.z *= f;
+    }
+  }
   if (p.y < RADIUS) {
     hit = v.y < 0;
     // Bounce, losing energy; the ground also slows it sideways.
@@ -69,7 +108,7 @@ export class Grenades {
   // Where a throw from `from` with `vel` goes: fills `points` with the arc up to
   // the first bounce and returns that landing point.
   static predict(from, vel, points, maxTime = 6) {
-    const g = { pos: from.clone(), vel: vel.clone() };
+    const g = { pos: from.clone(), vel: vel.clone(), preview: true };
     points.length = 0;
     points.push(g.pos.clone());
     for (let t = 0, i = 0; t < maxTime; t += STEP, i++) {

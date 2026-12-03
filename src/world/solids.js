@@ -3,9 +3,8 @@
 import * as THREE from 'three';
 
 const CELL = 2; // grid cell, metres
-const STEP = 0.45; // anything lower than this under the feet is stepped up onto
-const KNEE = 0.65; // walls lower than this don't stop the body (two stair steps ahead stay passable)
-const RADIUS = 0.3; // the player's body
+const STEP = 0.55; // anything lower than this under the feet is stepped up onto (two stair steps; not the 0.7 m concrete base)
+const RADIUS = 0.32; // the player's body (the stairway is only about 0.9 m wide)
 const BODY = [0.45, 0.95, 1.45]; // heights of the body spheres above the feet
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _p = new THREE.Vector3();
@@ -19,18 +18,27 @@ export class Solids {
   constructor() {
     this.pos = []; // 9 floats per triangle
     this.kind = []; // 0 wall, 1 floor (faces up or down)
+    this.see = []; // 0 solid, 1 see-through grille (bullets and the view pass), 2 + n glass pane n
+    this.panes = []; // { mesh, broken, box } glass that breaks
     this.top = []; // highest point of each triangle
     this.cells = new Map();
     this.box = new THREE.Box3();
     this._stamp = new Uint32Array(0);
     this._mark = 0;
+    this.lastNormal = new THREE.Vector3(0, 1, 0); // of the face the last ray() hit
+    this.lastId = -1;
+    this.panesHit = []; // [{ pane, t }] from the last 'shot' ray
+    this.ladders = []; // { foot, dir, y0, rung, top, over, exit, stand } in world space (see main.js MAP)
   }
 
-  // Adds every mesh under `obj` (placed in the scene, matrices up to date).
+  // Adds every mesh under `obj` (placed in the scene, matrices up to date). A mesh with
+  // userData.see is a grille; with userData.glass, a pane of glass that breaks.
   add(obj) {
     obj.updateMatrixWorld(true);
     obj.traverse((m) => {
       if (!m.isMesh) return;
+      let see = m.userData.see ? 1 : 0;
+      if (m.userData.glass) { see = 2 + this.panes.length; this.panes.push({ mesh: m, broken: false, box: new THREE.Box3() }); }
       const g = m.geometry, P = g.attributes.position, I = g.index;
       const n = I ? I.count : P.count;
       for (let i = 0; i < n; i += 3) {
@@ -44,8 +52,10 @@ export class Solids {
         const id = this.kind.length;
         this.pos.push(_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, _c.x, _c.y, _c.z);
         this.kind.push(Math.abs(_h.y / area) > 0.6 ? 1 : 0);
+        this.see.push(see);
         this.top.push(Math.max(_a.y, _b.y, _c.y));
         this.box.expandByPoint(_a).expandByPoint(_b).expandByPoint(_c);
+        if (see >= 2) this.panes[see - 2].box.expandByPoint(_a).expandByPoint(_b).expandByPoint(_c);
         const x0 = Math.floor(Math.min(_a.x, _b.x, _c.x) / CELL), x1 = Math.floor(Math.max(_a.x, _b.x, _c.x) / CELL);
         const z0 = Math.floor(Math.min(_a.z, _b.z, _c.z) / CELL), z1 = Math.floor(Math.max(_a.z, _b.z, _c.z) / CELL);
         for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
@@ -78,12 +88,33 @@ export class Solids {
   ground(x, z, y) {
     let best = 0;
     this._near(x, z, 0, (id) => {
-      if (!this.kind[id]) return;
+      if (!this.kind[id] || this._gone(id)) return;
       this._load(id, _a, _b, _c);
       const t = rayTri(_p.set(x, y + STEP, z), _q.set(0, -1, 0), _a, _b, _c);
       if (t !== null) best = Math.max(best, y + STEP - t);
     });
     return best;
+  }
+
+  // The highest floor at or below y (0, the field, if none).
+  groundAt(x, z, y) { return this.ground(x, z, y - STEP); }
+
+  // The lowest face above y at (x, z) (a ceiling), or Infinity.
+  ceilingAt(x, z, y) {
+    let best = Infinity;
+    this._near(x, z, 0, (id) => {
+      if (this._gone(id)) return;
+      this._load(id, _a, _b, _c);
+      const t = rayTri(_p.set(x, y, z), _q.set(0, 1, 0), _a, _b, _c);
+      if (t !== null) best = Math.min(best, y + t);
+    });
+    return best;
+  }
+
+  // ray() as { distance, normal } or null.
+  raycast(from, dir, max = 300) {
+    const t = this.ray(from, dir, max);
+    return t < Infinity ? { distance: t, normal: this.lastNormal } : null;
   }
 
   // Pushes the body standing at `pos` (feet) out of the walls. Returns true if it touched one.
@@ -95,7 +126,7 @@ export class Solids {
       for (const h of crouched ? BODY_LOW : BODY) {
         _s.set(pos.x, pos.y + h, pos.z);
         this._near(pos.x, pos.z, RADIUS, (id) => {
-          if (this.kind[id] || this.top[id] < pos.y + KNEE) return; // floors, and what is stepped onto
+          if (this.kind[id] || this.top[id] < pos.y + STEP || this._gone(id)) return; // floors, what is stepped onto, broken glass
           this._load(id, _a, _b, _c);
           _tri.set(_a, _b, _c).closestPointToPoint(_s, _q);
           const dx = _s.x - _q.x, dz = _s.z - _q.z, dy = _s.y - _q.y;
@@ -114,8 +145,23 @@ export class Solids {
     return touched;
   }
 
-  // Distance along the ray (dir normalised) to the first triangle within max, or Infinity.
-  ray(from, dir, max = 300) {
+  _gone(id) { const s = this.see[id]; return s >= 2 && this.panes[s - 2].broken; }
+  // The pane of glass a face belongs to, or null.
+  paneOf(id) { const s = this.see[id]; return s >= 2 ? this.panes[s - 2] : null; }
+  // Breaks a pane: it stops blocking (main.js hides it and throws the shards about).
+  breakPane(pane, at, dir) {
+    if (!pane || pane.broken) return;
+    pane.broken = true;
+    this.onBreak?.(pane, at, dir);
+  }
+
+  // Distance along the ray (dir normalised) to the first triangle within max, or Infinity
+  // (lastNormal and lastId then tell which face it hit). Broken glass never stops it. mode:
+  //   'solid' everything else does; 'see' (the view) and 'shot' go through grilles and glass, and
+  //   a shot lists the panes it went through before what stopped it in this.panesHit; 'cam' (the
+  //   camera) goes through grilles but not through glass that's still whole.
+  ray(from, dir, max = 300, mode = 'solid') {
+    if (mode === 'shot') this.panesHit.length = 0;
     if (!this.kind.length) return Infinity;
     // Only the part of the ray inside the solids' box needs looking at.
     const box = this.box;
@@ -144,11 +190,20 @@ export class Solids {
         if (this._stamp[id] === m) continue;
         this._stamp[id] = m;
         this._load(id, _a, _b, _c);
+        const sv = this.see[id];
+        if (sv && (mode === 'see' || mode === 'shot' || (mode === 'cam' && sv === 1) || this._gone(id))) {
+          if (mode === 'shot' && sv >= 2 && !this._gone(id)) {
+            const d = rayTri(from, dir, _a, _b, _c);
+            if (d !== null && d <= max) this.panesHit.push({ pane: this.panes[sv - 2], t: d });
+          }
+          continue;
+        }
         const d = rayTri(from, dir, _a, _b, _c);
-        if (d !== null && d < best && d <= max) best = d;
+        if (d !== null && d < best && d <= max) { best = d; this.lastNormal.crossVectors(_e1.subVectors(_b, _a), _e2.subVectors(_c, _a)).normalize(); this.lastId = id; }
       }
       if (tX < tZ) { t = tX; tX += dtX; cx += stepX; } else { t = tZ; tZ += dtZ; cz += stepZ; }
     }
+    if (mode === 'shot') { const b = best; for (let i = this.panesHit.length - 1; i >= 0; i--) if (this.panesHit[i].t > b) this.panesHit.splice(i, 1); }
     return best;
   }
 }

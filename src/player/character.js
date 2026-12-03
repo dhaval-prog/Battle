@@ -209,6 +209,9 @@ const _b6 = new THREE.Vector3(), _b7 = new THREE.Vector3(), _b8 = new THREE.Vect
 const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
 
+const smooth = (a, b, v) => { const k = THREE.MathUtils.clamp((v - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+const _cl = { up: new THREE.Vector3(), side: new THREE.Vector3(), rail: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3() };
+
 export class Character {
   // opts.gun: a gun model (barrel +Z, origin at the pistol grip, 'muzzle' child).
   // opts.quality: 'high' adds skin/fabric shading.
@@ -603,6 +606,7 @@ export class Character {
     this._updateSway(dt);
     this._updateHolster(dt);
     this._updateHair(dt);
+    this._updateClimb(dt);
 
     if (this.flashTime > 0) {
       this.flashTime -= dt;
@@ -1580,6 +1584,60 @@ export class Character {
     this.rifle.quaternion.slerpQuaternions(a.quat, b.quat, k);
     this.rifle.scale.lerpVectors(a.scale, b.scale, k);
     this.rifle.updateMatrixWorld(true);
+  }
+
+  // ---- climbing: hands and feet where they hold on -----------------------------------------
+  // climbPose (set every frame by the controller while climbing, else null):
+  //   { kind: 'ladder', foot, dir, y0, rung }  on a ladder: the hands take the rungs in turn, a hand
+  //                                      and the foot on the other side moving together, two rungs a go;
+  //   { kind: 'climb' | 'vault', edge, dir, s }  over a ledge or through a window: the hands (or,
+  //                                      vaulting, the free hand) on the top.
+  _updateClimb(dt) {
+    const c = this.climbPose;
+    this._climbW = damp(this._climbW ?? 0, c?.kind === 'ladder' ? 1 : 0, 10, dt);
+    if (c?.kind === 'ladder') this._lastLadder = c;
+    const B = this.bones, up = _cl.up.set(0, 1, 0);
+    if (this._climbW > 0.01 && this._lastLadder) {
+      const l = this._lastLadder, w = this._climbW, p = this.root.position, R = l.rung;
+      const side = _cl.side.set(-l.dir.z, 0, l.dir.x); // the climber's right
+      const s = (p.y - l.y0) / R;
+      // Height of a hand or foot: on a rung (y0 + a whole number of rungs), moving up two rungs once
+      // every two rungs climbed (`off` puts the two sides half a cycle apart).
+      const hold = (off, base) => {
+        const u = (s + off) / 2, n = Math.floor(u), e = smooth(0.5, 1, u - n);
+        return { y: l.y0 + R * (2 * (n + e) - off + base), lift: Math.sin(Math.PI * e) };
+      };
+      this.model.updateMatrixWorld(true);
+      const rail = _cl.rail.copy(l.foot).addScaledVector(l.dir, -0.07);
+      for (const [sd, off, A, F, H] of [[-1, 0, B.LeftArm, B.LeftForeArm, B.LeftHand], [1, 1, B.RightArm, B.RightForeArm, B.RightHand]]) {
+        const h = hold(off, 4);
+        const t = _cl.t.copy(rail).addScaledVector(side, sd * 0.2).addScaledVector(l.dir, -0.04 - h.lift * 0.08).setY(h.y + 0.02);
+        const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(up, -0.6).addScaledVector(l.dir, -0.4).normalize();
+        this._armIK(A, F, H, t, pole, w);
+      }
+      for (const [sd, off, U, L, F] of [[-1, 1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, 0, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
+        const h = hold(off, 1);
+        const t = _cl.t.copy(rail).addScaledVector(side, sd * 0.14).addScaledVector(l.dir, -0.13 - h.lift * 0.1).setY(h.y + 0.08 + h.lift * 0.05);
+        const pole = _cl.pole.copy(l.dir).addScaledVector(side, sd * 0.3).addScaledVector(up, 0.2).normalize();
+        this._armIK(U, L, F, t, pole, w);
+      }
+    }
+    if (c && c.kind !== 'ladder') {
+      // On for most of the way up, letting go as the body comes over.
+      const w = smooth(0.02, 0.15, c.s) * (1 - smooth(c.kind === 'vault' ? 0.5 : 0.62, c.kind === 'vault' ? 0.8 : 0.9, c.s));
+      if (w < 0.01) return;
+      this.model.updateMatrixWorld(true);
+      const side = _cl.side.set(-c.dir.z, 0, c.dir.x);
+      const hands = [[-1, B.LeftArm, B.LeftForeArm, B.LeftHand], [1, B.RightArm, B.RightForeArm, B.RightHand]].filter(([sd]) => {
+        const free = sd < 0 ? this.rifleHand !== 'left' : this.rifleHand !== 'right' || this._hol;
+        return free && (c.kind !== 'vault' || sd === (this.rifleHand === 'left' ? 1 : -1));
+      });
+      for (const [sd, A, F, H] of hands) {
+        const t = _cl.t.copy(c.edge).addScaledVector(c.dir, 0.12).addScaledVector(side, sd * (c.kind === 'vault' ? 0.1 : 0.24)).setY(c.edge.y + 0.04);
+        const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(c.dir, -0.6).addScaledVector(up, -0.3).normalize();
+        this._armIK(A, F, H, t, pole, w);
+      }
+    }
   }
 
   // Two-bone IK with an elbow direction (pole), blended by w.
