@@ -48,7 +48,7 @@
         <button data-act="helmet" class="act helmetbtn" aria-label="Helmet: take off or put on"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 15.5a8.5 8.5 0 0 1 17 0"/><path d="M2.5 15.5h19"/><path d="M12 7v4"/><path d="M6.5 15.5v2.5h3"/></svg></button>
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
-      <div id="crosshair">+</div>
+      <div id="crosshair">+<i class="spread"></i></div>
       <div id="hitMark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div id="hitDirs"></div>
       <div id="lowHp"></div>
@@ -60,7 +60,7 @@
         </div>
         <div class="v-arow"><span class="v-vest" title="Vest"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M8 3l-4 3v14h6v-5h4v5h6V6l-4-3c-.5 2-2 3-4 3s-3.5-1-4-3z"/></svg></span><div class="v-armour"><div class="v-afill"></div></div><span class="v-helm" title="Helmet"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M3 16a9 9 0 0 1 18 0v1H3z"/><path d="M2 18h20v2H2z"/></svg></span><div class="v-helmet"><div class="v-hfill"></div></div></div>
       </div>
-      <div id="ammoHud" class="desktop-only"><b data-mag>30</b><span data-reserve>/120</span><div class="ah-g">💣 <span data-gcount>4</span></div></div>
+      <div id="ammoHud" class="desktop-only"><div class="ah-pips" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><em>+</em><u></u></div><b data-mag>30</b><span data-reserve>/120</span><div class="ah-g">💣 <span data-gcount>4</span></div></div>
       <div id="grenadeTimer" class="hidden">5.0</div>
       <div id="pickups"></div>
       <button id="throwBtn" class="hidden" aria-label="Throw the grenade"><img src="/icons/grenade.png" alt="" draggable="false" /><span>Throw</span></button>

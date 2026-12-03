@@ -129,7 +129,7 @@ export function createInventory({ renderer, models, state, act }) {
       </div></section>
       <section class="inv-group"><h3>Loadout items</h3><div class="inv-row">
         <button class="inv-tile wide blue" data-slot="gun1" aria-label="M416: put it on the back or take it out"><span class="inv-dots"><i></i><i></i><i></i></span><span class="inv-tag" data-tag></span><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
-        <button class="inv-tile wide blue" data-slot="gun2" aria-label="M4 Super 90: take it in the hands or put it on the back"><span class="inv-dots"><i></i><i></i><i></i></span><span class="inv-tag" data-tag></span><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
+        <button class="inv-tile wide blue" data-slot="gun2" aria-label="M3 Super 90: take it in the hands or put it on the back"><span class="inv-dots"><i></i><i></i><i></i></span><span class="inv-tag" data-tag></span><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
         <button class="inv-tile grey" data-slot="grenades" aria-label="Get a grenade ready to throw"><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
         <div class="inv-tile empty"></div>
         <div class="inv-tile empty"></div>

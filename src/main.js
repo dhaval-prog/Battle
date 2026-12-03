@@ -271,12 +271,15 @@ Promise.all([
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); hero.wounds?.clearBlood(); buzz(25); }; // blood gone, the tears stay
   ctl.onHealCancel = () => hero.cancelBandage();
+  ctl.onDryFire = () => { play('click', { volume: 0.5, rate: 1.2, wet: 0.03, echo: 0 }); buzz(8); }; // shotgun empty: click
+  ctl.onShortStroke = () => { play('click', { volume: 0.35, rate: 1.5, wet: 0.03, echo: 0 }); buzz(6); }; // trigger pressed mid-pump: dry
   // The shotgun: a shell pushed in (+1 on the reload button), and the pump working (the spent
   // shell flies out when it is all the way back).
   ctl.onShell = () => { play('shellIn', { volume: 0.5, rate: rand(0.95, 1.05), wet: 0.05, echo: 0 }); buzz(10); hud.shellIn(); };
   hero.onCycle = (stage, eject) => {
     hero.muzzle.getWorldPosition(muzzlePos);
-    play(stage === 'back' ? 'rackBack' : 'rackFwd', { volume: 0.55, rate: rand(0.96, 1.04), pos: muzzlePos, camera, wet: 0.08, echo: 0 });
+    // Pulled back: a quieter slide; driven forward: it slams home, louder.
+    play(stage === 'back' ? 'rackBack' : 'rackFwd', { volume: stage === 'back' ? 0.45 : 0.8, rate: rand(0.96, 1.04), pos: muzzlePos, camera, wet: 0.08, echo: 0 });
     if (stage === 'back' && eject) gunFx.eject(hero.rifle, GUNS.shotgun.port, { shell: true });
     buzz(stage === 'back' ? 8 : 12);
   };
@@ -789,7 +792,7 @@ const armourBag = { spare: 2 };
 let spareSight = true; // the sight not on the rifle is in the backpack
 let loot = null, lootModels = {};
 const pickupsEl = document.getElementById('pickups');
-const NAMES = { helmet: 'Helmet', armour: 'Body armour', gun1: 'M416', gun2: 'M4 Super 90', grenades: 'Grenades', bandage: 'Bandages', sight: 'Sight' };
+const NAMES = { helmet: 'Helmet', armour: 'Body armour', gun1: 'M416', gun2: 'M3 Super 90', grenades: 'Grenades', bandage: 'Bandages', sight: 'Sight' };
 function dropAt() {
   // In front of the character, a little to one side, so things don't land on each other.
   const ry = hero.root.rotation.y, n = loot.near(hero.root.position, 1.2).length;
@@ -1031,8 +1034,11 @@ function rayTarget(out, from, dir) {
   if (dir.y < -1e-3) d = Math.min(d, -from.y / dir.y);
   return out.copy(from).addScaledVector(dir, d);
 }
-// A short X on the aim point when a shot hits someone.
-function hitMark() {
+// A short X on the aim point when a shot hits someone; pellets: how many of a shotgun's pellets hit
+// (more pellets, a bigger, longer X).
+function hitMark(pellets = 1) {
+  hitMarkEl.style.setProperty('--hm', String(1 + Math.min(8, pellets - 1) * 0.12));
+  hitMarkEl.style.scale = String(1 + Math.min(8, pellets - 1) * 0.06);
   const r = ads > 0.5 ? null : crossEl.getBoundingClientRect();
   hitMarkEl.style.left = `${r ? r.left + r.width / 2 : dotX}px`;
   hitMarkEl.style.top = `${r ? r.top + r.height / 2 : dotY}px`;
@@ -1215,6 +1221,8 @@ function updatePlay(dt) {
   if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
   updateGrenadeAim(dt);
   const up = hero.upper;
+  // The shotgun's side saddle shows its spare shells.
+  hero.saddleCount = vitals.gun === 'shotgun' ? vitals.reserve : (vitals.stash.shotgun ?? GUN_AMMO.shotgun).reserve;
   vitals.helmetOn = hero.helmetOn; // a helmet on the belt protects nothing
   vitals.armourLevel = hero.armourLevel;
   updatePickups();
@@ -1225,12 +1233,14 @@ function updatePlay(dt) {
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
     reloadP: ctl.shells ? vitals.mag / vitals.magSize : ctl.reloading && up ? Math.min(1, up.action.time / up.action.getClip().duration) : null,
     reloadSegs: ctl.shells ? vitals.magSize : 0, // the shotgun: one segment per shell
+    dry: ctl.dryFired,
     cook: gren.active && !gren.thrown ? Math.max(0, GREN_MAX - gren.cook) : null,
     aimOn: inp.aim,
     crouchOn: ctl.crouched,
     peek,
     healAdd: HEAL_HP,
   });
+  spreadCross(inp);
   actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);
 }
 
@@ -1257,13 +1267,35 @@ function syncGun() {
   vitals.useGun(g);
   ctl.fireInterval = GUNS[g].interval;
 }
+// How far a shot is thrown off the aim (radians): more on the move and in a long burst, less aimed
+// or crouched.
+function aimSpread(inp, moving) {
+  let spread = 0.004 + (moving ? 0.018 : 0) + Math.min(0.02, burstShots * 0.0015);
+  if (inp.aim) spread *= 0.5;
+  if (ctl.crouched) spread *= 0.7;
+  return spread;
+}
+// The shotgun's crosshair: a circle round the pellet pattern (its cone plus the spread, wider still
+// while the pump is worked), white while the aim point is in range, grey beyond.
+const SHOTGUN_RANGE = 15;
+function spreadCross(inp) {
+  const G = gunNow();
+  const on = !!G.pump && hero.rifleHand === 'right';
+  crossEl.classList.toggle('pump', on);
+  if (!on) return;
+  const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
+  const ang = G.cone + aimSpread(inp, moving) * 1.4 + (hero.pumping ? 0.012 : 0);
+  const focal = innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  const r = THREE.MathUtils.clamp(Math.tan(ang) * focal, 8, 90);
+  crossEl._r = crossEl._r ? crossEl._r + (r - crossEl._r) * 0.25 : r;
+  crossEl.style.setProperty('--r', `${crossEl._r.toFixed(1)}px`);
+  crossEl.classList.toggle('far', aimPoint.distanceTo(hero.root.position) > SHOTGUN_RANGE);
+}
 function fire(inp) {
   const G = gunNow();
   hero.muzzle.getWorldPosition(muzzlePos);
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
-  let spread = 0.004 + (moving ? 0.018 : 0) + Math.min(0.02, burstShots * 0.0015);
-  if (inp.aim) spread *= 0.5;
-  if (ctl.crouched) spread *= 0.7;
+  const spread = aimSpread(inp, moving);
   burstShots++;
   // Through the sight, the shot goes where the red dot is.
   const aimAt = ads > 0.5 ? dotPoint : aimPoint;
@@ -1286,13 +1318,14 @@ function fire(inp) {
       const t = -muzzlePos.y / shotDir.y;
       if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
     }
-    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port });
+    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1 });
   }
   if (G.pump) hero.pump();
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
   if (G.buzz) buzz(G.buzz);
-  play('gun', { volume: G.volume, rate: rand(0.96, 1.04) * G.rate, pos: muzzlePos, camera, wet: 0.35, echo: 0.5 });
+  if (G.pump) play('shotgun', { volume: G.volume, rate: rand(0.97, 1.03), pos: muzzlePos, camera, wet: 0.45, echo: 0.75 }); // boom, crack, long echo
+  else play('gun', { volume: G.volume, rate: rand(0.96, 1.04) * G.rate, pos: muzzlePos, camera, wet: 0.35, echo: 0.5 });
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
   const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.crouched ? 0.7 : 1) * G.climb;
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);

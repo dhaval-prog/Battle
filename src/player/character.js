@@ -78,17 +78,41 @@ export const SHOTGUN_SIZE = 0.8;
 const DRAW_LEAN = 5 * Math.PI / 180;
 // The shotgun's pump after each shot (seconds): the kick, then the left hand and the bolt go back
 // (the spent shell flies out at the back), then forward again. travel: how far (metres).
-// The hand pulls a full stroke (travel); the bolt can only go as far as the receiver lets it (bolt).
 // The gun dips and comes back a little with the pull (dip: radians, pull: metres).
-export const PUMP = { back0: 0.16, back1: 0.4, fwd1: 0.58, travel: 0.13, bolt: 0.07, dip: 0.035, pull: 0.015 };
+// The hand and the fore-end move together (travel); the bolt only as far as the receiver lets it.
+// rise: driving the fore-end home lifts the muzzle a little, then it settles back on target.
+export const PUMP = { back0: 0.16, back1: 0.4, fwd1: 0.58, travel: 0.085, bolt: 0.07, dip: 0.035, pull: 0.015, rise: 0.03 };
 // Loading shells one at a time: the gun rolls onto its side so the loading port under it faces the
 // left hand; the hand takes a shell from the belt pouch (upper spine frame, metres, +X left) and
 // pushes it into the port (gun frame). push: the point of each shell's cycle where it goes in.
-export const SHELL_LOAD = { roll: 30 * Math.PI / 180, pouch: new THREE.Vector3(0.11, -0.3, 0.14), port: new THREE.Vector3(0, 0.055, 0.11), push: 0.7 };
+// The shells come from the side saddle on the receiver (SADDLE). From empty, the first one goes in
+// through the ejection port on the right with the action open (eject, held frame; portRoll: the
+// gun turns the other way, port up).
+export const SHELL_LOAD = { roll: 30 * Math.PI / 180, port: new THREE.Vector3(0, 0.055, 0.11), eject: new THREE.Vector3(-0.03, 0.095, 0.13), portRoll: -0.6, push: 0.7 };
+// Side saddle: spare shells standing in a row on the left of the receiver (held frame of the
+// full-size model: first shell's centre, spacing along the barrel; up to `n`).
+const SADDLE = { at: new THREE.Vector3(0.037, 0.088, 0.075), step: 0.0285, n: 6 };
 // The shotgun's kick into the right shoulder: spring (stiff, damp), how hard a shot hits it
 // (impulse), how far that turns the upper body (yaw), leans it back (lean) and pulls the collarbone
 // back (clavicle), all in radians at x = 1; then a quick shake for shakeT seconds.
-const KICK = { stiff: 380, damp: 13, impulse: 22, yaw: 0.12, lean: 0.06, clavicle: 0.5, shake: 0.05, shakeT: 0.18 };
+// delay: the muzzle climbs first, the shoulder takes the push this much later (s).
+const KICK = { delay: 0.04, stiff: 380, damp: 13, impulse: 22, yaw: 0.12, lean: 0.06, clavicle: 0.5, shake: 0.05, shakeT: 0.18 };
+// The fore-end, in the held frame of the full-size model (metres): its length along the barrel
+// (z0..z1), the magazine tube's axis (ax, ay) and radius (tube), and what counts as the fore-end:
+// further than r from that axis and below ymax (the barrel is above).
+const FORE_END = { z0: 0.25, z1: 0.456, ax: 0.0081, ay: 0.0775, r: 0.01625, ymax: 0.1025, tube: 0.013 };
+// Shouldering the shotgun: the butt (held frame, full-size model) goes into the pocket inside the
+// right shoulder (from the shoulder joint: forward, in towards the chest, down; metres), and the
+// head comes down onto the stock (cheek: radians down, roll: radians towards it).
+const SHOULDER = { butt: new THREE.Vector3(0, 0.0125, -0.294), fwd: 0.08, inward: 0.045, down: 0.035, max: 0.22, cheek: 0.16, roll: 0.12 };
+// Sprinting with the shotgun: carried diagonally across the chest, muzzle down to the left (radians
+// in the held frame: down, across).
+const CARRY = { down: 0.75, across: 0.55, roll: 0.35 };
+// A gun on the back lags behind the body: a spring per axis (stiff, damp), how far each m/s² of
+// the upper back's acceleration tips it (gain, radians), and the most it tips (max).
+const SWAY = { stiff: 150, damp: 9, gain: 0.006, max: 0.22 };
+// The right index finger comes off the trigger while the action is worked or shells go in.
+const TRIGGER_OFF = [-0.55, -0.3, -0.1];
 const SHOTGUN = { flip: true, grip: new THREE.Vector3(0, 0.05, 0.2), muzzle: new THREE.Vector3(0, 0.13, 0.7), gripL: new THREE.Vector3(0.017, 0.026, 0.4), eye: new THREE.Vector3(0, 0.175, -0.1) };
 for (const k of ['grip', 'muzzle', 'gripL', 'eye']) SHOTGUN[k].multiplyScalar(SHOTGUN_SIZE);
 // How far each joint of the left fingers bends round the fore-end (radians, joints 1-3).
@@ -117,6 +141,17 @@ const STRAP_PATH = [
   [0.085, 0.07, -0.085], [0.095, 0.135, -0.06], [0.1, 0.153, -0.005], [0.102, 0.122, 0.065],
   [0.108, 0.055, 0.118], [0.125, -0.01, 0.16], [0.165, -0.06, 0.085], [0.15, -0.13, -0.03], [0.12, -0.17, -0.08],
 ];
+// A 12 gauge shell (real size): red hull, brass head. Its axis is +Y, the brass at -Y.
+function makeShell() {
+  const g = new THREE.Group();
+  const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.0104, 0.0104, 0.055, 12), new THREE.MeshStandardMaterial({ color: 0xa8231c, roughness: 0.55 }));
+  const head = new THREE.Mesh(new THREE.CylinderGeometry(0.0108, 0.0108, 0.016, 12), new THREE.MeshStandardMaterial({ color: 0xd2a24a, metalness: 0.9, roughness: 0.3 }));
+  hull.position.y = 0.008;
+  head.position.y = -0.0275;
+  g.add(hull, head);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
 // A flat band along a curve, facing away from the middle of the chest.
 function strapGeometry(curve, width) {
   const n = 48, pos = [], idx = [], uv = [];
@@ -256,7 +291,14 @@ export class Character {
     this._roll = 0; // 0..1: the gun rolled onto its side for loading
     this._lo = { pos: new THREE.Vector3(), w: 0 }; // where the left hand goes instead of the fore-end
     this._stow = null; // the gun going from the hands to its place on the back
-    this._kick = { x: 0, v: 0, shake: 0 }; // the shotgun's shoulder kick
+    this._kick = { x: 0, v: 0, shake: 0, wait: 0 }; // the shotgun's shoulder kick
+    this.pocketTarget = 0; // 0..1: the shotgun pulled into the shoulder (set by the controller)
+    this._pocket = 0;
+    this._pumpRise = 0;
+    this._trigOff = 0;
+    this.carryTarget = 0; // 1 while sprinting (set by the controller)
+    this._carry = 0;
+    this._sw = null; // the spring for guns on the back
 
     // Upper-body layer: a second mixer that plays a clip on the spine, arms
     // and head only (e.g. reloading), over whatever the legs are doing.
@@ -528,17 +570,20 @@ export class Character {
     this._updateKick(dt);
     this._updatePump(dt);
     this._applyRecoil(dt);
+    this._shoulderGun(dt);
     this._updateShellLoad(dt);
     if (w.ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(w.ik); this._curlLeft(w.ik); }
+    this._triggerFinger(dt);
     this._updateBandage(dt);
     this._updateHelmet(dt);
+    this._updateSway(dt);
     this._updateHolster(dt);
     this._updateHair(dt);
 
     if (this.flashTime > 0) {
       this.flashTime -= dt;
       this.flash.group.visible = this.flashTime > 0;
-      this.flashLight.intensity = this.flash.group.visible ? 8 : 0;
+      this.flashLight.intensity = this.flash.group.visible ? this._flashI ?? 8 : 0;
     }
   }
 
@@ -580,6 +625,7 @@ export class Character {
 
   // Kick the rifle back and up after a shot, springing back quickly.
   _applyRecoil(dt) {
+    this._carry = damp(this._carry, this.rifle.userData.gun === 'shotgun' && this.rifleHand === 'right' ? this.carryTarget : 0, 8, dt);
     if (!this._rifleHome || this.rifleHand !== 'right') return;
     this.recoil *= Math.exp(-16 * dt);
     const r = this.recoil * this.recoilScale;
@@ -588,7 +634,9 @@ export class Character {
     this.rifle.position.copy(home.pos).addScaledVector(_v1.set(0, 0, -1).applyQuaternion(home.quat), 0.035 * r * s);
     // Working the pump: the gun comes back towards the body and dips a little with the pull.
     if (this.pumpK > 1e-3) this.rifle.position.addScaledVector(_v1.set(0, 0, -1).applyQuaternion(home.quat), PUMP.pull * this.pumpK * s);
-    this.rifle.quaternion.copy(home.quat).multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), -0.07 * r + PUMP.dip * this.pumpK));
+    this.rifle.quaternion.copy(home.quat).multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), -0.07 * r + PUMP.dip * this.pumpK - PUMP.rise * this._pumpRise));
+    // Sprinting: the shotgun across the chest, muzzle down to the left.
+    if (this._carry > 1e-3) this.rifle.quaternion.multiply(_q1.setFromEuler(_e1.set(CARRY.down * this._carry, CARRY.across * this._carry, CARRY.roll * this._carry, 'YXZ')));
     // Loading shells: rolled onto its side about the barrel, the port turned towards the left hand.
     if (this._roll > 1e-3) this.rifle.quaternion.multiply(_q1.setFromAxisAngle(_v1.set(0, 0, 1), this._roll * SHELL_LOAD.roll));
     this.rifle.updateMatrixWorld(true);
@@ -634,6 +682,53 @@ export class Character {
     rotateWorld(A, _q1.setFromUnitVectors(from, to));
     // Hand: turned to grip the rifle (blended with the animation's own turn).
     setWorldQuat(C, handQ.slerp(wantQ, weight));
+  }
+
+  // The shotgun into the shoulder: the right arm (IK) moves the hand so the butt sits in the
+  // pocket inside the shoulder, keeping the hand's turn (so the gun still points the same way);
+  // the head comes down onto the stock.
+  _shoulderGun(dt) {
+    const want = this.rifle.userData.gun === 'shotgun' && this.rifleHand === 'right' && !this.shellLoad ? this.pocketTarget : 0;
+    this._pocket = damp(this._pocket, want, 10, dt);
+    const w = this._pocket * this.aimW.ik;
+    if (w < 0.01 || !this.bones.RightArm) return;
+    const spine = this.bones.Spine2, R = this.bones.RightArm, hand = this.bones.RightHand;
+    spine.updateMatrixWorld(true);
+    const fwd = _b1.set(0, 0, 1).transformDirection(spine.matrixWorld);
+    const left = _b2.set(1, 0, 0).transformDirection(spine.matrixWorld);
+    const pocket = R.getWorldPosition(_b3).addScaledVector(fwd, SHOULDER.fwd).addScaledVector(left, SHOULDER.inward);
+    pocket.y -= SHOULDER.down;
+    const butt = this.rifle.localToWorld(_b4.copy(SHOULDER.butt).multiplyScalar(SHOTGUN_SIZE));
+    const delta = pocket.sub(butt);
+    if (delta.length() > SHOULDER.max) delta.setLength(SHOULDER.max);
+    const handQ = hand.getWorldQuaternion(_q3.clone());
+    const target = hand.getWorldPosition(_b5).addScaledVector(delta, w);
+    const right = _b6.copy(left).negate();
+    const pole = _b7.copy(right).add(_b8.set(0, -0.9, 0)).addScaledVector(fwd, -0.3).normalize(); // elbow out and down
+    this._armIK(R, this.bones.RightForeArm, hand, target, pole, 1);
+    setWorldQuat(hand, handQ);
+    this.rifle.updateMatrixWorld(true);
+    // Cheek on the stock.
+    const head = this.bones.Head;
+    if (head) {
+      rotateWorld(head, _q1.setFromAxisAngle(left, SHOULDER.cheek * w)); // chin down
+      rotateWorld(head, _q1.setFromAxisAngle(fwd, SHOULDER.roll * w)); // tilted onto the stock (right)
+    }
+  }
+  // The right index finger off the trigger while working the pump or loading shells.
+  _triggerFinger(dt) {
+    const off = this.rifle.userData.gun === 'shotgun' && this.rifleHand === 'right' && (this._pump || this.shellLoad) ? 1 : 0;
+    this._trigOff = damp(this._trigOff, off, 16, dt);
+    if (!this._indexR) {
+      this._indexR = [];
+      const pre = this.handR?.name.replace(/RightHand$/, '') ?? '';
+      for (let i = 1; i <= 3; i++) { const b = this.handR?.getObjectByName(`${pre}RightHandIndex${i}`); if (b) this._indexR.push({ b, a: TRIGGER_OFF[i - 1], base: b.quaternion.clone(), set: new THREE.Quaternion() }); }
+    }
+    for (const f of this._indexR) {
+      if (!f.b.quaternion.equals(f.set)) f.base.copy(f.b.quaternion);
+      f.b.quaternion.copy(f.base).multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), f.a * this._trigOff));
+      f.set.copy(f.b.quaternion);
+    }
   }
 
   // The left fingers close round the fore-end (the clips hold that hand open, which on a gun reads
@@ -711,17 +806,20 @@ export class Character {
   }
 
   muzzleFlash() {
-    this.flashTime = 0.045;
-    this.flash.fire();
+    const sg = this.rifle.userData.gun === 'shotgun';
+    this.flashTime = sg ? 0.06 : 0.045;
+    this.flash.fire({ wide: sg });
+    this._flashI = sg ? 16 : 8;
     this.recoil = Math.min(1.4, this.recoil + 1);
     // A 12 gauge punches the right shoulder back; it springs forward again with a shake.
-    if (this.rifle.userData.gun === 'shotgun') { this._kick.v += KICK.impulse; this._kick.shake = KICK.shakeT; }
+    if (this.rifle.userData.gun === 'shotgun') this._kick.wait = KICK.delay;
   }
 
   // The shoulder kick: a damped spring (x: 0 at rest, about 1 at the peak) turning the upper body so
   // the right shoulder goes back, leaning it back a little, and a short shake on top.
   _updateKick(dt) {
     const k = this._kick;
+    if (k.wait > 0 && (k.wait -= dt) <= 0) { k.v += KICK.impulse; k.shake = KICK.shakeT; }
     if (Math.abs(k.x) < 1e-4 && Math.abs(k.v) < 1e-3 && k.shake <= 0) { k.x = k.v = 0; return; }
     k.v += (-KICK.stiff * k.x - KICK.damp * k.v) * dt;
     k.x += k.v * dt;
@@ -1094,20 +1192,97 @@ export class Character {
       this.backGun.userData.gun = 'shotgun';
       this.backGun.userData.gripL = SHOTGUN.gripL.clone();
       this.backGun.userData.eye = SHOTGUN.eye.clone();
-      // The bolt slides back along the barrel when the action is worked: one metre back along
-      // the barrel, in the bolt's own parent frame.
+      // The parts the pump moves: the bolt, and the fore-end cut out of the body (below).
       const bolt = g.getObjectByName('bolt');
-      if (bolt) {
-        const m = new THREE.Matrix4();
-        for (let o = bolt.parent; o && o !== this.backGun; o = o.parent) { o.updateMatrix(); m.premultiply(o.matrix); }
-        const back = new THREE.Vector3(0, 0, -1).applyMatrix3(new THREE.Matrix3().setFromMatrix4(m).invert());
-        this.backGun.userData.bolt = { node: bolt, rest: bolt.position.clone(), back };
-      }
+      if (bolt) this.backGun.userData.bolt = this._slider(bolt);
+      const fore = this._cutForeEnd(g);
+      if (fore) this.backGun.userData.fore = this._slider(fore);
+      this.backGun.userData.saddle = this._buildSaddle(this.backGun);
     }
     this._backHas = !!model && this.backGun.children.length > 0; // carried (on the back or in the bag)
     this._poseBackGun();
   }
   get hasBackGun() { return !!this._backHas; }
+
+  // The side saddle: a plate on the left of the receiver with shells standing in it, brass down.
+  _buildSaddle(gun) {
+    const k = SHOTGUN_SIZE, shells = [];
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.04, SADDLE.step * SADDLE.n * k + 0.01), new THREE.MeshStandardMaterial({ color: 0x202022, roughness: 0.7 }));
+    plate.position.set(SADDLE.at.x * k - 0.012, SADDLE.at.y * k, (SADDLE.at.z + SADDLE.step * (SADDLE.n - 1) / 2) * k);
+    plate.castShadow = true;
+    gun.add(plate);
+    for (let i = 0; i < SADDLE.n; i++) {
+      const sh = makeShell();
+      sh.scale.setScalar(k); // to the gun's scale, so they stand no higher than the receiver
+      sh.position.set(SADDLE.at.x * k, SADDLE.at.y * k, (SADDLE.at.z + SADDLE.step * i) * k);
+      gun.add(sh);
+      shells.push(sh);
+    }
+    return shells;
+  }
+  // Show as many saddle shells as there are spare (less the one in the hand).
+  _updateSaddle() {
+    for (const gun of [this.rifle, this.backGun]) {
+      const list = gun?.userData.saddle;
+      if (!list) continue;
+      const n = Math.min(SADDLE.n, this.saddleCount ?? SADDLE.n) - (gun === this.rifle && this._shellInHand ? 1 : 0);
+      list.forEach((sh, i) => { sh.visible = i < n; });
+    }
+  }
+  // Where the hand takes the next saddle shell (held frame).
+  _saddleNext(out) {
+    const n = Math.max(1, Math.min(SADDLE.n, this.saddleCount ?? SADDLE.n));
+    const k = SHOTGUN_SIZE;
+    return out.set(SADDLE.at.x * k + 0.01, SADDLE.at.y * k - 0.01, (SADDLE.at.z + SADDLE.step * (n - 1)) * k);
+  }
+
+  // A part of the shotgun that slides along the barrel: where it rests, and one metre back along
+  // the barrel in its parent's frame.
+  _slider(node) {
+    const m = new THREE.Matrix4();
+    for (let o = node.parent; o && o !== this.backGun; o = o.parent) { o.updateMatrix(); m.premultiply(o.matrix); }
+    const back = new THREE.Vector3(0, 0, -1).applyMatrix3(new THREE.Matrix3().setFromMatrix4(m).invert());
+    return { node, rest: node.position.clone(), back };
+  }
+  // The model is a semi-automatic with a fixed fore-end; to make it a pump gun, the fore-end's
+  // triangles (FORE_END: within its length, outside the magazine tube, below the barrel) become
+  // their own mesh that the pump slides. A plain tube fills the part it uncovers.
+  _cutForeEnd(g) {
+    let body = null;
+    g.traverse((o) => { if (!body && o.isMesh && /benelli_m4_/.test(o.name)) body = o; });
+    if (!body?.geometry.index) return null;
+    const m = new THREE.Matrix4();
+    for (let o = body; o && o !== this.backGun; o = o.parent) { o.updateMatrix(); m.premultiply(o.matrix); }
+    const F = FORE_END, k = SHOTGUN_SIZE;
+    const geo = body.geometry, pos = geo.attributes.position, idx = geo.index.array;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    const fore = [], rest = [];
+    for (let t = 0; t < idx.length; t += 3) {
+      a.fromBufferAttribute(pos, idx[t]).applyMatrix4(m);
+      b.fromBufferAttribute(pos, idx[t + 1]).applyMatrix4(m);
+      c.fromBufferAttribute(pos, idx[t + 2]).applyMatrix4(m);
+      const inside = [a, b, c].every((v) => v.z > F.z0 * k && v.z < F.z1 * k);
+      const cx = (a.x + b.x + c.x) / 3, cy = (a.y + b.y + c.y) / 3;
+      const isFore = inside && cy < F.ymax * k && Math.hypot(cx - F.ax * k, cy - F.ay * k) > F.r * k;
+      (isFore ? fore : rest).push(idx[t], idx[t + 1], idx[t + 2]);
+    }
+    if (!fore.length) return null;
+    const restGeo = geo.clone(); restGeo.setIndex(rest);
+    const foreGeo = geo.clone(); foreGeo.setIndex(fore);
+    body.geometry = restGeo;
+    const part = new THREE.Mesh(foreGeo, body.material);
+    part.name = 'fore_end';
+    part.position.copy(body.position); part.quaternion.copy(body.quaternion); part.scale.copy(body.scale);
+    part.castShadow = part.receiveShadow = true;
+    body.parent.add(part);
+    // The magazine tube under the barrel (held frame).
+    const len = (F.z1 - F.z0) * k;
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(F.tube * k, F.tube * k, len, 16).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x1a1a1c, metalness: 0.7, roughness: 0.45 }));
+    tube.position.set(F.ax * k, F.ay * k, (F.z0 * k + len / 2));
+    tube.castShadow = true;
+    this.backGun.add(tube);
+    return part;
+  }
   // The second gun is packed in the bag while the gun of the hands takes the place on the back
   // (put away, or slung while bandaging).
   get backGunInBag() { return this.hasBackGun && (this.rifleHand === 'holster' || this.rifleHand === 'sling' || !!this._hol?.on); }
@@ -1161,6 +1336,30 @@ export class Character {
     if (this.backGun?.userData.gun === name && !this._backHas) { this._backHas = true; this._poseBackGun(); return true; }
     return false;
   }
+  // How the upper back moves (its acceleration, smoothed, in its own frame) swings the guns on it:
+  // speeding up tips the muzzle back, stepping sideways tips it the other way, and the bounce of
+  // running and landing rocks it. _swayQ: the extra turn, in the upper spine's frame.
+  _updateSway(dt) {
+    const spine = this.bones.Spine2;
+    if (!spine || dt <= 0) return;
+    const p = spine.getWorldPosition(new THREE.Vector3());
+    const w = this._sw ??= { last: p.clone(), v: new THREE.Vector3(), a: new THREE.Vector3(), x: 0, z: 0, vx: 0, vz: 0 };
+    this._swayQ ??= new THREE.Quaternion();
+    const v = p.clone().sub(w.last).divideScalar(dt);
+    w.last.copy(p);
+    const acc = v.clone().sub(w.v).divideScalar(dt);
+    w.v.lerp(v, 1 - Math.exp(-25 * dt));
+    w.a.lerp(acc.clampLength(0, 60), 1 - Math.exp(-15 * dt));
+    const local = w.a.clone().applyQuaternion(spine.getWorldQuaternion(_q3).invert()); // +X left, +Y up, +Z forward
+    const driveX = -(local.z + 0.4 * local.y) * SWAY.gain * SWAY.stiff; // muzzle back
+    const driveZ = local.x * SWAY.gain * SWAY.stiff; // muzzle away from the side it moves to
+    w.vx += (driveX - SWAY.stiff * w.x - SWAY.damp * w.vx) * dt;
+    w.vz += (driveZ - SWAY.stiff * w.z - SWAY.damp * w.vz) * dt;
+    w.x = THREE.MathUtils.clamp(w.x + w.vx * dt, -SWAY.max, SWAY.max);
+    w.z = THREE.MathUtils.clamp(w.z + w.vz * dt, -SWAY.max, SWAY.max);
+    this._swayQ.setFromEuler(_e1.set(w.x, 0, w.z));
+  }
+
   _poseBackGun(dt = 0) {
     const g = this.backGun;
     if (!g) return;
@@ -1178,6 +1377,7 @@ export class Character {
     this._stow = null;
     g.position.copy(p.pos);
     g.quaternion.copy(p.quat);
+    if (this._swayQ) g.quaternion.premultiply(this._swayQ);
     g.scale.copy(p.scale);
   }
 
@@ -1193,14 +1393,19 @@ export class Character {
   cancelPump() {
     this._pump = null;
     this.pumpK = 0;
+    this._pumpRise = 0;
     this._gripOff.set(0, 0, 0);
     const b = this.rifle.userData.bolt;
     if (b) b.node.position.copy(b.rest);
+    const f = this.rifle.userData.fore;
+    if (f) f.node.position.copy(f.rest);
   }
   get pumping() { return !!this._pump; }
   _updatePump(dt) {
     const p = this._pump;
-    if (!p) return;
+    // Loading through the ejection port: the hand holds the action open (pumpHold 0..1).
+    if (!p && this.pumpHold != null && this.rifleHand === 'right') { this._setAction(this.pumpHold); return; }
+    if (!p) { if (this.pumpK > 0) this._setAction(0); return; }
     if (this.rifleHand !== 'right') { this.cancelPump(); return; }
     p.t += dt;
     const ss = THREE.MathUtils.smoothstep;
@@ -1208,10 +1413,18 @@ export class Character {
     if (!p.back && p.t >= PUMP.back1 - 0.03) { p.back = true; this.onCycle?.('back', p.eject); }
     if (!p.fwd && p.t >= PUMP.fwd1 - 0.02) { p.fwd = true; this.onCycle?.('forward'); }
     this.pumpK = k;
+    this._pumpRise = p.t > PUMP.back1 ? Math.sin(Math.PI * THREE.MathUtils.clamp((p.t - PUMP.back1) / (PUMP.fwd1 - PUMP.back1 + 0.12), 0, 1)) : 0;
+    this._setAction(k);
+    if (p.t >= PUMP.fwd1) this.cancelPump();
+  }
+  // The action k of the way open: the fore-end and the hand on it back, the bolt back.
+  _setAction(k) {
+    this.pumpK = k;
     this._gripOff.set(0, 0, -PUMP.travel * k);
     const b = this.rifle.userData.bolt;
     if (b) b.node.position.copy(b.rest).addScaledVector(b.back, PUMP.bolt * k);
-    if (p.t >= PUMP.fwd1) this.cancelPump();
+    const f = this.rifle.userData.fore;
+    if (f) f.node.position.copy(f.rest).addScaledVector(f.back, PUMP.travel * k);
   }
 
   // ---- loading shells -----------------------------------------------------------------------
@@ -1219,47 +1432,57 @@ export class Character {
   // goes port -> belt pouch -> port with a shell, which it pushes in.
   _updateShellLoad(dt) {
     const s = this.rifleHand === 'right' ? this.shellLoad : null;
-    this._roll = damp(this._roll, s && s.phase !== 'end' ? 1 : 0, 12, dt);
+    this._roll = damp(this._roll, !s || s.phase === 'end' ? 0 : s.phase === 'port' ? SHELL_LOAD.portRoll : 1, 12, dt);
     const shell = this._shellMesh;
     if (shell) shell.visible = false;
-    if (!s) { this._lo.w = damp(this._lo.w, 0, 14, dt); return; }
+    this._shellInHand = false;
+    this.pumpHold = null;
+    if (!s) { this._lo.w = damp(this._lo.w, 0, 14, dt); this._updateSaddle(); return; }
     const ss = THREE.MathUtils.smoothstep;
-    const spine = this.bones.Spine2;
-    const sc = spine.getWorldScale(_b1).x;
-    const port = this.rifle.localToWorld(_b2.copy(SHELL_LOAD.port));
-    const pouch = spine.localToWorld(_b3.copy(SHELL_LOAD.pouch).divideScalar(sc));
-    let w = 1, k = 0; // w: off the fore-end; k: 0 at the port, 1 at the pouch
-    if (s.phase === 'start') w = ss(s.p, 0, 1);
-    else if (s.phase === 'end') w = 1 - ss(s.p, 0, 1);
-    else {
+    const r = this.rifle;
+    const saddle = r.localToWorld(this._saddleNext(_b3));
+    let w = 1, target;
+    if (s.phase === 'start') { w = ss(s.p, 0, 1); target = r.localToWorld(_b2.copy(SHELL_LOAD.port)); }
+    else if (s.phase === 'end') { w = 1 - ss(s.p, 0, 1); target = r.localToWorld(_b2.copy(SHELL_LOAD.port)); }
+    else if (s.phase === 'port') {
+      // Empty: action back, a shell from the saddle dropped in through the ejection port, action closed.
+      const p = s.p;
+      this.pumpHold = p < 0.2 ? ss(p, 0, 0.2) : p < 0.82 ? 1 : 1 - ss(p, 0.82, 1);
+      w = Math.min(ss(p, 0.2, 0.3), 1 - ss(p, 0.7, 0.82));
+      const eject = r.localToWorld(_b2.copy(SHELL_LOAD.eject));
+      target = saddle.clone().lerp(eject, ss(p, 0.42, 0.6));
+      if (p > 0.32 && p < 0.64) this._showShell();
+    } else {
+      // A shell from the saddle into the loading port under the gun; the thumb pushes it home.
       const push = SHELL_LOAD.push;
-      k = s.p < 0.3 ? ss(s.p, 0, 0.3) : 1 - ss(s.p, 0.3, push - 0.12);
-      // The last bit: the thumb pushes the shell up into the tube.
-      const up = ss(s.p, push - 0.12, push);
-      port.addScaledVector(_b4.set(0, 1, 0).transformDirection(this.rifle.matrixWorld), -0.035 * (1 - up));
+      const k = s.p < 0.3 ? ss(s.p, 0, 0.3) : 1 - ss(s.p, 0.3, push - 0.12); // 1 at the saddle
+      const port = r.localToWorld(_b2.copy(SHELL_LOAD.port));
+      port.addScaledVector(_b4.set(0, 1, 0).transformDirection(r.matrixWorld), -0.035 * (1 - ss(s.p, push - 0.12, push)));
+      target = port.lerp(saddle, k);
       if (s.p > 0.24 && s.p < push) this._showShell();
     }
-    this._lo.pos.lerpVectors(port, pouch, k);
+    this._lo.pos.copy(target);
     this._lo.w = w;
+    this._updateSaddle();
   }
   // A 12 gauge shell in the left fingers (made on first use).
   _showShell() {
     if (!this._shellMesh && this.handL && this._leftGrip) {
-      const g = new THREE.Group();
-      const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.0104, 0.0104, 0.055, 12), new THREE.MeshStandardMaterial({ color: 0xa8231c, roughness: 0.55 }));
-      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.0108, 0.0108, 0.016, 12), new THREE.MeshStandardMaterial({ color: 0xd2a24a, metalness: 0.9, roughness: 0.3 }));
-      head.position.y = -0.0335;
-      g.add(hull, head);
-      g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      const g = makeShell();
       const s = this.handL.getWorldScale(_b5).x;
       g.scale.setScalar(1 / s);
-      // Across the fingers, out towards the fingertips, so it shows between thumb and fingers.
+      // Out towards the fingertips, so it shows between thumb and fingers.
       g.position.copy(this._leftGrip.palm).multiplyScalar(1.5).divideScalar(s);
-      g.rotation.z = Math.PI / 2;
       this.handL.add(g);
       this._shellMesh = g;
     }
-    if (this._shellMesh) this._shellMesh.visible = true;
+    const g = this._shellMesh;
+    if (!g) return;
+    g.visible = true;
+    this._shellInHand = true;
+    // Lying along the barrel, brass towards the shooter, as it goes into the gun.
+    const want = this.rifle.getWorldQuaternion(_q3).multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), Math.PI / 2));
+    g.quaternion.copy(this.handL.getWorldQuaternion(_q1).invert().multiply(want));
   }
 
   // Rifle onto the back (the free side) with the hands down by the sides, or back into the hands.
@@ -1306,7 +1529,10 @@ export class Character {
         this._hol = null;
         if (!h.on) { this.rifleHand = 'left'; this.rifleTo('right'); return; }
       }
-    } else this._poseRifle(this._slingPose(sc), this._slingPose(sc), 0);
+    } else {
+      this._poseRifle(this._slingPose(sc), this._slingPose(sc), 0);
+      if (this._swayQ) { this.rifle.quaternion.premultiply(this._swayQ); this.rifle.updateMatrixWorld(true); }
+    }
     // Empty hands: arms down by the sides (not while throwing a grenade).
     if (this.handsBusy) return;
     const P = (v, out) => spine.localToWorld(out.copy(v).divideScalar(sc));
