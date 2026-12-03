@@ -39,6 +39,13 @@
       </div>
       <div id="crosshair">+</div>
       <div id="grenadeTimer" class="hidden">5.0</div>
+      <div id="death" class="hidden">
+        <div class="death-box">
+          <div class="death-title">You died</div>
+          <div class="death-sub">Your grenade went off in your hand.</div>
+          <button id="respawnBtn">Respawn</button>
+        </div>
+      </div>
     </div>
     <button id="settingsBtn" aria-label="Settings" title="Settings">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -57,6 +64,21 @@
           <button data-camera="shoulder">Over the shoulder<small>Player on the left, clear view of the crosshair</small></button>
           <button data-camera="centre">Centred<small>Player in the middle of the screen</small></button>
         </div>
+        <div class="touch-only">
+          <div class="label">Turn camera while holding a button</div>
+          <div class="seg">
+            <button data-btnlook="on">On<small>Dragging a finger that holds a button also turns the camera</small></button>
+            <button data-btnlook="off">Off<small>Buttons only do their action; turn with the empty right side</small></button>
+          </div>
+        </div>
+        <div class="touch-only">
+          <div class="label">Button layout</div>
+          <div class="row">
+            <button id="layoutEdit">Customize buttons</button>
+            <button id="layoutReset">Reset to default</button>
+          </div>
+          <div class="note" id="layoutNote">Move buttons, change their size and opacity.</div>
+        </div>
         <div class="label">Credits</div>
         <div class="credits">
           M416 model: <a href="https://sketchfab.com/3d-models/toon-m416-41f3d37aa5c147499814a62983f92d93" target="_blank" rel="noopener">“Toon_M416”</a>
@@ -66,6 +88,22 @@
           by <a href="https://sketchfab.com/stefan.lengyel1" target="_blank" rel="noopener">Pixel</a>,
           <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (resized).<br />
           Character and animations: Mixamo.
+        </div>
+      </div>
+    </div>
+    <div id="layoutEditor" class="hidden">
+      <div class="stage"></div>
+      <div class="ly-bar">
+        <div class="ly-hint">Drag a button to move it · tap one to edit it</div>
+        <div class="ly-ctl">
+          <span class="ly-name">Fire</span>
+          <label>Size <input id="lySize" type="range" min="60" max="180" step="5" /> <b id="lySizeVal"></b></label>
+          <label>Opacity <input id="lyOpacity" type="range" min="20" max="100" step="5" /> <b id="lyOpacityVal"></b></label>
+        </div>
+        <div class="ly-btns">
+          <button id="lyDefault">Default</button>
+          <button id="lyCancel">Cancel</button>
+          <button id="lySave" class="primary">Save</button>
         </div>
       </div>
     </div>

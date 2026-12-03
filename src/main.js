@@ -14,11 +14,12 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { settings } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
+import { applyLayout } from './ui/layout.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { play } from './fx/audio.js';
-import { Grenades, FUSE } from './weapons/grenades.js';
+import { Grenades } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
 
@@ -198,8 +199,10 @@ Promise.all([
     // Launch along the arc that was shown (or, for a quick tap, where the camera looks now).
     if (!gren.thrown) throwVelocity(gren.vel);
     const from = hero.root.localToWorld(hero.throwOrigin.clone());
-    grenades.throw(heldGrenade, gren.vel, { fuse: gren.fuse, from });
+    // The fuse has been burning since the pin came out.
+    grenades.throw(heldGrenade, gren.vel, { fuse: Math.max(0.3, GREN_MAX - gren.cook), from });
     gren.thrown = false;
+    gren.active = false;
     heldGrenade = null;
   };
   ctl.onGrenadeEnd = () => {
@@ -237,6 +240,7 @@ function setMode(m) {
     touch.reset();
     resetInput();
     ctl.cancel();
+    if (ctl.dead) { ctl.revive(); deathEl.classList.add('hidden'); }
     fitFov();
     hero.root.position.y = 0;
     previewClip('idle');
@@ -284,6 +288,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (mode !== 'play' || isTouch) return;
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
   if (e.button === 2 && gren.down) { grenadeUp(true); return; } // right click cancels the grenade
+  if (ctl.dead) return;
   if (e.button === 0) ctl.input.fire = true;
   if (e.button === 2) ctl.input.aim = true;
 });
@@ -308,6 +313,7 @@ const touch = createTouchControls(canvas, {
 });
 // Action buttons. FIRE is held; AIM toggles; GRENADE is held to aim; the rest
 // are taps. Dragging a finger that is pressing any button also turns the camera.
+applyLayout(); // the player's saved button layout (or the default)
 const cancelBtn = document.getElementById('grenadeCancel');
 const overCancel = (x, y) => {
   const r = cancelBtn.getBoundingClientRect();
@@ -322,6 +328,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     e.stopPropagation();
     if (!ctl || id !== null) return;
     const t = e.changedTouches[0];
+    if (ctl.dead) return;
     id = t.identifier; lx = t.clientX; ly = t.clientY;
     if (act === 'fire') { ctl.input.fire = true; btn.classList.add('on'); }
     else if (act === 'aim') { ctl.input.aim = !ctl.input.aim; btn.classList.toggle('on', ctl.input.aim); }
@@ -333,7 +340,8 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     e.stopPropagation();
     for (const t of e.changedTouches) {
       if (t.identifier !== id) continue;
-      if (mode === 'play') look(t.clientX - lx, t.clientY - ly, ctl?.input.aim ? 0.003 : 0.006);
+      // Optional (Settings): a finger holding a button also turns the camera.
+      if (mode === 'play' && settings.buttonLook) look(t.clientX - lx, t.clientY - ly, ctl?.input.aim ? 0.003 : 0.006);
       lx = t.clientX; ly = t.clientY;
       if (act === 'grenade') cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
     }
@@ -360,14 +368,15 @@ cancelBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopProp
 cancelBtn.addEventListener('mousedown', (e) => { e.stopPropagation(); grenadeUp(true); });
 
 // ---- grenade aiming ------------------------------------------------------------------------
-// Press: the throw starts (pin, wind-up). Hold past a moment: aiming mode, with
-// the red arc, the landing ring, a 5 s timer and the X to cancel. The wind-up
-// pose waits until you let go; then the throw finishes straight away along the
-// chosen arc. Holding "cooks" the grenade: the fuse runs from when you press.
+// Press: the pin comes out and the 5 s fuse starts burning. Hold past a
+// moment: aiming mode, with the red arc, the landing ring, the countdown and
+// the X to cancel. The wind-up pose waits until you let go; then the throw
+// finishes straight away along the chosen arc with whatever fuse is left.
+// Still holding when the countdown hits 0: it goes off in your hand.
 const GREN_LONG = 0.3; // s before a press counts as a long press
-const GREN_MAX = 5; // s: it is thrown automatically when the timer runs out
+const GREN_MAX = 5; // s of fuse from pulling the pin
 const GREN_SPEED = 16; // m/s
-const gren = { down: false, aiming: false, thrown: false, t: 0, vel: new THREE.Vector3(), fuse: FUSE };
+const gren = { active: false, down: false, aiming: false, thrown: false, t: 0, cook: 0, vel: new THREE.Vector3() };
 const trajectory = new Trajectory(scene);
 const arcPts = [];
 const timerEl = document.getElementById('grenadeTimer');
@@ -382,15 +391,21 @@ function throwVelocity(out) {
 function showAimUi(on) {
   gren.aiming = on;
   trajectory.visible = on;
+  if (on) {
+    // The X sits just above the grenade button, wherever that has been placed.
+    const r = document.querySelector('.act.grenade').getBoundingClientRect();
+    cancelBtn.style.left = `${r.left + r.width / 2}px`;
+    cancelBtn.style.top = `${Math.max(30, r.top - 34)}px`;
+  }
   cancelBtn.classList.toggle('hidden', !on);
   cancelBtn.classList.remove('hot');
   timerEl.classList.toggle('hidden', !on);
   document.body.classList.toggle('grenade-aim', on);
 }
 function grenadeDown() {
-  if (mode !== 'play' || !ctl || gren.down) return false;
+  if (mode !== 'play' || !ctl || gren.down || ctl.dead) return false;
   if (!ctl.startGrenade()) return false;
-  Object.assign(gren, { down: true, aiming: false, thrown: false, t: 0 });
+  Object.assign(gren, { active: true, down: true, aiming: false, thrown: false, t: 0, cook: 0 });
   ctl.input.grenadeHeld = true;
   return true;
 }
@@ -399,31 +414,54 @@ function grenadeUp(cancel) {
   gren.down = false;
   showAimUi(false);
   document.querySelector('.act.grenade')?.classList.remove('on');
-  if (cancel && ctl.cancelGrenade()) return;
+  if (cancel && ctl.cancelGrenade()) { gren.active = false; return; }
   throwVelocity(gren.vel);
-  gren.fuse = THREE.MathUtils.clamp(GREN_MAX - gren.t, 1.5, FUSE);
   gren.thrown = true;
   ctl.input.grenadeHeld = false; // the wind-up carries on into the throw
 }
 function updateGrenadeAim(dt) {
+  if (!gren.active) return;
+  if (!ctl._toss) { Object.assign(gren, { active: false, down: false }); showAimUi(false); return; } // interrupted
+  gren.cook += dt;
+  if (gren.cook >= GREN_MAX) { blowUpInHand(); return; }
   if (!gren.down) return;
-  if (!ctl._toss) { gren.down = false; showAimUi(false); return; } // interrupted
   gren.t += dt;
   if (!gren.aiming && gren.t >= GREN_LONG) showAimUi(true);
   if (gren.aiming) {
     hero.root.localToWorld(throwFrom.copy(hero.throwOrigin));
     Grenades.predict(throwFrom, throwVelocity(gren.vel), arcPts);
     trajectory.update(arcPts, camera);
-    const left = Math.max(0, GREN_MAX - gren.t);
+    const left = Math.max(0, GREN_MAX - gren.cook);
     timerEl.textContent = left.toFixed(1);
     timerEl.classList.toggle('low', left < 1.5);
   }
-  if (gren.t >= GREN_MAX) grenadeUp(false);
 }
+
+// Held too long: the grenade explodes in the hand and the player dies.
+const deathEl = document.getElementById('death');
+function blowUpInHand() {
+  const at = new THREE.Vector3();
+  if (heldGrenade) heldGrenade.getWorldPosition(at);
+  else hero.root.localToWorld(at.copy(hero.throwOrigin));
+  Object.assign(gren, { active: false, down: false });
+  showAimUi(false);
+  document.querySelector('.act.grenade')?.classList.remove('on');
+  ctl.input.grenadeHeld = false;
+  effects.explode(at, camera);
+  ctl.die('death_from_the_front');
+  resetInput();
+  setTimeout(() => { if (ctl.dead && mode === 'play') deathEl.classList.remove('hidden'); }, 1600);
+}
+function respawn() {
+  deathEl.classList.add('hidden');
+  if (!ctl?.dead) return;
+  ctl.revive();
+}
+document.getElementById('respawnBtn').addEventListener('click', respawn);
 
 function resetInput() {
   if (!ctl) return;
-  grenadeUp(true);
+  if (gren.down) grenadeUp(true);
   Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false });
   document.querySelectorAll('.act.on').forEach((b) => b.classList.remove('on'));
 }

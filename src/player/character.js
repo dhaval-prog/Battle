@@ -37,6 +37,8 @@ function setWorldQuat(bone, qw) {
   bone.updateMatrixWorld(true);
 }
 
+const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
+
 export class Character {
   // opts.gun: a gun model (barrel +Z, origin at the pistol grip, 'muzzle' child).
   // opts.quality: 'high' adds skin/fabric shading.
@@ -94,6 +96,12 @@ export class Character {
     this.breathRate = 0.28; // breaths per second
     this._breath = 0;
     this.recoil = 0;
+
+    // Upper-body layer: a second mixer that plays a clip on the spine, arms
+    // and head only (e.g. reloading), over whatever the legs are doing.
+    this.upperMixer = new THREE.AnimationMixer(this.model);
+    this._upperClips = {};
+    this.upper = null; // { action, bones, w, fade, onDone, ending }
 
     this.play('idle', { fade: 0 });
     this.mixer.update(0);
@@ -242,9 +250,75 @@ export class Character {
     return true;
   }
 
+  // The clip with only its upper-body rotation tracks, and the bones they move.
+  _upperClip(name) {
+    if (this._upperClips[name]) return this._upperClips[name];
+    const src = this.clips[name];
+    if (!src) return null;
+    const tracks = src.tracks.filter((t) => /(Spine|Neck|Head|Shoulder|Arm|Hand)[^.]*\.quaternion$/.test(t.name));
+    const bones = tracks.map((t) => this.model.getObjectByName(t.name.split('.')[0])).filter(Boolean);
+    // The hips track is played too, only to keep the torso at the clip's own
+    // angle whatever the legs' hips are doing (see _updateUpper).
+    const hipsTrack = src.tracks.find((t) => /Hips\.quaternion$/.test(t.name));
+    const clip = new THREE.AnimationClip(name + '_upper', src.duration, hipsTrack ? [...tracks, hipsTrack] : tracks);
+    return (this._upperClips[name] = { clip, bones, saved: bones.map(() => new THREE.Quaternion()) });
+  }
+
+  // Play a clip on the upper body only. onDone runs as it starts to blend out.
+  playUpper(name, { timeScale = 1, fade = 0.25, onDone = null } = {}) {
+    const u = this._upperClip(name);
+    if (!u) return false;
+    if (this.upper && this.upper.action.getClip() !== u.clip) this.upper.action.stop();
+    const action = this.upperMixer.clipAction(u.clip);
+    action.reset();
+    action.setLoop(THREE.LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.timeScale = timeScale;
+    action.play();
+    this.upper = { action, ...u, w: this.upper?.w ?? 0, fade, onDone, ending: false };
+    return true;
+  }
+
+  stopUpper() {
+    if (this.upper) this.upper.ending = true;
+  }
+
+  _updateUpper(dt) {
+    const u = this.upper;
+    if (!u) return;
+    const a = u.action;
+    const left = (a.getClip().duration - a.time) / Math.max(1e-3, a.timeScale);
+    if (!u.ending && left <= u.fade) {
+      u.ending = true;
+      const cb = u.onDone;
+      u.onDone = null;
+      cb?.();
+    }
+    u.w = THREE.MathUtils.clamp(u.w + (u.ending ? -dt : dt) / u.fade, 0, 1);
+    for (let i = 0; i < u.bones.length; i++) u.saved[i].copy(u.bones[i].quaternion);
+    const hips = this.bones.Hips, spine = this.bones.Spine;
+    _hipsLegs.copy(hips.quaternion);
+    this.upperMixer.update(dt);
+    if (spine) {
+      // spine = legsHips⁻¹ · clipHips · clipSpine: same torso angle as in the clip.
+      spine.quaternion.premultiply(hips.quaternion).premultiply(_upQ.copy(_hipsLegs).invert());
+    }
+    hips.quaternion.copy(_hipsLegs);
+    for (let i = 0; i < u.bones.length; i++) {
+      const q = u.bones[i].quaternion;
+      _upQ.copy(q);
+      q.copy(u.saved[i]).slerp(_upQ, u.w);
+    }
+    if (u.ending && u.w <= 0) {
+      a.stop();
+      this.upper = null;
+    }
+  }
+
   // ---- per frame -------------------------------------------------------------------------
   update(dt) {
     this.mixer.update(dt);
+    this._updateUpper(dt);
     const w = this.aimW, t = this.aimTarget;
     for (const k in w) w[k] = damp(w[k], t[k], 8, dt);
 
