@@ -34,4 +34,5 @@ Open http://localhost:5173. Viewer mode lets you orbit the soldier and switch an
 ## Credits
 
 - M416: ["Toon_M416"](https://sketchfab.com/3d-models/toon-m416-41f3d37aa5c147499814a62983f92d93) by [faroface](https://sketchfab.com/faroface), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: toon outline removed, rescaled, textures resized (`node tools/convert.mjs gun`). The credit is also shown in the in-game Settings.
+- MK2 grenade: ["MK2 Grenade"](https://sketchfab.com/3d-models/mk2-grenade-9e0d986eeea849c78bcfae3474d85fa0) by [Pixel](https://sketchfab.com/stefan.lengyel1), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: rescaled, textures resized (`node tools/convert.mjs grenade`).
 - Character and animations: [Mixamo](https://www.mixamo.com).

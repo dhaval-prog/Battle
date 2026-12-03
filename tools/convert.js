@@ -113,3 +113,28 @@ window.convertGun = async ({ url, length, grip, muzzle, maxTex }) => {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
+
+// Small prop (grenade etc.): scaled so its largest side is `size` metres,
+// origin at its centre, textures shrunk to maxTex.
+window.convertProp = async ({ url, size, maxTex, name }) => {
+  const scene = (await new GLTFLoader().loadAsync(url)).scene;
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const m = o.material;
+    for (const t of [m.map, m.normalMap, m.roughnessMap, m.aoMap]) if (t) t.userData.mimeType = 'image/jpeg';
+  });
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(scene);
+  const dims = box.getSize(new THREE.Vector3());
+  const k = size / Math.max(dims.x, dims.y, dims.z);
+  scene.scale.multiplyScalar(k);
+  scene.position.copy(box.getCenter(new THREE.Vector3())).multiplyScalar(-k);
+  const prop = new THREE.Group();
+  prop.name = name;
+  prop.add(scene);
+  const glb = await new GLTFExporter().parseAsync(prop, { binary: true, maxTextureSize: maxTex });
+  const bytes = new Uint8Array(glb);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};

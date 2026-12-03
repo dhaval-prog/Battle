@@ -110,6 +110,32 @@ export class Character {
     }
   }
 
+  // While throwing a grenade the left hand holds the rifle and the right hand
+  // throws. 'left' keeps the rifle where it is in the world, now on the left hand.
+  rifleTo(hand) {
+    if (!this.handR || hand === this.rifleHand) return;
+    this.rifleHand = hand;
+    if (hand === 'left') {
+      this.model.updateMatrixWorld(true);
+      this.handL.attach(this.rifle);
+    } else {
+      this.handR.add(this.rifle);
+      this.rifle.position.copy(this._rifleHome.pos);
+      this.rifle.quaternion.copy(this._rifleHome.quat);
+      this.rifle.scale.setScalar(1 / this.handR.getWorldScale(new THREE.Vector3()).x);
+    }
+  }
+
+  // Put an object (grenade) in the right palm.
+  holdInRightHand(obj) {
+    if (!this.handR) return;
+    const s = 1 / this.handR.getWorldScale(new THREE.Vector3()).x;
+    obj.scale.setScalar(s);
+    obj.position.set(0, 0.085 * s, 0.03 * s);
+    obj.rotation.set(0, 0, 0);
+    this.handR.add(obj);
+  }
+
   muzzleFlash() {
     this.flashTime = 0.05;
     this.flash.visible = true;
@@ -142,6 +168,10 @@ export class Character {
     rifle.quaternion.copy(handR.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(qWorld));
     rifle.position.copy(handR.worldToLocal(grip.clone().addScaledVector(up, -0.03)));
     handR.add(rifle);
+    this.handR = handR;
+    this.handL = handL;
+    this._rifleHome = { pos: rifle.position.clone(), quat: rifle.quaternion.clone() };
+    this.rifleHand = 'right';
 
     // Muzzle flash (hidden until firing).
     const muzzle = rifle.getObjectByName('muzzle');

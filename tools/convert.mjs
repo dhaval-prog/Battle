@@ -1,11 +1,11 @@
 // Converts the Mixamo FBX files in raw/ into public/models/soldier.glb.
-// Usage: start `npx vite` (port 5173), then `node tools/convert.mjs [gun|inspect]`.
+// Usage: start `npx vite` (port 5173), then `node tools/convert.mjs [gun|grenade|inspect]`.
 // Animations: every .fbx in raw/anims/ (file name -> clip name, spaces -> _).
 import { createRequire } from 'node:module';
 import { readdirSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const mode = process.argv[2] ?? 'convert'; // convert | gun | inspect
+const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect
 const clips = {};
 for (const f of readdirSync('raw/anims').filter((f) => f.endsWith('.fbx')).sort()) {
   clips[f.replace(/\.fbx$/, '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')] = '/raw/anims/' + encodeURIComponent(f);
@@ -25,6 +25,12 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/m416.glb', buf);
   console.log('wrote public/models/m416.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'grenade') {
+  // MK2 Grenade by Pixel (Sketchfab, CC BY 4.0). A real Mk2 is ~11.5 cm tall.
+  const b64 = await page.evaluate((a) => window.convertProp(a), { url: '/raw/gun/mk2_grenade.glb', size: 0.115, maxTex: 512, name: 'grenade' });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/grenade.glb', buf);
+  console.log('wrote public/models/grenade.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'inspect') {
   console.log(JSON.stringify(await page.evaluate((u) => window.inspect(u), '/raw/character.fbx'), null, 1));
 } else {
