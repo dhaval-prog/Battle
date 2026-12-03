@@ -15,6 +15,8 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { settings } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
+import { createHud } from './ui/hud.js';
+import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
@@ -188,6 +190,10 @@ Promise.all([
   hero.getCenter(focus);
   viewerHome();
   ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
+  ctl.vitals = vitals;
+  ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); };
+  ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
+  grenades.onExplode = (at) => blast(at);
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
   ctl.onGrenadeStart = () => hero.rifleTo('left');
   ctl.onGrenadeGrab = () => {
@@ -201,6 +207,7 @@ Promise.all([
     const from = hero.root.localToWorld(hero.throwOrigin.clone());
     // The fuse has been burning since the pin came out.
     grenades.throw(heldGrenade, gren.vel, { fuse: Math.max(0.3, GREN_MAX - gren.cook), from });
+    vitals.grenades = Math.max(0, vitals.grenades - 1);
     gren.thrown = false;
     gren.active = false;
     heldGrenade = null;
@@ -240,7 +247,7 @@ function setMode(m) {
     touch.reset();
     resetInput();
     ctl.cancel();
-    if (ctl.dead) { ctl.revive(); deathEl.classList.add('hidden'); }
+    if (ctl.dead) respawn();
     fitFov();
     hero.root.position.y = 0;
     previewClip('idle');
@@ -271,16 +278,20 @@ const look = (dx, dy, k) => {
   pitch = THREE.MathUtils.clamp(pitch + dy * k, -0.6, 0.9);
 };
 const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyR: 'reload' };
+const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl) return;
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
+  if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
+  if (PEEK_KEYS[e.code]) peek = PEEK_KEYS[e.code];
   keys.add(e.code);
 });
 addEventListener('keyup', (e) => {
   keys.delete(e.code);
   if (e.code === 'KeyG' && mode === 'play') grenadeUp(false);
+  if (PEEK_KEYS[e.code] && peek === PEEK_KEYS[e.code]) peek = keys.has('KeyQ') ? -1 : keys.has('KeyE') ? 1 : 0;
 });
 addEventListener('blur', () => { keys.clear(); resetInput(); });
 
@@ -311,8 +322,9 @@ const touch = createTouchControls(canvas, {
   onLook: (dx, dy) => look(dx, dy, ctl?.input.aim ? 0.003 : 0.006),
   enabled: () => mode === 'play',
 });
-// Action buttons. FIRE is held; AIM toggles; GRENADE is held to aim; the rest
-// are taps. Dragging a finger that is pressing any button also turns the camera.
+// Action buttons. FIRE (either one) is held; AIM and PEEK toggle; GRENADE is
+// held to aim; the rest are taps. Dragging a finger that is pressing any
+// button also turns the camera (if that's on in Settings).
 applyLayout(); // the player's saved button layout (or the default)
 const cancelBtn = document.getElementById('grenadeCancel');
 const overCancel = (x, y) => {
@@ -320,6 +332,9 @@ const overCancel = (x, y) => {
   const pad = 14; // a little forgiving
   return gren.aiming && x > r.left - pad && x < r.right + pad && y > r.top - pad && y < r.bottom + pad;
 };
+const fireHeld = new Set(); // fire buttons being held (right and left)
+let peek = 0; // -1 left, 0 upright, 1 right
+const buzz = (ms) => { if (settings.vibrate && isTouch) navigator.vibrate?.(ms); };
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
@@ -330,9 +345,13 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     const t = e.changedTouches[0];
     if (ctl.dead) return;
     id = t.identifier; lx = t.clientX; ly = t.clientY;
-    if (act === 'fire') { ctl.input.fire = true; btn.classList.add('on'); }
-    else if (act === 'aim') { ctl.input.aim = !ctl.input.aim; btn.classList.toggle('on', ctl.input.aim); }
+    btn.classList.add('pressed');
+    buzz(12);
+    if (act === 'fire' || act === 'fireL') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
+    else if (act === 'aim') ctl.input.aim = !ctl.input.aim;
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
+    else if (act === 'heal') toggleHeal();
+    else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = peek === d ? 0 : d; }
     else ctl.input[act] = true;
   }, { passive: false });
   btn.addEventListener('touchmove', (e) => {
@@ -352,8 +371,9 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     for (const c of e.changedTouches) if (c.identifier === id) t = c;
     if (!t) return;
     id = null;
+    btn.classList.remove('pressed');
     if (!ctl) return;
-    if (act === 'fire') { ctl.input.fire = false; btn.classList.remove('on'); }
+    if (act === 'fire' || act === 'fireL') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0; btn.classList.remove('on'); }
     if (act === 'grenade') {
       btn.classList.remove('on');
       // Let go over the X (or the touch was cancelled): put the grenade away.
@@ -403,7 +423,7 @@ function showAimUi(on) {
   document.body.classList.toggle('grenade-aim', on);
 }
 function grenadeDown() {
-  if (mode !== 'play' || !ctl || gren.down || ctl.dead) return false;
+  if (mode !== 'play' || !ctl || gren.down || ctl.dead || vitals.grenades <= 0) return false;
   if (!ctl.startGrenade()) return false;
   Object.assign(gren, { active: true, down: true, aiming: false, thrown: false, t: 0, cook: 0 });
   ctl.input.grenadeHeld = true;
@@ -437,8 +457,7 @@ function updateGrenadeAim(dt) {
   }
 }
 
-// Held too long: the grenade explodes in the hand and the player dies.
-const deathEl = document.getElementById('death');
+// Held too long: the grenade explodes in the hand, which nobody survives.
 function blowUpInHand() {
   const at = new THREE.Vector3();
   if (heldGrenade) heldGrenade.getWorldPosition(at);
@@ -447,13 +466,76 @@ function blowUpInHand() {
   showAimUi(false);
   document.querySelector('.act.grenade')?.classList.remove('on');
   ctl.input.grenadeHeld = false;
+  vitals.grenades = Math.max(0, vitals.grenades - 1);
   effects.explode(at, camera);
-  ctl.die('death_from_the_front');
-  resetInput();
-  setTimeout(() => { if (ctl.dead && mode === 'play') deathEl.classList.remove('hidden'); }, 1600);
+  hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
+
+// ---- health -------------------------------------------------------------------------------
+const vitals = new Vitals();
+const hud = createHud();
+const HEAL_TIME = 4; // s to put on a bandage
+const HEAL_HP = 15;
+const deathEl = document.getElementById('death');
+const WHY = {
+  hand: 'Your grenade went off in your hand.',
+  grenade: 'Killed by your own grenade.',
+  fall: 'You fell from too high.',
+};
+const _hitV = new THREE.Vector3();
+
+// A grenade went off at `at`: full damage within 2 m, none past 7 m.
+function blast(at) {
+  if (!ctl || ctl.dead || mode !== 'play') return;
+  const chest = hero.root.position.clone().setY(hero.root.position.y + (ctl.crouched ? 0.7 : 1.1));
+  const d = blastDamage(chest.distanceTo(at));
+  if (d > 0) hurt(d, { why: 'grenade', from: at });
+}
+
+// Take damage (from a point, if known): health bar, red flash, which-way arc, flinch or death.
+function hurt(amount, { why = 'grenade', from = null, pierce = false } = {}) {
+  if (!ctl || ctl.dead) return;
+  const before = vitals.hp;
+  const lost = vitals.damage(amount, { pierce });
+  if (lost <= 0 && vitals.alive) return;
+  hud.damaged(before);
+  let ang = null;
+  if (from) {
+    _hitV.subVectors(from, hero.root.position).setY(0);
+    if (_hitV.lengthSq() > 0.25) {
+      // Relative to where the camera looks: 0 = ahead, + = right.
+      const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+      ang = Math.atan2(_hitV.x * -fz + _hitV.z * fx, _hitV.x * fx + _hitV.z * fz);
+      hud.hitFrom(ang);
+    }
+  }
+  if (!vitals.alive) {
+    buzz([60, 40, 160]);
+    // Fall the way the blast pushes you.
+    const behind = ang !== null && Math.abs(ang) > Math.PI / 2;
+    ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front');
+    resetInput();
+    document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
+    setTimeout(() => { if (ctl.dead && mode === 'play') deathEl.classList.remove('hidden'); }, 1600);
+    return;
+  }
+  buzz(40);
+  // Flinch (upper body), unless the hands are busy.
+  if (!ctl.reloading && !ctl.busy && !ctl.healing) hero.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
+}
+
+// Bandage: tap to start (if hurt and you have one), tap again to stop.
+function toggleHeal() {
+  if (!ctl || ctl.dead || mode !== 'play') return;
+  if (ctl.healing) { ctl.cancelHeal(); return; }
+  if (vitals.bandages <= 0 || vitals.hp >= MAX_HP) return;
+  ctl.startHeal(HEAL_TIME);
+}
+
 function respawn() {
   deathEl.classList.add('hidden');
+  vitals.reset();
+  hud.reset();
   if (!ctl?.dead) return;
   ctl.revive();
 }
@@ -462,8 +544,10 @@ document.getElementById('respawnBtn').addEventListener('click', respawn);
 function resetInput() {
   if (!ctl) return;
   if (gren.down) grenadeUp(true);
-  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false });
-  document.querySelectorAll('.act.on').forEach((b) => b.classList.remove('on'));
+  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, peek: 0 });
+  peek = 0;
+  fireHeld.clear();
+  document.querySelectorAll('.act.on, .act.pressed').forEach((b) => b.classList.remove('on', 'pressed'));
 }
 
 // On phones, play full screen (and landscape where the browser allows it).
@@ -519,6 +603,7 @@ function updatePlay(dt) {
   inp.moveY = my;
   inp.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
   inp.walk = keys.has('AltLeft') || keys.has('AltRight');
+  inp.peek = peek;
 
   ctl.update(dt, yaw + Math.PI);
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
@@ -544,7 +629,7 @@ function updatePlay(dt) {
   // of the crosshair. Aiming always steps a little further right.
   const shoulder = settings.camera === 'shoulder' ? 0.42 : 0;
   sideOffset += (shoulder + aim * 0.3 - sideOffset) * (1 - Math.exp(-10 * dt));
-  pivot.addScaledVector(right, sideOffset);
+  pivot.addScaledVector(right, sideOffset + hero.peek * 0.45); // peeking moves the camera with the head
   camera.position.copy(pivot).addScaledVector(lookDir, -dist);
   camera.position.y = Math.max(camera.position.y, 0.3);
   camera.lookAt(pivot.addScaledVector(lookDir, 10));
@@ -556,6 +641,16 @@ function updatePlay(dt) {
   hero.aimDir = (hero.aimDir || new THREE.Vector3()).copy(aimPoint).sub(hero.rifle.getWorldPosition(aimFrom)).normalize();
   if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
   updateGrenadeAim(dt);
+  const up = hero.upper;
+  hud.update(dt, {
+    v: vitals,
+    healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
+    reloadP: ctl.reloading && up ? Math.min(1, up.action.time / up.action.getClip().duration) : null,
+    cook: gren.active && !gren.thrown ? Math.max(0, GREN_MAX - gren.cook) : null,
+    aimOn: inp.aim,
+    crouchOn: ctl.crouched,
+    peek,
+  });
   if (effects.shake > 0.01) {
     const k = effects.shake * 0.06;
     camera.rotation.x += (Math.random() - 0.5) * k;
@@ -644,4 +739,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, setMode, previewClip, touch, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };
+window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setMode, previewClip, touch, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };

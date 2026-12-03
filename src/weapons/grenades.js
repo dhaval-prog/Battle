@@ -85,7 +85,9 @@ export class Grenades {
       g.fuse -= dt;
       if (g.fuse <= 0) {
         this.scene.remove(g.mesh);
-        this.effects.explode(g.pos.clone().setY(Math.max(g.pos.y, 0.05)), camera);
+        const at = g.pos.clone().setY(Math.max(g.pos.y, 0.05));
+        this.effects.explode(at, camera);
+        this.onExplode?.(at); // damage
         this.live.splice(i, 1);
         continue;
       }

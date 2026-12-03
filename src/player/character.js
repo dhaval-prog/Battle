@@ -16,6 +16,7 @@ const DEG = Math.PI / 180;
 const RIFLE_YAW = -12 * DEG;
 // Front grip on the M416, in gun space (origin at the pistol grip, barrel +Z).
 const FRONT_GRIP = new THREE.Vector3(0, 0.045, 0.29);
+const PEEK_ANGLE = 0.38; // radians of sideways lean when peeking
 const SPINE_SHARE = [['Spine', 0.25], ['Spine1', 0.35], ['Spine2', 0.4]];
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
@@ -93,6 +94,8 @@ export class Character {
     this.aimW = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // smoothed
     this.stanceTarget = 0; // extra yaw of the legs (radians)
     this.leanTarget = 0; // roll into turns (radians)
+    this.peekTarget = 0; // -1..1: lean the upper body left / right round a corner
+    this.peek = 0;
     this.breathRate = 0.28; // breaths per second
     this._breath = 0;
     this.recoil = 0;
@@ -336,6 +339,13 @@ export class Character {
     if (this.aimDir && this.rifleHand === 'right') {
       this._aimUpperBody(this.aimDir, w.yaw, w.pitch);
       this._lookHead(this.aimDir, w.head);
+    }
+    // Peek: tilt the spine sideways about the way the body faces.
+    this.peek = damp(this.peek, this.peekTarget, 10, dt);
+    if (Math.abs(this.peek) > 1e-3) {
+      const ry = this.root.rotation.y;
+      _v4.set(Math.sin(ry), 0, Math.cos(ry));
+      for (const [n, share] of SPINE_SHARE) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(_v4, this.peek * PEEK_ANGLE * share));
     }
     this._applyRecoil(dt);
     if (w.ik > 0.01 && this.rifleHand === 'right') this._leftHandIK(w.ik);
