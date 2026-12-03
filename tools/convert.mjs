@@ -1,11 +1,11 @@
 // Converts the Mixamo FBX files in raw/ into public/models/soldier.glb.
-// Usage: start `npx vite` (port 5173), then `node tools/convert.mjs [inspect]`.
+// Usage: start `npx vite` (port 5173), then `node tools/convert.mjs [gun|inspect]`.
 // Animations: every .fbx in raw/anims/ (file name -> clip name, spaces -> _).
 import { createRequire } from 'node:module';
 import { readdirSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const mode = process.argv[2] ?? 'convert';
+const mode = process.argv[2] ?? 'convert'; // convert | gun | inspect
 const clips = {};
 for (const f of readdirSync('raw/anims').filter((f) => f.endsWith('.fbx')).sort()) {
   clips[f.replace(/\.fbx$/, '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')] = '/raw/anims/' + encodeURIComponent(f);
@@ -16,7 +16,16 @@ const page = await browser.newPage();
 page.on('console', (m) => console.log('[page]', m.text()));
 await page.goto('http://localhost:5173/tools/convert.html');
 await page.waitForFunction(() => window.ready);
-if (mode === 'inspect') {
+if (mode === 'gun') {
+  // Toon M416 by faroface (Sketchfab, CC BY 4.0). Points in metres from the centre.
+  const b64 = await page.evaluate((a) => window.convertGun(a), {
+    url: '/raw/gun/toon_m416.glb', length: 0.85, maxTex: 1024,
+    grip: [0, -0.0274, -0.128], muzzle: [0, 0.0731, 0.422],
+  });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/m416.glb', buf);
+  console.log('wrote public/models/m416.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'inspect') {
   console.log(JSON.stringify(await page.evaluate((u) => window.inspect(u), '/raw/character.fbx'), null, 1));
 } else {
   console.log(Object.keys(clips).length, 'clips:', Object.keys(clips).join(', '));

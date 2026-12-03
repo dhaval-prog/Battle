@@ -80,3 +80,36 @@ window.convert = async ({ character, clips, maxTex, orm }) => {
   return btoa(s);
 };
 window.ready = true;
+
+// Gun: Sketchfab GLB -> public/models/m416.glb, in metres, barrel along +Z,
+// origin at the pistol grip, with a "muzzle" marker. Grip/muzzle points were
+// measured from a side render (tools/gunview.html), relative to the centre.
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+window.convertGun = async ({ url, length, grip, muzzle, maxTex }) => {
+  const scene = (await new GLTFLoader().loadAsync(url)).scene;
+  const drop = [];
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.material.name === 'Material.001') drop.push(o); // toon outline shell
+    else for (const t of [o.material.map, o.material.normalMap, o.material.roughnessMap]) if (t) t.userData.mimeType = 'image/jpeg';
+  });
+  drop.forEach((o) => o.removeFromParent());
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(scene);
+  const k = length / box.getSize(new THREE.Vector3()).z;
+  const center = box.getCenter(new THREE.Vector3());
+  scene.scale.multiplyScalar(k);
+  scene.position.copy(center).multiplyScalar(-k).sub(new THREE.Vector3(...grip));
+  const gun = new THREE.Group();
+  gun.name = 'm416';
+  gun.add(scene);
+  const m = new THREE.Object3D();
+  m.name = 'muzzle';
+  m.position.set(muzzle[0] - grip[0], muzzle[1] - grip[1], muzzle[2] - grip[2]);
+  gun.add(m);
+  const glb = await new GLTFExporter().parseAsync(gun, { binary: true, maxTextureSize: maxTex });
+  const bytes = new Uint8Array(glb);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};

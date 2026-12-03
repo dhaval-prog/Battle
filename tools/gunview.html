@@ -1,0 +1,21 @@
+<!doctype html><html><body style="margin:0"><script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(1000, 500); document.body.appendChild(r.domElement);
+const s = new THREE.Scene(); s.background = new THREE.Color(0xdddddd);
+s.add(new THREE.HemisphereLight(0xffffff, 0x888888, 3));
+const cam = new THREE.OrthographicCamera(-110, 110, 55, -55, -1000, 1000); cam.position.set(0, 0, 100); cam.lookAt(0, 0, 0);
+const g = await new GLTFLoader().loadAsync('/raw/gun/toon_m416.glb');
+s.add(g.scene);
+g.scene.updateMatrixWorld(true);
+const bb = new THREE.Box3().setFromObject(g.scene);
+const k = 200 / bb.getSize(new THREE.Vector3()).length();
+g.scene.scale.multiplyScalar(k);
+g.scene.updateMatrixWorld(true);
+let bb2 = new THREE.Box3().setFromObject(g.scene); g.scene.position.sub(bb2.getCenter(new THREE.Vector3())); g.scene.updateMatrixWorld(true); bb2 = new THREE.Box3().setFromObject(g.scene);
+window.info = { raw: [bb.min.toArray(), bb.max.toArray()], k, scaled: [bb2.min.toArray(), bb2.max.toArray()] };
+const grid = new THREE.GridHelper(240, 24, 0xff0000, 0x999999); grid.rotation.x = Math.PI / 2; s.add(grid);
+s.add(new THREE.AxesHelper(60));
+window.shot = (v) => { cam.position.set(...v); cam.lookAt(0, 0, 0); r.render(s, cam); };
+window.ready = true;
+</script></body></html>

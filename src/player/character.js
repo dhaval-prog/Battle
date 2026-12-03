@@ -6,7 +6,8 @@ import { buildRifle } from './rifle.js';
 export const HAIR_COLOUR = 0xbdae8c;
 
 export class Character {
-  constructor(gltf) {
+  // opts.gun: a gun model (barrel +Z, origin at the pistol grip, 'muzzle' child).
+  constructor(gltf, { gun = null } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -67,7 +68,7 @@ export class Character {
 
     this.play('idle', { fade: 0 });
     this.mixer.update(0);
-    this._attachRifle();
+    this._attachRifle(gun);
   }
 
   // Visual centre of the body (upper spine). The rifle stance shifts and turns
@@ -119,12 +120,13 @@ export class Character {
   // Mixamo characters come without a gun. Put the rifle in the right hand,
   // pointing at the left hand as posed in the idle animation; it then
   // follows the hand through every rifle animation.
-  _attachRifle() {
+  _attachRifle(gun) {
     const model = this.model;
     const handR = model.getObjectByName('mixamorig1RightHand');
     const handL = model.getObjectByName('mixamorig1LeftHand');
     const fingersR = model.getObjectByName('mixamorig1RightHandMiddle1');
-    const rifle = (this.rifle = buildRifle());
+    const rifle = (this.rifle = gun ? gun.clone() : buildRifle());
+    rifle.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     if (!handR || !handL) return;
     model.updateMatrixWorld(true);
     const pR = handR.getWorldPosition(new THREE.Vector3());

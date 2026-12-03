@@ -140,26 +140,27 @@ function previewClip(name) {
   document.querySelectorAll('#clips button').forEach((b) => b.classList.toggle('active', b.dataset.clip === name));
 }
 
-new GLTFLoader().load(
-  HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb',
-  (gltf) => {
-    hero = new Character(gltf);
-    scene.add(hero.root);
-    hero.mixer.update(0);
-    hero.getCenter(focus);
-    viewerHome();
-    ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
-    buildBrowser();
-    document.getElementById('loading').classList.add('hidden');
-    document.getElementById('panel').classList.remove('hidden');
-  },
-  (e) => {
-    if (e.total) document.getElementById('loadPct').textContent = Math.round((e.loaded / e.total) * 100) + '%';
-  },
-  (err) => {
-    document.getElementById('loading').textContent = 'Could not load the soldier: ' + err.message;
-  },
-);
+const loader = new GLTFLoader();
+const setPct = (e) => {
+  if (e.total) document.getElementById('loadPct').textContent = Math.round((e.loaded / e.total) * 100) + '%';
+};
+Promise.all([
+  loader.loadAsync(HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
+  // M416 (falls back to the simple box rifle if it can't load).
+  loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
+]).then(([gltf, gun]) => {
+  hero = new Character(gltf, { gun });
+  scene.add(hero.root);
+  hero.mixer.update(0);
+  hero.getCenter(focus);
+  viewerHome();
+  ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
+  buildBrowser();
+  document.getElementById('loading').classList.add('hidden');
+  document.getElementById('panel').classList.remove('hidden');
+}).catch((err) => {
+  document.getElementById('loading').textContent = 'Could not load the soldier: ' + err.message;
+});
 
 // ---- modes ------------------------------------------------------------------------------
 let yaw = Math.PI; // camera yaw: camera looks along (-sin yaw, -cos yaw)

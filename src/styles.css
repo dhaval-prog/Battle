@@ -73,3 +73,5 @@ body.touch #playHud .help.touch-only { bottom: auto; top: calc(14px + env(safe-a
 #settings .seg button { display: flex; flex-direction: column; gap: 4px; text-align: left; font-weight: 700; padding: 12px; }
 #settings .seg small { font-weight: 400; font-size: 11px; opacity: .8; line-height: 1.3; }
 #settings .note { font-size: 12px; opacity: .65; }
+#settings .credits { font-size: 12px; opacity: .75; line-height: 1.5; }
+#settings .credits a { color: #d9c98f; }

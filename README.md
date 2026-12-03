@@ -30,3 +30,8 @@ Open http://localhost:5173. Viewer mode lets you orbit the soldier and switch an
 4. Bullets, health, damage, death
 5. CPU bots filling the 20 slots
 6. Login + multiplayer (Vercel + realtime service)
+
+## Credits
+
+- M416: ["Toon_M416"](https://sketchfab.com/3d-models/toon-m416-41f3d37aa5c147499814a62983f92d93) by [faroface](https://sketchfab.com/faroface), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: toon outline removed, rescaled, textures resized (`node tools/convert.mjs gun`). The credit is also shown in the in-game Settings.
+- Character and animations: [Mixamo](https://www.mixamo.com).
