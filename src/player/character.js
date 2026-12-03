@@ -38,13 +38,13 @@ function setWorldQuat(bone, qw) {
   bone.updateMatrixWorld(true);
 }
 
-// Share of the bag model's width kept (it is 31 cm wide).
-const BAG_WIDTH = 0.75;
+// Bag size on the back, in metres (the model is 31 x 38 x 20 cm and is stretched to fit).
+const BAG_SIZE = { width: 0.29, height: 0.38, depth: 0.15 };
 // Left shoulder strap of the bag, in the upper spine's frame (metres; the right one is mirrored).
 // It runs just outside the body: bag top, over the shoulder, down the chest, under the arm, bag corner.
 const STRAP_PATH = [
   [0.085, 0.07, -0.085], [0.095, 0.135, -0.06], [0.1, 0.153, -0.005], [0.102, 0.122, 0.065],
-  [0.108, 0.055, 0.118], [0.125, -0.01, 0.16], [0.165, -0.06, 0.085], [0.15, -0.13, -0.03], [0.1, -0.17, -0.09],
+  [0.108, 0.055, 0.118], [0.125, -0.01, 0.16], [0.165, -0.06, 0.085], [0.15, -0.13, -0.03], [0.12, -0.17, -0.08],
 ];
 // A flat band along a curve, facing away from the middle of the chest.
 function strapGeometry(curve, width) {
@@ -568,8 +568,11 @@ export class Character {
     b.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     // Flap to the back, top leaning back a little to follow the shoulder blades.
     b.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.2).multiply(new THREE.Quaternion().setFromAxisAngle(UP, Math.PI));
-    b.position.set(0, -0.07, -0.155);
-    b.scale.x = BAG_WIDTH; // narrower than the model, about 23 cm across
+    const box = new THREE.Box3().setFromObject(bag);
+    const size = box.getSize(new THREE.Vector3());
+    b.scale.set(BAG_SIZE.width / size.x, BAG_SIZE.height / size.y, BAG_SIZE.depth / size.z);
+    // Back panel 2.5 cm behind the shoulder blades' line, whatever the depth.
+    b.position.set(0, -0.07, -0.055 - BAG_SIZE.depth / 2);
     pack.add(b);
 
     // Two padded straps: from the top of the bag over each shoulder, down the
