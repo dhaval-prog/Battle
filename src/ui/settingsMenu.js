@@ -30,29 +30,47 @@ export function createSettingsMenu({ onOpen } = {}) {
     });
   }
 
-  // Turning the camera with a finger that holds a button: on / off.
-  const looks = sheet.querySelectorAll('[data-btnlook]');
-  const markLook = () => looks.forEach((o) => o.classList.toggle('active', (o.dataset.btnlook === 'on') === settings.buttonLook));
-  markLook();
-  for (const o of looks) {
+  // On / off switches that apply straight away.
+  const toggle = (attr, key, after) => {
+    const btns = sheet.querySelectorAll(`[data-${attr}]`);
+    const mark = () => btns.forEach((o) => o.classList.toggle('active', (o.dataset[attr] === 'on') === settings[key]));
+    mark();
+    for (const o of btns) {
+      o.addEventListener('click', () => {
+        settings[key] = o.dataset[attr] === 'on';
+        saveSettings();
+        mark();
+        after?.();
+      });
+    }
+  };
+  toggle('btnlook', 'buttonLook'); // turning the camera with a finger that holds a button
+  toggle('leftfire', 'leftFire', applyLayout);
+  toggle('vibrate', 'vibrate', () => { if (settings.vibrate) navigator.vibrate?.(30); });
+
+  // Button layouts: pick one of three, edit it in a full-screen editor, or put it back to default.
+  const layoutNote = sheet.querySelector('#layoutNote');
+  const slots = sheet.querySelectorAll('[data-slot]');
+  const markSlot = () => slots.forEach((o) => o.classList.toggle('active', +o.dataset.slot === settings.slot));
+  markSlot();
+  for (const o of slots) {
     o.addEventListener('click', () => {
-      settings.buttonLook = o.dataset.btnlook === 'on';
+      settings.slot = +o.dataset.slot;
       saveSettings();
-      markLook();
+      applyLayout();
+      markSlot();
+      layoutNote.textContent = `Using layout ${settings.slot + 1}.`;
     });
   }
-
-  // Button layout: edit in a full-screen editor, or go back to the default.
-  const layoutNote = sheet.querySelector('#layoutNote');
   sheet.querySelector('#layoutEdit').addEventListener('click', () => {
     open(false);
-    openLayoutEditor();
+    openLayoutEditor({ onClose: markSlot });
   });
   sheet.querySelector('#layoutReset').addEventListener('click', () => {
-    settings.layout = {};
+    settings.layouts[settings.slot] = {};
     saveSettings();
     applyLayout();
-    layoutNote.textContent = 'Buttons are back in their default places.';
+    layoutNote.textContent = `Layout ${settings.slot + 1} is back to the default.`;
   });
 
   for (const o of opts) {

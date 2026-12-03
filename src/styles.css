@@ -44,12 +44,30 @@ body.touch .clips button, body.touch #panel .wrap button { font-size: 14px; padd
 #crosshair { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); color: rgba(255,255,255,.85); font-size: 26px; font-weight: 300; text-shadow: 0 0 3px #000; pointer-events: none; }
 .state { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); color: #fff; font-size: 12px; background: rgba(0,0,0,.35); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
 #actions { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); width: 230px; height: 230px; pointer-events: none; }
-.act { position: fixed; transform: translate(-50%, -50%) scale(var(--s, 1)); pointer-events: auto; border-radius: 50%; width: 62px; height: 62px; padding: 0 !important; font-size: 11px !important; font-weight: 700; letter-spacing: .04em; background: rgba(0,0,0,.35); border: 2px solid rgba(255,255,255,.45); color: #fff; touch-action: none; }
-.act.on { background: #d9c98f; color: #1b1b12; }
+.act { position: fixed; transform: translate(-50%, -50%) scale(calc(var(--s, 1) * var(--p, 1))); transition: transform .06s, filter .06s, box-shadow .15s; pointer-events: auto; border-radius: 50%; width: 62px; height: 62px; padding: 0 !important; font-size: 11px !important; font-weight: 700; letter-spacing: .04em; background: rgba(0,0,0,.35); border: 2px solid rgba(255,255,255,.45); color: #fff; touch-action: none; }
+.act.on { background: #d9c98f; color: #1b1b12; border-color: #fff3c4; box-shadow: 0 0 0 3px rgba(217,201,143,.45), 0 0 14px rgba(217,201,143,.7); }
+/* Press feedback: shrink a little and brighten while held. */
+.act.pressed { --p: .9; filter: brightness(1.45); }
 .act.fire { width: 86px; height: 86px; background: rgba(201,84,46,.75); font-size: 14px !important; }
 .act.fire.on { background: #ff6a3a; color: #fff; }
-.act.reload { width: 54px; height: 54px; font-size: 9px !important; }
+.act.reload { width: 54px; height: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+.act.reload .big { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.act.reload .small { font-size: 9px; opacity: .8; font-variant-numeric: tabular-nums; }
+.act.reload.low .big { color: #ffb33a; }
+.act.reload.empty .big { color: #ff5a3c; }
+.act .ring { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); transform: rotate(-90deg); pointer-events: none; opacity: 0; }
+.act .ring circle { fill: none; stroke: #ffe27a; stroke-width: 6; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; }
+.act.busy .ring { opacity: 1; }
+.act .badge { position: absolute; right: -4px; top: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #1f2620; border: 1px solid rgba(255,255,255,.5); font-size: 11px; line-height: 18px; font-weight: 800; }
+.act.used-up { opacity: .45 !important; }
+.act.heal { width: 54px; height: 54px; font-size: 22px !important; color: #7dff8a; }
+.act.peek { width: 46px; height: 46px; font-size: 15px !important; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+.act.peek small { font-size: 8px; letter-spacing: .06em; margin-top: 2px; }
+.act.fire-l { width: 70px; height: 70px; }
+body.no-left-fire .act.fire-l { display: none; }
 .act.grenade { width: 54px; height: 54px; font-size: 20px !important; }
+.act.grenade.cooking .ico { font-size: 17px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
+.act.grenade.cooking.low { background: rgba(224,48,30,.85); }
 /* Grenade aiming: an X above the grenade button (drag onto it to cancel) and a countdown. */
 .act.cancel { width: 46px; height: 46px; opacity: 1 !important; font-size: 20px !important; background: rgba(150,20,14,.55); border-color: rgba(255,120,100,.8); transition: transform .08s; }
 .act.cancel.hot { background: #e0301e; --s: 1.25; }
@@ -106,3 +124,56 @@ body.touch #playHud .help.touch-only { bottom: auto; top: calc(14px + env(safe-a
 #layoutEditor .ly-btns button { padding: 7px 14px; min-height: 0; font-weight: 700; }
 #layoutEditor .ly-btns .primary { background: #d9c98f; color: #1b1b12; }
 body.editing-layout #actions { visibility: hidden; }
+
+/* ---- health, armour, supplies ---- */
+.vitals { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: 220px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+.vitals .v-row { display: flex; align-items: center; gap: 8px; }
+.vitals .v-hp { position: relative; flex: 1; height: 14px; border-radius: 3px; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.35); overflow: hidden; }
+.vitals .v-hp > div { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; }
+.vitals .v-lost { background: #ff3b2a; }
+.vitals .v-fill { background: #f4f4ee; }
+.vitals.mid .v-fill { background: #ffd23a; }
+.vitals.low .v-fill { background: #ff3b2a; }
+.vitals.flash .v-hp { border-color: #ff6a50; box-shadow: 0 0 10px rgba(255,60,40,.8); }
+.vitals .v-num { position: absolute; right: 5px; top: 0; font: 800 10px/14px system-ui, sans-serif; color: #fff; text-shadow: 0 0 2px #000, 0 0 3px #000; }
+.vitals .v-supply { color: #fff; font-size: 12px; font-weight: 700; color: #7dff8a; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+.vitals .v-supply b { color: #fff; }
+.vitals .v-armour { width: 60%; height: 5px; border-radius: 2px; background: rgba(0,0,0,.45); overflow: hidden; }
+.vitals .v-afill { height: 100%; background: #6fb6ff; width: 100%; }
+.vitals.no-armour .v-armour { opacity: .35; }
+/* Desktop: ammo and grenades bottom right; the controls help moves above the health bar. */
+#ammoHud { position: fixed; right: 20px; bottom: 18px; color: #fff; text-shadow: 0 1px 3px #000; text-align: right; pointer-events: none; font-variant-numeric: tabular-nums; }
+#ammoHud b { font-size: 30px; }
+#ammoHud span { font-size: 16px; opacity: .85; }
+#ammoHud .ah-g { font-size: 14px; }
+#ammoHud.empty b { color: #ff5a3c; }
+body:not(.touch) #playHud .help { bottom: 64px; }
+/* Low health: red glow round the screen edges; a quick flash on every hit. */
+#lowHp { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 90px 30px rgba(200,0,0,.75); transition: opacity .2s; }
+#lowHp.pulse { animation: lowPulse 1.1s ease-in-out infinite; }
+@keyframes lowPulse { 0%, 100% { opacity: .45; } 50% { opacity: .9; } }
+/* Which way a hit came from: red arcs round the crosshair. */
+#hitDirs { position: fixed; left: 50%; top: 45%; width: 0; height: 0; pointer-events: none; }
+#hitDirs .hit { position: absolute; left: -75px; top: -75px; width: 150px; height: 150px; border-radius: 50%; border: 6px solid transparent; border-top-color: rgba(255,40,30,.95); filter: drop-shadow(0 0 4px rgba(255,0,0,.8)); animation: hitFade 1.4s ease-out forwards; }
+@keyframes hitFade { 0% { opacity: 1; } 60% { opacity: .9; } 100% { opacity: 0; } }
+#healBar { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); width: 180px; text-align: center; color: #fff; font-size: 12px; font-weight: 700; text-shadow: 0 1px 2px #000; pointer-events: none; }
+#healBar .hb-track { height: 6px; margin-top: 4px; border-radius: 3px; background: rgba(0,0,0,.5); overflow: hidden; }
+#healBar .hb-fill { height: 100%; width: 0; background: #7dff8a; }
+
+/* ---- layout editor: slots, snapping, game preview ---- */
+#layoutEditor { background: rgba(10,14,10,.2); }
+body.editing-layout #panel, body.editing-layout #settingsBtn { visibility: hidden; }
+#layoutEditor.snap .stage { position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px); background-size: 16px 16px; }
+#layoutEditor .guide { position: absolute; background: #ffe27a; pointer-events: none; opacity: .8; }
+#layoutEditor .gv { top: 0; bottom: 0; width: 1px; }
+#layoutEditor .gh { left: 0; right: 0; height: 1px; }
+#layoutEditor .ly-top { display: flex; align-items: center; gap: 10px; }
+#layoutEditor .ly-top .ly-hint { flex: 1; }
+#layoutEditor .ly-slots { display: flex; gap: 4px; }
+#layoutEditor .ly-top button { padding: 5px 10px; min-height: 0; font-weight: 700; }
+#layoutEditor .preview { position: absolute; inset: 0; pointer-events: none; }
+#layoutEditor .pv-cross { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); color: rgba(255,255,255,.85); font-size: 26px; text-shadow: 0 0 3px #000; }
+#layoutEditor .pv-joy { position: absolute; left: calc(110px + env(safe-area-inset-left)); bottom: calc(60px + env(safe-area-inset-bottom)); width: 120px; height: 120px; margin: 0 0 -60px -60px; border-radius: 50%; border: 2px dashed rgba(255,255,255,.4); display: grid; place-items: center; text-align: center; color: rgba(255,255,255,.6); font-size: 11px; }
+#layoutEditor .pv-vitals .vitals { position: absolute; }
+#settings .slots { grid-template-columns: 1fr 1fr 1fr; }
+#settings .slots button { text-align: center; align-items: center; }

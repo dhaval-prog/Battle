@@ -24,25 +24,40 @@
       <button id="playBtn" class="primary">▶ Walk around</button>
     </div>
     <div id="playHud" class="hidden">
-      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · hold G grenade (aim, let go to throw; right click cancels) · Esc release mouse</div>
+      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · Esc release mouse</div>
       <button id="backBtn">⟵ Back</button>
       <div id="clickToLook" class="hidden">Click to look around</div>
       <div id="state" class="state"></div>
       <div id="actions" class="touch-only">
         <button data-act="fire" class="act fire">FIRE</button>
+        <button data-act="fireL" class="act fire fire-l">FIRE</button>
         <button data-act="aim" class="act aim">AIM</button>
         <button data-act="jump" class="act jump">JUMP</button>
         <button data-act="crouch" class="act crouch">CROUCH</button>
-        <button data-act="reload" class="act reload">RELOAD</button>
-        <button data-act="grenade" class="act grenade">💣</button>
+        <button data-act="reload" class="act reload"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" pathLength="100" /></svg><span class="big" data-mag>30</span><span class="small" data-reserve>/120</span></button>
+        <button data-act="grenade" class="act grenade"><span class="ico">💣</span><span class="badge" data-gcount>4</span></button>
+        <button data-act="heal" class="act heal"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" pathLength="100" /></svg><span class="ico">✚</span><span class="badge" data-bcount>5</span></button>
+        <button data-act="peekL" class="act peek">◀<small>PEEK</small></button>
+        <button data-act="peekR" class="act peek">▶<small>PEEK</small></button>
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
       <div id="crosshair">+</div>
+      <div id="hitDirs"></div>
+      <div id="lowHp"></div>
+      <div id="healBar" class="hidden"><div class="hb-label">Bandaging</div><div class="hb-track"><div class="hb-fill"></div></div></div>
+      <div id="vitals" class="vitals">
+        <div class="v-row">
+          <div class="v-hp"><div class="v-lost"></div><div class="v-fill"></div><span class="v-num">100</span></div>
+          <div class="v-supply" title="Bandages">✚ <b data-bcount>5</b></div>
+        </div>
+        <div class="v-armour"><div class="v-afill"></div></div>
+      </div>
+      <div id="ammoHud" class="desktop-only"><b data-mag>30</b><span data-reserve>/120</span><div class="ah-g">💣 <span data-gcount>4</span></div></div>
       <div id="grenadeTimer" class="hidden">5.0</div>
       <div id="death" class="hidden">
         <div class="death-box">
           <div class="death-title">You died</div>
-          <div class="death-sub">Your grenade went off in your hand.</div>
+          <div class="death-sub" id="deathWhy">Your grenade went off in your hand.</div>
           <button id="respawnBtn">Respawn</button>
         </div>
       </div>
@@ -72,12 +87,27 @@
           </div>
         </div>
         <div class="touch-only">
+          <div class="label">Left fire button</div>
+          <div class="seg">
+            <button data-leftfire="on">On<small>A second fire button on the left: move, aim and shoot together</small></button>
+            <button data-leftfire="off">Off<small>Only the fire button on the right</small></button>
+          </div>
+        </div>
+        <div class="touch-only">
+          <div class="label">Vibration</div>
+          <div class="seg">
+            <button data-vibrate="on">On<small>Short buzz on presses and hits (Android only)</small></button>
+            <button data-vibrate="off">Off<small>No vibration</small></button>
+          </div>
+        </div>
+        <div class="touch-only">
           <div class="label">Button layout</div>
+          <div class="seg slots"><button data-slot="0">Layout 1</button><button data-slot="1">Layout 2</button><button data-slot="2">Layout 3</button></div>
           <div class="row">
             <button id="layoutEdit">Customize buttons</button>
             <button id="layoutReset">Reset to default</button>
           </div>
-          <div class="note" id="layoutNote">Move buttons, change their size and opacity.</div>
+          <div class="note" id="layoutNote">Keep up to three layouts and switch between them. Customize moves buttons and changes their size and opacity.</div>
         </div>
         <div class="label">Credits</div>
         <div class="credits">
@@ -92,9 +122,20 @@
       </div>
     </div>
     <div id="layoutEditor" class="hidden">
+      <div class="preview">
+        <div class="pv-cross">+</div>
+        <div class="pv-joy"><span>Joystick<br />(anywhere on the left)</span></div>
+        <div class="pv-vitals"></div>
+      </div>
       <div class="stage"></div>
+      <div class="guide gv hidden"></div>
+      <div class="guide gh hidden"></div>
       <div class="ly-bar">
-        <div class="ly-hint">Drag a button to move it · tap one to edit it</div>
+        <div class="ly-top">
+          <div class="ly-slots"><button data-lyslot="0">1</button><button data-lyslot="1">2</button><button data-lyslot="2">3</button></div>
+          <div class="ly-hint">Drag a button to move it · tap one to edit it</div>
+          <button id="lySnap">Snap</button>
+        </div>
         <div class="ly-ctl">
           <span class="ly-name">Fire</span>
           <label>Size <input id="lySize" type="range" min="60" max="180" step="5" /> <b id="lySizeVal"></b></label>
