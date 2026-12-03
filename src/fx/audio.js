@@ -56,6 +56,8 @@ function buildGraph() {
   buffers.boom = make(4, explosion);
   buffers.tink = [0, 1, 2].map((i) => make(0.3, (d, sr) => tink(d, sr, i)));
   buffers.hit = [0, 1, 2].map(() => make(0.15, impact));
+  buffers.click = make(0.12, aimClick);
+  buffers.mark = make(0.09, hitTick);
 }
 
 // ---- playback ------------------------------------------------------------------------------
@@ -206,5 +208,24 @@ function impact(d, sr) {
     const t = i / sr;
     lp += (noise() - lp) * 0.08;
     d[i] = lp * Math.exp(-t / 0.025) + noise() * Math.exp(-t / 0.002) * 0.3;
+  }
+}
+
+// Raising the rifle to the eye: two small, dry mechanical clicks.
+function aimClick(d, sr) {
+  let lp = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.35;
+    const c1 = Math.exp(-t / 0.004), c2 = t > 0.045 ? Math.exp(-(t - 0.045) / 0.003) * 0.6 : 0;
+    d[i] = lp * (c1 + c2) + Math.sin(2 * Math.PI * 1800 * t) * c1 * 0.3;
+  }
+}
+
+// Hit marker: a short, bright tick.
+function hitTick(d, sr) {
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    d[i] = (Math.sin(2 * Math.PI * 2600 * t) + 0.5 * Math.sin(2 * Math.PI * 5200 * t)) * Math.exp(-t / 0.018) + noise() * Math.exp(-t / 0.0015) * 0.4;
   }
 }

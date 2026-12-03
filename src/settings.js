@@ -4,8 +4,12 @@ const KEY = 'battle.settings';
 // holding a phone button also turns the camera; vibrate: short buzz on
 // button presses and hits (Android); peekMode: 'tap' (tap on, tap off) or
 // 'hold' (lean while held); layouts: three saved button layouts ({} =
-// default), slot: the one in use; snap / lock: layout editor switches.
-const defaults = { graphics: 'high', camera: 'shoulder', buttonLook: true, vibrate: true, peekMode: 'tap', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+// default), slot: the one in use; snap / lock: layout editor switches;
+// aimMode: 'tap' | 'hold' (null = tap on phones, hold with a mouse); aimSens:
+// turning speed while aiming (share of the normal speed); aimView: 'sight'
+// (first person through the red dot) | 'shoulder' (zoom behind the player);
+// dotColor: 'red' | 'green' | 'yellow'.
+const defaults = { graphics: 'high', camera: 'shoulder', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, aimView: 'sight', dotColor: 'red', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.

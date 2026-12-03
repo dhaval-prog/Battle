@@ -38,6 +38,9 @@ function setWorldQuat(bone, qw) {
   bone.updateMatrixWorld(true);
 }
 
+// Eye positions behind the red dot / the rear iron sight, in the rifle's frame (metres).
+const SIGHT_EYE = new THREE.Vector3(0, 0.193, -0.1);
+const IRON_EYE = new THREE.Vector3(0, 0.17, -0.12);
 // Bag size on the back, in metres (the model is 31 x 38 x 20 cm and is stretched to fit).
 const BAG_SIZE = { width: 0.29, height: 0.38, depth: 0.15 };
 // Left shoulder strap of the bag, in the upper spine's frame (metres; the right one is mirrored).
@@ -83,6 +86,7 @@ export class Character {
       o.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
       for (const m of [].concat(o.material)) m.color?.setRGB(1, 1, 1);
       if (/hair/i.test(o.name)) this._setupHair(o);
+      if (/face|eye|hair|lash/i.test(o.name)) (this._headMeshes ??= []).push(o);
     });
     if (quality === 'high') this._setupShading();
 
@@ -128,6 +132,7 @@ export class Character {
     this.breathRate = 0.28; // breaths per second
     this._breath = 0;
     this.recoil = 0;
+    this.recoilScale = 1; // less visible kick while looking through the sight
 
     // Upper-body layer: a second mixer that plays a clip on the spine, arms
     // and head only (e.g. reloading), over whatever the legs are doing.
@@ -389,10 +394,11 @@ export class Character {
     }
   }
 
-  // Current barrel direction (world).
+  // Current barrel direction (world): the bore runs along the rifle's +Z.
+  // (Not grip -> muzzle: the muzzle sits above the grip, which would aim
+  // the rifle about 10° low.)
   barrelDir(target = new THREE.Vector3()) {
-    this.rifle.getWorldPosition(_v1);
-    return this.muzzle.getWorldPosition(target).sub(_v1).normalize();
+    return target.set(0, 0, 1).transformDirection(this.rifle.matrixWorld);
   }
 
   // Turn the spine so the barrel points along `dir` (yaw first, then pitch).
@@ -428,7 +434,7 @@ export class Character {
   _applyRecoil(dt) {
     if (!this._rifleHome || this.rifleHand !== 'right') return;
     this.recoil *= Math.exp(-16 * dt);
-    const r = this.recoil;
+    const r = this.recoil * this.recoilScale;
     const s = this.rifle.scale.x;
     const home = this._rifleHome;
     this.rifle.position.copy(home.pos).addScaledVector(_v1.set(0, 0, -1).applyQuaternion(home.quat), 0.035 * r * s);
@@ -541,6 +547,18 @@ export class Character {
   // pointing straight ahead (slightly right) in the firing pose; it then
   // follows the hand through every rifle animation, and the left hand is
   // placed on its front grip by IK.
+  // Looking through the sight: the eye sits behind the sight on its line
+  // (rifle space, metres). Without the red dot, the rifle's own rear sight.
+  sightEye(out) { return this.rifle.localToWorld(out.copy(this._sightEye ?? IRON_EYE)); }
+  // Where the rifle points (world direction).
+  sightDir(out) { return out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); }
+  // Hide the head (face, eyes, hair) while the camera is inside it.
+  setFirstPerson(on) {
+    if (this._fp === on) return;
+    this._fp = on;
+    for (const m of this._headMeshes ?? []) m.visible = !on;
+  }
+
   // Red dot on the M416's top rail, a little ahead of the rear sight.
   _attachScope(scope) {
     const s = scope.clone();
@@ -549,6 +567,7 @@ export class Character {
     s.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     this.rifle.add(s);
     this.scope = s;
+    this._sightEye = SIGHT_EYE;
   }
 
   // The bag sits on the upper back, flap outwards, worn on both shoulders,
