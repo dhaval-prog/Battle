@@ -12,7 +12,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { settings } from './settings.js';
+import { settings, saveSettings } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
@@ -185,8 +185,11 @@ Promise.all([
   // Bag on the back and a red dot on the rifle (left off if they can't load).
   loader.loadAsync('/models/bag.glb').then((g) => g.scene.getObjectByName('bag') || g.scene).catch(() => null),
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
-]).then(([gltf, gun, grenadeModel, bag, scope]) => {
-  hero = new Character(gltf, { gun, bag, scope, quality: HIGH ? 'high' : 'low' });
+  // A 4x scope (switch with the sight button or V), helmet, and the bandage roll for healing.
+  ...['scope4x', 'helmet', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
+]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage]) => {
+  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, quality: HIGH ? 'high' : 'low' });
+  setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
   hero.mixer.update(0);
@@ -195,6 +198,7 @@ Promise.all([
   ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); };
+  ctl.onHealCancel = () => hero.cancelBandage();
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   grenades.onExplode = (at) => blast(at);
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
@@ -243,6 +247,7 @@ function setMode(m) {
   wasAim = false;
   thirdFov = baseFov();
   hero.setFirstPerson(false);
+  hero.hideRifle(false);
   hero.recoilScale = 1;
   document.body.classList.remove('ads');
   sightEl.style.opacity = 0;
@@ -336,6 +341,7 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
+  if (!keys.has(e.code) && e.code === 'KeyV') setSight(sight === 'red' ? '4x' : 'red');
   if (PEEK_KEYS[e.code] && !keys.has(e.code)) {
     const d = PEEK_KEYS[e.code];
     peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; // hold: lean while held; tap: on / off
@@ -378,7 +384,7 @@ addEventListener('mousemove', (e) => {
 // Aim: 'tap' turns it on and off, 'hold' aims while held. Default: tap on phones, hold on a mouse.
 const aimHold = () => (settings.aimMode ?? (isTouch ? 'tap' : 'hold')) === 'hold';
 // Turning is slower while aiming (Settings: aim sensitivity).
-const lookScale = () => (ctl?.input.aim ? settings.aimSens : 1);
+const lookScale = () => (ctl?.input.aim ? settings.aimSens * (ads > 0.5 ? SIGHTS[sight].sens : 1) : 1);
 
 // ---- input: touch -------------------------------------------------------------------------
 const touch = createTouchControls(canvas, {
@@ -418,6 +424,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
     else if (act === 'heal') toggleHeal();
     else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
+    else if (act === 'sight') setSight(sight === 'red' ? '4x' : 'red');
     else ctl.input[act] = true;
   }, { passive: false });
   btn.addEventListener('touchmove', (e) => {
@@ -598,7 +605,7 @@ function toggleHeal() {
   if (!ctl || ctl.dead || mode !== 'play') return;
   if (ctl.healing) { ctl.cancelHeal(); return; }
   if (vitals.bandages <= 0 || vitals.hp >= MAX_HP) return;
-  ctl.startHeal(HEAL_TIME);
+  if (ctl.startHeal(HEAL_TIME)) hero.startBandage(HEAL_TIME);
 }
 
 function respawn() {
@@ -629,6 +636,21 @@ async function goFullscreen() {
 
 // ---- loop ------------------------------------------------------------------------------------
 const clock = new THREE.Clock();
+// ---- sights: red dot or 4x scope ------------------------------------------------------------
+let sight = 'red';
+const sightBtnTxt = document.querySelector('#actions [data-act="sight"] .sw-txt');
+function setSight(name) {
+  if (!hero) return;
+  sight = hero.setSight(name === '4x' ? '4x' : 'red');
+  if (settings.sight !== sight) { settings.sight = sight; saveSettings(); }
+  if (sightBtnTxt) sightBtnTxt.textContent = sight === '4x' ? '4×' : '1×';
+  if (mode === 'play') { play('click', { volume: 0.35, rate: 1.3, wet: 0.05, echo: 0 }); buzz(8); }
+}
+const SIGHTS = {
+  red: { zoom: 1.35, sway: 1, sens: 1 }, // a red dot barely magnifies: keep the surroundings in view
+  '4x': { zoom: 4, sway: 1.6, sens: 0.45 },
+};
+
 // ---- aiming through the sight ----------------------------------------------------------------
 // ads: 0 = normal camera, 1 = looking through the red dot (eased). The camera
 // moves to the eye behind the sight; the red dot is drawn where the rifle
@@ -638,8 +660,7 @@ let thirdFov = 55;
 const thirdPos = new THREE.Vector3(), viewDir = new THREE.Vector3(), rayFrom = new THREE.Vector3();
 const sightEye = new THREE.Vector3(), lastEye = new THREE.Vector3(), sightFwd = new THREE.Vector3();
 const dotPoint = new THREE.Vector3(), dotNdc = new THREE.Vector3();
-const SIGHT_ZOOM = 1.35; // a red dot barely magnifies: keep the surroundings in view
-const sightFov = () => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov()) / 2) / SIGHT_ZOOM));
+const sightFov = () => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov()) / 2) / SIGHTS[sight].zoom));
 const DOT_COLOURS = { red: '#ff2b2b', green: '#3dff5c', yellow: '#ffe53a' };
 const sightEl = document.getElementById('sight');
 const sightAmmo = sightEl.querySelector('.s-ammo');
@@ -667,6 +688,10 @@ function hitMark() {
 // Runs after the character has moved (so the camera sits exactly behind the sight this frame).
 function placeCamera() {
   hero.setFirstPerson(ads > 0.55);
+  // Looking down the 4x scope: the scope picture replaces the rifle.
+  const scoped = sight === '4x' && ads > 0.85;
+  hero.hideRifle(scoped);
+  sightEl.classList.toggle('x4', sight === '4x');
   hero.recoilScale = 1 - 0.6 * ads;
   hero.rifle.updateMatrixWorld(true);
   hero.sightEye(sightEye);
@@ -694,7 +719,7 @@ function placeCamera() {
   dotY = (-dotNdc.y * 0.5 + 0.5) * innerHeight;
   const on = ads > 0.5;
   document.body.classList.toggle('ads', on);
-  sightEl.style.opacity = Math.max(0, Math.min(1, (ads - 0.5) * 2.5));
+  sightEl.style.opacity = Math.max(0, Math.min(1, sight === '4x' ? (ads - 0.7) * 6 : (ads - 0.5) * 2.5));
   sightEl.style.setProperty('--x', `${dotX}px`);
   sightEl.style.setProperty('--y', `${dotY}px`);
   sightEl.style.setProperty('--dot', DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red);
@@ -773,7 +798,7 @@ function updatePlay(dt) {
   // Holding the rifle up: a slow breathing drift, steadier crouched, more when moving.
   swayT += dt;
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
-  const amp = (ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads;
+  const amp = (ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * SIGHTS[sight].sway;
   const swayYaw = (Math.sin(swayT * 0.9) + 0.3 * Math.sin(swayT * 2.3)) * amp;
   const swayPitch = Math.sin(swayT * 1.3 + 1) * amp * 0.7;
 
@@ -901,4 +926,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };
+window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };
