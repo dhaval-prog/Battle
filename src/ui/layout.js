@@ -26,8 +26,10 @@ const DEFAULTS = {
   peekL: { l: 30, t: 92, d: 40 },
   peekR: { l: 110, t: 92, d: 40 },
   sight: { l: 190, t: 92, d: 40 },
+  eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
+  helmet: { r: 96, t: 30, d: 40 },
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', helmet: 'Helmet' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {

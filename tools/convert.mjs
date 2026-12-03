@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { readdirSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect | gear-inspect [urls] | bag | scope | scope4x | bandage | helmet | swat
+const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect | gear-inspect [urls] | bag | scope | scope4x | bandage | helmet | bag-hd | swat
 const KEEP = +(process.argv[3] ?? 0.2); // bag: share of triangles kept
 const clips = {};
 for (const f of readdirSync('raw/anims').filter((f) => f.endsWith('.fbx')).sort()) {
@@ -16,6 +16,8 @@ for (const f of readdirSync('raw/anims').filter((f) => f.endsWith('.fbx')).sort(
 const GEAR = {
   // Hunting Bag by Harrison Sikora (Sketchfab Standard licence): about 38 cm tall, simplified for phones.
   bag: { url: '/raw/gear/hunting_bag.glb', size: 0.38, maxTex: 1024, name: 'bag', keep: KEEP, parts: [2] }, // the bag body only (no long strap, knife or side pouches)
+  // High graphics: twice the detail and 2048 textures.
+  'bag-hd': { url: '/raw/gear/hunting_bag.glb', size: 0.38, maxTex: 2048, name: 'bag', keep: 0.5, parts: [2] },
   // Aimpoint Reddot Scope by assassin_47 (Sketchfab, CC BY 4.0): about 12 cm long.
   scope: { url: '/raw/gear/aimpoint_reddot_scope.glb', size: 0.12, maxTex: 512, name: 'scope' },
   // Scope by Dries Deryckere (Sketchfab, CC BY 4.0): a 4x scope, about 16 cm long.
@@ -54,11 +56,10 @@ if (mode === 'gun') {
   writeFileSync(`public/models/${mode}.glb`, buf);
   console.log(`wrote public/models/${mode}.glb`, (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'swat') {
-  // A bulkier build: chest, shoulders and arms pushed out most, legs a little (metres).
-  const SWAT_BULK = { skip: '^(helmet|face|eyes|mask|night|gloves|boots)', bones: [['^Spine2$', 0.03], ['^Spine1$', 0.026], ['^Spine$', 0.02], ['Shoulder$', 0.026], ['ForeArm$', 0.014], ['Arm$', 0.024], ['^Hips$', 0.014], ['UpLeg$', 0.014], ['Leg$', 0.008]] };
   // S.W.A.T. Operator by Mateusz Woliński (Sketchfab, CC BY 4.0), with the soldier's animations.
-  for (const [file, maxTex] of [['swat.glb', 1024], ['swat-lite.glb', 512]]) {
-    const b64 = await page.evaluate((a) => window.convertChar(a), { url: '/raw/chars/swat.glb', clipsFrom: '/models/soldier-lite.glb', maxTex, drop: ['^part_2_low'], inflate: SWAT_BULK });
+  // High graphics gets sharp 2048 textures (the originals are 4096); phones on Low get 512.
+  for (const [file, maxTex] of [['swat.glb', 2048], ['swat-lite.glb', 512]]) {
+    const b64 = await page.evaluate((a) => window.convertChar(a), { url: '/raw/chars/swat.glb', clipsFrom: '/models/soldier-lite.glb', maxTex, drop: ['^part_2_low'] });
     const buf = Buffer.from(b64, 'base64');
     writeFileSync('public/models/' + file, buf);
     console.log('wrote public/models/' + file, (buf.length / 1e6).toFixed(2), 'MB');

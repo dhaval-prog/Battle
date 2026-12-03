@@ -333,3 +333,15 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 #sight.x4 .s-scope b { position: absolute; left: -7px; top: -2px; width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 10px solid var(--dot); filter: drop-shadow(0 0 3px var(--dot)); }
 #sight.x4 .s-dot { display: none; }
 #sight.x4 .s-ammo { top: calc(var(--y) + 18vmin); }
+
+/* Free look (eye) and helmet buttons, top right. */
+.act.eye, .act.helmetbtn { color: #fff; }
+.act.eye svg, .act.helmetbtn svg { width: 24px; height: 24px; }
+.act.eye.on { background: rgba(255, 214, 110, .9); color: #1a1a14; }
+.act.helmetbtn.off svg { opacity: .55; }
+body.no-helmet .act.helmetbtn { display: none; }
+body.freelook #crosshair { opacity: 0; }
+#helmetMenu { position: fixed; z-index: 30; min-width: 150px; padding: 6px; border-radius: 12px; background: rgba(15,20,15,.85); backdrop-filter: blur(6px); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+#helmetMenu.hidden { display: none; }
+#helmetMenu button { display: block; width: 100%; padding: 11px 14px; border: 0; border-radius: 8px; background: rgba(255,255,255,.08); color: #fff; font: 600 14px/1 system-ui, sans-serif; text-align: left; }
+#helmetMenu button:active { background: rgba(255,255,255,.2); }

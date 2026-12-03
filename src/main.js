@@ -191,7 +191,7 @@ Promise.all([
   loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
   // Bag on the back and a red dot on the rifle (left off if they can't load).
-  loader.loadAsync('/models/bag.glb').then((g) => g.scene.getObjectByName('bag') || g.scene).catch(() => null),
+  loader.loadAsync(HIGH ? '/models/bag-hd.glb' : '/models/bag.glb').then((g) => g.scene.getObjectByName('bag') || g.scene).catch(() => null),
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
   // A 4x scope (switch with the sight button or V), helmet, and the bandage roll for healing.
   ...['scope4x', 'helmet', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
@@ -199,6 +199,8 @@ Promise.all([
   // A character with its own helmet doesn't get ours.
   hero = new Character(gltf, { gun, bag: CHAR.bag ? bag : null, scope, scope4x, helmet: CHAR.helmet ? helmet : null, bandage, head: CHAR.head, sheen: CHAR.sheen, pouch: CHAR.pouch, shoulder: CHAR.shoulder, quality: HIGH ? 'high' : 'low' });
   setSight(settings.sight);
+  // Only characters wearing our removable helmet get the helmet button (not the S.W.A.T.).
+  document.body.classList.toggle('no-helmet', !hero.canToggleHelmet);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
   hero.mixer.update(0);
@@ -242,6 +244,9 @@ Promise.all([
 // ---- modes ------------------------------------------------------------------------------
 let yaw = Math.PI; // camera yaw: camera looks along (-sin yaw, -cos yaw)
 let pitch = 0.03; // + = looking down
+// Free look (eye button / hold X): the camera orbits the player all the way round
+// while the player keeps aiming where they were; it swings back when it ends.
+let freeLook = false, freeYaw = 0, freePitch = 0, freeK = 0;
 
 function setMode(m) {
   if (!hero) return;
@@ -260,7 +265,11 @@ function setMode(m) {
   hero.recoilScale = 1;
   document.body.classList.remove('ads');
   sightEl.style.opacity = 0;
+  sightBlurEl.style.opacity = 0;
   camera.near = 0.1;
+  setFreeLook(false);
+  freeYaw = freePitch = freeK = 0;
+  helmetMenu.classList.add('hidden');
   if (m === 'play') {
     yaw = hero.root.rotation.y + Math.PI;
     pitch = 0.03;
@@ -339,9 +348,21 @@ for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, 
 // ---- input: keyboard + mouse --------------------------------------------------------
 const keys = new Set();
 const look = (dx, dy, k) => {
+  if (freeLook) {
+    freeYaw -= dx * k;
+    freePitch = THREE.MathUtils.clamp(freePitch + dy * k, -0.6 - pitch, 1.2 - pitch);
+    return;
+  }
   yaw -= dx * k;
   pitch = THREE.MathUtils.clamp(pitch + dy * k, -0.6, 0.9);
 };
+function setFreeLook(on) {
+  if (freeLook === on) return;
+  freeLook = on;
+  if (!on) freeYaw = Math.atan2(Math.sin(freeYaw), Math.cos(freeYaw)); // swing back the short way
+  document.body.classList.toggle('freelook', on);
+  document.querySelector('[data-act="eye"]')?.classList.toggle('on', on);
+}
 const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyR: 'reload' };
 const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
 addEventListener('keydown', (e) => {
@@ -351,6 +372,8 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
   if (!keys.has(e.code) && e.code === 'KeyV') setSight(sight === 'red' ? '4x' : 'red');
+  if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
+  if (!keys.has(e.code) && e.code === 'KeyK') toggleHelmet();
   if (PEEK_KEYS[e.code] && !keys.has(e.code)) {
     const d = PEEK_KEYS[e.code];
     peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; // hold: lean while held; tap: on / off
@@ -360,6 +383,7 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => {
   keys.delete(e.code);
   if (e.code === 'KeyG' && mode === 'play') grenadeUp(false);
+  if (e.code === 'KeyX') setFreeLook(false);
   if (settings.peekMode === 'hold' && PEEK_KEYS[e.code] && peek === PEEK_KEYS[e.code]) peek = keys.has('KeyQ') ? -1 : keys.has('KeyE') ? 1 : 0;
 });
 addEventListener('blur', () => { keys.clear(); resetInput(); });
@@ -434,6 +458,8 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'heal') toggleHeal();
     else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
     else if (act === 'sight') setSight(sight === 'red' ? '4x' : 'red');
+    else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
+    else if (act === 'helmet') toggleHelmetMenu();
     else ctl.input[act] = true;
   }, { passive: false });
   btn.addEventListener('touchmove', (e) => {
@@ -614,8 +640,37 @@ function toggleHeal() {
   if (!ctl || ctl.dead || mode !== 'play') return;
   if (ctl.healing) { ctl.cancelHeal(); return; }
   if (vitals.bandages <= 0 || vitals.hp >= MAX_HP) return;
+  if (hero.helmetBusy) return;
   if (ctl.startHeal(HEAL_TIME)) hero.startBandage(HEAL_TIME);
 }
+
+// ---- helmet: off onto the right hip, or back on ----------------------------------------------
+// The helmet button opens a small menu with the one thing it can do now.
+const helmetMenu = document.getElementById('helmetMenu');
+const helmetOpt = helmetMenu.querySelector('button');
+function toggleHelmetMenu(show = helmetMenu.classList.contains('hidden')) {
+  if (show && (!hero?.canToggleHelmet || mode !== 'play')) return;
+  helmetOpt.textContent = hero.helmetOn ? 'Remove helmet' : 'Wear helmet';
+  helmetOpt.title = hero.helmetOn ? 'Take it off and hang it on the belt' : 'Take it off the belt and put it on';
+  if (show) {
+    const b = document.querySelector('[data-act="helmet"]').getBoundingClientRect();
+    helmetMenu.style.left = `${Math.max(8, b.left - 166)}px`; // to the left of the button
+    helmetMenu.style.top = `${b.top}px`;
+  }
+  helmetMenu.classList.toggle('hidden', !show);
+}
+function toggleHelmet() {
+  toggleHelmetMenu(false);
+  if (!ctl || ctl.dead || ctl.healing || ctl.reloading || ctl.busy || mode !== 'play') return;
+  const willWear = !hero.helmetOn;
+  if (!hero.toggleHelmet()) return;
+  play('click', { volume: 0.4, rate: 0.8, wet: 0.05, echo: 0 });
+  buzz(10);
+  document.querySelector('[data-act="helmet"]')?.classList.toggle('off', !willWear); // icon shows it's on the belt
+}
+helmetOpt.addEventListener('click', (e) => { e.stopPropagation(); toggleHelmet(); });
+// A touch anywhere else closes the menu.
+addEventListener('pointerdown', (e) => { if (!helmetMenu.contains(e.target) && !e.target.closest?.('[data-act="helmet"]')) toggleHelmetMenu(false); }, { capture: true });
 
 function respawn() {
   deathEl.classList.add('hidden');
@@ -631,6 +686,7 @@ function resetInput() {
   if (gren.down) grenadeUp(true);
   Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, peek: 0 });
   peek = 0;
+  setFreeLook(false);
   fireHeld.clear();
   document.querySelectorAll('.act.on, .act.pressed').forEach((b) => b.classList.remove('on', 'pressed'));
 }
@@ -762,6 +818,7 @@ const lookDir = new THREE.Vector3();
 const right = new THREE.Vector3();
 const pivot = new THREE.Vector3();
 const aimRay = new THREE.Vector3();
+const orbitCentre = new THREE.Vector3(), aimFromCam = new THREE.Vector3(), camDir = new THREE.Vector3();
 const aimPoint = new THREE.Vector3();
 const aimFrom = new THREE.Vector3();
 let sideOffset = 0;
@@ -812,7 +869,7 @@ function updatePlay(dt) {
   if (inp.aim && !wasAim) { play('click', { volume: 0.5, wet: 0.05, echo: 0 }); buzz(8); }
   wasAim = inp.aim;
   const sightView = settings.aimView !== 'shoulder';
-  const adsWanted = sightView && inp.aim && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
+  const adsWanted = sightView && inp.aim && !freeLook && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
   adsT = adsWanted ? Math.min(1, adsT + dt / 0.18) : Math.max(0, adsT - dt / 0.12);
   ads = adsT * adsT * (3 - 2 * adsT);
   // Holding the rifle up: a slow breathing drift, steadier crouched, more when moving.
@@ -828,23 +885,37 @@ function updatePlay(dt) {
   const p = pitch - kick + swayPitch;
   const dist = 1.5 - aim * 0.3;
   const vy = yaw + swayYaw;
-  lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p));
+  lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   const crouchDrop = ctl.crouched ? 0.45 : 0;
   pivot.copy(focus).y += 1.68 - crouchDrop;
+  orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
   const shoulder = settings.camera === 'shoulder' ? 0.42 : 0;
   sideOffset += (shoulder + aim * 0.3 - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * 0.45); // peeking moves the camera with the head
-  camera.position.copy(pivot).addScaledVector(lookDir, -dist);
-  camera.position.y = Math.max(camera.position.y, 0.3);
-  camera.lookAt(pivot.addScaledVector(lookDir, 10));
+  aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
+  aimFromCam.y = Math.max(aimFromCam.y, 0.3);
+  // Free look: orbit round the player (centred, a little further out); eases back when it ends.
+  freeK += ((freeLook ? 1 : 0) - freeK) * (1 - Math.exp(-8 * dt));
+  if (!freeLook) { const e = 1 - Math.exp(-7 * dt); freeYaw -= freeYaw * e; freePitch -= freePitch * e; }
+  if (freeK > 1e-3 || Math.abs(freeYaw) > 1e-3 || Math.abs(freePitch) > 1e-3) {
+    const cy = vy + freeYaw, cp = THREE.MathUtils.clamp(p + freePitch, -0.6, 1.2);
+    camDir.set(-Math.sin(cy) * Math.cos(cp), -Math.sin(cp), -Math.cos(cy) * Math.cos(cp));
+    pivot.lerp(orbitCentre, freeK);
+    camera.position.copy(pivot).addScaledVector(camDir, -(dist + 1.1 * freeK));
+    camera.position.y = Math.max(camera.position.y, 0.3);
+    camera.lookAt(pivot.addScaledVector(camDir, 10));
+  } else {
+    camera.position.copy(aimFromCam);
+    camera.lookAt(pivot.addScaledVector(lookDir, 10));
+  }
   thirdPos.copy(camera.position);
   // Where the crosshair points: the ground, or far away into the sky (seen
   // from the eye behind the sight when aiming through it).
-  rayTarget(aimPoint, rayFrom.lerpVectors(thirdPos, lastEye, ads), aimRay.copy(lookDir));
+  rayTarget(aimPoint, rayFrom.lerpVectors(aimFromCam, lastEye, ads), aimRay.copy(lookDir));
   hero.aimDir = (hero.aimDir || new THREE.Vector3()).copy(aimPoint).sub(hero.rifle.getWorldPosition(aimFrom)).normalize();
   if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
   updateGrenadeAim(dt);
@@ -946,4 +1017,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };
+window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };

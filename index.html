@@ -26,8 +26,9 @@
     <div id="playHud" class="hidden">
       <!-- First, so the buttons and HUD stay on top of the sight picture. -->
       <div id="sightBlur" aria-hidden="true"></div>
+      <div id="helmetMenu" class="hidden" role="menu"><button role="menuitem">Remove helmet</button></div>
       <div id="sight" aria-hidden="true"><div class="s-shade"></div><div class="s-scope"><i class="h"></i><i class="v"></i><b></b></div><div class="s-dot"></div><div class="s-ammo"></div></div>
-      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · V red dot / 4x scope · Esc pause</div>
+      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · V red dot / 4x scope · hold X look around · K helmet off / on · Esc pause</div>
       <button id="pauseBtn" aria-label="Pause" title="Pause (Esc)"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg></button>
       <div id="clickToLook" class="hidden">Click to look around</div>
       <div id="state" class="state hidden"></div>
@@ -43,6 +44,8 @@
         <button data-act="peekL" class="act peek" aria-label="Peek left"><img class="ico-svg icon-img peek-img" src="/icons/peek-left.png" alt="" draggable="false" /></button>
         <button data-act="peekR" class="act peek" aria-label="Peek right"><img class="ico-svg icon-img peek-img" src="/icons/peek-right.png" alt="" draggable="false" /></button>
         <button data-act="sight" class="act sightsw" aria-label="Switch sight (red dot / 4x scope)"><span class="sw-txt">1×</span><small>SIGHT</small></button>
+        <button data-act="eye" class="act eye" aria-label="Free look: look all round, then tap again"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/></svg></button>
+        <button data-act="helmet" class="act helmetbtn" aria-label="Helmet: remove or wear"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 15.5a8.5 8.5 0 0 1 17 0"/><path d="M2.5 15.5h19"/><path d="M12 7v4"/><path d="M6.5 15.5v2.5h3"/></svg></button>
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
       <div id="crosshair">+</div>
