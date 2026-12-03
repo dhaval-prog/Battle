@@ -6,6 +6,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
 import { createTouchControls } from './ui/touch.js';
 import { createInventory } from './ui/inventory.js';
+import { gearPictures } from './player/fitgear.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -210,22 +211,31 @@ Promise.all([
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
   // A 4x scope (switch with the sight button or V), helmet, and the bandage roll for healing.
   ...['scope4x', 'helmet', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
-]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage]) => {
-  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, quality: HIGH ? 'high' : 'low' });
+  // Body armour, fitted to the soldier: the vest (level 1), plus combat gloves (level 2).
+  loader.loadAsync('/models/armour.glb').then((g) => g.scene).catch(() => null),
+]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour]) => {
+  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, quality: HIGH ? 'high' : 'low' });
+  const armourPics = armour ? gearPictures(armour) : {};
   setSight(settings.sight);
   // The helmet button only if the helmet loaded.
   document.body.classList.toggle('no-helmet', !hero.canToggleHelmet);
   grenades = new Grenades(scene, grenadeModel, effects);
   inventory = createInventory({
     renderer,
-    models: { gun, grenade: grenadeModel, helmet, scope, scope4x },
+    models: { gun, grenade: grenadeModel, helmet, scope, scope4x, armor: armourPics.vest, gloves: armourPics.gloves },
     state: () => ({
       cash: vitals.cash, helmet: vitals.helmet, helmetOn: hero.helmetOn, hasHelmet: hero.canToggleHelmet,
-      armour: vitals.armour, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight,
+      armour: vitals.armour, armourLevel: hero.armourLevel, armourSwap: !!hero.vest && hero.gloves?.length > 0, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight,
     }),
     act: {
       helmet: () => toggleHelmet(),
       sight: () => setSight(sight === 'red' ? '4x' : 'red'),
+      armour: () => {
+        if (!hero.vest || !hero.gloves?.length) return;
+        vitals.armourLevel = hero.setArmourLevel(hero.armourLevel === 2 ? 1 : 2);
+        play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
+        buzz(12);
+      },
       bandage: () => { toggleHeal(); return !!ctl?.healing; },
     },
   });
@@ -980,6 +990,7 @@ function updatePlay(dt) {
   updateGrenadeAim(dt);
   const up = hero.upper;
   vitals.helmetOn = hero.helmetOn; // a helmet on the belt protects nothing
+  vitals.armourLevel = hero.armourLevel;
   inventory?.refresh(); // live counts while the bag is open
   hero.wounds?.setBlood(Math.min(1, 0.3 + (1 - vitals.hp / MAX_HP) * 0.8)); // more health lost, more blood
   hud.update(dt, {

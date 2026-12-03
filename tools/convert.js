@@ -308,3 +308,29 @@ window.convertChar = async ({ url, clipsFrom, maxTex, drop = [], pin = ['LeftArm
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
+
+// Body armour: the vest and the gloves fitted and rigged to the soldier (see src/player/fitgear.js),
+// exported with the soldier's bones so the game can bind them to its skeleton by bone name.
+import { fitVest, fitGloves } from '../src/player/fitgear.js';
+window.fitArmour = async ({ soldier, vest, gloves }) => {
+  const gl = new GLTFLoader();
+  const char = (await gl.loadAsync(soldier)).scene;
+  char.updateMatrixWorld(true);
+  let body = null;
+  char.traverse((o) => {
+    if (o.isSkinnedMesh && !/face|eye|hair|lash/i.test(o.name) && (!body || o.geometry.attributes.position.count > body.geometry.attributes.position.count)) body = o;
+  });
+  const v = fitVest(body, (await gl.loadAsync(vest)).scene);
+  const [l, r] = fitGloves(body, (await gl.loadAsync(gloves)).scene);
+  v.mesh.userData.backOffset = v.backOffset;
+  // Keep only the bones and the fitted gear.
+  const drop = [];
+  char.traverse((o) => { if (o.isMesh && ![v.mesh, l, r].includes(o)) drop.push(o); });
+  drop.forEach((o) => o.removeFromParent());
+  for (const m of [v.mesh, l, r]) for (const k of ['map', 'normalMap']) if (m.material[k]) m.material[k].userData.mimeType = 'image/jpeg';
+  const glb = await new GLTFExporter().parseAsync(char, { binary: true, maxTextureSize: 1024 });
+  const bytes = new Uint8Array(glb);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
