@@ -128,7 +128,8 @@ export class GunFx {
   // pellet: one buckshot pellet (no tracer, a small impact; the first one of a shot counts it,
   // makes the sound and the big cloud of smoke).
   // normal: which way the surface hit faces (up for the ground).
-  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, normal = Y } = {}) {
+  // through: { exit, exitNormal, hit, normal } when it goes through a thin wall or a door and on.
+  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, normal = Y, through = null } = {}) {
     if (casing || (pellet && smoke)) this.burst++;
     this.heavy = pellet;
     this.sinceShot = 0;
@@ -137,7 +138,7 @@ export class GunFx {
     // Tracer.
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
     const dist = hit ? hit.distanceTo(start) : 300;
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, normal: normal.clone(), pellet, loud: !pellet || smoke });
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, normal: normal.clone(), pellet, loud: !pellet || smoke, through });
     // Buckshot: a wide grey cloud rolls out of the muzzle and hangs for a second and a half.
     if (pellet && smoke) {
       for (let i = 0; i < 5; i++) this.fx.smoke.spawn({
@@ -280,6 +281,13 @@ export class GunFx {
       if (!t.landed && t.traveled >= t.dist) {
         t.landed = true;
         if (t.hit) t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.normal) : this._impact(t.hit, camera, t.normal);
+        // Through the wall: a hole and a puff of plaster on the far side, and on it goes.
+        const th = t.through;
+        if (th) {
+          this._pelletImpact(th.exit, camera, false, th.exitNormal);
+          const dist = th.hit ? th.hit.distanceTo(th.exit) : 300;
+          if (this.tracers.length < MAX_TRACERS) this.tracers.push({ start: th.exit.clone(), dir: t.dir, dist, traveled: 0, hit: th.hit, normal: th.normal ?? Y, pellet: t.pellet, loud: false, drawn: t.pellet ? 9 : 0, through: null });
+        }
       }
       // The streak slides into the impact point, then is gone.
       if (t.traveled - (t.pellet ? 0 : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);

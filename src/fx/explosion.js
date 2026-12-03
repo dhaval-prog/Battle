@@ -199,12 +199,39 @@ export class Effects {
       () => { if (this._lightGen === owner) glow.intensity = 0; });
 
     this.scorch.add(surface ? surface.point : pos, rand(3, 3.8), surface?.normal ?? null);
+    if (this.world) this._ceilingDust(pos);
 
     // Shake + sound fall off with distance from the camera.
     const dist = camera ? camera.position.distanceTo(pos) : 10;
     this.shake = Math.max(this.shake, Math.min(1, 6 / (dist + 2)));
     play('boom', { volume: 1, pos, camera, wet: 0.45, echo: 0.55 });
     this.onShockwave?.(pos);
+  }
+
+  // Indoors the blast shakes the ceiling: dust and plaster grit sift down over the room for a
+  // few seconds (only where there is a ceiling within 7 m above).
+  _ceilingDust(pos) {
+    const at = new THREE.Vector3();
+    for (let i = 0; i < 36; i++) {
+      const r = Math.sqrt(Math.random()) * 4.5, a = Math.random() * Math.PI * 2;
+      at.set(pos.x + Math.cos(a) * r, 0, pos.z + Math.sin(a) * r);
+      const ceil = this.world.ceilingAt(at.x, at.z, pos.y + 0.5);
+      if (ceil > pos.y + 7) continue;
+      at.y = ceil - 0.05;
+      const near = 1 - r / 4.5;
+      // A falling veil of fine dust.
+      this.smoke.spawn({
+        pos: at, vel: new THREE.Vector3(rand(-0.1, 0.1), -rand(0.4, 1.0), rand(-0.1, 0.1)), drag: 0.6, gravity: -0.8,
+        size: rand(0.2, 0.4), size1: rand(1.0, 1.8), grow: 0.5, life: rand(2.2, 3.8), delay: rand(0.05, 0.5) + (1 - near) * 0.3,
+        frame0: 10, frame1: 50, color: [0.62, 0.6, 0.56], alpha: 0.35 + near * 0.3, fadeIn: 0.1, fadeOut: 0.5, wind: 0.1, spin: rand(-0.3, 0.3),
+      });
+      // Bits of plaster dropping straight down.
+      if (i % 2 === 0) this.smoke.spawn({
+        pos: at, vel: new THREE.Vector3(0, -rand(0.5, 1.5), 0), gravity: -9.8,
+        size: rand(0.04, 0.08), size1: 0.04, life: rand(0.8, 1.3), delay: rand(0.05, 0.9),
+        frame0: 0, frame1: 4, color: [0.35, 0.33, 0.3], alpha: 0.95, fadeIn: 0.02, fadeOut: 0.2,
+      });
+    }
   }
 
   update(dt, camera) {

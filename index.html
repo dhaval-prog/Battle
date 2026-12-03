@@ -35,7 +35,7 @@
         <button data-act="fire" class="act fire" aria-label="Fire"><img class="ico-svg fire-img" src="/icons/fire.png" alt="" draggable="false" /></button>
         <button data-act="fireL" class="act fire fire-l" aria-label="Fire"><img class="ico-svg fire-img" src="/icons/fire.png" alt="" draggable="false" /></button>
         <button data-act="aim" class="act aim" aria-label="Aim"><img class="ico-svg icon-img aim-img" src="/icons/aim.png" alt="" draggable="false" /></button>
-        <button data-act="jump" class="act jump" aria-label="Jump"><img class="ico-svg icon-img" src="/icons/jump.png" alt="" draggable="false" /></button>
+        <button data-act="jump" class="act jump" aria-label="Jump"><img class="ico-svg icon-img" src="/icons/jump.png" alt="" draggable="false" /><span class="ctx-lbl"></span></button>
         <button data-act="crouch" class="act crouch" aria-label="Crouch"><img class="ico-svg icon-img" src="/icons/crouch.png" alt="" draggable="false" /></button>
         <button data-act="reload" class="act reload" aria-label="Reload"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" pathLength="100" /></svg><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M13.65 2.64A9.5 9.5 0 0 0 4.72 18.11"/><path d="M16.75 3.77A9.5 9.5 0 0 1 19.28 18.11"/></g><path d="M6.5 20.3L2.9 19.6 6.5 16.5z"/><path d="M17.5 20.3L21.1 19.6 17.5 16.5z"/><g transform="rotate(45 12 12)"><rect x="10.1" y="4.6" width="3.8" height="1.3" rx=".3"/><rect x="10.4" y="6.4" width="3.2" height="5.6"/><rect x="10.1" y="12.4" width="3.8" height="1"/><path d="M10.4 13.8h3.2c0 2.2-.6 4.1-1.6 5.6-1-1.5-1.6-3.4-1.6-5.6z"/></g></svg><span class="ammo"><span class="big" data-mag>30</span><span class="small" data-reserve>/120</span></span></button>
         <button data-act="grenade" class="act grenade" aria-label="Grenade"><img class="ico-svg gren-img" src="/icons/grenade.png" alt="" draggable="false" /><span class="cnt"></span><span class="badge" data-gcount>4</span></button>
@@ -49,6 +49,8 @@
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
       <div id="crosshair">+<i class="spread"></i></div>
+      <div id="floorTag" hidden></div>
+      <div id="ctxPrompt" class="desktop-only" hidden><kbd>Space</kbd> <span></span></div>
       <div id="hitMark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div id="hitDirs"></div>
       <div id="lowHp"></div>

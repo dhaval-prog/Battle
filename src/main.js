@@ -25,7 +25,8 @@ import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO } from './player/vita
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { play } from './fx/audio.js';
+import { play, setIndoor, setCoverFn } from './fx/audio.js';
+import { buildCover, coverAt, coverScene } from './world/cover.js';
 import { Grenades, setGrenadeWorld } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
@@ -226,6 +227,12 @@ Promise.all([
     .then(([v, c]) => new Ruins(scene, v.scene, c.scene)).catch((e) => { console.warn('ruins', e); return null; }),
 ]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun, map]) => {
   ruins = map;
+  if (ruins) {
+    buildCover(ruins);
+    setCoverFn((p) => coverAt(p.x, p.y, p.z));
+    effects.world = ruins;
+    ruins.doors.camera = camera;
+  }
   gunFx.setWorld(ruins);
   setGrenadeWorld(ruins);
   hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: HIGH ? 'high' : 'low' });
@@ -273,6 +280,7 @@ Promise.all([
   });
   armourBag.spare = hero.vest && hero.gloves?.length ? 2 : 0; // wearing level 1, level 2 in the backpack
   loot = new Loot(scene);
+  if (ruins) scatterLoot();
   inventory.onHide = () => { if (mode === 'play' && !isTouch && !paused) canvas.requestPointerLock?.(); };
   scene.add(hero.root);
   hero.mixer.update(0);
@@ -295,7 +303,16 @@ Promise.all([
     if (stage === 'back' && eject) gunFx.eject(hero.rifle, GUNS.shotgun.port, { shell: true });
     buzz(stage === 'back' ? 8 : 12);
   };
-  ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
+  ctl.onRung = () => play('step_metal', { volume: 0.32, rate: rand(0.9, 1.1), pos: hero.root.position, camera, wet: 0.1, echo: 0 });
+  ctl.onClimb = () => play('step_' + surfaceUnder(hero.root.position), { volume: 0.4, rate: 0.85, pos: hero.root.position, camera, wet: 0.1, echo: 0 });
+  ctl.onLand = (h) => {
+    const d = fallDamage(h);
+    if (d > 0) hurt(d, { why: 'fall', pierce: true });
+    if (h > 0.25) {
+      play('land', { volume: Math.min(0.9, 0.25 + h * 0.2), pos: hero.root.position, camera, wet: 0.12, echo: 0 });
+      play('step_' + surfaceUnder(hero.root.position), { volume: 0.5, pos: hero.root.position, camera, wet: 0.12, echo: 0 });
+    }
+  };
   grenades.onExplode = (at) => blast(at);
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
   // (With the rifle on the back it comes to the hands first; with no rifle the right hand just throws.)
@@ -805,7 +822,7 @@ const armourBag = { spare: 2 };
 let spareSight = true; // the sight not on the rifle is in the backpack
 let loot = null, lootModels = {};
 const pickupsEl = document.getElementById('pickups');
-const NAMES = { helmet: 'Helmet', armour: 'Body armour', gun1: 'M416', gun2: 'M3 Super 90', grenades: 'Grenades', bandage: 'Bandages', sight: 'Sight' };
+const NAMES = { helmet: 'Helmet', armour: 'Body armour', gun1: 'M416', gun2: 'M3 Super 90', grenades: 'Grenades', bandage: 'Bandages', sight: 'Sight', m416: '5.56 rounds', shotgun: '12 gauge shells' };
 function dropAt() {
   // In front of the character, a little to one side, so things don't land on each other.
   const ry = hero.root.rotation.y, n = loot.near(hero.root.position, 1.2).length;
@@ -878,18 +895,82 @@ function pickUp(id) {
   else if (it.kind === 'grenades') vitals.grenades += d.n;
   else if (it.kind === 'bandage') vitals.bandages += d.n;
   else if (it.kind === 'sight') spareSight = true;
+  else if (it.kind === 'ammo') {
+    if (vitals.gun === d.gun) vitals.reserve += d.n;
+    else { const st = vitals.stash[d.gun] ?? { ...GUN_AMMO[d.gun] }; st.reserve += d.n; vitals.stash[d.gun] = st; }
+  }
   play('click', { volume: 0.45, rate: 0.75, wet: 0.05, echo: 0 });
   buzz(15);
   shownPickups = null;
 }
+// Things to find in the buildings: on every floor you can stand on, a little on the ground floors
+// and more, and better, upstairs and on the roofs (bigger stacks, body armour).
+function scatterLoot() {
+  let seed = 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const ammoBox = (() => {
+    const g = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.17, 0.13), new THREE.MeshStandardMaterial({ color: 0x4b5534, roughness: 0.6, metalness: 0.4 }));
+    box.position.y = 0.085;
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.015, 0.03), new THREE.MeshStandardMaterial({ color: 0x2c3022, roughness: 0.5, metalness: 0.6 }));
+    lid.position.y = 0.18;
+    g.add(box, lid);
+    return g;
+  })();
+  const down = new THREE.Vector3(0, -1, 0), o = new THREE.Vector3();
+  let armour = 0;
+  for (const f of ruins.footprints) {
+    // The floors here: flat spots with room to stand, from the top down.
+    const floors = [];
+    for (let k = 0; k < 40; k++) {
+      const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * f.r * 0.75;
+      const x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d;
+      let top = 25;
+      for (let n = 0; n < 6; n++) {
+        const hit = ruins.raycast(o.set(x, top, z), down, top);
+        if (!hit) break;
+        const y = hit.point.y;
+        top = y - 0.05;
+        if (hit.normal.y < 0.97 || hit.door) continue;
+        if (ruins.ceilingAt(x, z, y + 0.05) - y < 1.9) continue;
+        if ([[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([dx, dz]) => Math.abs(ruins.groundAt(x + dx, z + dz, y + 0.2) - y) > 0.06)) continue;
+        floors.push(new THREE.Vector3(x, y, z));
+      }
+    }
+    const ground = floors.filter((p) => p.y < 1.2), up = floors.filter((p) => p.y >= 2.2);
+    const put = (at, kind, label, data, model, size) => loot.drop({ kind, label, data, model, at, yaw: rnd() * 6.28, size });
+    const item = (at, rich) => {
+      const r = rnd();
+      if (rich && armour < 3 && r < 0.18) { armour++; return put(at, 'armour', `${NAMES.armour} Lv 2`, { level: 2 }, lootModels.arm2, 0.75); }
+      if (r < 0.4) { const gun = rnd() < 0.6 ? 'm416' : 'shotgun', n = gun === 'm416' ? (rich ? 90 : 30) : (rich ? 21 : 7); return put(at, 'ammo', `${NAMES[gun]} ×${n}`, { gun, n }, ammoBox); }
+      if (r < 0.7) { const n = rich ? 3 : 1; return put(at, 'bandage', `${NAMES.bandage} ×${n}`, { n }, lootModels.bandage); }
+      const n = rich ? 2 : 1;
+      return put(at, 'grenades', `${NAMES.grenades} ×${n}`, { n }, lootModels.grenade);
+    };
+    if (ground.length && rnd() < 0.7) item(ground[Math.floor(rnd() * ground.length)], false);
+    for (let k = 0, n = Math.min(up.length, 1 + Math.floor(rnd() * 2)); k < n; k++) item(up.splice(Math.floor(rnd() * up.length), 1)[0], true);
+  }
+}
+
 // One Pick up box for each thing close by (up to three, nearest first).
 let shownPickups = null;
 function updatePickups() {
   const near = loot && mode === 'play' && !ctl.dead && !inventory?.open ? loot.near(hero.root.position, 1.6).slice(0, 3) : [];
-  const key = near.map((it) => it.id).join(',');
+  const door = inventory?.open ? null : nearDoor()?.door;
+  const doorOpen = door ? ruins.doors.isOpen(door) : false;
+  const key = near.map((it) => it.id).join(',') + (door ? `|d${ruins.doors.list.indexOf(door)}${doorOpen}` : '');
   if (key === shownPickups) return;
   shownPickups = key;
   pickupsEl.textContent = '';
+  if (door) {
+    const b = document.createElement('button');
+    b.className = 'pickup door';
+    b.innerHTML = `<span class="pk-what">Door</span><span class="pk-act">${doorOpen ? 'Close' : 'Open'}</span>`;
+    const go = (e) => { e.preventDefault(); e.stopPropagation(); useDoor(door); };
+    b.addEventListener('click', go);
+    b.addEventListener('touchstart', go, { passive: false });
+    pickupsEl.appendChild(b);
+  }
   for (const it of near) {
     const b = document.createElement('button');
     b.className = 'pickup';
@@ -901,7 +982,21 @@ function updatePickups() {
     pickupsEl.appendChild(b);
   }
 }
-function pickUpNearest() { const it = loot?.near(hero.root.position, 1.6)[0]; if (it) pickUp(it.id); }
+// F: the nearest of a door (open / close) and anything to pick up.
+function pickUpNearest() {
+  const it = loot?.near(hero.root.position, 1.6)[0];
+  const d = nearDoor();
+  if (d && (!it || d.dist < Math.hypot(it.at.x - hero.root.position.x, it.at.z - hero.root.position.z))) return useDoor(d.door);
+  if (it) pickUp(it.id);
+}
+function nearDoor() {
+  return ruins && mode === 'play' && !ctl.dead && !ctl.move ? ruins.doors.nearest(hero.root.position, 1.5) : null;
+}
+function useDoor(door) {
+  ruins.doors.toggle(door, hero.root.position);
+  buzz(10);
+  shownPickups = null;
+}
 
 // ---- the guns: on the back (tap one in the bag), into the hands, swapped -----------------------
 // Where a gun is, for the bag: 'hand', 'back' or 'ground', and its rounds.
@@ -1188,7 +1283,10 @@ function updatePlay(dt) {
   inp.walk = keys.has('AltLeft') || keys.has('AltRight');
   inp.peek = peek;
 
+  _stepFrom.copy(hero.root.position);
   ctl.update(dt, yaw + Math.PI);
+  footsteps(dt);
+  climbPrompt();
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
   kick *= Math.exp(-14 * dt);
   fovPunch *= Math.exp(-12 * dt);
@@ -1219,13 +1317,13 @@ function updatePlay(dt) {
   const aim = inp.aim ? 1 : 0;
   thirdFov += (baseFov() - aim * 15 - thirdFov) * (1 - Math.exp(-10 * dt));
   const p = pitch - kick + swayPitch;
-  const dist = 1.5 - aim * 0.3;
+  const dist = (1.5 - aim * 0.3) * (1 - 0.28 * indoorAmt); // closer in rooms, so walls don't crowd the view
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   const crouchDrop = ctl.crouched ? 0.45 : 0;
-  pivot.copy(focus).y += 1.68 - crouchDrop;
+  pivot.copy(focus).y += 1.68 - crouchDrop - 0.08 * indoorAmt;
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
@@ -1358,7 +1456,8 @@ function fire(inp) {
     const wall = ruins?.raycast(muzzlePos, shotDir, far);
     if (wall) { hit = shotHit.copy(wall.point); normal = wall.normal; }
     else if (far < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, far);
-    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1, normal });
+    const through = wall?.thin ? pierce(wall, shotDir) : null;
+    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1, normal, through });
   }
   if (G.pump) hero.pump();
   if (G.punch) fovPunch = G.punch;
@@ -1373,6 +1472,93 @@ function fire(inp) {
   yaw += rand(-0.0025, 0.0025) * G.climb;
   kick = Math.min(kick + 0.008 * G.kick, 0.03 * G.kick);
 }
+// A shot into a plaster partition or a door goes through (concrete and the outer walls stop it):
+// where it comes out on the far side, and what it hits next. { exit, exitNormal, hit, normal }.
+const _pierceO = new THREE.Vector3(), _pierceBack = new THREE.Vector3();
+function pierce(wall, dir) {
+  // Come back from 60 cm beyond the face to find the other side.
+  const back = ruins.raycast(_pierceO.copy(wall.point).addScaledVector(dir, 0.6), _pierceBack.copy(dir).negate(), 0.6);
+  const ok = back && back.distance > 0.01 && 0.6 - back.distance < 0.35; // the wall's own far face
+  const exit = ok ? back.point : wall.point.clone().addScaledVector(dir, 0.1);
+  const exitNormal = ok ? back.normal : dir.clone();
+  const from = exit.clone().addScaledVector(dir, 0.02);
+  let far = 300;
+  if (dir.y < -1e-3) far = Math.min(far, -from.y / dir.y);
+  const next = ruins.raycast(from, dir, far);
+  return {
+    exit, exitNormal,
+    hit: next ? next.point : far < 300 ? from.clone().addScaledVector(dir, far) : null,
+    normal: next ? next.normal : UP_V,
+  };
+}
+
+// ---- footsteps -----------------------------------------------------------------------------
+// One footfall every stride, sounding like what is underfoot: grass on the field, concrete on
+// floors, slabs and stairs, rubble on broken, sloping heaps, metal on ladders and plates.
+const _stepFrom = new THREE.Vector3(), _stepO = new THREE.Vector3(), _stepDown = new THREE.Vector3(0, -1, 0);
+let stride = 0;
+function surfaceUnder(p) {
+  if (!ruins) return 'grass';
+  const hit = ruins.raycast(_stepO.set(p.x, p.y + 0.3, p.z), _stepDown, 0.6);
+  if (!hit) return 'grass';
+  if (hit.metal) return 'metal';
+  return hit.normal.y < 0.93 ? 'rubble' : 'concrete';
+}
+function footsteps(dt) {
+  if (!ctl.grounded || ctl.dead || dt <= 0) { stride = 0; return; }
+  const p = hero.root.position, moved = Math.hypot(p.x - _stepFrom.x, p.z - _stepFrom.z);
+  const speed = moved / dt;
+  if (speed < 0.3) { stride = Math.min(stride, 0.5); return; }
+  const len = ctl.crouched ? 0.55 : speed > 5 ? 1.05 : speed > 3 ? 0.85 : 0.65;
+  stride += moved;
+  if (stride < len) return;
+  stride -= len;
+  const vol = ctl.crouched ? 0.14 : speed > 5 ? 0.55 : speed > 3 ? 0.4 : 0.26;
+  play('step_' + surfaceUnder(p), { volume: vol * rand(0.85, 1.1), rate: rand(0.92, 1.08), pos: p, camera, wet: 0.12, echo: 0 });
+}
+
+// What Jump would do here: climb up onto a ledge or vault over a sill or low wall.
+const ctxPromptEl = document.getElementById('ctxPrompt'), jumpBtn = document.querySelector('.act.jump');
+let ctxShown = '';
+function climbPrompt() {
+  const l = ctl.ledge();
+  const what = l ? (l.kind === 'vault' ? 'Vault' : 'Climb') : '';
+  if (what === ctxShown) return;
+  ctxShown = what;
+  ctxPromptEl.hidden = !what;
+  ctxPromptEl.querySelector('span').textContent = what;
+  jumpBtn?.classList.toggle('ctx', !!what);
+  const lbl = jumpBtn?.querySelector('.ctx-lbl');
+  if (lbl) lbl.textContent = what.toUpperCase();
+  jumpBtn?.setAttribute('aria-label', what || 'Jump');
+}
+
+// ---- indoors: eyes and ears ----------------------------------------------------------------
+// Under a roof the sound turns into a room and the eyes open up (the exposure rises slowly, so a
+// room is dark for a moment on the way in, and the daylight dazzles on the way out).
+let indoorAmt = 0, eye = 1, coverTimer = 0;
+function senses(dt) {
+  if (!ruins || !hero) return;
+  const p = hero.root.position;
+  const inside = coverAt(p.x, p.y + 1.6, p.z);
+  indoorAmt += (inside - indoorAmt) * Math.min(1, dt * 4);
+  setIndoor(indoorAmt);
+  const target = 1 + 0.6 * indoorAmt;
+  eye += (target - eye) * Math.min(1, dt * (target > eye ? 0.8 : 2.2));
+  renderer.toneMappingExposure = eye;
+  fill.intensity = 1.1 * (1 - 0.6 * indoorAmt); // the camera-side fill light doesn't reach in
+  if ((coverTimer -= dt) <= 0) { coverTimer = 1; coverScene(scene); } // things added since
+  // Which floor: inside a building (under a roof) 1F, 2F...; on top of one, Roof.
+  let tag = '';
+  if (mode === 'play' && ruins.footprints.some((f) => Math.hypot(p.x - f.x, p.z - f.z) < f.r)) {
+    if (inside > 0.5) tag = `${1 + Math.max(0, Math.round((p.y - 0.15) / 3))}F`;
+    else if (p.y > 1.2 && ctl.grounded) tag = 'Roof';
+  }
+  if (tag !== floorShown) { floorShown = tag; floorEl.hidden = !tag; floorEl.textContent = tag; }
+}
+const floorEl = document.getElementById('floorTag');
+let floorShown = '';
+
 const _aimBase = new THREE.Vector3(), _side = new THREE.Vector3(), _up2 = new THREE.Vector3(), UP_V = new THREE.Vector3(0, 1, 0);
 
 function frame() {
@@ -1386,11 +1572,13 @@ function tick(dt, render = true) {
     updateFocus(dt);
     if (mode !== 'play' || !ctl.input.fire) burstShots = 0;
     effects.update(dt, camera);
+    ruins?.doors.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     if (mode === 'play') updatePlay(dt);
     else {
+      if (ctxShown) { ctxShown = ''; ctxPromptEl.hidden = true; jumpBtn?.classList.remove('ctx'); }
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
       orbit.target.x += dx; orbit.target.z += dz;
@@ -1398,6 +1586,7 @@ function tick(dt, render = true) {
       orbit.update();
     }
     hero.update(dt);
+    senses(dt);
     if (mode === 'play') placeCamera();
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
@@ -1429,4 +1618,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get ruins() { return ruins; } };
+window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get ruins() { return ruins; }, surfaceUnder, get indoor() { return indoorAmt; } };
