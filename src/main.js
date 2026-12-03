@@ -132,7 +132,7 @@ document.querySelectorAll('[data-anim]').forEach((b) => b.addEventListener('clic
 let mode = 'viewer';
 const keys = new Set();
 let yaw = Math.PI; // camera yaw around the player
-let pitch = 0.25;
+let pitch = 0.03; // + = looking down
 
 function setMode(m) {
   mode = m;
@@ -141,6 +141,7 @@ function setMode(m) {
   orbit.enabled = m === 'viewer';
   if (m === 'play') {
     yaw = player.rotation.y + Math.PI;
+    pitch = 0.03;
     if (isTouch) goFullscreen();
     else canvas.requestPointerLock?.();
   } else {
@@ -165,7 +166,7 @@ addEventListener('mousemove', (e) => {
 });
 const look = (dx, dy, k) => {
   yaw -= dx * k;
-  pitch = THREE.MathUtils.clamp(pitch + dy * k, -0.5, 1.2);
+  pitch = THREE.MathUtils.clamp(pitch + dy * k, -0.6, 0.9);
 };
 const touch = createTouchControls(canvas, {
   onLook: (dx, dy) => look(dx, dy, 0.006),
@@ -223,16 +224,14 @@ function updatePlay(dt) {
     play('idle', 0.25);
   }
 
-  // Third-person camera behind the player.
-  const dist = 4.2;
-  const pivot = player.position.clone().add(new THREE.Vector3(0, 1.5, 0));
-  camera.position.set(
-    pivot.x + Math.sin(yaw) * Math.cos(pitch) * dist,
-    pivot.y + Math.sin(pitch) * dist,
-    pivot.z + Math.cos(yaw) * Math.cos(pitch) * dist,
-  );
+  // Close over-the-shoulder camera: just behind the head, a little to the
+  // left so the player sits slightly right of centre, looking past them.
+  const dist = 1.9;
+  const look = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+  const pivot = player.position.clone().add(new THREE.Vector3(0, 1.62, 0)).addScaledVector(right, -0.32);
+  camera.position.copy(pivot).addScaledVector(look, -dist);
   camera.position.y = Math.max(camera.position.y, 0.3);
-  camera.lookAt(pivot);
+  camera.lookAt(pivot.addScaledVector(look, 10));
 }
 
 function frame() {
