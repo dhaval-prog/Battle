@@ -1,27 +1,53 @@
-// Phone button layout: where each action button sits, how big it is and how
-// see-through. The default layout is anchored to the screen corners; a custom
-// one stores each button's centre as a fraction of the screen, plus its size
-// and opacity. Three layouts can be kept (settings.layouts) and switched.
+// Phone button layout: where each action button sits, how big it is, how
+// see-through, and whether it is shown at all. The default layout is anchored
+// to the screen corners; a custom one stores each button's centre as a
+// fraction of the screen, plus its size (s), opacity (o) and hidden flag (h).
+// Three layouts can be kept (settings.layouts) and switched.
 import { settings, saveSettings, activeLayout } from '../settings.js';
 
-// Default centre of each button in px from a screen edge (inside the safe
-// area): r/b = from the right/bottom, l = from the left, t = from the top;
-// d = its normal diameter.
+// Default centre of each button: r/b = px from the right/bottom edge, l/t =
+// px from the left/top edge (all inside the safe area), or fx/fy = a fraction
+// of the screen; d = its normal diameter.
+//
+// The right thumb rests over Fire, near the bottom-right corner. Around it:
+// an inner arc (one small move) with Aim on the left and Crouch / Jump above,
+// an outer arc (a deliberate reach) with Reload and Grenade on the combat
+// side, and the rarely used Bandage furthest up, out of the way in a fight.
+// Every pair of buttons has at least 12 px between their edges.
 const DEFAULTS = {
-  fire: { r: 57, b: 87, d: 86 },
-  aim: { r: 141, b: 161, d: 62 },
-  jump: { r: 45, b: 173, d: 62 },
-  crouch: { r: 141, b: 87, d: 62 },
-  reload: { r: 209, b: 41, d: 54 },
-  grenade: { r: 209, b: 123, d: 54 },
-  heal: { r: 277, b: 41, d: 54 },
-  fireL: { l: 75, b: 200, d: 70 },
-  peekL: { l: 35, t: 90, d: 46 },
-  peekR: { l: 95, t: 90, d: 46 },
+  fire: { r: 70, b: 75, d: 86 },
+  aim: { r: 170, b: 75, d: 62 },
+  crouch: { r: 141, b: 146, d: 62 },
+  jump: { r: 70, b: 175, d: 62 },
+  reload: { r: 240, b: 75, d: 52 },
+  grenade: { r: 222, b: 160, d: 52 },
+  heal: { r: 70, b: 250, d: 48 },
+  fireL: { fx: 0.18, fy: 0.4, d: 70 },
+  peekL: { l: 30, t: 92, d: 40 },
+  peekR: { l: 110, t: 92, d: 40 },
 };
-export const SIZE = { min: 0.6, max: 1.8 };
-export const OPACITY = { min: 0.2, max: 1 };
 const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right' };
+
+// Starting points for the editor. Buttons not listed stay where the default puts them.
+export const PRESETS = {
+  // Two thumbs: everything on the right, fire on both sides.
+  two: {},
+  // Left index finger on a top-left fire button (with peek next to it).
+  claw3: {
+    fireL: { x: 0.1, y: 0.27, s: 1.1, o: 1 },
+    peekL: { x: 0.21, y: 0.13, s: 1, o: 1 },
+    peekR: { x: 0.29, y: 0.13, s: 1, o: 1 },
+  },
+  // Also the right index finger on jump and crouch, top right.
+  claw4: {
+    fireL: { x: 0.1, y: 0.27, s: 1.1, o: 1 },
+    peekL: { x: 0.21, y: 0.13, s: 1, o: 1 },
+    peekR: { x: 0.29, y: 0.13, s: 1, o: 1 },
+    jump: { x: 0.79, y: 0.2, s: 1, o: 1 },
+    crouch: { x: 0.885, y: 0.36, s: 1, o: 1 },
+    heal: { x: 0.69, y: 0.17, s: 1, o: 1 },
+  },
+};
 const GRID = 16; // px, snapping grid
 const ALIGN = 10; // px, how close to another button's line before it lines up
 
@@ -35,16 +61,17 @@ function insets() {
   return { t: n(cs.paddingTop), r: n(cs.paddingRight), b: n(cs.paddingBottom), l: n(cs.paddingLeft) };
 }
 
-// Centre (px), size multiplier and opacity of a button in a layout.
+// Centre (px), size multiplier, opacity and hidden flag of a button in a layout.
 function place(act, layout) {
   const d = DEFAULTS[act];
   const c = layout?.[act];
   const W = innerWidth, H = innerHeight;
-  if (c && typeof c.x === 'number') return { x: c.x * W, y: c.y * H, s: c.s ?? 1, o: c.o ?? 1, d: d.d };
+  const extra = { s: c?.s ?? 1, o: c?.o ?? 1, h: !!c?.h, d: d.d };
+  if (c && typeof c.x === 'number') return { x: c.x * W, y: c.y * H, ...extra };
   const i = insets();
-  const x = d.l !== undefined ? 14 + i.l + d.l : W - 14 - i.r - d.r;
-  const y = d.t !== undefined ? 14 + i.t + d.t : H - 14 - i.b - d.b;
-  return { x, y, s: c?.s ?? 1, o: c?.o ?? 1, d: d.d };
+  const x = d.fx !== undefined ? d.fx * W : d.l !== undefined ? 14 + i.l + d.l : W - 14 - i.r - d.r;
+  const y = d.fy !== undefined ? d.fy * H : d.t !== undefined ? 14 + i.t + d.t : H - 14 - i.b - d.b;
+  return { x, y, ...extra };
 }
 
 function style(el, p) {
@@ -52,46 +79,50 @@ function style(el, p) {
   el.style.top = `${p.y}px`;
   el.style.width = el.style.height = `${p.d}px`;
   el.style.setProperty('--s', p.s);
-  el.style.opacity = p.o;
+  el.style.setProperty('--o', p.o);
+  el.classList.toggle('hidden-btn', p.h);
 }
 
 // Put the real buttons where the layout in use says.
 export function applyLayout() {
-  document.body.classList.toggle('no-left-fire', !settings.leftFire);
   for (const el of document.querySelectorAll('#actions [data-act]')) style(el, place(el.dataset.act, activeLayout()));
 }
 addEventListener('resize', () => applyLayout());
 
 // ---- editor -------------------------------------------------------------------------------
 // Full-screen overlay with copies of the buttons over the game: drag to move,
-// tap to pick one and change its size and opacity, then Save / Default /
-// Cancel. Snap lines buttons up with each other (or a grid); 1 2 3 switch layouts.
+// tap to pick one and change its size and opacity or hide it, then Save /
+// Cancel. Presets, undo, per-button reset, snapping, lock and three layout slots.
 export function openLayoutEditor({ onClose } = {}) {
   const ed = document.getElementById('layoutEditor');
-  const stage = ed.querySelector('.stage');
-  const sizeIn = ed.querySelector('#lySize');
-  const opIn = ed.querySelector('#lyOpacity');
-  const nameEl = ed.querySelector('.ly-name');
-  const gv = ed.querySelector('.gv'), gh = ed.querySelector('.gh');
-  const snapBtn = ed.querySelector('#lySnap');
+  const q = (s) => ed.querySelector(s);
+  const stage = q('.stage');
+  const sizeIn = q('#lySize');
+  const opIn = q('#lyOpacity');
+  const nameEl = q('.ly-name');
+  const gv = q('.gv'), gh = q('.gh');
   const drafts = JSON.parse(JSON.stringify(settings.layouts));
   let slot = settings.slot;
   let sel = 'fire';
   const draft = () => drafts[slot];
+  const history = []; // undo: earlier copies of the layout being edited, per slot
+  const snapshot = () => {
+    history.push({ slot, layout: JSON.stringify(draft()) });
+    if (history.length > 50) history.shift();
+  };
 
   // A still picture of the HUD behind the buttons, so the layout is seen in context.
-  const pv = ed.querySelector('.pv-vitals');
-  pv.innerHTML = '';
+  const pv = q('.pv-vitals');
+  pv.textContent = '';
   const vit = document.getElementById('vitals');
   if (vit) { const v = vit.cloneNode(true); v.removeAttribute('id'); pv.appendChild(v); }
 
-  stage.innerHTML = '';
+  stage.textContent = '';
   const els = {};
   for (const src of document.querySelectorAll('#actions [data-act]')) {
     const act = src.dataset.act;
-    if (act === 'fireL' && !settings.leftFire) continue;
     const el = src.cloneNode(true);
-    el.classList.remove('on', 'hidden', 'pressed', 'busy', 'cooking');
+    el.classList.remove('on', 'hidden', 'pressed', 'busy', 'cooking', 'used-up');
     el.removeAttribute('id');
     stage.appendChild(el);
     els[act] = el;
@@ -102,29 +133,34 @@ export function openLayoutEditor({ onClose } = {}) {
       els[act].classList.toggle('selected', act === sel);
     }
     const p = place(sel, draft());
-    nameEl.textContent = LABEL[sel];
+    nameEl.textContent = LABEL[sel] + (p.h ? ' (hidden)' : '');
     sizeIn.value = Math.round(p.s * 100);
     opIn.value = Math.round(p.o * 100);
-    ed.querySelector('#lySizeVal').textContent = `${sizeIn.value}%`;
-    ed.querySelector('#lyOpacityVal').textContent = `${opIn.value}%`;
+    q('#lySizeVal').textContent = `${sizeIn.value}%`;
+    q('#lyOpacityVal').textContent = `${opIn.value}%`;
+    q('#lyHide').textContent = p.h ? 'Show' : 'Hide';
+    q('#lyHide').classList.toggle('active', p.h);
+    q('#lyUndo').disabled = !history.some((h) => h.slot === slot);
     ed.querySelectorAll('[data-lyslot]').forEach((b) => b.classList.toggle('active', +b.dataset.lyslot === slot));
-    snapBtn.classList.toggle('active', settings.snap);
+    q('#lySnap').classList.toggle('active', settings.snap);
+    q('#lyLock').classList.toggle('active', settings.lock);
     ed.classList.toggle('snap', settings.snap);
+    ed.classList.toggle('locked', settings.lock);
   };
   // Make a button's entry explicit (position as screen fractions) before changing it.
   const entry = (act) => {
     const p = place(act, draft());
-    draft()[act] = { x: p.x / innerWidth, y: p.y / innerHeight, s: p.s, o: p.o };
+    draft()[act] = { x: p.x / innerWidth, y: p.y / innerHeight, s: p.s, o: p.o, ...(p.h ? { h: true } : {}) };
     return draft()[act];
   };
   // Snap a dragged centre: line up with another button's centre if close, else to the grid.
   const snap = (act, x, y) => {
     let sx = null, sy = null;
     for (const other in els) {
-      if (other === act) continue;
-      const q = place(other, draft());
-      if (Math.abs(q.x - x) < ALIGN && (sx === null || Math.abs(q.x - x) < Math.abs(sx - x))) sx = q.x;
-      if (Math.abs(q.y - y) < ALIGN && (sy === null || Math.abs(q.y - y) < Math.abs(sy - y))) sy = q.y;
+      const o = place(other, draft());
+      if (other === act || o.h) continue;
+      if (Math.abs(o.x - x) < ALIGN && (sx === null || Math.abs(o.x - x) < Math.abs(sx - x))) sx = o.x;
+      if (Math.abs(o.y - y) < ALIGN && (sy === null || Math.abs(o.y - y) < Math.abs(sy - y))) sy = o.y;
     }
     gv.classList.toggle('hidden', sx === null);
     gh.classList.toggle('hidden', sy === null);
@@ -140,10 +176,13 @@ export function openLayoutEditor({ onClose } = {}) {
       e.preventDefault();
       sel = act;
       render();
+      if (settings.lock) return; // locked: tap to pick, no moving
       el.setPointerCapture(e.pointerId);
       const p = place(act, draft());
       const ox = p.x - e.clientX, oy = p.y - e.clientY;
+      let moved = false;
       const move = (ev) => {
+        if (!moved) { snapshot(); moved = true; }
         const half = (p.d * p.s) / 2;
         let x = ev.clientX + ox, y = ev.clientY + oy;
         if (settings.snap) ({ x, y } = snap(act, x, y));
@@ -163,9 +202,34 @@ export function openLayoutEditor({ onClose } = {}) {
       el.addEventListener('pointercancel', up);
     });
   }
-  sizeIn.oninput = () => { entry(sel).s = sizeIn.value / 100; render(); };
-  opIn.oninput = () => { entry(sel).o = opIn.value / 100; render(); };
-  snapBtn.onclick = () => { settings.snap = !settings.snap; saveSettings(); render(); };
+  // Sliders: one undo step per drag of the slider.
+  for (const [input, key] of [[sizeIn, 's'], [opIn, 'o']]) {
+    input.onpointerdown = snapshot;
+    input.onkeydown = snapshot;
+    input.oninput = () => { entry(sel)[key] = input.value / 100; render(); };
+  }
+  q('#lyHide').onclick = () => {
+    snapshot();
+    const c = entry(sel);
+    if (c.h) delete c.h; else c.h = true;
+    render();
+  };
+  q('#lyResetOne').onclick = () => { snapshot(); delete draft()[sel]; render(); };
+  q('#lyUndo').onclick = () => {
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].slot !== slot) continue;
+      drafts[slot] = JSON.parse(history[i].layout);
+      history.splice(i, 1);
+      break;
+    }
+    render();
+  };
+  ed.querySelectorAll('[data-preset]').forEach((b) => {
+    b.onclick = () => { snapshot(); drafts[slot] = JSON.parse(JSON.stringify(PRESETS[b.dataset.preset])); render(); };
+  });
+  q('#lySnap').onclick = () => { settings.snap = !settings.snap; saveSettings(); render(); };
+  q('#lyMove').onclick = () => ed.classList.toggle('bar-bottom');
+  q('#lyLock').onclick = () => { settings.lock = !settings.lock; saveSettings(); render(); };
   ed.querySelectorAll('[data-lyslot]').forEach((b) => { b.onclick = () => { slot = +b.dataset.lyslot; render(); }; });
 
   const close = () => {
@@ -175,15 +239,14 @@ export function openLayoutEditor({ onClose } = {}) {
     onClose?.();
   };
   // Save keeps all three layouts and uses the one on screen.
-  ed.querySelector('#lySave').onclick = () => {
+  q('#lySave').onclick = () => {
     settings.layouts = drafts;
     settings.slot = slot;
     saveSettings();
     applyLayout();
     close();
   };
-  ed.querySelector('#lyDefault').onclick = () => { drafts[slot] = {}; render(); };
-  ed.querySelector('#lyCancel').onclick = close;
+  q('#lyCancel').onclick = close;
 
   ed.classList.remove('hidden');
   document.body.classList.add('editing-layout');

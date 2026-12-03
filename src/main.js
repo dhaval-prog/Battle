@@ -230,6 +230,8 @@ let pitch = 0.03; // + = looking down
 function setMode(m) {
   if (!hero) return;
   mode = m;
+  document.body.classList.toggle('playing', m === 'play');
+  setPaused(false);
   document.getElementById('panel').classList.toggle('hidden', m !== 'viewer');
   document.getElementById('playHud').classList.toggle('hidden', m !== 'play');
   orbit.enabled = m === 'viewer';
@@ -239,7 +241,7 @@ function setMode(m) {
     ctl.facing = hero.root.rotation.y;
     ctl.busy = null;
     hero.play('idle');
-    if (isTouch) goFullscreen();
+    if (isTouch) { goFullscreen(); touch.idle(); }
     else canvas.requestPointerLock?.();
   } else {
     document.exitPointerLock?.();
@@ -267,7 +269,44 @@ function viewerHome() {
 }
 viewerHome();
 document.getElementById('playBtn').addEventListener('click', () => setMode('play'));
-document.getElementById('backBtn').addEventListener('click', () => setMode('viewer'));
+// ---- pause menu -----------------------------------------------------------------------------
+// The pause button (top left, or Esc on desktop) stops the game. Exit needs a
+// second tap, so a stray touch never throws you out of a match.
+let paused = false;
+const pauseEl = document.getElementById('pause');
+const exitBtn = document.getElementById('exitBtn');
+const exitNote = document.getElementById('exitNote');
+let exitArmed = 0;
+function setPaused(on) {
+  paused = on;
+  pauseEl.classList.toggle('hidden', !on);
+  exitBtn.classList.remove('confirm');
+  exitBtn.textContent = 'Exit to menu';
+  exitNote.textContent = '';
+  clearTimeout(exitArmed);
+  if (on) {
+    resetInput();
+    touch.reset();
+    document.exitPointerLock?.();
+  } else if (mode === 'play' && isTouch) touch.idle();
+  clock.getDelta(); // don't jump ahead by the time spent paused
+}
+document.getElementById('pauseBtn').addEventListener('click', () => { if (mode === 'play') setPaused(true); });
+document.getElementById('resumeBtn').addEventListener('click', () => {
+  setPaused(false);
+  if (!isTouch) canvas.requestPointerLock?.();
+});
+exitBtn.addEventListener('click', () => {
+  if (!exitBtn.classList.contains('confirm')) {
+    exitBtn.classList.add('confirm');
+    exitBtn.textContent = 'Tap again to exit';
+    exitNote.textContent = 'Leaves the match.';
+    exitArmed = setTimeout(() => { exitBtn.classList.remove('confirm'); exitBtn.textContent = 'Exit to menu'; exitNote.textContent = ''; }, 3000);
+    return;
+  }
+  setPaused(false);
+  setMode('viewer');
+});
 
 for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, unlockAudio, { capture: true, passive: true });
 
@@ -280,23 +319,26 @@ const look = (dx, dy, k) => {
 const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyR: 'reload' };
 const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
 addEventListener('keydown', (e) => {
-  if (mode !== 'play' || !ctl) return;
+  if (mode !== 'play' || !ctl || paused) return;
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
-  if (PEEK_KEYS[e.code]) peek = PEEK_KEYS[e.code];
+  if (PEEK_KEYS[e.code] && !keys.has(e.code)) {
+    const d = PEEK_KEYS[e.code];
+    peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; // hold: lean while held; tap: on / off
+  }
   keys.add(e.code);
 });
 addEventListener('keyup', (e) => {
   keys.delete(e.code);
   if (e.code === 'KeyG' && mode === 'play') grenadeUp(false);
-  if (PEEK_KEYS[e.code] && peek === PEEK_KEYS[e.code]) peek = keys.has('KeyQ') ? -1 : keys.has('KeyE') ? 1 : 0;
+  if (settings.peekMode === 'hold' && PEEK_KEYS[e.code] && peek === PEEK_KEYS[e.code]) peek = keys.has('KeyQ') ? -1 : keys.has('KeyE') ? 1 : 0;
 });
 addEventListener('blur', () => { keys.clear(); resetInput(); });
 
 canvas.addEventListener('mousedown', (e) => {
-  if (mode !== 'play' || isTouch) return;
+  if (mode !== 'play' || isTouch || paused) return;
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
   if (e.button === 2 && gren.down) { grenadeUp(true); return; } // right click cancels the grenade
   if (ctl.dead) return;
@@ -310,8 +352,12 @@ addEventListener('mouseup', (e) => {
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('pointerlockchange', () => {
-  document.getElementById('clickToLook').classList.toggle('hidden', mode !== 'play' || document.pointerLockElement === canvas);
+  const locked = document.pointerLockElement === canvas;
+  // Esc on desktop releases the mouse: that pauses the game.
+  if (!locked && mode === 'play' && !paused && ctl && !ctl.dead && settingsSheet.classList.contains('hidden')) setPaused(true);
+  document.getElementById('clickToLook').classList.toggle('hidden', mode !== 'play' || locked || paused);
 });
+const settingsSheet = document.getElementById('settings');
 addEventListener('mousemove', (e) => {
   if (mode !== 'play' || document.pointerLockElement !== canvas) return;
   look(e.movementX, e.movementY, 0.0025);
@@ -335,6 +381,8 @@ const overCancel = (x, y) => {
 const fireHeld = new Set(); // fire buttons being held (right and left)
 let peek = 0; // -1 left, 0 upright, 1 right
 const buzz = (ms) => { if (settings.vibrate && isTouch) navigator.vibrate?.(ms); };
+const actionsEl = document.getElementById('actions');
+let lastButtonTouch = 0; // buttons fade a little when they haven't been touched for a while
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
@@ -343,15 +391,16 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     e.stopPropagation();
     if (!ctl || id !== null) return;
     const t = e.changedTouches[0];
-    if (ctl.dead) return;
+    if (ctl.dead || paused) return;
     id = t.identifier; lx = t.clientX; ly = t.clientY;
     btn.classList.add('pressed');
+    lastButtonTouch = performance.now();
     buzz(12);
     if (act === 'fire' || act === 'fireL') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
     else if (act === 'aim') ctl.input.aim = !ctl.input.aim;
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
     else if (act === 'heal') toggleHeal();
-    else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = peek === d ? 0 : d; }
+    else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
     else ctl.input[act] = true;
   }, { passive: false });
   btn.addEventListener('touchmove', (e) => {
@@ -373,7 +422,9 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     id = null;
     btn.classList.remove('pressed');
     if (!ctl) return;
+    lastButtonTouch = performance.now();
     if (act === 'fire' || act === 'fireL') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0; btn.classList.remove('on'); }
+    if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
     if (act === 'grenade') {
       btn.classList.remove('on');
       // Let go over the X (or the touch was cancelled): put the grenade away.
@@ -567,6 +618,7 @@ const shotDir = new THREE.Vector3();
 const shotHit = new THREE.Vector3();
 const rand = (a, b) => a + Math.random() * (b - a);
 const stateEl = document.getElementById('state');
+if (/[?&]debug\b/.test(location.search)) stateEl.classList.remove('hidden'); // animation state, for development
 const lookDir = new THREE.Vector3();
 const right = new THREE.Vector3();
 const pivot = new THREE.Vector3();
@@ -650,7 +702,9 @@ function updatePlay(dt) {
     aimOn: inp.aim,
     crouchOn: ctl.crouched,
     peek,
+    healAdd: HEAL_HP,
   });
+  actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);
   if (effects.shake > 0.01) {
     const k = effects.shake * 0.06;
     camera.rotation.x += (Math.random() - 0.5) * k;
@@ -690,7 +744,7 @@ function fire(inp) {
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
-  if (!window.__pause) tick(dt); // debugging: __pause freezes the game, __game.step() advances it
+  if (!window.__pause && !paused) tick(dt); // debugging: __pause freezes the game, __game.step() advances it
   requestAnimationFrame(frame);
 }
 
@@ -732,6 +786,7 @@ addEventListener('resize', () => {
 });
 
 createSettingsMenu({
+  onPeekMode: () => { peek = 0; },
   onOpen: () => {
     document.exitPointerLock?.();
     if (ctl) resetInput();
@@ -739,4 +794,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setMode, previewClip, touch, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };
+window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };

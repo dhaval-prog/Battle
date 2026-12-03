@@ -15,7 +15,8 @@ export function createHud() {
   const ammoHud = q('#ammoHud');
   const btn = (a) => q(`#actions [data-act="${a}"]`);
   const reloadBtn = btn('reload'), grenBtn = btn('grenade'), healBtn = btn('heal');
-  const grenIco = grenBtn.querySelector('.ico');
+  const grenCnt = grenBtn.querySelector('.cnt');
+  const ghost = vit.querySelector('.v-ghost');
   const ring = (b, p) => { b.querySelector('.ring circle').style.strokeDashoffset = 100 - p * 100; };
 
   let shown = MAX_HP; // the white part (rises smoothly when healing, drops at once)
@@ -57,6 +58,8 @@ export function createHud() {
       if ((lostWait -= dt) <= 0) lostHp = Math.max(shown, lostHp - 60 * dt);
       fill.style.width = `${(shown / MAX_HP) * 100}%`;
       lost.style.width = `${(lostHp / MAX_HP) * 100}%`;
+      // While bandaging: a light green part showing the HP it will add.
+      ghost.style.width = s.healP != null ? `${(Math.min(MAX_HP, v.hp + (s.healAdd || 0)) / MAX_HP) * 100}%` : '0%';
       text('.vitals .v-num', String(Math.ceil(v.hp)));
       vit.classList.toggle('mid', v.hp <= 50 && v.hp > 25);
       vit.classList.toggle('low', v.hp <= 25);
@@ -88,8 +91,8 @@ export function createHud() {
       if (s.healP != null) hbFill.style.width = `${s.healP * 100}%`;
       grenBtn.classList.toggle('cooking', s.cook != null);
       grenBtn.classList.toggle('low', s.cook != null && s.cook < 1.5);
-      const g = s.cook != null ? s.cook.toFixed(1) : '💣';
-      if (grenIco.textContent !== g) grenIco.textContent = g;
+      const g = s.cook != null ? s.cook.toFixed(1) : '';
+      if (grenCnt.textContent !== g) grenCnt.textContent = g;
 
       // Switches that stay on look switched on.
       btn('aim').classList.toggle('on', !!s.aimOn);

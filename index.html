@@ -24,21 +24,21 @@
       <button id="playBtn" class="primary">▶ Walk around</button>
     </div>
     <div id="playHud" class="hidden">
-      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · Esc release mouse</div>
-      <button id="backBtn">⟵ Back</button>
+      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · Esc pause</div>
+      <button id="pauseBtn" aria-label="Pause" title="Pause (Esc)"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg></button>
       <div id="clickToLook" class="hidden">Click to look around</div>
-      <div id="state" class="state"></div>
+      <div id="state" class="state hidden"></div>
       <div id="actions" class="touch-only">
-        <button data-act="fire" class="act fire">FIRE</button>
-        <button data-act="fireL" class="act fire fire-l">FIRE</button>
-        <button data-act="aim" class="act aim">AIM</button>
-        <button data-act="jump" class="act jump">JUMP</button>
-        <button data-act="crouch" class="act crouch">CROUCH</button>
-        <button data-act="reload" class="act reload"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" pathLength="100" /></svg><span class="big" data-mag>30</span><span class="small" data-reserve>/120</span></button>
-        <button data-act="grenade" class="act grenade"><span class="ico">💣</span><span class="badge" data-gcount>4</span></button>
-        <button data-act="heal" class="act heal"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" pathLength="100" /></svg><span class="ico">✚</span><span class="badge" data-bcount>5</span></button>
-        <button data-act="peekL" class="act peek">◀<small>PEEK</small></button>
-        <button data-act="peekR" class="act peek">▶<small>PEEK</small></button>
+        <button data-act="fire" class="act fire" aria-label="Fire"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M12 2.5c2.2 2 3.2 4.6 3.2 7.2V17H8.8V9.7c0-2.6 1-5.2 3.2-7.2z"/><rect x="8" y="18.3" width="8" height="3.2" rx=".6"/></svg></button>
+        <button data-act="fireL" class="act fire fire-l" aria-label="Fire"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M12 2.5c2.2 2 3.2 4.6 3.2 7.2V17H8.8V9.7c0-2.6 1-5.2 3.2-7.2z"/><rect x="8" y="18.3" width="8" height="3.2" rx=".6"/></svg></button>
+        <button data-act="aim" class="act aim" aria-label="Aim"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg></button>
+        <button data-act="jump" class="act jump" aria-label="Jump"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 13l6-6 6 6M6 19l6-6 6 6"/></svg></button>
+        <button data-act="crouch" class="act crouch" aria-label="Crouch"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="4.2" r="2.3" fill="currentColor" stroke="none"/><path d="M11 7.5l2.5 5.5H8.5L7 20M13.5 13l3.5 2.5-1.5 4.5"/></svg></button>
+        <button data-act="reload" class="act reload" aria-label="Reload"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" pathLength="100" /></svg><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 3h7l-.8 7.5c-.1 1 .3 2 .9 2.8l1.6 2.2-3.4 6H9.3l1.2-6.5c.2-1-.1-2-.7-2.8L8.5 3z" fill="currentColor" stroke="none"/></svg><span class="big" data-mag>30</span><span class="small" data-reserve>/120</span></button>
+        <button data-act="grenade" class="act grenade" aria-label="Grenade"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="11" cy="14.5" rx="5.8" ry="6.5"/><path d="M8.5 8.2V6h5v2.2M13.5 6.5l4.5-2.8"/><circle cx="19" cy="3.3" r="1.4"/></svg><span class="cnt"></span><span class="badge" data-gcount>4</span></button>
+        <button data-act="heal" class="act heal" aria-label="Bandage"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" pathLength="100" /></svg><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke-width="4"/></svg><span class="badge" data-bcount>5</span></button>
+        <button data-act="peekL" class="act peek" aria-label="Peek left"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <button data-act="peekR" class="act peek" aria-label="Peek right"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
       <div id="crosshair">+</div>
@@ -47,13 +47,22 @@
       <div id="healBar" class="hidden"><div class="hb-label">Bandaging</div><div class="hb-track"><div class="hb-fill"></div></div></div>
       <div id="vitals" class="vitals">
         <div class="v-row">
-          <div class="v-hp"><div class="v-lost"></div><div class="v-fill"></div><span class="v-num">100</span></div>
+          <div class="v-hp"><div class="v-lost"></div><div class="v-ghost"></div><div class="v-fill"></div><span class="v-num">100</span></div>
           <div class="v-supply" title="Bandages">✚ <b data-bcount>5</b></div>
         </div>
-        <div class="v-armour"><div class="v-afill"></div></div>
+        <div class="v-arow"><span class="v-vest" title="Vest"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M8 3l-4 3v14h6v-5h4v5h6V6l-4-3c-.5 2-2 3-4 3s-3.5-1-4-3z"/></svg></span><div class="v-armour"><div class="v-afill"></div></div></div>
       </div>
       <div id="ammoHud" class="desktop-only"><b data-mag>30</b><span data-reserve>/120</span><div class="ah-g">💣 <span data-gcount>4</span></div></div>
       <div id="grenadeTimer" class="hidden">5.0</div>
+      <div id="pause" class="hidden">
+        <div class="pause-box">
+          <div class="pause-title">Paused</div>
+          <button id="resumeBtn" class="primary">Resume</button>
+          <button id="pauseSettings">Settings</button>
+          <button id="exitBtn">Exit to menu</button>
+          <div class="pause-note" id="exitNote"></div>
+        </div>
+      </div>
       <div id="death" class="hidden">
         <div class="death-box">
           <div class="death-title">You died</div>
@@ -86,11 +95,11 @@
             <button data-btnlook="off">Off<small>Buttons only do their action; turn with the empty right side</small></button>
           </div>
         </div>
-        <div class="touch-only">
-          <div class="label">Left fire button</div>
+        <div>
+          <div class="label">Peek</div>
           <div class="seg">
-            <button data-leftfire="on">On<small>A second fire button on the left: move, aim and shoot together</small></button>
-            <button data-leftfire="off">Off<small>Only the fire button on the right</small></button>
+            <button data-peek="tap">Tap<small>Tap to lean, tap again to stand up straight</small></button>
+            <button data-peek="hold">Hold<small>Lean while you hold the button (or Q / E), straighten up when you let go</small></button>
           </div>
         </div>
         <div class="touch-only">
@@ -107,7 +116,7 @@
             <button id="layoutEdit">Customize buttons</button>
             <button id="layoutReset">Reset to default</button>
           </div>
-          <div class="note" id="layoutNote">Keep up to three layouts and switch between them. Customize moves buttons and changes their size and opacity.</div>
+          <div class="note" id="layoutNote">Keep up to three layouts and switch between them. Customize: move, resize, fade or hide buttons, or start from a preset.</div>
         </div>
         <div class="label">Credits</div>
         <div class="credits">
@@ -123,6 +132,8 @@
     </div>
     <div id="layoutEditor" class="hidden">
       <div class="preview">
+        <div class="reach reach-l"></div>
+        <div class="reach reach-r"></div>
         <div class="pv-cross">+</div>
         <div class="pv-joy"><span>Joystick<br />(anywhere on the left)</span></div>
         <div class="pv-vitals"></div>
@@ -132,17 +143,21 @@
       <div class="guide gh hidden"></div>
       <div class="ly-bar">
         <div class="ly-top">
-          <div class="ly-slots"><button data-lyslot="0">1</button><button data-lyslot="1">2</button><button data-lyslot="2">3</button></div>
-          <div class="ly-hint">Drag a button to move it · tap one to edit it</div>
+          <div class="ly-slots" title="Layout"><button data-lyslot="0">1</button><button data-lyslot="1">2</button><button data-lyslot="2">3</button></div>
+          <div class="ly-presets" title="Start from a preset"><button data-preset="two">2-finger</button><button data-preset="claw3">3-claw</button><button data-preset="claw4">4-claw</button></div>
+          <span class="ly-hint">green = easy reach</span>
           <button id="lySnap">Snap</button>
+          <button id="lyLock">Lock</button>
+          <button id="lyMove" aria-label="Move this bar" title="Move this bar to the other edge">⇅</button>
         </div>
         <div class="ly-ctl">
           <span class="ly-name">Fire</span>
           <label>Size <input id="lySize" type="range" min="60" max="180" step="5" /> <b id="lySizeVal"></b></label>
           <label>Opacity <input id="lyOpacity" type="range" min="20" max="100" step="5" /> <b id="lyOpacityVal"></b></label>
-        </div>
-        <div class="ly-btns">
-          <button id="lyDefault">Default</button>
+          <button id="lyHide">Hide</button>
+          <button id="lyResetOne" title="Put this button back where the default has it">Reset</button>
+          <span class="ly-gap"></span>
+          <button id="lyUndo">Undo</button>
           <button id="lyCancel">Cancel</button>
           <button id="lySave" class="primary">Save</button>
         </div>
