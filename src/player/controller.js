@@ -8,9 +8,10 @@
 import * as THREE from 'three';
 import { SHELL_LOAD } from './character.js';
 
-const SPEED = { walk: 1.9, run: 3.8, sprint: 6.6, crouch: 1.7 };
-// The run clips were made for 4.6 m/s: played slower to match, so the feet don't slide.
-const RUN_CLIP_SPEED = 4.6;
+const SPEED = { walk: 1.9, run: 3.8, sprint: 5.5, crouch: 1.7 };
+// The run and sprint clips were made for 4.6 and 6.6 m/s: played slower to match, so the feet
+// don't slide.
+const CLIP_SPEED = { run: 4.6, sprint: 6.6 };
 // Moving forward at an angle (up to 45° either side), the legs and hips turn into the way you go
 // and the chest twists back to where you look (see Character.hipTwist).
 const TWIST_MAX = Math.PI / 4;
@@ -214,6 +215,7 @@ export class PlayerController {
     else Object.assign(t, { yaw: 1, pitch: inp.aim || shooting ? 1 : 0.75, ik: 1, head: 1 });
     c.stanceTarget = !moving && this.grounded && !this.busy && !this.reloading ? STANCE : 0;
     c.hipTwistTarget = this.grounded && !this.busy ? twist : 0;
+    c.headTravelTarget = inp.aim || shooting ? 0 : 1;
     // Peeking round a corner: lean the upper body (not while sprinting, jumping or busy).
     c.peekTarget = !sprinting && this.grounded && !this.busy ? inp.peek || 0 : 0;
     const speedK = moving ? Math.min(1, SPEED[gait] / 4.6) : 0;
@@ -233,7 +235,7 @@ export class PlayerController {
     } else {
       clip = gait === 'crouch' ? `walk_crouching_${dirName}` : `${gait}_${dirName}`;
     }
-    if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: clip.startsWith('run_') ? SPEED.run / RUN_CLIP_SPEED : 1 });
+    if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: CLIP_SPEED[clip.split('_')[0]] ? SPEED[clip.split('_')[0]] / CLIP_SPEED[clip.split('_')[0]] : 1 });
     this.state = this.reloading ? this.reloading : clip;
   }
 

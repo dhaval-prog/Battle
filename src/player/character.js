@@ -281,6 +281,7 @@ export class Character {
     this.stanceTarget = 0; // extra yaw of the legs (radians)
     this.hipTwistTarget = 0; // legs turned into a diagonal move (radians, + to the left); the chest turns back
     this.hipTwist = 0;
+    this.headTravelTarget = 0; // 1: the head looks the way you go on a diagonal (0 while aiming)
     this.leanTarget = 0; // roll into turns (radians)
     this.peekTarget = 0; // -1..1: lean the upper body left / right round a corner
     this.peek = 0;
@@ -566,10 +567,21 @@ export class Character {
       this._lookHead(this.aimDir, w.head);
     }
     // Moving forward at an angle the hips turn into it: the spine turns 85% of it back, so the chest
-    // and the gun stay on the crosshair (less as the aim's own yaw takes over).
+    // and the gun stay on the crosshair (less as the aim's own yaw takes over), and the head looks
+    // the way you go.
     if (Math.abs(this.hipTwist) > 1e-3) {
       const back = -this.hipTwist * 0.85 * (1 - w.yaw);
       for (const [n, share] of SPINE_SHARE) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(UP, back * share));
+      this.model.updateMatrixWorld(true);
+    }
+    // ...and the head looks the way you are going (not while aiming or shooting): turned the rest of
+    // the way from wherever the aim left it, by the neck and the head.
+    this._headTravel = damp(this._headTravel ?? 0, this.headTravelTarget ?? 0, 8, dt);
+    if (this._headTravel > 0.01 && Math.abs(this.hipTwist) > 1e-3 && this.bones.Head) {
+      this.bones.Head.getWorldQuaternion(_q1).multiply(_q2.copy(this._restHead).invert());
+      const f = _v3.set(0, 0, 1).applyQuaternion(_q1);
+      const dy = THREE.MathUtils.clamp(wrap(this.root.rotation.y + this.hipTwist - Math.atan2(f.x, f.z)), -0.9, 0.9) * this._headTravel;
+      for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(UP, dy * share));
       this.model.updateMatrixWorld(true);
     }
     // Peek: tilt the spine sideways about the way the body faces.
