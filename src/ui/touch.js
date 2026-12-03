@@ -15,7 +15,15 @@ export function createTouchControls(el, { onLook, enabled = () => true }) {
   const showStick = (x, y) => {
     base.style.left = x + 'px';
     base.style.top = y + 'px';
-    base.classList.remove('hidden');
+    base.classList.remove('hidden', 'idle');
+  };
+  // Not in use: a faint ring stays where it last was (or bottom left at first).
+  let last = null;
+  const idle = () => {
+    const p = last || { x: 124, y: innerHeight - 110 };
+    showStick(p.x, p.y);
+    base.classList.add('idle');
+    knob.style.transform = '';
   };
 
   el.addEventListener('touchstart', (e) => {
@@ -59,8 +67,8 @@ export function createTouchControls(el, { onLook, enabled = () => true }) {
       if (t.identifier === stick.id) {
         stick.id = null;
         stick.x = stick.y = 0;
-        knob.style.transform = '';
-        base.classList.add('hidden');
+        last = { x: stick.ox, y: stick.oy };
+        idle();
       } else if (t.identifier === lookId) {
         lookId = null;
       }
@@ -76,5 +84,6 @@ export function createTouchControls(el, { onLook, enabled = () => true }) {
       stick.x = stick.y = 0;
       base.classList.add('hidden');
     },
+    idle, // show the faint resting ring (entering play)
   };
 }

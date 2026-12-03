@@ -3,7 +3,7 @@
 import { settings, saveSettings } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
-export function createSettingsMenu({ onOpen } = {}) {
+export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
   const btn = document.getElementById('settingsBtn');
   const sheet = document.getElementById('settings');
   const opts = sheet.querySelectorAll('[data-graphics]');
@@ -13,8 +13,11 @@ export function createSettingsMenu({ onOpen } = {}) {
   const open = (show) => {
     sheet.classList.toggle('hidden', !show);
     if (show) onOpen?.();
+    else onClose?.();
   };
   btn.addEventListener('click', () => open(sheet.classList.contains('hidden')));
+  // So the pause menu can open it too.
+  document.getElementById('pauseSettings')?.addEventListener('click', () => open(true));
   sheet.querySelector('#settingsClose').addEventListener('click', () => open(false));
   sheet.addEventListener('click', (e) => { if (e.target === sheet) open(false); });
 
@@ -45,7 +48,11 @@ export function createSettingsMenu({ onOpen } = {}) {
     }
   };
   toggle('btnlook', 'buttonLook'); // turning the camera with a finger that holds a button
-  toggle('leftfire', 'leftFire', applyLayout);
+  // Peek: tap on / tap off, or lean only while held.
+  const peeks = sheet.querySelectorAll('[data-peek]');
+  const markPeek = () => peeks.forEach((o) => o.classList.toggle('active', o.dataset.peek === settings.peekMode));
+  markPeek();
+  for (const o of peeks) o.addEventListener('click', () => { settings.peekMode = o.dataset.peek; saveSettings(); markPeek(); onPeekMode?.(); });
   toggle('vibrate', 'vibrate', () => { if (settings.vibrate) navigator.vibrate?.(30); });
 
   // Button layouts: pick one of three, edit it in a full-screen editor, or put it back to default.
@@ -63,8 +70,8 @@ export function createSettingsMenu({ onOpen } = {}) {
     });
   }
   sheet.querySelector('#layoutEdit').addEventListener('click', () => {
-    open(false);
-    openLayoutEditor({ onClose: markSlot });
+    sheet.classList.add('hidden');
+    openLayoutEditor({ onClose: () => { markSlot(); onClose?.(); } });
   });
   sheet.querySelector('#layoutReset').addEventListener('click', () => {
     settings.layouts[settings.slot] = {};
