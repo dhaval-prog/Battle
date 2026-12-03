@@ -1130,8 +1130,29 @@ function updateFocus(dt) {
   focus.y = hero.root.position.y;
 }
 
+// Where the player stands, at the top centre: X, height Y, Z (metres) and the way they face
+// (0° = +Z, 90° = +X). Tap it to copy "x, y, z".
+const coordsEl = document.getElementById('coords');
+let coordsText = '';
+function showCoords() {
+  const p = hero.root.position, f = (v) => (v < 0 ? '' : ' ') + v.toFixed(1);
+  const deg = ((Math.round(THREE.MathUtils.radToDeg(ctl.facing)) % 360) + 360) % 360;
+  const t = `X${f(p.x)}  Y${f(p.y)}  Z${f(p.z)}  ${String(deg).padStart(3)}°`;
+  if (t !== coordsText) coordsEl.textContent = coordsText = t;
+}
+const copyCoords = (e) => {
+  e.preventDefault(); e.stopPropagation();
+  const p = hero?.root.position;
+  if (!p) return;
+  const text = `${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`;
+  navigator.clipboard?.writeText(text).then(() => toast(`Copied ${text}`, 1500), () => toast(text, 3000));
+};
+coordsEl.addEventListener('click', copyCoords);
+coordsEl.addEventListener('touchstart', copyCoords, { passive: false });
+
 function updatePlay(dt) {
   syncGun();
+  showCoords();
   const inp = ctl.input;
   if (hero.holstered || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground
   // Keyboard or joystick -> camera-relative move input.

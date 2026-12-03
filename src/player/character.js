@@ -71,7 +71,9 @@ const HELMET_HOOK = {
 // Grip position in the upper spine's frame (metres; +X is the left side): the shotgun hangs lower,
 // so its muzzle doesn't stand up past the head. With the place taken (the gun of the hands put
 // away), the second gun is packed in the bag: hidden, shown only in the bag panel.
-const BACK_SLOT = { m416: new THREE.Vector3(-0.175, -0.1, -0.1), shotgun: new THREE.Vector3(-0.175, -0.24, -0.1) };
+// Grip position in the upper spine's frame: just right of the bag (its right edge is 14.5 cm out)
+// and flat against the back, the grip pressed into the vest.
+const BACK_SLOT = { m416: new THREE.Vector3(-0.215, -0.1, 0.035), shotgun: new THREE.Vector3(-0.2, -0.24, 0.035) };
 // The shotgun model is drawn this much smaller than its file: 80 cm long (the file is 1 m).
 export const SHOTGUN_SIZE = 0.8;
 // Drawing a gun or putting it away: the upper body leans a little towards the right shoulder.
@@ -277,6 +279,8 @@ export class Character {
     this.aimTarget = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // wanted weights 0..1
     this.aimW = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // smoothed
     this.stanceTarget = 0; // extra yaw of the legs (radians)
+    this.hipTwistTarget = 0; // legs turned into a diagonal move (radians, + to the left); the chest turns back
+    this.hipTwist = 0;
     this.leanTarget = 0; // roll into turns (radians)
     this.peekTarget = 0; // -1..1: lean the upper body left / right round a corner
     this.peek = 0;
@@ -546,7 +550,8 @@ export class Character {
     for (const k in w) w[k] = damp(w[k], t[k], 8, dt);
 
     // Legs: stand less sideways when still; lean into turns.
-    this.model.rotation.y = damp(this.model.rotation.y, this.stanceTarget, 5, dt);
+    this.hipTwist = damp(this.hipTwist, this.hipTwistTarget, 9, dt);
+    this.model.rotation.y = damp(this.model.rotation.y - this.hipTwist, this.stanceTarget, 5, dt) + this.hipTwist;
     this.model.rotation.z = damp(this.model.rotation.z, this.leanTarget, 6, dt);
 
     // Breathing: chest rises and falls a little.
@@ -559,6 +564,13 @@ export class Character {
     if (this.aimDir && this.rifleHand === 'right') {
       this._aimUpperBody(this.aimDir, w.yaw, w.pitch);
       this._lookHead(this.aimDir, w.head);
+    }
+    // Moving forward at an angle the hips turn into it: the spine turns 85% of it back, so the chest
+    // and the gun stay on the crosshair (less as the aim's own yaw takes over).
+    if (Math.abs(this.hipTwist) > 1e-3) {
+      const back = -this.hipTwist * 0.85 * (1 - w.yaw);
+      for (const [n, share] of SPINE_SHARE) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(UP, back * share));
+      this.model.updateMatrixWorld(true);
     }
     // Peek: tilt the spine sideways about the way the body faces.
     this.peek = damp(this.peek, this.peekTarget, 10, dt);
