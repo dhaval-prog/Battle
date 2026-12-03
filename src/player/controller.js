@@ -6,7 +6,7 @@
 //   jump, crouch, reload, grenade  (one-press triggers, cleared after use)
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
-import { PUMP, SHELL_LOAD } from './character.js';
+import { SHELL_LOAD } from './character.js';
 
 const SPEED = { walk: 1.9, run: 4.6, sprint: 6.6, crouch: 1.7 };
 const GRAVITY = 18;
@@ -17,8 +17,8 @@ const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 const GRAB_T = 0.45, HOLD_T = 1.5, RELEASE_T = 1.82;
 // The shotgun loads one shell at a time (seconds): the gun turns onto its side, then each shell
 // (counted in at SHELL_LOAD.push of the way through), then back into the firing position. Loaded
-// from empty, the hand also works the pump to put a shell in the chamber.
-const SHELLS = { start: 0.25, each: 0.45, end: 0.3, chamber: PUMP.fwd1 - PUMP.back0 };
+// from empty, the first shell goes in through the ejection port with the action open (port).
+const SHELLS = { start: 0.25, each: 0.45, end: 0.3, port: 0.9 };
 
 // Mixamo clip name suffix for each of the 8 directions, clockwise from forward.
 // Standing still, the legs turn this much back towards the camera (Mixamo's
@@ -168,12 +168,23 @@ export class PlayerController {
     // ---- shooting ----------------------------------------------------------------------
     this.fireTimer -= dt;
     const empty = this.vitals && this.vitals.mag <= 0;
-    // Magazine empty: pulling the trigger reloads instead.
+    // Magazine empty: pulling the trigger reloads instead. The shotgun only clicks on an empty
+    // chamber (dryFire); its reload button pulses until the player reloads.
     const armed = this.c.armed !== false; // not with the rifle on the back
-    if (inp.fire && empty && armed && !this.reloading && !this.busy && !this.healing && this.vitals.canReload()) inp.reload = true;
-    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint';
+    const pump = c.rifle?.userData.gun === 'shotgun';
+    const pressed = inp.fire && !this._prevFire;
+    this._prevFire = inp.fire;
+    if (pump && pressed && empty && armed && !this.reloading && !this.busy && !this.healing) { this.dryFired = true; this.onDryFire?.(); }
+    if (!pump && inp.fire && empty && armed && !this.reloading && !this.busy && !this.healing && this.vitals.canReload()) inp.reload = true;
+    if (!empty || this.reloading) this.dryFired = false;
+    // The shotgun: a new press of the trigger while the pump is still being worked does nothing but
+    // click (short-stroking); held through, the next shot comes when the pump is done.
+    if (!inp.fire) this._shortStroked = false;
+    if (pressed && armed && c.pumping) { this._shortStroked = true; this.onShortStroke?.(); }
+    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint' && !this._shortStroked && !c.pumping;
     if (shooting && this.fireTimer <= 0) {
       this.fireTimer = this.fireInterval ?? FIRE_INTERVAL;
+      this._lastShot = 0;
       if (this.vitals) this.vitals.mag--;
       c.muzzleFlash();
       this.shotFired = true; // read by main.js for camera kick
@@ -182,6 +193,10 @@ export class PlayerController {
     // ---- procedural posture -------------------------------------------------------------
     const t = c.aimTarget;
     const sprinting = moving && gait === 'sprint';
+    // Shotgun: pulled into the shoulder while aiming and for a moment after a shot; a little at rest.
+    this._lastShot = (this._lastShot ?? 9) + dt;
+    c.pocketTarget = sprinting || !this.grounded ? 0 : inp.aim || shooting || this._lastShot < 1.2 ? 1 : 0.35;
+    c.carryTarget = sprinting && !this.reloading ? 1 : 0;
     if (this.shells) Object.assign(t, { yaw: 0.85, pitch: 0.35, ik: 1, head: 0.8 }); // the gun stays up, the left hand does the work
     else if (this.reloading) Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
     else if (this.healing) Object.assign(t, { yaw: 0.4, pitch: 0, ik: 1, head: 0.3 });
@@ -219,8 +234,9 @@ export class PlayerController {
     this.reloading = 'shells';
     this.c.cancelPump?.();
     // fire / aim: held when it started (only a new press stops it).
-    this.shells = { phase: 'start', t: 0, stop: false, loaded: false, empty: this.vitals.mag === 0, fire: inp.fire, aim: inp.aim };
-    this.c.shellLoad = { phase: 'start', p: 0 };
+    const empty = this.vitals.mag === 0;
+    this.shells = { phase: empty ? 'port' : 'start', t: 0, stop: false, loaded: false, stage: 0, fire: inp.fire, aim: inp.aim };
+    this.c.shellLoad = { phase: this.shells.phase, p: 0 };
   }
   _updateShells(dt, sprint) {
     const s = this.shells, inp = this.input, v = this.vitals;
@@ -228,6 +244,14 @@ export class PlayerController {
     s.fire = inp.fire;
     s.aim = inp.aim;
     s.t += dt;
+    if (s.phase === 'port') {
+      // Action back (0.2), shell in through the port (0.65), action forward (1).
+      const p = s.t / SHELLS.port;
+      if (s.stage === 0 && p >= 0.18) { s.stage = 1; this.c.onCycle?.('back', false); }
+      if (s.stage === 1 && p >= 0.65) { s.stage = 2; if (v.loadShell()) this.onShell?.(v.mag); }
+      if (s.stage === 2 && p >= 0.97) { s.stage = 3; this.c.onCycle?.('forward'); }
+      if (p >= 1) { s.t = 0; s.phase = s.stop || !v.canReload() ? 'done' : 'start'; }
+    }
     if (s.phase === 'start' && s.t >= SHELLS.start) { s.phase = 'shell'; s.t = 0; }
     if (s.phase === 'shell') {
       if (!s.loaded && s.t >= SHELLS.each * SHELL_LOAD.push) {
@@ -240,15 +264,10 @@ export class PlayerController {
         if (s.stop || !v.canReload()) s.phase = 'end';
       }
     }
-    if (s.phase === 'end' && s.t >= SHELLS.end) {
-      s.t = 0;
-      if (s.empty && this.c.pump?.({ eject: false, from: PUMP.back0 })) s.phase = 'chamber';
-      else s.phase = 'done';
-    }
-    if (s.phase === 'chamber' && s.t >= SHELLS.chamber) s.phase = 'done';
+    if (s.phase === 'end' && s.t >= SHELLS.end) s.phase = 'done';
     if (s.phase === 'done') { this._endShells(); this.onReloaded?.(); return; }
-    const dur = s.phase === 'start' ? SHELLS.start : s.phase === 'shell' ? SHELLS.each : SHELLS.end;
-    this.c.shellLoad = s.phase === 'chamber' ? null : { phase: s.phase, p: Math.min(1, s.t / dur) };
+    const dur = SHELLS[s.phase === 'shell' ? 'each' : s.phase];
+    this.c.shellLoad = { phase: s.phase, p: Math.min(1, s.t / dur) };
   }
   _endShells() {
     this.shells = null;

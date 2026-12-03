@@ -9,6 +9,12 @@ const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
 const MAX_TRACERS = 32;
 const TRACER_SPEED = 220; // m/s (much slower than a real bullet so the eye can follow it)
 const TRACER_LEN = 4;
+// Buckshot has no tracer: each pellet only shows as a faint 2.5 m blur out of the muzzle, flying
+// faster than a tracer round. Spent shotgun shells stay on the ground longer than rifle brass.
+const PELLET_SPEED = 400, PELLET_BLUR = 2.5;
+const CASING_LIFE = 12, SHELL_LIFE = 40;
+// A shotgun's shots are slow, so a burst lasts while shots come under a second apart.
+const BURST_GAP = 0.18, HEAVY_GAP = 1;
 // Ejection port on the M416, in gun space (origin at the pistol grip, barrel +Z, right = -X).
 const EJECT_PORT = new THREE.Vector3(-0.028, 0.085, 0.07);
 // A spent 12 gauge shell: red hull on a brass head, scaled from the 5.56 casing (about 2 x 1.6 the size).
@@ -95,17 +101,26 @@ export class GunFx {
 
   // A shot: from the muzzle (world) along dir, landing at `hit` (or null = sky).
   // opts: casing / smoke false for the extra pellets of a shotgun shot; port: the gun's ejection port.
-  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT } = {}) {
-    if (casing) this.burst++;
+  // pellet: one buckshot pellet (no tracer, a small impact; the first one of a shot counts it,
+  // makes the sound and the big cloud of smoke).
+  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false } = {}) {
+    if (casing || (pellet && smoke)) this.burst++;
+    this.heavy = pellet;
     this.sinceShot = 0;
     this.wisp = 0;
     const start = muzzle.getWorldPosition(new THREE.Vector3());
     // Tracer.
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
     const dist = hit ? hit.distanceTo(start) : 300;
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null });
-    // Gas puff at the muzzle.
-    if (smoke) this.fx.smoke.spawn({
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, pellet, loud: !pellet || smoke });
+    // Buckshot: a wide grey cloud rolls out of the muzzle and hangs for a second and a half.
+    if (pellet && smoke) {
+      for (let i = 0; i < 5; i++) this.fx.smoke.spawn({
+        pos: start.clone().addScaledVector(dir, rand(0.1, 0.5)), vel: dir.clone().multiplyScalar(rand(2, 5)).add(new THREE.Vector3(rand(-0.6, 0.6), rand(-0.2, 0.6), rand(-0.6, 0.6))),
+        drag: 3.5, gravity: 0.15, size: 0.15, size1: rand(0.8, 1.2), life: rand(1.3, 1.8), frame0: 16, frame1: 63,
+        color: [0.72, 0.71, 0.69], alpha: 0.3, fadeIn: 0.04, fadeOut: 0.55, wind: 0.35, spin: rand(-0.6, 0.6),
+      });
+    } else if (smoke) this.fx.smoke.spawn({
       pos: start.clone().addScaledVector(dir, 0.1), vel: dir.clone().multiplyScalar(rand(1.5, 3)), drag: 6, gravity: 0.3,
       size: 0.08, size1: rand(0.35, 0.5), life: rand(0.35, 0.55), frame0: 20, frame1: 63,
       color: [0.75, 0.74, 0.72], alpha: 0.28, fadeIn: 0.05, fadeOut: 0.3,
@@ -129,8 +144,24 @@ export class GunFx {
 
   // Firing stopped (or a pause in the burst): let the barrel smoke.
   _endBurst() {
-    if (this.burst >= 3) this.wisp = Math.min(1.6, 0.5 + this.burst * 0.06);
+    if (this.burst >= 3) this.wisp = this.heavy ? 2.2 : Math.min(1.6, 0.5 + this.burst * 0.06);
     this.burst = 0;
+  }
+
+  // A pellet: a small puff and fleck of dirt, a small hole; only one of a shot's pellets is heard.
+  _pelletImpact(p, camera, loud) {
+    const fx = this.fx;
+    fx.smoke.spawn({
+      pos: new THREE.Vector3(p.x, 0.08, p.z), vel: new THREE.Vector3(rand(-0.4, 0.4), rand(0.6, 1.3), rand(-0.4, 0.4)), drag: 2.5, gravity: -0.3,
+      size: rand(0.06, 0.1), size1: rand(0.3, 0.45), life: rand(0.6, 1), frame0: 6, frame1: 63,
+      color: [0.5, 0.43, 0.33], color1: [0.62, 0.58, 0.5], alpha: 0.6, fadeIn: 0.03, fadeOut: 0.4, wind: 0.3,
+    });
+    fx.smoke.spawn({
+      pos: new THREE.Vector3(p.x, 0.04, p.z), vel: new THREE.Vector3(rand(-0.8, 0.8), rand(1.5, 2.8), rand(-0.8, 0.8)), gravity: -9.8,
+      size: rand(0.025, 0.045), life: rand(0.3, 0.5), frame0: 0, frame1: 6, color: [0.2, 0.16, 0.12], alpha: 1, fadeIn: 0.01, fadeOut: 0.8, floor: 0.03,
+    });
+    fx.holes.add(p, rand(0.035, 0.055));
+    if (loud) play('hit', { volume: 0.55, rate: 0.85, pos: p, camera, wet: 0.2, echo: 0.1 });
   }
 
   _impact(p, camera) {
@@ -155,7 +186,7 @@ export class GunFx {
   update(dt, camera, muzzle) {
     // Burst ended?
     this.sinceShot += dt;
-    if (this.burst && this.sinceShot > 0.18) this._endBurst();
+    if (this.burst && this.sinceShot > (this.heavy ? HEAVY_GAP : BURST_GAP)) this._endBurst();
 
     // Barrel smoke wisp: thin smoke curling up from the muzzle.
     if (this.wisp > 0 && muzzle) {
@@ -177,7 +208,7 @@ export class GunFx {
     for (let i = cs.length - 1; i >= 0; i--) {
       const c = cs[i];
       c.age += dt;
-      if (c.age > 12) { cs.splice(i, 1); continue; }
+      if (c.age > (c.shell ? SHELL_LIFE : CASING_LIFE)) { cs.splice(i, 1); continue; }
       if (c.rest) continue;
       c.vel.y -= 9.8 * dt;
       c.pos.addScaledVector(c.vel, dt);
@@ -185,7 +216,10 @@ export class GunFx {
       const r = c.shell ? CASING_R * SHELL_SCALE.x : CASING_R;
       if (c.pos.y < r) {
         c.pos.y = r;
-        if (c.bounces < 3 && Math.abs(c.vel.y) > 0.5) play('tink', { volume: Math.min(c.shell ? 0.22 : 0.35, Math.abs(c.vel.y) * 0.12), rate: rand(0.95, 1.1) * (c.shell ? 0.55 : 1), pos: c.pos, camera, wet: 0.15, echo: 0 });
+        if (c.bounces < 3 && Math.abs(c.vel.y) > 0.5) {
+          if (c.shell) play('shellTap', { volume: Math.min(0.4, Math.abs(c.vel.y) * 0.14), rate: rand(0.92, 1.08), pos: c.pos, camera, wet: 0.12, echo: 0 }); // plastic: a dull tap
+          else play('tink', { volume: Math.min(0.35, Math.abs(c.vel.y) * 0.12), rate: rand(0.95, 1.1), pos: c.pos, camera, wet: 0.15, echo: 0 });
+        }
         c.bounces++;
         if (Math.abs(c.vel.y) > 0.6) {
           c.vel.y = -c.vel.y * 0.35;
@@ -216,18 +250,21 @@ export class GunFx {
     let n = 0;
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
-      t.traveled += TRACER_SPEED * dt;
+      t.traveled += (t.pellet ? PELLET_SPEED : TRACER_SPEED) * dt;
       if (!t.landed && t.traveled >= t.dist) {
         t.landed = true;
-        if (t.hit) this._impact(t.hit, camera);
+        if (t.hit) t.pellet ? this._pelletImpact(t.hit, camera, t.loud) : this._impact(t.hit, camera);
       }
       // The streak slides into the impact point, then is gone.
-      if (t.traveled - TRACER_LEN >= t.dist) this.tracers.splice(i, 1);
+      if (t.traveled - (t.pellet ? 0 : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);
     }
     for (const t of this.tracers) {
-      const head = _v.copy(t.start).addScaledVector(t.dir, Math.min(t.traveled, t.dist));
-      const tail = _v2.copy(t.start).addScaledVector(t.dir, Math.min(t.dist, Math.max(0.5, t.traveled - TRACER_LEN)));
-      const width = 0.022 + head.distanceTo(camPos) * 0.0015; // stays visible far away
+      // Buckshot: only a thin blur out of the muzzle, for the first two frames.
+      if (t.pellet && (t.drawn = (t.drawn || 0) + 1) > 2) continue;
+      const reach = t.pellet ? Math.min(t.dist, PELLET_BLUR) : Math.min(t.traveled, t.dist);
+      const head = _v.copy(t.start).addScaledVector(t.dir, reach);
+      const tail = _v2.copy(t.start).addScaledVector(t.dir, t.pellet ? 0.4 : Math.min(t.dist, Math.max(0.5, t.traveled - TRACER_LEN)));
+      const width = t.pellet ? 0.006 : 0.022 + head.distanceTo(camPos) * 0.0015; // stays visible far away
       const side = new THREE.Vector3().crossVectors(t.dir, new THREE.Vector3().subVectors(camPos, head)).normalize().multiplyScalar(width);
       const o = n * 12;
       P[o] = tail.x - side.x; P[o + 1] = tail.y - side.y; P[o + 2] = tail.z - side.z;

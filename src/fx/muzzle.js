@@ -116,12 +116,13 @@ export function createMuzzleFlash() {
   group.visible = false;
   return {
     group,
-    fire() {
+    // wide: a shotgun's blast, a short round ball of fire about twice as wide as a rifle's.
+    fire({ wide = false } = {}) {
       frontMat.map.offset.x = Math.floor(Math.random() * N) / N;
       sideMat.map.offset.x = Math.floor(Math.random() * N) / N;
       group.rotation.z = Math.random() * Math.PI * 2;
-      const s = rnd(0.8, 1.25);
-      group.scale.set(s, s, rnd(0.75, 1.3));
+      const s = rnd(0.8, 1.25) * (wide ? 2.1 : 1);
+      group.scale.set(s, s, rnd(0.75, 1.3) * (wide ? 0.75 : 1));
       group.visible = true;
     },
   };

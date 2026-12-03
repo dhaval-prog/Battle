@@ -61,6 +61,8 @@ function buildGraph() {
   buffers.rackBack = make(0.16, (d, sr) => rack(d, sr, 0));
   buffers.rackFwd = make(0.14, (d, sr) => rack(d, sr, 1));
   buffers.shellIn = make(0.1, shellIn);
+  buffers.shotgun = [0, 1, 2].map((i) => make(2.2, (d, sr) => shotgunBlast(d, sr, i)));
+  buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
 }
 
 // ---- playback ------------------------------------------------------------------------------
@@ -165,6 +167,47 @@ function gunshot(d, sr, variant) {
   }
 }
 
+// 12 gauge: three layers. A wide low boom (the blast pushing a lot of air), a short sharp crack on
+// top, and a long rolling echo coming back off the land for a second and more.
+function shotgunBlast(d, sr, variant) {
+  let lp = 0, lp2 = 0, hp = 0, prev = 0, rum = 0, sub = 0;
+  const f0 = 68 + variant * 6;
+  const echoes = [[0.18, 0.5], [0.34, 0.33], [0.55, 0.22], [0.8, 0.13]].map(([t, a]) => [t + variant * 0.02, a]);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    const n = noise();
+    // crack
+    hp = 0.55 * (hp + n - prev);
+    prev = n;
+    const crack = hp * Math.exp(-t / 0.0016) * 1.25;
+    // boom: noise through a slowly closing low-pass, and a falling low tone
+    const cut = 380 + 5200 * Math.exp(-t / 0.03);
+    lp += (n - lp) * Math.min(1, (2 * Math.PI * cut) / sr);
+    lp2 += (lp - lp2) * Math.min(1, (2 * Math.PI * cut) / sr);
+    const boom = lp2 * (t < 0.001 ? t / 0.001 : 1) * Math.exp(-t / 0.11) * 2.6;
+    sub = Math.sin(2 * Math.PI * (f0 * t - 30 * 0.08 * (1 - Math.exp(-t / 0.08)))) * Math.exp(-t / 0.13) * 0.95;
+    // echo: a dull rumble with a few slaps off far ground and trees
+    rum += (n - rum) * 0.012;
+    let tail = rum * Math.exp(-t / 0.7) * 1.4 * Math.min(1, t / 0.08);
+    for (const [et, a] of echoes) {
+      const dt = t - et;
+      if (dt > 0) tail += rum * Math.exp(-dt / 0.12) * a * 3;
+    }
+    d[i] = softClip(crack + boom + sub + tail, 1.6);
+  }
+}
+
+// A spent plastic shotgun shell landing: a hollow, dull tap with a short low ring (no brass tink).
+function shellTap(d, sr, variant) {
+  const f = 820 + variant * 140;
+  let lp = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.3;
+    d[i] = lp * Math.exp(-t / 0.006) * 1.2 + Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.018) * 0.55 + Math.sin(2 * Math.PI * f * 2.7 * t) * Math.exp(-t / 0.007) * 0.25;
+  }
+}
+
 // Grenade: sharp crack, big low boom, sub thump, rumble, falling dirt.
 function explosion(d, sr) {
   let lp = 0, lp2 = 0, rum = 0, hp = 0, prev = 0;
@@ -244,9 +287,10 @@ function rack(d, sr, fwd) {
     hp = noise() - lp;
     const s = t < slide ? (t / slide) * 0.35 : 0; // the slide
     const tc = t - slide;
-    const clack = tc > 0 ? Math.exp(-tc / 0.012) : 0; // the stop
-    const ring = tc > 0 ? Math.sin(2 * Math.PI * f * tc) * Math.exp(-tc / 0.02) * 0.5 : 0;
-    d[i] = hp * s + (lp * 2 + hp * 0.6) * clack + ring;
+    const clack = tc > 0 ? Math.exp(-tc / (fwd ? 0.009 : 0.012)) * (fwd ? 1.5 : 1) : 0; // the stop; going forward it slams home
+    const ring = tc > 0 ? Math.sin(2 * Math.PI * f * tc) * Math.exp(-tc / (fwd ? 0.03 : 0.02)) * (fwd ? 0.8 : 0.5) : 0;
+    const thunk = fwd && tc > 0 ? Math.sin(2 * Math.PI * 180 * tc) * Math.exp(-tc / 0.02) * 0.6 : 0;
+    d[i] = softClip(hp * s + (lp * 2 + hp * 0.6) * clack + ring + thunk, 1.3);
   }
 }
 

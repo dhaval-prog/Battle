@@ -13,6 +13,7 @@ export function createHud() {
   const lowHp = q('#lowHp'), hitDirs = q('#hitDirs');
   const healBar = q('#healBar'), hbFill = healBar.querySelector('.hb-fill');
   const ammoHud = q('#ammoHud');
+  const pips = [...ammoHud.querySelectorAll('.ah-pips i')], chamberDot = ammoHud.querySelector('.ah-pips u');
   const btn = (a) => q(`#actions [data-act="${a}"]`);
   const reloadBtn = btn('reload'), grenBtn = btn('grenade'), healBtn = btn('heal');
   const grenCnt = grenBtn.querySelector('.cnt');
@@ -80,7 +81,8 @@ export function createHud() {
       hitDirs.textContent = '';
     },
 
-    // s: { v (Vitals), healP / reloadP (0..1 or null), reloadSegs (shells: segments in the ring, or 0), cook (seconds left or null), aimOn, crouchOn, peek }
+    // s: { v (Vitals), healP / reloadP (0..1 or null), reloadSegs (shells: segments in the ring, or 0), cook (seconds left or null), aimOn, crouchOn, peek,
+    //      dry (the shotgun clicked empty: the reload button pulses) }
     update(dt, s) {
       const v = s.v;
       shown = v.hp < shown ? v.hp : Math.min(v.hp, shown + 45 * dt);
@@ -102,8 +104,18 @@ export function createHud() {
       glow = Math.max(0, glow - dt * 1.6);
       lowHp.style.opacity = glow;
 
-      text('[data-mag]', String(v.mag));
+      // The shotgun: the tube and the chamber counted apart, "6+1", with a shell icon per round
+      // in the tube and a dot for the one in the chamber.
+      const pump = v.gun === 'shotgun';
+      const tube = Math.max(0, v.mag - 1), chamber = v.mag > 0 ? 1 : 0;
+      text('[data-mag]', pump ? `${tube}+${chamber}` : String(v.mag));
       text('[data-reserve]', `/${v.reserve}`);
+      ammoHud.classList.toggle('pump', pump);
+      if (pump) {
+        pips.forEach((p, i) => p.classList.toggle('off', i >= tube));
+        chamberDot.classList.toggle('off', !chamber);
+      }
+      reloadBtn.classList.toggle('pulse', !!s.dry && v.reserve > 0 && s.reloadP == null);
       text('[data-gcount]', String(v.grenades));
       text('[data-bcount]', String(v.bandages));
       ammoHud.classList.toggle('empty', v.mag === 0);
