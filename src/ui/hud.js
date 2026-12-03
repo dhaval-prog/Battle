@@ -1,15 +1,15 @@
 // Play HUD: health bar (white / yellow / red, with the lost part flashing and
-// draining away), armour bar, supply counts, ammo, the red low-health glow,
+// draining away), armour and helmet bars, supply counts, ammo, the red low-health glow,
 // hit-direction arcs round the crosshair, and button states (reload and
 // bandage progress rings, grenade countdown).
-import { MAX_HP, MAX_ARMOUR, MAG } from '../player/vitals.js';
+import { MAX_HP, MAX_ARMOUR, MAX_HELMET, MAG } from '../player/vitals.js';
 
 export function createHud() {
   const q = (s) => document.querySelector(s);
   const qa = (s) => document.querySelectorAll(s);
   const vit = q('#vitals');
   const fill = vit.querySelector('.v-fill'), lost = vit.querySelector('.v-lost');
-  const afill = vit.querySelector('.v-afill');
+  const afill = vit.querySelector('.v-afill'), hfill = vit.querySelector('.v-hfill');
   const lowHp = q('#lowHp'), hitDirs = q('#hitDirs');
   const healBar = q('#healBar'), hbFill = healBar.querySelector('.hb-fill');
   const ammoHud = q('#ammoHud');
@@ -66,6 +66,8 @@ export function createHud() {
       vit.classList.toggle('flash', (flashT -= dt) > 0);
       afill.style.width = `${(v.armour / MAX_ARMOUR) * 100}%`;
       vit.classList.toggle('no-armour', v.armour <= 0);
+      hfill.style.width = `${(v.helmet / MAX_HELMET) * 100}%`;
+      vit.classList.toggle('no-helmet', v.helmet <= 0 || !v.helmetOn); // broken, or on the belt
       // Red edges: pulsing below 25 HP, and a quick flash on every hit.
       lowHp.classList.toggle('pulse', v.hp > 0 && v.hp <= 25);
       glow = Math.max(0, glow - dt * 1.6);

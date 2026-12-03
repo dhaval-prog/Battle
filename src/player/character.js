@@ -6,6 +6,7 @@
 //  - breathing, leaning into turns, bouncing hair, rifle recoil
 import * as THREE from 'three';
 import { buildRifle } from './rifle.js';
+import { Wounds } from './wounds.js';
 import { createMuzzleFlash } from '../fx/muzzle.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
@@ -38,16 +39,23 @@ function setWorldQuat(bone, qw) {
   bone.updateMatrixWorld(true);
 }
 
+// Where shots land on the body: bone, weight. A spot is partway from the bone to its child.
+const WOUND_SPOTS = [
+  ['Spine', 3], ['Spine1', 3], ['Spine2', 3], ['Hips', 1.5],
+  ['LeftArm', 1], ['LeftForeArm', 0.7], ['RightArm', 1], ['RightForeArm', 0.7],
+  ['LeftUpLeg', 1.6], ['LeftLeg', 1.2], ['RightUpLeg', 1.6], ['RightLeg', 1.2],
+];
+const LEG_SPOTS = /Leg|Hips/;
 // Eye positions behind the red dot / the rear iron sight, in the rifle's frame (metres).
-const SIGHT_EYE = new THREE.Vector3(0, 0.193, -0.1);
+const SIGHT_EYE = new THREE.Vector3(0, 0.183, -0.1);
 const IRON_EYE = new THREE.Vector3(0, 0.17, -0.12);
-const SCOPE4X_EYE = new THREE.Vector3(0, 0.217, 0.0);
+const SCOPE4X_EYE = new THREE.Vector3(0, 0.204, 0.0);
 // Helmet in the head bone's frame: size factor on the 30 cm model and offset (metres).
 const HELMET = { scale: 1.12, pos: new THREE.Vector3(-0.004, 0.083, -0.012) };
 // A removed helmet hangs from the right of the belt, in the hips' frame (metres; +X is the left
 // side). helmetPos / helmetQuat: the helmet under the strap, dome outwards, opening against the leg.
 const HELMET_HOOK = {
-  pos: new THREE.Vector3(-0.17, 0.04, -0.03),
+  pos: new THREE.Vector3(-0.17, 0.12, -0.03), // helmet top lands just under the bag's bottom edge
   strap: 0.06,
   helmetPos: new THREE.Vector3(0.025, -0.19, 0),
   helmetQuat: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2),
@@ -185,6 +193,15 @@ export class Character {
     this.bones = {};
     for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1']) this.bones[n] = bone(n);
     this._restHead = this._restWorldQuat('Head');
+
+    // Wounds (torn cloth and blood) on the body: the biggest skinned mesh that isn't head or hair.
+    let body = null;
+    this.model.traverse((o) => {
+      if (o.isSkinnedMesh && !head.test(o.name) && !/hair/i.test(o.name) && o.material?.map && o.geometry.attributes.uv
+        && (!body || o.geometry.attributes.position.count > body.geometry.attributes.position.count)) body = o;
+    });
+    if (body) this.wounds = new Wounds(body, { size: quality === 'high' ? 1024 : 512 });
+    this._woundBones = WOUND_SPOTS.map(([n, w]) => [bone(n), bone(n)?.children.find((c) => c.isBone), w]).filter((b) => b[0]);
 
     // ---- procedural state (set by the controller / game each frame) ----
     this.aimDir = null; // world direction to the crosshair target, or null
@@ -647,6 +664,31 @@ export class Character {
   // Where the rifle points (world direction).
   sightDir(out) { return out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); }
   // Hide the head (face, eyes, hair) while the camera is inside it.
+  // A random spot on the body (world), weighted; lowDown favours the legs (grenade fragments).
+  _woundSpot(out, lowDown = false) {
+    const list = this._woundBones;
+    const wt = ([b, , w]) => w * (lowDown && LEG_SPOTS.test(b.name) ? 3 : 1);
+    let r = Math.random() * list.reduce((s, x) => s + wt(x), 0);
+    let pick = list[0];
+    for (const x of list) if ((r -= wt(x)) <= 0) { pick = x; break; }
+    const [b, child] = pick;
+    b.getWorldPosition(out);
+    if (child) out.lerp(child.getWorldPosition(_v4), 0.25 + Math.random() * 0.5);
+    return out;
+  }
+
+  // Hit by something from `from` (world): torn cloth and blood where it lands. kind 'bullet':
+  // one wound; 'blast': `count` fragment wounds on the side facing it.
+  wound(from, { kind = 'bullet', count = 1 } = {}) {
+    if (!this.wounds || !this._woundBones.length) return;
+    this.wounds.begin();
+    for (let i = 0; i < count; i++) {
+      const to = this._woundSpot(_v3, kind === 'blast');
+      this.wounds.hit(from, to, { kind: kind === 'blast' ? 'shrapnel' : 'bullet' });
+    }
+    this.wounds.end();
+  }
+
   setFirstPerson(on) {
     if (this._fp === on) return;
     this._fp = on;
@@ -658,7 +700,7 @@ export class Character {
   _attachScope(scope) {
     const s = scope.clone();
     s.rotation.y = Math.PI / 2; // its -X (the lens end) along the barrel (+Z)
-    s.position.set(0, 0.147 + 0.029, 0.15); // rail top + half the sight's height
+    s.position.set(0, 0.137 + 0.029, 0.15); // rail top (0.137) + half the sight's height: sits flush
     s.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     this.rifle.add(s);
     this.scope = s;
@@ -669,7 +711,7 @@ export class Character {
   _attachScope4x(scope) {
     const s = scope.clone();
     s.rotation.y = Math.PI / 2; // its -X (the objective) along the barrel (+Z)
-    s.position.set(0, 0.147 + 0.06, 0.15); // mount on the rail top
+    s.position.set(0, 0.137 + 0.057, 0.15); // mount flush on the rail top
     s.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;

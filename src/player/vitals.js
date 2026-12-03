@@ -1,8 +1,11 @@
 // Health, armour and supplies (bandages, grenades, ammo).
 export const MAX_HP = 100;
 export const MAX_ARMOUR = 100;
+export const MAX_HELMET = 100;
 export const MAG = 30;
 const ARMOUR_SHARE = 0.4; // the vest takes this part of each hit while it lasts
+// A worn helmet takes this part of a blast (any hit not aimed at the head) / of a head hit.
+const HELMET_SHARE = 0.15, HELMET_HEAD_SHARE = 0.6;
 
 // Grenade blast: full damage within 2 m, nothing beyond 7 m.
 export const BLAST = { full: 2, none: 7, damage: 180 };
@@ -21,6 +24,8 @@ export class Vitals {
   reset() {
     this.hp = MAX_HP;
     this.armour = MAX_ARMOUR;
+    this.helmet = MAX_HELMET;
+    this.helmetOn = true; // worn (not hanging on the belt)
     this.bandages = 5;
     this.grenades = 4;
     this.mag = MAG;
@@ -29,12 +34,18 @@ export class Vitals {
 
   get alive() { return this.hp > 0; }
 
-  // Take a hit; returns the HP lost. `pierce` skips the vest.
-  damage(amount, { pierce = false } = {}) {
+  // Take a hit; returns the HP lost. `pierce` skips the vest and helmet; `head` means a head hit
+  // (only the helmet helps).
+  damage(amount, { pierce = false, head = false } = {}) {
     if (!this.alive || amount <= 0) return 0;
     let toHp = amount;
-    if (!pierce && this.armour > 0) {
-      const absorbed = Math.min(amount * ARMOUR_SHARE, this.armour);
+    if (!pierce && this.helmetOn && this.helmet > 0) {
+      const absorbed = Math.min(amount * (head ? HELMET_HEAD_SHARE : HELMET_SHARE), this.helmet);
+      this.helmet -= absorbed;
+      toHp -= absorbed;
+    }
+    if (!pierce && !head && this.armour > 0) {
+      const absorbed = Math.min(toHp * ARMOUR_SHARE, this.armour);
       this.armour -= absorbed;
       toHp -= absorbed;
     }

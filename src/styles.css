@@ -209,7 +209,13 @@ body.playing #settingsBtn { display: none; }
 .vitals .v-arow { display: flex; align-items: center; gap: 4px; }
 .vitals .v-vest { width: 12px; height: 12px; color: #6fb6ff; display: grid; filter: drop-shadow(0 1px 1px #000); }
 .vitals .v-vest svg { width: 12px; height: 12px; }
-.vitals .v-armour { width: 55%; }
+.vitals .v-armour { width: 34%; }
+/* Helmet durability: dark blue, beside the vest's bar; dim while on the belt or broken. */
+.vitals .v-helm { width: 12px; height: 12px; margin-left: 4px; color: #2f5fd0; display: grid; filter: drop-shadow(0 1px 1px #000); }
+.vitals .v-helm svg { width: 12px; height: 12px; }
+.vitals .v-helmet { width: 22%; height: 5px; border-radius: 2px; background: rgba(0,0,0,.45); overflow: hidden; }
+.vitals .v-hfill { height: 100%; width: 100%; background: #1f47b8; }
+.vitals.no-helmet .v-helmet, .vitals.no-helmet .v-helm { opacity: .35; }
 body.touch .vitals .v-supply { display: none; }
 
 /* ---- layout editor v2 ---- */
@@ -249,8 +255,8 @@ body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .
 .vitals .v-row { gap: 6px; }
 .vitals .v-hp { height: 7px; border-radius: 4px; border-width: 1px; }
 .vitals .v-num { position: static; font: 800 11px/1 system-ui, sans-serif; min-width: 22px; text-align: left; }
-.vitals .v-armour { height: 3px; }
-.vitals .v-vest, .vitals .v-vest svg { width: 10px; height: 10px; }
+.vitals .v-armour, .vitals .v-helmet { height: 3px; }
+.vitals .v-vest, .vitals .v-vest svg, .vitals .v-helm, .vitals .v-helm svg { width: 10px; height: 10px; }
 /* Heal: white plus, like the other icons. */
 .act.heal { color: #fff; }
 .act.reload .ico-svg { width: 30%; height: 30%; }
@@ -341,9 +347,5 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 .act.helmetbtn.off svg { opacity: .55; }
 body.no-helmet .act.helmetbtn { display: none; }
 body.freelook #crosshair { opacity: 0; }
-#helmetMenu { position: fixed; z-index: 30; min-width: 150px; padding: 6px; border-radius: 12px; background: rgba(15,20,15,.85); backdrop-filter: blur(6px); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
-#helmetMenu.hidden { display: none; }
-#helmetMenu button { display: block; width: 100%; padding: 11px 14px; border: 0; border-radius: 8px; background: rgba(255,255,255,.08); color: #fff; font: 600 14px/1 system-ui, sans-serif; text-align: left; }
-#helmetMenu button:active { background: rgba(255,255,255,.2); }
 .toast { position: fixed; z-index: 40; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); max-width: min(90vw, 520px); padding: 10px 16px; border-radius: 10px; background: rgba(15,20,15,.88); color: #fff; font: 500 13px/1.35 system-ui, sans-serif; text-align: center; transition: opacity .5s; pointer-events: none; }
 .toast.out { opacity: 0; }

@@ -72,11 +72,34 @@ export class Effects {
     this.items = []; // short-lived meshes/lights: { obj, life, age, update(age, dt) }
     this.shake = 0; // camera shake amount, decays
     this.onShockwave = null; // (pos) => void, for the screen ripple
+    // The blast lights and clods live in the scene for good, switched off / hidden when unused:
+    // adding a light changes every material's shader, and the first use of a new material
+    // compiles it, both of which froze the frame of each explosion.
+    this.flash = new THREE.PointLight(0xffd7a0, 0, 30, 1.6);
+    this.glow = new THREE.PointLight(0xff7a30, 0, 18, 1.6);
+    scene.add(this.flash, this.glow);
+    this.clods = [];
+    for (let i = 0; i < 40; i++) {
+      const m = new THREE.Mesh(clodGeo, clodMat);
+      m.castShadow = true;
+      m.visible = false;
+      m.frustumCulled = false;
+      m.userData.v = new THREE.Vector3();
+      m.userData.spin = new THREE.Vector3();
+      scene.add(m);
+      this.clods.push(m);
+    }
+    this._clodNext = 0;
   }
 
-  _add(obj, life, update) {
-    this.scene.add(obj);
-    this.items.push({ obj, life, age: 0, update });
+  // Shows every pooled object once so the renderer can compile its shaders before play.
+  warmup(on) {
+    for (const m of this.clods) m.visible = on;
+    this.flash.intensity = this.glow.intensity = on ? 0.001 : 0;
+  }
+
+  _add(obj, life, update, done) {
+    this.items.push({ obj, life, age: 0, update, done });
   }
 
   explode(pos, camera) {
@@ -138,16 +161,20 @@ export class Effects {
         color: [0.62, 0.6, 0.57], alpha: 0.38, fadeIn: 0.15, fadeOut: 0.45, wind: 1, spin: rand(-0.15, 0.15),
       });
     }
-    // Dirt clods.
+    // Dirt clods (from the pool; the oldest are reused).
     for (let i = 0; i < 20; i++) {
-      const m = new THREE.Mesh(clodGeo, clodMat);
-      m.castShadow = true;
+      const m = this.clods[this._clodNext];
+      this._clodNext = (this._clodNext + 1) % this.clods.length;
+      const v = m.userData.v.set(rand(-6, 6), rand(4, 11), rand(-6, 6));
+      const spin = m.userData.spin.set(rand(-12, 12), rand(-12, 12), rand(-12, 12));
+      m.userData.rest = false;
+      m.userData.gen = (m.userData.gen ?? 0) + 1;
+      const gen = m.userData.gen;
+      m.visible = true;
       m.position.copy(P(0, 0.15, 0));
       m.scale.setScalar(rand(0.6, 1.6));
-      const v = new THREE.Vector3(rand(-6, 6), rand(4, 11), rand(-6, 6));
-      const spin = new THREE.Vector3(rand(-12, 12), rand(-12, 12), rand(-12, 12));
       this._add(m, rand(2.5, 4), (a, dt) => {
-        if (m.userData.rest) return;
+        if (m.userData.gen !== gen || m.userData.rest) return;
         v.y -= 18 * dt;
         m.position.addScaledVector(v, dt);
         if (m.position.y < 0.02) {
@@ -158,15 +185,17 @@ export class Effects {
         }
         m.rotation.x += spin.x * dt;
         m.rotation.z += spin.z * dt;
-      });
+      }, () => { if (m.userData.gen === gen) m.visible = false; });
     }
-    // Light: white-hot flash, then an orange glow from the fireball.
-    const flash = new THREE.PointLight(0xffd7a0, 120, 30, 1.6);
+    // Light: white-hot flash, then an orange glow from the fireball (the newest blast owns them).
+    const { flash, glow } = this;
+    const owner = (this._lightGen = (this._lightGen ?? 0) + 1);
     flash.position.copy(P(0, 0.8, 0));
-    this._add(flash, 0.25, (a) => { flash.intensity = 120 * Math.pow(1 - a / 0.25, 2); });
-    const glow = new THREE.PointLight(0xff7a30, 25, 18, 1.6);
     glow.position.copy(P(0, 1.2, 0));
-    this._add(glow, 1.1, (a) => { glow.intensity = 25 * Math.pow(1 - a / 1.1, 1.5); });
+    this._add(flash, 0.25, (a) => { if (this._lightGen === owner) flash.intensity = 120 * Math.pow(1 - a / 0.25, 2); },
+      () => { if (this._lightGen === owner) flash.intensity = 0; });
+    this._add(glow, 1.1, (a) => { if (this._lightGen === owner) glow.intensity = 25 * Math.pow(1 - a / 1.1, 1.5); },
+      () => { if (this._lightGen === owner) glow.intensity = 0; });
 
     this.scorch.add(pos, rand(3, 3.8));
 
@@ -183,7 +212,7 @@ export class Effects {
       const it = this.items[i];
       it.age += dt;
       if (it.age >= it.life) {
-        this.scene.remove(it.obj);
+        it.done?.();
         this.items.splice(i, 1);
       } else {
         it.update(it.age, dt);
