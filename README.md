@@ -22,6 +22,17 @@ Open http://localhost:5173. Viewer mode lets you orbit the soldier and switch an
 2. Put the character in `raw/character.fbx` and the animations in `raw/anims/` (git-ignored). The file name becomes the clip name (`run forward left.fbx` -> `run_forward_left`).
 3. Start `npx vite`, then run `node tools/convert.mjs`. This writes `public/models/soldier.glb` (character + every clip, textures shrunk to 1024px).
 
+## Graphics and effects
+
+- **Character:** the upper body turns so the rifle points at the crosshair, the head looks there too, and the left hand stays on the front grip (IK). The legs stand less sideways when still. Breathing, leaning into turns, bouncing hair, softer skin and fabric sheen (High).
+- **Gun:** recoil (the rifle kicks, the aim climbs and partly settles back), muzzle flash variants, brass casings, tracers, dust and holes where bullets land, barrel smoke after a burst.
+- **Grenade:** flash, animated fireball and smoke flipbooks, sparks, dirt column, dust shockwave ring, screen ripple (High), lingering smoke drifting in the wind, scorch mark, camera shake.
+- **Bloom** (High) makes fire, flashes and tracers glow.
+- **Sound** is synthesized in code (gunshot, explosion, casings, bullet hits) with an outdoor reverb and echo. Far sounds arrive later (speed of sound) and are quieter.
+- **Camera:** over the shoulder (player left of the crosshair) or centred. Change it in Settings.
+
+The fire/smoke flipbooks in `public/fx/` are rendered by a small ray-marching shader: start `npx vite`, then run `node tools/flipbook.mjs` (needs Python 3 + Pillow).
+
 ## Roadmap
 
 1. ~~Soldier model + idle/run on an empty field~~

@@ -14,8 +14,12 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { settings } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
+import { createRipple } from './fx/ripple.js';
+import { play } from './fx/audio.js';
 import { Grenades } from './weapons/grenades.js';
+import { GunFx } from './weapons/gunfx.js';
 
 const canvas = document.getElementById('game');
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -49,6 +53,7 @@ if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x8fb8de); }
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.
 let composer = null;
+let ripple = null; // explosion shockwave distortion (High only)
 if (HIGH) {
   const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
@@ -57,6 +62,10 @@ if (HIGH) {
   ao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1, scale: 1 });
   ao.blendIntensity = 0.9;
   composer.addPass(ao);
+  // Bloom: only very bright things glow (fire, muzzle flash, tracers).
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.4, 1.4));
+  ripple = createRipple();
+  composer.addPass(ripple.pass);
   composer.addPass(new OutputPass());
 }
 
@@ -140,6 +149,11 @@ function previewClip(name) {
   const once = /^death|reload|grenade|hit|jump_(up|down)|turn/.test(name);
   hero.play(name, { fade: 0.2, once, restart: true });
   hero.rifleTo(name === 'toss_grenade' ? 'left' : 'right');
+  // Viewer: plain animation, except the left hand stays on the rifle's grip.
+  Object.assign(hero.aimTarget, { yaw: 0, pitch: 0, head: 0, ik: /reload|grenade|death|hit/.test(name) ? 0 : 1 });
+  hero.stanceTarget = 0;
+  hero.leanTarget = 0;
+  hero.aimDir = null;
   document.querySelectorAll('#clips button').forEach((b) => b.classList.toggle('active', b.dataset.clip === name));
 }
 
@@ -148,6 +162,8 @@ const setPct = (e) => {
   if (e.total) document.getElementById('loadPct').textContent = Math.round((e.loaded / e.total) * 100) + '%';
 };
 const effects = new Effects(scene);
+effects.onShockwave = (pos) => ripple?.trigger(pos);
+const gunFx = new GunFx(scene, effects);
 let grenades = null;
 let heldGrenade = null;
 
@@ -157,7 +173,7 @@ Promise.all([
   loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
 ]).then(([gltf, gun, grenadeModel]) => {
-  hero = new Character(gltf, { gun });
+  hero = new Character(gltf, { gun, quality: HIGH ? 'high' : 'low' });
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
   hero.mixer.update(0);
@@ -313,11 +329,20 @@ async function goFullscreen() {
 
 // ---- loop ------------------------------------------------------------------------------------
 const clock = new THREE.Clock();
-let kick = 0;
+let kick = 0; // small visual camera jolt per shot
+let recoilDebt = 0; // part of the recoil climb that recovers after the burst
+const muzzlePos = new THREE.Vector3();
+const shotDir = new THREE.Vector3();
+const shotHit = new THREE.Vector3();
+const rand = (a, b) => a + Math.random() * (b - a);
 const stateEl = document.getElementById('state');
 const lookDir = new THREE.Vector3();
 const right = new THREE.Vector3();
 const pivot = new THREE.Vector3();
+const aimRay = new THREE.Vector3();
+const aimPoint = new THREE.Vector3();
+const aimFrom = new THREE.Vector3();
+let sideOffset = 0;
 // Smoothed body centre, so the camera keeps the player in the middle of the screen.
 const focus = new THREE.Vector3();
 const focusTarget = new THREE.Vector3();
@@ -350,8 +375,13 @@ function updatePlay(dt) {
 
   ctl.update(dt, yaw + Math.PI);
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
-  if (ctl.shotFired) { ctl.shotFired = false; kick = Math.min(kick + 0.012, 0.05); }
   kick *= Math.exp(-14 * dt);
+  // Recoil recovery: once the trigger is released, the aim settles back down part of the way.
+  if (!inp.fire && recoilDebt > 0) {
+    const r = recoilDebt * (1 - Math.exp(-7 * dt));
+    pitch += r;
+    recoilDebt -= r;
+  }
 
   // Close over-the-shoulder camera; zooms in while aiming.
   const aim = inp.aim ? 1 : 0;
@@ -363,10 +393,21 @@ function updatePlay(dt) {
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   const crouchDrop = ctl.crouched ? 0.45 : 0;
   pivot.copy(focus).y += 1.68 - crouchDrop;
-  pivot.addScaledVector(right, -aim * 0.3); // aiming: step a little left so the head clears the crosshair
+  // Over the shoulder: the camera sits to the right, so the player stands left
+  // of the crosshair. Aiming always steps a little further right.
+  const shoulder = settings.camera === 'shoulder' ? 0.42 : 0;
+  sideOffset += (shoulder + aim * 0.3 - sideOffset) * (1 - Math.exp(-10 * dt));
+  pivot.addScaledVector(right, sideOffset);
   camera.position.copy(pivot).addScaledVector(lookDir, -dist);
   camera.position.y = Math.max(camera.position.y, 0.3);
   camera.lookAt(pivot.addScaledVector(lookDir, 10));
+  // Where the crosshair points: the ground, or far away into the sky.
+  camera.getWorldDirection(aimRay);
+  let dist2 = 250;
+  if (aimRay.y < -1e-3) dist2 = Math.min(dist2, -camera.position.y / aimRay.y);
+  aimPoint.copy(camera.position).addScaledVector(aimRay, dist2);
+  hero.aimDir = (hero.aimDir || new THREE.Vector3()).copy(aimPoint).sub(hero.rifle.getWorldPosition(aimFrom)).normalize();
+  if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
   if (effects.shake > 0.01) {
     const k = effects.shake * 0.06;
     camera.rotation.x += (Math.random() - 0.5) * k;
@@ -374,12 +415,50 @@ function updatePlay(dt) {
   }
 }
 
+// One bullet: tracer from the muzzle towards the crosshair (with a little
+// spread), sound, casing, recoil.
+let burstShots = 0;
+function fire(inp) {
+  hero.muzzle.getWorldPosition(muzzlePos);
+  const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
+  let spread = 0.004 + (moving ? 0.018 : 0) + Math.min(0.02, burstShots * 0.0015);
+  if (inp.aim) spread *= 0.5;
+  if (ctl.crouched) spread *= 0.7;
+  burstShots++;
+  shotDir.copy(aimPoint).sub(muzzlePos).normalize();
+  shotDir.x += rand(-spread, spread);
+  shotDir.y += rand(-spread, spread);
+  shotDir.z += rand(-spread, spread);
+  shotDir.normalize();
+  let hit = null;
+  if (shotDir.y < -1e-3) {
+    const t = -muzzlePos.y / shotDir.y;
+    if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
+  }
+  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera);
+  play('gun', { volume: 0.85, rate: rand(0.96, 1.04), pos: muzzlePos, camera, wet: 0.35, echo: 0.5 });
+  // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
+  const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.crouched ? 0.7 : 1);
+  pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
+  recoilDebt += climb * 0.5;
+  yaw += rand(-0.0025, 0.0025);
+  kick = Math.min(kick + 0.008, 0.03);
+}
+
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
+  if (!window.__pause) tick(dt); // debugging: __pause freezes the game, __game.step() advances it
+  requestAnimationFrame(frame);
+}
+
+function tick(dt, render = true) {
   if (hero) {
     updateFocus(dt);
-    effects.update(dt);
-    grenades?.update(dt, camera.position);
+    if (mode !== 'play' || !ctl.input.fire) burstShots = 0;
+    effects.update(dt, camera);
+    gunFx.update(dt, camera, hero.muzzle);
+    ripple?.update(dt, camera);
+    grenades?.update(dt, camera);
     if (mode === 'play') updatePlay(dt);
     else {
       // Keep the orbit centred on the body as animations shift it.
@@ -396,9 +475,9 @@ function frame() {
     blob.material.opacity = Math.max(0, 1 - h * 0.8);
   }
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
+  if (!render) return;
   if (composer) composer.render();
   else renderer.render(scene, camera);
-  requestAnimationFrame(frame);
 }
 frame();
 
@@ -417,4 +496,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, setMode, previewClip };
+window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, setMode, previewClip, touch, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };

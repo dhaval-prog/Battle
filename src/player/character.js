@@ -1,13 +1,46 @@
-// The soldier: model + animation mixer + rifle + muzzle flash.
-// Knows how to play clips (looping or one-shot) with smooth cross-fades.
+// The soldier: model + animation mixer + rifle + muzzle flash, plus the
+// procedural touches on top of the Mixamo animations:
+//  - upper body turns so the rifle points at the crosshair, head looks there too
+//  - left hand stays on the rifle's front grip (two-bone IK)
+//  - legs stand less sideways when standing still
+//  - breathing, leaning into turns, bouncing hair, rifle recoil
 import * as THREE from 'three';
 import { buildRifle } from './rifle.js';
+import { createMuzzleFlash } from '../fx/muzzle.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
 
+const DEG = Math.PI / 180;
+// Barrel direction relative to the body in the firing pose (Mixamo's rifle
+// stance has the body turned ~40° right; the gun points just right of ahead).
+const RIFLE_YAW = -12 * DEG;
+// Front grip on the M416, in gun space (origin at the pistol grip, barrel +Z).
+const FRONT_GRIP = new THREE.Vector3(0, 0.045, 0.29);
+const SPINE_SHARE = [['Spine', 0.25], ['Spine1', 0.35], ['Spine2', 0.4]];
+
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
+const UP = new THREE.Vector3(0, 1, 0);
+const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+// Rotate a bone by a world-space rotation q, keeping its children attached.
+function rotateWorld(bone, q) {
+  bone.parent.getWorldQuaternion(_q2);
+  const inv = _q2.clone().invert();
+  bone.quaternion.premultiply(inv.multiply(q).multiply(_q2));
+  bone.updateMatrixWorld(true);
+}
+function setWorldQuat(bone, qw) {
+  bone.parent.getWorldQuaternion(_q2);
+  bone.quaternion.copy(_q2.invert().multiply(qw));
+  bone.updateMatrixWorld(true);
+}
+
 export class Character {
   // opts.gun: a gun model (barrel +Z, origin at the pistol grip, 'muzzle' child).
-  constructor(gltf, { gun = null } = {}) {
+  // opts.quality: 'high' adds skin/fabric shading.
+  constructor(gltf, { gun = null, quality = 'high' } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -16,29 +49,10 @@ export class Character {
       o.castShadow = true;
       o.receiveShadow = true;
       o.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
-      // Materials come ready from tools/convert (PBR + cut-out hair).
       for (const m of [].concat(o.material)) m.color?.setRGB(1, 1, 1);
-      // Hair colour (the hair texture is near-white strands, so this tints it).
-      if (/hair/i.test(o.name)) {
-        o.material = o.material.clone();
-        o.material.color.set(HAIR_COLOUR);
-        // The texture has pink streaks; greyscale it so the colour is even.
-        const map = o.material.map;
-        if (map?.image) {
-          const img = map.image;
-          const c = document.createElement('canvas');
-          c.width = img.width;
-          c.height = img.height;
-          const g = c.getContext('2d');
-          g.filter = 'grayscale(1)';
-          g.drawImage(img, 0, 0);
-          const grey = map.clone();
-          grey.image = c;
-          grey.needsUpdate = true;
-          o.material.map = grey;
-        }
-      }
+      if (/hair/i.test(o.name)) this._setupHair(o);
     });
+    if (quality === 'high') this._setupShading();
 
     this.mixer = new THREE.AnimationMixer(this.model);
     this.actions = {};
@@ -66,15 +80,125 @@ export class Character {
       }
     });
 
+    const bone = (n) => this.model.getObjectByName('mixamorig1' + n);
+    this.bones = {};
+    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightHand', 'RightHandMiddle1']) this.bones[n] = bone(n);
+    this._restHead = this._restWorldQuat('Head');
+
+    // ---- procedural state (set by the controller / game each frame) ----
+    this.aimDir = null; // world direction to the crosshair target, or null
+    this.aimTarget = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // wanted weights 0..1
+    this.aimW = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // smoothed
+    this.stanceTarget = 0; // extra yaw of the legs (radians)
+    this.leanTarget = 0; // roll into turns (radians)
+    this.breathRate = 0.28; // breaths per second
+    this._breath = 0;
+    this.recoil = 0;
+
     this.play('idle', { fade: 0 });
     this.mixer.update(0);
     this._attachRifle(gun);
   }
 
+  // World rotation a bone had in the bind (T) pose, from the skin's inverse bind matrices.
+  _restWorldQuat(name) {
+    let q = null;
+    this.model.traverse((o) => {
+      if (q || !o.isSkinnedMesh) return;
+      const i = o.skeleton.bones.findIndex((b) => b.name === 'mixamorig1' + name || b.name.startsWith('mixamorig1' + name + '_'));
+      if (i >= 0) q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(o.skeleton.boneInverses[i].clone().invert()));
+    });
+    return q || new THREE.Quaternion();
+  }
+
+  // ---- looks ---------------------------------------------------------------------------
+  _setupHair(o) {
+    o.material = o.material.clone();
+    o.material.color.set(HAIR_COLOUR);
+    // The texture has pink streaks; greyscale it so the colour is even.
+    const map = o.material.map;
+    if (map?.image) {
+      const img = map.image;
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const g = c.getContext('2d');
+      g.filter = 'grayscale(1)';
+      g.drawImage(img, 0, 0);
+      const grey = map.clone();
+      grey.image = c;
+      grey.needsUpdate = true;
+      o.material.map = grey;
+    }
+    // Bounce: hair vertices further down from the crown follow a spring that
+    // lags behind the head, plus a little wave while running.
+    o.geometry.computeBoundingBox();
+    const bb = o.geometry.boundingBox;
+    const u = (this._hairU = {
+      uHairOff: { value: new THREE.Vector3() },
+      uHairWave: { value: new THREE.Vector3() },
+      uHairTime: { value: 0 },
+      uHairTop: { value: bb.max.y },
+      uHairLen: { value: Math.max(1e-4, (bb.max.y - bb.min.y) * 0.85) },
+    });
+    this._hairMesh = o;
+    this._hair = { p: null, v: new THREE.Vector3(), last: new THREE.Vector3(), wave: 0 };
+    o.material.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, u);
+      sh.vertexShader = 'uniform vec3 uHairOff; uniform vec3 uHairWave; uniform float uHairTime, uHairTop, uHairLen;\n' +
+        sh.vertexShader.replace('#include <skinning_vertex>', `#include <skinning_vertex>
+        {
+          float hw = clamp((uHairTop - position.y) / uHairLen, 0.0, 1.0);
+          hw = hw * hw;
+          transformed += uHairOff * hw;
+          transformed += uHairWave * hw * sin(uHairTime * 11.0 + hw * 4.0 + position.x * 0.0);
+        }`);
+    };
+  }
+
+  _setupShading() {
+    const toPhysical = (std, props) => {
+      const p = new THREE.MeshPhysicalMaterial();
+      THREE.MeshStandardMaterial.prototype.copy.call(p, std);
+      p.defines = { STANDARD: '', PHYSICAL: '' };
+      Object.assign(p, props);
+      for (const t of [p.map, p.normalMap, p.roughnessMap]) if (t) t.anisotropy = 8;
+      return p;
+    };
+    let suit = null, skin = null, eye = null;
+    this.model.traverse((o) => {
+      if (!o.isMesh || /hair|lash/i.test(o.name)) return;
+      const std = o.material;
+      if (/face/i.test(o.name)) {
+        // Skin: soft reddish light bleeding past the shadow edge (light
+        // passing through skin), and a faint velvet rim.
+        skin ??= toPhysical(std, { sheen: 0.35, sheenRoughness: 0.55, specularIntensity: 0.6 });
+        skin.sheenColor?.setRGB(0.9, 0.45, 0.35);
+        skin.onBeforeCompile = (sh) => {
+          sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_pars_fragment>',
+            THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+              'vec3 irradiance = dotNL * directLight.color;',
+              // Diffuse only (the shine keeps the normal falloff, or it blows up past the edge).
+              'vec3 irradiance = dotNL * directLight.color;\n\tvec3 skinWrap = vec3(0.42, 0.2, 0.15);\n\treflectedLight.directDiffuse += (saturate((vec3(dot(geometryNormal, directLight.direction)) + skinWrap) / (1.0 + skinWrap)) * directLight.color - irradiance) * BRDF_Lambert(material.diffuseColor);'));
+        };
+        o.material = skin;
+      } else if (/eye/i.test(o.name)) {
+        eye ??= toPhysical(std, { clearcoat: 1, clearcoatRoughness: 0.04 });
+        o.material = eye;
+      } else {
+        // Suit fabric: soft sheen at grazing angles, crisper surface detail.
+        suit ??= toPhysical(std, { sheen: 0.6, sheenRoughness: 0.7 });
+        suit.sheenColor?.setRGB(0.4, 0.36, 0.34);
+        suit.normalScale?.set(1.4, 1.4);
+        o.material = suit;
+      }
+    });
+  }
+
   // Visual centre of the body (upper spine). The rifle stance shifts and turns
   // the body away from the root, so cameras frame this instead of the root.
   getCenter(target) {
-    this.chest ??= this.model.getObjectByName('mixamorig1Spine2') || this.root;
+    this.chest ??= this.bones.Spine2 || this.root;
     return this.chest.getWorldPosition(target);
   }
 
@@ -101,13 +225,152 @@ export class Character {
     return true;
   }
 
+  // ---- per frame -------------------------------------------------------------------------
   update(dt) {
     this.mixer.update(dt);
+    const w = this.aimW, t = this.aimTarget;
+    for (const k in w) w[k] = damp(w[k], t[k], 8, dt);
+
+    // Legs: stand less sideways when still; lean into turns.
+    this.model.rotation.y = damp(this.model.rotation.y, this.stanceTarget, 5, dt);
+    this.model.rotation.z = damp(this.model.rotation.z, this.leanTarget, 6, dt);
+
+    // Breathing: chest rises and falls a little.
+    this._breath += dt * this.breathRate * Math.PI * 2;
+    const b = Math.sin(this._breath) * (0.012 + 0.02 * Math.min(1, (this.breathRate - 0.28) * 2));
+    if (this.bones.Spine1) this.bones.Spine1.rotateX(-b * 0.5);
+    if (this.bones.Spine2) this.bones.Spine2.rotateX(-b);
+
+    this.model.updateMatrixWorld(true);
+    if (this.aimDir && this.rifleHand === 'right') {
+      this._aimUpperBody(this.aimDir, w.yaw, w.pitch);
+      this._lookHead(this.aimDir, w.head);
+    }
+    this._applyRecoil(dt);
+    if (w.ik > 0.01 && this.rifleHand === 'right') this._leftHandIK(w.ik);
+    this._updateHair(dt);
+
     if (this.flashTime > 0) {
       this.flashTime -= dt;
-      this.flash.visible = this.flashTime > 0;
-      this.flashLight.intensity = this.flash.visible ? 6 : 0;
+      this.flash.group.visible = this.flashTime > 0;
+      this.flashLight.intensity = this.flash.group.visible ? 8 : 0;
     }
+  }
+
+  // Current barrel direction (world).
+  barrelDir(target = new THREE.Vector3()) {
+    this.rifle.getWorldPosition(_v1);
+    return this.muzzle.getWorldPosition(target).sub(_v1).normalize();
+  }
+
+  // Turn the spine so the barrel points along `dir` (yaw first, then pitch).
+  _aimUpperBody(dir, wYaw, wPitch) {
+    if (wYaw > 0.001) {
+      const g = this.barrelDir(_v3);
+      const dy = wrap(Math.atan2(dir.x, dir.z) - Math.atan2(g.x, g.z)) * wYaw;
+      for (const [n, share] of SPINE_SHARE) rotateWorld(this.bones[n], _q1.setFromAxisAngle(UP, dy * share));
+    }
+    if (wPitch > 0.001) {
+      const g = this.barrelDir(_v3);
+      const dp = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)) - Math.asin(THREE.MathUtils.clamp(g.y, -1, 1)), -1.2, 1.2) * wPitch;
+      const axis = _v4.crossVectors(g, UP).normalize(); // + angle raises the barrel
+      for (const [n, share] of SPINE_SHARE) rotateWorld(this.bones[n], _q1.setFromAxisAngle(axis, dp * share));
+    }
+  }
+
+  // Head (and neck) turn the rest of the way towards where we aim.
+  _lookHead(dir, wHead) {
+    if (wHead < 0.01 || !this.bones.Head) return;
+    const h = this.bones.Head;
+    h.getWorldQuaternion(_q1).multiply(_q2.copy(this._restHead).invert());
+    const f = _v3.set(0, 0, 1).applyQuaternion(_q1);
+    const dy = THREE.MathUtils.clamp(wrap(Math.atan2(dir.x, dir.z) - Math.atan2(f.x, f.z)), -0.7, 0.7) * wHead;
+    const dp = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)) - Math.asin(THREE.MathUtils.clamp(f.y, -1, 1)), -0.5, 0.5) * wHead * 0.6;
+    rotateWorld(this.bones.Neck, _q1.setFromAxisAngle(UP, dy * 0.4));
+    rotateWorld(h, _q1.setFromAxisAngle(UP, dy * 0.6));
+    const axis = _v4.set(f.x, 0, f.z).normalize().cross(UP).normalize();
+    rotateWorld(h, _q1.setFromAxisAngle(axis, dp));
+  }
+
+  // Kick the rifle back and up after a shot, springing back quickly.
+  _applyRecoil(dt) {
+    if (!this._rifleHome || this.rifleHand !== 'right') return;
+    this.recoil *= Math.exp(-16 * dt);
+    const r = this.recoil;
+    const s = this.rifle.scale.x;
+    const home = this._rifleHome;
+    this.rifle.position.copy(home.pos).addScaledVector(_v1.set(0, 0, -1).applyQuaternion(home.quat), 0.035 * r * s);
+    this.rifle.quaternion.copy(home.quat).multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), -0.07 * r));
+    this.rifle.updateMatrixWorld(true);
+  }
+
+  // Two-bone IK: put the left palm on the rifle's front grip.
+  _leftHandIK(weight) {
+    const { LeftArm: A, LeftForeArm: B, LeftHand: C } = this.bones;
+    if (!A || !B || !C || !this._leftGrip) return;
+    // Where the hand should be, and how it should be turned (fixed relative to the rifle).
+    const rq = this.rifle.getWorldQuaternion(new THREE.Quaternion());
+    const wantQ = rq.multiply(this._leftGrip.rel);
+    const grip = this.rifle.localToWorld(_v1.copy(this._leftGrip.point));
+    const palm = _v2.copy(this._leftGrip.palm).applyQuaternion(wantQ);
+    const curC = C.getWorldPosition(new THREE.Vector3());
+    const target = grip.sub(palm).lerp(curC, 1 - weight);
+
+    const a = A.getWorldPosition(new THREE.Vector3());
+    const bp = B.getWorldPosition(new THREE.Vector3());
+    const c = curC;
+    const lab = a.distanceTo(bp), lcb = bp.distanceTo(c);
+    const lat = THREE.MathUtils.clamp(a.distanceTo(target), 0.01, lab + lcb - 0.002);
+    const ac = _v3.subVectors(c, a).normalize();
+    const ab = _v4.subVectors(bp, a).normalize();
+    const ba = new THREE.Vector3().subVectors(a, bp).normalize();
+    const bc = new THREE.Vector3().subVectors(c, bp).normalize();
+    const acab0 = Math.acos(THREE.MathUtils.clamp(ac.dot(ab), -1, 1));
+    const babc0 = Math.acos(THREE.MathUtils.clamp(ba.dot(bc), -1, 1));
+    const acab1 = Math.acos(THREE.MathUtils.clamp((lcb * lcb - lab * lab - lat * lat) / (-2 * lab * lat), -1, 1));
+    const babc1 = Math.acos(THREE.MathUtils.clamp((lat * lat - lab * lab - lcb * lcb) / (-2 * lab * lcb), -1, 1));
+    const axis0 = new THREE.Vector3().crossVectors(ac, ab);
+    if (axis0.lengthSq() < 1e-8) return;
+    axis0.normalize();
+    const handQ = C.getWorldQuaternion(new THREE.Quaternion());
+    rotateWorld(A, _q1.setFromAxisAngle(axis0, acab1 - acab0));
+    rotateWorld(B, _q1.setFromAxisAngle(axis0, babc1 - babc0));
+    // Swing the whole arm so the wrist lands on the target.
+    A.getWorldPosition(a);
+    C.getWorldPosition(c);
+    const from = _v3.subVectors(c, a).normalize();
+    const to = _v4.subVectors(target, a).normalize();
+    rotateWorld(A, _q1.setFromUnitVectors(from, to));
+    // Hand: turned to grip the rifle (blended with the animation's own turn).
+    setWorldQuat(C, handQ.slerp(wantQ, weight));
+  }
+
+  _updateHair(dt) {
+    const u = this._hairU;
+    if (!u || !this.bones.Head || dt <= 0) return;
+    const h = this._hair;
+    const head = this.bones.Head.getWorldPosition(_v1);
+    if (!h.p) { h.p = head.clone(); h.last.copy(head); }
+    const headVel = _v2.subVectors(head, h.last).divideScalar(dt);
+    h.last.copy(head);
+    // Damped spring towards the head, relative to the head's own motion.
+    const k = 170, c = 7;
+    const acc = _v3.subVectors(head, h.p).multiplyScalar(k).addScaledVector(_v4.subVectors(h.v, headVel), -c);
+    h.v.addScaledVector(acc, dt);
+    h.p.addScaledVector(h.v, dt);
+    const off = _v3.subVectors(h.p, head);
+    const speed = Math.hypot(headVel.x, headVel.z);
+    off.addScaledVector(headVel, -0.004); // a little swept back when running
+    if (off.length() > 0.05) { off.setLength(0.05); h.p.copy(head).add(off); }
+    // Into the mesh's own space (includes its scale).
+    const m = this._hairMesh.matrixWorld;
+    const inv = this._invM ??= new THREE.Matrix3();
+    inv.setFromMatrix4(m).invert();
+    u.uHairOff.value.copy(off).applyMatrix3(inv);
+    h.wave = damp(h.wave, Math.min(1, speed / 5), 4, dt);
+    const side = _v4.set(1, 0, 0).applyQuaternion(this.root.quaternion).multiplyScalar(0.008 * h.wave);
+    u.uHairWave.value.copy(side).applyMatrix3(inv);
+    u.uHairTime.value += dt * (0.6 + h.wave * 0.6);
   }
 
   // While throwing a grenade the left hand holds the rifle and the right hand
@@ -137,54 +400,70 @@ export class Character {
   }
 
   muzzleFlash() {
-    this.flashTime = 0.05;
-    this.flash.visible = true;
-    this.flash.rotation.z = Math.random() * Math.PI;
-    this.flash.scale.setScalar(0.8 + Math.random() * 0.5);
+    this.flashTime = 0.045;
+    this.flash.fire();
+    this.recoil = Math.min(1.4, this.recoil + 1);
   }
 
   // Mixamo characters come without a gun. Put the rifle in the right hand,
-  // pointing at the left hand as posed in the idle animation; it then
-  // follows the hand through every rifle animation.
+  // pointing straight ahead (slightly right) in the firing pose; it then
+  // follows the hand through every rifle animation, and the left hand is
+  // placed on its front grip by IK.
   _attachRifle(gun) {
     const model = this.model;
-    const handR = model.getObjectByName('mixamorig1RightHand');
-    const handL = model.getObjectByName('mixamorig1LeftHand');
-    const fingersR = model.getObjectByName('mixamorig1RightHandMiddle1');
+    const { RightHand: handR, LeftHand: handL, RightHandMiddle1: fingersR, LeftHandMiddle1: fingersL } = this.bones;
     const rifle = (this.rifle = gun ? gun.clone() : buildRifle());
     rifle.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    this.muzzle = rifle.getObjectByName('muzzle');
     if (!handR || !handL) return;
+
+    // Reference pose: firing (rifle shouldered).
+    const ref = this.actions.firing_rifle ? 'firing_rifle' : 'idle';
+    this.play(ref, { fade: 0, restart: true });
+    this.mixer.update(0.3);
     model.updateMatrixWorld(true);
     const pR = handR.getWorldPosition(new THREE.Vector3());
     const pL = handL.getWorldPosition(new THREE.Vector3());
     const grip = fingersR ? pR.clone().lerp(fingersR.getWorldPosition(new THREE.Vector3()), 0.5) : pR.clone();
 
-    const fwd = pL.clone().sub(grip).normalize();
-    const up = new THREE.Vector3(0, 1, 0).addScaledVector(fwd, -fwd.y).normalize();
-    const side = new THREE.Vector3().crossVectors(up, fwd);
-    const qWorld = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, up, fwd));
+    const fwd = new THREE.Vector3(Math.sin(RIFLE_YAW), 0, Math.cos(RIFLE_YAW));
+    const side = new THREE.Vector3().crossVectors(UP, fwd);
+    const qWorld = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, UP, fwd));
 
     rifle.scale.setScalar(1 / handR.getWorldScale(new THREE.Vector3()).x);
     rifle.quaternion.copy(handR.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(qWorld));
-    rifle.position.copy(handR.worldToLocal(grip.clone().addScaledVector(up, -0.03)));
+    rifle.position.copy(handR.worldToLocal(grip.clone().addScaledVector(UP, -0.03)));
     handR.add(rifle);
+    rifle.updateMatrixWorld(true);
     this.handR = handR;
     this.handL = handL;
     this._rifleHome = { pos: rifle.position.clone(), quat: rifle.quaternion.clone() };
     this.rifleHand = 'right';
 
+    // Left hand grip: turn the reference hand by the same amount the rifle
+    // was turned away from the old hand-to-hand line, then remember it
+    // relative to the rifle.
+    const oldDir = pL.clone().sub(grip).setY(0).normalize();
+    const turn = new THREE.Quaternion().setFromUnitVectors(oldDir, new THREE.Vector3(fwd.x, 0, fwd.z).normalize());
+    const handQ = turn.multiply(handL.getWorldQuaternion(new THREE.Quaternion()));
+    const rq = rifle.getWorldQuaternion(new THREE.Quaternion());
+    const palmW = fingersL ? fingersL.getWorldPosition(new THREE.Vector3()).lerp(pL, 0.45).sub(pL) : new THREE.Vector3();
+    const handQinv = handL.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const point = rifle.getObjectByName('gripL') ? rifle.getObjectByName('gripL').position.clone() : FRONT_GRIP.clone();
+    this._leftGrip = {
+      rel: rq.clone().invert().multiply(handQ), // hand rotation relative to the rifle
+      palm: palmW.applyQuaternion(handQinv), // wrist -> palm, in hand space (world scale)
+      point,
+    };
+
+    this.play('idle', { fade: 0, restart: true });
+    this.mixer.update(0);
+
     // Muzzle flash (hidden until firing).
-    const muzzle = rifle.getObjectByName('muzzle');
-    const flashMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
-    this.flash = new THREE.Group();
-    const a = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16), flashMat);
-    const b = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.22, 6, 1, true), flashMat);
-    b.rotation.x = Math.PI / 2;
-    b.position.z = 0.1;
-    this.flash.add(a, b);
-    this.flash.visible = false;
-    this.flashLight = new THREE.PointLight(0xffc066, 0, 4);
-    muzzle.add(this.flash, this.flashLight);
+    this.flash = createMuzzleFlash();
+    this.flashLight = new THREE.PointLight(0xffb060, 0, 6, 1.5);
+    this.muzzle.add(this.flash.group, this.flashLight);
+    this.flashLight.position.z = 0.05;
     this.flashTime = 0;
   }
 }

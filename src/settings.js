@@ -1,6 +1,6 @@
 // Player settings, kept in the browser between visits.
 const KEY = 'battle.settings';
-const defaults = { graphics: 'high' }; // 'high' | 'low'
+const defaults = { graphics: 'high', camera: 'shoulder' }; // graphics: 'high' | 'low'; camera: 'shoulder' | 'centre'
 
 export const settings = { ...defaults, ...safeParse(localStorage.getItem(KEY)) };
 

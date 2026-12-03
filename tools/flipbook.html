@@ -1,0 +1,155 @@
+<!doctype html>
+<!-- Renders the explosion flipbooks (fire + smoke, 8x8 frames each) with a
+     small ray-marched volume shader. Driven by tools/flipbook.mjs. -->
+<html>
+<body style="margin:0;background:#000">
+<canvas id="c"></canvas>
+<script>
+const NOISE = `
+vec3 hash3(vec3 p) {
+  p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
+  return -1.0 + 2.0 * fract(sin(p) * 43758.5453123);
+}
+float noise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(dot(hash3(i + vec3(0,0,0)), f - vec3(0,0,0)), dot(hash3(i + vec3(1,0,0)), f - vec3(1,0,0)), u.x),
+                 mix(dot(hash3(i + vec3(0,1,0)), f - vec3(0,1,0)), dot(hash3(i + vec3(1,1,0)), f - vec3(1,1,0)), u.x), u.y),
+             mix(mix(dot(hash3(i + vec3(0,0,1)), f - vec3(0,0,1)), dot(hash3(i + vec3(1,0,1)), f - vec3(1,0,1)), u.x),
+                 mix(dot(hash3(i + vec3(0,1,1)), f - vec3(0,1,1)), dot(hash3(i + vec3(1,1,1)), f - vec3(1,1,1)), u.x), u.y), u.z) * 0.5 + 0.5;
+}
+float fbm(vec3 p) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 5; i++) { s += a * noise(p); p = p * 2.03 + vec3(1.7, 9.2, 4.1); a *= 0.5; }
+  return s;
+}
+// Billowy (cauliflower) noise for fire and smoke.
+float billow(vec3 p) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 4; i++) { s += a * abs(noise(p) * 2.0 - 1.0); p = p * 2.07 + vec3(3.1, 1.3, 7.7); a *= 0.5; }
+  return s;
+}`;
+
+const FS = {
+fire: `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 res; uniform float grid;
+${NOISE}
+vec3 blackbody(float h) {
+  h = clamp(h, 0.0, 1.0);
+  vec3 c = mix(vec3(0.3, 0.03, 0.0), vec3(1.0, 0.28, 0.03), smoothstep(0.0, 0.3, h));
+  c = mix(c, vec3(1.0, 0.62, 0.16), smoothstep(0.3, 0.6, h));
+  c = mix(c, vec3(1.0, 0.93, 0.7), smoothstep(0.62, 0.95, h));
+  return c;
+}
+void main() {
+  vec2 cell = floor(gl_FragCoord.xy / (res / grid));
+  float frame = (grid - 1.0 - cell.y) * grid + cell.x;
+  float t = frame / (grid * grid - 1.0);
+  vec2 uv = fract(gl_FragCoord.xy / (res / grid)) * 2.0 - 1.0;
+  float R = 0.32 + 0.4 * (1.0 - pow(1.0 - t, 2.5));
+  uv *= 0.62; // fill the tile
+  vec3 col = vec3(0.0); float T = 1.0;
+  const int STEPS = 40;
+  float dz = 2.0 / float(STEPS);
+  for (int i = 0; i < STEPS; i++) {
+    vec3 p = vec3(uv, -1.0 + (float(i) + 0.5) * dz);
+    vec3 w = p + 0.25 * vec3(noise(p * 3.0 + 7.0), noise(p * 3.0 + 13.0), noise(p * 3.0 + 29.0));
+    float n = billow(w * 3.2 + vec3(0.0, -t * 1.8, t));
+    float lobes = billow(w * 1.6 + vec3(5.0, -t, 2.0));
+    float r = length(p) / R - lobes * 0.9 - n * 0.35 + 0.35;
+    float d = smoothstep(1.0, 0.82, r) * (0.7 + n * 1.5);
+    float burn = t * 1.02 + (0.5 - n) * 0.6;
+    d *= smoothstep(1.05, 0.7, burn);
+    if (d <= 0.001) continue;
+    float core = 1.0 - clamp(length(p) / (R * 1.25), 0.0, 1.0);
+    float heat = (core * 1.25 + n * 0.5) * (1.0 - smoothstep(0.0, 0.9, t) * 0.75) - smoothstep(0.85, 1.05, r) * 0.4;
+    vec3 e = blackbody(heat) * (0.35 + 2.0 * max(heat, 0.0));
+    float a = 1.0 - exp(-d * dz * 14.0);
+    col += T * a * e;
+    T *= 1.0 - a;
+    if (T < 0.01) break;
+  }
+  o = vec4(min(col, vec3(1.0)), 1.0 - T); // emission: already premultiplied
+}`,
+smoke: `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 res; uniform float grid;
+${NOISE}
+float dens(vec3 p, float t) {
+  float R = 0.5 + 0.18 * t;
+  vec3 w = p + 0.3 * vec3(noise(p * 2.5 + 3.0), noise(p * 2.5 + 17.0), noise(p * 2.5 + 31.0)) + vec3(0.0, -t * 0.25, 0.0);
+  float lobes = billow(w * 1.8 + vec3(1.0, -t * 0.5, 4.0));
+  float n = billow(w * 4.2 + vec3(0.0, -t * 0.8, t * 0.4));
+  float r = length(p) / R - lobes * 0.85 - n * 0.3 + 0.3;
+  float d = smoothstep(1.0, 0.8, r) * (0.6 + n * 1.4);
+  float f = fbm(w * 5.0 + vec3(t * 0.7, 0.0, 0.0));
+  d -= t * 1.15 * (1.25 - f); // thins out and breaks up over time
+  return max(d, 0.0);
+}
+void main() {
+  vec2 cell = floor(gl_FragCoord.xy / (res / grid));
+  float frame = (grid - 1.0 - cell.y) * grid + cell.x;
+  float t = frame / (grid * grid - 1.0);
+  vec2 uv = fract(gl_FragCoord.xy / (res / grid)) * 2.0 - 1.0;
+  uv *= 0.58; // fill the tile
+  vec3 L = normalize(vec3(-0.35, 1.0, -0.45));
+  float lum = 0.0; float T = 1.0;
+  const int STEPS = 34;
+  float dz = 2.0 / float(STEPS);
+  for (int i = 0; i < STEPS; i++) {
+    vec3 p = vec3(uv, -1.0 + (float(i) + 0.5) * dz);
+    float d = dens(p, t);
+    if (d <= 0.002) continue;
+    float sh = 0.0;
+    for (int k = 1; k <= 5; k++) sh += dens(p + L * float(k) * 0.09, t);
+    float lit = exp(-sh * 1.1);
+    float c = 0.3 + 0.7 * lit;
+    float a = 1.0 - exp(-d * dz * 13.0);
+    lum += T * a * c;
+    T *= 1.0 - a;
+    if (T < 0.01) break;
+  }
+  float A = 1.0 - T;
+  o = vec4(vec3(lum), A); // premultiplied
+}`};
+
+const VS = `#version 300 es
+in vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
+
+window.render = (kind, size, grid) => {
+  const c = document.getElementById('c');
+  c.width = c.height = size;
+  const gl = c.getContext('webgl2', { preserveDrawingBuffer: true, premultipliedAlpha: false, alpha: true });
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS[kind]));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform2f(gl.getUniformLocation(prog, 'res'), size, size);
+  gl.uniform1f(gl.getUniformLocation(prog, 'grid'), grid);
+  gl.viewport(0, 0, size, size);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.SCISSOR_TEST);
+  const tile = size / grid;
+  for (let y = 0; y < grid; y++) { gl.scissor(0, y * tile, size, tile); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.finish(); }
+  // Read back un-premultiplied pixels.
+  const px = new Uint8Array(size * size * 4);
+  gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  let bin = '';
+  for (let i = 0; i < px.length; i += 0x8000) bin += String.fromCharCode.apply(null, px.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+window.ready = true;
+</script>
+</body>
+</html>

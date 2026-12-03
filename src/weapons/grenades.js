@@ -37,13 +37,13 @@ export class Grenades {
     });
   }
 
-  update(dt, listener) {
+  update(dt, camera) {
     for (let i = this.live.length - 1; i >= 0; i--) {
       const g = this.live[i];
       g.fuse -= dt;
       if (g.fuse <= 0) {
         this.scene.remove(g.mesh);
-        this.effects.explode(g.mesh.position.clone().setY(Math.max(g.mesh.position.y, 0.05)), listener);
+        this.effects.explode(g.mesh.position.clone().setY(Math.max(g.mesh.position.y, 0.05)), camera);
         this.live.splice(i, 1);
         continue;
       }
