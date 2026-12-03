@@ -13,12 +13,8 @@ export class Character {
       o.castShadow = true;
       o.receiveShadow = true;
       o.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
-      for (const m of [].concat(o.material)) {
-        // Mixamo exports darken the textures (0.6 tint) - show them at full colour.
-        m.color?.setRGB(1, 1, 1);
-        if (m.normalScale) m.normalScale.setScalar(0.7);
-        m.roughness = 0.75;
-      }
+      // Materials come ready from tools/convert (PBR + cut-out hair).
+      for (const m of [].concat(o.material)) m.color?.setRGB(1, 1, 1);
     });
 
     this.mixer = new THREE.AnimationMixer(this.model);

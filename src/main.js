@@ -7,18 +7,26 @@ import { createField } from './world/field.js';
 import { createTouchControls } from './ui/touch.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { settings } from './settings.js';
+import { createSettingsMenu } from './ui/settingsMenu.js';
 
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 document.body.classList.toggle('touch', isTouch);
-// Phones: cap the pixel ratio so the GPU isn't drawing 3x the pixels.
-renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
+const HIGH = settings.graphics !== 'low';
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: HIGH || !isTouch });
+// Cap the pixel ratio so phones aren't drawing 3x the pixels.
+renderer.setPixelRatio(Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : 1));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = isTouch ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.25;
+renderer.toneMappingExposure = 1.0;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 1500);
@@ -27,7 +35,45 @@ const baseFov = () => (camera.aspect < 1 ? 72 : 55);
 const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); };
 fitFov();
 
-const field = createField(scene, { mobile: isTouch });
+const field = createField(scene, { shadowSize: HIGH ? (isTouch ? 2048 : 4096) : 1024 });
+
+// Soft all-round studio light + reflections, so skin and cloth look real.
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.4;
+// With the composer the sky gets tone-mapped too; a deeper blue lands on the same look.
+if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x8fb8de); }
+
+// High graphics: ambient occlusion (soft shading in creases, under arms,
+// where feet meet the ground). Rendered through a composer with MSAA.
+let composer = null;
+if (HIGH) {
+  const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
+  composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  const ao = new GTAOPass(scene, camera, innerWidth, innerHeight);
+  ao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1, scale: 1 });
+  ao.blendIntensity = 0.9;
+  composer.addPass(ao);
+  composer.addPass(new OutputPass());
+}
+
+// Soft dark spot under the feet (cheap contact shadow, both qualities).
+const blob = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(0,0,0,0.55)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  m.renderOrder = 1;
+  scene.add(m);
+  return m;
+})();
 
 // Soft light from the camera side so the player's front is never in shadow.
 const fill = new THREE.DirectionalLight(0xffffff, 1.1);
@@ -95,7 +141,7 @@ function previewClip(name) {
 }
 
 new GLTFLoader().load(
-  '/models/soldier.glb',
+  HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb',
   (gltf) => {
     hero = new Character(gltf);
     scene.add(hero.root);
@@ -287,9 +333,13 @@ function frame() {
     hero.update(dt);
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
+    const h = hero.root.position.y;
+    blob.position.set(hero.root.position.x, 0.01, hero.root.position.z);
+    blob.material.opacity = Math.max(0, 1 - h * 0.8);
   }
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
-  renderer.render(scene, camera);
+  if (composer) composer.render();
+  else renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 frame();
@@ -298,7 +348,15 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   fitFov();
   renderer.setSize(innerWidth, innerHeight);
+  composer?.setSize(innerWidth, innerHeight);
+});
+
+createSettingsMenu({
+  onOpen: () => {
+    document.exitPointerLock?.();
+    if (ctl) resetInput();
+  },
 });
 
 // Handy for debugging from the console.
-window.__game = { scene, camera, get hero() { return hero; }, get ctl() { return ctl; }, setMode, previewClip };
+window.__game = { scene, camera, orbit, get hero() { return hero; }, get ctl() { return ctl; }, setMode, previewClip };
