@@ -345,3 +345,5 @@ body.freelook #crosshair { opacity: 0; }
 #helmetMenu.hidden { display: none; }
 #helmetMenu button { display: block; width: 100%; padding: 11px 14px; border: 0; border-radius: 8px; background: rgba(255,255,255,.08); color: #fff; font: 600 14px/1 system-ui, sans-serif; text-align: left; }
 #helmetMenu button:active { background: rgba(255,255,255,.2); }
+.toast { position: fixed; z-index: 40; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); max-width: min(90vw, 520px); padding: 10px 16px; border-radius: 10px; background: rgba(15,20,15,.88); color: #fff; font: 500 13px/1.35 system-ui, sans-serif; text-align: center; transition: opacity .5s; pointer-events: none; }
+.toast.out { opacity: 0; }

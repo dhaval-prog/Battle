@@ -28,15 +28,19 @@ import { GunFx } from './weapons/gunfx.js';
 const canvas = document.getElementById('game');
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 document.body.classList.toggle('touch', isTouch);
+// If the last load never finished (a phone tab that ran out of memory is
+// silently reloaded), start on Low graphics this time and say so.
+const LOAD_KEY = 'battle.loading';
+let fellBack = false;
+if (localStorage.getItem(LOAD_KEY) && settings.graphics !== 'low') {
+  settings.graphics = 'low';
+  saveSettings();
+  fellBack = true;
+}
+localStorage.setItem(LOAD_KEY, String(Date.now()));
 const HIGH = settings.graphics !== 'low';
-// Playable characters (Settings > Character). head: meshes hidden in first person.
-const CHARACTERS = {
-  soldier: { file: 'soldier', helmet: true, bag: true, head: /face|eye|hair|lash/i },
-  // uniform_15-18: collar and shoulder straps that would show at the edge of the sight view.
-  // It wears its own small pouch at the back of the waist (uniform_3): the bandage comes from there, no bag.
-  swat: { file: 'swat', helmet: false, bag: false, pouch: /^uniform_3$/, shoulder: true, head: /face|eye|helmet|mask|night|^uniform_1[5-8]$/i, sheen: 0 },
-};
-const CHAR = CHARACTERS[settings.character] || CHARACTERS.soldier;
+// The detailed bag (2048 textures) only on desktops; a phone's memory can't take it.
+const HD = HIGH && !isTouch;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: HIGH || !isTouch });
 // Cap the pixel ratio so phones aren't drawing 3x the pixels.
 renderer.setPixelRatio(Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : 1));
@@ -177,8 +181,17 @@ function previewClip(name) {
 
 const loader = new GLTFLoader();
 const setPct = (e) => {
-  if (e.total) document.getElementById('loadPct').textContent = Math.round((e.loaded / e.total) * 100) + '%';
+  // Compressed downloads don't say their size: show how much has arrived instead.
+  document.getElementById('loadPct').textContent = e.total ? Math.round((e.loaded / e.total) * 100) + '%' : (e.loaded / 1e6).toFixed(1) + ' MB';
 };
+// A short message at the top of the screen.
+function toast(text, ms = 7000) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = text;
+  document.body.appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 500); }, ms);
+}
 const effects = new Effects(scene);
 effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
@@ -186,20 +199,19 @@ let grenades = null;
 let heldGrenade = null;
 
 Promise.all([
-  loader.loadAsync(`/models/${CHAR.file}${HIGH ? '' : '-lite'}.glb`, setPct),
+  loader.loadAsync(HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
   // M416 (falls back to the simple box rifle if it can't load).
   loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
   // Bag on the back and a red dot on the rifle (left off if they can't load).
-  loader.loadAsync(HIGH ? '/models/bag-hd.glb' : '/models/bag.glb').then((g) => g.scene.getObjectByName('bag') || g.scene).catch(() => null),
+  loader.loadAsync(HD ? '/models/bag-hd.glb' : '/models/bag.glb').then((g) => g.scene.getObjectByName('bag') || g.scene).catch(() => null),
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
   // A 4x scope (switch with the sight button or V), helmet, and the bandage roll for healing.
   ...['scope4x', 'helmet', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
 ]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage]) => {
-  // A character with its own helmet doesn't get ours.
-  hero = new Character(gltf, { gun, bag: CHAR.bag ? bag : null, scope, scope4x, helmet: CHAR.helmet ? helmet : null, bandage, head: CHAR.head, sheen: CHAR.sheen, pouch: CHAR.pouch, shoulder: CHAR.shoulder, quality: HIGH ? 'high' : 'low' });
+  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, quality: HIGH ? 'high' : 'low' });
   setSight(settings.sight);
-  // Only characters wearing our removable helmet get the helmet button (not the S.W.A.T.).
+  // The helmet button only if the helmet loaded.
   document.body.classList.toggle('no-helmet', !hero.canToggleHelmet);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
@@ -236,8 +248,11 @@ Promise.all([
   };
   buildBrowser();
   document.getElementById('loading').classList.add('hidden');
+  localStorage.removeItem(LOAD_KEY); // loaded fine
+  if (fellBack) toast('Graphics set to Low: the last load did not finish (not enough memory?). You can switch back in Settings.');
   document.getElementById('panel').classList.remove('hidden');
 }).catch((err) => {
+  localStorage.removeItem(LOAD_KEY); // an error, not a crash
   document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;
 });
 
