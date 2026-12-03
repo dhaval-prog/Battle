@@ -9,6 +9,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import STAIRS from './stairs.json'; // found by tools/stairs.mjs
 import { makeBuildings, doorMaterials } from './buildings.js';
 import { Doors } from './doors.js';
+import { placeClutter, clutterMaterials } from './clutter.js';
 
 const AREA = 75; // houses stand within ±75 m of the middle
 const CLEAR = 14; // nothing within 14 m of the start (the player starts in the open)
@@ -189,6 +190,7 @@ export class Ruins {
       const dir = new THREE.Vector3(dx, 0, dz).transformDirection(holder.matrixWorld).setY(0).normalize();
       this.ladders.push({ foot, dir, y0: l.y0, top: l.y1, over: l.over });
     };
+    const thin = []; // plaster partitions, which bullets go through
     buildings.forEach((b, j) => {
       const at = this.places[houses.length + j];
       if (!at) return;
@@ -200,6 +202,7 @@ export class Ruins {
       this.group.add(holder);
       holder.updateMatrixWorld(true);
       geos.push(worldPositions(b.solid, holder.matrixWorld));
+      if (b.thin) thin.push(worldPositions(b.thin, holder.matrixWorld));
       for (const d of b.doors) this.doors.add(holder, d, doorMaterials());
       for (const l of b.ladders) addLadder(holder, l);
     });
@@ -246,12 +249,35 @@ export class Ruins {
     });
     scene.add(this.group);
     this.group.updateMatrixWorld(true);
-    // One collision mesh for all the houses.
-    this.geometry = mergeGeometries(geos.some((g) => !g.index) ? geos.map((g) => (g.index ? g.toNonIndexed() : g)) : geos, false);
+    this.footprints = this.places.map((p, i) => p && { x: p.x, z: p.z, r: Math.hypot(sizes[i][0], sizes[i][2]) / 2 }).filter(Boolean);
+    const merge = (list) => mergeGeometries(list.some((g) => !g.index) ? list.map((g) => (g.index ? g.toNonIndexed() : g)) : list, false);
+    // Cover on the field, where it is clear of the houses, ladders, doors and the start.
+    const houseBvh = new MeshBVH(merge(geos));
+    const taken = [];
+    const free = (box, x, z) => {
+      if (Math.hypot(x, z) < CLEAR || houseBvh.intersectsBox(box, new THREE.Matrix4())) return false;
+      if (this.ladders.some((l) => Math.hypot(l.foot.x - x, l.foot.z - z) < 2.5)) return false;
+      if (this.doors.list.some((d) => Math.hypot(d.hinge.x - x, d.hinge.z - z) < 3)) return false;
+      if (taken.some((b) => b.intersectsBox(box))) return false;
+      taken.push(box);
+      return true;
+    };
+    const clutter = placeClutter(rng(SEED + 1), this.footprints, AREA - 5, free);
+    const cmats = clutterMaterials(doorMaterials().crate);
+    for (const [kind, g] of Object.entries(clutter)) {
+      const m = new THREE.Mesh(g, cmats[kind]);
+      m.castShadow = m.receiveShadow = true;
+      this.group.add(m);
+      const c = new THREE.BufferGeometry();
+      c.setAttribute('position', g.attributes.position);
+      geos.push(c);
+    }
+    // One collision mesh for everything.
+    this.geometry = merge(geos);
     this.geometry.computeBoundingBox();
     this.bvh = new MeshBVH(this.geometry);
+    this.thinBvh = thin.length ? new MeshBVH(merge(thin)) : null;
     this.mesh = new THREE.Mesh(this.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-    this.footprints = this.places.map((p, i) => p && { x: p.x, z: p.z, r: Math.hypot(sizes[i][0], sizes[i][2]) / 2 }).filter(Boolean);
   }
 
   // The first wall or floor along a ray (dir normalised), within `far` metres:
@@ -260,11 +286,13 @@ export class Ruins {
     _ray.set(origin, dir);
     const hit = this.bvh.raycastFirst(_ray, THREE.DoubleSide, 0, far);
     const door = this.doors.list.length ? this.doors.raycast(origin, dir, hit ? hit.distance : far) : null;
-    if (door) return door;
+    if (door) return { ...door, thin: true }; // wood: a bullet goes through
     if (!hit) return null;
     const normal = hit.face.normal.clone();
     if (normal.dot(dir) > 0) normal.negate();
-    return { point: hit.point.clone(), normal, distance: hit.distance };
+    // A plaster partition (not the outer walls, not the concrete ruins)?
+    const thin = !!this.thinBvh?.raycastFirst(_ray, THREE.DoubleSide, Math.max(0, hit.distance - 0.02), hit.distance + 0.02);
+    return { point: hit.point.clone(), normal, distance: hit.distance, thin };
   }
 
   // The top of the highest floor (or the field, 0) under (x, z) that is no higher than `top`.

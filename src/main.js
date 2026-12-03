@@ -280,6 +280,7 @@ Promise.all([
   });
   armourBag.spare = hero.vest && hero.gloves?.length ? 2 : 0; // wearing level 1, level 2 in the backpack
   loot = new Loot(scene);
+  if (ruins) scatterLoot();
   inventory.onHide = () => { if (mode === 'play' && !isTouch && !paused) canvas.requestPointerLock?.(); };
   scene.add(hero.root);
   hero.mixer.update(0);
@@ -821,7 +822,7 @@ const armourBag = { spare: 2 };
 let spareSight = true; // the sight not on the rifle is in the backpack
 let loot = null, lootModels = {};
 const pickupsEl = document.getElementById('pickups');
-const NAMES = { helmet: 'Helmet', armour: 'Body armour', gun1: 'M416', gun2: 'M3 Super 90', grenades: 'Grenades', bandage: 'Bandages', sight: 'Sight' };
+const NAMES = { helmet: 'Helmet', armour: 'Body armour', gun1: 'M416', gun2: 'M3 Super 90', grenades: 'Grenades', bandage: 'Bandages', sight: 'Sight', m416: '5.56 rounds', shotgun: '12 gauge shells' };
 function dropAt() {
   // In front of the character, a little to one side, so things don't land on each other.
   const ry = hero.root.rotation.y, n = loot.near(hero.root.position, 1.2).length;
@@ -894,10 +895,63 @@ function pickUp(id) {
   else if (it.kind === 'grenades') vitals.grenades += d.n;
   else if (it.kind === 'bandage') vitals.bandages += d.n;
   else if (it.kind === 'sight') spareSight = true;
+  else if (it.kind === 'ammo') {
+    if (vitals.gun === d.gun) vitals.reserve += d.n;
+    else { const st = vitals.stash[d.gun] ?? { ...GUN_AMMO[d.gun] }; st.reserve += d.n; vitals.stash[d.gun] = st; }
+  }
   play('click', { volume: 0.45, rate: 0.75, wet: 0.05, echo: 0 });
   buzz(15);
   shownPickups = null;
 }
+// Things to find in the buildings: on every floor you can stand on, a little on the ground floors
+// and more, and better, upstairs and on the roofs (bigger stacks, body armour).
+function scatterLoot() {
+  let seed = 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const ammoBox = (() => {
+    const g = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.17, 0.13), new THREE.MeshStandardMaterial({ color: 0x4b5534, roughness: 0.6, metalness: 0.4 }));
+    box.position.y = 0.085;
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.015, 0.03), new THREE.MeshStandardMaterial({ color: 0x2c3022, roughness: 0.5, metalness: 0.6 }));
+    lid.position.y = 0.18;
+    g.add(box, lid);
+    return g;
+  })();
+  const down = new THREE.Vector3(0, -1, 0), o = new THREE.Vector3();
+  let armour = 0;
+  for (const f of ruins.footprints) {
+    // The floors here: flat spots with room to stand, from the top down.
+    const floors = [];
+    for (let k = 0; k < 40; k++) {
+      const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * f.r * 0.75;
+      const x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d;
+      let top = 25;
+      for (let n = 0; n < 6; n++) {
+        const hit = ruins.raycast(o.set(x, top, z), down, top);
+        if (!hit) break;
+        const y = hit.point.y;
+        top = y - 0.05;
+        if (hit.normal.y < 0.97 || hit.door) continue;
+        if (ruins.ceilingAt(x, z, y + 0.05) - y < 1.9) continue;
+        if ([[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([dx, dz]) => Math.abs(ruins.groundAt(x + dx, z + dz, y + 0.2) - y) > 0.06)) continue;
+        floors.push(new THREE.Vector3(x, y, z));
+      }
+    }
+    const ground = floors.filter((p) => p.y < 1.2), up = floors.filter((p) => p.y >= 2.2);
+    const put = (at, kind, label, data, model, size) => loot.drop({ kind, label, data, model, at, yaw: rnd() * 6.28, size });
+    const item = (at, rich) => {
+      const r = rnd();
+      if (rich && armour < 3 && r < 0.18) { armour++; return put(at, 'armour', `${NAMES.armour} Lv 2`, { level: 2 }, lootModels.arm2, 0.75); }
+      if (r < 0.4) { const gun = rnd() < 0.6 ? 'm416' : 'shotgun', n = gun === 'm416' ? (rich ? 90 : 30) : (rich ? 21 : 7); return put(at, 'ammo', `${NAMES[gun]} ×${n}`, { gun, n }, ammoBox); }
+      if (r < 0.7) { const n = rich ? 3 : 1; return put(at, 'bandage', `${NAMES.bandage} ×${n}`, { n }, lootModels.bandage); }
+      const n = rich ? 2 : 1;
+      return put(at, 'grenades', `${NAMES.grenades} ×${n}`, { n }, lootModels.grenade);
+    };
+    if (ground.length && rnd() < 0.7) item(ground[Math.floor(rnd() * ground.length)], false);
+    for (let k = 0, n = Math.min(up.length, 1 + Math.floor(rnd() * 2)); k < n; k++) item(up.splice(Math.floor(rnd() * up.length), 1)[0], true);
+  }
+}
+
 // One Pick up box for each thing close by (up to three, nearest first).
 let shownPickups = null;
 function updatePickups() {
@@ -1263,13 +1317,13 @@ function updatePlay(dt) {
   const aim = inp.aim ? 1 : 0;
   thirdFov += (baseFov() - aim * 15 - thirdFov) * (1 - Math.exp(-10 * dt));
   const p = pitch - kick + swayPitch;
-  const dist = 1.5 - aim * 0.3;
+  const dist = (1.5 - aim * 0.3) * (1 - 0.28 * indoorAmt); // closer in rooms, so walls don't crowd the view
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   const crouchDrop = ctl.crouched ? 0.45 : 0;
-  pivot.copy(focus).y += 1.68 - crouchDrop;
+  pivot.copy(focus).y += 1.68 - crouchDrop - 0.08 * indoorAmt;
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
@@ -1402,7 +1456,8 @@ function fire(inp) {
     const wall = ruins?.raycast(muzzlePos, shotDir, far);
     if (wall) { hit = shotHit.copy(wall.point); normal = wall.normal; }
     else if (far < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, far);
-    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1, normal });
+    const through = wall?.thin ? pierce(wall, shotDir) : null;
+    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1, normal, through });
   }
   if (G.pump) hero.pump();
   if (G.punch) fovPunch = G.punch;
@@ -1417,6 +1472,26 @@ function fire(inp) {
   yaw += rand(-0.0025, 0.0025) * G.climb;
   kick = Math.min(kick + 0.008 * G.kick, 0.03 * G.kick);
 }
+// A shot into a plaster partition or a door goes through (concrete and the outer walls stop it):
+// where it comes out on the far side, and what it hits next. { exit, exitNormal, hit, normal }.
+const _pierceO = new THREE.Vector3(), _pierceBack = new THREE.Vector3();
+function pierce(wall, dir) {
+  // Come back from 60 cm beyond the face to find the other side.
+  const back = ruins.raycast(_pierceO.copy(wall.point).addScaledVector(dir, 0.6), _pierceBack.copy(dir).negate(), 0.6);
+  const ok = back && back.distance > 0.01 && 0.6 - back.distance < 0.35; // the wall's own far face
+  const exit = ok ? back.point : wall.point.clone().addScaledVector(dir, 0.1);
+  const exitNormal = ok ? back.normal : dir.clone();
+  const from = exit.clone().addScaledVector(dir, 0.02);
+  let far = 300;
+  if (dir.y < -1e-3) far = Math.min(far, -from.y / dir.y);
+  const next = ruins.raycast(from, dir, far);
+  return {
+    exit, exitNormal,
+    hit: next ? next.point : far < 300 ? from.clone().addScaledVector(dir, far) : null,
+    normal: next ? next.normal : UP_V,
+  };
+}
+
 // ---- footsteps -----------------------------------------------------------------------------
 // One footfall every stride, sounding like what is underfoot: grass on the field, concrete on
 // floors, slabs and stairs, rubble on broken, sloping heaps, metal on ladders and plates.
@@ -1473,7 +1548,16 @@ function senses(dt) {
   renderer.toneMappingExposure = eye;
   fill.intensity = 1.1 * (1 - 0.6 * indoorAmt); // the camera-side fill light doesn't reach in
   if ((coverTimer -= dt) <= 0) { coverTimer = 1; coverScene(scene); } // things added since
+  // Which floor: inside a building (under a roof) 1F, 2F...; on top of one, Roof.
+  let tag = '';
+  if (mode === 'play' && ruins.footprints.some((f) => Math.hypot(p.x - f.x, p.z - f.z) < f.r)) {
+    if (inside > 0.5) tag = `${1 + Math.max(0, Math.round((p.y - 0.15) / 3))}F`;
+    else if (p.y > 1.2 && ctl.grounded) tag = 'Roof';
+  }
+  if (tag !== floorShown) { floorShown = tag; floorEl.hidden = !tag; floorEl.textContent = tag; }
 }
+const floorEl = document.getElementById('floorTag');
+let floorShown = '';
 
 const _aimBase = new THREE.Vector3(), _side = new THREE.Vector3(), _up2 = new THREE.Vector3(), UP_V = new THREE.Vector3(0, 1, 0);
 

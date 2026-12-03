@@ -89,7 +89,7 @@ function planarUV(g, scale = 2) {
 // ---- the kit ---------------------------------------------------------------------------------
 class Kit {
   constructor() {
-    this.parts = { wall: [], floor: [], roof: [], trim: [] };
+    this.parts = { wall: [], thin: [], floor: [], roof: [], trim: [], furn: [], cloth: [], crate: [] };
     this.doors = [];
     this.ladders = [];
   }
@@ -97,7 +97,7 @@ class Kit {
     if (x1 - x0 < 0.005 || y1 - y0 < 0.005 || z1 - z0 < 0.005) return;
     const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).toNonIndexed();
     g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    this.parts[cat].push(planarUV(g, cat === 'floor' ? 3 : 2.5));
+    this.parts[cat].push(planarUV(g, cat === 'floor' ? 3 : cat === 'furn' || cat === 'crate' ? 0.8 : 2.5));
   }
   // A straight wall along x or z (from a to b on its centre line), from y0, h high, with
   // openings { c (centre, metres from a), w, y (bottom, above y0), h }; doors in them { door: true }.
@@ -178,7 +178,8 @@ class Kit {
     // The gable ends: triangles of wall under the roof.
     for (const s of [-1, 1]) {
       const shp = new THREE.Shape([new THREE.Vector2(-D / 2, 0), new THREE.Vector2(D / 2, 0), new THREE.Vector2(0, rise)]);
-      const g = new THREE.ExtrudeGeometry(shp, { depth: T, bevelEnabled: false }).toNonIndexed();
+      let g = new THREE.ExtrudeGeometry(shp, { depth: T, bevelEnabled: false });
+      if (g.index) g = g.toNonIndexed();
       g.rotateY(Math.PI / 2);
       g.translate(s * (W / 2 - T / 2) - T / 2, y, 0);
       g.computeVertexNormals();
@@ -189,6 +190,49 @@ class Kit {
   rail(ax, az, bx, bz, y) {
     this.wall(ax, az, bx, bz, y, 1.0, [], 'trim', 0.06);
   }
+  // ---- furniture (x, z: the middle of it on the floor at y; alongX: its long side runs along x) --
+  table(x, z, y, w = 1.2, d = 0.8) {
+    this.box('furn', x - w / 2, y + 0.72, z - d / 2, x + w / 2, y + 0.77, z + d / 2);
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const lx = x + sx * (w / 2 - 0.06), lz = z + sz * (d / 2 - 0.06);
+      this.box('furn', lx - 0.03, y, lz - 0.03, lx + 0.03, y + 0.72, lz + 0.03);
+    }
+  }
+  // face: which way the sitter looks (0 +x, 1 +z, 2 -x, 3 -z); the back is behind them.
+  chair(x, z, y, face) {
+    this.box('furn', x - 0.22, y + 0.43, z - 0.22, x + 0.22, y + 0.47, z + 0.22);
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) this.box('furn', x + sx * 0.19 - 0.02, y, z + sz * 0.19 - 0.02, x + sx * 0.19 + 0.02, y + 0.43, z + sz * 0.19 + 0.02);
+    const [dx, dz] = [[1, 0], [0, 1], [-1, 0], [0, -1]][face];
+    const bx = x - dx * 0.2, bz = z - dz * 0.2;
+    this.box('furn', bx - (dz ? 0.22 : 0.02), y + 0.47, bz - (dx ? 0.22 : 0.02), bx + (dz ? 0.22 : 0.02), y + 0.95, bz + (dx ? 0.22 : 0.02));
+  }
+  bed(x, z, y, alongX) {
+    const hx = alongX ? 1.0 : 0.45, hz = alongX ? 0.45 : 1.0;
+    this.box('furn', x - hx, y, z - hz, x + hx, y + 0.35, z + hz);
+    this.box('cloth', x - hx + 0.03, y + 0.35, z - hz + 0.03, x + hx - 0.03, y + 0.52, z + hz - 0.03);
+    if (alongX) this.box('furn', x - hx - 0.05, y, z - hz, x - hx, y + 0.9, z + hz); // headboard
+    else this.box('furn', x - hx, y, z - hz - 0.05, x + hx, y + 0.9, z - hz);
+  }
+  // face: which way it faces (the back on the other side).
+  sofa(x, z, y, face) {
+    const [dx, dz] = [[1, 0], [0, 1], [-1, 0], [0, -1]][face];
+    const hx = dx ? 0.42 : 0.95, hz = dz ? 0.42 : 0.95;
+    this.box('cloth', x - hx, y, z - hz, x + hx, y + 0.42, z + hz);
+    const bx = x - dx * 0.32, bz = z - dz * 0.32;
+    this.box('cloth', bx - (dx ? 0.1 : hx), y + 0.42, bz - (dz ? 0.1 : hz), bx + (dx ? 0.1 : hx), y + 0.85, bz + (dz ? 0.1 : hz));
+  }
+  cupboard(x, z, y, w, d, h = 1.9) { this.box('furn', x - w / 2, y, z - d / 2, x + w / 2, y + h, z + d / 2); }
+  // Open shelving: two sides and five shelves.
+  shelves(x, z, y, len, alongX) {
+    const hx = alongX ? len / 2 : 0.2, hz = alongX ? 0.2 : len / 2;
+    for (const s of [-1, 1]) {
+      if (alongX) this.box('furn', x + s * hx - 0.02, y, z - hz, x + s * hx + 0.02, y + 1.8, z + hz);
+      else this.box('furn', x - hx, y, z + s * hz - 0.02, x + hx, y + 1.8, z + s * hz + 0.02);
+    }
+    for (let i = 0; i < 5; i++) { const yy = y + 0.1 + i * 0.42; this.box('furn', x - hx, yy, z - hz, x + hx, yy + 0.025, z + hz); }
+  }
+  crate(x, z, y, s = 0.8) { this.box('crate', x - s / 2, y, z - s / 2, x + s / 2, y + s, z + s / 2); }
+
   ladder(x, z, dir, y0, y1, over) {
     this.ladders.push({ ladder: true, x, z, dir, y0, y1, over });
   }
@@ -204,8 +248,14 @@ function house1(k) {
   k.shell(W, D, 0, H, {
     front: [door(1.5), win(5)], back: [win(2), win(5)], left: [win(3)], right: [win(3)],
   });
-  k.wall(0.8, -D / 2 + T, 0.8, D / 2 - T, F, H - F, [door(3.8, 0)]); // two rooms
+  k.wall(0.8, -D / 2 + T, 0.8, D / 2 - T, F, H - F, [door(3.8, 0)], 'thin'); // two rooms
   k.slab(-W / 2, -D / 2, W / 2, D / 2, H + 0.15, 0.15); // ceiling
+  // Living room on the left, bedroom on the right.
+  k.table(-1.6, -1.0, F); k.chair(-1.6, -1.75, F, 1); k.chair(-1.6, -0.25, F, 3);
+  k.cupboard(-3.05, 1.5, F, 0.5, 1.2);
+  k.sofa(-1.2, 2.3, F, 3);
+  k.bed(2.6, -1.6, F, false);
+  k.cupboard(1.6, -2.55, F, 1.0, 0.5);
   k.gable(W, D, H + 0.15, 1.5);
   return { size: [W, H + 1.8, D] };
 }
@@ -228,9 +278,15 @@ function house2(k) {
   k.rail(-2.25, -2.3, -2.25, 1.14, F1);
   k.rail(-W / 2 + T, -2.3, -2.25, -2.3, F1);
   // Partitions with doors, downstairs and up.
-  k.wall(1.0, -D / 2 + T, 1.0, D / 2 - T, F0, F1 - 0.2 - F0, [door(5.6, 0)]);
-  k.wall(1.0, -D / 2 + T, 1.0, D / 2 - T, F1, H - 0.15 - F1, [door(3.0, 0)]);
+  k.wall(1.0, -D / 2 + T, 1.0, D / 2 - T, F0, F1 - 0.2 - F0, [door(5.6, 0)], 'thin');
+  k.wall(1.0, -D / 2 + T, 1.0, D / 2 - T, F1, H - 0.15 - F1, [door(3.0, 0)], 'thin');
   k.slab(-W / 2, -D / 2, W / 2, D / 2, H, 0.15); // ceiling
+  // Downstairs: dining room and kitchen; upstairs: two bedrooms.
+  k.table(-0.6, 2.6, F0); k.chair(-1.25, 2.6, F0, 0); k.chair(0.05, 2.6, F0, 2);
+  k.cupboard(-0.8, -4.05, F0, 1.4, 0.45);
+  k.cupboard(3.0, -1.2, F0, 0.6, 2.2, 0.9); k.cupboard(3.0, -3.3, F0, 0.6, 1.0);
+  k.bed(-0.8, 3.3, F1, true); k.cupboard(-0.8, -4.05, F1, 1.2, 0.5);
+  k.bed(2.6, -2.9, F1, false); k.table(2.4, 2.6, F1, 0.9, 0.6);
   k.gable(W, D, H, 1.8);
   return { size: [W, H + 2, D] };
 }
@@ -244,7 +300,12 @@ function shop(k) {
     left: [win(5.5)], right: [win(5.5)],
   });
   // The storeroom at the back.
-  k.wall(-W / 2 + T, -1.5, W / 2 - T, -1.5, F, H - F, [door(2.0, 0)]);
+  k.wall(-W / 2 + T, -1.5, W / 2 - T, -1.5, F, H - F, [door(2.0, 0)], 'thin');
+  // The shop: a counter, shelves along the wall and an aisle; crates in the storeroom.
+  k.cupboard(2.4, 0.4, F, 3.0, 0.6, 1.0);
+  k.shelves(-4.6, 1.3, F, 3.4, false); k.shelves(-1.6, 1.2, F, 2.4, false);
+  k.crate(-4.2, -3.5, F); k.crate(-3.35, -3.5, F); k.crate(-4.2, -3.5, F + 0.8); k.crate(1.6, -3.5, F, 0.7);
+  k.shelves(0.0, -3.7, F, 2.6, true);
   // Flat roof with a parapet, and a ladder up the back wall.
   k.slab(-W / 2, -D / 2, W / 2, D / 2, R, 0.2);
   const x0 = -W / 2 + 0.1, x1 = W / 2 - 0.1, z0 = -D / 2 + 0.1, z1 = D / 2 - 0.1;
@@ -271,8 +332,13 @@ function block(k) {
     k.flight(2.95, -0.88, 3, y + 1.5, 9, 1.5 / 9, 0.28, 1.0, 0.4);
     k.box('wall', 3.45, y, -3.4, ex - 1.0, y + S, -0.88); // the wall up the middle
     if (n > 0) k.slab(-W / 2, -D / 2, W / 2, D / 2, y, 0.2, [2.4, -3.4, ex, 0.4]);
+    // Furniture: a kitchen table and a bed (or a sofa downstairs) on the left; a table on the right.
+    k.table(-3.0, 1.6, y); k.chair(-3.0, 0.85, y, 1); k.chair(-3.0, 2.35, y, 3);
+    if (n === 0) k.sofa(-3.0, 4.3, y, 3); else k.bed(-3.3, -3.7, y, true);
+    k.cupboard(-4.5, -1.2, y, 0.5, 1.2);
+    k.table(1.5, 2.8, y, 1.4, 0.8); k.cupboard(4.5, 3.4, y, 0.5, 1.4);
     // Rooms: a partition with a door on every floor.
-    k.wall(-1.0, -D / 2 + T, -1.0, D / 2 - T, y, S - 0.2 - (n === 2 ? 0 : 0), [door(5.0, 0)]);
+    k.wall(-1.0, -D / 2 + T, -1.0, D / 2 - T, y, S - 0.2, [door(5.0, 0)], 'thin');
   }
   k.wall(2.4, -3.4, 2.4, 0.4, 0, ROOF); // the stairwell's side wall (its open end faces the rooms)
   k.wall(2.4, 0.4, ex + 0.1, 0.4, 0, ROOF);
@@ -305,6 +371,9 @@ function materials() {
     trim: new THREE.MeshStandardMaterial({ color: 0x45403a, roughness: 0.6, metalness: 0.3 }),
     door: new THREE.MeshStandardMaterial({ map: t.wood, color: 0x6b4a32, roughness: 0.7 }),
     handle: new THREE.MeshStandardMaterial({ color: 0x9a9184, roughness: 0.35, metalness: 0.8 }),
+    furn: new THREE.MeshStandardMaterial({ map: t.wood, color: 0x7d5f42, roughness: 0.75 }),
+    cloth: new THREE.MeshStandardMaterial({ color: 0x5a6672, roughness: 1 }),
+    crate: new THREE.MeshStandardMaterial({ map: t.wood, color: 0xa98a5c, roughness: 0.85 }),
   };
   return MAT;
 }
@@ -320,12 +389,14 @@ export function makeBuildings() {
     for (const [cat, list] of Object.entries(k.parts)) {
       if (!list.length) continue;
       const g = mergeGeometries(list.map((q) => { for (const a of Object.keys(q.attributes)) if (!['position', 'normal', 'uv'].includes(a)) q.deleteAttribute(a); return q; }));
-      const m = new THREE.Mesh(g, cat === 'wall' ? wallMat : mats[cat]);
+      const m = new THREE.Mesh(g, cat === 'wall' || cat === 'thin' ? wallMat : mats[cat]);
       m.castShadow = m.receiveShadow = true;
       meshes.push(m);
       solid.push(g);
     }
-    return { name: `${kind}_${i + 1}`, kind, size, meshes, solid: mergeGeometries(solid.map((g) => { const c = new THREE.BufferGeometry(); c.setAttribute('position', g.attributes.position); return c; })), doors: k.doors, ladders: k.ladders };
+    // The plaster partitions on their own too: a bullet goes through them (not the outer walls).
+    const thin = k.parts.thin.length ? mergeGeometries(k.parts.thin.map((g) => { const c = new THREE.BufferGeometry(); c.setAttribute('position', g.attributes.position); return c; })) : null;
+    return { name: `${kind}_${i + 1}`, kind, size, meshes, thin, solid: mergeGeometries(solid.map((g) => { const c = new THREE.BufferGeometry(); c.setAttribute('position', g.attributes.position); return c; })), doors: k.doors, ladders: k.ladders };
   });
 }
 export const doorMaterials = () => materials();
