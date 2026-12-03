@@ -5,7 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
-import { Ruins } from './world/ruins.js';
+import { Village } from './world/village.js';
 import { createTouchControls } from './ui/touch.js';
 import { createInventory } from './ui/inventory.js';
 import { Loot } from './world/loot.js';
@@ -186,8 +186,8 @@ function previewClip(name) {
 }
 
 const loader = new GLTFLoader();
-loader.setMeshoptDecoder(MeshoptDecoder); // the ruins are meshopt-compressed
-let ruins = null; // the ruined houses (solid), or null if they didn't load
+loader.setMeshoptDecoder(MeshoptDecoder);
+let ruins = null; // the village (solid): its houses, walls and yards, or null if it failed
 const setPct = (e) => {
   // Compressed downloads don't say their size: show how much has arrived instead.
   document.getElementById('loadPct').textContent = e.total ? Math.round((e.loaded / e.total) * 100) + '%' : (e.loaded / 1e6).toFixed(1) + ' MB';
@@ -221,10 +221,8 @@ Promise.all([
   loader.loadAsync('/models/armour.glb').then((g) => g.scene).catch(() => null),
   // The second gun, carried on the back.
   loader.loadAsync('/models/shotgun.glb').then((g) => { const m = g.scene.getObjectByName('shotgun') || g.scene; m.scale.multiplyScalar(SHOTGUN_SIZE); return m; }).catch(() => null),
-  // The map: ruined houses (more detail and a sharper texture on high graphics), and the simple
-  // copy they collide with. Without them the field stays empty.
-  Promise.all([loader.loadAsync(HD ? '/models/ruins-hd.glb' : '/models/ruins.glb'), loader.loadAsync('/models/ruins-col.glb')])
-    .then(([v, c]) => new Ruins(scene, v.scene, c.scene)).catch((e) => { console.warn('ruins', e); return null; }),
+  // The map: the village, built here (its textures stream in). Without it the field stays empty.
+  Promise.resolve().then(() => new Village(scene, { hd: HD })).catch((e) => { console.warn('village', e); return null; }),
 ]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun, map]) => {
   ruins = map;
   if (ruins) {
@@ -965,7 +963,7 @@ function updatePickups() {
   if (door) {
     const b = document.createElement('button');
     b.className = 'pickup door';
-    b.innerHTML = `<span class="pk-what">Door</span><span class="pk-act">${doorOpen ? 'Close' : 'Open'}</span>`;
+    b.innerHTML = `<span class="pk-what">${door.gate ? 'Gate' : 'Door'}</span><span class="pk-act">${doorOpen ? 'Close' : 'Open'}</span>`;
     const go = (e) => { e.preventDefault(); e.stopPropagation(); useDoor(door); };
     b.addEventListener('click', go);
     b.addEventListener('touchstart', go, { passive: false });
@@ -992,7 +990,20 @@ function pickUpNearest() {
 function nearDoor() {
   return ruins && mode === 'play' && !ctl.dead && !ctl.move ? ruins.doors.nearest(hero.root.position, 1.5) : null;
 }
+// Going up or down a ladder the rifle goes on the back (both hands on the rungs), and comes back
+// to the hands at the other end.
+let onLadder = false, drawAfterLadder = false;
+function ladderGun() {
+  const now = ctl.move?.kind === 'ladder';
+  if (now && !onLadder && hero.armed && hero.holster(true)) drawAfterLadder = true;
+  if (!now && onLadder && drawAfterLadder) { drawAfterLadder = false; hero.holster(false); }
+  onLadder = now;
+}
 function useDoor(door) {
+  // The left hand goes to the handle on this side.
+  const p = hero.root.position, h = door.pivot.localToWorld(new THREE.Vector3(door.w - 0.12, 1.0, 0.06));
+  const h2 = door.pivot.localToWorld(new THREE.Vector3(door.w - 0.12, 1.0, -0.06));
+  hero.reachFor(h.distanceToSquared(p) < h2.distanceToSquared(p) ? h : h2);
   ruins.doors.toggle(door, hero.root.position);
   buzz(10);
   shownPickups = null;
@@ -1285,6 +1296,7 @@ function updatePlay(dt) {
 
   _stepFrom.copy(hero.root.position);
   ctl.update(dt, yaw + Math.PI);
+  ladderGun();
   footsteps(dt);
   climbPrompt();
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
@@ -1449,7 +1461,7 @@ function fire(inp) {
       _up2.crossVectors(_side, base);
       shotDir.addScaledVector(_side, Math.cos(a) * r).addScaledVector(_up2, Math.sin(a) * r).normalize();
     }
-    // The first thing in the way: a wall or floor of the ruins, or the field.
+    // The first thing in the way: a wall or floor of the village, or the field.
     let hit = null, normal = UP_V;
     let far = 300;
     if (shotDir.y < -1e-3) far = Math.min(far, -muzzlePos.y / shotDir.y);
@@ -1500,7 +1512,7 @@ let stride = 0;
 function surfaceUnder(p) {
   if (!ruins) return 'grass';
   const hit = ruins.raycast(_stepO.set(p.x, p.y + 0.3, p.z), _stepDown, 0.6);
-  if (!hit) return 'grass';
+  if (!hit) return ruins.surfaceAt(p.x, p.z);
   if (hit.metal) return 'metal';
   return hit.normal.y < 0.93 ? 'rubble' : 'concrete';
 }

@@ -9,7 +9,7 @@ const RADIUS = 0.05;
 const STEP = 1 / 120; // fixed physics step, so the arc preview matches the real flight
 export const FUSE = 3.5; // seconds from release to explosion (quick throw)
 
-// The solid ruins (walls and floors it bounces off), if any.
+// The village (walls and floors it bounces off), if any.
 let world = null;
 export function setGrenadeWorld(w) { world = w; }
 const _from = new THREE.Vector3(), _d = new THREE.Vector3(), _vn = new THREE.Vector3();
@@ -22,7 +22,7 @@ function stepBody(g, dt) {
   _from.copy(p);
   p.addScaledVector(v, dt);
   let hit = false;
-  // A wall or floor of the ruins in the way: stop just in front of it and bounce off (losing more
+  // A wall or floor of the village in the way: stop just in front of it and bounce off (losing more
   // of the speed into the wall than along it).
   if (world) {
     _d.subVectors(p, _from);
@@ -109,7 +109,7 @@ export class Grenades {
       if (g.fuse <= 0) {
         this.scene.remove(g.mesh);
         const at = g.pos.clone().setY(Math.max(g.pos.y, 0.05));
-        // The scorch mark goes on the floor (or wall) right under it, if that's part of the ruins.
+        // The scorch mark goes on the floor (or wall) right under it, if that's part of the village.
         const under = world?.raycast(at, new THREE.Vector3(0, -1, 0), 1.5);
         this.effects.explode(at, camera, under && under.point.y > 0.02 ? under : null);
         this.onExplode?.(at); // damage

@@ -1,4 +1,4 @@
-// What is under a roof. A top-down map of the highest surface over every spot of the ruins
+// What is under a roof. A top-down map of the highest surface over every spot of the village
 // (worked out once from the collision mesh): anything below it is indoors. It is used to
 //  - darken the sky light (ambient) on whatever is inside, so rooms are dim and a hole in the
 //    roof lets a shaft of daylight in (the sun itself is already cut off by the shadows),

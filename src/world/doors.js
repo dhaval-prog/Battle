@@ -68,6 +68,15 @@ export class Doors {
     d.moving = true;
     this._sound(d, 'creak', 0.5);
   }
+  // Sets a door part open (frac of the way, away from `from`) at once, without a sound.
+  preset(d, from, frac) {
+    const now = this._dir(d, 0, _a), later = this._dir(d, 0.2, _b);
+    const tip = _c.copy(d.hinge).addScaledVector(now, d.w);
+    const side = later.sub(now).dot(_c.copy(from).sub(tip).setY(0));
+    d.angle = d.target = (side > 0 ? -OPEN : OPEN) * frac;
+    d.moving = false;
+    d.pivot.rotation.y = d.base + d.angle;
+  }
   close(d) {
     d.target = 0;
     d.moving = true;
@@ -75,6 +84,7 @@ export class Doors {
   }
   _sound(d, name, volume, rate = 1) {
     const p = _hit.copy(d.hinge).addScaledVector(this._dir(d, d.angle, _a), d.w / 2).setY(d.y0 + 1);
+    if (d.gate) { rate *= 0.62; volume *= 1.3; } // a steel gate: lower and louder
     play(name, { volume, rate: rate * (0.95 + Math.random() * 0.1), pos: p, camera: this.camera, wet: 0.2, echo: 0 });
   }
 

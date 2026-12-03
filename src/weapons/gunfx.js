@@ -53,7 +53,7 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-// What a hit kicks up: brown earth from the field, grey dust and chips of concrete from the ruins
+// What a hit kicks up: brown earth from the field, grey dust and chips of concrete from the walls
 // (walls and floors). at(d): a point d out from the surface; out(): a speed away from it.
 function surface(p, normal) {
   const ground = p.y < 0.02 && normal.y > 0.9;
@@ -117,7 +117,7 @@ export class GunFx {
     this.wisp = 0; // seconds of barrel smoke left
   }
 
-  // The solid ruins: spent casings land on their floors, chips fall onto them.
+  // The village: spent casings land on their floors, chips fall onto them.
   setWorld(world) {
     this.world = world;
     groundBelow = world ? (p) => world.groundAt(p.x, p.z, p.y + 0.05) : () => 0;
@@ -240,7 +240,7 @@ export class GunFx {
       c.pos.addScaledVector(c.vel, dt);
       c.q.multiply(_q.setFromEuler(new THREE.Euler(c.spin.x * dt, c.spin.y * dt, c.spin.z * dt))).normalize();
       const r = c.shell ? CASING_R * SHELL_SCALE.x : CASING_R;
-      const floor = this.world ? this.world.groundAt(c.pos.x, c.pos.z, c.pos.y + 0.3) : 0; // the field, or a floor of the ruins
+      const floor = this.world ? this.world.groundAt(c.pos.x, c.pos.z, c.pos.y + 0.3) : 0; // the field, or a floor of the village
       if (c.pos.y < floor + r) {
         c.pos.y = floor + r;
         if (c.bounces < 3 && Math.abs(c.vel.y) > 0.5) {

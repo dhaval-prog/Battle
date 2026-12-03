@@ -7,7 +7,7 @@
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
 import { SHELL_LOAD } from './character.js';
-import { STEP_UP, STEP_DOWN, RUNG } from '../world/ruins.js';
+import { STEP_UP, STEP_DOWN, RUNG } from '../world/village.js';
 
 const SPEED = { walk: 1.9, run: 4.6, sprint: 6.6, crouch: 1.7 };
 const GRAVITY = 18;
@@ -42,7 +42,7 @@ export class PlayerController {
     this.crouched = false;
     this.vy = 0;
     this.grounded = true;
-    this.world = null; // the solid ruins (walls, floors), if any
+    this.world = null; // the village (walls, floors), if any
     this.floorY = 0; // height of what the feet stand on (or would land on)
     this.busy = null; // name of a one-shot (grenade, landing, death) blocking locomotion
     this.reloading = null; // reload clip playing on the upper body (the legs keep moving), or 'shells'
@@ -96,7 +96,9 @@ export class PlayerController {
     const rise = l.top - p.y;
     const face = new THREE.Vector3(p.x + _f.x * Math.max(0, l.d - 0.32), 0, p.z + _f.z * Math.max(0, l.d - 0.32));
     const T = l.kind === 'vault' ? 0.5 + rise * 0.15 : 0.45 + rise * 0.35;
-    this.move = { kind: l.kind, t: 0, T, from: p.clone(), face, over: l.top + (l.kind === 'vault' ? 0.12 : 0.04), to: l.to };
+    // edge: the top of the wall's face, where the hands go.
+    const edge = new THREE.Vector3(p.x + _f.x * l.d, l.top, p.z + _f.z * l.d);
+    this.move = { kind: l.kind, t: 0, T, from: p.clone(), face, over: l.top + (l.kind === 'vault' ? 0.12 : 0.04), to: l.to, edge, dir: _f.clone() };
     this.busy = 'climb';
     this.vy = 0;
     this.c.play('jump_up', { fade: 0.08, once: true, timeScale: 1.2 / T });
@@ -134,6 +136,7 @@ export class PlayerController {
     if (m.kind !== 'ladder') {
       m.t += dt;
       const s = Math.min(1, m.t / m.T), k = 0.55; // up to the top by k of the way, then over
+      this.c.climbPose = { kind: m.kind, edge: m.edge, dir: m.dir, s };
       if (s < k) {
         const e = ease(s / k);
         p.x = m.from.x + (m.face.x - m.from.x) * e;
@@ -183,6 +186,7 @@ export class PlayerController {
       this.move = null; this.busy = null; this.grounded = false; this.vy = 0; this._peakY = p.y;
       return false;
     }
+    this.c.climbPose = { kind: 'ladder', foot: l.foot, dir: l.dir, y0: l.y0 }; // hands and feet on the rungs
     const v = Math.abs(inp.moveY) > 0.3 ? Math.sign(inp.moveY) * LADDER_SPEED : 0;
     p.x += (bx - p.x) * Math.min(1, dt * 12); p.z += (bz - p.z) * Math.min(1, dt * 12);
     p.y += v * dt;
@@ -206,6 +210,7 @@ export class PlayerController {
     const c = this.c;
     const inp = this.input;
     const root = c.root;
+    c.climbPose = null;
     if (this.dead) { this.state = 'dead'; this.move = null; return; }
     if (this.move) {
       if (this._updateMove(dt)) {

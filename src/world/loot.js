@@ -34,7 +34,7 @@ export class Loot {
       lay.position.set(-c.x, -box.min.y + 0.003, -c.z);
       holder.add(lay);
     }
-    holder.position.set(at.x, at.y ?? 0, at.z); // the field, or a floor of the ruins
+    holder.position.set(at.x, at.y ?? 0, at.z); // the field, or a floor of the village
     holder.rotation.y = yaw;
     this.scene.add(holder);
     const item = { id: nextId++, kind, label, data, obj: holder, at: holder.position.clone() };

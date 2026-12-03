@@ -102,7 +102,7 @@ export class Effects {
     this.items.push({ obj, life, age: 0, update, done });
   }
 
-  // surface: { point, normal } of a floor or wall of the ruins under it (else the mark is on the field).
+  // surface: { point, normal } of a floor or wall of the village under it (else the mark is on the field).
   explode(pos, camera, surface = null) {
     const P = (x = 0, y = 0, z = 0) => new THREE.Vector3(pos.x + x, pos.y + y, pos.z + z);
 
