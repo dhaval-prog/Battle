@@ -6,6 +6,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
 import { createTouchControls } from './ui/touch.js';
 import { createInventory } from './ui/inventory.js';
+import { Loot } from './world/loot.js';
 import { gearPictures } from './player/fitgear.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
@@ -213,38 +214,53 @@ Promise.all([
   ...['scope4x', 'helmet', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
   // Body armour, fitted to the soldier: the vest (level 1), plus combat gloves (level 2).
   loader.loadAsync('/models/armour.glb').then((g) => g.scene).catch(() => null),
-]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour]) => {
-  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, quality: HIGH ? 'high' : 'low' });
+  // The second gun, carried on the back.
+  loader.loadAsync('/models/shotgun.glb').then((g) => g.scene.getObjectByName('shotgun') || g.scene).catch(() => null),
+]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun]) => {
+  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: HIGH ? 'high' : 'low' });
   const armourPics = armour ? gearPictures(armour) : {};
+  // What a dropped item looks like on the ground.
+  lootModels = { helmet, gun, shotgun, grenade: grenadeModel, bandage, red: scope, '4x': scope4x, arm1: armourPics.vest, arm2: armourPics.vest && armourPics.gloves ? (() => {
+    const g = new THREE.Group();
+    g.add(armourPics.vest.clone());
+    const vs = new THREE.Box3().setFromObject(armourPics.vest).getSize(new THREE.Vector3());
+    const gl = armourPics.gloves.clone();
+    gl.position.set(vs.x * 0.75, 0, 0); // the gloves beside the vest
+    g.add(gl);
+    return g;
+  })() : null };
   setSight(settings.sight);
   // The helmet button only if the helmet loaded.
   document.body.classList.toggle('no-helmet', !hero.canToggleHelmet);
   grenades = new Grenades(scene, grenadeModel, effects);
   inventory = createInventory({
     renderer,
-    models: { gun, grenade: grenadeModel, helmet, scope, scope4x, armor: armourPics.vest, gloves: armourPics.gloves },
+    models: { gun, shotgun, grenade: grenadeModel, helmet, scope, scope4x, armor: armourPics.vest, gloves: armourPics.gloves },
     state: () => ({
       cash: vitals.cash, helmet: vitals.helmet, helmetOn: hero.helmetOn, hasHelmet: hero.canToggleHelmet,
-      armour: vitals.armour, armourLevel: hero.armourLevel, spareArmour: armourBag.spare, armourBusy: hero.armourBusy || !!ctl?.gearing, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight,
+      armour: vitals.armour, armourLevel: hero.armourLevel, spareArmour: armourBag.spare, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight, spareSight,
+      hasRifle: !hero.rifleGone, rifleOnBack: hero.holstered, hasShotgun: hero.hasBackGun,
     }),
     act: {
       helmet: () => toggleHelmet(),
-      sight: () => setSight(sight === 'red' ? '4x' : 'red'),
+      sight: () => swapSight(),
       // Wear the level in the backpack (the one worn, if any, goes into the backpack).
       armour: () => {
-        if (!armourBag.spare || hero.armourBusy || ctl?.gearing) return;
+        if (!armourBag.spare) return;
         const worn = hero.armourLevel;
         vitals.armourLevel = hero.setArmourLevel(armourBag.spare);
         armourBag.spare = worn;
         play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
         buzz(12);
       },
-      removeArmour: () => removeArmour(),
+      gun1: () => toggleHolster(),
       grenade: () => grenadeFromBag(),
       bandage: () => { toggleHeal(); return !!ctl?.healing; },
+      drop: (slot) => dropFromBag(slot),
     },
   });
   armourBag.spare = hero.vest && hero.gloves?.length ? 2 : 0; // wearing level 1, level 2 in the backpack
+  loot = new Loot(scene);
   inventory.onHide = () => { if (mode === 'play' && !isTouch && !paused) canvas.requestPointerLock?.(); };
   scene.add(hero.root);
   hero.mixer.update(0);
@@ -257,7 +273,13 @@ Promise.all([
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   grenades.onExplode = (at) => blast(at);
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
-  ctl.onGrenadeStart = () => hero.rifleTo('left');
+  // (With the rifle on the back it comes to the hands first; with no rifle the right hand just throws.)
+  ctl.onGrenadeStart = () => {
+    hero.handsBusy = true;
+    if (hero.rifleGone) return;
+    hero.drawNow();
+    hero.rifleTo('left');
+  };
   ctl.onGrenadeGrab = () => {
     heldGrenade = grenades.makeMesh();
     hero.holdInRightHand(heldGrenade);
@@ -275,7 +297,8 @@ Promise.all([
     heldGrenade = null;
   };
   ctl.onGrenadeEnd = () => {
-    hero.rifleTo('right');
+    hero.handsBusy = false;
+    if (!hero.rifleGone) hero.rifleTo('right');
     if (heldGrenade) { heldGrenade.removeFromParent(); heldGrenade = null; }
   };
   buildBrowser();
@@ -427,10 +450,11 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
-  if (!keys.has(e.code) && e.code === 'KeyV') setSight(sight === 'red' ? '4x' : 'red');
+  if (!keys.has(e.code) && e.code === 'KeyV') swapSight();
   if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
   if (!keys.has(e.code) && e.code === 'KeyK') toggleHelmet();
-  if (!keys.has(e.code) && e.code === 'KeyF') pickUpArmour();
+  if (!keys.has(e.code) && e.code === 'KeyF') pickUpNearest();
+  if (!keys.has(e.code) && e.code === 'Digit1') toggleHolster();
   if (PEEK_KEYS[e.code] && !keys.has(e.code)) {
     const d = PEEK_KEYS[e.code];
     peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; // hold: lean while held; tap: on / off
@@ -450,6 +474,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
   if (e.button === 2 && gren.down) { grenadeUp(true); return; } // right click cancels the grenade
   if (e.button === 0 && gren.latched) { grenadeUp(false); return; } // left click throws one taken from the bag
+  if (e.button === 0 && hero.holstered && !hero.rifleGone) { toggleHolster(); return; }
   if (ctl.dead) return;
   if (e.button === 0) ctl.input.fire = true;
   if (e.button === 2) ctl.input.aim = aimHold() ? true : !ctl.input.aim;
@@ -512,12 +537,13 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     lastButtonTouch = performance.now();
     buzz(12);
     if ((act === 'fire' || act === 'fireL') && gren.latched) grenadeUp(false); // throw the grenade taken from the bag
+    else if ((act === 'fire' || act === 'fireL') && hero.holstered && !hero.rifleGone) toggleHolster(); // rifle on the back: Fire takes it out
     else if (act === 'fire' || act === 'fireL') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
     else if (act === 'aim') ctl.input.aim = aimHold() ? true : !ctl.input.aim;
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
     else if (act === 'heal') toggleHeal();
     else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
-    else if (act === 'sight') setSight(sight === 'red' ? '4x' : 'red');
+    else if (act === 'sight') swapSight();
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
     else if (act === 'helmet') toggleHelmet();
     else if (act === 'bag') toggleBag();
@@ -599,7 +625,14 @@ function showAimUi(on) {
   cancelBtn.classList.toggle('hidden', !on);
   cancelBtn.classList.remove('hot');
   timerEl.classList.toggle('hidden', !on);
-  document.getElementById('grenadeHint').classList.toggle('hidden', !(on && gren.latched));
+  // From the bag: a Throw button, above and left of Fire.
+  throwBtn.classList.toggle('hidden', !(on && gren.latched));
+  if (on && gren.latched) {
+    const f = document.querySelector('.act.fire').getBoundingClientRect();
+    const fx = f.width ? f.left + f.width / 2 : innerWidth - 110, fy = f.width ? f.top + f.height / 2 : innerHeight - 110;
+    throwBtn.style.left = `${fx - 150}px`;
+    throwBtn.style.top = `${fy - 170}px`;
+  }
   document.body.classList.toggle('grenade-aim', on);
 }
 function grenadeDown() {
@@ -610,7 +643,11 @@ function grenadeDown() {
   return true;
 }
 // From the bag: the pin comes out and aiming starts straight away, without holding a button.
-// Fire (or a click) throws, the X puts it away.
+// The Throw button (or Fire, or a click) throws, the X puts it away.
+const throwBtn = document.getElementById('throwBtn');
+const throwNow = (e) => { e.preventDefault(); e.stopPropagation(); if (gren.latched) { grenadeUp(false); buzz(15); } };
+throwBtn.addEventListener('touchstart', throwNow, { passive: false });
+throwBtn.addEventListener('mousedown', throwNow);
 function grenadeFromBag() {
   if (!grenadeDown()) return false;
   gren.latched = true;
@@ -731,41 +768,121 @@ function toggleHeal() {
 
 // ---- helmet: off onto the right hip, or back on ----------------------------------------------
 // The helmet button takes it off (onto the belt) or puts it back on, straight away.
-// ---- body armour: worn (hero.armourLevel), the other level in the backpack, or on the ground --
-// Two sets: level 1 (the vest) and level 2 (vest and gloves). Long press in the bag: Remove,
-// and the character takes it off and throws it down; walk up to it and Pick up to wear it again.
+// ---- dropping things from the bag, and picking them up again ---------------------------------
+// Long press a tile in the bag and flick it out: that item is put down in front of the
+// character. Walk up to anything on the ground and a Pick up box shows for it; tapping it
+// puts it straight back (worn, in the hands or in the bag).
+// Body armour: two sets, level 1 (vest) and level 2 (vest and gloves): one worn
+// (hero.armourLevel), one in the backpack (armourBag.spare), or on the ground.
 const armourBag = { spare: 2 };
-const pickupBtn = document.getElementById('pickupBtn');
-function removeArmour() {
-  if (!ctl || ctl.dead || ctl.healing || ctl.gearing || ctl.reloading || ctl.busy || mode !== 'play' || hero.helmetBusy) return false;
-  if (gren.down) grenadeUp(true);
-  const dur = hero.startDoff();
-  if (!dur) return false;
-  ctl.startGear(dur);
+let spareSight = true; // the sight not on the rifle is in the backpack
+let loot = null, lootModels = {};
+const pickupsEl = document.getElementById('pickups');
+const NAMES = { helmet: 'Helmet', armour: 'Body armour', gun1: 'M416', gun2: 'M4 Super 90', grenades: 'Grenades', bandage: 'Bandages', sight: 'Sight' };
+function dropAt() {
+  // In front of the character, a little to one side, so things don't land on each other.
+  const ry = hero.root.rotation.y, n = loot.near(hero.root.position, 1.2).length;
+  const fwd = 0.7 + (n % 3) * 0.12, side = ((n % 2) ? 1 : -1) * (0.15 + 0.12 * n);
+  return new THREE.Vector3(hero.root.position.x + Math.sin(ry) * fwd + Math.cos(ry) * side, 0, hero.root.position.z + Math.cos(ry) * fwd - Math.sin(ry) * side);
+}
+function dropFromBag(slot) {
+  if (!loot || !ctl || ctl.dead || mode !== 'play') return false;
+  const at = dropAt(), yaw = hero.root.rotation.y + (Math.random() - 0.5) * 1.2;
+  const put = (kind, label, data, model, size) => loot.drop({ kind, label, data, model, at, yaw, size });
+  if (slot === 'helmet') {
+    if (!hero.canToggleHelmet || hero.helmetBusy || !hero.setHelmetCarried(false)) return false;
+    put('helmet', NAMES.helmet, { hp: vitals.helmet }, lootModels.helmet);
+  } else if (slot === 'armour' || slot === 'spareArmour') {
+    const level = slot === 'armour' ? hero.armourLevel : armourBag.spare;
+    if (!level) return false;
+    if (slot === 'armour') vitals.armourLevel = hero.setArmourLevel(0);
+    else armourBag.spare = 0;
+    put('armour', `${NAMES.armour} Lv ${level}`, { level }, lootModels[`arm${level}`], level === 2 ? 0.75 : 0.55);
+  } else if (slot === 'gun1') {
+    if (gren.down) grenadeUp(true);
+    if (hero.rifleGone || !hero.setRifleCarried(false)) return false;
+    ctl.input.aim = false;
+    put('gun1', NAMES.gun1, {}, lootModels.gun);
+  } else if (slot === 'gun2') {
+    if (!hero.hasBackGun) return false;
+    hero.setBackGun(null);
+    put('gun2', NAMES.gun2, {}, lootModels.shotgun);
+  } else if (slot === 'grenades') {
+    if (vitals.grenades <= 0 || gren.active) return false;
+    put('grenades', `${NAMES.grenades} ×${vitals.grenades}`, { n: vitals.grenades }, lootModels.grenade);
+    vitals.grenades = 0;
+  } else if (slot === 'bandage') {
+    if (vitals.bandages <= 0 || ctl.healing) return false;
+    put('bandage', `${NAMES.bandage} ×${vitals.bandages}`, { n: vitals.bandages }, lootModels.bandage);
+    vitals.bandages = 0;
+  } else if (slot === 'sight') {
+    if (!spareSight) return false;
+    const which = sight === '4x' ? 'red' : '4x';
+    spareSight = false;
+    put('sight', which === '4x' ? '4× scope' : '1× red dot', { which }, lootModels[which]);
+  } else return false;
   play('click', { volume: 0.4, rate: 0.6, wet: 0.05, echo: 0 });
+  buzz(15);
   return true;
 }
-function pickUpArmour() {
-  if (!hero?.pile || !ctl || ctl.dead || ctl.busy || ctl.gearing) return;
-  const level = hero.pile.level;
-  if (!hero.pickUpArmour()) return;
-  // Whatever is worn now goes into the backpack.
-  if (hero.armourLevel) armourBag.spare = hero.armourLevel;
-  hero.setArmourLevel(0);
-  hero.onArmourPickedUp = () => { vitals.armourLevel = hero.setArmourLevel(level); };
-  pickupBtn.classList.add('hidden');
+function pickUp(id) {
+  if (!loot || !ctl || ctl.dead) return;
+  const it = loot.items.find((x) => x.id === id);
+  if (!it) return;
+  // Can't take it just now (e.g. the helmet while one is still being handled): leave it there.
+  if (it.kind === 'helmet' && (!hero.helmetGone || hero.helmetBusy)) return;
+  if (it.kind === 'armour' && hero.armourLevel && armourBag.spare) return;
+  if (it.kind === 'gun1' && (!hero.rifleGone || hero.bandaging)) return;
+  if (it.kind === 'gun2' && hero.hasBackGun) return;
+  if (it.kind === 'sight' && spareSight) return;
+  loot.take(id);
+  const d = it.data;
+  if (it.kind === 'helmet') { hero.setHelmetCarried(true); vitals.helmet = d.hp; }
+  else if (it.kind === 'armour') {
+    if (!hero.armourLevel) vitals.armourLevel = hero.setArmourLevel(d.level); // worn if nothing is
+    else armourBag.spare = d.level; // else into the backpack
+  } else if (it.kind === 'gun1') hero.setRifleCarried(true);
+  else if (it.kind === 'gun2') hero.setBackGun(lootModels.shotgun);
+  else if (it.kind === 'grenades') vitals.grenades += d.n;
+  else if (it.kind === 'bandage') vitals.bandages += d.n;
+  else if (it.kind === 'sight') spareSight = true;
   play('click', { volume: 0.45, rate: 0.75, wet: 0.05, echo: 0 });
   buzz(15);
+  shownPickups = null;
 }
-pickupBtn.addEventListener('click', (e) => { e.stopPropagation(); pickUpArmour(); });
-pickupBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); pickUpArmour(); }, { passive: false });
-// The Pick up button shows while standing next to the armour on the ground.
-function updatePickup() {
-  const p = hero?.pile;
-  const near = !!p && p.state === 'rest' && !ctl.dead && !ctl.gearing && mode === 'play' && !inventory?.open
-    && Math.hypot(hero.root.position.x - p.at.x, hero.root.position.z - p.at.z) < 1.6;
-  if (near && pickupBtn.classList.contains('hidden')) pickupBtn.querySelector('[data-what]').textContent = p.level === 2 ? 'Body armour Lv 2' : 'Body armour Lv 1';
-  pickupBtn.classList.toggle('hidden', !near);
+// One Pick up box for each thing close by (up to three, nearest first).
+let shownPickups = null;
+function updatePickups() {
+  const near = loot && mode === 'play' && !ctl.dead && !inventory?.open ? loot.near(hero.root.position, 1.6).slice(0, 3) : [];
+  const key = near.map((it) => it.id).join(',');
+  if (key === shownPickups) return;
+  shownPickups = key;
+  pickupsEl.textContent = '';
+  for (const it of near) {
+    const b = document.createElement('button');
+    b.className = 'pickup';
+    b.innerHTML = '<span class="pk-what"></span><span class="pk-act">Pick up</span>';
+    b.querySelector('.pk-what').textContent = it.label;
+    const go = (e) => { e.preventDefault(); e.stopPropagation(); pickUp(it.id); };
+    b.addEventListener('click', go);
+    b.addEventListener('touchstart', go, { passive: false });
+    pickupsEl.appendChild(b);
+  }
+}
+function pickUpNearest() { const it = loot?.near(hero.root.position, 1.6)[0]; if (it) pickUp(it.id); }
+
+// ---- the rifle on the back (tap it in the bag), and back into the hands ------------------------
+function toggleHolster() {
+  if (!ctl || ctl.dead || mode !== 'play' || hero.rifleGone) return false;
+  if (hero.armed) {
+    if (ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
+    ctl.input.aim = false;
+    ctl.input.fire = false;
+    if (!hero.holster(true)) return false;
+  } else if (!hero.holster(false)) return false;
+  play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 });
+  buzz(10);
+  return true;
 }
 
 function toggleHelmet() {
@@ -836,6 +953,8 @@ const clock = new THREE.Clock();
 // ---- sights: red dot or 4x scope ------------------------------------------------------------
 let sight = 'red';
 const sightBtnTxt = document.querySelector('#actions [data-act="sight"] .sw-txt');
+// The other sight, if it is in the backpack.
+function swapSight() { if (spareSight) setSight(sight === 'red' ? '4x' : 'red'); }
 function setSight(name) {
   if (!hero) return;
   sight = hero.setSight(name === '4x' ? '4x' : 'red');
@@ -966,6 +1085,7 @@ function updateFocus(dt) {
 
 function updatePlay(dt) {
   const inp = ctl.input;
+  if (hero.holstered || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground
   // Keyboard or joystick -> camera-relative move input.
   let mx = 0, my = 0;
   if (keys.has('KeyW') || keys.has('ArrowUp')) my += 1;
@@ -1054,7 +1174,7 @@ function updatePlay(dt) {
   const up = hero.upper;
   vitals.helmetOn = hero.helmetOn; // a helmet on the belt protects nothing
   vitals.armourLevel = hero.armourLevel;
-  updatePickup();
+  updatePickups();
   inventory?.refresh(); // live counts while the bag is open
   hero.wounds?.setBlood(Math.min(1, 0.3 + (1 - vitals.hp / MAX_HP) * 0.8)); // more health lost, more blood
   hud.update(dt, {
@@ -1154,4 +1274,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };
+window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };

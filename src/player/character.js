@@ -51,7 +51,8 @@ const LEG_SPOTS = /Leg|Hips/;
 // Eye positions behind the red dot / the rear iron sight, in the rifle's frame (metres).
 const SIGHT_EYE = new THREE.Vector3(0, 0.183, -0.1);
 const IRON_EYE = new THREE.Vector3(0, 0.17, -0.12);
-const SCOPE4X_EYE = new THREE.Vector3(0, 0.204, 0.0);
+// The 4x scope: its size (share of the 16 cm model) and how far its mount sinks into the rail (m).
+const SCOPE4X = { scale: 0.72, sink: 0.003 };
 // Helmet in the head bone's frame: size factor on the 30 cm model and offset (metres).
 const HELMET = { scale: 1.12, pos: new THREE.Vector3(-0.004, 0.083, -0.012) };
 // A removed helmet hangs from the right of the belt, in the hips' frame (metres; +X is the left
@@ -62,6 +63,9 @@ const HELMET_HOOK = {
   helmetPos: new THREE.Vector3(-0.017, -0.17, 0), // hangs out past the thigh
   helmetQuat: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2),
 };
+// The second gun (shotgun, 1 m long, its middle at the origin): which way its barrel points
+// and where its grip is from the middle (metres, after turning), so it hangs like the rifle.
+const SHOTGUN = { flip: true, grip: new THREE.Vector3(0, 0.05, 0.2) };
 // Bandaging, in the upper spine's frame (metres; +X is the left side).
 const BAND = {
   bag: new THREE.Vector3(-0.07, 0.22, -0.14), // right hand over the shoulder, into the top of the bag
@@ -150,7 +154,7 @@ export class Character {
   // opts.helmet: worn on the head (front +Z); opts.bandage: the roll used when healing.
   // opts.head: names of the meshes hidden in first person (inside the head);
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
-  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, helmet = null, bandage = null, armour = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
+  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, helmet = null, bandage = null, armour = null, shotgun = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -234,6 +238,7 @@ export class Character {
     if (helmet) this._attachHelmet(helmet);
     this._attachArmour(armour);
     this._setupBandage(bandage);
+    this.setBackGun(shotgun);
     this._measureThrow();
     // High graphics: sharp textures at glancing angles (cloth, bag, helmet).
     if (quality === 'high') {
@@ -489,7 +494,7 @@ export class Character {
     if (w.ik > 0.01 && this.rifleHand === 'right') this._leftHandIK(w.ik);
     this._updateBandage(dt);
     this._updateHelmet(dt);
-    this._updateDoff(dt);
+    this._updateHolster(dt);
     this._updateHair(dt);
 
     if (this.flashTime > 0) {
@@ -661,11 +666,11 @@ export class Character {
     this.sight = name;
     if (this.scope) this.scope.visible = name === 'red';
     if (this.scope4x) this.scope4x.visible = name === '4x';
-    this._sightEye = name === '4x' ? SCOPE4X_EYE : this.scope ? SIGHT_EYE : null;
+    this._sightEye = name === '4x' ? this._scope4xEye : this.scope ? SIGHT_EYE : null;
     return name;
   }
   // Looking down the 4x scope, the view is the scope picture: hide the rifle.
-  hideRifle(on) { this.rifle.visible = !on; }
+  hideRifle(on) { this.rifle.visible = !on && !this.rifleGone; }
   // Where the rifle points (world direction).
   sightDir(out) { return out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); }
   // Hide the head (face, eyes, hair) while the camera is inside it.
@@ -700,214 +705,6 @@ export class Character {
   // The bag moves back by the vest's thickness when it is worn (k 0..1).
   _bagOnVest(k) {
     if (this._bagVest) this._bagModel.position.z = this._bagVest.z0 - this._bagVest.off * k;
-  }
-
-  // ---- taking the armour off, and picking it up again --------------------------------------
-  // The rifle goes on the back; with level 2 the hands meet in front and pull the gloves off
-  // each other; then both hands take the vest by its shoulders, lift it over the head and
-  // throw it down in front, where it lies (with the gloves) until picked up. Returns how long
-  // it takes (s), or 0 if it can't now.
-  startDoff() {
-    if (!this.vest || !this.armourLevel || this._doff || this._band || this._helm || this.rifleHand !== 'right' || this.pile) return 0;
-    const gloves = this.armourLevel === 2;
-    const v0 = gloves ? 1.15 : 0.35; // when the vest part starts
-    const dur = v0 + 2.0;
-    this.model.updateMatrixWorld(true);
-    this.bones.Spine2.attach(this.rifle);
-    this.rifleHand = 'sling';
-    this._doff = { t: 0, dur, v0, level: this.armourLevel, gloves, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() }, parts: [] };
-    return dur;
-  }
-  get armourBusy() { return !!this._doff || this.pile?.state === 'pickup'; }
-
-  // A rigid copy of a skinned piece as it is posed now, in a holder placed where it is (world).
-  _bake(sk) {
-    sk.updateMatrixWorld(true);
-    const g = sk.geometry.clone();
-    g.deleteAttribute('skinIndex');
-    g.deleteAttribute('skinWeight');
-    const pos = g.attributes.position, v = new THREE.Vector3();
-    for (let i = 0; i < pos.count; i++) {
-      sk.getVertexPosition(i, v).applyMatrix4(sk.matrixWorld);
-      pos.setXYZ(i, v.x, v.y, v.z);
-    }
-    g.computeVertexNormals();
-    g.computeBoundingBox();
-    const c = g.boundingBox.getCenter(new THREE.Vector3());
-    g.translate(-c.x, -c.y, -c.z);
-    g.computeBoundingSphere();
-    const m = new THREE.Mesh(g, sk.material);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    const holder = new THREE.Group();
-    holder.position.copy(c);
-    holder.userData.yaw0 = this.root.rotation.y; // the copy's axes are the world's as it was worn
-    holder.add(m);
-    this.root.parent.add(holder);
-    return holder;
-  }
-
-  // Let go of a piece: it falls onto the ground at `rest` (root frame, metres), turned by
-  // `flat` from how it was worn (facing the way the body faced).
-  _dropPart(holder, rest, flat) {
-    holder.parent.updateMatrixWorld(true);
-    this.root.parent.attach(holder);
-    const size = holder.children[0].geometry.boundingBox.getSize(new THREE.Vector3());
-    const at = this.root.localToWorld(rest.clone());
-    const yaw = this.root.rotation.y + (Math.random() - 0.5) * 0.6;
-    const q = new THREE.Quaternion().setFromAxisAngle(UP, yaw).multiply(flat).multiply(_q3.setFromAxisAngle(UP, -holder.userData.yaw0));
-    // Height of its middle above the ground when lying that way.
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q.clone().invert());
-    at.y = Math.abs(up.x) * size.x / 2 + Math.abs(up.y) * size.y / 2 + Math.abs(up.z) * size.z / 2 + 0.005;
-    return { holder, t: 0, p0: holder.position.clone(), q0: holder.quaternion.clone(), p1: at, q1: q };
-  }
-
-  _updateDoff(dt) {
-    this._updatePile(dt);
-    const d = this._doff;
-    if (!d) return;
-    d.t += dt;
-    const T = d.t, D = d.dur;
-    const ss = (a, c, v) => { const k = THREE.MathUtils.clamp((v - a) / (c - a), 0, 1); return k * k * (3 - 2 * k); };
-    const spine = this.bones.Spine2;
-    const sc = spine.getWorldScale(_b1).x;
-    const P = (x, y, z, out) => spine.localToWorld(out.set(x, y, z).divideScalar(sc));
-    const Dir = (x, y, z, out) => out.set(x, y, z).transformDirection(spine.matrixWorld);
-    const L = [this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand];
-    const R = [this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand];
-    const lt = new THREE.Vector3(), rt = new THREE.Vector3(), lp = new THREE.Vector3(), rp = new THREE.Vector3();
-    let w = 0;
-
-    // Gloves: hands together in front, each pulls the other's glove off and drops it.
-    if (d.gloves && T < 1.1) {
-      w = Math.min(ss(0.15, 0.45, T), 1 - ss(0.95, 1.1, T));
-      const apart = ss(0.6, 0.9, T);
-      P(0.03 + apart * 0.22, -0.08, 0.3 - apart * 0.04, lt);
-      P(-0.03 - apart * 0.22, -0.08, 0.3 - apart * 0.04, rt);
-      Dir(1, -0.8, -0.2, lp).normalize();
-      Dir(-1, -0.8, -0.2, rp).normalize();
-      if (!d.glovesOff && T >= 0.6) {
-        d.glovesOff = true;
-        for (const g of this.gloves) {
-          const h = this._bake(g);
-          // The left glove goes with the right hand and the other way round.
-          (/left/i.test(g.name) ? this.bones.RightHand : this.bones.LeftHand).attach(h);
-          d.parts.push({ h, kind: 'glove', left: /left/i.test(g.name) });
-          g.visible = false;
-        }
-      }
-      if (d.glovesOff && !d.glovesDropped && T >= 0.9) {
-        d.glovesDropped = true;
-        for (const p of d.parts) if (p.kind === 'glove') p.fall = this._dropPart(p.h, new THREE.Vector3(p.left ? -0.12 : -0.6, 0, p.left ? 0.55 : 0.4), new THREE.Quaternion());
-      }
-    }
-
-    // Vest: hands to its shoulders, lift it over the head, then throw it down in front.
-    const tv = T - d.v0;
-    if (tv >= -0.1) {
-      const wv = Math.min(ss(-0.1, 0.3, tv), 1 - ss(1.25, 1.6, tv));
-      w = Math.max(w, wv);
-      const lift = ss(0.35, 0.95, tv), fwd = ss(0.95, 1.25, tv);
-      if (!d.vest && tv >= 0.35) {
-        const h = this._bake(this.vest);
-        // Lifted in the upper spine's frame; the hands hold its shoulders.
-        spine.attach(h);
-        d.vest = { h, pos0: h.position.clone(), quat0: h.quaternion.clone(), gripL: h.worldToLocal(P(0.11, 0.17, 0.09, new THREE.Vector3())), gripR: h.worldToLocal(P(-0.11, 0.17, 0.09, new THREE.Vector3())) };
-        d.parts.push({ h, kind: 'vest' });
-        this.vest.visible = false;
-        this.armourLevel = 0;
-      }
-      if (!d.vest) {
-        P(0.11, 0.17, 0.09, lt); P(-0.11, 0.17, 0.09, rt);
-        Dir(1, -0.3, -0.3, lp).normalize(); Dir(-1, -0.3, -0.3, rp).normalize();
-      } else if (!d.vest.fall) {
-        const v = d.vest;
-        // Over the head and a little forward, then out to the front right, tipping forward.
-        const off = _b2.set(-0.22 * fwd, 0.5 * lift - 0.35 * fwd, 0.12 * lift + 0.35 * fwd).divideScalar(sc);
-        v.h.position.copy(v.pos0).add(off);
-        v.h.quaternion.copy(v.quat0).premultiply(_q1.setFromAxisAngle(_b3.set(1, 0, 0), 0.9 * fwd));
-        v.h.updateMatrixWorld(true);
-        v.h.localToWorld(lt.copy(v.gripL));
-        v.h.localToWorld(rt.copy(v.gripR));
-        Dir(1, -0.3 + lift * 0.6, -0.3, lp).normalize();
-        Dir(-1, -0.3 + lift * 0.6, -0.3, rp).normalize();
-        this._bagOnVest(1 - ss(0.35, 0.8, tv));
-        if (tv >= 1.25) {
-          // On its back, front up.
-          v.fall = this._dropPart(v.h, new THREE.Vector3(-0.35, 0, 0.62), new THREE.Quaternion().setFromAxisAngle(_b3.set(1, 0, 0), -Math.PI / 2));
-          d.parts.find((p) => p.kind === 'vest').fall = v.fall;
-        }
-      } else if (d.vest?.fall) {
-        // Hands back down while it falls.
-        P(0.12, -0.25, 0.3, lt); P(-0.12, -0.25, 0.3, rt);
-        Dir(1, -1, 0, lp).normalize(); Dir(-1, -1, 0, rp).normalize();
-      }
-    }
-    if (w > 0.005) {
-      this._armIK(...L, lt, lp, w);
-      this._armIK(...R, rt, rp, w);
-    }
-    // Pieces falling to the ground.
-    for (const p of d.parts) if (p.fall) this._fall(p.fall, dt);
-
-    // Rifle: onto the back, and back into the hands at the end.
-    const sling = this._slingPose(sc);
-    if (T < D - 0.45) this._poseRifle(d.from, sling, ss(0, 0.4, T));
-    else this._poseRifle(sling, this._rifleInHandPose(), ss(D - 0.45, D, T));
-
-    if (T >= D) {
-      for (const p of d.parts) if (p.fall) { p.fall.t = 1; this._fall(p.fall, 0); }
-      // What lies on the ground: picked up by standing next to it.
-      const vp = d.parts.find((p) => p.kind === 'vest');
-      this.pile = { level: d.level, parts: d.parts.map((p) => p.h), at: vp ? vp.h.position.clone().setY(0) : this.root.position.clone(), state: 'rest' };
-      this._doff = null;
-      this.rifleHand = 'left'; // so rifleTo puts it back in the right hand
-      this.rifleTo('right');
-      this.onArmourDropped?.(this.pile);
-    }
-  }
-
-  // A dropped piece flying from the hand to where it lies (0.55 s), with a small bounce.
-  _fall(f, dt) {
-    f.t = Math.min(1, f.t + dt / 0.55);
-    const k = f.t;
-    const e = k * k; // falls faster and faster
-    f.holder.position.lerpVectors(f.p0, f.p1, e);
-    f.holder.position.y += Math.sin(Math.PI * k) * 0.15 + (k > 0.85 ? Math.sin((k - 0.85) / 0.15 * Math.PI) * 0.02 : 0);
-    f.holder.quaternion.slerpQuaternions(f.q0, f.q1, Math.min(1, k * 1.25));
-  }
-
-  // Walk up and pick it up: the pieces fly up to the chest and the armour is worn again.
-  pickUpArmour() {
-    const p = this.pile;
-    if (!p || p.state !== 'rest' || this._doff || this._band || this._helm) return false;
-    p.state = 'pickup';
-    p.t = 0;
-    p.from = p.parts.map((h) => ({ pos: h.position.clone(), quat: h.quaternion.clone(), scale: h.scale.clone() }));
-    return true;
-  }
-  _updatePile(dt) {
-    const p = this.pile;
-    if (!p || p.state !== 'pickup') return;
-    p.t += dt;
-    const k = Math.min(1, p.t / 0.45);
-    const chest = this.bones.Spine2.getWorldPosition(_b5);
-    p.parts.forEach((h, i) => {
-      h.position.lerpVectors(p.from[i].pos, chest, k * k);
-      h.scale.copy(p.from[i].scale).multiplyScalar(1 - 0.6 * k);
-    });
-    // The left hand reaches out to take it.
-    const w = Math.sin(Math.PI * k) * 0.8;
-    if (this.rifleHand === 'right' && w > 0.01) {
-      const target = _b6.copy(p.from[0].pos).lerp(chest, 0.6);
-      this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, target, _b7.set(0, -1, 0), w);
-    }
-    if (k >= 1) {
-      for (const h of p.parts) { h.removeFromParent(); h.children[0].geometry.dispose(); }
-      this.pile = null;
-      this.setArmourLevel(p.level);
-      this.onArmourPickedUp?.(p.level);
-    }
   }
 
   // A random spot on the body (world), weighted; lowDown favours the legs (grenade fragments).
@@ -1012,7 +809,14 @@ export class Character {
   _attachScope4x(scope) {
     const s = scope.clone();
     s.rotation.y = Math.PI / 2; // its -X (the objective) along the barrel (+Z)
-    s.position.set(0, 0.137 + 0.057, 0.15); // mount flush on the rail top
+    s.scale.setScalar(SCOPE4X.scale); // a compact scope: about 11.5 cm long
+    s.position.set(0, 0, 0.15);
+    s.updateMatrixWorld(true);
+    // Its mount sits a few mm down into the rail (top at 0.137), so it is clearly fixed to the rifle.
+    const box = new THREE.Box3().setFromObject(s);
+    s.position.y = 0.137 - SCOPE4X.sink - box.min.y;
+    // The eye on the scope's optical axis (just above the middle of its height).
+    this._scope4xEye = new THREE.Vector3(0, s.position.y + (box.min.y + box.max.y) / 2 + 0.01 * SCOPE4X.scale, 0.15 - 0.15 * SCOPE4X.scale);
     s.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;
@@ -1070,10 +874,10 @@ export class Character {
 
   // Start the animation; `dur` is how long the bandage takes (s).
   startBandage(dur) {
-    if (!this._wrap || this._band || this._helm || this._doff || this.rifleHand !== 'right') return;
+    if (!this._wrap || this._band || this._helm || this._hol || (this.rifleHand !== 'right' && this.rifleHand !== 'holster')) return;
     const spine = this.bones.Spine2;
     this.model.updateMatrixWorld(true);
-    spine.attach(this.rifle); // keeps its place; it now moves with the body
+    spine.attach(this.rifle); // keeps its place; it now moves with the body (already there if on the back)
     this.rifleHand = 'sling';
     const bagAt = BAND.bag, bagPole = BAND.bagPole;
     this._band = { t: 0, dur, abortT: -1, bagAt, bagPole, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
@@ -1159,19 +963,103 @@ export class Character {
       if (!aborting) wrap.hold = 12; // the wrap stays on for a while
       this._band = null;
       this.bandageRoll.visible = false;
-      this.rifleHand = 'left'; // so rifleTo puts it back in the right hand
-      this.rifleTo('right');
+      if (this.rifleGone) this.rifleHand = 'holster'; // no rifle to take back: hands stay empty
+      else {
+        this.rifleHand = 'left'; // so rifleTo puts it back in the right hand
+        this.rifleTo('right');
+      }
     }
   }
 
-  // Rifle on the right of the back, barrel pointing straight up.
-  _slingPose(sc) {
+  // A gun on the back, on the right (or the left: side -1), barrel pointing straight up.
+  // Default: the M416's slot, the one the second gun doesn't take.
+  _slingPose(sc, side = this._rifleSlot()) {
     // Barrel at the sky: world up seen from the spine (so it stays upright however the body leans).
     const spine = this.bones.Spine2;
     const z = _b2.set(0, 1, 0).applyQuaternion(spine.getWorldQuaternion(_q3).invert()).add(BAND.slingLean).normalize();
     const y = _b3.set(0, 0, -1).addScaledVector(z, z.z).normalize(); // top of the rifle faces away from the back
     const x = _b5.crossVectors(y, z);
-    return { pos: BAND.slingPos.clone().divideScalar(sc), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)), scale: new THREE.Vector3().setScalar(1 / sc) };
+    const pos = BAND.slingPos.clone();
+    pos.x *= side;
+    return { pos: pos.divideScalar(sc), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)), scale: new THREE.Vector3().setScalar(1 / sc) };
+  }
+  // Which side of the back the rifle goes on: the right, unless the second gun is there.
+  _rifleSlot() { return this.backGun?.visible ? -1 : 1; }
+
+  // ---- the second gun on the back, and putting the rifle on the back ------------------------
+  // The second gun (shotgun) is carried on the right of the back, barrel up, like the rifle
+  // while bandaging. null takes it away.
+  setBackGun(model) {
+    const spine = this.bones.Spine2;
+    if (!spine) return;
+    if (!this.backGun) {
+      this.backGun = new THREE.Group(); // its frame: grip at the origin, barrel +Z, top +Y (as the rifle)
+      spine.add(this.backGun);
+    }
+    if (model && !this.backGun.children.length) {
+      const g = model.clone();
+      g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      // Modelled with the barrel towards -Z and its middle at the origin: turned round, grip at the origin.
+      g.rotation.y = SHOTGUN.flip ? Math.PI : 0;
+      g.position.copy(SHOTGUN.grip);
+      this.backGun.add(g);
+    }
+    this.backGun.visible = !!model && this.backGun.children.length > 0;
+    this._poseBackGun();
+  }
+  get hasBackGun() { return !!this.backGun?.visible; }
+  _poseBackGun() {
+    if (!this.backGun?.visible) return;
+    const p = this._slingPose(this.bones.Spine2.getWorldScale(_b1).x, 1);
+    this.backGun.position.copy(p.pos);
+    this.backGun.quaternion.copy(p.quat);
+    this.backGun.scale.copy(p.scale);
+  }
+
+  // Rifle onto the back (the free side) with the hands down by the sides, or back into the hands.
+  get holstered() { return this.rifleHand === 'holster' || !!this._hol; }
+  get armed() { return this.rifleHand === 'right' && !this._hol; }
+  holster(on) {
+    if (this._band || this._helm || this._hol || this.rifleGone) return false;
+    if (on && this.rifleHand !== 'right') return false;
+    if (!on && this.rifleHand !== 'holster') return false;
+    this.model.updateMatrixWorld(true);
+    if (on) { this.bones.Spine2.attach(this.rifle); this.rifleHand = 'holster'; }
+    this._hol = { t: 0, on, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
+    return true;
+  }
+  // Straight into the hands, no animation (a grenade or a reload needs them now).
+  drawNow() {
+    if (this.rifleHand !== 'holster' || this.rifleGone) return;
+    this._hol = null;
+    this.rifleHand = 'left'; // so rifleTo puts it back in the right hand
+    this.rifleTo('right');
+  }
+  _updateHolster(dt) {
+    this._poseBackGun();
+    const h = this._hol;
+    if (this.rifleHand !== 'holster' && !h) return;
+    const spine = this.bones.Spine2;
+    const sc = spine.getWorldScale(_b1).x;
+    const ss = (a, c, v) => { const k = THREE.MathUtils.clamp((v - a) / (c - a), 0, 1); return k * k * (3 - 2 * k); };
+    let k = 1; // 1: on the back
+    if (h) {
+      h.t += dt;
+      const D = 0.4;
+      k = ss(0, D, h.t);
+      if (h.on) this._poseRifle(h.from, this._slingPose(sc), k);
+      else { this._poseRifle(h.from, this._rifleInHandPose(), k); k = 1 - k; }
+      if (h.t >= D) {
+        this._hol = null;
+        if (!h.on) { this.rifleHand = 'left'; this.rifleTo('right'); return; }
+      }
+    } else this._poseRifle(this._slingPose(sc), this._slingPose(sc), 0);
+    // Empty hands: arms down by the sides (not while throwing a grenade).
+    if (this.handsBusy) return;
+    const P = (v, out) => spine.localToWorld(out.copy(v).divideScalar(sc));
+    const Dir = (v, out) => out.copy(v).transformDirection(spine.matrixWorld);
+    this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, P(BAND.leftRest, _b2), Dir(BAND.leftRestPole, _b3).normalize(), k);
+    this._armIK(this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand, P(_b4.copy(BAND.leftRest).multiply(_b5.set(-1, 1, 1)), _b6), Dir(_b7.copy(BAND.leftRestPole).multiply(_b5.set(-1, 1, 1)), _b8).normalize(), k);
   }
   // Where the rifle sits in the right hand, in the upper spine's frame.
   _rifleInHandPose() {
@@ -1231,6 +1119,7 @@ export class Character {
     this.helmet = g;
     this.helmetOn = true;
     this._helmetHome = { pos: g.position.clone(), quat: g.quaternion.clone() };
+    this.helmetGone = false;
     // The hair would poke through the shell.
     for (const m of this._headMeshes ?? []) if (/hair/i.test(m.name)) { m.userData.underHelmet = true; m.visible = false; }
     this._setupHelmetHook();
@@ -1258,11 +1147,51 @@ export class Character {
     this._hook = { hook, swing, parts: [ring, strap], ang: new THREE.Vector2(), vel: new THREE.Vector2(), lastPos: null, lastVel: new THREE.Vector3() };
   }
 
-  get canToggleHelmet() { return !!this.helmet; }
+  get canToggleHelmet() { return !!this.helmet && !this.helmetGone; }
+  // Helmet dropped on the ground (gone from the head and the belt), or straight back on the head.
+  setHelmetCarried(on) {
+    const g = this.helmet;
+    if (!g || this._helm || on === !this.helmetGone) return false;
+    this.helmetGone = !on;
+    if (on) {
+      const head = this.bones.Head;
+      head.add(g);
+      g.scale.setScalar(1 / head.getWorldScale(_b1).x);
+      g.position.copy(this._helmetHome.pos);
+      g.quaternion.copy(this._helmetHome.quat);
+      this.helmetOn = true;
+      this._setHairUnderHelmet(true);
+      g.visible = !this._fp;
+    } else {
+      g.visible = false;
+      this.helmetOn = false;
+      this._setHairUnderHelmet(false);
+      for (const o of this._hook?.parts ?? []) o.visible = false; // nothing left on the belt hook
+    }
+    return true;
+  }
+
+  // The rifle dropped on the ground (hands empty, like with it on the back), or given back
+  // straight into the hands.
+  setRifleCarried(on) {
+    if (this._band || this._helm || this._hol) return false;
+    if (!on) {
+      if (this.rifleHand === 'right') { this.model.updateMatrixWorld(true); this.bones.Spine2.attach(this.rifle); this.rifleHand = 'holster'; }
+      if (this.rifleHand !== 'holster') return false;
+      this.rifle.visible = false;
+      this.rifleGone = true;
+    } else {
+      if (!this.rifleGone) return false;
+      this.rifleGone = false;
+      this.rifle.visible = true;
+      this.drawNow();
+    }
+    return true;
+  }
   get helmetBusy() { return !!this._helm; }
   // Take the helmet off (onto the hip) or put it back on, with the left hand. Returns false if it can't now.
   toggleHelmet() {
-    if (!this.helmet || this._helm || this._band || this._doff || this.rifleHand !== 'right') return false;
+    if (!this.helmet || this._helm || this._band || this.rifleHand !== 'right') return false;
     this._helm = { t: 0, off: this.helmetOn, held: false, placed: false, from: null };
     return true;
   }
