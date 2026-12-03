@@ -78,7 +78,7 @@ export function createHud() {
       text('[data-gcount]', String(v.grenades));
       text('[data-bcount]', String(v.bandages));
       ammoHud.classList.toggle('empty', v.mag === 0);
-      reloadBtn.classList.toggle('low', v.mag > 0 && v.mag <= MAG * 0.3);
+      reloadBtn.classList.toggle('low', v.mag > 0 && v.mag <= (v.magSize ?? MAG) * 0.3);
       reloadBtn.classList.toggle('empty', v.mag === 0);
       reloadBtn.classList.toggle('used-up', v.reserve === 0 && s.reloadP == null);
       grenBtn.classList.toggle('used-up', v.grenades === 0 && s.cook == null);

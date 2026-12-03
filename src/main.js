@@ -19,7 +19,7 @@ import { settings, saveSettings } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
-import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
+import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
@@ -239,7 +239,7 @@ Promise.all([
     state: () => ({
       cash: vitals.cash, helmet: vitals.helmet, helmetOn: hero.helmetOn, hasHelmet: hero.canToggleHelmet,
       armour: vitals.armour, armourLevel: hero.armourLevel, spareArmour: armourBag.spare, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight, spareSight,
-      hasRifle: !hero.rifleGone, rifleOnBack: hero.holstered, hasShotgun: hero.hasBackGun,
+      guns: { m416: gunInfo('m416'), shotgun: gunInfo('shotgun') },
     }),
     act: {
       helmet: () => toggleHelmet(),
@@ -253,7 +253,8 @@ Promise.all([
         play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
         buzz(12);
       },
-      gun1: () => toggleHolster(),
+      gun1: () => gunTap('m416'),
+      gun2: () => gunTap('shotgun'),
       grenade: () => grenadeFromBag(),
       bandage: () => { toggleHeal(); return !!ctl?.healing; },
       drop: (slot) => dropFromBag(slot),
@@ -454,7 +455,8 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
   if (!keys.has(e.code) && e.code === 'KeyK') toggleHelmet();
   if (!keys.has(e.code) && e.code === 'KeyF') pickUpNearest();
-  if (!keys.has(e.code) && e.code === 'Digit1') toggleHolster();
+  if (!keys.has(e.code) && e.code === 'Digit1') gunTap('m416');
+  if (!keys.has(e.code) && e.code === 'Digit2') gunTap('shotgun');
   if (PEEK_KEYS[e.code] && !keys.has(e.code)) {
     const d = PEEK_KEYS[e.code];
     peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; // hold: lean while held; tap: on / off
@@ -474,7 +476,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
   if (e.button === 2 && gren.down) { grenadeUp(true); return; } // right click cancels the grenade
   if (e.button === 0 && gren.latched) { grenadeUp(false); return; } // left click throws one taken from the bag
-  if (e.button === 0 && hero.holstered && !hero.rifleGone) { toggleHolster(); return; }
+  if (e.button === 0 && handsEmpty()) { toggleHolster(); return; }
   if (ctl.dead) return;
   if (e.button === 0) ctl.input.fire = true;
   if (e.button === 2) ctl.input.aim = aimHold() ? true : !ctl.input.aim;
@@ -500,7 +502,7 @@ addEventListener('mousemove', (e) => {
 // Aim: 'tap' turns it on and off, 'hold' aims while held. Default: tap on phones, hold on a mouse.
 const aimHold = () => (settings.aimMode ?? (isTouch ? 'tap' : 'hold')) === 'hold';
 // Turning is slower while aiming (Settings: aim sensitivity).
-const lookScale = () => (ctl?.input.aim ? settings.aimSens * (ads > 0.5 ? SIGHTS[sight].sens : 1) : 1);
+const lookScale = () => (ctl?.input.aim ? settings.aimSens * (ads > 0.5 ? SIGHTS[viewSight()].sens : 1) : 1);
 
 // ---- input: touch -------------------------------------------------------------------------
 const touch = createTouchControls(canvas, {
@@ -537,7 +539,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     lastButtonTouch = performance.now();
     buzz(12);
     if ((act === 'fire' || act === 'fireL') && gren.latched) grenadeUp(false); // throw the grenade taken from the bag
-    else if ((act === 'fire' || act === 'fireL') && hero.holstered && !hero.rifleGone) toggleHolster(); // rifle on the back: Fire takes it out
+    else if ((act === 'fire' || act === 'fireL') && handsEmpty()) toggleHolster(); // rifle on the back: Fire takes it out
     else if (act === 'fire' || act === 'fireL') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
     else if (act === 'aim') ctl.input.aim = aimHold() ? true : !ctl.input.aim;
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
@@ -798,15 +800,14 @@ function dropFromBag(slot) {
     if (slot === 'armour') vitals.armourLevel = hero.setArmourLevel(0);
     else armourBag.spare = 0;
     put('armour', `${NAMES.armour} Lv ${level}`, { level }, lootModels[`arm${level}`], level === 2 ? 0.75 : 0.55);
-  } else if (slot === 'gun1') {
-    if (gren.down) grenadeUp(true);
-    if (hero.rifleGone || !hero.setRifleCarried(false)) return false;
-    ctl.input.aim = false;
-    put('gun1', NAMES.gun1, {}, lootModels.gun);
-  } else if (slot === 'gun2') {
-    if (!hero.hasBackGun) return false;
-    hero.setBackGun(null);
-    put('gun2', NAMES.gun2, {}, lootModels.shotgun);
+  } else if (slot === 'gun1' || slot === 'gun2') {
+    const name = slot === 'gun1' ? 'm416' : 'shotgun';
+    const inHands = hero.gunPlace(name) === 'hand';
+    if (inHands && gren.down) grenadeUp(true);
+    if (inHands && (ctl.reloading || hero.bandaging)) return false;
+    if (!hero.dropGun(name)) return false;
+    if (inHands) ctl.input.aim = false;
+    put(slot, NAMES[slot], {}, lootModels[slot === 'gun1' ? 'gun' : 'shotgun']);
   } else if (slot === 'grenades') {
     if (vitals.grenades <= 0 || gren.active) return false;
     put('grenades', `${NAMES.grenades} ×${vitals.grenades}`, { n: vitals.grenades }, lootModels.grenade);
@@ -832,8 +833,7 @@ function pickUp(id) {
   // Can't take it just now (e.g. the helmet while one is still being handled): leave it there.
   if (it.kind === 'helmet' && (!hero.helmetGone || hero.helmetBusy)) return;
   if (it.kind === 'armour' && hero.armourLevel && armourBag.spare) return;
-  if (it.kind === 'gun1' && (!hero.rifleGone || hero.bandaging)) return;
-  if (it.kind === 'gun2' && hero.hasBackGun) return;
+  if ((it.kind === 'gun1' || it.kind === 'gun2') && (hero.gunPlace(it.kind === 'gun1' ? 'm416' : 'shotgun') !== 'ground' || hero.bandaging)) return;
   if (it.kind === 'sight' && spareSight) return;
   loot.take(id);
   const d = it.data;
@@ -841,8 +841,7 @@ function pickUp(id) {
   else if (it.kind === 'armour') {
     if (!hero.armourLevel) vitals.armourLevel = hero.setArmourLevel(d.level); // worn if nothing is
     else armourBag.spare = d.level; // else into the backpack
-  } else if (it.kind === 'gun1') hero.setRifleCarried(true);
-  else if (it.kind === 'gun2') hero.setBackGun(lootModels.shotgun);
+  } else if (it.kind === 'gun1' || it.kind === 'gun2') hero.returnGun(it.kind === 'gun1' ? 'm416' : 'shotgun');
   else if (it.kind === 'grenades') vitals.grenades += d.n;
   else if (it.kind === 'bandage') vitals.bandages += d.n;
   else if (it.kind === 'sight') spareSight = true;
@@ -871,9 +870,35 @@ function updatePickups() {
 }
 function pickUpNearest() { const it = loot?.near(hero.root.position, 1.6)[0]; if (it) pickUp(it.id); }
 
-// ---- the rifle on the back (tap it in the bag), and back into the hands ------------------------
+// ---- the guns: on the back (tap one in the bag), into the hands, swapped -----------------------
+// Where a gun is, for the bag: 'hand', 'back' or 'ground', and its rounds.
+function gunInfo(name) {
+  let at = hero.gunPlace(name);
+  if (at === 'hand' && hero.holstered) at = 'back';
+  const a = name === vitals.gun ? vitals : vitals.stash[name] ?? GUN_AMMO[name];
+  return { at, ammo: a.mag + a.reserve };
+}
+// Nothing in the hands, but a gun to take: Fire takes it out.
+const handsEmpty = () => (hero.holstered && !hero.rifleGone) || (hero.rifleGone && hero.hasBackGun);
+// Tapping a gun in the bag: the one of the hands goes on the back or comes out; the other one is
+// swapped in (the one in the hands goes on the back).
+function gunTap(name) {
+  if (!ctl || ctl.dead || mode !== 'play') return false;
+  const at = hero.gunPlace(name);
+  if (at === 'hand') return toggleHolster();
+  if (at !== 'back') return false;
+  if (ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
+  ctl.input.aim = false;
+  ctl.input.fire = false;
+  if (!hero.swapGuns()) return false;
+  syncGun();
+  play('click', { volume: 0.4, rate: 0.75, wet: 0.05, echo: 0 });
+  buzz(12);
+  return true;
+}
 function toggleHolster() {
-  if (!ctl || ctl.dead || mode !== 'play' || hero.rifleGone) return false;
+  if (!ctl || ctl.dead || mode !== 'play') return false;
+  if (hero.rifleGone) return hero.hasBackGun ? gunTap(hero.backGun.userData.gun) : false;
   if (hero.armed) {
     if (ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
     ctl.input.aim = false;
@@ -967,7 +992,11 @@ const SIGHTS = {
   // helmet and shoulder stay in view and the surroundings are easy to watch.
   red: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
   '4x': { zoom: 4, sway: 1.6, sens: 0.45 },
+  // The shotgun's bead (the scopes are on the M416's rail).
+  iron: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
 };
+// The sight in use: the M416's red dot or 4x, or the shotgun's bead.
+const viewSight = () => (hero?.rifle.userData.gun === 'shotgun' ? 'iron' : sight);
 
 // ---- aiming through the sight ----------------------------------------------------------------
 // ads: 0 = normal camera, 1 = looking through the red dot (eased). The camera
@@ -978,7 +1007,7 @@ let thirdFov = 55;
 const thirdPos = new THREE.Vector3(), viewDir = new THREE.Vector3(), rayFrom = new THREE.Vector3();
 const sightEye = new THREE.Vector3(), lastEye = new THREE.Vector3(), sightFwd = new THREE.Vector3();
 const dotPoint = new THREE.Vector3(), dotNdc = new THREE.Vector3();
-const sightFov = () => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov()) / 2) / SIGHTS[sight].zoom));
+const sightFov = () => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov()) / 2) / SIGHTS[viewSight()].zoom));
 const DOT_COLOURS = { red: '#ff2b2b', green: '#3dff5c', yellow: '#ffe53a' };
 const sightEl = document.getElementById('sight');
 const sightBlurEl = document.getElementById('sightBlur');
@@ -1006,13 +1035,13 @@ function hitMark() {
 
 // Runs after the character has moved (so the camera sits exactly behind the sight this frame).
 function placeCamera() {
-  const S = SIGHTS[sight];
+  const vs = viewSight(), S = SIGHTS[vs];
   hero.setFirstPerson(ads > 0.55 && !S.back); // the red-dot view sits behind the head
   // Looking down the 4x scope: the scope picture replaces the rifle.
-  const scoped = sight === '4x' && ads > 0.85;
+  const scoped = vs === '4x' && ads > 0.85;
   hero.hideRifle(scoped);
-  sightEl.classList.toggle('x4', sight === '4x');
-  hero.recoilScale = 1 - 0.6 * ads;
+  sightEl.classList.toggle('x4', vs === '4x');
+  hero.recoilScale = (1 - 0.6 * ads) * gunNow().kick;
   hero.rifle.updateMatrixWorld(true);
   hero.sightEye(sightEye);
   lastEye.copy(sightEye);
@@ -1042,11 +1071,11 @@ function placeCamera() {
   dotY = (-dotNdc.y * 0.5 + 0.5) * innerHeight;
   const on = ads > 0.5;
   document.body.classList.toggle('ads', on);
-  sightEl.style.opacity = Math.max(0, Math.min(1, sight === '4x' ? (ads - 0.7) * 6 : (ads - 0.5) * 2.5));
+  sightEl.style.opacity = Math.max(0, Math.min(1, vs === '4x' ? (ads - 0.7) * 6 : (ads - 0.5) * 2.5));
   sightEl.style.setProperty('--x', `${dotX}px`);
   sightEl.style.setProperty('--y', `${dotY}px`);
   // 4x: everything outside the scope is blurred (more than the red dot's soft edge).
-  sightBlurEl.style.opacity = sight === '4x' ? sightEl.style.opacity : 0;
+  sightBlurEl.style.opacity = vs === '4x' ? sightEl.style.opacity : 0;
   sightBlurEl.style.setProperty('--x', `${dotX}px`);
   sightBlurEl.style.setProperty('--y', `${dotY}px`);
   sightEl.style.setProperty('--dot', DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red);
@@ -1084,6 +1113,7 @@ function updateFocus(dt) {
 }
 
 function updatePlay(dt) {
+  syncGun();
   const inp = ctl.input;
   if (hero.holstered || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground
   // Keyboard or joystick -> camera-relative move input.
@@ -1127,7 +1157,7 @@ function updatePlay(dt) {
   // Holding the rifle up: a slow breathing drift, steadier crouched, more when moving.
   swayT += dt;
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
-  const amp = (ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * SIGHTS[sight].sway;
+  const amp = (ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * SIGHTS[viewSight()].sway;
   const swayYaw = (Math.sin(swayT * 0.9) + 0.3 * Math.sin(swayT * 2.3)) * amp;
   const swayPitch = Math.sin(swayT * 1.3 + 1) * amp * 0.7;
 
@@ -1193,7 +1223,25 @@ function updatePlay(dt) {
 // One bullet: tracer from the muzzle towards the crosshair (with a little
 // spread), sound, casing, recoil.
 let burstShots = 0;
+// The two guns. interval: seconds between shots; pellets per shot, spread over `cone` (radians);
+// climb: how hard the aim kicks up; kick: how far the gun jumps back in the hands.
+const GUNS = {
+  m416: { interval: 0.1, pellets: 1, cone: 0, climb: 1, kick: 1, rate: 1, volume: 0.85 },
+  // Semi-automatic 12 gauge: 8 buckshot pellets, a slow heavy kick, a deeper boom.
+  shotgun: { interval: 0.3, pellets: 8, cone: 0.032, climb: 3.2, kick: 1.9, rate: 0.68, volume: 1, port: new THREE.Vector3(-0.03, 0.1, 0.12) },
+};
+const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.m416;
+// Keep the ammo, fire rate and sight in step with the gun in the hands.
+let gunInHands = 'm416';
+function syncGun() {
+  const g = hero.rifle.userData.gun ?? 'm416';
+  if (g === gunInHands) return;
+  gunInHands = g;
+  vitals.useGun(g);
+  ctl.fireInterval = GUNS[g].interval;
+}
 function fire(inp) {
+  const G = gunNow();
   hero.muzzle.getWorldPosition(muzzlePos);
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
   let spread = 0.004 + (moving ? 0.018 : 0) + Math.min(0.02, burstShots * 0.0015);
@@ -1201,25 +1249,37 @@ function fire(inp) {
   if (ctl.crouched) spread *= 0.7;
   burstShots++;
   // Through the sight, the shot goes where the red dot is.
-  shotDir.copy(ads > 0.5 ? dotPoint : aimPoint).sub(muzzlePos).normalize();
-  shotDir.x += rand(-spread, spread);
-  shotDir.y += rand(-spread, spread);
-  shotDir.z += rand(-spread, spread);
-  shotDir.normalize();
-  let hit = null;
-  if (shotDir.y < -1e-3) {
-    const t = -muzzlePos.y / shotDir.y;
-    if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
+  const aimAt = ads > 0.5 ? dotPoint : aimPoint;
+  const base = _aimBase.copy(aimAt).sub(muzzlePos).normalize();
+  base.x += rand(-spread, spread);
+  base.y += rand(-spread, spread);
+  base.z += rand(-spread, spread);
+  base.normalize();
+  for (let i = 0; i < G.pellets; i++) {
+    shotDir.copy(base);
+    if (G.cone) {
+      // Buckshot: each pellet a little off the line, spread over a round pattern.
+      const a = Math.random() * Math.PI * 2, r = G.cone * Math.sqrt(Math.random());
+      _side.crossVectors(base, UP_V).normalize();
+      _up2.crossVectors(_side, base);
+      shotDir.addScaledVector(_side, Math.cos(a) * r).addScaledVector(_up2, Math.sin(a) * r).normalize();
+    }
+    let hit = null;
+    if (shotDir.y < -1e-3) {
+      const t = -muzzlePos.y / shotDir.y;
+      if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
+    }
+    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0, smoke: i === 0, port: G.port });
   }
-  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera);
-  play('gun', { volume: 0.85, rate: rand(0.96, 1.04), pos: muzzlePos, camera, wet: 0.35, echo: 0.5 });
+  play('gun', { volume: G.volume, rate: rand(0.96, 1.04) * G.rate, pos: muzzlePos, camera, wet: 0.35, echo: 0.5 });
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
-  const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.crouched ? 0.7 : 1);
+  const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.crouched ? 0.7 : 1) * G.climb;
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
   recoilDebt += climb * 0.5;
-  yaw += rand(-0.0025, 0.0025);
-  kick = Math.min(kick + 0.008, 0.03);
+  yaw += rand(-0.0025, 0.0025) * G.climb;
+  kick = Math.min(kick + 0.008 * G.kick, 0.03 * G.kick);
 }
+const _aimBase = new THREE.Vector3(), _side = new THREE.Vector3(), _up2 = new THREE.Vector3(), UP_V = new THREE.Vector3(0, 1, 0);
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -1274,4 +1334,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };
+window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };
