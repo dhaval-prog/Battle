@@ -24,7 +24,7 @@
       <button id="playBtn" class="primary">▶ Walk around</button>
     </div>
     <div id="playHud" class="hidden">
-      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · G grenade · Esc release mouse</div>
+      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · hold G grenade (aim, let go to throw; right click cancels) · Esc release mouse</div>
       <button id="backBtn">⟵ Back</button>
       <div id="clickToLook" class="hidden">Click to look around</div>
       <div id="state" class="state"></div>
@@ -35,8 +35,10 @@
         <button data-act="crouch" class="act crouch">CROUCH</button>
         <button data-act="reload" class="act reload">RELOAD</button>
         <button data-act="grenade" class="act grenade">💣</button>
+        <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
       <div id="crosshair">+</div>
+      <div id="grenadeTimer" class="hidden">5.0</div>
     </div>
     <button id="settingsBtn" aria-label="Settings" title="Settings">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>

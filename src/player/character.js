@@ -98,6 +98,23 @@ export class Character {
     this.play('idle', { fade: 0 });
     this.mixer.update(0);
     this._attachRifle(gun);
+    this._measureThrow();
+  }
+
+  // Where the grenade leaves the right hand in the throw, relative to the
+  // character (the aiming arc starts here, and so does the real throw).
+  _measureThrow() {
+    this.throwOrigin = new THREE.Vector3(-0.2, 1.75, 0.1);
+    const a = this.actions.toss_grenade, hand = this.bones.RightHand;
+    if (!a || !hand) return;
+    this.play('toss_grenade', { fade: 0, restart: true });
+    a.time = 1.82;
+    this.mixer.update(0);
+    this.root.updateMatrixWorld(true);
+    const s = 1 / hand.getWorldScale(new THREE.Vector3()).x;
+    this.root.worldToLocal(hand.localToWorld(this.throwOrigin.set(0, 0.085 * s, 0.03 * s)));
+    this.play('idle', { fade: 0, restart: true });
+    this.mixer.update(0);
   }
 
   // World rotation a bone had in the bind (T) pose, from the skin's inverse bind matrices.

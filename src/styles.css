@@ -53,6 +53,12 @@ body.touch .clips button, body.touch #panel .wrap button { font-size: 14px; padd
 .act.crouch { right: 96px; bottom: 42px; }
 .act.reload { right: 168px; bottom: 0; width: 54px; height: 54px; font-size: 9px !important; }
 .act.grenade { right: 168px; bottom: 82px; width: 54px; height: 54px; font-size: 20px !important; }
+/* Grenade aiming: an X above the grenade button (drag onto it to cancel) and a countdown. */
+.act.cancel { right: 172px; bottom: 156px; width: 46px; height: 46px; font-size: 20px !important; background: rgba(150,20,14,.55); border-color: rgba(255,120,100,.8); transition: transform .08s; }
+.act.cancel.hot { background: #e0301e; transform: scale(1.25); }
+#grenadeTimer { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); color: #fff; font: 700 18px/1 system-ui, sans-serif; background: rgba(170,24,16,.6); border: 1px solid rgba(255,140,120,.7); padding: 4px 10px; border-radius: 12px; pointer-events: none; font-variant-numeric: tabular-nums; }
+#grenadeTimer.low { background: #e0301e; }
+body.grenade-aim #crosshair { color: #ff5a3c; }
 body.touch #playHud .help.touch-only { bottom: auto; top: calc(14px + env(safe-area-inset-top)); }
 @media (max-height: 500px) {
   body.touch #panel { max-width: 360px; }

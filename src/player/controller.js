@@ -10,6 +10,9 @@ const SPEED = { walk: 1.9, run: 4.6, sprint: 6.6, crouch: 1.7 };
 const GRAVITY = 18;
 const JUMP_SPEED = 6;
 const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
+// Grenade throw timing in the toss animation (clip seconds): the right hand
+// reaches the belt at 0.45 s, the arm is drawn back at HOLD, lets go at RELEASE.
+const GRAB_T = 0.45, HOLD_T = 1.5, RELEASE_T = 1.82;
 
 // Mixamo clip name suffix for each of the 8 directions, clockwise from forward.
 // Standing still, the legs turn this much back towards the camera (Mixamo's
@@ -22,7 +25,7 @@ export class PlayerController {
   constructor(character, { bounds = 190 } = {}) {
     this.c = character;
     this.bounds = bounds;
-    this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, crouch: false, reload: false, grenade: false };
+    this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, crouch: false, reload: false, grenade: false, grenadeHeld: false };
     this.crouched = false;
     this.vy = 0;
     this.grounded = true;
@@ -58,23 +61,26 @@ export class PlayerController {
     }
     if (inp.reload) {
       inp.reload = false;
-      if (this.grounded && !this.busy) this._oneShot('reloading', 0.2, 1.15);
+      if (this.grounded && !this.busy) {
+        if (this.crouched && this.c.has('crouch_reload')) this._oneShot('crouch_reload', 0.2, 1.15);
+        else this._oneShot('reloading', 0.2, 1.15);
+      }
     }
     if (inp.grenade) {
       inp.grenade = false;
-      if (this.grounded && !this.busy && !this.crouched) {
-        this._toss = { grabbed: false, released: false };
-        // Hand the rifle to the left hand now, while both hands are still on it.
-        this.onGrenadeStart?.();
-        this._oneShot('toss_grenade', 0.2, 1.2, () => { this._toss = null; this.onGrenadeEnd?.(); });
-      }
+      this.startGrenade();
     }
-    // Grenade timing inside the throw animation (clip seconds): the right hand
-    // reaches the belt at ~0.45 s and lets go at the top of the swing, ~1.82 s.
+    // While the grenade button is held the throw waits with the arm drawn
+    // back; letting go finishes the throw (a little faster).
     if (this._toss && this.busy === 'toss_grenade') {
-      const t = c.actions.toss_grenade.time;
-      if (!this._toss.grabbed && t >= 0.45) { this._toss.grabbed = true; this.onGrenadeGrab?.(); }
-      if (!this._toss.released && t >= 1.82) { this._toss.released = true; this.onGrenadeRelease?.(); }
+      const a = c.actions.toss_grenade;
+      const t = a.time;
+      if (!this._toss.grabbed && t >= GRAB_T) { this._toss.grabbed = true; this.onGrenadeGrab?.(); }
+      if (!this._toss.released) {
+        if (inp.grenadeHeld && t >= HOLD_T) a.paused = true;
+        else if (a.paused && !inp.grenadeHeld) { a.paused = false; a.timeScale = 1.6; }
+      }
+      if (!this._toss.released && t >= RELEASE_T) { this._toss.released = true; this.onGrenadeRelease?.(); }
     }
 
     // ---- movement ------------------------------------------------------------------
@@ -141,7 +147,7 @@ export class PlayerController {
     // ---- procedural posture -------------------------------------------------------------
     const t = c.aimTarget;
     const sprinting = moving && gait === 'sprint';
-    if (this.busy === 'reloading') Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
+    if (this.busy === 'reloading' || this.busy === 'crouch_reload') Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
     else if (this.busy === 'toss_grenade') Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.6 });
     else if (sprinting) Object.assign(t, { yaw: 0, pitch: 0, ik: 1, head: 0.7 });
     else if (!this.grounded) Object.assign(t, { yaw: 1, pitch: 0.5, ik: 1, head: 1 });
@@ -168,6 +174,29 @@ export class PlayerController {
     this.state = clip;
   }
 
+  // Pull out a grenade (returns false if the player can't right now).
+  startGrenade() {
+    if (!this.grounded || this.busy) return false;
+    this.crouched = false;
+    this._toss = { grabbed: false, released: false };
+    // Hand the rifle to the left hand now, while both hands are still on it.
+    this.onGrenadeStart?.();
+    this._oneShot('toss_grenade', 0.2, 1.2, () => { this._toss = null; this.onGrenadeEnd?.(); });
+    return true;
+  }
+
+  // Put the grenade away without throwing; the rifle goes back in both hands.
+  cancelGrenade() {
+    if (!this._toss || this._toss.released) return false;
+    this.c.actions.toss_grenade.paused = false;
+    this.c._onFinished = null;
+    this._toss = null;
+    this.busy = null;
+    this.input.grenadeHeld = false;
+    this.onGrenadeEnd?.();
+    return true;
+  }
+
   _oneShot(name, fade, timeScale, done) {
     this.busy = name;
     this.c.play(name, {
@@ -178,7 +207,7 @@ export class PlayerController {
 
   // Abandon any one-shot (e.g. leaving play mode mid-throw).
   cancel() {
-    if (this._toss) { this._toss = null; this.onGrenadeEnd?.(); }
+    if (this._toss) { this.c.actions.toss_grenade.paused = false; this._toss = null; this.onGrenadeEnd?.(); }
     this.busy = null;
   }
 }
