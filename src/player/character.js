@@ -38,10 +38,31 @@ function setWorldQuat(bone, qw) {
   bone.updateMatrixWorld(true);
 }
 
-// Bag on the back, from the upper spine in the idle pose: down a little and behind (metres),
-// leaning back slightly so it rests against the shoulder blades.
-const BAG_OFFSET = new THREE.Vector3(0, -0.12, -0.165);
-const BAG_TILT = -0.12;
+// Left shoulder strap of the bag, in the upper spine's frame (metres; the right one is mirrored).
+// It runs just outside the body: bag top, over the shoulder, down the chest, under the arm, bag corner.
+const STRAP_PATH = [
+  [0.085, 0.07, -0.085], [0.095, 0.135, -0.06], [0.1, 0.153, -0.005], [0.102, 0.122, 0.065],
+  [0.108, 0.055, 0.118], [0.125, -0.01, 0.16], [0.165, -0.06, 0.085], [0.16, -0.13, -0.03], [0.125, -0.17, -0.09],
+];
+// A flat band along a curve, facing away from the middle of the chest.
+function strapGeometry(curve, width) {
+  const n = 48, pos = [], idx = [];
+  const p = new THREE.Vector3(), t = new THREE.Vector3(), out = new THREE.Vector3(), side = new THREE.Vector3();
+  for (let i = 0; i <= n; i++) {
+    curve.getPointAt(i / n, p);
+    curve.getTangentAt(i / n, t);
+    out.set(p.x * 0.6, p.y + 0.02, p.z - 0.02).normalize();
+    out.addScaledVector(t, -out.dot(t)).normalize();
+    side.crossVectors(t, out).multiplyScalar(width / 2);
+    pos.push(p.x + side.x, p.y + side.y, p.z + side.z, p.x - side.x, p.y - side.y, p.z - side.z);
+    if (i < n) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
 const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 
 export class Character {
@@ -528,23 +549,36 @@ export class Character {
     this.scope = s;
   }
 
-  // The bag sits on the upper back, flap outwards, and follows the spine.
+  // The bag sits on the upper back, flap outwards, worn on both shoulders,
+  // and follows the spine. Everything here is in the upper spine bone's own
+  // frame, in metres: +Y up the spine, +Z out of the chest, +X to the left.
   _attachBag(bag) {
-    const spine = this.bones.Spine2 || this.bones.Spine1;
+    const spine = this.bones.Spine2;
     if (!spine) return;
-    const b = bag.clone();
-    b.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    // Placed in the idle pose, in world space, then kept relative to the bone.
     this.play('idle', { fade: 0, restart: true });
     this.mixer.update(0);
     this.root.updateMatrixWorld(true);
-    const p = spine.getWorldPosition(new THREE.Vector3()).add(BAG_OFFSET);
-    const q = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI).premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), BAG_TILT));
-    b.scale.setScalar(1 / spine.getWorldScale(new THREE.Vector3()).x);
-    b.quaternion.copy(spine.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q));
-    b.position.copy(spine.worldToLocal(p));
-    spine.add(b);
-    this.bag = b;
+    const pack = new THREE.Group();
+    pack.scale.setScalar(1 / spine.getWorldScale(new THREE.Vector3()).x);
+    spine.add(pack);
+
+    const b = bag.clone();
+    b.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    // Flap to the back, top leaning back a little to follow the shoulder blades.
+    b.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.2).multiply(new THREE.Quaternion().setFromAxisAngle(UP, Math.PI));
+    b.position.set(0, -0.07, -0.155);
+    pack.add(b);
+
+    // Two padded straps: from the top of the bag over each shoulder, down the
+    // chest, and back under the arm to the bag's lower corner.
+    const mat = new THREE.MeshStandardMaterial({ color: 0x3d3326, roughness: 0.9, side: THREE.DoubleSide });
+    for (const sx of [1, -1]) {
+      const pts = STRAP_PATH.map(([x, y, z]) => new THREE.Vector3(x * sx, y, z));
+      const strap = new THREE.Mesh(strapGeometry(new THREE.CatmullRomCurve3(pts), 0.042), mat);
+      strap.castShadow = true;
+      pack.add(strap);
+    }
+    this.bag = pack;
   }
 
   _attachRifle(gun) {
