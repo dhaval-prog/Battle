@@ -884,6 +884,7 @@ function pickUpNearest() { const it = loot?.near(hero.root.position, 1.6)[0]; if
 function gunInfo(name) {
   let at = hero.gunPlace(name);
   if (at === 'hand' && hero.holstered) at = 'back';
+  else if (at === 'back' && hero.backGunInBag) at = 'bag'; // the place on the back is taken: packed in the bag
   const a = name === vitals.gun ? vitals : vitals.stash[name] ?? GUN_AMMO[name];
   return { at, ammo: a.mag + a.reserve };
 }
@@ -895,7 +896,7 @@ function gunTap(name) {
   if (!ctl || ctl.dead || mode !== 'play') return false;
   const at = hero.gunPlace(name);
   if (at === 'hand') return toggleHolster();
-  if (at !== 'back') return false;
+  if (at !== 'back') return false; // (on the back, or packed in the bag)
   if (ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
   ctl.input.aim = false;
   ctl.input.fire = false;
