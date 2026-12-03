@@ -31,9 +31,10 @@ document.body.classList.toggle('touch', isTouch);
 const HIGH = settings.graphics !== 'low';
 // Playable characters (Settings > Character). head: meshes hidden in first person.
 const CHARACTERS = {
-  soldier: { file: 'soldier', helmet: true, head: /face|eye|hair|lash/i },
+  soldier: { file: 'soldier', helmet: true, bag: true, head: /face|eye|hair|lash/i },
   // uniform_15-18: collar and shoulder straps that would show at the edge of the sight view.
-  swat: { file: 'swat', helmet: false, head: /face|eye|helmet|mask|night|^uniform_1[5-8]$/i, sheen: 0 },
+  // It wears its own small pouch at the back of the waist (uniform_3): the bandage comes from there, no bag.
+  swat: { file: 'swat', helmet: false, bag: false, pouch: /^uniform_3$/, shoulder: true, head: /face|eye|helmet|mask|night|^uniform_1[5-8]$/i, sheen: 0 },
 };
 const CHAR = CHARACTERS[settings.character] || CHARACTERS.soldier;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: HIGH || !isTouch });
@@ -196,7 +197,7 @@ Promise.all([
   ...['scope4x', 'helmet', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
 ]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage]) => {
   // A character with its own helmet doesn't get ours.
-  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet: CHAR.helmet ? helmet : null, bandage, head: CHAR.head, sheen: CHAR.sheen, quality: HIGH ? 'high' : 'low' });
+  hero = new Character(gltf, { gun, bag: CHAR.bag ? bag : null, scope, scope4x, helmet: CHAR.helmet ? helmet : null, bandage, head: CHAR.head, sheen: CHAR.sheen, pouch: CHAR.pouch, shoulder: CHAR.shoulder, quality: HIGH ? 'high' : 'low' });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
@@ -655,7 +656,9 @@ function setSight(name) {
   if (mode === 'play') { play('click', { volume: 0.35, rate: 1.3, wet: 0.05, echo: 0 }); buzz(8); }
 }
 const SIGHTS = {
-  red: { zoom: 1.35, sway: 1, sens: 1 }, // a red dot barely magnifies: keep the surroundings in view
+  // A red dot barely magnifies; the eye also sits back, up and right of the sight, so the
+  // helmet and shoulder stay in view and the surroundings are easy to watch.
+  red: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
   '4x': { zoom: 4, sway: 1.6, sens: 0.45 },
 };
 
@@ -671,6 +674,7 @@ const dotPoint = new THREE.Vector3(), dotNdc = new THREE.Vector3();
 const sightFov = () => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov()) / 2) / SIGHTS[sight].zoom));
 const DOT_COLOURS = { red: '#ff2b2b', green: '#3dff5c', yellow: '#ffe53a' };
 const sightEl = document.getElementById('sight');
+const sightBlurEl = document.getElementById('sightBlur');
 const sightAmmo = sightEl.querySelector('.s-ammo');
 const hitMarkEl = document.getElementById('hitMark');
 const crossEl = document.getElementById('crosshair');
@@ -695,7 +699,8 @@ function hitMark() {
 
 // Runs after the character has moved (so the camera sits exactly behind the sight this frame).
 function placeCamera() {
-  hero.setFirstPerson(ads > 0.55);
+  const S = SIGHTS[sight];
+  hero.setFirstPerson(ads > 0.55 && !S.back); // the red-dot view sits behind the head
   // Looking down the 4x scope: the scope picture replaces the rifle.
   const scoped = sight === '4x' && ads > 0.85;
   hero.hideRifle(scoped);
@@ -705,7 +710,10 @@ function placeCamera() {
   hero.sightEye(sightEye);
   lastEye.copy(sightEye);
   if (ads > 0) {
-    camera.position.lerpVectors(thirdPos, sightEye, ads);
+    // The view's eye: behind the sight (pulled back over the shoulder for the red dot).
+    rayFrom.copy(sightEye);
+    if (S.back) rayFrom.addScaledVector(viewDir, -S.back).addScaledVector(right, S.right).y += S.up;
+    camera.position.lerpVectors(thirdPos, rayFrom, ads);
     camera.lookAt(rayFrom.copy(camera.position).add(viewDir));
     camera.rotateZ(-hero.peek * 0.22 * ads); // peeking tilts the view too
   }
@@ -730,6 +738,10 @@ function placeCamera() {
   sightEl.style.opacity = Math.max(0, Math.min(1, sight === '4x' ? (ads - 0.7) * 6 : (ads - 0.5) * 2.5));
   sightEl.style.setProperty('--x', `${dotX}px`);
   sightEl.style.setProperty('--y', `${dotY}px`);
+  // 4x: everything outside the scope is blurred (more than the red dot's soft edge).
+  sightBlurEl.style.opacity = sight === '4x' ? sightEl.style.opacity : 0;
+  sightBlurEl.style.setProperty('--x', `${dotX}px`);
+  sightBlurEl.style.setProperty('--y', `${dotY}px`);
   sightEl.style.setProperty('--dot', DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red);
   // Low ammo shows right under the dot, so you never look away from the sight.
   const m = vitals.mag;

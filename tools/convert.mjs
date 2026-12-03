@@ -54,9 +54,11 @@ if (mode === 'gun') {
   writeFileSync(`public/models/${mode}.glb`, buf);
   console.log(`wrote public/models/${mode}.glb`, (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'swat') {
+  // A bulkier build: chest, shoulders and arms pushed out most, legs a little (metres).
+  const SWAT_BULK = { skip: '^(helmet|face|eyes|mask|night|gloves|boots)', bones: [['^Spine2$', 0.03], ['^Spine1$', 0.026], ['^Spine$', 0.02], ['Shoulder$', 0.026], ['ForeArm$', 0.014], ['Arm$', 0.024], ['^Hips$', 0.014], ['UpLeg$', 0.014], ['Leg$', 0.008]] };
   // S.W.A.T. Operator by Mateusz Woliński (Sketchfab, CC BY 4.0), with the soldier's animations.
   for (const [file, maxTex] of [['swat.glb', 1024], ['swat-lite.glb', 512]]) {
-    const b64 = await page.evaluate((a) => window.convertChar(a), { url: '/raw/chars/swat.glb', clipsFrom: '/models/soldier-lite.glb', maxTex, drop: ['^part_2_low'] });
+    const b64 = await page.evaluate((a) => window.convertChar(a), { url: '/raw/chars/swat.glb', clipsFrom: '/models/soldier-lite.glb', maxTex, drop: ['^part_2_low'], inflate: SWAT_BULK });
     const buf = Buffer.from(b64, 'base64');
     writeFileSync('public/models/' + file, buf);
     console.log('wrote public/models/' + file, (buf.length / 1e6).toFixed(2), 'MB');

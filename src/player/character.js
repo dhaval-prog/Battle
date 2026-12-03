@@ -20,7 +20,7 @@ const PEEK_ANGLE = 0.38; // radians of sideways lean when peeking
 const SPINE_SHARE = [['Spine', 0.25], ['Spine1', 0.35], ['Spine2', 0.4]];
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
-const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
+const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
 const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -53,8 +53,10 @@ const BAND = {
   leftHand: new THREE.Vector3(-0.07, 0.04, 0.33), // left forearm across the chest
   leftPole: new THREE.Vector3(1, -0.8, 0),
   radius: 0.1, // the right wrist circles the forearm this far out
-  slingPos: new THREE.Vector3(-0.01, -0.02, -0.27), // grip, outside the bag
-  slingFwd: new THREE.Vector3(-0.66, 0.75, -0.08), // barrel up past the right shoulder, clear of the head
+  slingPos: new THREE.Vector3(-0.13, -0.1, -0.27), // grip, right side of the back, outside the bag
+  slingPosNoBag: new THREE.Vector3(-0.13, 0.03, -0.21), // no bag: just off the vest, stock clear of a waist pouch
+  slingLean: new THREE.Vector3(0, 0, -0.04), // barrel straight up at the sky (world up), tipped a touch off the back
+  pouchPole: new THREE.Vector3(-1, -0.4, -0.7), // reaching behind into a waist pouch: elbow out and back
   leftRest: new THREE.Vector3(0.2, -0.33, 0.06), // left hand down by the side while the right one reaches
   leftRestPole: new THREE.Vector3(0.3, 0, -1),
 };
@@ -99,8 +101,10 @@ export class Character {
   // opts.scope4x: a 4x scope for the same rail (barrel along -X, centred);
   // opts.helmet: worn on the head (front +Z); opts.bandage: the roll used when healing.
   // opts.head: names of the meshes hidden in first person (inside the head);
-  // opts.sheen: velvet shine of the clothes on high graphics (dark gear wants less).
-  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, helmet = null, bandage = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
+  // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
+  // opts.pouch: name of a mesh the bandage is taken from (a pouch on the body) instead of the bag;
+  // opts.shoulder: carry the rifle up at the shoulder while walking and running, not low.
+  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, helmet = null, bandage = null, head = /face|eye|hair|lash/i, sheen = 0.6, pouch = null, shoulder = false } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -112,6 +116,7 @@ export class Character {
       for (const m of [].concat(o.material)) m.color?.setRGB(1, 1, 1);
       if (/hair/i.test(o.name)) this._setupHair(o);
       if (head.test(o.name)) (this._headMeshes ??= []).push(o);
+      if (pouch?.test(o.name)) this._pouch = o;
     });
     if (quality === 'high') this._setupShading(sheen);
 
@@ -174,6 +179,15 @@ export class Character {
     if (helmet) this._attachHelmet(helmet);
     this._setupBandage(bandage);
     this._measureThrow();
+    // Shouldered carry: the aiming pose on the upper body while moving (blended by carryTarget 0..1).
+    this.carryTarget = 0;
+    this.shoulderCarry = shoulder && !!this.clips.idle_aiming;
+    if (this.shoulderCarry) {
+      const u = this._upperClip('idle_aiming');
+      this.carryMixer = new THREE.AnimationMixer(this.model);
+      this.carryMixer.clipAction(u.clip).play();
+      this._carry = { bones: u.bones, saved: u.bones.map(() => new THREE.Quaternion()), w: 0 };
+    }
   }
 
   // Where the grenade leaves the right hand in the throw, relative to the
@@ -356,6 +370,23 @@ export class Character {
     if (this.upper) this.upper.ending = true;
   }
 
+  _updateCarry(dt) {
+    const c = this._carry;
+    if (!c) return;
+    c.w += THREE.MathUtils.clamp(this.carryTarget - c.w, -dt / 0.25, dt / 0.25); // 0.25 s blend
+    if (c.w <= 0) return;
+    for (let i = 0; i < c.bones.length; i++) c.saved[i].copy(c.bones[i].quaternion);
+    const hips = this.bones.Hips, spine = this.bones.Spine;
+    _hipsLegs.copy(hips.quaternion);
+    this.carryMixer.update(dt);
+    if (spine) spine.quaternion.premultiply(hips.quaternion).premultiply(_upQ.copy(_hipsLegs).invert());
+    hips.quaternion.copy(_hipsLegs);
+    for (let i = 0; i < c.bones.length; i++) {
+      _upQ.copy(c.bones[i].quaternion);
+      c.bones[i].quaternion.copy(c.saved[i]).slerp(_upQ, c.w);
+    }
+  }
+
   _updateUpper(dt) {
     const u = this.upper;
     if (!u) return;
@@ -391,6 +422,7 @@ export class Character {
   // ---- per frame -------------------------------------------------------------------------
   update(dt) {
     this.mixer.update(dt);
+    this._updateCarry(dt);
     this._updateUpper(dt);
     const w = this.aimW, t = this.aimTarget;
     for (const k in w) w[k] = damp(w[k], t[k], 8, dt);
@@ -684,7 +716,16 @@ export class Character {
     this.model.updateMatrixWorld(true);
     spine.attach(this.rifle); // keeps its place; it now moves with the body
     this.rifleHand = 'sling';
-    this._band = { t: 0, dur, abortT: -1, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
+    // Taking it from a pouch: aim the hand at the pouch's top as it is now.
+    let bagAt = BAND.bag, bagPole = BAND.bagPole;
+    if (this._pouch) {
+      const box = new THREE.Box3().setFromObject(this._pouch, true);
+      const top = box.getCenter(new THREE.Vector3());
+      top.y = box.max.y - 0.03;
+      bagAt = spine.worldToLocal(top).multiplyScalar(spine.getWorldScale(_b1).x);
+      bagPole = BAND.pouchPole;
+    }
+    this._band = { t: 0, dur, abortT: -1, bagAt, bagPole, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
     this._wrap.sleeve.visible = false;
     this._wrap.hold = 0;
   }
@@ -732,8 +773,8 @@ export class Character {
 
     // Right hand: into the bag, out to the front, then round and round the left forearm.
     const reach = ss(0.8, 1.3, T);
-    const target = _b4.lerpVectors(P(BAND.bag, _b2), P(BAND.front, _b5), reach);
-    const pole = _b6.lerpVectors(Dir(BAND.bagPole, _b2), Dir(BAND.frontPole, _b5), reach).normalize();
+    const target = _b4.lerpVectors(P(b.bagAt, _b2), P(BAND.front, _b5), reach);
+    const pole = _b6.lerpVectors(Dir(b.bagPole, _b2), Dir(BAND.frontPole, _b5), reach).normalize();
     const winding = ss(wrapStart - 0.15, wrapStart + 0.1, T) * (1 - ss(wrapEnd, wrapEnd + 0.2, T));
     if (winding > 0) {
       const e = this.bones.LeftForeArm.getWorldPosition(_b2), w = this.bones.LeftHand.getWorldPosition(_b5);
@@ -772,12 +813,14 @@ export class Character {
     }
   }
 
-  // Rifle across the back: grip behind the shoulder blades, barrel up past the right shoulder.
+  // Rifle on the right of the back, barrel pointing straight up.
   _slingPose(sc) {
-    const z = _b2.copy(BAND.slingFwd).normalize();
+    // Barrel at the sky: world up seen from the spine (so it stays upright however the body leans).
+    const spine = this.bones.Spine2;
+    const z = _b2.set(0, 1, 0).applyQuaternion(spine.getWorldQuaternion(_q3).invert()).add(BAND.slingLean).normalize();
     const y = _b3.set(0, 0, -1).addScaledVector(z, z.z).normalize(); // top of the rifle faces away from the back
     const x = _b5.crossVectors(y, z);
-    return { pos: BAND.slingPos.clone().divideScalar(sc), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)), scale: new THREE.Vector3().setScalar(1 / sc) };
+    return { pos: (this.bag ? BAND.slingPos : BAND.slingPosNoBag).clone().divideScalar(sc), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)), scale: new THREE.Vector3().setScalar(1 / sc) };
   }
   // Where the rifle sits in the right hand, in the upper spine's frame.
   _rifleInHandPose() {
