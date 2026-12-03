@@ -215,6 +215,7 @@ export class PlayerController {
     else Object.assign(t, { yaw: 1, pitch: inp.aim || shooting ? 1 : 0.75, ik: 1, head: 1 });
     c.stanceTarget = !moving && this.grounded && !this.busy && !this.reloading ? STANCE : 0;
     c.hipTwistTarget = this.grounded && !this.busy ? twist : 0;
+    c.headTravelTarget = inp.aim || shooting ? 0 : 1;
     // Peeking round a corner: lean the upper body (not while sprinting, jumping or busy).
     c.peekTarget = !sprinting && this.grounded && !this.busy ? inp.peek || 0 : 0;
     const speedK = moving ? Math.min(1, SPEED[gait] / 4.6) : 0;
