@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { buildRifle } from './rifle.js';
 import { Wounds } from './wounds.js';
+import { attachFitted } from './fitgear.js';
 import { createMuzzleFlash } from '../fx/muzzle.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
@@ -148,7 +149,7 @@ export class Character {
   // opts.helmet: worn on the head (front +Z); opts.bandage: the roll used when healing.
   // opts.head: names of the meshes hidden in first person (inside the head);
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
-  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, helmet = null, bandage = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
+  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, helmet = null, bandage = null, armour = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -200,6 +201,7 @@ export class Character {
       if (o.isSkinnedMesh && !head.test(o.name) && !/hair/i.test(o.name) && o.material?.map && o.geometry.attributes.uv
         && (!body || o.geometry.attributes.position.count > body.geometry.attributes.position.count)) body = o;
     });
+    this._body = body;
     if (body) this.wounds = new Wounds(body, { size: quality === 'high' ? 1024 : 512 });
     this._woundBones = WOUND_SPOTS.map(([n, w]) => [bone(n), bone(n)?.children.find((c) => c.isBone), w]).filter((b) => b[0]);
 
@@ -229,6 +231,7 @@ export class Character {
     if (gun && scope4x) this._attachScope4x(scope4x);
     if (bag) this._attachBag(bag);
     if (helmet) this._attachHelmet(helmet);
+    this._attachArmour(armour);
     this._setupBandage(bandage);
     this._measureThrow();
     // High graphics: sharp textures at glancing angles (cloth, bag, helmet).
@@ -664,6 +667,34 @@ export class Character {
   // Where the rifle points (world direction).
   sightDir(out) { return out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); }
   // Hide the head (face, eyes, hair) while the camera is inside it.
+  // Body armour, fitted and rigged to the body ahead of time (armour.glb): level 1 the vest,
+  // level 2 the vest and gloves.
+  _attachArmour(armour) {
+    this.armourLevel = 0;
+    const body = this._body;
+    if (body && armour) {
+      try {
+        const a = attachFitted(body, armour);
+        this.vest = a.vest;
+        this.gloves = a.gloves;
+        // The bag sits on the vest's back.
+        if (this.vest && this._bagModel) this._bagModel.position.z -= a.backOffset * body.getWorldScale(_v1).x;
+      } catch (e) {
+        console.warn('armour failed', e);
+      }
+    }
+    this.setArmourLevel(this.vest ? 1 : 0);
+  }
+
+  // 1: vest only; 2: vest and combat gloves. Returns the level worn.
+  setArmourLevel(level) {
+    if (!this.vest) return (this.armourLevel = 0);
+    this.armourLevel = level >= 2 && this.gloves?.length ? 2 : 1;
+    this.vest.visible = true;
+    for (const g of this.gloves ?? []) g.visible = this.armourLevel === 2;
+    return this.armourLevel;
+  }
+
   // A random spot on the body (world), weighted; lowDown favours the legs (grenade fragments).
   _woundSpot(out, lowDown = false) {
     const list = this._woundBones;
@@ -1063,6 +1094,7 @@ export class Character {
     // Back panel 2.5 cm behind the shoulder blades' line, whatever the depth.
     b.position.set(0, -0.07, -0.055 - BAG_SIZE.depth / 2);
     pack.add(b);
+    this._bagModel = b;
 
     // Two padded straps: from the top of the bag over each shoulder, down the
     // chest, and back under the arm to the bag's lower corner.

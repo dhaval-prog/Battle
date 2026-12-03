@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { readdirSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect | gear-inspect [urls] | bag | scope | scope4x | bandage | helmet | bag-hd
+const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect | gear-inspect [urls] | bag | scope | scope4x | bandage | helmet | bag-hd | armor | gloves | armour-fit
 const KEEP = +(process.argv[3] ?? 0.2); // bag: share of triangles kept
 const clips = {};
 for (const f of readdirSync('raw/anims').filter((f) => f.endsWith('.fbx')).sort()) {
@@ -26,6 +26,12 @@ const GEAR = {
   bandage: { url: '/raw/gear/bandage_roll.glb', size: 0.075, maxTex: 512, name: 'bandage' },
   // Recon Helmet by McCarthy3D (Sketchfab, CC BY 4.0): sized to the head in the game.
   helmet: { url: '/raw/gear/recon_helmet.glb', size: 0.3, maxTex: 1024, name: 'helmet' },
+  // Military Armor by Exactly (Sketchfab, CC BY 4.0): a plate carrier, fitted to the body in the game.
+  // (armor / gloves: prepared into raw/gear/*-prep.glb, then `armour-fit` fits and rigs them to the
+  // soldier and writes public/models/armour.glb.)
+  armor: { url: '/raw/gear/military_armor.glb', size: 1, maxTex: 1024, name: 'armor', out: 'raw/gear/armor-prep.glb' },
+  // Tactical Combat Gloves by Exactly (Sketchfab, CC BY 4.0): a pair, fitted and rigged to the hands in the game.
+  gloves: { url: '/raw/gear/combat_gloves.glb', size: 1, maxTex: 1024, name: 'gloves', out: 'raw/gear/gloves-prep.glb' },
 };
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader'] });
 const page = await browser.newPage();
@@ -53,8 +59,15 @@ if (mode === 'gun') {
   const a = GEAR[mode];
   const b64 = await page.evaluate((a) => window.convertGear(a), a);
   const buf = Buffer.from(b64, 'base64');
-  writeFileSync(`public/models/${mode}.glb`, buf);
-  console.log(`wrote public/models/${mode}.glb`, (buf.length / 1e6).toFixed(2), 'MB');
+  const out = a.out ?? `public/models/${mode}.glb`;
+  writeFileSync(out, buf);
+  console.log(`wrote ${out}`, (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'armour-fit') {
+  // Body armour fitted and rigged to the soldier once, here (too slow to do on phones at load).
+  const b64 = await page.evaluate((a) => window.fitArmour(a), { soldier: '/public/models/soldier.glb', vest: '/raw/gear/armor-prep.glb', gloves: '/raw/gear/gloves-prep.glb' });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/armour.glb', buf);
+  console.log('wrote public/models/armour.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'inspect') {
   console.log(JSON.stringify(await page.evaluate((u) => window.inspect(u), '/raw/character.fbx'), null, 1));
 } else {

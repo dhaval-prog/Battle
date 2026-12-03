@@ -3,7 +3,9 @@ export const MAX_HP = 100;
 export const MAX_ARMOUR = 100;
 export const MAX_HELMET = 100;
 export const MAG = 30;
-const ARMOUR_SHARE = 0.4; // the vest takes this part of each hit while it lasts
+// The vest takes this part of each hit while it lasts (armour level 1: vest; level 2: vest and
+// combat gloves, a little more). No armour (level 0) takes nothing.
+const ARMOUR_SHARE = [0, 0.4, 0.5];
 // A worn helmet takes this part of a blast (any hit not aimed at the head) / of a head hit.
 const HELMET_SHARE = 0.15, HELMET_HEAD_SHARE = 0.6;
 
@@ -26,6 +28,7 @@ export class Vitals {
     this.armour = MAX_ARMOUR;
     this.helmet = MAX_HELMET;
     this.helmetOn = true; // worn (not hanging on the belt)
+    this.armourLevel ??= 1; // kept over a respawn: it's what you chose to wear
     this.cash = 4000;
     this.bandages = 5;
     this.grenades = 4;
@@ -46,7 +49,7 @@ export class Vitals {
       toHp -= absorbed;
     }
     if (!pierce && !head && this.armour > 0) {
-      const absorbed = Math.min(toHp * ARMOUR_SHARE, this.armour);
+      const absorbed = Math.min(toHp * (ARMOUR_SHARE[this.armourLevel] ?? 0.4), this.armour);
       this.armour -= absorbed;
       toHp -= absorbed;
     }
