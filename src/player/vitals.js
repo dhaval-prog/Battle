@@ -81,4 +81,11 @@ export class Vitals {
     this.mag += n;
     this.reserve -= n;
   }
+  // The shotgun loads one shell at a time.
+  loadShell() {
+    if (!this.canReload()) return false;
+    this.mag++;
+    this.reserve--;
+    return true;
+  }
 }

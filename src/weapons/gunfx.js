@@ -11,6 +11,9 @@ const TRACER_SPEED = 220; // m/s (much slower than a real bullet so the eye can 
 const TRACER_LEN = 4;
 // Ejection port on the M416, in gun space (origin at the pistol grip, barrel +Z, right = -X).
 const EJECT_PORT = new THREE.Vector3(-0.028, 0.085, 0.07);
+// A spent 12 gauge shell: red hull on a brass head, scaled from the 5.56 casing (about 2 x 1.6 the size).
+const SHELL_SCALE = new THREE.Vector3(2.2, 1.55, 2.2);
+const BRASS = new THREE.Color(0xd2a24a), HULL = new THREE.Color(0xa8231c);
 const rand = (a, b) => a + Math.random() * (b - a);
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3(1, 1, 1);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -51,8 +54,9 @@ export class GunFx {
 
     // Brass casings (one instanced mesh).
     const geo = new THREE.CylinderGeometry(CASING_R, CASING_R, CASING_L, 8);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xd2a24a, metalness: 1, roughness: 0.28 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.85, roughness: 0.3 });
     this.casingMesh = new THREE.InstancedMesh(geo, mat, MAX_CASINGS);
+    this.casingMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CASINGS * 3), 3); // brass, or a red shell
     this.casingMesh.castShadow = true;
     this.casingMesh.count = 0;
     this.casingMesh.frustumCulled = false;
@@ -106,8 +110,12 @@ export class GunFx {
       size: 0.08, size1: rand(0.35, 0.5), life: rand(0.35, 0.55), frame0: 20, frame1: 63,
       color: [0.75, 0.74, 0.72], alpha: 0.28, fadeIn: 0.05, fadeOut: 0.3,
     });
-    // Casing out of the ejection port, to the right, up and slightly back.
-    if (!casing) return;
+    if (casing) this.eject(rifle, portAt);
+  }
+
+  // A casing out of the ejection port, to the right, up and slightly back (a shotgun's pump or
+  // bolt throws its spent shell: shell true).
+  eject(rifle, portAt = EJECT_PORT, { shell = false } = {}) {
     rifle.updateMatrixWorld(true);
     const port = rifle.localToWorld(portAt.clone());
     const rq = rifle.getWorldQuaternion(new THREE.Quaternion());
@@ -115,7 +123,7 @@ export class GunFx {
     if (this.casings.length >= MAX_CASINGS) this.casings.shift();
     this.casings.push({
       pos: port, vel, q: rq.clone().multiply(_q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2)),
-      spin: new THREE.Vector3(rand(-30, 30), rand(-30, 30), rand(-30, 30)), age: 0, rest: false, bounces: 0,
+      spin: new THREE.Vector3(rand(-30, 30), rand(-30, 30), rand(-30, 30)).multiplyScalar(shell ? 0.5 : 1), age: 0, rest: false, bounces: 0, shell,
     });
   }
 
@@ -174,9 +182,10 @@ export class GunFx {
       c.vel.y -= 9.8 * dt;
       c.pos.addScaledVector(c.vel, dt);
       c.q.multiply(_q.setFromEuler(new THREE.Euler(c.spin.x * dt, c.spin.y * dt, c.spin.z * dt))).normalize();
-      if (c.pos.y < CASING_R) {
-        c.pos.y = CASING_R;
-        if (c.bounces < 3 && Math.abs(c.vel.y) > 0.5) play('tink', { volume: Math.min(0.35, Math.abs(c.vel.y) * 0.12), rate: rand(0.95, 1.1), pos: c.pos, camera, wet: 0.15, echo: 0 });
+      const r = c.shell ? CASING_R * SHELL_SCALE.x : CASING_R;
+      if (c.pos.y < r) {
+        c.pos.y = r;
+        if (c.bounces < 3 && Math.abs(c.vel.y) > 0.5) play('tink', { volume: Math.min(c.shell ? 0.22 : 0.35, Math.abs(c.vel.y) * 0.12), rate: rand(0.95, 1.1) * (c.shell ? 0.55 : 1), pos: c.pos, camera, wet: 0.15, echo: 0 });
         c.bounces++;
         if (Math.abs(c.vel.y) > 0.6) {
           c.vel.y = -c.vel.y * 0.35;
@@ -192,9 +201,13 @@ export class GunFx {
         }
       }
     }
-    for (let i = 0; i < cs.length; i++) this.casingMesh.setMatrixAt(i, _m.compose(cs[i].pos, cs[i].q, _s));
+    for (let i = 0; i < cs.length; i++) {
+      this.casingMesh.setMatrixAt(i, _m.compose(cs[i].pos, cs[i].q, cs[i].shell ? SHELL_SCALE : _s));
+      this.casingMesh.setColorAt(i, cs[i].shell ? HULL : BRASS);
+    }
     this.casingMesh.count = cs.length;
     this.casingMesh.instanceMatrix.needsUpdate = true;
+    this.casingMesh.instanceColor.needsUpdate = true;
 
     // Tracers.
     const pos = this.tracerGeo.getAttribute('position');

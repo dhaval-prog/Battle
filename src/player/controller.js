@@ -6,6 +6,7 @@
 //   jump, crouch, reload, grenade  (one-press triggers, cleared after use)
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
+import { PUMP, SHELL_LOAD } from './character.js';
 
 const SPEED = { walk: 1.9, run: 4.6, sprint: 6.6, crouch: 1.7 };
 const GRAVITY = 18;
@@ -14,6 +15,10 @@ const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 // Grenade throw timing in the toss animation (clip seconds): the right hand
 // reaches the belt at 0.45 s, the arm is drawn back at HOLD, lets go at RELEASE.
 const GRAB_T = 0.45, HOLD_T = 1.5, RELEASE_T = 1.82;
+// The shotgun loads one shell at a time (seconds): the gun turns onto its side, then each shell
+// (counted in at SHELL_LOAD.push of the way through), then back into the firing position. Loaded
+// from empty, the hand also works the pump to put a shell in the chamber.
+const SHELLS = { start: 0.25, each: 0.45, end: 0.3, chamber: PUMP.fwd1 - PUMP.back0 };
 
 // Mixamo clip name suffix for each of the 8 directions, clockwise from forward.
 // Standing still, the legs turn this much back towards the camera (Mixamo's
@@ -31,7 +36,8 @@ export class PlayerController {
     this.vy = 0;
     this.grounded = true;
     this.busy = null; // name of a one-shot (grenade, landing, death) blocking locomotion
-    this.reloading = null; // reload clip playing on the upper body (the legs keep moving)
+    this.reloading = null; // reload clip playing on the upper body (the legs keep moving), or 'shells'
+    this.shells = null; // the shotgun's shell-by-shell reload: { phase, t, stop, empty, ... }
     this.dead = false;
     this.healing = null; // { t, dur } while putting on a bandage
     this.vitals = null; // ammo (set by the game); without it the rifle never runs dry
@@ -71,8 +77,11 @@ export class PlayerController {
       // Reloading plays on the upper body only, so you can keep walking
       // (or crouch-walking) while you reload.
       if (!this.busy && !this.reloading && !this.healing && this.c.armed !== false && (!this.vitals || this.vitals.canReload())) {
-        const name = this.crouched && c.has('crouch_reload') ? 'crouch_reload' : 'reloading';
-        if (c.playUpper(name, { timeScale: name === 'crouch_reload' ? 1.8 : 1.15, fade: 0.25, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = name;
+        if (this.vitals?.gun === 'shotgun') this._startShells();
+        else {
+          const name = this.crouched && c.has('crouch_reload') ? 'crouch_reload' : 'reloading';
+          if (c.playUpper(name, { timeScale: name === 'crouch_reload' ? 1.8 : 1.15, fade: 0.25, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = name;
+        }
       }
     }
     if (inp.grenade) {
@@ -107,6 +116,8 @@ export class PlayerController {
     if (this.crouched) gait = 'crouch';
     else if (inp.aim || inp.walk || amount < 0.55) gait = 'walk';
     else if (inp.sprint || amount > 0.97) gait = 'sprint';
+    // Loading shells: Fire or Aim pressed, or trying to sprint, stops it after the shell in hand.
+    if (this.shells) this._updateShells(dt, gait === 'sprint' && my >= 0.3 && !inp.fire && !inp.peek);
     if (gait === 'sprint' && (inp.fire || my < 0.3 || this.reloading || this.healing || inp.peek)) gait = 'run'; // sprint only forwards, not while shooting or reloading
 
     // The character faces where the camera looks while moving, aiming or
@@ -171,7 +182,8 @@ export class PlayerController {
     // ---- procedural posture -------------------------------------------------------------
     const t = c.aimTarget;
     const sprinting = moving && gait === 'sprint';
-    if (this.reloading) Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
+    if (this.shells) Object.assign(t, { yaw: 0.85, pitch: 0.35, ik: 1, head: 0.8 }); // the gun stays up, the left hand does the work
+    else if (this.reloading) Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
     else if (this.healing) Object.assign(t, { yaw: 0.4, pitch: 0, ik: 1, head: 0.3 });
     else if (this.busy === 'toss_grenade') Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.6 });
     else if (sprinting) Object.assign(t, { yaw: 0, pitch: 0, ik: 1, head: 0.7 });
@@ -199,6 +211,49 @@ export class PlayerController {
     }
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2 });
     this.state = this.reloading ? this.reloading : clip;
+  }
+
+  // ---- the shotgun: one shell at a time ------------------------------------------------------
+  _startShells() {
+    const inp = this.input;
+    this.reloading = 'shells';
+    this.c.cancelPump?.();
+    // fire / aim: held when it started (only a new press stops it).
+    this.shells = { phase: 'start', t: 0, stop: false, loaded: false, empty: this.vitals.mag === 0, fire: inp.fire, aim: inp.aim };
+    this.c.shellLoad = { phase: 'start', p: 0 };
+  }
+  _updateShells(dt, sprint) {
+    const s = this.shells, inp = this.input, v = this.vitals;
+    if ((inp.fire && !s.fire) || (inp.aim && !s.aim) || sprint) s.stop = true;
+    s.fire = inp.fire;
+    s.aim = inp.aim;
+    s.t += dt;
+    if (s.phase === 'start' && s.t >= SHELLS.start) { s.phase = 'shell'; s.t = 0; }
+    if (s.phase === 'shell') {
+      if (!s.loaded && s.t >= SHELLS.each * SHELL_LOAD.push) {
+        s.loaded = true;
+        if (v.loadShell()) this.onShell?.(v.mag);
+      }
+      if (s.t >= SHELLS.each) {
+        s.t = 0;
+        s.loaded = false;
+        if (s.stop || !v.canReload()) s.phase = 'end';
+      }
+    }
+    if (s.phase === 'end' && s.t >= SHELLS.end) {
+      s.t = 0;
+      if (s.empty && this.c.pump?.({ eject: false, from: PUMP.back0 })) s.phase = 'chamber';
+      else s.phase = 'done';
+    }
+    if (s.phase === 'chamber' && s.t >= SHELLS.chamber) s.phase = 'done';
+    if (s.phase === 'done') { this._endShells(); this.onReloaded?.(); return; }
+    const dur = s.phase === 'start' ? SHELLS.start : s.phase === 'shell' ? SHELLS.each : SHELLS.end;
+    this.c.shellLoad = s.phase === 'chamber' ? null : { phase: s.phase, p: Math.min(1, s.t / dur) };
+  }
+  _endShells() {
+    this.shells = null;
+    this.reloading = null;
+    this.c.shellLoad = null;
   }
 
   // Pull out a grenade (returns false if the player can't right now).
@@ -250,6 +305,7 @@ export class PlayerController {
     if (this._toss) { this.c.actions.toss_grenade.paused = false; this._toss = null; this.onGrenadeEnd?.(); }
     this.busy = null;
     this.reloading = null;
+    if (this.shells) this._endShells();
     this.cancelHeal();
     this.c.stopUpper();
   }
