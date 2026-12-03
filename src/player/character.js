@@ -98,7 +98,9 @@ export class Character {
   // red-dot sight for the rifle's top rail (barrel along -X, centred).
   // opts.scope4x: a 4x scope for the same rail (barrel along -X, centred);
   // opts.helmet: worn on the head (front +Z); opts.bandage: the roll used when healing.
-  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, helmet = null, bandage = null } = {}) {
+  // opts.head: names of the meshes hidden in first person (inside the head);
+  // opts.sheen: velvet shine of the clothes on high graphics (dark gear wants less).
+  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, helmet = null, bandage = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -109,9 +111,9 @@ export class Character {
       o.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
       for (const m of [].concat(o.material)) m.color?.setRGB(1, 1, 1);
       if (/hair/i.test(o.name)) this._setupHair(o);
-      if (/face|eye|hair|lash/i.test(o.name)) (this._headMeshes ??= []).push(o);
+      if (head.test(o.name)) (this._headMeshes ??= []).push(o);
     });
-    if (quality === 'high') this._setupShading();
+    if (quality === 'high') this._setupShading(sheen);
 
     this.mixer = new THREE.AnimationMixer(this.model);
     this.actions = {};
@@ -246,7 +248,7 @@ export class Character {
     };
   }
 
-  _setupShading() {
+  _setupShading(sheen) {
     const toPhysical = (std, props) => {
       const p = new THREE.MeshPhysicalMaterial();
       THREE.MeshStandardMaterial.prototype.copy.call(p, std);
@@ -255,11 +257,12 @@ export class Character {
       for (const t of [p.map, p.normalMap, p.roughnessMap]) if (t) t.anisotropy = 8;
       return p;
     };
-    let suit = null, skin = null, eye = null;
+    let skin = null, eye = null;
+    const suits = new Map(); // one per source material (a character can have several)
     this.model.traverse((o) => {
       if (!o.isMesh || /hair|lash/i.test(o.name)) return;
       const std = o.material;
-      if (/face/i.test(o.name)) {
+      if (/^face/i.test(o.name) || /face/i.test(o.name) && !/mask/i.test(o.name)) {
         // Skin: soft reddish light bleeding past the shadow edge (light
         // passing through skin), and a faint velvet rim.
         skin ??= toPhysical(std, { sheen: 0.35, sheenRoughness: 0.55, specularIntensity: 0.6 });
@@ -277,9 +280,14 @@ export class Character {
         o.material = eye;
       } else {
         // Suit fabric: soft sheen at grazing angles, crisper surface detail.
-        suit ??= toPhysical(std, { sheen: 0.6, sheenRoughness: 0.7 });
-        suit.sheenColor?.setRGB(0.4, 0.36, 0.34);
-        suit.normalScale?.set(1.4, 1.4);
+        if (!sheen) return; // keep the model's own material
+        let suit = suits.get(std);
+        if (!suit) {
+          suit = toPhysical(std, { sheen, sheenRoughness: 0.7 });
+          suit.sheenColor?.setRGB(0.4, 0.36, 0.34);
+          suit.normalScale?.set(1.4, 1.4);
+          suits.set(std, suit);
+        }
         o.material = suit;
       }
     });

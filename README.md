@@ -41,6 +41,7 @@ Open http://localhost:5173. Viewer mode lets you orbit the soldier and switch an
 - **Bloom** (High) makes fire, flashes and tracers glow.
 - **Sound** is synthesized in code (gunshot, explosion, casings, bullet hits) with an outdoor reverb and echo. Far sounds arrive later (speed of sound) and are quieter.
 - **Camera:** over the shoulder (player left of the crosshair) or centred. Change it in Settings.
+- **Character:** Settings → Character picks the Soldier or the S.W.A.T. operator (tactical vest, its own helmet, mask and goggles; same animations). The game reloads to load the model.
 
 The fire/smoke flipbooks in `public/fx/` are rendered by a small ray-marching shader: start `npx vite`, then run `node tools/flipbook.mjs` (needs Python 3 + Pillow).
 
@@ -62,4 +63,5 @@ The fire/smoke flipbooks in `public/fx/` are rendered by a small ray-marching sh
 - 4x scope: ["Scope"](https://sketchfab.com/3d-models/scope-74a317bd8f2c458a9ab89c9a188900e4) by Dries Deryckere, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: rescaled, textures resized (`node tools/convert.mjs scope4x`).
 - Helmet: ["Recon Helmet"](https://sketchfab.com/3d-models/recon-helmet-7de7e0104b2249ed98bb437f760dffec) by McCarthy3D, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: rescaled, textures resized (`node tools/convert.mjs helmet`).
 - Bandage: ["Bandage Roll"](https://sketchfab.com/3d-models/bandage-roll-dd33fad87aec468daeb0398ea4a6389f) by Tactical_Gamer, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: rescaled, textures resized (`node tools/convert.mjs bandage`).
-- Character and animations: [Mixamo](https://www.mixamo.com).
+- S.W.A.T. character: ["S.W.A.T. Operator"](https://sketchfab.com/3d-models/swat-operator-9e82fabf26194896b5ad4a364d864eab) by [Mateusz Woliński](https://sketchfab.com/jeandiz), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: its own rifle removed, bones renamed, the soldier's Mixamo animations added, textures resized (`node tools/convert.mjs swat`).
+- Soldier character and animations: [Mixamo](https://www.mixamo.com).

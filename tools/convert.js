@@ -208,3 +208,68 @@ window.convertGear = async ({ url, size, maxTex, name, keep = 1, parts = null })
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
+
+// Another Mixamo-rigged character from Sketchfab (e.g. the S.W.A.T. operator):
+// bones renamed to the game's names, the skeleton moved under a plain Y-up
+// root in centimetres (like the soldier), its own gun removed, loose patches
+// pinned to the nearest bone, and the soldier's animation clips copied in
+// (the hips' movement scaled to this character's leg length).
+window.convertChar = async ({ url, clipsFrom, maxTex, drop = [], pin = ['LeftArm', 'RightArm', 'Spine2'] }) => {
+  const gl = new GLTFLoader();
+  const scene = (await gl.loadAsync(url)).scene;
+  scene.updateMatrixWorld(true);
+  const dropped = [];
+  scene.traverse((o) => { if (drop.some((re) => new RegExp(re, 'i').test(o.name))) dropped.push(o); });
+  dropped.forEach((o) => o.removeFromParent());
+  const bones = {};
+  scene.traverse((o) => {
+    if (o.isBone && /^mixamorig/.test(o.name)) {
+      o.name = 'mixamorig1' + o.name.replace(/^mixamorig:?/, '').replace(/_\d+$/, '');
+      bones[o.name.slice(10)] = o;
+    }
+  });
+  const hips = bones.Hips;
+  // Plain root, metres -> centimetres, Y up; the skeleton keeps its pose.
+  const root = new THREE.Group();
+  root.name = 'Armature';
+  root.scale.setScalar(0.01);
+  scene.add(root);
+  scene.updateMatrixWorld(true);
+  root.attach(hips);
+  // Loose (not skinned) meshes outside the skeleton, e.g. shoulder patches: onto the nearest bone.
+  const loose = [];
+  scene.traverse((o) => { if (o.isMesh && !o.isSkinnedMesh) loose.push(o); });
+  for (const o of loose) {
+    const c = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
+    let best = null, bd = 1e9;
+    for (const n of pin) { const d = bones[n].getWorldPosition(new THREE.Vector3()).distanceTo(c); if (d < bd) { bd = d; best = bones[n]; } }
+    best.attach(o);
+  }
+  // Meshes named after their material (the game picks skin / eyes / gear by name).
+  const used = {};
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const m = o.material;
+    const base = (m.name || 'part').replace(/[^a-z0-9]+/gi, '_');
+    used[base] = (used[base] || 0) + 1;
+    o.name = used[base] > 1 ? `${base}_${used[base]}` : base;
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+      if (m[k]) m[k].userData.mimeType = k === 'map' && m.transparent ? 'image/png' : 'image/jpeg';
+    }
+  });
+  // Animations: the soldier's clips, hips height scaled.
+  const src = await gl.loadAsync(clipsFrom);
+  src.scene.updateMatrixWorld(true);
+  const k = hips.position.y / src.scene.getObjectByName('mixamorig1Hips').position.y;
+  const clips = src.animations.map((c) => {
+    const clip = c.clone();
+    for (const t of clip.tracks) if (/Hips\.position$/.test(t.name)) for (let i = 0; i < t.values.length; i++) t.values[i] *= k;
+    return clip;
+  });
+  console.log('hips scale', k.toFixed(3), 'clips', clips.length, 'dropped', dropped.map((o) => o.name).join(','));
+  const glb = await new GLTFExporter().parseAsync(scene, { binary: true, animations: clips, maxTextureSize: maxTex });
+  const bytes = new Uint8Array(glb);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};

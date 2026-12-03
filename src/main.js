@@ -29,6 +29,13 @@ const canvas = document.getElementById('game');
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 document.body.classList.toggle('touch', isTouch);
 const HIGH = settings.graphics !== 'low';
+// Playable characters (Settings > Character). head: meshes hidden in first person.
+const CHARACTERS = {
+  soldier: { file: 'soldier', helmet: true, head: /face|eye|hair|lash/i },
+  // uniform_15-18: collar and shoulder straps that would show at the edge of the sight view.
+  swat: { file: 'swat', helmet: false, head: /face|eye|helmet|mask|night|^uniform_1[5-8]$/i, sheen: 0 },
+};
+const CHAR = CHARACTERS[settings.character] || CHARACTERS.soldier;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: HIGH || !isTouch });
 // Cap the pixel ratio so phones aren't drawing 3x the pixels.
 renderer.setPixelRatio(Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : 1));
@@ -178,7 +185,7 @@ let grenades = null;
 let heldGrenade = null;
 
 Promise.all([
-  loader.loadAsync(HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
+  loader.loadAsync(`/models/${CHAR.file}${HIGH ? '' : '-lite'}.glb`, setPct),
   // M416 (falls back to the simple box rifle if it can't load).
   loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
@@ -188,7 +195,8 @@ Promise.all([
   // A 4x scope (switch with the sight button or V), helmet, and the bandage roll for healing.
   ...['scope4x', 'helmet', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
 ]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage]) => {
-  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, quality: HIGH ? 'high' : 'low' });
+  // A character with its own helmet doesn't get ours.
+  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet: CHAR.helmet ? helmet : null, bandage, head: CHAR.head, sheen: CHAR.sheen, quality: HIGH ? 'high' : 'low' });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
@@ -227,7 +235,7 @@ Promise.all([
   document.getElementById('loading').classList.add('hidden');
   document.getElementById('panel').classList.remove('hidden');
 }).catch((err) => {
-  document.getElementById('loading').textContent = 'Could not load the soldier: ' + err.message;
+  document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;
 });
 
 // ---- modes ------------------------------------------------------------------------------
