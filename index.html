@@ -24,7 +24,9 @@
       <button id="playBtn" class="primary">▶ Walk around</button>
     </div>
     <div id="playHud" class="hidden">
-      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · Esc pause</div>
+      <!-- First, so the buttons and HUD stay on top of the sight picture. -->
+      <div id="sight" aria-hidden="true"><div class="s-shade"></div><div class="s-scope"><i class="h"></i><i class="v"></i><b></b></div><div class="s-dot"></div><div class="s-ammo"></div></div>
+      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · V red dot / 4x scope · Esc pause</div>
       <button id="pauseBtn" aria-label="Pause" title="Pause (Esc)"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg></button>
       <div id="clickToLook" class="hidden">Click to look around</div>
       <div id="state" class="state hidden"></div>
@@ -39,10 +41,10 @@
         <button data-act="heal" class="act heal" aria-label="Bandage"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" pathLength="100" /></svg><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M4 12h16" stroke-width="4.2"/></svg><span class="badge" data-bcount>5</span></button>
         <button data-act="peekL" class="act peek" aria-label="Peek left"><img class="ico-svg icon-img peek-img" src="/icons/peek-left.png" alt="" draggable="false" /></button>
         <button data-act="peekR" class="act peek" aria-label="Peek right"><img class="ico-svg icon-img peek-img" src="/icons/peek-right.png" alt="" draggable="false" /></button>
+        <button data-act="sight" class="act sightsw" aria-label="Switch sight (red dot / 4x scope)"><span class="sw-txt">1×</span><small>SIGHT</small></button>
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
       <div id="crosshair">+</div>
-      <div id="sight" aria-hidden="true"><div class="s-shade"></div><div class="s-dot"></div><div class="s-ammo"></div></div>
       <div id="hitMark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div id="hitDirs"></div>
       <div id="lowHp"></div>
@@ -151,6 +153,12 @@
           <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (resized).<br />
           Red dot sight: <a href="https://sketchfab.com/3d-models/aimpoint-reddot-scope-915c970ce01644bab68579cf06cddf6d" target="_blank" rel="noopener">“Aimpoint Reddot Scope”</a>
           by assassin_47, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (resized).<br />
+          4x scope: <a href="https://sketchfab.com/3d-models/scope-74a317bd8f2c458a9ab89c9a188900e4" target="_blank" rel="noopener">“Scope”</a>
+          by Dries Deryckere, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (resized).<br />
+          Helmet: <a href="https://sketchfab.com/3d-models/recon-helmet-7de7e0104b2249ed98bb437f760dffec" target="_blank" rel="noopener">“Recon Helmet”</a>
+          by McCarthy3D, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (resized).<br />
+          Bandage: <a href="https://sketchfab.com/3d-models/bandage-roll-dd33fad87aec468daeb0398ea4a6389f" target="_blank" rel="noopener">“Bandage Roll”</a>
+          by Tactical_Gamer, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (resized).<br />
           Bag: <a href="https://sketchfab.com/3d-models/hunting-bag-72cce306844c43828463f22931644b13" target="_blank" rel="noopener">“Hunting Bag”</a>
           by Harrison Sikora, <a href="https://sketchfab.com/licenses" target="_blank" rel="noopener">Sketchfab Standard</a> (simplified, resized).<br />
           Character and animations: Mixamo.

@@ -5,13 +5,26 @@ import { createRequire } from 'node:module';
 import { readdirSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect | gear-inspect | bag | scope
+const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect | gear-inspect [urls] | bag | scope | scope4x | bandage | helmet
 const KEEP = +(process.argv[3] ?? 0.2); // bag: share of triangles kept
 const clips = {};
 for (const f of readdirSync('raw/anims').filter((f) => f.endsWith('.fbx')).sort()) {
   clips[f.replace(/\.fbx$/, '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')] = '/raw/anims/' + encodeURIComponent(f);
 }
 
+// Props for the character (largest side in metres, texture size).
+const GEAR = {
+  // Hunting Bag by Harrison Sikora (Sketchfab Standard licence): about 38 cm tall, simplified for phones.
+  bag: { url: '/raw/gear/hunting_bag.glb', size: 0.38, maxTex: 1024, name: 'bag', keep: KEEP, parts: [2] }, // the bag body only (no long strap, knife or side pouches)
+  // Aimpoint Reddot Scope by assassin_47 (Sketchfab, CC BY 4.0): about 12 cm long.
+  scope: { url: '/raw/gear/aimpoint_reddot_scope.glb', size: 0.12, maxTex: 512, name: 'scope' },
+  // Scope by Dries Deryckere (Sketchfab, CC BY 4.0): a 4x scope, about 16 cm long.
+  scope4x: { url: '/raw/gear/scope4x.glb', size: 0.16, maxTex: 1024, name: 'scope4x' },
+  // Bandage Roll by Tactical_Gamer (Sketchfab, CC BY 4.0): about 7.5 cm.
+  bandage: { url: '/raw/gear/bandage_roll.glb', size: 0.075, maxTex: 512, name: 'bandage' },
+  // Recon Helmet by McCarthy3D (Sketchfab, CC BY 4.0): sized to the head in the game.
+  helmet: { url: '/raw/gear/recon_helmet.glb', size: 0.3, maxTex: 1024, name: 'helmet' },
+};
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader'] });
 const page = await browser.newPage();
 page.on('console', (m) => console.log('[page]', m.text()));
@@ -33,13 +46,9 @@ if (mode === 'gun') {
   writeFileSync('public/models/grenade.glb', buf);
   console.log('wrote public/models/grenade.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'gear-inspect') {
-  for (const u of ['/raw/gear/hunting_bag.glb', '/raw/gear/aimpoint_reddot_scope.glb']) console.log(u, JSON.stringify(await page.evaluate((u) => window.gearInspect(u), u), null, 1));
-} else if (mode === 'bag' || mode === 'scope') {
-  // Hunting Bag by Harrison Sikora (Sketchfab Standard licence): about 38 cm tall, simplified for phones.
-  // Aimpoint Reddot Scope by assassin_47 (Sketchfab, CC BY 4.0): about 12 cm long.
-  const a = mode === 'bag'
-    ? { url: '/raw/gear/hunting_bag.glb', size: 0.38, maxTex: 1024, name: 'bag', keep: KEEP, parts: [2] } // the bag body only (no long strap, knife or side pouches)
-    : { url: '/raw/gear/aimpoint_reddot_scope.glb', size: 0.12, maxTex: 512, name: 'scope' };
+  for (const u of (process.argv[3] ? process.argv[3].split(',') : ['/raw/gear/hunting_bag.glb', '/raw/gear/aimpoint_reddot_scope.glb'])) console.log(u, JSON.stringify(await page.evaluate((u) => window.gearInspect(u), u), null, 1));
+} else if (GEAR[mode]) {
+  const a = GEAR[mode];
   const b64 = await page.evaluate((a) => window.convertGear(a), a);
   const buf = Buffer.from(b64, 'base64');
   writeFileSync(`public/models/${mode}.glb`, buf);
