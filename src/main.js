@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
 import { createTouchControls } from './ui/touch.js';
+import { createInventory } from './ui/inventory.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -197,6 +198,7 @@ effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
 let grenades = null;
 let heldGrenade = null;
+let inventory = null; // the bag panel
 
 Promise.all([
   loader.loadAsync(HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
@@ -214,6 +216,20 @@ Promise.all([
   // The helmet button only if the helmet loaded.
   document.body.classList.toggle('no-helmet', !hero.canToggleHelmet);
   grenades = new Grenades(scene, grenadeModel, effects);
+  inventory = createInventory({
+    renderer,
+    models: { gun, grenade: grenadeModel, helmet, scope, scope4x },
+    state: () => ({
+      cash: vitals.cash, helmet: vitals.helmet, helmetOn: hero.helmetOn, hasHelmet: hero.canToggleHelmet,
+      armour: vitals.armour, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight,
+    }),
+    act: {
+      helmet: () => toggleHelmet(),
+      sight: () => setSight(sight === 'red' ? '4x' : 'red'),
+      bandage: () => { toggleHeal(); return !!ctl?.healing; },
+    },
+  });
+  inventory.onHide = () => { if (mode === 'play' && !isTouch && !paused) canvas.requestPointerLock?.(); };
   scene.add(hero.root);
   hero.mixer.update(0);
   hero.getCenter(focus);
@@ -290,6 +306,7 @@ function setMode(m) {
   camera.near = 0.1;
   setFreeLook(false);
   freeYaw = freePitch = freeK = 0;
+  if (inventory?.open) inventory.hide();
   if (m === 'play') {
     yaw = hero.root.rotation.y + Math.PI;
     pitch = 0.03;
@@ -387,6 +404,9 @@ const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyR: 'rel
 const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl || paused) return;
+  // The bag: B (or Tab) opens and closes it; Esc closes it. Nothing else while it is open.
+  if (!e.repeat && (e.code === 'KeyB' || e.code === 'Tab')) { e.preventDefault(); toggleBag(); return; }
+  if (inventory?.open) { if (e.code === 'Escape') toggleBag(false); return; }
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
@@ -425,8 +445,8 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   // Esc on desktop releases the mouse: that pauses the game.
-  if (!locked && mode === 'play' && !paused && ctl && !ctl.dead && settingsSheet.classList.contains('hidden')) setPaused(true);
-  document.getElementById('clickToLook').classList.toggle('hidden', mode !== 'play' || locked || paused);
+  if (!locked && mode === 'play' && !paused && ctl && !ctl.dead && settingsSheet.classList.contains('hidden') && !inventory?.open) setPaused(true);
+  document.getElementById('clickToLook').classList.toggle('hidden', mode !== 'play' || locked || paused || !!inventory?.open);
 });
 const settingsSheet = document.getElementById('settings');
 addEventListener('mousemove', (e) => {
@@ -442,7 +462,8 @@ const lookScale = () => (ctl?.input.aim ? settings.aimSens * (ads > 0.5 ? SIGHTS
 // ---- input: touch -------------------------------------------------------------------------
 const touch = createTouchControls(canvas, {
   onLook: (dx, dy) => look(dx, dy, 0.006 * lookScale()),
-  enabled: () => mode === 'play',
+  onTap: (x, y) => tapBag(x, y),
+  enabled: () => mode === 'play' && !inventory?.open,
 });
 // Action buttons. FIRE (either one) is held; AIM and PEEK toggle; GRENADE is
 // held to aim; the rest are taps. Dragging a finger that is pressing any
@@ -480,6 +501,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'sight') setSight(sight === 'red' ? '4x' : 'red');
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
     else if (act === 'helmet') toggleHelmet();
+    else if (act === 'bag') toggleBag();
     else ctl.input[act] = true;
   }, { passive: false });
   btn.addEventListener('touchmove', (e) => {
@@ -680,6 +702,32 @@ function toggleHelmet() {
   play('click', { volume: 0.4, rate: 0.8, wet: 0.05, echo: 0 });
   buzz(10);
   document.querySelector('[data-act="helmet"]')?.classList.toggle('off', !willWear); // icon shows it's on the belt
+}
+
+// ---- the bag: inventory panel over the blurred game -------------------------------------------
+function toggleBag(show = !inventory?.open) {
+  if (!inventory || (show && (mode !== 'play' || !ctl || ctl.dead || paused))) return;
+  if (show) {
+    if (gren.down) grenadeUp(true);
+    resetInput();
+    setFreeLook(false);
+    touch.reset();
+    inventory.show();
+    if (!isTouch) document.exitPointerLock?.();
+    play('click', { volume: 0.35, rate: 0.9, wet: 0.05, echo: 0 });
+    buzz(10);
+  } else if (inventory.open) {
+    inventory.hide();
+    if (isTouch) touch.idle();
+  }
+}
+// A tap on the bag on the character's back opens it too.
+const _tapRay = new THREE.Raycaster(), _tapNdc = new THREE.Vector2();
+function tapBag(x, y) {
+  if (!hero?.bag || mode !== 'play' || inventory?.open) return;
+  _tapNdc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+  _tapRay.setFromCamera(_tapNdc, camera);
+  if (_tapRay.intersectObject(hero.bag, true).length) toggleBag(true);
 }
 
 function respawn() {
@@ -932,6 +980,7 @@ function updatePlay(dt) {
   updateGrenadeAim(dt);
   const up = hero.upper;
   vitals.helmetOn = hero.helmetOn; // a helmet on the belt protects nothing
+  inventory?.refresh(); // live counts while the bag is open
   hero.wounds?.setBlood(Math.min(1, 0.3 + (1 - vitals.hp / MAX_HP) * 0.8)); // more health lost, more blood
   hud.update(dt, {
     v: vitals,

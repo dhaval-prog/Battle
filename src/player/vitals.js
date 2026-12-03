@@ -26,6 +26,7 @@ export class Vitals {
     this.armour = MAX_ARMOUR;
     this.helmet = MAX_HELMET;
     this.helmetOn = true; // worn (not hanging on the belt)
+    this.cash = 4000;
     this.bandages = 5;
     this.grenades = 4;
     this.mag = MAG;
