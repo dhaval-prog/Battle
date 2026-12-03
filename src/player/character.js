@@ -38,12 +38,18 @@ function setWorldQuat(bone, qw) {
   bone.updateMatrixWorld(true);
 }
 
+// Bag on the back, from the upper spine in the idle pose: down a little and behind (metres),
+// leaning back slightly so it rests against the shoulder blades.
+const BAG_OFFSET = new THREE.Vector3(0, -0.12, -0.165);
+const BAG_TILT = -0.12;
 const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 
 export class Character {
   // opts.gun: a gun model (barrel +Z, origin at the pistol grip, 'muzzle' child).
   // opts.quality: 'high' adds skin/fabric shading.
-  constructor(gltf, { gun = null, quality = 'high' } = {}) {
+  // opts.bag: a bag model worn on the back (front +Z, centred); opts.scope: a
+  // red-dot sight for the rifle's top rail (barrel along -X, centred).
+  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -109,6 +115,8 @@ export class Character {
     this.play('idle', { fade: 0 });
     this.mixer.update(0);
     this._attachRifle(gun);
+    if (gun && scope) this._attachScope(scope);
+    if (bag) this._attachBag(bag);
     this._measureThrow();
   }
 
@@ -510,6 +518,35 @@ export class Character {
   // pointing straight ahead (slightly right) in the firing pose; it then
   // follows the hand through every rifle animation, and the left hand is
   // placed on its front grip by IK.
+  // Red dot on the M416's top rail, a little ahead of the rear sight.
+  _attachScope(scope) {
+    const s = scope.clone();
+    s.rotation.y = Math.PI / 2; // its -X (the lens end) along the barrel (+Z)
+    s.position.set(0, 0.147 + 0.029, 0.15); // rail top + half the sight's height
+    s.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    this.rifle.add(s);
+    this.scope = s;
+  }
+
+  // The bag sits on the upper back, flap outwards, and follows the spine.
+  _attachBag(bag) {
+    const spine = this.bones.Spine2 || this.bones.Spine1;
+    if (!spine) return;
+    const b = bag.clone();
+    b.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    // Placed in the idle pose, in world space, then kept relative to the bone.
+    this.play('idle', { fade: 0, restart: true });
+    this.mixer.update(0);
+    this.root.updateMatrixWorld(true);
+    const p = spine.getWorldPosition(new THREE.Vector3()).add(BAG_OFFSET);
+    const q = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI).premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), BAG_TILT));
+    b.scale.setScalar(1 / spine.getWorldScale(new THREE.Vector3()).x);
+    b.quaternion.copy(spine.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q));
+    b.position.copy(spine.worldToLocal(p));
+    spine.add(b);
+    this.bag = b;
+  }
+
   _attachRifle(gun) {
     const model = this.model;
     const { RightHand: handR, LeftHand: handL, RightHandMiddle1: fingersR, LeftHandMiddle1: fingersL } = this.bones;

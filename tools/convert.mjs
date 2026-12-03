@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 import { readdirSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect
+const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect | gear-inspect | bag | scope
+const KEEP = +(process.argv[3] ?? 0.2); // bag: share of triangles kept
 const clips = {};
 for (const f of readdirSync('raw/anims').filter((f) => f.endsWith('.fbx')).sort()) {
   clips[f.replace(/\.fbx$/, '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')] = '/raw/anims/' + encodeURIComponent(f);
@@ -31,6 +32,18 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/grenade.glb', buf);
   console.log('wrote public/models/grenade.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'gear-inspect') {
+  for (const u of ['/raw/gear/hunting_bag.glb', '/raw/gear/aimpoint_reddot_scope.glb']) console.log(u, JSON.stringify(await page.evaluate((u) => window.gearInspect(u), u), null, 1));
+} else if (mode === 'bag' || mode === 'scope') {
+  // Hunting Bag by Harrison Sikora (Sketchfab Standard licence): about 38 cm tall, simplified for phones.
+  // Aimpoint Reddot Scope by assassin_47 (Sketchfab, CC BY 4.0): about 12 cm long.
+  const a = mode === 'bag'
+    ? { url: '/raw/gear/hunting_bag.glb', size: 0.38, maxTex: 1024, name: 'bag', keep: KEEP, parts: [2] } // the bag body only (no long strap, knife or side pouches)
+    : { url: '/raw/gear/aimpoint_reddot_scope.glb', size: 0.12, maxTex: 512, name: 'scope' };
+  const b64 = await page.evaluate((a) => window.convertGear(a), a);
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync(`public/models/${mode}.glb`, buf);
+  console.log(`wrote public/models/${mode}.glb`, (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'inspect') {
   console.log(JSON.stringify(await page.evaluate((u) => window.inspect(u), '/raw/character.fbx'), null, 1));
 } else {

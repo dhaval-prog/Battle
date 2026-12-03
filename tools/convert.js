@@ -138,3 +138,73 @@ window.convertProp = async ({ url, size, maxTex, name }) => {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
+
+// ---- gear (bag, scope) ----------------------------------------------------------------------
+import { SimplifyModifier } from 'three/examples/jsm/modifiers/SimplifyModifier.js';
+
+// What a .glb holds: meshes, triangles, materials and texture sizes, overall size.
+window.gearInspect = async (url) => {
+  const scene = (await new GLTFLoader().loadAsync(url)).scene;
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(scene);
+  const meshes = [];
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry;
+    const m = o.material;
+    meshes.push({ name: o.name, tris: (g.index ? g.index.count : g.attributes.position.count) / 3, verts: g.attributes.position.count,
+      attrs: Object.keys(g.attributes), mat: m.name, type: m.type,
+      maps: Object.fromEntries(['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap'].filter((k) => m[k]).map((k) => [k, m[k].image?.width])),
+      transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, color: m.color?.getHexString(), emissive: m.emissive?.getHexString() });
+  });
+  return { size: box.getSize(new THREE.Vector3()).toArray().map((v) => +v.toFixed(3)), min: box.min.toArray().map((v) => +v.toFixed(3)), meshes };
+};
+
+// A prop for the character: optionally simplified (keep `keep` of the
+// triangles), scaled so its largest side is `size` metres, origin at its
+// centre, textures shrunk to maxTex (JPEG, except maps that need alpha).
+window.convertGear = async ({ url, size, maxTex, name, keep = 1, parts = null }) => {
+  const scene = (await new GLTFLoader().loadAsync(url)).scene;
+  let meshes = [];
+  scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  // Keep only some of the parts (by index), e.g. the bag without its long strap.
+  if (parts) {
+    meshes.forEach((o, i) => { if (!parts.includes(i)) o.removeFromParent(); });
+    meshes = meshes.filter((o, i) => parts.includes(i));
+  }
+  for (const o of meshes) {
+    if (keep < 1) {
+      const g = o.geometry;
+      const before = g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+      const t0 = performance.now();
+      const verts = g.attributes.position.count;
+      g.deleteAttribute('tangent'); // rebuilt by the renderer if needed
+      o.geometry = new SimplifyModifier().modify(g, Math.floor(verts * (1 - keep)));
+      const after = o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3;
+      console.log(`${o.name}: ${before} -> ${after} tris in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    }
+    const m = o.material;
+    // Sketchfab marks these as see-through; they are solid (and blending causes sorting glitches).
+    m.transparent = false;
+    m.depthWrite = true;
+    if (m.emissiveMap && m.emissive?.getHex() === 0xffffff) { m.emissiveMap = null; m.emissive.set(0); }
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+      const t = m[k];
+      if (t) t.userData.mimeType = 'image/jpeg';
+    }
+  }
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(scene);
+  const dims = box.getSize(new THREE.Vector3());
+  const k = size / Math.max(dims.x, dims.y, dims.z);
+  scene.scale.multiplyScalar(k);
+  scene.position.copy(box.getCenter(new THREE.Vector3())).multiplyScalar(-k);
+  const prop = new THREE.Group();
+  prop.name = name;
+  prop.add(scene);
+  const glb = await new GLTFExporter().parseAsync(prop, { binary: true, maxTextureSize: maxTex });
+  const bytes = new Uint8Array(glb);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};

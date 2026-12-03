@@ -182,8 +182,11 @@ Promise.all([
   // M416 (falls back to the simple box rifle if it can't load).
   loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
-]).then(([gltf, gun, grenadeModel]) => {
-  hero = new Character(gltf, { gun, quality: HIGH ? 'high' : 'low' });
+  // Bag on the back and a red dot on the rifle (left off if they can't load).
+  loader.loadAsync('/models/bag.glb').then((g) => g.scene.getObjectByName('bag') || g.scene).catch(() => null),
+  loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
+]).then(([gltf, gun, grenadeModel, bag, scope]) => {
+  hero = new Character(gltf, { gun, bag, scope, quality: HIGH ? 'high' : 'low' });
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
   hero.mixer.update(0);
