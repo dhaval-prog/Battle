@@ -13,8 +13,9 @@ Open http://localhost:5173. Viewer mode lets you orbit the soldier and switch an
 
 ## Controls
 
-- **Desktop:** WASD move · Shift sprint · Alt walk · C crouch · Space jump · left mouse fire · right mouse aim · R reload · G grenade
-- **Phone:** left thumb joystick (push to the edge to sprint), right thumb look, buttons for fire / aim / jump / crouch / reload / grenade
+- **Desktop:** WASD move · Shift sprint · Alt walk · C crouch · Space jump · left mouse fire · right mouse aim · R reload (crouched: crouch reload) · hold G to aim a grenade, let go to throw, right mouse cancels
+- **Phone:** left thumb joystick (push to the edge to sprint), right thumb look, buttons for fire / aim / jump / crouch / reload / grenade. Dragging a finger that is holding any button also turns the camera.
+- **Grenade aiming:** hold the grenade button. After a moment a red arc shows where it will land (aim with the camera: higher = further), a 5 s timer starts and an ✕ appears above the button. Let go to throw along the arc, or drag onto ✕ to cancel and put the grenade away. Holding cooks it: the fuse is shorter the longer you hold. The grenade flies with gravity and light air drag, bounces and rolls
 
 ## Adding Mixamo models / animations
 

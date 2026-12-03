@@ -18,7 +18,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { play } from './fx/audio.js';
-import { Grenades } from './weapons/grenades.js';
+import { Grenades, FUSE } from './weapons/grenades.js';
+import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
 
 const canvas = document.getElementById('game');
@@ -60,6 +61,12 @@ if (HIGH) {
   composer.addPass(new RenderPass(scene, camera));
   const ao = new GTAOPass(scene, camera, innerWidth, innerHeight);
   ao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1, scale: 1 });
+  // Overlays (the grenade arc) must not cast ambient occlusion: hide them from the AO pass too.
+  const hideForAo = ao._overrideVisibility.bind(ao);
+  ao._overrideVisibility = function () {
+    hideForAo();
+    this.scene.traverse((o) => { if (o.userData.noAO && o.visible) { o.visible = false; this._visibilityCache.push(o); } });
+  };
   ao.blendIntensity = 0.9;
   composer.addPass(ao);
   // Bloom: only very bright things glow (fire, muzzle flash, tracers).
@@ -188,11 +195,11 @@ Promise.all([
   };
   ctl.onGrenadeRelease = () => {
     if (!heldGrenade) return;
-    // Throw where the camera looks, a little upwards for a nice arc.
-    const up = THREE.MathUtils.clamp(-pitch + 0.32, -0.25, 1.0);
-    const fy = yaw + Math.PI;
-    const vel = new THREE.Vector3(Math.sin(fy) * Math.cos(up), Math.sin(up), Math.cos(fy) * Math.cos(up)).multiplyScalar(15);
-    grenades.throw(heldGrenade, vel);
+    // Launch along the arc that was shown (or, for a quick tap, where the camera looks now).
+    if (!gren.thrown) throwVelocity(gren.vel);
+    const from = hero.root.localToWorld(hero.throwOrigin.clone());
+    grenades.throw(heldGrenade, gren.vel, { fuse: gren.fuse, from });
+    gren.thrown = false;
     heldGrenade = null;
   };
   ctl.onGrenadeEnd = () => {
@@ -259,19 +266,24 @@ const look = (dx, dy, k) => {
   yaw -= dx * k;
   pitch = THREE.MathUtils.clamp(pitch + dy * k, -0.6, 0.9);
 };
-const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyR: 'reload', KeyG: 'grenade' };
+const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyR: 'reload' };
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl) return;
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
+  if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
   keys.add(e.code);
 });
-addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+  if (e.code === 'KeyG' && mode === 'play') grenadeUp(false);
+});
 addEventListener('blur', () => { keys.clear(); resetInput(); });
 
 canvas.addEventListener('mousedown', (e) => {
   if (mode !== 'play' || isTouch) return;
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
+  if (e.button === 2 && gren.down) { grenadeUp(true); return; } // right click cancels the grenade
   if (e.button === 0) ctl.input.fire = true;
   if (e.button === 2) ctl.input.aim = true;
 });
@@ -294,27 +306,124 @@ const touch = createTouchControls(canvas, {
   onLook: (dx, dy) => look(dx, dy, ctl?.input.aim ? 0.003 : 0.006),
   enabled: () => mode === 'play',
 });
-// Action buttons. FIRE is held; AIM toggles; the rest are taps.
+// Action buttons. FIRE is held; AIM toggles; GRENADE is held to aim; the rest
+// are taps. Dragging a finger that is pressing any button also turns the camera.
+const cancelBtn = document.getElementById('grenadeCancel');
+const overCancel = (x, y) => {
+  const r = cancelBtn.getBoundingClientRect();
+  const pad = 14; // a little forgiving
+  return gren.aiming && x > r.left - pad && x < r.right + pad && y > r.top - pad && y < r.bottom + pad;
+};
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
+  let id = null, lx = 0, ly = 0;
   btn.addEventListener('touchstart', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!ctl) return;
+    if (!ctl || id !== null) return;
+    const t = e.changedTouches[0];
+    id = t.identifier; lx = t.clientX; ly = t.clientY;
     if (act === 'fire') { ctl.input.fire = true; btn.classList.add('on'); }
     else if (act === 'aim') { ctl.input.aim = !ctl.input.aim; btn.classList.toggle('on', ctl.input.aim); }
+    else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
     else ctl.input[act] = true;
+  }, { passive: false });
+  btn.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    for (const t of e.changedTouches) {
+      if (t.identifier !== id) continue;
+      if (mode === 'play') look(t.clientX - lx, t.clientY - ly, ctl?.input.aim ? 0.003 : 0.006);
+      lx = t.clientX; ly = t.clientY;
+      if (act === 'grenade') cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
+    }
   }, { passive: false });
   const up = (e) => {
     e.preventDefault();
-    if (act === 'fire' && ctl) { ctl.input.fire = false; btn.classList.remove('on'); }
+    let t = null;
+    for (const c of e.changedTouches) if (c.identifier === id) t = c;
+    if (!t) return;
+    id = null;
+    if (!ctl) return;
+    if (act === 'fire') { ctl.input.fire = false; btn.classList.remove('on'); }
+    if (act === 'grenade') {
+      btn.classList.remove('on');
+      // Let go over the X (or the touch was cancelled): put the grenade away.
+      grenadeUp(e.type === 'touchcancel' || overCancel(t.clientX, t.clientY));
+    }
   };
   btn.addEventListener('touchend', up);
   btn.addEventListener('touchcancel', up);
 }
+// The X can also be tapped (or clicked) directly.
+cancelBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); grenadeUp(true); }, { passive: false });
+cancelBtn.addEventListener('mousedown', (e) => { e.stopPropagation(); grenadeUp(true); });
+
+// ---- grenade aiming ------------------------------------------------------------------------
+// Press: the throw starts (pin, wind-up). Hold past a moment: aiming mode, with
+// the red arc, the landing ring, a 5 s timer and the X to cancel. The wind-up
+// pose waits until you let go; then the throw finishes straight away along the
+// chosen arc. Holding "cooks" the grenade: the fuse runs from when you press.
+const GREN_LONG = 0.3; // s before a press counts as a long press
+const GREN_MAX = 5; // s: it is thrown automatically when the timer runs out
+const GREN_SPEED = 16; // m/s
+const gren = { down: false, aiming: false, thrown: false, t: 0, vel: new THREE.Vector3(), fuse: FUSE };
+const trajectory = new Trajectory(scene);
+const arcPts = [];
+const timerEl = document.getElementById('grenadeTimer');
+const throwFrom = new THREE.Vector3();
+
+// Throw velocity from where the camera looks: aim higher for further.
+function throwVelocity(out) {
+  const up = THREE.MathUtils.clamp(-pitch + 0.32, -0.25, 0.8);
+  const fy = yaw + Math.PI;
+  return out.set(Math.sin(fy) * Math.cos(up), Math.sin(up), Math.cos(fy) * Math.cos(up)).multiplyScalar(GREN_SPEED);
+}
+function showAimUi(on) {
+  gren.aiming = on;
+  trajectory.visible = on;
+  cancelBtn.classList.toggle('hidden', !on);
+  cancelBtn.classList.remove('hot');
+  timerEl.classList.toggle('hidden', !on);
+  document.body.classList.toggle('grenade-aim', on);
+}
+function grenadeDown() {
+  if (mode !== 'play' || !ctl || gren.down) return false;
+  if (!ctl.startGrenade()) return false;
+  Object.assign(gren, { down: true, aiming: false, thrown: false, t: 0 });
+  ctl.input.grenadeHeld = true;
+  return true;
+}
+function grenadeUp(cancel) {
+  if (!gren.down) return;
+  gren.down = false;
+  showAimUi(false);
+  document.querySelector('.act.grenade')?.classList.remove('on');
+  if (cancel && ctl.cancelGrenade()) return;
+  throwVelocity(gren.vel);
+  gren.fuse = THREE.MathUtils.clamp(GREN_MAX - gren.t, 1.5, FUSE);
+  gren.thrown = true;
+  ctl.input.grenadeHeld = false; // the wind-up carries on into the throw
+}
+function updateGrenadeAim(dt) {
+  if (!gren.down) return;
+  if (!ctl._toss) { gren.down = false; showAimUi(false); return; } // interrupted
+  gren.t += dt;
+  if (!gren.aiming && gren.t >= GREN_LONG) showAimUi(true);
+  if (gren.aiming) {
+    hero.root.localToWorld(throwFrom.copy(hero.throwOrigin));
+    Grenades.predict(throwFrom, throwVelocity(gren.vel), arcPts);
+    trajectory.update(arcPts, camera);
+    const left = Math.max(0, GREN_MAX - gren.t);
+    timerEl.textContent = left.toFixed(1);
+    timerEl.classList.toggle('low', left < 1.5);
+  }
+  if (gren.t >= GREN_MAX) grenadeUp(false);
+}
 
 function resetInput() {
   if (!ctl) return;
+  grenadeUp(true);
   Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false });
   document.querySelectorAll('.act.on').forEach((b) => b.classList.remove('on'));
 }
@@ -408,6 +517,7 @@ function updatePlay(dt) {
   aimPoint.copy(camera.position).addScaledVector(aimRay, dist2);
   hero.aimDir = (hero.aimDir || new THREE.Vector3()).copy(aimPoint).sub(hero.rifle.getWorldPosition(aimFrom)).normalize();
   if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
+  updateGrenadeAim(dt);
   if (effects.shake > 0.01) {
     const k = effects.shake * 0.06;
     camera.rotation.x += (Math.random() - 0.5) * k;
@@ -496,4 +606,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, setMode, previewClip, touch, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };
+window.__game = { THREE, scene, camera, renderer, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, setMode, previewClip, touch, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; } };
