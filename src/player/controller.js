@@ -56,7 +56,19 @@ export class PlayerController {
     }
     if (inp.grenade) {
       inp.grenade = false;
-      if (this.grounded && !this.busy) this._oneShot('toss_grenade', 0.2, 1.2);
+      if (this.grounded && !this.busy && !this.crouched) {
+        this._toss = { grabbed: false, released: false };
+        // Hand the rifle to the left hand now, while both hands are still on it.
+        this.onGrenadeStart?.();
+        this._oneShot('toss_grenade', 0.2, 1.2, () => { this._toss = null; this.onGrenadeEnd?.(); });
+      }
+    }
+    // Grenade timing inside the throw animation (clip seconds): the right hand
+    // reaches the belt at ~0.45 s and lets go at the top of the swing, ~1.82 s.
+    if (this._toss && this.busy === 'toss_grenade') {
+      const t = c.actions.toss_grenade.time;
+      if (!this._toss.grabbed && t >= 0.45) { this._toss.grabbed = true; this.onGrenadeGrab?.(); }
+      if (!this._toss.released && t >= 1.82) { this._toss.released = true; this.onGrenadeRelease?.(); }
     }
 
     // ---- movement ------------------------------------------------------------------
@@ -73,7 +85,7 @@ export class PlayerController {
 
     // The character faces where the camera looks while moving, aiming or
     // shooting (strafing uses the 8-way clips); otherwise it stays put.
-    if (moving || inp.aim || inp.fire) {
+    if (moving || inp.aim || inp.fire || this.busy === 'toss_grenade') {
       let d = camYaw - this.facing;
       d = Math.atan2(Math.sin(d), Math.cos(d));
       this.facing += d * (1 - Math.exp(-14 * dt));
@@ -132,11 +144,17 @@ export class PlayerController {
     this.state = clip;
   }
 
-  _oneShot(name, fade, timeScale) {
+  _oneShot(name, fade, timeScale, done) {
     this.busy = name;
     this.c.play(name, {
       fade, once: true, timeScale, restart: true,
-      onDone: () => { this.busy = null; },
+      onDone: () => { this.busy = null; done?.(); },
     });
+  }
+
+  // Abandon any one-shot (e.g. leaving play mode mid-throw).
+  cancel() {
+    if (this._toss) { this._toss = null; this.onGrenadeEnd?.(); }
+    this.busy = null;
   }
 }

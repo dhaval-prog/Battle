@@ -14,6 +14,8 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { settings } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
+import { Effects, unlockAudio } from './fx/explosion.js';
+import { Grenades } from './weapons/grenades.js';
 
 const canvas = document.getElementById('game');
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -137,29 +139,56 @@ function previewClip(name) {
   // Deaths / one-off moves play once and hold the last frame; tap again to replay.
   const once = /^death|reload|grenade|hit|jump_(up|down)|turn/.test(name);
   hero.play(name, { fade: 0.2, once, restart: true });
+  hero.rifleTo(name === 'toss_grenade' ? 'left' : 'right');
   document.querySelectorAll('#clips button').forEach((b) => b.classList.toggle('active', b.dataset.clip === name));
 }
 
-new GLTFLoader().load(
-  HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb',
-  (gltf) => {
-    hero = new Character(gltf);
-    scene.add(hero.root);
-    hero.mixer.update(0);
-    hero.getCenter(focus);
-    viewerHome();
-    ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
-    buildBrowser();
-    document.getElementById('loading').classList.add('hidden');
-    document.getElementById('panel').classList.remove('hidden');
-  },
-  (e) => {
-    if (e.total) document.getElementById('loadPct').textContent = Math.round((e.loaded / e.total) * 100) + '%';
-  },
-  (err) => {
-    document.getElementById('loading').textContent = 'Could not load the soldier: ' + err.message;
-  },
-);
+const loader = new GLTFLoader();
+const setPct = (e) => {
+  if (e.total) document.getElementById('loadPct').textContent = Math.round((e.loaded / e.total) * 100) + '%';
+};
+const effects = new Effects(scene);
+let grenades = null;
+let heldGrenade = null;
+
+Promise.all([
+  loader.loadAsync(HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
+  // M416 (falls back to the simple box rifle if it can't load).
+  loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
+  loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
+]).then(([gltf, gun, grenadeModel]) => {
+  hero = new Character(gltf, { gun });
+  grenades = new Grenades(scene, grenadeModel, effects);
+  scene.add(hero.root);
+  hero.mixer.update(0);
+  hero.getCenter(focus);
+  viewerHome();
+  ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
+  // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
+  ctl.onGrenadeStart = () => hero.rifleTo('left');
+  ctl.onGrenadeGrab = () => {
+    heldGrenade = grenades.makeMesh();
+    hero.holdInRightHand(heldGrenade);
+  };
+  ctl.onGrenadeRelease = () => {
+    if (!heldGrenade) return;
+    // Throw where the camera looks, a little upwards for a nice arc.
+    const up = THREE.MathUtils.clamp(-pitch + 0.32, -0.25, 1.0);
+    const fy = yaw + Math.PI;
+    const vel = new THREE.Vector3(Math.sin(fy) * Math.cos(up), Math.sin(up), Math.cos(fy) * Math.cos(up)).multiplyScalar(15);
+    grenades.throw(heldGrenade, vel);
+    heldGrenade = null;
+  };
+  ctl.onGrenadeEnd = () => {
+    hero.rifleTo('right');
+    if (heldGrenade) { heldGrenade.removeFromParent(); heldGrenade = null; }
+  };
+  buildBrowser();
+  document.getElementById('loading').classList.add('hidden');
+  document.getElementById('panel').classList.remove('hidden');
+}).catch((err) => {
+  document.getElementById('loading').textContent = 'Could not load the soldier: ' + err.message;
+});
 
 // ---- modes ------------------------------------------------------------------------------
 let yaw = Math.PI; // camera yaw: camera looks along (-sin yaw, -cos yaw)
@@ -184,6 +213,7 @@ function setMode(m) {
     keys.clear();
     touch.reset();
     resetInput();
+    ctl.cancel();
     fitFov();
     hero.root.position.y = 0;
     previewClip('idle');
@@ -204,6 +234,8 @@ function viewerHome() {
 viewerHome();
 document.getElementById('playBtn').addEventListener('click', () => setMode('play'));
 document.getElementById('backBtn').addEventListener('click', () => setMode('viewer'));
+
+for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, unlockAudio, { capture: true, passive: true });
 
 // ---- input: keyboard + mouse --------------------------------------------------------
 const keys = new Set();
@@ -335,12 +367,19 @@ function updatePlay(dt) {
   camera.position.copy(pivot).addScaledVector(lookDir, -dist);
   camera.position.y = Math.max(camera.position.y, 0.3);
   camera.lookAt(pivot.addScaledVector(lookDir, 10));
+  if (effects.shake > 0.01) {
+    const k = effects.shake * 0.06;
+    camera.rotation.x += (Math.random() - 0.5) * k;
+    camera.rotation.y += (Math.random() - 0.5) * k;
+  }
 }
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (hero) {
     updateFocus(dt);
+    effects.update(dt);
+    grenades?.update(dt, camera.position);
     if (mode === 'play') updatePlay(dt);
     else {
       // Keep the orbit centred on the body as animations shift it.
@@ -378,4 +417,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { scene, camera, orbit, get hero() { return hero; }, get ctl() { return ctl; }, setMode, previewClip };
+window.__game = { THREE, scene, camera, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, setMode, previewClip };
