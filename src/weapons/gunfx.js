@@ -53,6 +53,24 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+// What a hit kicks up: brown earth from the field, grey dust and chips of concrete from the ruins
+// (walls and floors). at(d): a point d out from the surface; out(): a speed away from it.
+function surface(p, normal) {
+  const ground = p.y < 0.02 && normal.y > 0.9;
+  const tan1 = new THREE.Vector3(), tan2 = new THREE.Vector3();
+  tan1.crossVectors(normal, Math.abs(normal.y) < 0.9 ? Y : new THREE.Vector3(1, 0, 0)).normalize();
+  tan2.crossVectors(normal, tan1);
+  return {
+    at: (d) => p.clone().addScaledVector(normal, d),
+    out: (a, b, side) => normal.clone().multiplyScalar(rand(a, b)).addScaledVector(tan1, rand(-side, side)).addScaledVector(tan2, rand(-side, side)).add(new THREE.Vector3(0, ground ? 0 : rand(0.2, 0.8), 0)),
+    dust: ground ? [0.5, 0.43, 0.33] : [0.62, 0.6, 0.56], dust1: ground ? [0.62, 0.58, 0.5] : [0.74, 0.72, 0.68],
+    chips: ground ? [0.2, 0.16, 0.12] : [0.45, 0.43, 0.4],
+    floor: (ground ? 0 : groundBelow(p)) + 0.03,
+  };
+}
+// Height of the floor (or the field) under a point (see GunFx.setWorld).
+let groundBelow = () => 0;
+
 export class GunFx {
   constructor(scene, effects) {
     this.scene = scene;
@@ -99,11 +117,18 @@ export class GunFx {
     this.wisp = 0; // seconds of barrel smoke left
   }
 
+  // The solid ruins: spent casings land on their floors, chips fall onto them.
+  setWorld(world) {
+    this.world = world;
+    groundBelow = world ? (p) => world.groundAt(p.x, p.z, p.y + 0.05) : () => 0;
+  }
+
   // A shot: from the muzzle (world) along dir, landing at `hit` (or null = sky).
   // opts: casing / smoke false for the extra pellets of a shotgun shot; port: the gun's ejection port.
   // pellet: one buckshot pellet (no tracer, a small impact; the first one of a shot counts it,
   // makes the sound and the big cloud of smoke).
-  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false } = {}) {
+  // normal: which way the surface hit faces (up for the ground).
+  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, normal = Y } = {}) {
     if (casing || (pellet && smoke)) this.burst++;
     this.heavy = pellet;
     this.sinceShot = 0;
@@ -112,7 +137,7 @@ export class GunFx {
     // Tracer.
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
     const dist = hit ? hit.distanceTo(start) : 300;
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, pellet, loud: !pellet || smoke });
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, normal: normal.clone(), pellet, loud: !pellet || smoke });
     // Buckshot: a wide grey cloud rolls out of the muzzle and hangs for a second and a half.
     if (pellet && smoke) {
       for (let i = 0; i < 5; i++) this.fx.smoke.spawn({
@@ -149,37 +174,37 @@ export class GunFx {
   }
 
   // A pellet: a small puff and fleck of dirt, a small hole; only one of a shot's pellets is heard.
-  _pelletImpact(p, camera, loud) {
-    const fx = this.fx;
+  _pelletImpact(p, camera, loud, normal = Y) {
+    const fx = this.fx, s = surface(p, normal);
     fx.smoke.spawn({
-      pos: new THREE.Vector3(p.x, 0.08, p.z), vel: new THREE.Vector3(rand(-0.4, 0.4), rand(0.6, 1.3), rand(-0.4, 0.4)), drag: 2.5, gravity: -0.3,
+      pos: s.at(0.08), vel: s.out(0.6, 1.3, 0.4), drag: 2.5, gravity: -0.3,
       size: rand(0.06, 0.1), size1: rand(0.3, 0.45), life: rand(0.6, 1), frame0: 6, frame1: 63,
-      color: [0.5, 0.43, 0.33], color1: [0.62, 0.58, 0.5], alpha: 0.6, fadeIn: 0.03, fadeOut: 0.4, wind: 0.3,
+      color: s.dust, color1: s.dust1, alpha: 0.6, fadeIn: 0.03, fadeOut: 0.4, wind: 0.3,
     });
     fx.smoke.spawn({
-      pos: new THREE.Vector3(p.x, 0.04, p.z), vel: new THREE.Vector3(rand(-0.8, 0.8), rand(1.5, 2.8), rand(-0.8, 0.8)), gravity: -9.8,
-      size: rand(0.025, 0.045), life: rand(0.3, 0.5), frame0: 0, frame1: 6, color: [0.2, 0.16, 0.12], alpha: 1, fadeIn: 0.01, fadeOut: 0.8, floor: 0.03,
+      pos: s.at(0.04), vel: s.out(1.5, 2.8, 0.8), gravity: -9.8,
+      size: rand(0.025, 0.045), life: rand(0.3, 0.5), frame0: 0, frame1: 6, color: s.chips, alpha: 1, fadeIn: 0.01, fadeOut: 0.8, floor: s.floor,
     });
-    fx.holes.add(p, rand(0.035, 0.055));
+    fx.holes.add(p, rand(0.035, 0.055), normal);
     if (loud) play('hit', { volume: 0.55, rate: 0.85, pos: p, camera, wet: 0.2, echo: 0.1 });
   }
 
-  _impact(p, camera) {
-    const fx = this.fx;
+  _impact(p, camera, normal = Y) {
+    const fx = this.fx, s = surface(p, normal);
     for (let i = 0; i < 3; i++) {
       fx.smoke.spawn({
-        pos: new THREE.Vector3(p.x, 0.12, p.z), vel: new THREE.Vector3(rand(-0.6, 0.6), rand(0.8, 1.8), rand(-0.6, 0.6)), drag: 2.2, gravity: -0.4,
+        pos: s.at(0.12), vel: s.out(0.8, 1.8, 0.6), drag: 2.2, gravity: -0.4,
         size: rand(0.12, 0.2), size1: rand(0.6, 0.9), life: rand(0.8, 1.3), frame0: 6, frame1: 63,
-        color: [0.5, 0.43, 0.33], color1: [0.62, 0.58, 0.5], alpha: 0.7, fadeIn: 0.03, fadeOut: 0.4, wind: 0.3,
+        color: s.dust, color1: s.dust1, alpha: 0.7, fadeIn: 0.03, fadeOut: 0.4, wind: 0.3,
       });
     }
     for (let i = 0; i < 4; i++) {
       fx.smoke.spawn({
-        pos: new THREE.Vector3(p.x, 0.05, p.z), vel: new THREE.Vector3(rand(-1, 1), rand(2, 3.5), rand(-1, 1)), gravity: -9.8,
-        size: rand(0.04, 0.07), life: rand(0.4, 0.6), frame0: 0, frame1: 6, color: [0.2, 0.16, 0.12], alpha: 1, fadeIn: 0.01, fadeOut: 0.8, floor: 0.03,
+        pos: s.at(0.05), vel: s.out(2, 3.5, 1), gravity: -9.8,
+        size: rand(0.04, 0.07), life: rand(0.4, 0.6), frame0: 0, frame1: 6, color: s.chips, alpha: 1, fadeIn: 0.01, fadeOut: 0.8, floor: s.floor,
       });
     }
-    fx.holes.add(p, rand(0.08, 0.13));
+    fx.holes.add(p, rand(0.08, 0.13), normal);
     play('hit', { volume: 0.5, pos: p, camera, wet: 0.2, echo: 0.1 });
   }
 
@@ -214,8 +239,9 @@ export class GunFx {
       c.pos.addScaledVector(c.vel, dt);
       c.q.multiply(_q.setFromEuler(new THREE.Euler(c.spin.x * dt, c.spin.y * dt, c.spin.z * dt))).normalize();
       const r = c.shell ? CASING_R * SHELL_SCALE.x : CASING_R;
-      if (c.pos.y < r) {
-        c.pos.y = r;
+      const floor = this.world ? this.world.groundAt(c.pos.x, c.pos.z, c.pos.y + 0.3) : 0; // the field, or a floor of the ruins
+      if (c.pos.y < floor + r) {
+        c.pos.y = floor + r;
         if (c.bounces < 3 && Math.abs(c.vel.y) > 0.5) {
           if (c.shell) play('shellTap', { volume: Math.min(0.4, Math.abs(c.vel.y) * 0.14), rate: rand(0.92, 1.08), pos: c.pos, camera, wet: 0.12, echo: 0 }); // plastic: a dull tap
           else play('tink', { volume: Math.min(0.35, Math.abs(c.vel.y) * 0.12), rate: rand(0.95, 1.1), pos: c.pos, camera, wet: 0.15, echo: 0 });
@@ -253,7 +279,7 @@ export class GunFx {
       t.traveled += (t.pellet ? PELLET_SPEED : TRACER_SPEED) * dt;
       if (!t.landed && t.traveled >= t.dist) {
         t.landed = true;
-        if (t.hit) t.pellet ? this._pelletImpact(t.hit, camera, t.loud) : this._impact(t.hit, camera);
+        if (t.hit) t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.normal) : this._impact(t.hit, camera, t.normal);
       }
       // The streak slides into the impact point, then is gone.
       if (t.traveled - (t.pellet ? 0 : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);

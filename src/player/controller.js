@@ -7,10 +7,13 @@
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
 import { SHELL_LOAD } from './character.js';
+import { STEP_UP, STEP_DOWN } from '../world/ruins.js';
 
 const SPEED = { walk: 1.9, run: 4.6, sprint: 6.6, crouch: 1.7 };
 const GRAVITY = 18;
 const JUMP_SPEED = 6;
+// The body for walls: a 0.3 m upright capsule, 1.7 m tall standing, 1.1 m crouched.
+const BODY_R = 0.3, BODY_H = 1.7, BODY_H_CROUCH = 1.1;
 const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 // Grenade throw timing in the toss animation (clip seconds): the right hand
 // reaches the belt at 0.45 s, the arm is drawn back at HOLD, lets go at RELEASE.
@@ -35,6 +38,8 @@ export class PlayerController {
     this.crouched = false;
     this.vy = 0;
     this.grounded = true;
+    this.world = null; // the solid ruins (walls, floors), if any
+    this.floorY = 0; // height of what the feet stand on (or would land on)
     this.busy = null; // name of a one-shot (grenade, landing, death) blocking locomotion
     this.reloading = null; // reload clip playing on the upper body (the legs keep moving), or 'shells'
     this.shells = null; // the shotgun's shell-by-shell reload: { phase, t, stop, empty, ... }
@@ -68,6 +73,7 @@ export class PlayerController {
         else {
           this.vy = JUMP_SPEED;
           this.grounded = false;
+          this._peakY = root.position.y;
           c.play('jump_up', { fade: 0.08, once: true, timeScale: 1.4 });
         }
       }
@@ -148,16 +154,37 @@ export class PlayerController {
       dirName = DIRS[((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8];
     }
 
+    // ---- walls ------------------------------------------------------------------------
+    const world = this.world;
+    if (world) world.pushOut(root.position, BODY_R, this.crouched ? BODY_H_CROUCH : BODY_H);
+
     // ---- vertical --------------------------------------------------------------------
+    // What's underfoot: the field (0) or the top of a floor, slab or heap of rubble.
+    const y0 = root.position.y;
+    const floor = world ? world.groundAt(root.position.x, root.position.z, y0 + (this.grounded ? STEP_UP : 0.05)) : 0;
+    this.floorY = floor;
+    if (this.grounded) {
+      if (floor >= y0 - STEP_DOWN) {
+        // Up a step or down a small drop: the feet follow the floor (quickly, not in one jump).
+        root.position.y = floor > y0 ? y0 + (floor - y0) * Math.min(1, dt * 18) : Math.max(floor, y0 - 6 * dt);
+      } else {
+        // Walked off an edge: fall.
+        this.grounded = false;
+        this.vy = 0;
+        this._peakY = y0;
+      }
+    }
     if (!this.grounded) {
       this.vy -= GRAVITY * dt;
       root.position.y += this.vy * dt;
+      // Head against a ceiling: stop going up.
+      if (world && this.vy > 0 && root.position.y + (this.crouched ? BODY_H_CROUCH : BODY_H) > world.ceilingAt(root.position.x, root.position.z, y0 + 1)) this.vy = 0;
       this._peakY = Math.max(this._peakY, root.position.y);
-      if (root.position.y <= 0) {
-        root.position.y = 0;
+      if (root.position.y <= floor) {
+        root.position.y = floor;
         this.vy = 0;
         this.grounded = true;
-        const fell = this._peakY;
+        const fell = this._peakY - floor;
         this._peakY = 0;
         this.onLand?.(fell); // how far it fell (fall damage)
         if (this.dead) return;

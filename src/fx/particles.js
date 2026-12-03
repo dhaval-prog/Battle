@@ -215,13 +215,15 @@ export class Decals {
     scene.add(this.mesh);
   }
 
-  add(pos, size) {
+  // normal: the way the surface faces (a wall or floor of the ruins); without one, the mark lies
+  // on the field.
+  add(pos, size, normal = null) {
     if (this.items.length >= this.max) this.items.shift();
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(pos.x, 0.006 + Math.random() * 0.002, pos.z),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI * 2),
-      new THREE.Vector3(size, 1, size),
-    );
+    const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI * 2);
+    const onField = !normal || (normal.y > 0.99 && pos.y < 0.02);
+    const at = onField ? new THREE.Vector3(pos.x, 0.006 + Math.random() * 0.002, pos.z) : pos.clone().addScaledVector(normal, 0.008 + Math.random() * 0.003);
+    const q = onField ? spin : new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal).multiply(spin);
+    const m = new THREE.Matrix4().compose(at, q, new THREE.Vector3(size, 1, size));
     this.items.push({ m, age: 0 });
   }
 
