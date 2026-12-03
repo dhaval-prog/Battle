@@ -24,7 +24,8 @@ const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 15
 // Portrait phones are narrow: widen the view so the whole player fits.
 const fitFov = () => { camera.fov = camera.aspect < 1 ? 72 : 55; camera.updateProjectionMatrix(); };
 fitFov();
-camera.position.set(2.6, 1.7, 3.6);
+// Open behind the player's back at head height (player faces +Z).
+camera.position.set(0.1, 1.8, -1.45);
 
 const field = createField(scene, { mobile: isTouch });
 
@@ -34,7 +35,7 @@ scene.add(fill, fill.target);
 
 // ---- viewer camera -------------------------------------------------------------
 const orbit = new OrbitControls(camera, canvas);
-orbit.target.set(0, 1, 0);
+orbit.target.set(0, 1.72, 0);
 orbit.enableDamping = true;
 orbit.minDistance = 1.2;
 orbit.maxDistance = 25;
@@ -226,9 +227,9 @@ function updatePlay(dt) {
 
   // Close over-the-shoulder camera: just behind the head, a little to the
   // left so the player sits slightly right of centre, looking past them.
-  const dist = 1.9;
+  const dist = 1.5;
   const look = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
-  const pivot = player.position.clone().add(new THREE.Vector3(0, 1.62, 0)).addScaledVector(right, -0.32);
+  const pivot = player.position.clone().add(new THREE.Vector3(0, 1.68, 0)).addScaledVector(right, -0.12);
   camera.position.copy(pivot).addScaledVector(look, -dist);
   camera.position.y = Math.max(camera.position.y, 0.3);
   camera.lookAt(pivot.addScaledVector(look, 10));
