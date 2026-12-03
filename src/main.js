@@ -39,16 +39,8 @@ if (localStorage.getItem(LOAD_KEY) && settings.graphics !== 'low') {
 }
 localStorage.setItem(LOAD_KEY, String(Date.now()));
 const HIGH = settings.graphics !== 'low';
-// The sharpest textures (2048) only on desktops; a phone's memory can't take them.
+// The detailed bag (2048 textures) only on desktops; a phone's memory can't take it.
 const HD = HIGH && !isTouch;
-// Playable characters (Settings > Character). head: meshes hidden in first person.
-const CHARACTERS = {
-  soldier: { file: 'soldier', hd: false, helmet: true, bag: true, head: /face|eye|hair|lash/i },
-  // uniform_15-18: collar and shoulder straps that would show at the edge of the sight view.
-  // It wears its own small pouch at the back of the waist (uniform_3): the bandage comes from there, no bag.
-  swat: { file: 'swat', hd: true, helmet: false, bag: false, pouch: /^uniform_3$/, shoulder: true, head: /face|eye|helmet|mask|night|^uniform_1[5-8]$/i, sheen: 0 },
-};
-const CHAR = CHARACTERS[settings.character] || CHARACTERS.soldier;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: HIGH || !isTouch });
 // Cap the pixel ratio so phones aren't drawing 3x the pixels.
 renderer.setPixelRatio(Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : 1));
@@ -207,7 +199,7 @@ let grenades = null;
 let heldGrenade = null;
 
 Promise.all([
-  loader.loadAsync(`/models/${CHAR.file}${!HIGH ? '-lite' : HD && CHAR.hd ? '-hd' : ''}.glb`, setPct),
+  loader.loadAsync(HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
   // M416 (falls back to the simple box rifle if it can't load).
   loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
@@ -217,10 +209,9 @@ Promise.all([
   // A 4x scope (switch with the sight button or V), helmet, and the bandage roll for healing.
   ...['scope4x', 'helmet', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
 ]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage]) => {
-  // A character with its own helmet doesn't get ours.
-  hero = new Character(gltf, { gun, bag: CHAR.bag ? bag : null, scope, scope4x, helmet: CHAR.helmet ? helmet : null, bandage, head: CHAR.head, sheen: CHAR.sheen, pouch: CHAR.pouch, shoulder: CHAR.shoulder, quality: HIGH ? 'high' : 'low' });
+  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, quality: HIGH ? 'high' : 'low' });
   setSight(settings.sight);
-  // Only characters wearing our removable helmet get the helmet button (not the S.W.A.T.).
+  // The helmet button only if the helmet loaded.
   document.body.classList.toggle('no-helmet', !hero.canToggleHelmet);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);

@@ -96,20 +96,6 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
     layoutNote.textContent = `Layout ${settings.slot + 1} is back to the default.`;
   });
 
-  // Character: also loads a different model, so reload too.
-  const chars = sheet.querySelectorAll('[data-character]');
-  chars.forEach((o) => {
-    o.classList.toggle('active', o.dataset.character === settings.character);
-    o.addEventListener('click', () => {
-      if (o.dataset.character === settings.character) return;
-      settings.character = o.dataset.character;
-      saveSettings();
-      chars.forEach((c) => c.classList.toggle('active', c === o));
-      document.getElementById('charNote').textContent = 'Applying…';
-      setTimeout(() => location.reload(), 150);
-    });
-  });
-
   for (const o of opts) {
     o.addEventListener('click', () => {
       if (o.dataset.graphics === settings.graphics) return;

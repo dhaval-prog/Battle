@@ -175,10 +175,8 @@ export class PlayerController {
     else if (this.busy === 'toss_grenade') Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.6 });
     else if (sprinting) Object.assign(t, { yaw: 0, pitch: 0, ik: 1, head: 0.7 });
     else if (!this.grounded) Object.assign(t, { yaw: 1, pitch: 0.5, ik: 1, head: 1 });
-    else Object.assign(t, { yaw: 1, pitch: inp.aim || shooting || c.shoulderCarry ? 1 : 0.75, ik: 1, head: 1 });
+    else Object.assign(t, { yaw: 1, pitch: inp.aim || shooting ? 1 : 0.75, ik: 1, head: 1 });
     c.stanceTarget = !moving && this.grounded && !this.busy && !this.reloading ? STANCE : 0;
-    // A character that carries the rifle at the shoulder keeps it up while walking and running.
-    c.carryTarget = c.shoulderCarry && moving && !sprinting && this.grounded && !this.busy && !this.reloading && !this.healing ? 1 : 0;
     // Peeking round a corner: lean the upper body (not while sprinting, jumping or busy).
     c.peekTarget = !sprinting && this.grounded && !this.busy ? inp.peek || 0 : 0;
     const speedK = moving ? Math.min(1, SPEED[gait] / 4.6) : 0;
@@ -194,7 +192,7 @@ export class PlayerController {
     } else if (!moving) {
       if (this.crouched) clip = inp.aim || shooting ? 'idle_crouching_aiming' : 'idle_crouching';
       else if (shooting) clip = 'firing_rifle';
-      else clip = inp.aim || c.shoulderCarry ? 'idle_aiming' : 'idle';
+      else clip = inp.aim ? 'idle_aiming' : 'idle';
     } else {
       clip = gait === 'crouch' ? `walk_crouching_${dirName}` : `${gait}_${dirName}`;
     }
