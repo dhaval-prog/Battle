@@ -8,6 +8,8 @@
 import * as THREE from 'three';
 import { SHELL_LOAD } from './character.js';
 
+const _chest = new THREE.Vector3(), _fwd = new THREE.Vector3();
+
 const SPEED = { walk: 1.71, run: 4.2, sprint: 6.2, crouch: 1.7 };
 // The walk, run and sprint clips were made for 1.9, 4.6 and 6.6 m/s: played slower to match, so the feet
 // don't slide.
@@ -32,6 +34,16 @@ const SHELLS = { start: 0.25, each: 0.45, end: 0.3, port: 0.9 };
 // rifle stance is ~50° sideways; the upper body still aims at the crosshair).
 const STANCE = 25 * Math.PI / 180;
 
+const LADDER_SPEED = 1.3; // m/s up or down a ladder
+const STEP_UP = 0.55; // as world/solids.js
+const ease = (x) => x * x * (3 - 2 * x);
+// Along the points a, ...via, b (e 0..1, the same time for each leg).
+const along = (out, a, via, b, e) => {
+  const pts = [a, ...via, b], n = pts.length - 1, i = Math.min(n - 1, Math.floor(e * n));
+  return out.lerpVectors(pts[i], pts[i + 1], e * n - i);
+};
+const _o = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3();
+
 const DIRS = ['forward', 'forward_right', 'right', 'backward_right', 'backward', 'backward_left', 'left', 'forward_left'];
 
 export class PlayerController {
@@ -55,6 +67,166 @@ export class PlayerController {
     this.exert = 0; // 0..1, out of breath after sprinting
     this._turning = false;
     this.solids = null; // houses: walls stop the player, floors and stairs carry them (world/solids.js)
+    this.move = null; // climbing a ladder, over a ledge or out of a window: { kind, ... } (scripted)
+  }
+
+  // ---- climbing ---------------------------------------------------------------------------
+  // What Jump would do right now in front of the character: { kind: 'climb' | 'vault', ... } for a
+  // ledge, low wall or window sill 0.5-1.75 m high within reach, or null (an ordinary jump).
+  ledge() {
+    const w = this.solids;
+    if (!w || !this.grounded || this.busy || this.move || this.dead) return null;
+    const p = this.c.root.position;
+    const f = _f.set(Math.sin(this.facing), 0, Math.cos(this.facing));
+    // A wall in front, somewhere between the knees and the chest.
+    let d = Infinity;
+    for (const h of [0.55, 0.85, 1.15, 1.45]) {
+      const hit = w.raycast(_o.set(p.x, p.y + h, p.z), f, 0.95);
+      if (hit && Math.abs(hit.normal.y) < 0.5) d = Math.min(d, hit.distance);
+    }
+    if (d === Infinity) return null;
+    // Its top, just past the face; and open air above it (a window, or nothing).
+    // (A window sill can be only a few cm deep, so look at a few depths and take the highest.)
+    let top = -Infinity, ax = 0, az = 0;
+    for (const k of [0.04, 0.1, 0.2]) {
+      const x = p.x + f.x * (d + k), z = p.z + f.z * (d + k), y = w.groundAt(x, z, p.y + 1.95);
+      if (y > top + 0.01) { top = y; ax = x; az = z; }
+    }
+    const rise = top - p.y;
+    if (rise < 0.5 || rise > 1.75) return null;
+    for (const h of [0.25, 0.75]) if (w.raycast(_o.set(p.x, top + h, p.z), f, d + 0.7)) return null;
+    // Over it and down (a sill or low wall with a drop behind: out of a window), or up onto it.
+    const bx = p.x + f.x * (d + 0.95), bz = p.z + f.z * (d + 0.95);
+    const beyond = w.groundAt(bx, bz, top + 0.3);
+    const room = w.ceilingAt(ax, az, top + 0.05) - top;
+    if (top - beyond > 0.4 && !w.raycast(_o.set(p.x, top + 0.3, p.z), f, d + 1.2)) {
+      return { kind: 'vault', d, top, to: new THREE.Vector3(bx, beyond, bz) };
+    }
+    if (room < 1.2) return null; // no room to get up there
+    return { kind: 'climb', d, top, to: new THREE.Vector3(p.x + f.x * (d + 0.4), top, p.z + f.z * (d + 0.4)) };
+  }
+
+  _startLedge(l) {
+    const p = this.c.root.position;
+    const rise = l.top - p.y;
+    const face = new THREE.Vector3(p.x + _f.x * Math.max(0, l.d - 0.32), 0, p.z + _f.z * Math.max(0, l.d - 0.32));
+    const T = l.kind === 'vault' ? 0.5 + rise * 0.15 : 0.45 + rise * 0.35;
+    // edge: the top of the wall's face, where the hands go.
+    const edge = new THREE.Vector3(p.x + _f.x * l.d, l.top, p.z + _f.z * l.d);
+    this.move = { kind: l.kind, t: 0, T, from: p.clone(), face, over: l.top + (l.kind === 'vault' ? 0.12 : 0.04), to: l.to, edge, dir: _f.clone() };
+    this.busy = 'climb';
+    this.vy = 0;
+    this.c.play('jump_up', { fade: 0.08, once: true, timeScale: 1.2 / T });
+    this.onClimb?.(l.kind);
+  }
+
+  // A ladder to get on from here, given the way you're moving (wx, wz): { l, down } or null.
+  _ladderAt(wx, wz) {
+    const p = this.c.root.position;
+    for (const l of this.solids?.ladders ?? []) {
+      // At the bottom, walking into it.
+      if (wx * l.dir.x + wz * l.dir.z > 0.6 && Math.abs(p.y - l.y0) < 0.5 && Math.hypot(p.x - l.stand.x, p.z - l.stand.z) < 0.6) return { l, down: false };
+      // At the top, walking from where it lets you off back towards it.
+      const tx = l.stand.x - l.exit.x, tz = l.stand.z - l.exit.z, tl = Math.hypot(tx, tz);
+      if ((wx * tx + wz * tz) / tl > 0.6 && Math.abs(p.y - l.top) < 0.5 && Math.hypot(p.x - l.exit.x, p.z - l.exit.z) < 0.6) return { l, down: true };
+    }
+    return null;
+  }
+
+  _startLadder({ l, down }) {
+    const p = this.c.root.position;
+    this.move = { kind: 'ladder', l, phase: down ? 'onto' : 'on', t: 0, from: p.clone(), rung: p.y };
+    if (down) this.c.climbPose = null;
+    this.busy = 'ladder';
+    this.crouched = false;
+    this.vy = 0;
+    this.facing = Math.atan2(l.dir.x, l.dir.z);
+    // Both hands for the rungs: the gun goes onto the back, and comes back when you're off.
+    this._drawAfter = this.c.armed && this.c.holster(true);
+    this.c.play('walk_forward', { fade: 0.15 });
+  }
+
+  _endMove() {
+    this.move = null; this.busy = null; this.grounded = true; this._peakY = 0;
+    if (this._drawAfter) { this._drawAfter = false; this.c.holster(false); }
+  }
+
+  // Scripted movement while climbing. Returns true while it lasts.
+  _updateMove(dt) {
+    const m = this.move, root = this.c.root, p = root.position, inp = this.input, w = this.solids;
+    if (m.kind !== 'ladder') {
+      m.t += dt;
+      const s = Math.min(1, m.t / m.T), k = 0.55; // up to the top by k of the way, then over
+      this.c.climbPose = { kind: m.kind, edge: m.edge, dir: m.dir, s };
+      if (s < k) {
+        const e = ease(s / k);
+        p.x = m.from.x + (m.face.x - m.from.x) * e;
+        p.z = m.from.z + (m.face.z - m.from.z) * e;
+        p.y = m.from.y + (m.over - m.from.y) * Math.sin(e * Math.PI / 2);
+      } else {
+        const e = ease((s - k) / (1 - k));
+        p.x = m.face.x + (m.to.x - m.face.x) * e;
+        p.z = m.face.z + (m.to.z - m.face.z) * e;
+        // Out of a window with a long drop below: over the sill, then a real fall.
+        if (m.kind === 'vault' && m.over - m.to.y > 1.2) {
+          p.y = m.over + 0.05 * Math.sin(e * Math.PI);
+          if (s >= 0.8) {
+            this.move = null; this.busy = null; this.grounded = false; this.vy = 0; this._peakY = p.y;
+            const v = 2.2 / Math.max(0.05, m.T * (1 - k)); // keep going out
+            this._fling = { x: m.dir.x * Math.min(v, 2.5), z: m.dir.z * Math.min(v, 2.5), t: 0.35 };
+            return false;
+          }
+        } else p.y = m.over + (m.to.y - m.over) * (m.kind === 'vault' ? e * e : e);
+      }
+      if (s >= 1) {
+        p.y = w.groundAt(p.x, p.z, p.y + STEP_UP);
+        this._endMove();
+        if (m.kind === 'vault' && m.from.y - p.y > 0.6) this.onLand?.(Math.max(0, m.over - p.y));
+        return false;
+      }
+      return true;
+    }
+    // Ladder. On it you face the wall; forward climbs, back goes down, Jump lets go.
+    const l = m.l, bx = l.stand.x, bz = l.stand.z;
+    const exitY = l.top + l.over;
+    if (m.phase === 'onto') { // from the top: back over onto the rungs
+      m.t += dt / 1.1;
+      const e = ease(Math.min(1, m.t));
+      along(p, m.from, [...l.via].reverse(), _t.set(bx, exitY - 0.2, bz), e);
+      if (m.t >= 1) { m.phase = 'on'; m.rung = p.y; }
+      this.c.climbPose = { kind: 'ladder', foot: l.foot, dir: l.dir, y0: l.y0, rung: l.rung };
+      return true;
+    }
+    if (m.phase === 'off') { // stepping off at the top
+      m.t += dt / 1.1;
+      const e = ease(Math.min(1, m.t));
+      along(p, m.from, l.via, l.exit, e);
+      if (m.t >= 1) { p.y = w.groundAt(p.x, p.z, p.y + STEP_UP); this._endMove(); return false; }
+      return true;
+    }
+    if (inp.jump) { // let go
+      inp.jump = false;
+      p.x -= l.dir.x * 0.3; p.z -= l.dir.z * 0.3;
+      this._endMove();
+      this.grounded = false; this.vy = 0; this._peakY = p.y;
+      return false;
+    }
+    this.c.climbPose = { kind: 'ladder', foot: l.foot, dir: l.dir, y0: l.y0, rung: l.rung }; // hands and feet on the rungs
+    const v = Math.abs(inp.moveY) > 0.3 ? Math.sign(inp.moveY) * LADDER_SPEED : 0;
+    p.x += (bx - p.x) * Math.min(1, dt * 12); p.z += (bz - p.z) * Math.min(1, dt * 12);
+    p.y += v * dt;
+    const a = this.c.actions?.walk_forward;
+    if (a) a.timeScale = v ? Math.sign(v) * 1.1 : 0;
+    if (Math.abs(p.y - m.rung) >= l.rung) { m.rung = p.y; this.onRung?.(); }
+    // Up level with where it lets you off: off you go.
+    if (v > 0 && p.y >= exitY) {
+      m.phase = 'off'; m.t = 0; m.from = p.clone();
+    } else if (p.y <= l.y0 && v < 0) {
+      p.y = l.y0;
+      this._endMove();
+      return false;
+    }
+    return true;
   }
 
   // camYaw: direction the camera looks, as a character yaw (0 = +Z).
@@ -62,7 +234,18 @@ export class PlayerController {
     const c = this.c;
     const inp = this.input;
     const root = c.root;
-    if (this.dead) { this.state = 'dead'; return; }
+    c.climbPose = null;
+    if (this.dead) { this.state = 'dead'; this.move = null; return; }
+    if (this.move) {
+      if (this._updateMove(dt)) {
+        root.rotation.y = this.facing;
+        Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: this.move.kind === 'ladder' ? 0 : 1, head: 0.5 });
+        c.stanceTarget = 0; c.peekTarget = 0; c.pocketTarget = 0; c.carryTarget = 0; c.hipTwistTarget = 0;
+        this.state = this.move.kind;
+        return;
+      }
+      root.rotation.y = this.facing;
+    }
 
     // ---- triggers ------------------------------------------------------------------
     if (inp.crouch) {
@@ -71,6 +254,8 @@ export class PlayerController {
     }
     if (inp.jump) {
       inp.jump = false;
+      const l = this.ledge();
+      if (l) { this._startLedge(l); return; }
       if (this.grounded && !this.busy) {
         if (this.crouched) this.crouched = false;
         else {
@@ -148,6 +333,10 @@ export class PlayerController {
       const rx = -fz, rz = fx; // right of the camera
       const wx = (fx * my + rx * mx) / Math.hypot(mx, my);
       const wz = (fz * my + rz * mx) / Math.hypot(mx, my);
+      if (this.grounded && !this.busy && this.solids?.ladders.length) {
+        const lad = this._ladderAt(wx, wz);
+        if (lad) { this._startLadder(lad); return; }
+      }
       const speed = SPEED[gait] * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
@@ -166,6 +355,10 @@ export class PlayerController {
       const g = this.solids.ground(root.position.x, root.position.z, root.position.y);
       if (g >= root.position.y - 0.3) root.position.y = g;
       else { this.grounded = false; this.vy = 0; this._peakY = root.position.y; }
+    }
+    if (this._fling) { // carried on out of a window
+      if (this.grounded || (this._fling.t -= dt) <= 0) this._fling = null;
+      else { root.position.x += this._fling.x * dt; root.position.z += this._fling.z * dt; this.solids?.push(root.position); }
     }
     if (!this.grounded) {
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
@@ -216,6 +409,11 @@ export class PlayerController {
     this._lastShot = (this._lastShot ?? 9) + dt;
     c.pocketTarget = sprinting || !this.grounded ? 0 : inp.aim || shooting || this._lastShot < 1.2 ? 1 : 0.35;
     c.carryTarget = sprinting && !this.reloading ? 1 : 0;
+    // Face up against a wall: the gun comes up across the chest instead of going through it.
+    if (this.solids && !inp.aim && !shooting && !this.reloading) {
+      _chest.copy(root.position).y += this.crouched ? 0.9 : 1.3;
+      if (this.solids.ray(_chest, _fwd.set(Math.sin(this.facing), 0, Math.cos(this.facing)), 0.85) < 0.85) c.carryTarget = 1;
+    }
     if (this.shells) Object.assign(t, { yaw: 0.85, pitch: 0.35, ik: 1, head: 0.8 }); // the gun stays up, the left hand does the work
     else if (this.reloading) Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
     else if (this.healing) Object.assign(t, { yaw: 0.4, pitch: 0, ik: 1, head: 0.3 });

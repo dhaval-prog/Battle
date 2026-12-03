@@ -63,6 +63,7 @@ function buildGraph() {
   buffers.shellIn = make(0.1, shellIn);
   buffers.shotgun = [0, 1, 2].map((i) => make(2.2, (d, sr) => shotgunBlast(d, sr, i)));
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
+  buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
 }
 
 // ---- playback ------------------------------------------------------------------------------
@@ -243,6 +244,29 @@ function tink(d, sr, variant) {
     let s = 0;
     fs.forEach((f, k) => { s += Math.sin(2 * Math.PI * f * t) * Math.exp(-t / (0.06 - k * 0.015)) * (1 - k * 0.25); });
     s += noise() * Math.exp(-t / 0.002) * 0.5;
+    d[i] = s;
+  }
+}
+
+// A pane of glass breaking: a sharp crack, a bright crash, then pieces tinkling down for a second.
+function glassBreak(d, sr, variant) {
+  let hp = 0, prev = 0;
+  const pings = [];
+  let seed = 11 + variant * 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let k = 0; k < 46; k++) {
+    const t0 = 0.01 + rnd() ** 1.6 * 1.1; // most early, a few late
+    pings.push({ t0, f: 2800 + rnd() * 7200, a: (0.25 + rnd() * 0.75) * (1 - t0 / 1.3), dec: 0.015 + rnd() * 0.05 });
+  }
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    const n = noise();
+    hp = 0.86 * (hp + n - prev); prev = n; // high-passed noise: the crash is bright, not boomy
+    let s = hp * (Math.exp(-t / 0.05) * 0.9 + Math.exp(-t / 0.25) * 0.18) + n * Math.exp(-t / 0.0015) * 0.8;
+    for (const p of pings) {
+      const u = t - p.t0;
+      if (u > 0 && u < p.dec * 6) s += Math.sin(2 * Math.PI * p.f * u) * Math.exp(-u / p.dec) * p.a * 0.35;
+    }
     d[i] = s;
   }
 }

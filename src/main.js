@@ -8,6 +8,7 @@ import { createTouchControls } from './ui/touch.js';
 import { createInventory } from './ui/inventory.js';
 import { Loot } from './world/loot.js';
 import { Solids } from './world/solids.js';
+import { Shards } from './fx/shards.js';
 import { gearPictures } from './player/fitgear.js';
 import { Character, SHOTGUN_SIZE } from './player/character.js';
 import { PlayerController } from './player/controller.js';
@@ -25,7 +26,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { play } from './fx/audio.js';
-import { Grenades } from './weapons/grenades.js';
+import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
 
@@ -206,19 +207,39 @@ let inventory = null; // the bag panel
 // Buildings on the map: [model, x, y, z, facing in degrees (as the coordinates readout shows it),
 // boxes in the model's own space whose faces are taken out (a closed door left open)].
 const MAP = [
-  // "Old | House | Wooden | Enterable | Rusty" by YadroGames, CC-BY-4.0; its front door opened.
-  ['/models/oldhouse1.glb', 2.5, 0, 18.9, 263, [[-2.36, 0.12, -4.12, -1.14, 2.36, -3.8]]],
+  // "Old | House | Wooden | Enterable | Rusty" by YadroGames, CC-BY-4.0; its front door and balcony door opened.
+  // The ladder up its outside wall lets you off onto the balcony through a gap cut in the fence.
+  ['/models/oldhouse1.glb', 2.5, 0, 18.9, 263, [[-2.36, 0.12, -4.12, -1.14, 2.36, -3.8], [1.47, 3.45, -1.94, 1.61, 5.75, -0.54], [1.62, 3.45, -4.25, 2.3, 5.8, -3.82]],
+    // Ladder: front of the rungs at the foot, the way into the wall, the first rung's height less one
+    // rung, rung spacing, the floor it lets you off onto, and the way off (through the via points to exit).
+    [{ foot: [0.68, 0, -4.43], dir: [0, 0, 1], y0: 0.115, rung: 0.4035, top: 3.42, via: [[1.95, 3.6, -4.65], [1.78, 3.55, -3.95]], exit: [1.49, 3.42, -3.46] }]],
 ];
 const solids = new Solids();
-for (const [url, x, y, z, deg, open = []] of MAP) {
+const _glassAt = new THREE.Vector3();
+const shards = new Shards(scene, (x, z, y) => solids.groundAt(x, z, y));
+solids.onBreak = (pane, at, dir) => {
+  pane.mesh.visible = false;
+  shards.burst(pane.box, at, dir);
+  play('glass', { volume: 0.9, rate: rand(0.94, 1.06), pos: at, camera, wet: 0.3, echo: 0.25 });
+};
+grenadeSolids(solids);
+for (const [url, x, y, z, deg, open = [], ladders = []] of MAP) {
   loader.loadAsync(url).then((g) => {
     const m = g.scene;
     for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
+    splitGlass(m);
     m.position.set(x, y, z);
     m.rotation.y = THREE.MathUtils.degToRad(deg);
     m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
     scene.add(m);
     solids.add(m);
+    m.updateMatrixWorld(true);
+    const W = (a) => m.localToWorld(new THREE.Vector3(...a));
+    for (const l of ladders) {
+      const foot = W(l.foot), dir = new THREE.Vector3(...l.dir).transformDirection(m.matrixWorld).setY(0).normalize();
+      solids.ladders.push({ foot, dir, y0: y + l.y0, rung: l.rung, top: y + l.top, over: 0, via: l.via.map(W), exit: W(l.exit),
+        stand: foot.clone().addScaledVector(dir, -0.38).setY(y) });
+    }
   }).catch((e) => console.warn('map model', url, e));
 }
 
@@ -1050,6 +1071,51 @@ const hitMarkEl = document.getElementById('hitMark');
 const crossEl = document.getElementById('crosshair');
 let dotX = 0, dotY = 0;
 // Where the ray from `from` along `dir` meets the ground (or 250 m away).
+// The see-through material (TilesGlass in the old house) holds the windows' glass and the chain-mesh
+// grilles: each pane of glass (a thin box, 12 faces) becomes a mesh of its own that can break; what
+// is left is grille (bullets and the view go through its holes, the player and grenades don't).
+function splitGlass(model) {
+  const meshes = [];
+  model.traverse((o) => { if (o.isMesh && /glass/i.test(o.material.name || o.name)) meshes.push(o); });
+  for (const o of meshes) {
+    const g = o.geometry, P = g.attributes.position, I = g.index;
+    if (!I) continue;
+    // Faces joined by shared corners (positions to the millimetre).
+    const ids = new Map(), vid = new Int32Array(P.count);
+    for (let i = 0; i < P.count; i++) {
+      const k = `${Math.round(P.getX(i) * 1000)},${Math.round(P.getY(i) * 1000)},${Math.round(P.getZ(i) * 1000)}`;
+      if (!ids.has(k)) ids.set(k, ids.size);
+      vid[i] = ids.get(k);
+    }
+    const up = new Int32Array(ids.size).map((_, i) => i);
+    const root = (x) => { while (up[x] !== x) x = up[x] = up[up[x]]; return x; };
+    for (let i = 0; i < I.count; i += 3) { const a = root(vid[I.getX(i)]); up[root(vid[I.getX(i + 1)])] = a; up[root(vid[I.getX(i + 2)])] = a; }
+    const parts = new Map();
+    for (let i = 0; i < I.count; i += 3) { const r = root(vid[I.getX(i)]); (parts.get(r) || parts.set(r, []).get(r)).push(I.getX(i), I.getX(i + 1), I.getX(i + 2)); }
+    const keep = [], box = new THREE.Box3(), v = new THREE.Vector3(), size = new THREE.Vector3();
+    o.updateMatrixWorld(true);
+    const toModel = new THREE.Matrix4().copy(model.matrixWorld).invert().multiply(o.matrixWorld);
+    for (const idx of parts.values()) {
+      box.makeEmpty();
+      for (const i of idx) box.expandByPoint(v.fromBufferAttribute(P, i).applyMatrix4(toModel));
+      box.getSize(size);
+      const dims = [size.x, size.y, size.z].sort((a, b) => a - b);
+      if (idx.length === 36 && dims[0] < 0.03 && dims[1] > 0.4) {
+        const pg = new THREE.BufferGeometry();
+        for (const [name, attr] of Object.entries(g.attributes)) pg.setAttribute(name, attr);
+        pg.setIndex(idx);
+        const pane = new THREE.Mesh(pg, o.material);
+        pane.name = 'glass pane';
+        pane.position.copy(o.position); pane.quaternion.copy(o.quaternion); pane.scale.copy(o.scale);
+        pane.userData.glass = true;
+        o.parent.add(pane);
+      } else keep.push(...idx);
+    }
+    g.setIndex(keep);
+    o.userData.see = true;
+  }
+}
+
 // Takes out the faces of a model whose centres lie inside `box` (in the model's own space).
 function cutOut(model, box) {
   model.updateMatrixWorld(true);
@@ -1072,11 +1138,11 @@ function keepCamOut(from, cam) {
   const len = _camDir.length();
   if (len < 1e-4) return;
   _camDir.divideScalar(len);
-  const t = solids.ray(from, _camDir, len + 0.25);
+  const t = solids.ray(from, _camDir, len + 0.25, 'cam');
   if (t < len + 0.25) cam.copy(from).addScaledVector(_camDir, Math.max(0.1, t - 0.25));
 }
 function rayTarget(out, from, dir) {
-  let d = Math.min(250, solids.ray(from, dir, 250));
+  let d = Math.min(250, solids.ray(from, dir, 250, 'see'));
   if (dir.y < -1e-3) d = Math.min(d, -from.y / dir.y);
   return out.copy(from).addScaledVector(dir, d);
 }
@@ -1382,7 +1448,8 @@ function fire(inp) {
       _up2.crossVectors(_side, base);
       shotDir.addScaledVector(_side, Math.cos(a) * r).addScaledVector(_up2, Math.sin(a) * r).normalize();
     }
-    let hit = null, t = solids.ray(muzzlePos, shotDir, 300); // walls first, then the ground
+    let hit = null, t = solids.ray(muzzlePos, shotDir, 300, 'shot'); // walls first, then the ground
+    for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
     if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
     if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
     gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1 });
@@ -1413,6 +1480,7 @@ function tick(dt, render = true) {
     updateFocus(dt);
     if (mode !== 'play' || !ctl.input.fire) burstShots = 0;
     effects.update(dt, camera);
+    shards.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
