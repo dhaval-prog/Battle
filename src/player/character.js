@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { buildRifle } from './rifle.js';
 
+export const HAIR_COLOUR = 0xbdae8c;
+
 export class Character {
   constructor(gltf) {
     this.root = new THREE.Group(); // moved/turned by the controller
@@ -15,6 +17,26 @@ export class Character {
       o.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
       // Materials come ready from tools/convert (PBR + cut-out hair).
       for (const m of [].concat(o.material)) m.color?.setRGB(1, 1, 1);
+      // Hair colour (the hair texture is near-white strands, so this tints it).
+      if (/hair/i.test(o.name)) {
+        o.material = o.material.clone();
+        o.material.color.set(HAIR_COLOUR);
+        // The texture has pink streaks; greyscale it so the colour is even.
+        const map = o.material.map;
+        if (map?.image) {
+          const img = map.image;
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height;
+          const g = c.getContext('2d');
+          g.filter = 'grayscale(1)';
+          g.drawImage(img, 0, 0);
+          const grey = map.clone();
+          grey.image = c;
+          grey.needsUpdate = true;
+          o.material.map = grey;
+        }
+      }
     });
 
     this.mixer = new THREE.AnimationMixer(this.model);
@@ -46,6 +68,13 @@ export class Character {
     this.play('idle', { fade: 0 });
     this.mixer.update(0);
     this._attachRifle();
+  }
+
+  // Visual centre of the body (upper spine). The rifle stance shifts and turns
+  // the body away from the root, so cameras frame this instead of the root.
+  getCenter(target) {
+    this.chest ??= this.model.getObjectByName('mixamorig1Spine2') || this.root;
+    return this.chest.getWorldPosition(target);
   }
 
   has(name) {

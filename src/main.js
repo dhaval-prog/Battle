@@ -145,6 +145,9 @@ new GLTFLoader().load(
   (gltf) => {
     hero = new Character(gltf);
     scene.add(hero.root);
+    hero.mixer.update(0);
+    hero.getCenter(focus);
+    viewerHome();
     ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
     buildBrowser();
     document.getElementById('loading').classList.add('hidden');
@@ -191,7 +194,7 @@ function setMode(m) {
 // Viewer camera: behind the player's back at head height. In portrait the
 // menu covers the bottom of the screen, so step back and show the whole body above it.
 function viewerHome() {
-  const p = hero ? hero.root.position : new THREE.Vector3();
+  const p = hero ? hero.getCenter(new THREE.Vector3()) : new THREE.Vector3();
   const ry = hero ? hero.root.rotation.y : 0;
   const portrait = camera.aspect < 1;
   const d = portrait ? 3.6 : 1.45;
@@ -283,6 +286,15 @@ const stateEl = document.getElementById('state');
 const lookDir = new THREE.Vector3();
 const right = new THREE.Vector3();
 const pivot = new THREE.Vector3();
+// Smoothed body centre, so the camera keeps the player in the middle of the screen.
+const focus = new THREE.Vector3();
+const focusTarget = new THREE.Vector3();
+function updateFocus(dt) {
+  hero.getCenter(focusTarget);
+  focus.x += (focusTarget.x - focus.x) * (1 - Math.exp(-10 * dt));
+  focus.z += (focusTarget.z - focus.z) * (1 - Math.exp(-10 * dt));
+  focus.y = hero.root.position.y;
+}
 
 function updatePlay(dt) {
   const inp = ctl.input;
@@ -318,8 +330,8 @@ function updatePlay(dt) {
   lookDir.set(-Math.sin(yaw) * Math.cos(p), -Math.sin(p), -Math.cos(yaw) * Math.cos(p));
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   const crouchDrop = ctl.crouched ? 0.45 : 0;
-  pivot.copy(hero.root.position).y += 1.68 - crouchDrop;
-  pivot.addScaledVector(right, -0.12 - aim * 0.35);
+  pivot.copy(focus).y += 1.68 - crouchDrop;
+  pivot.addScaledVector(right, -aim * 0.3); // aiming: step a little left so the head clears the crosshair
   camera.position.copy(pivot).addScaledVector(lookDir, -dist);
   camera.position.y = Math.max(camera.position.y, 0.3);
   camera.lookAt(pivot.addScaledVector(lookDir, 10));
@@ -328,8 +340,15 @@ function updatePlay(dt) {
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (hero) {
+    updateFocus(dt);
     if (mode === 'play') updatePlay(dt);
-    else orbit.update();
+    else {
+      // Keep the orbit centred on the body as animations shift it.
+      const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
+      orbit.target.x += dx; orbit.target.z += dz;
+      camera.position.x += dx; camera.position.z += dz;
+      orbit.update();
+    }
     hero.update(dt);
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
