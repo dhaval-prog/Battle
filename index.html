@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Battle</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="loading">Loading soldier… <span id="loadPct">0%</span></div>
+    <div id="panel" class="hidden">
+      <div class="title">BATTLE · model test</div>
+      <div class="row">
+        <button data-anim="idle" class="active">Rifle idle</button>
+        <button data-anim="run">Rifle run</button>
+      </div>
+      <button id="playBtn" class="primary">▶ Walk around</button>
+    </div>
+    <div id="playHud" class="hidden">
+      <div class="help">WASD move · Mouse look · Esc to release mouse</div>
+      <button id="backBtn">⟵ Back to viewer</button>
+      <div id="clickToLook" class="hidden">Click to look around</div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
