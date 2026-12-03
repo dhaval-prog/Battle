@@ -17,6 +17,18 @@ export function createSettingsMenu({ onOpen } = {}) {
   sheet.querySelector('#settingsClose').addEventListener('click', () => open(false));
   sheet.addEventListener('click', (e) => { if (e.target === sheet) open(false); });
 
+  // Camera: applies straight away, no reload.
+  const cams = sheet.querySelectorAll('[data-camera]');
+  const markCam = () => cams.forEach((o) => o.classList.toggle('active', o.dataset.camera === settings.camera));
+  markCam();
+  for (const o of cams) {
+    o.addEventListener('click', () => {
+      settings.camera = o.dataset.camera;
+      saveSettings();
+      markCam();
+    });
+  }
+
   for (const o of opts) {
     o.addEventListener('click', () => {
       if (o.dataset.graphics === settings.graphics) return;

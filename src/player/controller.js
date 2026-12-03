@@ -12,6 +12,10 @@ const JUMP_SPEED = 6;
 const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 
 // Mixamo clip name suffix for each of the 8 directions, clockwise from forward.
+// Standing still, the legs turn this much back towards the camera (Mixamo's
+// rifle stance is ~50° sideways; the upper body still aims at the crosshair).
+const STANCE = 25 * Math.PI / 180;
+
 const DIRS = ['forward', 'forward_right', 'right', 'backward_right', 'backward', 'backward_left', 'left', 'forward_left'];
 
 export class PlayerController {
@@ -26,6 +30,8 @@ export class PlayerController {
     this.fireTimer = 0;
     this.facing = 0; // yaw of the character
     this.state = '';
+    this.exert = 0; // 0..1, out of breath after sprinting
+    this._turning = false;
   }
 
   // camYaw: direction the camera looks, as a character yaw (0 = +Z).
@@ -84,13 +90,17 @@ export class PlayerController {
     if (gait === 'sprint' && (inp.fire || my < 0.3)) gait = 'run'; // sprint only forwards, not while shooting
 
     // The character faces where the camera looks while moving, aiming or
-    // shooting (strafing uses the 8-way clips); otherwise it stays put.
-    if (moving || inp.aim || inp.fire || this.busy === 'toss_grenade') {
-      let d = camYaw - this.facing;
-      d = Math.atan2(Math.sin(d), Math.cos(d));
-      this.facing += d * (1 - Math.exp(-14 * dt));
+    // shooting (strafing uses the 8-way clips). Standing still the upper body
+    // follows the camera, and the feet only turn once it has looked far away.
+    let d = Math.atan2(Math.sin(camYaw - this.facing), Math.cos(camYaw - this.facing));
+    if (Math.abs(d) > 0.75) this._turning = true;
+    else if (Math.abs(d) < 0.1) this._turning = false;
+    const prevFacing = this.facing;
+    if (moving || inp.aim || inp.fire || this.busy === 'toss_grenade' || this._turning) {
+      this.facing += d * (1 - Math.exp(-(this._turning && !moving ? 8 : 14) * dt));
     }
     root.rotation.y = this.facing;
+    const turnRate = dt > 0 ? Math.atan2(Math.sin(this.facing - prevFacing), Math.cos(this.facing - prevFacing)) / dt : 0;
 
     let dirName = 'forward';
     if (moving) {
@@ -127,6 +137,20 @@ export class PlayerController {
       c.muzzleFlash();
       this.shotFired = true; // read by main.js for camera kick
     }
+
+    // ---- procedural posture -------------------------------------------------------------
+    const t = c.aimTarget;
+    const sprinting = moving && gait === 'sprint';
+    if (this.busy === 'reloading') Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
+    else if (this.busy === 'toss_grenade') Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.6 });
+    else if (sprinting) Object.assign(t, { yaw: 0, pitch: 0, ik: 1, head: 0.7 });
+    else if (!this.grounded) Object.assign(t, { yaw: 1, pitch: 0.5, ik: 1, head: 1 });
+    else Object.assign(t, { yaw: 1, pitch: inp.aim || shooting ? 1 : 0.75, ik: 1, head: 1 });
+    c.stanceTarget = !moving && this.grounded && !this.busy ? STANCE : 0;
+    const speedK = moving ? Math.min(1, SPEED[gait] / 4.6) : 0;
+    c.leanTarget = THREE.MathUtils.clamp(-turnRate * 0.05, -0.14, 0.14) * speedK;
+    this.exert = THREE.MathUtils.clamp(this.exert + (sprinting ? 0.2 : -0.06) * dt, 0, 1);
+    c.breathRate = 0.28 + this.exert * 0.55;
 
     // ---- animation ---------------------------------------------------------------------
     if (this.busy) return;

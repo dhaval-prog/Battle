@@ -1,175 +1,197 @@
-// Explosion effect: flash, fireball, smoke, flying debris, a light burst,
-// a scorch mark on the ground and a synthesized "boom". All procedural.
+// Effects shared by everything that bangs or burns: the particle systems
+// (fire + smoke flipbooks), marks on the ground, and the grenade explosion
+// itself: flash, fireball, sparks, dirt column, dust shockwave ring,
+// dark smoke, lingering smoke drifting in the wind, flying clods, scorch
+// mark, light burst, camera shake and sound.
 import * as THREE from 'three';
+import { Particles, Decals } from './particles.js';
+import { play } from './audio.js';
 
-function radialTexture(stops) {
+export { unlockAudio } from './audio.js';
+
+function canvasTex(size, paint) {
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
-  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  for (const [o, col] of stops) grd.addColorStop(o, col);
-  g.fillStyle = grd;
-  g.fillRect(0, 0, 64, 64);
+  c.width = c.height = size;
+  paint(c.getContext('2d'), size);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-
-const FIRE_TEX = radialTexture([[0, 'rgba(255,250,220,1)'], [0.3, 'rgba(255,190,80,0.9)'], [0.7, 'rgba(220,80,20,0.4)'], [1, 'rgba(120,30,0,0)']]);
-const SMOKE_TEX = radialTexture([[0, 'rgba(150,145,138,0.8)'], [0.55, 'rgba(125,120,112,0.4)'], [1, 'rgba(110,108,104,0)']]);
-const SCORCH_TEX = radialTexture([[0, 'rgba(15,12,10,0.85)'], [0.5, 'rgba(25,20,15,0.5)'], [1, 'rgba(30,25,20,0)']]);
-const debrisGeo = new THREE.BoxGeometry(0.05, 0.04, 0.06);
-const debrisMat = new THREE.MeshStandardMaterial({ color: 0x3b3328, roughness: 1 });
-const rand = (a, b) => a + Math.random() * (b - a);
-
-// ---- sound --------------------------------------------------------------------------------
-let audio = null;
-// Browsers only allow sound after a tap/click: call this from an input handler.
-export function unlockAudio() {
-  if (!audio) {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (Ctx) audio = new Ctx();
+// White = no mark (the decals multiply the ground colour).
+const SCORCH_TEX = canvasTex(256, (g, S) => {
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, S, S);
+  for (let k = 0; k < 26; k++) {
+    const a = Math.random() * Math.PI * 2, r = Math.random() * S * 0.22;
+    const x = S / 2 + Math.cos(a) * r, y = S / 2 + Math.sin(a) * r, rad = S * (0.12 + Math.random() * 0.2);
+    const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+    grd.addColorStop(0, 'rgba(30,26,22,0.35)');
+    grd.addColorStop(1, 'rgba(30,26,22,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, S, S);
   }
-  if (audio?.state === 'suspended') audio.resume();
-}
+  const grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  grd.addColorStop(0, 'rgba(20,16,12,0.85)');
+  grd.addColorStop(0.45, 'rgba(45,38,30,0.45)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, S, S);
+});
+const HOLE_TEX = canvasTex(64, (g, S) => {
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, S, S);
+  const grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  grd.addColorStop(0, 'rgba(15,12,10,1)');
+  grd.addColorStop(0.25, 'rgba(40,32,24,0.9)');
+  grd.addColorStop(0.55, 'rgba(90,75,55,0.35)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, S, S);
+});
 
-function boom(volume) {
-  if (!audio || volume <= 0.01) return;
-  const t0 = audio.currentTime;
-  const len = 2.2;
-  const buf = audio.createBuffer(1, audio.sampleRate * len, audio.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2.5);
-  const src = audio.createBufferSource();
-  src.buffer = buf;
-  const lp = audio.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.setValueAtTime(1800, t0);
-  lp.frequency.exponentialRampToValueAtTime(90, t0 + 1.2);
-  const g = audio.createGain();
-  g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(volume, t0 + 0.01);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
-  // A low thump underneath.
-  const osc = audio.createOscillator();
-  osc.frequency.setValueAtTime(70, t0);
-  osc.frequency.exponentialRampToValueAtTime(30, t0 + 0.5);
-  const og = audio.createGain();
-  og.gain.setValueAtTime(volume * 0.9, t0);
-  og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.6);
-  src.connect(lp).connect(g).connect(audio.destination);
-  osc.connect(og).connect(audio.destination);
-  src.start(t0);
-  osc.start(t0);
-  osc.stop(t0 + 0.7);
-}
+const clodGeo = new THREE.DodecahedronGeometry(0.035, 0);
+const clodMat = new THREE.MeshStandardMaterial({ color: 0x3a3024, roughness: 1 });
+const rand = (a, b) => a + Math.random() * (b - a);
+const dirIn = (spread, up) => new THREE.Vector3(rand(-spread, spread), up, rand(-spread, spread)).normalize();
 
-// ---- effects manager ----------------------------------------------------------------------
 export class Effects {
   constructor(scene) {
     this.scene = scene;
-    this.items = []; // { obj, life, age, update(age, dt) }
-    this.shake = 0; // camera shake amount, decays
-  }
-
-  explode(pos, listener) {
-    const scene = this.scene;
-    const add = (obj, life, update) => {
-      scene.add(obj);
-      this.items.push({ obj, life, age: 0, update });
+    const loader = new THREE.TextureLoader();
+    // Fire colours are stored as sRGB; smoke brightness is stored as plain
+    // (linear) values, premultiplied by alpha.
+    const tex = (url, srgb) => {
+      const t = loader.load(url);
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      return t;
     };
-
-    // Flash ball.
-    const flash = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0xffe0a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    flash.position.copy(pos);
-    add(flash, 0.25, (a) => {
-      flash.scale.setScalar(0.3 + a * 12);
-      flash.material.opacity = 1 - a / 0.25;
-    });
-
-    // Light burst.
-    const light = new THREE.PointLight(0xffaa55, 80, 25, 1.6);
-    light.position.copy(pos).y += 0.6;
-    add(light, 0.45, (a) => { light.intensity = 80 * Math.pow(1 - a / 0.45, 2); });
-
-    // Fireball puffs.
-    for (let i = 0; i < 14; i++) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: FIRE_TEX, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-      const dir = new THREE.Vector3(rand(-1, 1), rand(0.2, 1.2), rand(-1, 1)).normalize();
-      const speed = rand(2, 6);
-      const size0 = rand(0.6, 1.2);
-      s.position.copy(pos);
-      const life = rand(0.45, 0.8);
-      add(s, life, (a, dt) => {
-        s.position.addScaledVector(dir, speed * dt * Math.max(0, 1 - a * 2));
-        s.scale.setScalar(size0 + a * 3);
-        s.material.opacity = 1 - a / life;
-        s.material.rotation += dt;
-      });
-    }
-
-    // Smoke.
-    for (let i = 0; i < 16; i++) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: SMOKE_TEX, transparent: true, depthWrite: false, opacity: 0 }));
-      const v = new THREE.Vector3(rand(-2, 2), rand(0.5, 1.6), rand(-2, 2));
-      s.position.copy(pos).add(new THREE.Vector3(rand(-0.4, 0.4), rand(0, 0.5), rand(-0.4, 0.4)));
-      const life = rand(2.5, 4.5);
-      const delay = rand(0.05, 0.3);
-      add(s, life, (a, dt) => {
-        if (a < delay) return;
-        const k = (a - delay) / (life - delay);
-        s.position.addScaledVector(v, dt * (1 - k * 0.7));
-        s.scale.setScalar(1 + k * 4);
-        s.material.opacity = Math.min(1, k * 8) * 0.6 * (1 - k);
-      });
-    }
-
-    // Debris chunks.
-    for (let i = 0; i < 18; i++) {
-      const d = new THREE.Mesh(debrisGeo, debrisMat);
-      d.castShadow = true;
-      d.position.copy(pos).y += 0.1;
-      const v = new THREE.Vector3(rand(-5, 5), rand(4, 9), rand(-5, 5));
-      const spin = new THREE.Vector3(rand(-10, 10), rand(-10, 10), rand(-10, 10));
-      add(d, rand(1.2, 1.8), (a, dt) => {
-        v.y -= 18 * dt;
-        d.position.addScaledVector(v, dt);
-        if (d.position.y < 0.02) { d.position.y = 0.02; v.multiplyScalar(0.3); v.y = Math.abs(v.y) * 0.3; }
-        d.rotation.x += spin.x * dt;
-        d.rotation.y += spin.y * dt;
-      });
-    }
-
-    // Scorch mark on the ground.
-    const scorch = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshBasicMaterial({ map: SCORCH_TEX, transparent: true, depthWrite: false }));
-    scorch.rotation.x = -Math.PI / 2;
-    scorch.rotation.z = Math.random() * Math.PI;
-    scorch.position.set(pos.x, 0.012, pos.z);
-    scorch.renderOrder = 1;
-    add(scorch, 25, (a) => { scorch.material.opacity = a < 20 ? 1 : 1 - (a - 20) / 5; });
-
-    // Shake + sound fall off with distance from the listener (the camera).
-    const dist = listener ? listener.distanceTo(pos) : 10;
-    this.shake = Math.max(this.shake, Math.min(1, 6 / (dist + 2)));
-    boom(Math.min(0.9, 8 / (dist + 4)));
+    this.fire = new Particles(scene, { map: tex('/fx/fire.webp', true), additive: true, max: 160, soft: 0.5, intensity: 3, renderOrder: 3 });
+    this.smoke = new Particles(scene, { map: tex('/fx/smoke.webp', false), max: 600, soft: 0.45, renderOrder: 2 });
+    this.scorch = new Decals(scene, { map: SCORCH_TEX, max: 12, life: 30, fade: 6 });
+    this.holes = new Decals(scene, { map: HOLE_TEX, max: 150, life: 20, fade: 4 });
+    this.items = []; // short-lived meshes/lights: { obj, life, age, update(age, dt) }
+    this.shake = 0; // camera shake amount, decays
+    this.onShockwave = null; // (pos) => void, for the screen ripple
   }
 
-  update(dt) {
+  _add(obj, life, update) {
+    this.scene.add(obj);
+    this.items.push({ obj, life, age: 0, update });
+  }
+
+  explode(pos, camera) {
+    const P = (x = 0, y = 0, z = 0) => new THREE.Vector3(pos.x + x, pos.y + y, pos.z + z);
+
+    // Flash: one huge, very bright fire frame.
+    this.fire.spawn({ pos: P(0, 0.5, 0), size: 2.2, size1: 4.5, life: 0.16, frame0: 0, frame1: 4, color: [1.4, 1.25, 1.1], fadeIn: 0.01, fadeOut: 0.2 });
+    // Fireball: a few overlapping animated fire puffs.
+    for (let i = 0; i < 8; i++) {
+      const d = dirIn(1, rand(0.3, 1.1));
+      this.fire.spawn({
+        pos: P(d.x * 0.3, 0.35 + d.y * 0.3, d.z * 0.3), vel: d.multiplyScalar(rand(2.5, 5.5)), drag: 4.5, gravity: 1.5,
+        size: rand(1.0, 1.6), size1: rand(2.6, 3.8), grow: 0.35, life: rand(0.75, 1.15), delay: rand(0, 0.07),
+        spin: rand(-1, 1), fadeIn: 0.02, fadeOut: 0.55,
+      });
+    }
+    // Sparks.
+    for (let i = 0; i < 26; i++) {
+      const d = dirIn(1, rand(0.1, 1.2));
+      this.fire.spawn({
+        pos: P(0, 0.3, 0), vel: d.multiplyScalar(rand(7, 16)), drag: 1.2, gravity: -9.8,
+        size: rand(0.08, 0.14), size1: 0.03, life: rand(0.35, 0.8), frame0: 0, frame1: 2, color: [1.6, 1.2, 0.8], fadeIn: 0.01, fadeOut: 0.6,
+      });
+    }
+    // Dirt column thrown up.
+    for (let i = 0; i < 14; i++) {
+      const d = dirIn(0.28, 1);
+      this.smoke.spawn({
+        pos: P(rand(-0.2, 0.2), 0.3, rand(-0.2, 0.2)), vel: d.multiplyScalar(rand(6, 12)), drag: 0.9, gravity: -9,
+        size: rand(0.3, 0.5), size1: rand(1.1, 1.7), life: rand(1.0, 1.6), frame0: 0, frame1: 40,
+        color: [0.24, 0.19, 0.14], color1: [0.42, 0.37, 0.3], alpha: 0.95, fadeIn: 0.02, fadeOut: 0.5, spin: rand(-1, 1),
+      });
+    }
+    // Shockwave dust ring rolling out across the ground.
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2 + rand(-0.1, 0.1);
+      const d = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      this.smoke.spawn({
+        pos: P(d.x * 0.5, 0.45, d.z * 0.5), vel: d.multiplyScalar(rand(9, 13)).setY(rand(0.2, 0.8)), drag: 3.2, gravity: 0.2,
+        size: rand(0.7, 1.0), size1: rand(2.4, 3.2), grow: 0.4, life: rand(1.6, 2.4), frame0: 8, frame1: 63,
+        color: [0.55, 0.48, 0.38], color1: [0.66, 0.62, 0.55], alpha: 0.6, fadeIn: 0.03, fadeOut: 0.35, wind: 0.4, spin: rand(-0.5, 0.5),
+      });
+    }
+    // Dark smoke billowing up from the fireball.
+    for (let i = 0; i < 14; i++) {
+      const d = dirIn(1, rand(0.6, 1.6));
+      this.smoke.spawn({
+        pos: P(d.x * 0.5, 0.6 + d.y * 0.3, d.z * 0.5), vel: d.multiplyScalar(rand(1.8, 3.6)), drag: 1.3, gravity: 0.45,
+        size: rand(1.2, 1.8), size1: rand(3.8, 5.2), grow: 0.4, life: rand(3, 4.5), delay: rand(0.08, 0.3),
+        color: [0.2, 0.18, 0.16], color1: [0.5, 0.48, 0.45], alpha: 0.9, fadeIn: 0.08, fadeOut: 0.5, wind: 0.35, spin: rand(-0.3, 0.3),
+      });
+    }
+    // Lingering smoke: slow, pale, drifts away with the wind for ~10 s.
+    for (let i = 0; i < 9; i++) {
+      const d = dirIn(1, rand(0.2, 0.7));
+      this.smoke.spawn({
+        pos: P(d.x * 1.2, 0.8 + rand(0, 1.2), d.z * 1.2), vel: d.multiplyScalar(rand(0.2, 0.6)), drag: 0.4, gravity: 0.08,
+        size: rand(2.5, 3.5), size1: rand(6, 8), grow: 0.6, life: rand(8, 10.5), delay: rand(0.7, 1.6), frame0: 16, frame1: 63,
+        color: [0.62, 0.6, 0.57], alpha: 0.38, fadeIn: 0.15, fadeOut: 0.45, wind: 1, spin: rand(-0.15, 0.15),
+      });
+    }
+    // Dirt clods.
+    for (let i = 0; i < 20; i++) {
+      const m = new THREE.Mesh(clodGeo, clodMat);
+      m.castShadow = true;
+      m.position.copy(P(0, 0.15, 0));
+      m.scale.setScalar(rand(0.6, 1.6));
+      const v = new THREE.Vector3(rand(-6, 6), rand(4, 11), rand(-6, 6));
+      const spin = new THREE.Vector3(rand(-12, 12), rand(-12, 12), rand(-12, 12));
+      this._add(m, rand(2.5, 4), (a, dt) => {
+        if (m.userData.rest) return;
+        v.y -= 18 * dt;
+        m.position.addScaledVector(v, dt);
+        if (m.position.y < 0.02) {
+          m.position.y = 0.02;
+          if (Math.abs(v.y) < 1.5) m.userData.rest = true;
+          v.multiplyScalar(0.3);
+          v.y = Math.abs(v.y);
+        }
+        m.rotation.x += spin.x * dt;
+        m.rotation.z += spin.z * dt;
+      });
+    }
+    // Light: white-hot flash, then an orange glow from the fireball.
+    const flash = new THREE.PointLight(0xffd7a0, 120, 30, 1.6);
+    flash.position.copy(P(0, 0.8, 0));
+    this._add(flash, 0.25, (a) => { flash.intensity = 120 * Math.pow(1 - a / 0.25, 2); });
+    const glow = new THREE.PointLight(0xff7a30, 25, 18, 1.6);
+    glow.position.copy(P(0, 1.2, 0));
+    this._add(glow, 1.1, (a) => { glow.intensity = 25 * Math.pow(1 - a / 1.1, 1.5); });
+
+    this.scorch.add(pos, rand(3, 3.8));
+
+    // Shake + sound fall off with distance from the camera.
+    const dist = camera ? camera.position.distanceTo(pos) : 10;
+    this.shake = Math.max(this.shake, Math.min(1, 6 / (dist + 2)));
+    play('boom', { volume: 1, pos, camera, wet: 0.45, echo: 0.55 });
+    this.onShockwave?.(pos);
+  }
+
+  update(dt, camera) {
     this.shake *= Math.exp(-5 * dt);
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
       it.age += dt;
       if (it.age >= it.life) {
         this.scene.remove(it.obj);
-        it.obj.material?.dispose?.();
-        if (it.obj.geometry && it.obj.geometry !== debrisGeo) it.obj.geometry.dispose();
         this.items.splice(i, 1);
       } else {
         it.update(it.age, dt);
       }
     }
+    this.fire.update(dt, camera);
+    this.smoke.update(dt, camera);
+    this.scorch.update(dt);
+    this.holes.update(dt);
   }
 }
