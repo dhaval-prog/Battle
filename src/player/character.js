@@ -65,23 +65,34 @@ const HELMET_HOOK = {
 };
 // The second gun (shotgun, 1 m long, its middle at the origin): which way its barrel points
 // and where its grip is from the middle (metres, after turning), so it hangs like the rifle.
-// In the held frame (grip at the origin, barrel +Z, top +Y, metres): the muzzle, the left hand on
-// the fore-end, and the eye behind the bead along the top of the receiver.
-// Each gun's home on the back, always the same so the player learns it: the M416 on the right
-// shoulder (side 1), the shotgun on the left (-1). Both barrel up, tipped outwards a little, so
-// from behind they read as two guns and the muzzles stay clear of each other and of the head.
-const BACK_SIDE = { m416: 1, shotgun: -1 };
-const BACK_TILT = 12 * Math.PI / 180;
-// Drawing a gun or putting it away: the upper body leans a little towards that shoulder.
+// In the held frame (grip at the origin, barrel +Z, top +Y, metres): the muzzle, the left hand under
+// the fore-end (a little to its left, so the closed fingers wrap its side and clear the barrel), and the eye behind the bead along the top of the receiver.
+// One gun place on the back: on the right, straight up, right beside the bag and set into the back.
+// Grip position in the upper spine's frame (metres; +X is the left side): the shotgun hangs lower,
+// so its muzzle doesn't stand up past the head. With the place taken (the gun of the hands put
+// away), the second gun is packed in the bag: hidden, shown only in the bag panel.
+const BACK_SLOT = { m416: new THREE.Vector3(-0.175, -0.1, -0.1), shotgun: new THREE.Vector3(-0.175, -0.24, -0.1) };
+// The shotgun model is drawn this much smaller than its file (it looked too long beside the M416).
+export const SHOTGUN_SIZE = 0.88;
+// Drawing a gun or putting it away: the upper body leans a little towards the right shoulder.
 const DRAW_LEAN = 5 * Math.PI / 180;
 // The shotgun's pump after each shot (seconds): the kick, then the left hand and the bolt go back
 // (the spent shell flies out at the back), then forward again. travel: how far (metres).
-export const PUMP = { back0: 0.18, back1: 0.38, fwd1: 0.52, travel: 0.08 };
+// The hand pulls a full stroke (travel); the bolt can only go as far as the receiver lets it (bolt).
+// The gun dips and comes back a little with the pull (dip: radians, pull: metres).
+export const PUMP = { back0: 0.16, back1: 0.4, fwd1: 0.58, travel: 0.13, bolt: 0.07, dip: 0.035, pull: 0.015 };
 // Loading shells one at a time: the gun rolls onto its side so the loading port under it faces the
 // left hand; the hand takes a shell from the belt pouch (upper spine frame, metres, +X left) and
 // pushes it into the port (gun frame). push: the point of each shell's cycle where it goes in.
 export const SHELL_LOAD = { roll: 30 * Math.PI / 180, pouch: new THREE.Vector3(0.11, -0.3, 0.14), port: new THREE.Vector3(0, 0.055, 0.11), push: 0.7 };
-const SHOTGUN = { flip: true, grip: new THREE.Vector3(0, 0.05, 0.2), muzzle: new THREE.Vector3(0, 0.13, 0.7), gripL: new THREE.Vector3(0, 0.06, 0.4), eye: new THREE.Vector3(0, 0.175, -0.1) };
+// The shotgun's kick into the right shoulder: spring (stiff, damp), how hard a shot hits it
+// (impulse), how far that turns the upper body (yaw), leans it back (lean) and pulls the collarbone
+// back (clavicle), all in radians at x = 1; then a quick shake for shakeT seconds.
+const KICK = { stiff: 380, damp: 13, impulse: 22, yaw: 0.12, lean: 0.06, clavicle: 0.5, shake: 0.05, shakeT: 0.18 };
+const SHOTGUN = { flip: true, grip: new THREE.Vector3(0, 0.05, 0.2), muzzle: new THREE.Vector3(0, 0.13, 0.7), gripL: new THREE.Vector3(0.017, 0.026, 0.4), eye: new THREE.Vector3(0, 0.175, -0.1) };
+for (const k of ['grip', 'muzzle', 'gripL', 'eye']) SHOTGUN[k].multiplyScalar(SHOTGUN_SIZE);
+// How far each joint of the left fingers bends round the fore-end (radians, joints 1-3).
+const FINGER_CURL = { Index: [0.75, 0.8, 0.5], Middle: [0.85, 0.85, 0.5], Ring: [0.9, 0.85, 0.5], Pinky: [0.95, 0.8, 0.5], Thumb: [0.1, 0.35, 0.3] };
 // Bandaging, in the upper spine's frame (metres; +X is the left side).
 const BAND = {
   bag: new THREE.Vector3(-0.07, 0.22, -0.14), // right hand over the shoulder, into the top of the bag
@@ -213,7 +224,7 @@ export class Character {
 
     const bone = (n) => this.model.getObjectByName('mixamorig1' + n);
     this.bones = {};
-    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1']) this.bones[n] = bone(n);
+    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1']) this.bones[n] = bone(n);
     this._restHead = this._restWorldQuat('Head');
 
     // Wounds (torn cloth and blood) on the body: the biggest skinned mesh that isn't head or hair.
@@ -245,6 +256,7 @@ export class Character {
     this._roll = 0; // 0..1: the gun rolled onto its side for loading
     this._lo = { pos: new THREE.Vector3(), w: 0 }; // where the left hand goes instead of the fore-end
     this._stow = null; // the gun going from the hands to its place on the back
+    this._kick = { x: 0, v: 0, shake: 0 }; // the shotgun's shoulder kick
 
     // Upper-body layer: a second mixer that plays a clip on the spine, arms
     // and head only (e.g. reloading), over whatever the legs are doing.
@@ -513,10 +525,11 @@ export class Character {
       _v4.set(Math.sin(ry), 0, Math.cos(ry));
       for (const [n, share] of SPINE_SHARE) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(_v4, this.peek * PEEK_ANGLE * share));
     }
+    this._updateKick(dt);
     this._updatePump(dt);
     this._applyRecoil(dt);
     this._updateShellLoad(dt);
-    if (w.ik > 0.01 && this.rifleHand === 'right') this._leftHandIK(w.ik);
+    if (w.ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(w.ik); this._curlLeft(w.ik); }
     this._updateBandage(dt);
     this._updateHelmet(dt);
     this._updateHolster(dt);
@@ -573,7 +586,9 @@ export class Character {
     const s = this.rifle.scale.x;
     const home = this._rifleHome;
     this.rifle.position.copy(home.pos).addScaledVector(_v1.set(0, 0, -1).applyQuaternion(home.quat), 0.035 * r * s);
-    this.rifle.quaternion.copy(home.quat).multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), -0.07 * r));
+    // Working the pump: the gun comes back towards the body and dips a little with the pull.
+    if (this.pumpK > 1e-3) this.rifle.position.addScaledVector(_v1.set(0, 0, -1).applyQuaternion(home.quat), PUMP.pull * this.pumpK * s);
+    this.rifle.quaternion.copy(home.quat).multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), -0.07 * r + PUMP.dip * this.pumpK));
     // Loading shells: rolled onto its side about the barrel, the port turned towards the left hand.
     if (this._roll > 1e-3) this.rifle.quaternion.multiply(_q1.setFromAxisAngle(_v1.set(0, 0, 1), this._roll * SHELL_LOAD.roll));
     this.rifle.updateMatrixWorld(true);
@@ -619,6 +634,26 @@ export class Character {
     rotateWorld(A, _q1.setFromUnitVectors(from, to));
     // Hand: turned to grip the rifle (blended with the animation's own turn).
     setWorldQuat(C, handQ.slerp(wantQ, weight));
+  }
+
+  // The left fingers close round the fore-end (the clips hold that hand open, which on a gun reads
+  // as a hand floating beside it). Each joint bends about its own X axis; the thumb less.
+  _curlLeft(w) {
+    if (!this._fingersL) {
+      this._fingersL = [];
+      for (const f of ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb']) for (let i = 1; i <= 3; i++) {
+        const b = this.handL?.getObjectByName(`${this.handL.name.replace(/LeftHand$/, '')}LeftHand${f}${i}`);
+        if (b) this._fingersL.push({ b, a: FINGER_CURL[f][i - 1], base: b.quaternion.clone(), set: new THREE.Quaternion() });
+      }
+    }
+    const k = w * (1 - 0.6 * this._lo.w); // looser while fetching a shell
+    for (const f of this._fingersL) {
+      // A clip without finger keys leaves last frame's bend in place: bend from the clip's pose.
+      if (!f.b.quaternion.equals(f.set)) f.base.copy(f.b.quaternion);
+      f.b.quaternion.copy(f.base).multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), f.a * k));
+      f.set.copy(f.b.quaternion);
+    }
+    if (this._fingersL.length) this.handL.updateMatrixWorld(true);
   }
 
   _updateHair(dt) {
@@ -679,6 +714,31 @@ export class Character {
     this.flashTime = 0.045;
     this.flash.fire();
     this.recoil = Math.min(1.4, this.recoil + 1);
+    // A 12 gauge punches the right shoulder back; it springs forward again with a shake.
+    if (this.rifle.userData.gun === 'shotgun') { this._kick.v += KICK.impulse; this._kick.shake = KICK.shakeT; }
+  }
+
+  // The shoulder kick: a damped spring (x: 0 at rest, about 1 at the peak) turning the upper body so
+  // the right shoulder goes back, leaning it back a little, and a short shake on top.
+  _updateKick(dt) {
+    const k = this._kick;
+    if (Math.abs(k.x) < 1e-4 && Math.abs(k.v) < 1e-3 && k.shake <= 0) { k.x = k.v = 0; return; }
+    k.v += (-KICK.stiff * k.x - KICK.damp * k.v) * dt;
+    k.x += k.v * dt;
+    k.shake = Math.max(0, k.shake - dt);
+    const j = (k.shake / KICK.shakeT) ** 2 * KICK.shake;
+    const yaw = -(k.x * KICK.yaw + (Math.random() - 0.5) * j);
+    const back = k.x * KICK.lean + (Math.random() - 0.5) * j * 0.6;
+    const ry = this.root.rotation.y;
+    const fwd = _v4.set(Math.sin(ry), 0, Math.cos(ry));
+    const side = _v3.crossVectors(fwd, UP).normalize(); // the body's right
+    for (const [n, share] of SPINE_SHARE) {
+      if (!this.bones[n]) continue;
+      rotateWorld(this.bones[n], _q1.setFromAxisAngle(UP, yaw * share));
+      rotateWorld(this.bones[n], _q1.setFromAxisAngle(side, back * share));
+    }
+    const sh = this.bones.RightShoulder;
+    if (sh) rotateWorld(sh, _q1.setFromAxisAngle(UP, yaw * KICK.clavicle));
   }
 
   // Mixamo characters come without a gun. Put the rifle in the right hand,
@@ -999,19 +1059,15 @@ export class Character {
     }
   }
 
-  // A gun on the back, at its own home (BACK_SIDE): the M416 on the right shoulder, the shotgun on
-  // the left. Barrel up at the sky, tipped outwards by BACK_TILT. Default: the gun of the hands.
+  // A gun on the back, on the right (BACK_SLOT), barrel straight up. Default: the gun of the hands.
   _slingPose(sc, gun = this.rifle) {
-    const side = BACK_SIDE[gun?.userData.gun] ?? 1;
-    // Barrel at the sky: world up seen from the spine (so it stays upright however the body leans),
-    // then tipped outwards about the spine's forward axis (+X is the left side).
+    const name = gun?.userData.gun;
+    // Barrel at the sky: world up seen from the spine (so it stays upright however the body leans).
     const spine = this.bones.Spine2;
     const z = _b2.set(0, 1, 0).applyQuaternion(spine.getWorldQuaternion(_q3).invert()).add(BAND.slingLean).normalize();
-    z.applyAxisAngle(_b1.set(0, 0, 1), side * BACK_TILT);
     const y = _b3.set(0, 0, -1).addScaledVector(z, z.z).normalize(); // top of the rifle faces away from the back
     const x = _b5.crossVectors(y, z);
-    const pos = BAND.slingPos.clone();
-    pos.x *= side;
+    const pos = (BACK_SLOT[name] ?? BAND.slingPos).clone();
     return { pos: pos.divideScalar(sc), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)), scale: new THREE.Vector3().setScalar(1 / sc) };
   }
   // ---- the second gun on the back, and putting the rifle on the back ------------------------
@@ -1048,10 +1104,13 @@ export class Character {
         this.backGun.userData.bolt = { node: bolt, rest: bolt.position.clone(), back };
       }
     }
-    this.backGun.visible = !!model && this.backGun.children.length > 0;
+    this._backHas = !!model && this.backGun.children.length > 0; // carried (on the back or in the bag)
     this._poseBackGun();
   }
-  get hasBackGun() { return !!this.backGun?.visible; }
+  get hasBackGun() { return !!this._backHas; }
+  // The second gun is packed in the bag while the gun of the hands takes the place on the back
+  // (put away, or slung while bandaging).
+  get backGunInBag() { return this.hasBackGun && (this.rifleHand === 'holster' || this.rifleHand === 'sling' || !!this._hol?.on); }
 
   // ---- two guns: one in the hands (or on the back with the hands empty), one on the back ------
   // `this.rifle` is the gun of the hands slot, `this.backGun` the one on the right of the back;
@@ -1060,12 +1119,12 @@ export class Character {
   // Where a gun is: 'hand' (in the hands or put on the back with the hands empty), 'back', 'ground'.
   gunPlace(name) {
     if (this.rifle.userData.gun === name) return this.rifleGone ? 'ground' : 'hand';
-    if (this.backGun?.userData.gun === name) return this.backGun.visible ? 'back' : 'ground';
+    if (this.backGun?.userData.gun === name) return this._backHas ? 'back' : 'ground';
     return 'ground';
   }
   // The gun on the back into the hands; the one in the hands (if any) onto the back.
   swapGuns() {
-    if (!this.backGun?.visible || this._band || this._helm || this._hol || this.handsBusy) return false;
+    if (!this._backHas || this._band || this._helm || this._hol || this.handsBusy) return false;
     this.cancelPump();
     const handObj = this.rifle, backObj = this.backGun, had = !this.rifleGone;
     const spine = this.bones.Spine2;
@@ -1075,7 +1134,9 @@ export class Character {
     this._stow = had ? { obj: handObj, t: 0, from: { pos: handObj.position.clone(), quat: handObj.quaternion.clone(), scale: handObj.scale.clone() } } : null;
     handObj.visible = had;
     this.backGun = handObj;
+    this._backHas = had;
     this.rifle = backObj;
+    backObj.visible = true;
     this.rifleGone = false;
     this.rifleHand = 'holster';
     this._useGun();
@@ -1092,17 +1153,19 @@ export class Character {
   dropGun(name) {
     const at = this.gunPlace(name);
     if (at === 'hand') return this.setRifleCarried(false);
-    if (at === 'back') { this.backGun.visible = false; return true; }
+    if (at === 'back') { this._backHas = false; this._poseBackGun(); return true; }
     return false;
   }
   returnGun(name) {
     if (this.rifle.userData.gun === name && this.rifleGone) return this.setRifleCarried(true);
-    if (this.backGun?.userData.gun === name && !this.backGun.visible) { this.backGun.visible = true; this._poseBackGun(); return true; }
+    if (this.backGun?.userData.gun === name && !this._backHas) { this._backHas = true; this._poseBackGun(); return true; }
     return false;
   }
   _poseBackGun(dt = 0) {
-    if (!this.backGun?.visible) return;
     const g = this.backGun;
+    if (!g) return;
+    g.visible = this._backHas && !this.backGunInBag;
+    if (!g.visible) { if (this._stow?.obj === g) this._stow = null; return; }
     const p = this._slingPose(this.bones.Spine2.getWorldScale(_b1).x, g);
     const st = this._stow;
     if (st && st.obj === g && (st.t += dt) < 0.4) {
@@ -1147,7 +1210,7 @@ export class Character {
     this.pumpK = k;
     this._gripOff.set(0, 0, -PUMP.travel * k);
     const b = this.rifle.userData.bolt;
-    if (b) b.node.position.copy(b.rest).addScaledVector(b.back, PUMP.travel * k);
+    if (b) b.node.position.copy(b.rest).addScaledVector(b.back, PUMP.bolt * k);
     if (p.t >= PUMP.fwd1) this.cancelPump();
   }
 
@@ -1229,7 +1292,7 @@ export class Character {
     if (h) {
       const D = 0.4;
       // Lean a little towards the shoulder the gun comes from (or goes to), most at mid-way.
-      const lean = Math.sin(Math.PI * Math.min(1, h.t / D)) * DRAW_LEAN * (BACK_SIDE[this.rifle.userData.gun] ?? 1);
+      const lean = Math.sin(Math.PI * Math.min(1, h.t / D)) * DRAW_LEAN;
       if (Math.abs(lean) > 1e-4) {
         const ry = this.root.rotation.y;
         _v4.set(Math.sin(ry), 0, Math.cos(ry));

@@ -8,7 +8,7 @@ import { createTouchControls } from './ui/touch.js';
 import { createInventory } from './ui/inventory.js';
 import { Loot } from './world/loot.js';
 import { gearPictures } from './player/fitgear.js';
-import { Character } from './player/character.js';
+import { Character, SHOTGUN_SIZE } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -215,7 +215,7 @@ Promise.all([
   // Body armour, fitted to the soldier: the vest (level 1), plus combat gloves (level 2).
   loader.loadAsync('/models/armour.glb').then((g) => g.scene).catch(() => null),
   // The second gun, carried on the back.
-  loader.loadAsync('/models/shotgun.glb').then((g) => g.scene.getObjectByName('shotgun') || g.scene).catch(() => null),
+  loader.loadAsync('/models/shotgun.glb').then((g) => { const m = g.scene.getObjectByName('shotgun') || g.scene; m.scale.multiplyScalar(SHOTGUN_SIZE); return m; }).catch(() => null),
 ]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun]) => {
   hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: HIGH ? 'high' : 'low' });
   const armourPics = armour ? gearPictures(armour) : {};
@@ -884,6 +884,7 @@ function pickUpNearest() { const it = loot?.near(hero.root.position, 1.6)[0]; if
 function gunInfo(name) {
   let at = hero.gunPlace(name);
   if (at === 'hand' && hero.holstered) at = 'back';
+  else if (at === 'back' && hero.backGunInBag) at = 'bag'; // the place on the back is taken: packed in the bag
   const a = name === vitals.gun ? vitals : vitals.stash[name] ?? GUN_AMMO[name];
   return { at, ammo: a.mag + a.reserve };
 }
@@ -895,7 +896,7 @@ function gunTap(name) {
   if (!ctl || ctl.dead || mode !== 'play') return false;
   const at = hero.gunPlace(name);
   if (at === 'hand') return toggleHolster();
-  if (at !== 'back') return false;
+  if (at !== 'back') return false; // (on the back, or packed in the bag)
   if (ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
   ctl.input.aim = false;
   ctl.input.fire = false;
