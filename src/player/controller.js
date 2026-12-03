@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { SHELL_LOAD } from './character.js';
 
-const SPEED = { walk: 1.71, run: 4.14, sprint: 5.94, crouch: 1.7 };
+const SPEED = { walk: 1.71, run: 4.2, sprint: 6.2, crouch: 1.7 };
 // The walk, run and sprint clips were made for 1.9, 4.6 and 6.6 m/s: played slower to match, so the feet
 // don't slide.
 const CLIP_SPEED = { walk: 1.9, run: 4.6, sprint: 6.6 };
