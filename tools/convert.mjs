@@ -20,9 +20,12 @@ if (mode === 'inspect') {
   console.log(JSON.stringify(await page.evaluate((u) => window.inspect(u), '/raw/character.fbx'), null, 1));
 } else {
   console.log(Object.keys(clips).length, 'clips:', Object.keys(clips).join(', '));
-  const b64 = await page.evaluate((clips) => window.convert({ character: '/raw/character.fbx', clips, maxTex: 1024 }), clips);
-  const buf = Buffer.from(b64, 'base64');
-  writeFileSync('public/models/soldier.glb', buf);
-  console.log('wrote public/models/soldier.glb', (buf.length / 1e6).toFixed(2), 'MB');
+  // High graphics (2048px textures) and low graphics (1024px) versions.
+  for (const [file, maxTex] of [['soldier.glb', 2048], ['soldier-lite.glb', 1024]]) {
+    const b64 = await page.evaluate((a) => window.convert(a), { character: '/raw/character.fbx', clips, maxTex, orm: '/raw/orm.jpg' });
+    const buf = Buffer.from(b64, 'base64');
+    writeFileSync('public/models/' + file, buf);
+    console.log('wrote public/models/' + file, (buf.length / 1e6).toFixed(2), 'MB');
+  }
 }
 await browser.close();
