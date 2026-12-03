@@ -17,7 +17,26 @@ export function createHud() {
   const reloadBtn = btn('reload'), grenBtn = btn('grenade'), healBtn = btn('heal');
   const grenCnt = grenBtn.querySelector('.cnt');
   const ghost = vit.querySelector('.v-ghost');
-  const ring = (b, p) => { b.querySelector('.ring circle').style.strokeDashoffset = 100 - p * 100; };
+  const ring = (b, p) => { b.querySelector('.ring circle:not(.track)').style.strokeDashoffset = 100 - p * 100; };
+  // The shotgun's reload: the ring in one segment per shell, the loaded ones lit, over a faint
+  // track of all of them; a "+1" rises from the button for each shell pushed in.
+  const reloadSvg = reloadBtn.querySelector('.ring'), reloadArc = reloadSvg.querySelector('circle');
+  const track = reloadArc.cloneNode();
+  track.classList.add('track');
+  reloadSvg.insertBefore(track, reloadArc);
+  const GAP = 3;
+  const dashes = (k, n) => { const seg = 100 / n - GAP; return k > 0 ? `${`${seg} ${GAP} `.repeat(k)}0 100` : '0 100'; };
+  let segs = 0, segK = -1;
+  const segRing = (k, n) => {
+    if (n === segs && k === segK) return;
+    if (n !== segs) track.style.strokeDasharray = n ? dashes(n, n) : '';
+    segs = n;
+    segK = k;
+    reloadSvg.classList.toggle('segs', n > 0);
+    reloadArc.style.strokeDasharray = n ? dashes(k, n) : '';
+    if (n) reloadArc.style.strokeDashoffset = 0;
+  };
+  const plusAt = [reloadBtn, q('#ammoHud')].filter(Boolean);
 
   let shown = MAX_HP; // the white part (rises smoothly when healing, drops at once)
   let lostHp = MAX_HP; // the red "just lost" part, drains after a moment
@@ -30,6 +49,16 @@ export function createHud() {
   };
 
   return {
+    // The shotgun: one shell pushed in.
+    shellIn() {
+      for (const host of plusAt) {
+        const el = document.createElement('span');
+        el.className = 'plus1';
+        el.textContent = '+1';
+        host.appendChild(el);
+        setTimeout(() => el.remove(), 650);
+      }
+    },
     // Took a hit: `before` is the HP before it.
     damaged(before) {
       lostHp = Math.max(lostHp, before);
@@ -51,7 +80,7 @@ export function createHud() {
       hitDirs.textContent = '';
     },
 
-    // s: { v (Vitals), healP / reloadP (0..1 or null), cook (seconds left or null), aimOn, crouchOn, peek }
+    // s: { v (Vitals), healP / reloadP (0..1 or null), reloadSegs (shells: segments in the ring, or 0), cook (seconds left or null), aimOn, crouchOn, peek }
     update(dt, s) {
       const v = s.v;
       shown = v.hp < shown ? v.hp : Math.min(v.hp, shown + 45 * dt);
@@ -86,7 +115,8 @@ export function createHud() {
 
       // Progress rings and the grenade countdown on the buttons.
       reloadBtn.classList.toggle('busy', s.reloadP != null);
-      if (s.reloadP != null) ring(reloadBtn, s.reloadP);
+      segRing(s.reloadSegs ? Math.round(s.reloadP * s.reloadSegs) : 0, s.reloadP != null ? s.reloadSegs || 0 : 0);
+      if (s.reloadP != null && !s.reloadSegs) ring(reloadBtn, s.reloadP);
       healBtn.classList.toggle('busy', s.healP != null);
       if (s.healP != null) ring(healBtn, s.healP);
       healBar.classList.toggle('hidden', s.healP == null);

@@ -271,6 +271,15 @@ Promise.all([
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); hero.wounds?.clearBlood(); buzz(25); }; // blood gone, the tears stay
   ctl.onHealCancel = () => hero.cancelBandage();
+  // The shotgun: a shell pushed in (+1 on the reload button), and the pump working (the spent
+  // shell flies out when it is all the way back).
+  ctl.onShell = () => { play('shellIn', { volume: 0.5, rate: rand(0.95, 1.05), wet: 0.05, echo: 0 }); buzz(10); hud.shellIn(); };
+  hero.onCycle = (stage, eject) => {
+    hero.muzzle.getWorldPosition(muzzlePos);
+    play(stage === 'back' ? 'rackBack' : 'rackFwd', { volume: 0.55, rate: rand(0.96, 1.04), pos: muzzlePos, camera, wet: 0.08, echo: 0 });
+    if (stage === 'back' && eject) gunFx.eject(hero.rifle, GUNS.shotgun.port, { shell: true });
+    buzz(stage === 'back' ? 8 : 12);
+  };
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   grenades.onExplode = (at) => blast(at);
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
@@ -1052,8 +1061,9 @@ function placeCamera() {
     camera.position.lerpVectors(thirdPos, rayFrom, ads);
     camera.lookAt(rayFrom.copy(camera.position).add(viewDir));
     camera.rotateZ(-hero.peek * 0.22 * ads); // peeking tilts the view too
+    camera.rotateX(-hero.pumpK * 0.017 * ads); // working the pump: the view dips 1° so the action shows
   }
-  camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads);
+  camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads);
   camera.near = ads > 0.01 ? 0.02 : 0.1;
   camera.updateProjectionMatrix();
   if (effects.shake > 0.01) {
@@ -1081,12 +1091,13 @@ function placeCamera() {
   sightEl.style.setProperty('--dot', DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red);
   // Low ammo shows right under the dot, so you never look away from the sight.
   const m = vitals.mag;
-  const txt = m === 0 ? 'RELOAD' : m <= 9 ? String(m) : '';
+  const txt = m === 0 ? 'RELOAD' : m <= gunNow().low ? String(m) : '';
   if (sightAmmo.textContent !== txt) sightAmmo.textContent = txt;
   sightAmmo.classList.toggle('empty', m === 0);
 }
 
 let kick = 0; // small visual camera jolt per shot
+let fovPunch = 0; // degrees the view widens for a moment after a heavy shot
 let recoilDebt = 0; // part of the recoil climb that recovers after the burst
 const muzzlePos = new THREE.Vector3();
 const shotDir = new THREE.Vector3();
@@ -1138,6 +1149,7 @@ function updatePlay(dt) {
   ctl.update(dt, yaw + Math.PI);
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
   kick *= Math.exp(-14 * dt);
+  fovPunch *= Math.exp(-12 * dt);
   // Recoil recovery: once the trigger is released, the aim settles back down part of the way.
   if (!inp.fire && recoilDebt > 0) {
     const r = recoilDebt * (1 - Math.exp(-7 * dt));
@@ -1210,7 +1222,8 @@ function updatePlay(dt) {
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
-    reloadP: ctl.reloading && up ? Math.min(1, up.action.time / up.action.getClip().duration) : null,
+    reloadP: ctl.shells ? vitals.mag / vitals.magSize : ctl.reloading && up ? Math.min(1, up.action.time / up.action.getClip().duration) : null,
+    reloadSegs: ctl.shells ? vitals.magSize : 0, // the shotgun: one segment per shell
     cook: gren.active && !gren.thrown ? Math.max(0, GREN_MAX - gren.cook) : null,
     aimOn: inp.aim,
     crouchOn: ctl.crouched,
@@ -1225,10 +1238,13 @@ function updatePlay(dt) {
 let burstShots = 0;
 // The two guns. interval: seconds between shots; pellets per shot, spread over `cone` (radians);
 // climb: how hard the aim kicks up; kick: how far the gun jumps back in the hands.
+// low: rounds left at which the count shows under the sight. punch: the view jumps this many degrees
+// wider for a moment (a heavy shot); shake: a short camera shake.
+// pump: each shot is followed by the pump (boom, chk-chk), which throws out the spent shell.
 const GUNS = {
-  m416: { interval: 0.1, pellets: 1, cone: 0, climb: 1, kick: 1, rate: 1, volume: 0.85 },
-  // Semi-automatic 12 gauge: 8 buckshot pellets, a slow heavy kick, a deeper boom.
-  shotgun: { interval: 0.3, pellets: 8, cone: 0.032, climb: 3.2, kick: 1.9, rate: 0.68, volume: 1, port: new THREE.Vector3(-0.03, 0.1, 0.12) },
+  m416: { interval: 0.1, pellets: 1, cone: 0, climb: 1, kick: 1, rate: 1, volume: 0.85, low: 9 },
+  // 12 gauge: 8 buckshot pellets, a slow heavy kick, a deeper boom, then the pump (0.65 s a shot).
+  shotgun: { interval: 0.65, pellets: 8, cone: 0.032, climb: 3.2, kick: 1.9, rate: 0.68, volume: 1, low: 2, punch: 2.5, shake: 0.2, pump: true, buzz: 35, port: new THREE.Vector3(-0.03, 0.1, 0.12) },
 };
 const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.m416;
 // Keep the ammo, fire rate and sight in step with the gun in the hands.
@@ -1269,8 +1285,12 @@ function fire(inp) {
       const t = -muzzlePos.y / shotDir.y;
       if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
     }
-    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0, smoke: i === 0, port: G.port });
+    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port });
   }
+  if (G.pump) hero.pump();
+  if (G.punch) fovPunch = G.punch;
+  if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
+  if (G.buzz) buzz(G.buzz);
   play('gun', { volume: G.volume, rate: rand(0.96, 1.04) * G.rate, pos: muzzlePos, camera, wet: 0.35, echo: 0.5 });
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
   const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.crouched ? 0.7 : 1) * G.climb;

@@ -199,12 +199,14 @@ export function createInventory({ renderer, models, state, act }) {
       slot('spareArmour').classList.toggle('gone', !spare);
     }
     lbl('armour').textContent = String(Math.ceil(s.armour));
-    // Each gun: its rounds, and BACK when it is on the back (no tag: in the hands).
-    for (const [k, g] of [['gun1', s.guns.m416], ['gun2', s.guns.shotgun]]) {
+    // Each gun: its rounds, and where it is: IN HANDS (the tile lit), or on its own shoulder of the
+    // back (the M416 always on the right, the shotgun always on the left).
+    for (const [k, g, side] of [['gun1', s.guns.m416, 'R'], ['gun2', s.guns.shotgun, 'L']]) {
       lbl(k).innerHTML = `${ICON.bullets}<span>${g.ammo}</span>`;
       slot(k).classList.toggle('gone', g.at === 'ground');
-      slot(k).querySelector('[data-tag]').textContent = g.at === 'back' ? 'BACK' : '';
+      slot(k).querySelector('[data-tag]').textContent = g.at === 'back' ? `BACK ${side}` : g.at === 'hand' ? 'IN HANDS' : '';
       slot(k).classList.toggle('off', g.at === 'back');
+      slot(k).classList.toggle('held', g.at === 'hand');
     }
     slot('grenades').classList.toggle('gone', s.grenades <= 0);
     lbl('grenades').textContent = String(s.grenades);

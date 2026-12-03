@@ -58,6 +58,9 @@ function buildGraph() {
   buffers.hit = [0, 1, 2].map(() => make(0.15, impact));
   buffers.click = make(0.12, aimClick);
   buffers.mark = make(0.09, hitTick);
+  buffers.rackBack = make(0.16, (d, sr) => rack(d, sr, 0));
+  buffers.rackFwd = make(0.14, (d, sr) => rack(d, sr, 1));
+  buffers.shellIn = make(0.1, shellIn);
 }
 
 // ---- playback ------------------------------------------------------------------------------
@@ -227,5 +230,35 @@ function hitTick(d, sr) {
   for (let i = 0; i < d.length; i++) {
     const t = i / sr;
     d[i] = (Math.sin(2 * Math.PI * 2600 * t) + 0.5 * Math.sin(2 * Math.PI * 5200 * t)) * Math.exp(-t / 0.018) + noise() * Math.exp(-t / 0.0015) * 0.4;
+  }
+}
+
+// The shotgun's action: a short metal slide, then a hard stop (back: a lower, longer slide;
+// forward: quicker, with a sharper lock-up).
+function rack(d, sr, fwd) {
+  const slide = fwd ? 0.035 : 0.06, f = fwd ? 2900 : 2100;
+  let lp = 0, hp = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.25;
+    hp = noise() - lp;
+    const s = t < slide ? (t / slide) * 0.35 : 0; // the slide
+    const tc = t - slide;
+    const clack = tc > 0 ? Math.exp(-tc / 0.012) : 0; // the stop
+    const ring = tc > 0 ? Math.sin(2 * Math.PI * f * tc) * Math.exp(-tc / 0.02) * 0.5 : 0;
+    d[i] = hp * s + (lp * 2 + hp * 0.6) * clack + ring;
+  }
+}
+
+// A shell pushed into the tube: a dull thumb push and a small click as the latch catches it.
+function shellIn(d, sr) {
+  let lp = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.2;
+    const thud = Math.exp(-t / 0.01) * lp * 1.4;
+    const tc = t - 0.035;
+    const click = tc > 0 ? (noise() * 0.5 + Math.sin(2 * Math.PI * 3400 * tc)) * Math.exp(-tc / 0.004) * 0.6 : 0;
+    d[i] = thud + click;
   }
 }

@@ -65,6 +65,13 @@ body.touch .clips button, body.touch #panel .wrap button { font-size: 14px; padd
 .act .ring { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); transform: rotate(-90deg); pointer-events: none; opacity: 0; filter: none; }
 .act .ring circle { fill: none; stroke: #ffe27a; stroke-width: 6; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; }
 .act.busy .ring { opacity: 1; }
+/* The shotgun's reload: a segment per shell over a faint track; "+1" rises for each one loaded. */
+.act .ring circle.track { display: none; stroke: rgba(255,255,255,.22); stroke-linecap: butt; }
+.act .ring.segs circle.track { display: inline; }
+.act .ring.segs circle { stroke-linecap: butt; }
+.plus1 { position: absolute; left: 50%; top: -6px; transform: translateX(-50%); font-weight: 800; font-size: 13px; color: #ffe27a; text-shadow: 0 1px 2px rgba(0,0,0,.7); pointer-events: none; animation: plus1 .65s ease-out forwards; }
+#ammoHud .plus1 { left: auto; right: 0; top: -14px; transform: none; font-size: 16px; opacity: 1; }
+@keyframes plus1 { from { opacity: 1; translate: 0 0; } to { opacity: 0; translate: 0 -18px; } }
 .act .badge { position: absolute; right: -5px; top: -5px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #1f2620; border: 1px solid rgba(255,255,255,.6); font-size: 11px; line-height: 18px; font-weight: 800; color: #fff; }
 .act.used-up { opacity: calc(var(--o, 1) * .35) !important; }
 .act.heal { width: 48px; height: 48px; color: #7dff8a; }
@@ -396,6 +403,7 @@ button.inv-tile:hover .inv-lbl, button.inv-tile:active .inv-lbl, button.inv-tile
 button.inv-tile:active { transform: scale(.96); }
 button.inv-tile:focus { outline: none; }
 .inv-tile.off .inv-img { opacity: .45; }
+.inv-tile.held { border-color: #ffd28a; box-shadow: inset 0 0 0 1px #ffd28a; } /* the gun in the hands */
 .inv-tile.used-up { opacity: .5; }
 .inv-tile.hidden { display: none; }
 .inv-tag { position: absolute; top: 4px; right: 5px; font-weight: 700; font-size: calc(var(--k) * .014); line-height: 1; color: #ffd28a; }
