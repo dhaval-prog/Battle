@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
 import { createTouchControls } from './ui/touch.js';
+import { createInventory } from './ui/inventory.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -197,6 +198,7 @@ effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
 let grenades = null;
 let heldGrenade = null;
+let inventory = null; // the bag panel
 
 Promise.all([
   loader.loadAsync(HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
@@ -214,13 +216,27 @@ Promise.all([
   // The helmet button only if the helmet loaded.
   document.body.classList.toggle('no-helmet', !hero.canToggleHelmet);
   grenades = new Grenades(scene, grenadeModel, effects);
+  inventory = createInventory({
+    renderer,
+    models: { gun, grenade: grenadeModel, helmet, scope, scope4x },
+    state: () => ({
+      cash: vitals.cash, helmet: vitals.helmet, helmetOn: hero.helmetOn, hasHelmet: hero.canToggleHelmet,
+      armour: vitals.armour, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight,
+    }),
+    act: {
+      helmet: () => toggleHelmet(),
+      sight: () => setSight(sight === 'red' ? '4x' : 'red'),
+      bandage: () => { toggleHeal(); return !!ctl?.healing; },
+    },
+  });
+  inventory.onHide = () => { if (mode === 'play' && !isTouch && !paused) canvas.requestPointerLock?.(); };
   scene.add(hero.root);
   hero.mixer.update(0);
   hero.getCenter(focus);
   viewerHome();
   ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
   ctl.vitals = vitals;
-  ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); };
+  ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); hero.wounds?.clearBlood(); buzz(25); }; // blood gone, the tears stay
   ctl.onHealCancel = () => hero.cancelBandage();
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   grenades.onExplode = (at) => blast(at);
@@ -247,6 +263,12 @@ Promise.all([
     if (heldGrenade) { heldGrenade.removeFromParent(); heldGrenade = null; }
   };
   buildBrowser();
+  // Compile every shader the first grenade blast needs now, not mid-fight: the blast's lights,
+  // clods and particles, and the shockwave ripple pass.
+  effects.warmup(true);
+  renderer.compile(scene, camera);
+  if (ripple) { ripple.pass.enabled = true; composer.render(); ripple.pass.enabled = false; }
+  effects.warmup(false);
   document.getElementById('loading').classList.add('hidden');
   localStorage.removeItem(LOAD_KEY); // loaded fine
   if (fellBack) toast('Graphics set to Low: the last load did not finish (not enough memory?). You can switch back in Settings.');
@@ -284,7 +306,7 @@ function setMode(m) {
   camera.near = 0.1;
   setFreeLook(false);
   freeYaw = freePitch = freeK = 0;
-  helmetMenu.classList.add('hidden');
+  if (inventory?.open) inventory.hide();
   if (m === 'play') {
     yaw = hero.root.rotation.y + Math.PI;
     pitch = 0.03;
@@ -382,6 +404,9 @@ const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyR: 'rel
 const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl || paused) return;
+  // The bag: B (or Tab) opens and closes it; Esc closes it. Nothing else while it is open.
+  if (!e.repeat && (e.code === 'KeyB' || e.code === 'Tab')) { e.preventDefault(); toggleBag(); return; }
+  if (inventory?.open) { if (e.code === 'Escape') toggleBag(false); return; }
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
@@ -420,8 +445,8 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   // Esc on desktop releases the mouse: that pauses the game.
-  if (!locked && mode === 'play' && !paused && ctl && !ctl.dead && settingsSheet.classList.contains('hidden')) setPaused(true);
-  document.getElementById('clickToLook').classList.toggle('hidden', mode !== 'play' || locked || paused);
+  if (!locked && mode === 'play' && !paused && ctl && !ctl.dead && settingsSheet.classList.contains('hidden') && !inventory?.open) setPaused(true);
+  document.getElementById('clickToLook').classList.toggle('hidden', mode !== 'play' || locked || paused || !!inventory?.open);
 });
 const settingsSheet = document.getElementById('settings');
 addEventListener('mousemove', (e) => {
@@ -437,7 +462,8 @@ const lookScale = () => (ctl?.input.aim ? settings.aimSens * (ads > 0.5 ? SIGHTS
 // ---- input: touch -------------------------------------------------------------------------
 const touch = createTouchControls(canvas, {
   onLook: (dx, dy) => look(dx, dy, 0.006 * lookScale()),
-  enabled: () => mode === 'play',
+  onTap: (x, y) => tapBag(x, y),
+  enabled: () => mode === 'play' && !inventory?.open,
 });
 // Action buttons. FIRE (either one) is held; AIM and PEEK toggle; GRENADE is
 // held to aim; the rest are taps. Dragging a finger that is pressing any
@@ -474,7 +500,8 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
     else if (act === 'sight') setSight(sight === 'red' ? '4x' : 'red');
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
-    else if (act === 'helmet') toggleHelmetMenu();
+    else if (act === 'helmet') toggleHelmet();
+    else if (act === 'bag') toggleBag();
     else ctl.input[act] = true;
   }, { passive: false });
   btn.addEventListener('touchmove', (e) => {
@@ -607,8 +634,9 @@ const WHY = {
   hand: 'Your grenade went off in your hand.',
   grenade: 'Killed by your own grenade.',
   fall: 'You fell from too high.',
+  bullet: 'You were shot.',
 };
-const _hitV = new THREE.Vector3();
+const _hitV = new THREE.Vector3(), _hitFrom = new THREE.Vector3();
 
 // A grenade went off at `at`: full damage within 2 m, none past 7 m.
 function blast(at) {
@@ -618,13 +646,19 @@ function blast(at) {
   if (d > 0) hurt(d, { why: 'grenade', from: at });
 }
 
-// Take damage (from a point, if known): health bar, red flash, which-way arc, flinch or death.
-function hurt(amount, { why = 'grenade', from = null, pierce = false } = {}) {
+// Take damage (from a point, if known): health bar, red flash, which-way arc, flinch or death,
+// and torn cloth with blood where it hit. why 'bullet': `from` is where the shot came from.
+function hurt(amount, { why = 'grenade', from = null, pierce = false, head = false } = {}) {
   if (!ctl || ctl.dead) return;
   const before = vitals.hp;
-  const lost = vitals.damage(amount, { pierce });
+  const lost = vitals.damage(amount, { pierce, head });
   if (lost <= 0 && vitals.alive) return;
   hud.damaged(before);
+  if (from && why === 'bullet' && !head) hero.wound(from, { kind: 'bullet' });
+  else if (from && (why === 'grenade' || why === 'hand')) {
+    // Fragments: more of them the closer (the harder) the blast.
+    hero.wound(_hitFrom.copy(from).setY(from.y + 0.15), { kind: 'blast', count: Math.max(1, Math.min(6, Math.round(amount / 22))) });
+  }
   let ang = null;
   if (from) {
     _hitV.subVectors(from, hero.root.position).setY(0);
@@ -660,22 +694,8 @@ function toggleHeal() {
 }
 
 // ---- helmet: off onto the right hip, or back on ----------------------------------------------
-// The helmet button opens a small menu with the one thing it can do now.
-const helmetMenu = document.getElementById('helmetMenu');
-const helmetOpt = helmetMenu.querySelector('button');
-function toggleHelmetMenu(show = helmetMenu.classList.contains('hidden')) {
-  if (show && (!hero?.canToggleHelmet || mode !== 'play')) return;
-  helmetOpt.textContent = hero.helmetOn ? 'Remove helmet' : 'Wear helmet';
-  helmetOpt.title = hero.helmetOn ? 'Take it off and hang it on the belt' : 'Take it off the belt and put it on';
-  if (show) {
-    const b = document.querySelector('[data-act="helmet"]').getBoundingClientRect();
-    helmetMenu.style.left = `${Math.max(8, b.left - 166)}px`; // to the left of the button
-    helmetMenu.style.top = `${b.top}px`;
-  }
-  helmetMenu.classList.toggle('hidden', !show);
-}
+// The helmet button takes it off (onto the belt) or puts it back on, straight away.
 function toggleHelmet() {
-  toggleHelmetMenu(false);
   if (!ctl || ctl.dead || ctl.healing || ctl.reloading || ctl.busy || mode !== 'play') return;
   const willWear = !hero.helmetOn;
   if (!hero.toggleHelmet()) return;
@@ -683,14 +703,38 @@ function toggleHelmet() {
   buzz(10);
   document.querySelector('[data-act="helmet"]')?.classList.toggle('off', !willWear); // icon shows it's on the belt
 }
-helmetOpt.addEventListener('click', (e) => { e.stopPropagation(); toggleHelmet(); });
-// A touch anywhere else closes the menu.
-addEventListener('pointerdown', (e) => { if (!helmetMenu.contains(e.target) && !e.target.closest?.('[data-act="helmet"]')) toggleHelmetMenu(false); }, { capture: true });
+
+// ---- the bag: inventory panel over the blurred game -------------------------------------------
+function toggleBag(show = !inventory?.open) {
+  if (!inventory || (show && (mode !== 'play' || !ctl || ctl.dead || paused))) return;
+  if (show) {
+    if (gren.down) grenadeUp(true);
+    resetInput();
+    setFreeLook(false);
+    touch.reset();
+    inventory.show();
+    if (!isTouch) document.exitPointerLock?.();
+    play('click', { volume: 0.35, rate: 0.9, wet: 0.05, echo: 0 });
+    buzz(10);
+  } else if (inventory.open) {
+    inventory.hide();
+    if (isTouch) touch.idle();
+  }
+}
+// A tap on the bag on the character's back opens it too.
+const _tapRay = new THREE.Raycaster(), _tapNdc = new THREE.Vector2();
+function tapBag(x, y) {
+  if (!hero?.bag || mode !== 'play' || inventory?.open) return;
+  _tapNdc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+  _tapRay.setFromCamera(_tapNdc, camera);
+  if (_tapRay.intersectObject(hero.bag, true).length) toggleBag(true);
+}
 
 function respawn() {
   deathEl.classList.add('hidden');
   vitals.reset();
   hud.reset();
+  hero?.wounds?.clearAll();
   if (!ctl?.dead) return;
   ctl.revive();
 }
@@ -935,6 +979,9 @@ function updatePlay(dt) {
   if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
   updateGrenadeAim(dt);
   const up = hero.upper;
+  vitals.helmetOn = hero.helmetOn; // a helmet on the belt protects nothing
+  inventory?.refresh(); // live counts while the bag is open
+  hero.wounds?.setBlood(Math.min(1, 0.3 + (1 - vitals.hp / MAX_HP) * 0.8)); // more health lost, more blood
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,

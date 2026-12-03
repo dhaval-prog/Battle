@@ -26,7 +26,6 @@
     <div id="playHud" class="hidden">
       <!-- First, so the buttons and HUD stay on top of the sight picture. -->
       <div id="sightBlur" aria-hidden="true"></div>
-      <div id="helmetMenu" class="hidden" role="menu"><button role="menuitem">Remove helmet</button></div>
       <div id="sight" aria-hidden="true"><div class="s-shade"></div><div class="s-scope"><i class="h"></i><i class="v"></i><b></b></div><div class="s-dot"></div><div class="s-ammo"></div></div>
       <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Space jump · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · V red dot / 4x scope · hold X look around · K helmet off / on · Esc pause</div>
       <button id="pauseBtn" aria-label="Pause" title="Pause (Esc)"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg></button>
@@ -45,20 +44,21 @@
         <button data-act="peekR" class="act peek" aria-label="Peek right"><img class="ico-svg icon-img peek-img" src="/icons/peek-right.png" alt="" draggable="false" /></button>
         <button data-act="sight" class="act sightsw" aria-label="Switch sight (red dot / 4x scope)"><span class="sw-txt">1×</span><small>SIGHT</small></button>
         <button data-act="eye" class="act eye" aria-label="Free look: look all round, then tap again"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/></svg></button>
-        <button data-act="helmet" class="act helmetbtn" aria-label="Helmet: remove or wear"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 15.5a8.5 8.5 0 0 1 17 0"/><path d="M2.5 15.5h19"/><path d="M12 7v4"/><path d="M6.5 15.5v2.5h3"/></svg></button>
+        <button data-act="bag" class="act bagbtn" aria-label="Open the bag"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V6"/><path d="M5 10a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M8.5 13.5h7v3h-7z"/></svg></button>
+        <button data-act="helmet" class="act helmetbtn" aria-label="Helmet: take off or put on"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 15.5a8.5 8.5 0 0 1 17 0"/><path d="M2.5 15.5h19"/><path d="M12 7v4"/><path d="M6.5 15.5v2.5h3"/></svg></button>
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
       <div id="crosshair">+</div>
       <div id="hitMark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div id="hitDirs"></div>
       <div id="lowHp"></div>
-      <div id="healBar" class="hidden"><div class="hb-label">Bandaging</div><div class="hb-track"><div class="hb-fill"></div></div></div>
+      <div id="healBar" class="hidden desktop-only"><div class="hb-label">Bandaging</div><div class="hb-track"><div class="hb-fill"></div></div></div>
       <div id="vitals" class="vitals">
         <div class="v-row">
           <div class="v-hp"><div class="v-lost"></div><div class="v-ghost"></div><div class="v-fill"></div></div><span class="v-num">100</span>
           <div class="v-supply" title="Bandages">✚ <b data-bcount>5</b></div>
         </div>
-        <div class="v-arow"><span class="v-vest" title="Vest"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M8 3l-4 3v14h6v-5h4v5h6V6l-4-3c-.5 2-2 3-4 3s-3.5-1-4-3z"/></svg></span><div class="v-armour"><div class="v-afill"></div></div></div>
+        <div class="v-arow"><span class="v-vest" title="Vest"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M8 3l-4 3v14h6v-5h4v5h6V6l-4-3c-.5 2-2 3-4 3s-3.5-1-4-3z"/></svg></span><div class="v-armour"><div class="v-afill"></div></div><span class="v-helm" title="Helmet"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M3 16a9 9 0 0 1 18 0v1H3z"/><path d="M2 18h20v2H2z"/></svg></span><div class="v-helmet"><div class="v-hfill"></div></div></div>
       </div>
       <div id="ammoHud" class="desktop-only"><b data-mag>30</b><span data-reserve>/120</span><div class="ah-g">💣 <span data-gcount>4</span></div></div>
       <div id="grenadeTimer" class="hidden">5.0</div>
