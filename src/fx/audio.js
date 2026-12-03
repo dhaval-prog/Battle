@@ -2,12 +2,26 @@
 // explosion, brass casings and bullet hits. Everything goes through an
 // outdoor reverb and a distant echo so it sounds like an open field.
 // Sounds further away are quieter, more echoey and arrive a little later
-// (speed of sound).
+// (speed of sound). Indoors (setIndoor) the open-air reverb and echo give way to a short,
+// hard room, and sounds from outside come through muffled (and inside ones, heard from out).
 const SOUND_SPEED = 343;
 
 let ctx = null;
-let master = null, reverbIn = null, echoIn = null;
+let master = null, reverbIn = null, echoIn = null, outdoorWet = null, roomWet = null;
 const buffers = {};
+let indoor = 0; // how far the listener is inside a building, 0..1
+let coverAt = null; // (pos) => 0..1, how far a sound's source is inside
+
+// The listener's indoor amount (0 out in the open, 1 under a roof), every frame.
+export function setIndoor(v) {
+  indoor = v;
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  outdoorWet.gain.setTargetAtTime(1 - 0.85 * v, t, 0.1);
+  roomWet.gain.setTargetAtTime(0.75 * v, t, 0.1);
+}
+// How the game tells whether a sound's source is indoors.
+export function setCoverFn(fn) { coverAt = fn; }
 
 // Browsers only allow sound after a tap/click: call this from an input handler.
 export function unlockAudio() {
@@ -36,7 +50,14 @@ function buildGraph() {
   reverbIn = ctx.createGain();
   const rv = ctx.createGain();
   rv.gain.value = 0.5;
-  reverbIn.connect(conv).connect(rv).connect(master);
+  outdoorWet = ctx.createGain();
+  reverbIn.connect(conv).connect(rv).connect(outdoorWet).connect(master);
+  // A concrete room: short, dense and bright, with strong early reflections.
+  const room = ctx.createConvolver();
+  room.buffer = roomImpulse(0.75);
+  roomWet = ctx.createGain();
+  roomWet.gain.value = 0;
+  reverbIn.connect(room).connect(roomWet).connect(master);
 
   // Echo off distant terrain: delayed, muffled, repeating once or twice.
   echoIn = ctx.createGain();
@@ -49,7 +70,7 @@ function buildGraph() {
   fb.gain.value = 0.32;
   const out = ctx.createGain();
   out.gain.value = 0.38;
-  echoIn.connect(delay).connect(lp).connect(out).connect(master);
+  echoIn.connect(delay).connect(lp).connect(out).connect(outdoorWet);
   lp.connect(fb).connect(delay);
 
   buffers.gun = [0, 1, 2, 3].map((i) => make(0.6, (d, sr) => gunshot(d, sr, i)));
@@ -63,6 +84,8 @@ function buildGraph() {
   buffers.shellIn = make(0.1, shellIn);
   buffers.shotgun = [0, 1, 2].map((i) => make(2.2, (d, sr) => shotgunBlast(d, sr, i)));
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
+  for (const kind of Object.keys(STEPS)) buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(STEPS[kind].len, (d, sr) => STEPS[kind].fn(d, sr, i)));
+  buffers.land = [0, 1].map((i) => make(0.25, (d, sr) => landThud(d, sr, i)));
 }
 
 // ---- playback ------------------------------------------------------------------------------
@@ -80,16 +103,18 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
     pan = dist > 0.5 ? Math.max(-1, Math.min(1, (dx * e[0] + dy * e[1] + dz * e[2]) / dist)) * 0.75 : 0;
   }
   const att = 1 / (1 + dist * 0.06); // further = quieter
+  // Through a wall (one of us inside, the other out): quieter and dull.
+  const through = pos && coverAt ? Math.abs(coverAt(pos) - indoor) : 0;
   const t0 = ctx.currentTime + dist / SOUND_SPEED;
   const src = ctx.createBufferSource();
   src.buffer = buf;
   src.playbackRate.value = rate;
   const g = ctx.createGain();
-  g.gain.value = volume * att;
+  g.gain.value = volume * att * (1 - 0.45 * through);
   // Far sounds lose their high end.
   const lp = ctx.createBiquadFilter();
   lp.type = 'lowpass';
-  lp.frequency.value = 18000 / (1 + dist * 0.05);
+  lp.frequency.value = Math.min(18000 / (1 + dist * 0.05), 18000 * Math.pow(650 / 18000, through));
   let node = src.connect(lp).connect(g);
   if (ctx.createStereoPanner) {
     const p = ctx.createStereoPanner();
@@ -116,6 +141,26 @@ function make(seconds, fill) {
   for (let i = 0; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i]));
   const k = peak > 0 ? 0.95 / peak : 1;
   for (let i = 0; i < d.length; i++) d[i] *= k;
+  return buf;
+}
+
+// A room: a few discrete early reflections off near walls, then a quick dense tail.
+function roomImpulse(seconds) {
+  const sr = ctx.sampleRate, len = Math.ceil(seconds * sr);
+  const buf = ctx.createBuffer(2, len, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let k = 0; k < 9; k++) {
+      const at = Math.floor((0.004 + Math.random() * 0.035) * sr);
+      d[at] += (Math.random() < 0.5 ? -1 : 1) * (0.9 - k * 0.07);
+    }
+    let lp = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      lp += (Math.random() * 2 - 1 - lp) * 0.7;
+      d[i] += lp * Math.pow(1 - t, 3.2) * 0.6 * Math.min(1, i / (sr * 0.01));
+    }
+  }
   return buf;
 }
 
@@ -304,5 +349,71 @@ function shellIn(d, sr) {
     const tc = t - 0.035;
     const click = tc > 0 ? (noise() * 0.5 + Math.sin(2 * Math.PI * 3400 * tc)) * Math.exp(-tc / 0.004) * 0.6 : 0;
     d[i] = thud + click;
+  }
+}
+
+// ---- footsteps ---------------------------------------------------------------------------------
+// One footfall on each kind of ground: a heel strike, then the sole rolling down.
+const STEPS = {
+  // Grass and earth: a soft thump and a brushing swish of blades.
+  grass: { len: 0.16, fn(d, sr, v) {
+    let lp = 0, bp = 0, prev = 0;
+    for (let i = 0; i < d.length; i++) {
+      const t = i / sr, n = noise();
+      lp += (n - lp) * 0.04;
+      bp = 0.7 * (bp + n - prev); prev = n;
+      const swish = bp * Math.exp(-Math.pow((t - 0.03 - v * 0.004) / 0.025, 2)) * 0.35;
+      d[i] = lp * Math.exp(-t / 0.02) * 2.2 + swish;
+    }
+  } },
+  // Concrete: a hard, clicky heel and a scuff of grit, short.
+  concrete: { len: 0.14, fn(d, sr, v) {
+    let hp = 0, prev = 0, lp = 0;
+    const t2 = 0.045 + v * 0.006;
+    for (let i = 0; i < d.length; i++) {
+      const t = i / sr, n = noise();
+      hp = 0.5 * (hp + n - prev); prev = n;
+      lp += (n - lp) * 0.12;
+      const heel = (hp * 0.9 + lp * 0.8) * Math.exp(-t / 0.006) + Math.sin(2 * Math.PI * (140 + v * 12) * t) * Math.exp(-t / 0.012) * 0.6;
+      const toe = t > t2 ? (hp * 0.5 + lp * 0.5) * Math.exp(-(t - t2) / 0.008) * 0.55 : 0;
+      d[i] = heel + toe;
+    }
+  } },
+  // Broken concrete and gravel: a crunch of many small stones shifting.
+  rubble: { len: 0.2, fn(d, sr, v) {
+    const grains = [];
+    for (let k = 0; k < 26 + v * 3; k++) grains.push([Math.pow(Math.random(), 1.5) * 0.12, 0.3 + Math.random() * 0.7, 1500 + Math.random() * 3500]);
+    let lp = 0;
+    for (let i = 0; i < d.length; i++) {
+      const t = i / sr, n = noise();
+      lp += (n - lp) * 0.06;
+      let g = 0;
+      for (const [gt, a, f] of grains) { const q = t - gt; if (q > 0 && q < 0.012) g += (n * 0.6 + Math.sin(2 * Math.PI * f * q)) * Math.exp(-q / 0.0025) * a; }
+      d[i] = lp * Math.exp(-t / 0.018) * 1.6 + g * 0.35;
+    }
+  } },
+  // A metal rung or plate: a clank with a short, slightly out-of-tune ring.
+  metal: { len: 0.35, fn(d, sr, v) {
+    const fs = [310 + v * 23, 743 + v * 31, 1290 + v * 47, 2210 + v * 13];
+    let lp = 0;
+    for (let i = 0; i < d.length; i++) {
+      const t = i / sr;
+      lp += (noise() - lp) * 0.3;
+      let r = 0;
+      fs.forEach((f, k) => { r += Math.sin(2 * Math.PI * f * t) * Math.exp(-t / (0.12 - k * 0.022)) * (1 - k * 0.2); });
+      d[i] = lp * Math.exp(-t / 0.005) * 1.2 + r * 0.45;
+    }
+  } },
+};
+
+// Landing from a jump or a drop: a heavy body thud with gear rattling.
+function landThud(d, sr, v) {
+  let lp = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = noise();
+    lp += (n - lp) * 0.05;
+    const tc = t - 0.03 - v * 0.01;
+    const rattle = tc > 0 ? n * Math.exp(-tc / 0.03) * 0.25 : 0;
+    d[i] = lp * Math.exp(-t / 0.05) * 2.5 + Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t / 0.06) * 0.8 + rattle;
   }
 }

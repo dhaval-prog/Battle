@@ -25,7 +25,8 @@ import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO } from './player/vita
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { play } from './fx/audio.js';
+import { play, setIndoor, setCoverFn } from './fx/audio.js';
+import { buildCover, coverAt, coverScene } from './world/cover.js';
 import { Grenades, setGrenadeWorld } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
@@ -226,6 +227,11 @@ Promise.all([
     .then(([v, c]) => new Ruins(scene, v.scene, c.scene)).catch((e) => { console.warn('ruins', e); return null; }),
 ]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun, map]) => {
   ruins = map;
+  if (ruins) {
+    buildCover(ruins);
+    setCoverFn((p) => coverAt(p.x, p.y, p.z));
+    effects.world = ruins;
+  }
   gunFx.setWorld(ruins);
   setGrenadeWorld(ruins);
   hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: HIGH ? 'high' : 'low' });
@@ -295,7 +301,14 @@ Promise.all([
     if (stage === 'back' && eject) gunFx.eject(hero.rifle, GUNS.shotgun.port, { shell: true });
     buzz(stage === 'back' ? 8 : 12);
   };
-  ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
+  ctl.onLand = (h) => {
+    const d = fallDamage(h);
+    if (d > 0) hurt(d, { why: 'fall', pierce: true });
+    if (h > 0.25) {
+      play('land', { volume: Math.min(0.9, 0.25 + h * 0.2), pos: hero.root.position, camera, wet: 0.12, echo: 0 });
+      play('step_' + surfaceUnder(hero.root.position), { volume: 0.5, pos: hero.root.position, camera, wet: 0.12, echo: 0 });
+    }
+  };
   grenades.onExplode = (at) => blast(at);
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
   // (With the rifle on the back it comes to the hands first; with no rifle the right hand just throws.)
@@ -1188,7 +1201,9 @@ function updatePlay(dt) {
   inp.walk = keys.has('AltLeft') || keys.has('AltRight');
   inp.peek = peek;
 
+  _stepFrom.copy(hero.root.position);
   ctl.update(dt, yaw + Math.PI);
+  footsteps(dt);
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
   kick *= Math.exp(-14 * dt);
   fovPunch *= Math.exp(-12 * dt);
@@ -1373,6 +1388,48 @@ function fire(inp) {
   yaw += rand(-0.0025, 0.0025) * G.climb;
   kick = Math.min(kick + 0.008 * G.kick, 0.03 * G.kick);
 }
+// ---- footsteps -----------------------------------------------------------------------------
+// One footfall every stride, sounding like what is underfoot: grass on the field, concrete on
+// floors, slabs and stairs, rubble on broken, sloping heaps, metal on ladders and plates.
+const _stepFrom = new THREE.Vector3(), _stepO = new THREE.Vector3(), _stepDown = new THREE.Vector3(0, -1, 0);
+let stride = 0;
+function surfaceUnder(p) {
+  if (!ruins) return 'grass';
+  const hit = ruins.raycast(_stepO.set(p.x, p.y + 0.3, p.z), _stepDown, 0.6);
+  if (!hit) return 'grass';
+  if (hit.metal) return 'metal';
+  return hit.normal.y < 0.93 ? 'rubble' : 'concrete';
+}
+function footsteps(dt) {
+  if (!ctl.grounded || ctl.dead || dt <= 0) { stride = 0; return; }
+  const p = hero.root.position, moved = Math.hypot(p.x - _stepFrom.x, p.z - _stepFrom.z);
+  const speed = moved / dt;
+  if (speed < 0.3) { stride = Math.min(stride, 0.5); return; }
+  const len = ctl.crouched ? 0.55 : speed > 5 ? 1.05 : speed > 3 ? 0.85 : 0.65;
+  stride += moved;
+  if (stride < len) return;
+  stride -= len;
+  const vol = ctl.crouched ? 0.14 : speed > 5 ? 0.55 : speed > 3 ? 0.4 : 0.26;
+  play('step_' + surfaceUnder(p), { volume: vol * rand(0.85, 1.1), rate: rand(0.92, 1.08), pos: p, camera, wet: 0.12, echo: 0 });
+}
+
+// ---- indoors: eyes and ears ----------------------------------------------------------------
+// Under a roof the sound turns into a room and the eyes open up (the exposure rises slowly, so a
+// room is dark for a moment on the way in, and the daylight dazzles on the way out).
+let indoorAmt = 0, eye = 1, coverTimer = 0;
+function senses(dt) {
+  if (!ruins || !hero) return;
+  const p = hero.root.position;
+  const inside = coverAt(p.x, p.y + 1.6, p.z);
+  indoorAmt += (inside - indoorAmt) * Math.min(1, dt * 4);
+  setIndoor(indoorAmt);
+  const target = 1 + 0.6 * indoorAmt;
+  eye += (target - eye) * Math.min(1, dt * (target > eye ? 0.8 : 2.2));
+  renderer.toneMappingExposure = eye;
+  fill.intensity = 1.1 * (1 - 0.6 * indoorAmt); // the camera-side fill light doesn't reach in
+  if ((coverTimer -= dt) <= 0) { coverTimer = 1; coverScene(scene); } // things added since
+}
+
 const _aimBase = new THREE.Vector3(), _side = new THREE.Vector3(), _up2 = new THREE.Vector3(), UP_V = new THREE.Vector3(0, 1, 0);
 
 function frame() {
@@ -1398,6 +1455,7 @@ function tick(dt, render = true) {
       orbit.update();
     }
     hero.update(dt);
+    senses(dt);
     if (mode === 'play') placeCamera();
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
@@ -1429,4 +1487,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get ruins() { return ruins; } };
+window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get ruins() { return ruins; }, surfaceUnder, get indoor() { return indoorAmt; } };
