@@ -16,7 +16,7 @@ for (const f of readdirSync('raw/anims').filter((f) => f.endsWith('.fbx')).sort(
 const GEAR = {
   // Hunting Bag by Harrison Sikora (Sketchfab Standard licence): about 38 cm tall, simplified for phones.
   bag: { url: '/raw/gear/hunting_bag.glb', size: 0.38, maxTex: 1024, name: 'bag', keep: KEEP, parts: [2] }, // the bag body only (no long strap, knife or side pouches)
-  // High graphics: twice the detail and 2048 textures.
+  // High graphics on desktops: twice the detail and 2048 textures (phones keep the plain bag).
   'bag-hd': { url: '/raw/gear/hunting_bag.glb', size: 0.38, maxTex: 2048, name: 'bag', keep: 0.5, parts: [2] },
   // Aimpoint Reddot Scope by assassin_47 (Sketchfab, CC BY 4.0): about 12 cm long.
   scope: { url: '/raw/gear/aimpoint_reddot_scope.glb', size: 0.12, maxTex: 512, name: 'scope' },
@@ -57,8 +57,9 @@ if (mode === 'gun') {
   console.log(`wrote public/models/${mode}.glb`, (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'swat') {
   // S.W.A.T. Operator by Mateusz Woliński (Sketchfab, CC BY 4.0), with the soldier's animations.
-  // High graphics gets sharp 2048 textures (the originals are 4096); phones on Low get 512.
-  for (const [file, maxTex] of [['swat.glb', 2048], ['swat-lite.glb', 512]]) {
+  // swat-hd: desktops on High (2048 textures); swat: phones on High (1024, an iPhone's memory
+  // can't take the 2048 set); swat-lite: Low.
+  for (const [file, maxTex] of [['swat-hd.glb', 2048], ['swat.glb', 1024], ['swat-lite.glb', 512]]) {
     const b64 = await page.evaluate((a) => window.convertChar(a), { url: '/raw/chars/swat.glb', clipsFrom: '/models/soldier-lite.glb', maxTex, drop: ['^part_2_low'] });
     const buf = Buffer.from(b64, 'base64');
     writeFileSync('public/models/' + file, buf);
