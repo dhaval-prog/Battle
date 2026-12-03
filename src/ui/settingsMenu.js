@@ -1,6 +1,7 @@
 // Gear button (top right) + settings sheet. Changing graphics reloads the
 // page so the right model and renderer setup are used from the start.
 import { settings, saveSettings } from '../settings.js';
+import { applyLayout, openLayoutEditor } from './layout.js';
 
 export function createSettingsMenu({ onOpen } = {}) {
   const btn = document.getElementById('settingsBtn');
@@ -28,6 +29,31 @@ export function createSettingsMenu({ onOpen } = {}) {
       markCam();
     });
   }
+
+  // Turning the camera with a finger that holds a button: on / off.
+  const looks = sheet.querySelectorAll('[data-btnlook]');
+  const markLook = () => looks.forEach((o) => o.classList.toggle('active', (o.dataset.btnlook === 'on') === settings.buttonLook));
+  markLook();
+  for (const o of looks) {
+    o.addEventListener('click', () => {
+      settings.buttonLook = o.dataset.btnlook === 'on';
+      saveSettings();
+      markLook();
+    });
+  }
+
+  // Button layout: edit in a full-screen editor, or go back to the default.
+  const layoutNote = sheet.querySelector('#layoutNote');
+  sheet.querySelector('#layoutEdit').addEventListener('click', () => {
+    open(false);
+    openLayoutEditor();
+  });
+  sheet.querySelector('#layoutReset').addEventListener('click', () => {
+    settings.layout = {};
+    saveSettings();
+    applyLayout();
+    layoutNote.textContent = 'Buttons are back in their default places.';
+  });
 
   for (const o of opts) {
     o.addEventListener('click', () => {

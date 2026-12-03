@@ -29,7 +29,9 @@ export class PlayerController {
     this.crouched = false;
     this.vy = 0;
     this.grounded = true;
-    this.busy = null; // name of a one-shot (reload, grenade, landing) blocking locomotion
+    this.busy = null; // name of a one-shot (grenade, landing, death) blocking locomotion
+    this.reloading = null; // reload clip playing on the upper body (the legs keep moving)
+    this.dead = false;
     this.fireTimer = 0;
     this.facing = 0; // yaw of the character
     this.state = '';
@@ -42,6 +44,7 @@ export class PlayerController {
     const c = this.c;
     const inp = this.input;
     const root = c.root;
+    if (this.dead) { this.state = 'dead'; return; }
 
     // ---- triggers ------------------------------------------------------------------
     if (inp.crouch) {
@@ -61,9 +64,11 @@ export class PlayerController {
     }
     if (inp.reload) {
       inp.reload = false;
-      if (this.grounded && !this.busy) {
-        if (this.crouched && this.c.has('crouch_reload')) this._oneShot('crouch_reload', 0.2, 1.15);
-        else this._oneShot('reloading', 0.2, 1.15);
+      // Reloading plays on the upper body only, so you can keep walking
+      // (or crouch-walking) while you reload.
+      if (!this.busy && !this.reloading) {
+        const name = this.crouched && c.has('crouch_reload') ? 'crouch_reload' : 'reloading';
+        if (c.playUpper(name, { timeScale: name === 'crouch_reload' ? 1.8 : 1.15, fade: 0.25, onDone: () => { this.reloading = null; } })) this.reloading = name;
       }
     }
     if (inp.grenade) {
@@ -93,7 +98,7 @@ export class PlayerController {
     if (this.crouched) gait = 'crouch';
     else if (inp.aim || inp.walk || amount < 0.55) gait = 'walk';
     else if (inp.sprint || amount > 0.97) gait = 'sprint';
-    if (gait === 'sprint' && (inp.fire || my < 0.3)) gait = 'run'; // sprint only forwards, not while shooting
+    if (gait === 'sprint' && (inp.fire || my < 0.3 || this.reloading)) gait = 'run'; // sprint only forwards, not while shooting or reloading
 
     // The character faces where the camera looks while moving, aiming or
     // shooting (strafing uses the 8-way clips). Standing still the upper body
@@ -137,7 +142,7 @@ export class PlayerController {
 
     // ---- shooting ----------------------------------------------------------------------
     this.fireTimer -= dt;
-    const shooting = inp.fire && !this.busy && gait !== 'sprint';
+    const shooting = inp.fire && !this.busy && !this.reloading && gait !== 'sprint';
     if (shooting && this.fireTimer <= 0) {
       this.fireTimer = FIRE_INTERVAL;
       c.muzzleFlash();
@@ -147,12 +152,12 @@ export class PlayerController {
     // ---- procedural posture -------------------------------------------------------------
     const t = c.aimTarget;
     const sprinting = moving && gait === 'sprint';
-    if (this.busy === 'reloading' || this.busy === 'crouch_reload') Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
+    if (this.reloading) Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
     else if (this.busy === 'toss_grenade') Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.6 });
     else if (sprinting) Object.assign(t, { yaw: 0, pitch: 0, ik: 1, head: 0.7 });
     else if (!this.grounded) Object.assign(t, { yaw: 1, pitch: 0.5, ik: 1, head: 1 });
     else Object.assign(t, { yaw: 1, pitch: inp.aim || shooting ? 1 : 0.75, ik: 1, head: 1 });
-    c.stanceTarget = !moving && this.grounded && !this.busy ? STANCE : 0;
+    c.stanceTarget = !moving && this.grounded && !this.busy && !this.reloading ? STANCE : 0;
     const speedK = moving ? Math.min(1, SPEED[gait] / 4.6) : 0;
     c.leanTarget = THREE.MathUtils.clamp(-turnRate * 0.05, -0.14, 0.14) * speedK;
     this.exert = THREE.MathUtils.clamp(this.exert + (sprinting ? 0.2 : -0.06) * dt, 0, 1);
@@ -171,12 +176,12 @@ export class PlayerController {
       clip = gait === 'crouch' ? `walk_crouching_${dirName}` : `${gait}_${dirName}`;
     }
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2 });
-    this.state = clip;
+    this.state = this.reloading ? this.reloading : clip;
   }
 
   // Pull out a grenade (returns false if the player can't right now).
   startGrenade() {
-    if (!this.grounded || this.busy) return false;
+    if (!this.grounded || this.busy || this.reloading || this.dead) return false;
     this.crouched = false;
     this._toss = { grabbed: false, released: false };
     // Hand the rifle to the left hand now, while both hands are still on it.
@@ -209,5 +214,28 @@ export class PlayerController {
   cancel() {
     if (this._toss) { this.c.actions.toss_grenade.paused = false; this._toss = null; this.onGrenadeEnd?.(); }
     this.busy = null;
+    this.reloading = null;
+    this.c.stopUpper();
+  }
+
+  // Killed (e.g. a grenade going off in the hand): fall down and stay down.
+  die(clip = 'death_from_the_front') {
+    if (this.dead) return;
+    this.cancel();
+    this.dead = true;
+    this.crouched = false;
+    this.vy = 0;
+    this.busy = 'dead';
+    Object.assign(this.c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });
+    this.c.stanceTarget = 0;
+    this.c.leanTarget = 0;
+    this.c.play(this.c.has(clip) ? clip : 'death_from_the_back', { fade: 0.15, once: true });
+  }
+
+  revive() {
+    this.dead = false;
+    this.busy = null;
+    this.state = 'idle';
+    this.c.play('idle', { fade: 0.3 });
   }
 }

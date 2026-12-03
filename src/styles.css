@@ -44,18 +44,15 @@ body.touch .clips button, body.touch #panel .wrap button { font-size: 14px; padd
 #crosshair { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); color: rgba(255,255,255,.85); font-size: 26px; font-weight: 300; text-shadow: 0 0 3px #000; pointer-events: none; }
 .state { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); color: #fff; font-size: 12px; background: rgba(0,0,0,.35); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
 #actions { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); width: 230px; height: 230px; pointer-events: none; }
-.act { position: absolute; pointer-events: auto; border-radius: 50%; width: 62px; height: 62px; padding: 0 !important; font-size: 11px !important; font-weight: 700; letter-spacing: .04em; background: rgba(0,0,0,.35); border: 2px solid rgba(255,255,255,.45); color: #fff; touch-action: none; }
+.act { position: fixed; transform: translate(-50%, -50%) scale(var(--s, 1)); pointer-events: auto; border-radius: 50%; width: 62px; height: 62px; padding: 0 !important; font-size: 11px !important; font-weight: 700; letter-spacing: .04em; background: rgba(0,0,0,.35); border: 2px solid rgba(255,255,255,.45); color: #fff; touch-action: none; }
 .act.on { background: #d9c98f; color: #1b1b12; }
-.act.fire { width: 86px; height: 86px; right: 0; bottom: 30px; background: rgba(201,84,46,.75); font-size: 14px !important; }
+.act.fire { width: 86px; height: 86px; background: rgba(201,84,46,.75); font-size: 14px !important; }
 .act.fire.on { background: #ff6a3a; color: #fff; }
-.act.aim { right: 96px; bottom: 116px; }
-.act.jump { right: 0; bottom: 128px; }
-.act.crouch { right: 96px; bottom: 42px; }
-.act.reload { right: 168px; bottom: 0; width: 54px; height: 54px; font-size: 9px !important; }
-.act.grenade { right: 168px; bottom: 82px; width: 54px; height: 54px; font-size: 20px !important; }
+.act.reload { width: 54px; height: 54px; font-size: 9px !important; }
+.act.grenade { width: 54px; height: 54px; font-size: 20px !important; }
 /* Grenade aiming: an X above the grenade button (drag onto it to cancel) and a countdown. */
-.act.cancel { right: 172px; bottom: 156px; width: 46px; height: 46px; font-size: 20px !important; background: rgba(150,20,14,.55); border-color: rgba(255,120,100,.8); transition: transform .08s; }
-.act.cancel.hot { background: #e0301e; transform: scale(1.25); }
+.act.cancel { width: 46px; height: 46px; opacity: 1 !important; font-size: 20px !important; background: rgba(150,20,14,.55); border-color: rgba(255,120,100,.8); transition: transform .08s; }
+.act.cancel.hot { background: #e0301e; --s: 1.25; }
 #grenadeTimer { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); color: #fff; font: 700 18px/1 system-ui, sans-serif; background: rgba(170,24,16,.6); border: 1px solid rgba(255,140,120,.7); padding: 4px 10px; border-radius: 12px; pointer-events: none; font-variant-numeric: tabular-nums; }
 #grenadeTimer.low { background: #e0301e; }
 body.grenade-aim #crosshair { color: #ff5a3c; }
@@ -71,7 +68,7 @@ body.touch #playHud .help.touch-only { bottom: auto; top: calc(14px + env(safe-a
 #settingsBtn { position: fixed; z-index: 20; right: calc(12px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); width: 46px; height: 46px; padding: 0 !important; min-height: 0 !important; display: grid; place-items: center; border-radius: 12px; background: rgba(15,20,15,.72); color: #eee; backdrop-filter: blur(6px); }
 .state { top: calc(66px + env(safe-area-inset-top)) !important; }
 #settings { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.45); display: grid; place-items: center; padding: 16px; }
-#settings .sheet { width: min(380px, 100%); background: #1f2620; color: #eee; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+#settings .sheet { width: min(380px, 100%); max-height: 100%; overflow-y: auto; background: #1f2620; color: #eee; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
 #settings .sheet-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; letter-spacing: .08em; color: #d9c98f; }
 #settings .sheet-head button { padding: 4px 10px; min-height: 0; }
 #settings .label { font-size: 12px; opacity: .7; text-transform: uppercase; letter-spacing: .1em; }
@@ -81,3 +78,31 @@ body.touch #playHud .help.touch-only { bottom: auto; top: calc(14px + env(safe-a
 #settings .note { font-size: 12px; opacity: .65; }
 #settings .credits { font-size: 12px; opacity: .75; line-height: 1.5; }
 #settings .credits a { color: #d9c98f; }
+
+#settings .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+#settings .row button { padding: 10px; font-weight: 700; }
+#settings .touch-only .label { margin-bottom: 8px; }
+
+/* ---- death screen ---- */
+#death { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(90,0,0,.25), rgba(40,0,0,.7)); animation: deathIn .6s ease-out; }
+#death .death-box { text-align: center; color: #fff; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+#death .death-title { font-size: 40px; font-weight: 800; letter-spacing: .12em; color: #ff5a3c; text-shadow: 0 2px 12px #000; }
+#death .death-sub { opacity: .85; }
+#death button { font-size: 16px; padding: 12px 28px; font-weight: 700; background: #d9c98f; color: #1b1b12; border-radius: 10px; }
+@keyframes deathIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---- button layout editor ---- */
+#layoutEditor { position: fixed; inset: 0; z-index: 40; background: rgba(10,14,10,.55); touch-action: none; }
+#layoutEditor .stage .act { cursor: grab; }
+#layoutEditor .stage .act.selected { outline: 3px dashed #d9c98f; outline-offset: 4px; }
+#layoutEditor .ly-bar { position: absolute; left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-50%); width: min(560px, calc(100% - 16px)); background: rgba(20,26,20,.92); color: #eee; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+#layoutEditor .ly-hint { opacity: .7; font-size: 12px; }
+#layoutEditor .ly-ctl { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+#layoutEditor .ly-name { font-weight: 800; color: #d9c98f; min-width: 60px; }
+#layoutEditor label { display: flex; align-items: center; gap: 6px; }
+#layoutEditor input[type=range] { width: 110px; accent-color: #d9c98f; }
+#layoutEditor b { min-width: 38px; font-weight: 600; }
+#layoutEditor .ly-btns { display: flex; gap: 8px; justify-content: flex-end; }
+#layoutEditor .ly-btns button { padding: 7px 14px; min-height: 0; font-weight: 700; }
+#layoutEditor .ly-btns .primary { background: #d9c98f; color: #1b1b12; }
+body.editing-layout #actions { visibility: hidden; }
