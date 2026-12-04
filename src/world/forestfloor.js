@@ -5,6 +5,7 @@
 //    road, and sticks, pine cones and mounds of needles under the trees. Each kind is one instanced mesh.
 //  - surface(x, z): sand on the road, needles under the trees, grass at the edges (for footsteps and dust).
 import * as THREE from 'three';
+import { loadTexture } from '../textures.js';
 
 const DIR = '/textures/ground/';
 
@@ -86,8 +87,7 @@ export class ForestFloor {
 
   // Scatter the small things; ground(x, z) gives the height of the ground there.
   scatter(scene, ground, { lite = false } = {}) {
-    const L = new THREE.TextureLoader();
-    const tex = (f) => { const t = L.load(DIR + f); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+    const tex = (f) => { const t = loadTexture(DIR + f.replace(/\.jpg$/, '.ktx2')); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
     const stony = tex('stony-512.jpg'), needles = tex('needles-512.jpg');
     const k = lite ? 0.35 : 1;
     const kinds = [

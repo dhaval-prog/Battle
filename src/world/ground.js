@@ -3,8 +3,9 @@
 //  - The forest floor: pine needles, sandy road (with wheel ruts down it), stony earth on steep banks and
 //    grass where the old aerial photo is green; the photo itself tints them, so its patches stay. Darker under
 //    the trees, and the same grass as the field over its last metres, so the two meet without a seam.
-// Phones (lite): 512 colour maps, no bump maps, one sample per texture.
+// Low graphics (lite): 512 colour maps, no bump maps, one sample per texture. All of them KTX2 (tools/ktx2.mjs).
 import * as THREE from 'three';
+import { loadTexture } from '../textures.js';
 
 const DIR = '/textures/ground/';
 // Real size of each photo (metres) and its average colour (linear), for tinting by the aerial photo.
@@ -21,7 +22,7 @@ function textures(lite, renderer) {
   const L = new THREE.TextureLoader();
   const aniso = renderer ? Math.min(lite ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) : 4;
   const load = (file, srgb) => {
-    const t = L.load(DIR + file);
+    const t = loadTexture(DIR + file, renderer);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = aniso;
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
@@ -29,8 +30,8 @@ function textures(lite, renderer) {
   };
   cache = { lite, color: {}, normal: {} };
   for (const k of Object.keys(SETS)) {
-    cache.color[k] = load(`${k}${lite ? '-512' : ''}.jpg`, true);
-    if (!lite) cache.normal[k] = load(`${k}-n.jpg`, false);
+    cache.color[k] = load(`${k}${lite ? '-512' : ''}.ktx2`, true); // KTX2 (tools/ktx2.mjs), from the .jpg beside it
+    if (!lite) cache.normal[k] = load(`${k}-n.ktx2`, false);
   }
   // The forest's mask, laid over its ground with the aerial photo's UVs: R road distance, G tree shade.
   cache.splat = L.load(DIR + 'forest-splat.png');

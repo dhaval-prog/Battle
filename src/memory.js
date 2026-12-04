@@ -12,7 +12,16 @@ export function freeImagesAfterUpload(delay = 3000) {
   // (Every texture sets onUpdate = null when made, so it goes in as a property: a texture's own
   // onUpdate, if it has one, is used instead.)
   function free() {
+    // A compressed (KTX2) texture keeps its levels in mipmaps: the same, once they're on the card.
+    if (this.isCompressedTexture) {
+      if (!this.mipmaps?.length) console.warn('memory.js: texture sent again after its data was let go', this.name, this.uuid);
+      if (this.userData.keepImage || this.userData.freeing || !this.mipmaps?.length) return;
+      this.userData.freeing = true;
+      setTimeout(() => { this.mipmaps = []; }, delay);
+      return;
+    }
     const s = this.source, d = s.data;
+    if (d?.freed) console.warn('memory.js: texture sent again after its picture was let go', this.name, d.width, d.height, new Error().stack.split('\n').slice(2, 6).join(' | '));
     if (!d || this.userData.keepImage || s.userData?.freeing || !(isBitmap(d) || isImg(d))) return;
     s.userData = { ...s.userData, freeing: true };
     setTimeout(() => {

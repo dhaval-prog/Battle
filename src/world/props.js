@@ -4,6 +4,7 @@
 //  - A steel guard rail all along the border (layout.js), its face to the play area: the end of the map.
 //  - Puddled ground (wet earth and puddles) in a band round the forest where its ground meets the pine trees.
 import * as THREE from 'three';
+import { loadTexture } from '../textures.js';
 import { FOREST, HOUSES, ROAD, BORDER, houseRect, insideBorder, borderDistance } from './layout.js';
 
 // --- Electric poles ------------------------------------------------------------------------------------------
@@ -224,8 +225,8 @@ export function layPuddles(scene, ground, { lite = false, renderer } = {}) {
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
   g.setIndex(idx);
   g.computeVertexNormals();
-  const L = new THREE.TextureLoader(), aniso = renderer ? Math.min(lite ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) : 4;
-  const tex = (f, srgb) => { const t = L.load('/textures/ground/' + f); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const aniso = renderer ? Math.min(lite ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) : 4;
+  const tex = (f, srgb) => { const t = loadTexture('/textures/ground/' + f.replace(/\.jpg$/, '.ktx2'), renderer); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
   const mat = new THREE.MeshStandardMaterial({
     map: tex('puddle_color.jpg', true), roughnessMap: tex('puddle_rough.jpg'), roughness: 1, metalness: 0,
     normalMap: lite ? null : tex('puddle_normal.jpg'), aoMap: lite ? null : tex('puddle_ao.jpg'),
