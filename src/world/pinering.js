@@ -107,7 +107,7 @@ export function plantPineRing(model, scene, solids) {
   });
   scene.add(group);
   // Solid trunks.
-  const post = new THREE.CylinderGeometry(0.26, 0.3, 4, 6).translate(0, 2, 0);
+  const post = new THREE.CylinderGeometry(0.26, 0.3, 4, 6, 1, true).translate(0, 2, 0); // open (no top to stand or land on)
   const posts = new THREE.Group();
   for (const [x, z] of places) { const m = new THREE.Mesh(post); m.position.set(x, 0, z); m.visible = false; posts.add(m); }
   posts.updateMatrixWorld(true);

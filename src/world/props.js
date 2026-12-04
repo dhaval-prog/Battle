@@ -32,21 +32,35 @@ function alongRoad(gap, from, to) {
 export function placePoles(model, scene, solids, groundAt) {
   const pts = alongRoad(POLE_GAP, 3, 1e9);
   // Smooth the way it runs at each pole (half way between the ways in and out), then step out to its right.
+  // Clear of the forest's trunks? (Nothing solid within about a metre at chest height.)
+  const probe = new THREE.Vector3();
+  const clear = (x, z) => [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]].every(([dx, dz]) => {
+    probe.set(x + dx, groundAt(x + dx, z + dz), z + dz);
+    const ox = probe.x, oz = probe.z;
+    solids.push(probe);
+    return Math.hypot(probe.x - ox, probe.z - oz) < 1e-3;
+  });
   const poles = pts.map((p, i) => {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
     const d = new THREE.Vector2(b.x - a.x, b.z - a.z).normalize();
     const right = new THREE.Vector2(-d.y, d.x); // facing d (x, z), right is (-dz, dx)
-    const x = p.x + right.x * POLE_SIDE, z = p.z + right.y * POLE_SIDE;
+    // Slide along the road (and a little further out) until it's clear of the trees.
+    let x = p.x + right.x * POLE_SIDE, z = p.z + right.y * POLE_SIDE;
+    search: for (const side of [POLE_SIDE, POLE_SIDE + 1.2, POLE_SIDE - 0.6]) for (const s of [0, 1.5, -1.5, 3, -3, 4.5, -4.5, 6, -6]) {
+      const cx = p.x + right.x * side + d.x * s, cz = p.z + right.y * side + d.y * s;
+      if (clear(cx, cz)) { x = cx; z = cz; break search; }
+    }
     return { x, z, y: groundAt(x, z), yaw: Math.atan2(d.x, d.y) }; // the pole's own z along the line
   });
   const mesh = [];
+  model.updateMatrixWorld(true);
   model.traverse((o) => { if (o.isMesh) mesh.push(o); });
   const group = new THREE.Group();
   group.name = 'electric poles';
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
   for (const o of mesh) {
     const im = new THREE.InstancedMesh(o.geometry, o.material, poles.length);
-    poles.forEach((p, i) => im.setMatrixAt(i, M.compose(new THREE.Vector3(p.x, p.y, p.z), Q.setFromAxisAngle(UP, p.yaw), one)));
+    poles.forEach((p, i) => im.setMatrixAt(i, M.compose(new THREE.Vector3(p.x, p.y, p.z), Q.setFromAxisAngle(UP, p.yaw), one).multiply(o.matrixWorld))); // (the model's own scale: its positions are stored compressed)
     im.castShadow = im.receiveShadow = true;
     im.computeBoundingSphere();
     im.userData.ghost = true; // the posts below are what's solid
@@ -69,7 +83,7 @@ export function placePoles(model, scene, solids, groundAt) {
   }
   scene.add(group);
   // Solid: the wooden pole itself (shots and you stop at it).
-  const post = new THREE.CylinderGeometry(0.13, 0.16, 7.8, 8).translate(0, 3.9, 0);
+  const post = new THREE.CylinderGeometry(0.13, 0.16, 7.8, 8, 1, true).translate(0, 3.9, 0); // open (no top to land on)
   const posts = new THREE.Group();
   for (const p of poles) { const m = new THREE.Mesh(post); m.position.set(p.x, p.y, p.z); m.visible = false; posts.add(m); }
   posts.updateMatrixWorld(true);
