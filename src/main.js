@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
+import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
+import { ForestFloor } from './world/forestfloor.js';
 import { createTouchControls } from './ui/touch.js';
 import { createInventory } from './ui/inventory.js';
 import { Loot } from './world/loot.js';
@@ -62,7 +64,9 @@ const baseFov = () => (camera.aspect < 1 ? 72 : 55);
 const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); };
 fitFov();
 
-const field = createField(scene, { shadowSize: HIGH ? (isTouch ? 2048 : 4096) : 1024 });
+// Phones and Low graphics: the lighter forest and ground textures (or the GPU runs out of memory).
+const LITE_MAP = !(HIGH && !isTouch);
+const field = createField(scene, { shadowSize: HIGH ? (isTouch ? 2048 : 4096) : 1024, shadowExtent: HIGH ? (isTouch ? 20 : 26) : 15, material: fieldMaterial({ lite: LITE_MAP, renderer }) });
 
 // Soft all-round studio light + reflections, so skin and cloth look real.
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -216,9 +220,10 @@ const MAP = [
   // "A forest 3 with a road" (tools/pack-forest.mjs): 96 m of pine-covered hills north of the house, its dirt
   // road running out towards the house. The ground and the trunks are solid; leaves and grass aren't.
   // Phones and Low graphics get the lite one (smaller textures), or the GPU runs out of memory and drops textures.
-  [HIGH && !isTouch ? '/models/forest.glb' : '/models/forest-lite.glb', 14.5, 0, -56, 0],
+  [LITE_MAP ? '/models/forest-lite.glb' : '/models/forest.glb', -14.5, 0, -56, 0],
 ];
 const solids = new Solids();
+let forestFloor = null; // the forest's floor (forestfloor.js), once it's loaded
 const _glassAt = new THREE.Vector3();
 const shards = new Shards(scene, (x, z, y) => solids.groundAt(x, z, y));
 solids.onBreak = (pane, at, dir) => {
@@ -232,11 +237,23 @@ for (const [url, x, y, z, deg, open = [], ladders = []] of MAP) {
     const m = g.scene;
     for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
     splitGlass(m);
+    // A forest's ground gets the detailed ground (sharp textures, road, banks, shade, grass at its edges).
+    const fg = /forest/.test(url) && m.getObjectByName('ground');
+    if (fg) {
+      m.position.set(x, y, z); m.rotation.y = THREE.MathUtils.degToRad(deg); m.updateMatrixWorld(true);
+      const b = new THREE.Box3().setFromObject(fg); // world metres (its vertices are stored compressed)
+      fg.material = forestGroundMaterial(fg.material, { lite: LITE_MAP, renderer, half: [(b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2], mid: [(b.max.x + b.min.x) / 2, (b.max.z + b.min.z) / 2] });
+    }
     m.position.set(x, y, z);
     m.rotation.y = THREE.MathUtils.degToRad(deg);
     m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
     scene.add(m);
     solids.add(m);
+    // The forest's floor: stones, pebbles, sticks, pine cones and needles; and what's underfoot for footsteps.
+    if (fg) {
+      forestFloor = new ForestFloor(x, z);
+      forestFloor.ready.then(() => forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP })).catch((e) => console.warn('forest floor', e));
+    }
     m.updateMatrixWorld(true);
     const W = (a) => m.localToWorld(new THREE.Vector3(...a));
     for (const l of ladders) {
@@ -1479,6 +1496,36 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
+// Footsteps: one every stride while walking or running on the ground, sounding like what's underfoot
+// (sand on the forest road, needles under its trees, grass, the house's boards); sprinting on the sand road
+// kicks up a little dust.
+let stepAcc = 0, stepAt = null;
+const surfaceAt = (p) => forestFloor?.surface(p.x, p.z) ?? (p.y > 0.08 ? 'wood' : 'grass');
+function updateSteps(dt) {
+  const p = hero.root.position;
+  if (!stepAt) { stepAt = p.clone(); return; }
+  const dist = Math.hypot(p.x - stepAt.x, p.z - stepAt.z);
+  stepAt.copy(p);
+  if (!ctl.grounded || ctl.move || dt <= 0 || dist > 1.5) return;
+  const speed = dist / dt;
+  if (speed < 0.3) { stepAcc = Math.min(stepAcc, 0.25); return; }
+  stepAcc += dist;
+  const stride = 0.6 + speed * 0.11;
+  if (stepAcc < stride) return;
+  stepAcc = 0;
+  const kind = surfaceAt(p);
+  play('step_' + kind, { volume: Math.min(1, 0.2 + speed * 0.09) * (ctl.crouched ? 0.45 : 0.6), rate: rand(0.92, 1.08), wet: 0.04, echo: 0.02 });
+  if (kind === 'sand' && speed > 4.5) {
+    for (let i = 0; i < 2; i++) {
+      effects.smoke.spawn({
+        pos: new THREE.Vector3(p.x + rand(-0.2, 0.2), p.y + 0.12, p.z + rand(-0.2, 0.2)), vel: new THREE.Vector3(rand(-0.4, 0.4), rand(0.25, 0.6), rand(-0.4, 0.4)),
+        drag: 1.6, gravity: 0.05, size: rand(0.22, 0.32), size1: rand(1.0, 1.5), grow: 0.4, life: rand(1.2, 1.8), frame0: 8, frame1: 50,
+        color: [0.6, 0.53, 0.43], color1: [0.7, 0.65, 0.57], alpha: 0.3, fadeIn: 0.08, fadeOut: 0.6, wind: 0.3, spin: rand(-0.6, 0.6),
+      });
+    }
+  }
+}
+
 function tick(dt, render = true) {
   if (hero) {
     updateFocus(dt);
@@ -1488,7 +1535,7 @@ function tick(dt, render = true) {
     gunFx.update(dt, camera, hero.muzzle);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
-    if (mode === 'play') updatePlay(dt);
+    if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
     else {
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
@@ -1501,8 +1548,9 @@ function tick(dt, render = true) {
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
     const h = hero.root.position.y;
-    blob.position.set(hero.root.position.x, 0.01, hero.root.position.z);
-    blob.material.opacity = Math.max(0, 1 - h * 0.8);
+    const gy = solids.groundAt(hero.root.position.x, hero.root.position.z, h + 0.3); // (hills, floors)
+    blob.position.set(hero.root.position.x, gy + 0.01, hero.root.position.z);
+    blob.material.opacity = Math.max(0, 1 - (h - gy) * 0.8);
   }
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
   if (!render) return;
@@ -1527,4 +1575,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, solids, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };

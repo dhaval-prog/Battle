@@ -21,9 +21,10 @@ function grassTexture() {
   return t;
 }
 
-export function createField(scene, { size = 400, shadowSize = 2048 } = {}) {
+export function createField(scene, { size = 400, shadowSize = 2048, shadowExtent = 15, material = null } = {}) {
   scene.background = new THREE.Color(0x9cc4e4);
-  scene.fog = new THREE.Fog(0x9cc4e4, 60, 260);
+  // A light haze: far trees and hills fade into the sky, which gives the forest depth.
+  scene.fog = new THREE.Fog(0x9cc4e4, 30, 210);
 
   scene.add(new THREE.HemisphereLight(0xe4f0ff, 0x6b7a4a, 0.8));
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
@@ -31,8 +32,9 @@ export function createField(scene, { size = 400, shadowSize = 2048 } = {}) {
   sun.shadow.mapSize.setScalar(shadowSize);
   sun.shadow.radius = 3;
   const sc = sun.shadow.camera;
-  sc.left = sc.bottom = -15;
-  sc.right = sc.top = 15;
+  // The sun's shadows cover this far round the player (the forest's tall pines throw long shadows).
+  sc.left = sc.bottom = -shadowExtent;
+  sc.right = sc.top = shadowExtent;
   sc.near = 1;
   sc.far = 80;
   sun.shadow.bias = -0.0005;
@@ -40,12 +42,10 @@ export function createField(scene, { size = 400, shadowSize = 2048 } = {}) {
   scene.add(sun, sun.target);
   const sunOffset = new THREE.Vector3(18, 30, 12);
 
-  const tex = grassTexture();
-  tex.repeat.set(size / 4, size / 4);
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(size, size),
-    new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }),
-  );
+  // (material: the photo grass from ground.js; the drawn grass is the fallback.)
+  let mat = material;
+  if (!mat) { const tex = grassTexture(); tex.repeat.set(size / 4, size / 4); mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }); }
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);

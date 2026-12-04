@@ -46,6 +46,12 @@ for (const [name, q] of [['forest', ''], ['forest-lite', '?lite']]) {
   // Smaller vertices (KHR_mesh_quantization) and no duplicates.
   const doc = await io.readBinary(new Uint8Array(Buffer.from(r.b64, 'base64')));
   await doc.transform(dedup(), quantize({ quantizePosition: 16, quantizeNormal: 8, quantizeTexcoord: 12 }));
+  if (!q) {
+    writeFileSync('public/textures/ground/forest-splat.png', Buffer.from(r.splat, 'base64'));
+    // How the forest's own (x, z) in metres maps onto the mask: u = a x + b z + c (and v), for the game's scatter and footsteps.
+    writeFileSync('public/textures/ground/forest-splat.json', JSON.stringify({ u: r.fit.u.map((x) => +x.toPrecision(6)), v: r.fit.v.map((x) => +x.toPrecision(6)), size: r.size.map((x) => +x.toFixed(2)), road: 12 }) + '\n');
+    console.log('uv fit', r.fit);
+  }
   const out = `public/models/${name}.glb`;
   writeFileSync(out, await io.writeBinary(doc));
   console.log(out, 'triangles', r.info, 'size (m)', r.size.map((x) => x.toFixed(1)).join(' x '), 'bytes', readFileSync(out).length);

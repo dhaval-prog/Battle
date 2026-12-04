@@ -54,6 +54,7 @@ function kindOf(o) {
   return null;
 }
 const counts = {};
+const trees = [];
 const parts = { ground: [], bark: [], leaves: [] };
 const mats = {};
 const v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
@@ -74,6 +75,8 @@ root.traverse((o) => {
     counts[kindOf(o) || o.name.replace(/\d+$/, '')] = (counts[kindOf(o) || o.name.replace(/\d+$/, '')] || 0) + 1;
     if (to) sc = to / Math.max(0.01, box.max.y * SCALE - h);
     c.y = h;
+    const r = { pineCard: 2.4, young: 1.4 }[kindOf(o)] ?? (/^Cylinder/.test(o.name) ? 3.6 : 0);
+    if (r) trees.push([c.x, c.z, r]); // shade under it
   }
   const g = o.geometry, P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv;
   nm.getNormalMatrix(o.matrixWorld);
@@ -117,14 +120,44 @@ const srgb = (t) => { t.colorSpace = THREE.SRGBColorSpace; return t; };
 const scene = new THREE.Scene();
 const make = (name, mat) => { const m = new THREE.Mesh(geometry(parts[name]), mat); m.name = name; scene.add(m); return m; };
 const G = mats.ground, B = mats.bark, L = mats.leaves;
-make('ground', new THREE.MeshStandardMaterial({ name: 'ground', map: srgb(tex(G.map, LITE ? 1024 : 2048)), normalMap: !LITE && G.normalMap ? tex(G.normalMap, 1024) : null, roughness: 1 }));
+make('ground', new THREE.MeshStandardMaterial({ name: 'ground', map: srgb(tex(G.map, LITE ? 1024 : 2048)), roughness: 1 }));
 make('bark', new THREE.MeshStandardMaterial({ name: 'bark', map: srgb(tex(B.map, LITE ? 256 : 512)), normalMap: !LITE && B.normalMap ? tex(B.normalMap, 512) : null, roughness: 0.95 }));
 // Leaf cards don't stop anyone (extras.ghost: not solid in the game).
 make('leaves', new THREE.MeshStandardMaterial({ name: 'leaves', map: srgb(tex(L.map, LITE ? 1024 : 2048, true)), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9 })).userData.ghost = true;
+
+// The ground's mask (public/textures/ground/forest-splat.png, laid over the ground with its own UVs like
+// the photo): R the distance to the middle of the road (0-12 m), G the shade under the trees.
+// The ground's UVs are a flat projection from above: fit (x, z) -> (u, v) to find where each texel is.
+const gg = scene.getObjectByName('ground').geometry, GP = gg.attributes.position, GU = gg.attributes.uv;
+const A = Array.from({ length: 3 }, () => [0, 0, 0]), bu = [0, 0, 0], bv = [0, 0, 0];
+for (let i = 0; i < GP.count; i++) {
+  const r = [GP.getX(i), GP.getZ(i), 1];
+  for (let a = 0; a < 3; a++) { for (let b = 0; b < 3; b++) A[a][b] += r[a] * r[b]; bu[a] += r[a] * GU.getX(i); bv[a] += r[a] * GU.getY(i); }
+}
+const solve = (M, y) => { const m = M.map((r, i) => [...r, y[i]]); for (let i = 0; i < 3; i++) { for (let j = i + 1; j < 3; j++) { const f = m[j][i] / m[i][i]; for (let k = i; k < 4; k++) m[j][k] -= f * m[i][k]; } } const x = [0, 0, 0]; for (let i = 2; i >= 0; i--) { let t = m[i][3]; for (let k = i + 1; k < 3; k++) t -= m[i][k] * x[k]; x[i] = t / m[i][i]; } return x; };
+const fu = solve(A, bu), fv = solve(A, bv);
+let err = 0; for (let i = 0; i < GP.count; i++) { const x = GP.getX(i), z = GP.getZ(i); err = Math.max(err, Math.abs(fu[0] * x + fu[1] * z + fu[2] - GU.getX(i)), Math.abs(fv[0] * x + fv[1] * z + fv[2] - GU.getY(i))); }
+// (u, v) -> (x, z): invert the 2x2.
+const det = fu[0] * fv[1] - fu[1] * fv[0];
+const toXZ = (u, w) => { const a = u - fu[2], b = w - fv[2]; return [(a * fv[1] - fu[1] * b) / det, (fu[0] * b - a * fv[0]) / det]; };
+// The road's middle, traced on the photo (u, v).
+const ROAD = [[0.6757, -0.0071], [0.6229, 0.0629], [0.5529, 0.1286], [0.47, 0.1943], [0.3929, 0.2507], [0.3364, 0.3136], [0.2993, 0.3757], [0.285, 0.4429], [0.2921, 0.5121], [0.3214, 0.5686], [0.3714, 0.6114], [0.44, 0.6464], [0.5229, 0.6829], [0.6071, 0.72], [0.6764, 0.7571], [0.7379, 0.8079], [0.7721, 0.86], [0.7836, 0.9179], [0.78, 1.0071]].map(([u, w]) => toXZ(u, w));
+const segDist = (x, z, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1]; const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz))); return Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz); };
+const NS = 512, cv = document.createElement('canvas'); cv.width = cv.height = NS;
+const cx2 = cv.getContext('2d'), img = cx2.createImageData(NS, NS);
+for (let j = 0; j < NS; j++) for (let i = 0; i < NS; i++) {
+  const [x, z] = toXZ((i + 0.5) / NS, (j + 0.5) / NS);
+  let d = Infinity; for (let k = 1; k < ROAD.length; k++) d = Math.min(d, segDist(x, z, ROAD[k - 1], ROAD[k]));
+  let sh = 0; for (const [tx, tz, r] of trees) { const q = ((x - tx) ** 2 + (z - tz) ** 2) / (r * r); if (q < 9) sh += Math.exp(-q); }
+  const o = (j * NS + i) * 4;
+  img.data[o] = Math.min(255, d / 12 * 255); img.data[o + 1] = Math.min(255, sh * 0.8 * 255); img.data[o + 2] = 0; img.data[o + 3] = 255;
+}
+cx2.putImageData(img, 0, 0);
+const splat = cv.toDataURL('image/png').split(',')[1];
 
 const info = Object.fromEntries(Object.entries(parts).map(([k, a]) => [k, a.length / 24]));
 const glb = await new GLTFExporter().parseAsync(scene, { binary: true });
 const bytes = new Uint8Array(glb);
 let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-window.result = { info: { ...info, counts }, size: [hx * 2, hz * 2], b64: btoa(s) };
+window.result = { splat, fit: { u: fu, v: fv, err }, info: { ...info, counts, trees: trees.length }, size: [hx * 2, hz * 2], b64: btoa(s) };
 </script></body></html>

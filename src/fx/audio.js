@@ -64,6 +64,8 @@ function buildGraph() {
   buffers.shotgun = [0, 1, 2].map((i) => make(2.2, (d, sr) => shotgunBlast(d, sr, i)));
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
+  // Footsteps on each surface (four of each, so a walk doesn't repeat).
+  for (const kind of ['sand', 'needles', 'grass', 'wood']) buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
 }
 
 // ---- playback ------------------------------------------------------------------------------
@@ -268,6 +270,37 @@ function glassBreak(d, sr, variant) {
       if (u > 0 && u < p.dec * 6) s += Math.sin(2 * Math.PI * p.f * u) * Math.exp(-u / p.dec) * p.a * 0.35;
     }
     d[i] = s;
+  }
+}
+
+// A footstep. sand: a gritty crunch of grains; needles: a dry, crackly crunch, now and then a twig snapping;
+// grass: a soft swish; wood: a hollow knock of boards. All with the dull thump of the heel.
+function footstep(d, sr, kind, variant) {
+  let seed = 31 + variant * 17 + kind.length * 101;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const grains = [];
+  const nG = { sand: 90, needles: 60, grass: 0, wood: 0 }[kind];
+  for (let k = 0; k < nG; k++) grains.push({ t0: 0.012 + rnd() ** 1.5 * (kind === 'sand' ? 0.09 : 0.11), a: 0.3 + rnd() * 0.7, dec: 0.0006 + rnd() * 0.0016 });
+  const snap = kind === 'needles' && variant === 2 ? 0.03 + rnd() * 0.03 : -1;
+  let lp = 0, hp = 0, prev = 0, lp2 = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    const n = noise();
+    lp += (n - lp) * 0.08; // dull
+    hp = 0.7 * (hp + n - prev); prev = n; // bright
+    lp2 += (n - lp2) * 0.25;
+    // The heel: a short low thump.
+    let s = Math.sin(2 * Math.PI * (kind === 'wood' ? 105 : 72) * t) * Math.exp(-t / (kind === 'wood' ? 0.045 : 0.03)) * (t < 0.004 ? t / 0.004 : 1) * (kind === 'wood' ? 0.9 : 0.55);
+    s += lp * Math.exp(-t / 0.025) * 0.8;
+    if (kind === 'grass') { const e = Math.sin(Math.PI * Math.min(1, t / 0.16)) ** 2; s += lp2 * e * 0.55; }
+    if (kind === 'wood') {
+      s += (Math.sin(2 * Math.PI * (310 + variant * 25) * t) * 0.5 + Math.sin(2 * Math.PI * (720 + variant * 40) * t) * 0.25) * Math.exp(-t / 0.035);
+      s += hp * Math.exp(-t / 0.004) * 0.4;
+    }
+    for (const g of grains) { const u = t - g.t0; if (u > 0 && u < g.dec * 8) s += hp * Math.exp(-u / g.dec) * g.a * (kind === 'sand' ? 0.55 : 0.75); }
+    if (kind === 'needles') s += hp * Math.exp(-t / 0.05) * 0.12;
+    if (snap > 0) { const u = t - snap; if (u > 0) s += (n * Math.exp(-u / 0.002) * 1.4 + Math.sin(2 * Math.PI * 1650 * u) * Math.exp(-u / 0.012) * 0.6); }
+    d[i] = s * (t > 0.25 ? Math.max(0, 1 - (t - 0.25) / 0.05) : 1);
   }
 }
 
