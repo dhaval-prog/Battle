@@ -1,5 +1,5 @@
 // Packs the forest from the Map-Oldhouse1 release (a-forest-3-with-a-road-at-night-for-game.zip)
-// into public/models/forest.glb. Usage: node tools/pack-forest.mjs <unzipped folder>
+// into public/models/forest.glb and forest-lite.glb. Usage: node tools/pack-forest.mjs <unzipped folder>
 // It bakes the FBX in headless Chromium with three.js (tools/pack-forest.html).
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
@@ -32,17 +32,23 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 const page = await browser.newPage();
 let failed = null;
 page.on('pageerror', (e) => { failed = e.message; });
-await page.goto(`http://localhost:${port}/pack-forest.html`);
-for (let t = 0; !(await page.evaluate(() => !!window.result)); t++) {
-  if (failed || t > 600) { console.error('failed:', failed || 'timeout'); await browser.close(); server.close(); process.exit(1); }
-  await new Promise((ok) => setTimeout(ok, 1000));
-}
-const r = await page.evaluate(() => window.result);
-// Smaller vertices (KHR_mesh_quantization) and no duplicates.
+// forest.glb for desktops; forest-lite.glb for phones and Low graphics (1024 textures, no normal maps:
+// a quarter of the texture memory, so the phone's GPU doesn't run out and drop textures).
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
-const doc = await io.readBinary(new Uint8Array(Buffer.from(r.b64, 'base64')));
-await doc.transform(dedup(), quantize({ quantizePosition: 16, quantizeNormal: 8, quantizeTexcoord: 12 }));
-writeFileSync('public/models/forest.glb', await io.writeBinary(doc));
-console.log('triangles', r.info, 'size (m)', r.size.map((x) => x.toFixed(1)).join(' x '), 'bytes', readFileSync('public/models/forest.glb').length);
+for (const [name, q] of [['forest', ''], ['forest-lite', '?lite']]) {
+  failed = null;
+  await page.goto(`http://localhost:${port}/pack-forest.html${q}`);
+  for (let t = 0; !(await page.evaluate(() => !!window.result)); t++) {
+    if (failed || t > 600) { console.error('failed:', failed || 'timeout'); await browser.close(); server.close(); process.exit(1); }
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+  const r = await page.evaluate(() => window.result);
+  // Smaller vertices (KHR_mesh_quantization) and no duplicates.
+  const doc = await io.readBinary(new Uint8Array(Buffer.from(r.b64, 'base64')));
+  await doc.transform(dedup(), quantize({ quantizePosition: 16, quantizeNormal: 8, quantizeTexcoord: 12 }));
+  const out = `public/models/${name}.glb`;
+  writeFileSync(out, await io.writeBinary(doc));
+  console.log(out, 'triangles', r.info, 'size (m)', r.size.map((x) => x.toFixed(1)).join(' x '), 'bytes', readFileSync(out).length);
+}
 await browser.close();
 server.close();

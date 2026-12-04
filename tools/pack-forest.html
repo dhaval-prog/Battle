@@ -7,6 +7,7 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
+const LITE = location.search.includes('lite'); // phones: smaller textures, no normal maps
 const SCALE = 0.1;  // the model's units -> metres (pines 13-20 m tall)
 const EDGE = 9;     // metres over which the hills come down to the field at the border
 const FLOOR = 0.04; // lowest ground (just above the field, which is at 0)
@@ -95,10 +96,10 @@ const srgb = (t) => { t.colorSpace = THREE.SRGBColorSpace; return t; };
 const scene = new THREE.Scene();
 const make = (name, mat) => { const m = new THREE.Mesh(geometry(parts[name]), mat); m.name = name; scene.add(m); return m; };
 const G = mats.ground, B = mats.bark, L = mats.leaves;
-make('ground', new THREE.MeshStandardMaterial({ name: 'ground', map: srgb(tex(G.map, 2048)), normalMap: G.normalMap && tex(G.normalMap, 1024), roughness: 1 }));
-make('bark', new THREE.MeshStandardMaterial({ name: 'bark', map: srgb(tex(B.map, 512)), normalMap: B.normalMap && tex(B.normalMap, 512), roughness: 0.95 }));
+make('ground', new THREE.MeshStandardMaterial({ name: 'ground', map: srgb(tex(G.map, LITE ? 1024 : 2048)), normalMap: !LITE && G.normalMap ? tex(G.normalMap, 1024) : null, roughness: 1 }));
+make('bark', new THREE.MeshStandardMaterial({ name: 'bark', map: srgb(tex(B.map, LITE ? 256 : 512)), normalMap: !LITE && B.normalMap ? tex(B.normalMap, 512) : null, roughness: 0.95 }));
 // Leaf cards don't stop anyone (extras.ghost: not solid in the game).
-make('leaves', new THREE.MeshStandardMaterial({ name: 'leaves', map: srgb(tex(L.map, 2048, true)), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9 })).userData.ghost = true;
+make('leaves', new THREE.MeshStandardMaterial({ name: 'leaves', map: srgb(tex(L.map, LITE ? 1024 : 2048, true)), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9 })).userData.ghost = true;
 
 const info = Object.fromEntries(Object.entries(parts).map(([k, a]) => [k, a.length / 24]));
 const glb = await new GLTFExporter().parseAsync(scene, { binary: true });

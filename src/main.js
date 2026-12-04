@@ -215,7 +215,8 @@ const MAP = [
     [{ foot: [0.68, 0, -4.43], dir: [0, 0, 1], y0: 0.115, rung: 0.4035, top: 3.42, via: [[1.95, 3.6, -4.65], [1.78, 3.55, -3.95]], exit: [1.49, 3.42, -3.46] }]],
   // "A forest 3 with a road" (tools/pack-forest.mjs): 96 m of pine-covered hills north of the house, its dirt
   // road running out towards the house. The ground and the trunks are solid; leaves and grass aren't.
-  ['/models/forest.glb', 14.5, 0, -40, 0],
+  // Phones and Low graphics get the lite one (smaller textures), or the GPU runs out of memory and drops textures.
+  [HIGH && !isTouch ? '/models/forest.glb' : '/models/forest-lite.glb', 14.5, 0, -56, 0],
 ];
 const solids = new Solids();
 const _glassAt = new THREE.Vector3();
