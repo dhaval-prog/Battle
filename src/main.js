@@ -4,7 +4,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
-import { fieldMaterial, forestGroundMaterial, patchGroundMaterial } from './world/ground.js';
+import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
+import { HOUSES, SPAWN, BORDER } from './world/layout.js';
+import { Flag } from './world/flag.js';
+import { plantPineRing } from './world/pinering.js';
 import { ForestFloor } from './world/forestfloor.js';
 import { Felling } from './world/felling.js';
 import { createTouchControls } from './ui/touch.js';
@@ -210,22 +213,22 @@ let heldGrenade = null;
 let inventory = null; // the bag panel
 
 // Buildings on the map: [model, x, y, z, facing in degrees (as the coordinates readout shows it),
-// boxes in the model's own space whose faces are taken out (a closed door left open)].
+// boxes in the model's own space whose faces are taken out (a closed door left open), ladders, flag colour].
+// The layout (where the houses stand, the border, the spawn) is in world/layout.js.
 const MAP = [
   // "Old | House | Wooden | Enterable | Rusty" by YadroGames, CC-BY-4.0; its front door and balcony door opened.
   // The ladder up its outside wall lets you off onto the balcony through a gap cut in the fence.
-  ['/models/oldhouse1.glb', 2.5, 0, 18.9, 263, [[-2.36, 0.12, -4.12, -1.14, 2.36, -3.8], [1.47, 3.45, -1.94, 1.61, 5.75, -0.54], [1.62, 3.45, -4.25, 2.3, 5.8, -3.82]],
+  // One at each end of the forest's dirt road, its door to the road: a blue flag on the south one, red on the north.
+  ...HOUSES.map((h) => ['/models/oldhouse1.glb', h.x, 0, h.z, h.deg, [[-2.36, 0.12, -4.12, -1.14, 2.36, -3.8], [1.47, 3.45, -1.94, 1.61, 5.75, -0.54], [1.62, 3.45, -4.25, 2.3, 5.8, -3.82]],
     // Ladder: front of the rungs at the foot, the way into the wall, the first rung's height less one
     // rung, rung spacing, the floor it lets you off onto, and the way off (through the via points to exit).
-    [{ foot: [0.68, 0, -4.43], dir: [0, 0, 1], y0: 0.115, rung: 0.4035, top: 3.42, via: [[1.95, 3.6, -4.65], [1.78, 3.55, -3.95]], exit: [1.49, 3.42, -3.46] }]],
+    [{ foot: [0.68, 0, -4.43], dir: [0, 0, 1], y0: 0.115, rung: 0.4035, top: 3.42, via: [[1.95, 3.6, -4.65], [1.78, 3.55, -3.95]], exit: [1.49, 3.42, -3.46] }], h.flag]),
   // "A forest 3 with a road" (tools/pack-forest.mjs): 96 m of pine-covered hills north of the house, its dirt
   // road running out towards the house. The ground and the trunks are solid; leaves and grass aren't.
   // Phones and Low graphics get the lite one (smaller textures), or the GPU runs out of memory and drops textures.
   [LITE_MAP ? '/models/forest-lite.glb' : '/models/forest.glb', -14.5, 0, -56, 0],
-  // "Pine forest" (tools/pack-pine.mjs): a round wood of 10 m pines, about 54 m across, just east of the forest.
-  // Its trunks are solid; branches aren't.
-  [LITE_MAP ? '/models/pine-forest-lite.glb' : '/models/pine-forest.glb', 62, 0, -56, 0],
 ];
+const flags = []; // waving, on the houses' roofs
 const solids = new Solids();
 let forestFloor = null; // the forest's floor (forestfloor.js), once it's loaded
 let felling = null; // the forest's pine cards and young trees, which shots and grenades bring down (felling.js)
@@ -237,7 +240,7 @@ solids.onBreak = (pane, at, dir) => {
   play('glass', { volume: 0.9, rate: rand(0.94, 1.06), pos: at, camera, wet: 0.3, echo: 0.25 });
 };
 grenadeSolids(solids);
-for (const [url, x, y, z, deg, open = [], ladders = []] of MAP) {
+for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP) {
   loader.loadAsync(url).then((g) => {
     const m = g.scene;
     for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
@@ -249,9 +252,6 @@ for (const [url, x, y, z, deg, open = [], ladders = []] of MAP) {
       const b = new THREE.Box3().setFromObject(fg); // world metres (its vertices are stored compressed)
       fg.material = forestGroundMaterial(fg.material, { lite: LITE_MAP, renderer, half: [(b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2], mid: [(b.max.x + b.min.x) / 2, (b.max.z + b.min.z) / 2] });
     }
-    // The pine wood's round ground fades into the field at its rim.
-    const pg = m.getObjectByName('pine-ground');
-    if (pg) pg.material = patchGroundMaterial(pg.material, { lite: LITE_MAP, renderer, mid: [x, z], radius: 27.2 });
     m.position.set(x, y, z);
     m.rotation.y = THREE.MathUtils.degToRad(deg);
     m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
@@ -265,6 +265,7 @@ for (const [url, x, y, z, deg, open = [], ladders = []] of MAP) {
       forestFloor.ready.then(() => forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP })).catch((e) => console.warn('forest floor', e));
     }
     m.updateMatrixWorld(true);
+    if (flagColor !== null) addFlag(m, flagColor);
     const W = (a) => m.localToWorld(new THREE.Vector3(...a));
     for (const l of ladders) {
       const foot = W(l.foot), dir = new THREE.Vector3(...l.dir).transformDirection(m.matrixWorld).setY(0).normalize();
@@ -272,6 +273,45 @@ for (const [url, x, y, z, deg, open = [], ladders = []] of MAP) {
         stand: foot.clone().addScaledVector(dir, -0.38).setY(y) });
     }
   }).catch((e) => console.warn('map model', url, e));
+}
+
+// A flag on the house's roof: on the highest point near its middle.
+function addFlag(house, color) {
+  const b = new THREE.Box3().setFromObject(house), c = b.getCenter(new THREE.Vector3());
+  const rc = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0);
+  let top = null;
+  for (let dx = -3; dx <= 3; dx += 0.5) for (let dz = -3; dz <= 3; dz += 0.5) {
+    rc.set(new THREE.Vector3(c.x + dx, b.max.y + 5, c.z + dz), down);
+    const h = rc.intersectObject(house, true)[0];
+    if (h && (!top || h.point.y > top.y)) top = h.point.clone();
+  }
+  const f = new Flag(color);
+  f.group.position.copy(top ?? c.setY(b.max.y)).y -= 0.05;
+  f.group.rotation.y = 0.6; // flying with the wind
+  scene.add(f.group);
+  flags.push(f);
+}
+
+// Pine trees all round the forest (world/pinering.js), taken from the pine wood model.
+loader.loadAsync(LITE_MAP ? '/models/pine-forest-lite.glb' : '/models/pine-forest.glb')
+  .then((g) => plantPineRing(g.scene, scene, solids))
+  .catch((e) => console.warn('pine ring', e));
+
+// The edge of the play area (world/layout.js): an invisible wall along the border that stops you (shots and
+// the view go over it).
+{
+  const pos = [];
+  for (let i = 0; i < BORDER.length; i++) {
+    const [ax, az] = BORDER[i], [bx, bz] = BORDER[(i + 1) % BORDER.length];
+    pos.push(ax, -1, az, bx, -1, bz, bx, 8, bz, ax, -1, az, bx, 8, bz, ax, 8, az);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const wall = new THREE.Mesh(g);
+  wall.name = 'map border';
+  wall.visible = false;
+  wall.userData.see = true;
+  solids.add(wall);
 }
 
 Promise.all([
@@ -336,6 +376,9 @@ Promise.all([
   loot = new Loot(scene);
   inventory.onHide = () => { if (mode === 'play' && !isTouch && !paused) canvas.requestPointerLock?.(); };
   scene.add(hero.root);
+  // Start in front of the blue house, facing up the road.
+  hero.root.position.set(SPAWN.x, 0, SPAWN.z);
+  hero.root.rotation.y = SPAWN.facing;
   hero.mixer.update(0);
   hero.getCenter(focus);
   viewerHome();
@@ -1552,9 +1595,7 @@ function leafPuff(p, n) {
 // (sand on the forest road, needles under its trees, grass, the house's boards); sprinting on the sand road
 // kicks up a little dust.
 let stepAcc = 0, stepAt = null;
-const PINE_WOOD = { x: 62, z: -56, r: 27.2 }; // (MAP) its ground: needles and grass, not the house's boards
-const surfaceAt = (p) => forestFloor?.surface(p.x, p.z)
-  ?? (Math.hypot(p.x - PINE_WOOD.x, p.z - PINE_WOOD.z) < PINE_WOOD.r ? (Math.hypot(p.x - PINE_WOOD.x, p.z - PINE_WOOD.z) < PINE_WOOD.r - 6 ? 'needles' : 'grass') : p.y > 0.08 ? 'wood' : 'grass');
+const surfaceAt = (p) => forestFloor?.surface(p.x, p.z) ?? (p.y > 0.08 ? 'wood' : 'grass');
 function updateSteps(dt) {
   const p = hero.root.position;
   if (!stepAt) { stepAt = p.clone(); return; }
@@ -1590,6 +1631,7 @@ function tick(dt, render = true) {
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     felling?.update(dt);
+    for (const f of flags) f.update(dt);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
     else {
       // Keep the orbit centred on the body as animations shift it.
@@ -1630,4 +1672,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, solids, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, flags, BORDER, solids, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };
