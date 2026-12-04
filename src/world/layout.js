@@ -21,6 +21,17 @@ export const ROAD = ROAD_UV.map(([u, w]) => {
   const { u: a, v: b } = FIT, det = a[0] * b[1] - a[1] * b[0], du = u - a[2], dv = w - b[2];
   return [FOREST.x + (du * b[1] - a[1] * dv) / det, FOREST.z + (a[0] * dv - du * b[0]) / det];
 });
+// Towers in the forest (towers.js), where they are marked on the map: the radio mast in the middle, two wooden
+// watch towers and four water towers.
+export const TOWERS = [
+  { kind: 'radio', x: -9.75, z: -53.97 },
+  { kind: 'watch', x: -12.98, z: -80.12 },
+  { kind: 'watch', x: 3.75, z: -33.43 },
+  { kind: 'water', x: -24.85, z: -96.85 },
+  { kind: 'water', x: -53.45, z: -63.39 },
+  { kind: 'water', x: 14.64, z: -61.83 },
+  { kind: 'water', x: -52.48, z: -26.62 },
+];
 // Where you start: in front of the blue house, where the road begins, facing up the road (north).
 export const SPAWN = { x: 2.5, z: -9.5, facing: Math.PI };
 
