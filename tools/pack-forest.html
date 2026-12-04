@@ -41,7 +41,10 @@ const groundAt = (x, z) => {
 
 // The kinds of plant (by how the model builds them) and the heights asked for, in metres; the tall pines
 // (3D trunks, 15-17 m) keep theirs.
-const HEIGHT = { pineCard: 1.54, young: 0.924, bush: 0.308, grass: 0.231 };
+// A [low, high] range gives each plant its own height in it (picked from its name, so every build is the same).
+const HEIGHT = { pineCard: [7, 9], young: [3, 4], bush: 2.3, grass: 1 };
+const hash = (str) => { let h = 2166136261; for (const ch of str) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return (h >>> 0) / 4294967296; };
+const heightOf = (o) => { const t = HEIGHT[kindOf(o)]; return Array.isArray(t) ? t[0] + (t[1] - t[0]) * hash(o.name) : t; };
 function kindOf(o) {
   const tris = (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
   if (/^05ade0e7/.test(o.name)) return 'pineCard';
@@ -67,7 +70,7 @@ root.traverse((o) => {
     const h = groundAt(c.x, c.z);
     dy = reshape(c.x, c.z, h) - h;
     // Plants with a set height (above the ground they stand on) are scaled evenly to it about their foot.
-    const to = HEIGHT[kindOf(o)];
+    const to = heightOf(o);
     counts[kindOf(o) || o.name.replace(/\d+$/, '')] = (counts[kindOf(o) || o.name.replace(/\d+$/, '')] || 0) + 1;
     if (to) sc = to / Math.max(0.01, box.max.y * SCALE - h);
     c.y = h;
