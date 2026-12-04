@@ -1,14 +1,14 @@
 // Converts the Mixamo FBX files in raw/ into public/models/soldier.glb.
-// Usage: start `npx vite` (port 5173), then `node tools/convert.mjs [gun|grenade|inspect]`.
+// Usage: start `npx vite` (port 5173), then `node tools/convert.mjs [gun|grenade|prone|inspect]`.
 // Animations: every .fbx in raw/anims/ (file name -> clip name, spaces -> _).
 import { createRequire } from 'node:module';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const mode = process.argv[2] ?? 'convert'; // convert | gun | grenade | inspect | gear-inspect [urls] | bag | scope | scope4x | bandage | helmet | bag-hd | armor | gloves | armour-fit | shotgun
 const KEEP = +(process.argv[3] ?? 0.2); // bag: share of triangles kept
 const clips = {};
-for (const f of readdirSync('raw/anims').filter((f) => f.endsWith('.fbx')).sort()) {
+for (const f of (existsSync('raw/anims') ? readdirSync('raw/anims') : []).filter((f) => f.endsWith('.fbx')).sort()) {
   clips[f.replace(/\.fbx$/, '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')] = '/raw/anims/' + encodeURIComponent(f);
 }
 
@@ -39,7 +39,7 @@ const GEAR = {
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader'] });
 const page = await browser.newPage();
 page.on('console', (m) => console.log('[page]', m.text()));
-await page.goto('http://localhost:5173/tools/convert.html');
+await page.goto('http://localhost:' + (process.env.PORT ?? 5173) + '/tools/convert.html');
 await page.waitForFunction(() => window.ready);
 if (mode === 'gun') {
   // Toon M416 by faroface (Sketchfab, CC BY 4.0). Points in metres from the centre.
@@ -71,6 +71,16 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/armour.glb', buf);
   console.log('wrote public/models/armour.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'prone') {
+  // Prone clips (Prone.Animation.zip in the Map-Oldhouse1 release, unzipped into raw/prone/): skeleton + clips.
+  const prone = {};
+  for (const f of readdirSync('raw/prone').filter((f) => f.endsWith('.fbx')).sort()) {
+    prone[f.replace(/\.fbx$/, '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')] = '/raw/prone/' + encodeURIComponent(f);
+  }
+  const b64 = await page.evaluate((a) => window.convertAnims(a), { clips: prone });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/prone.glb', buf);
+  console.log('wrote public/models/prone.glb', Object.keys(prone).join(', '), (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'inspect') {
   console.log(JSON.stringify(await page.evaluate((u) => window.inspect(u), '/raw/character.fbx'), null, 1));
 } else {

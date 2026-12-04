@@ -3,10 +3,11 @@
 // Input (filled by keyboard/mouse or touch each frame):
 //   moveX, moveY  -1..1 (right, forward; relative to the camera)
 //   walk, sprint, aim, fire  (held)
-//   jump, crouch, reload, grenade  (one-press triggers, cleared after use)
+//   jump, crouch, prone, reload, grenade  (one-press triggers, cleared after use)
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
 import { SHELL_LOAD } from './character.js';
+import { PRONE, PRONE_TOSS } from './prone.js';
 
 const _chest = new THREE.Vector3(), _fwd = new THREE.Vector3();
 
@@ -24,6 +25,8 @@ const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 // Grenade throw timing in the toss animation (clip seconds): the right hand
 // reaches the belt at 0.45 s, the arm is drawn back at HOLD, lets go at RELEASE.
 const GRAB_T = 0.45, HOLD_T = 1.5, RELEASE_T = 1.82;
+const TOSS = { toss_grenade: { grab: GRAB_T, hold: HOLD_T, release: RELEASE_T }, prone_throw_grenade: PRONE_TOSS };
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // The shotgun loads one shell at a time (seconds): the gun turns onto its side, then each shell
 // (counted in at SHELL_LOAD.push of the way through), then back into the firing position. Loaded
 // from empty, the first shell goes in through the ejection port with the action open (port).
@@ -50,8 +53,10 @@ export class PlayerController {
   constructor(character, { bounds = 190 } = {}) {
     this.c = character;
     this.bounds = bounds;
-    this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, crouch: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
+    this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
     this.crouched = false;
+    this.prone = false; // lying down (prone.js); getting down and up are one-shots (busy)
+    this._proneIdle = 0; // seconds lying still (a look round now and then)
     this.vy = 0;
     this.grounded = true;
     this.busy = null; // name of a one-shot (grenade, landing, death) blocking locomotion
@@ -75,7 +80,7 @@ export class PlayerController {
   // ledge, low wall or window sill 0.5-1.75 m high within reach, or null (an ordinary jump).
   ledge() {
     const w = this.solids;
-    if (!w || !this.grounded || this.busy || this.move || this.dead) return null;
+    if (!w || !this.grounded || this.busy || this.move || this.dead || this.prone) return null;
     const p = this.c.root.position;
     const f = _f.set(Math.sin(this.facing), 0, Math.cos(this.facing));
     // A wall in front, somewhere between the knees and the chest.
@@ -248,10 +253,19 @@ export class PlayerController {
     }
 
     // ---- triggers ------------------------------------------------------------------
+    // Prone: Z lies down, and from lying down gets up into a crouch; Crouch gets up into a crouch too,
+    // Jump all the way up.
+    if (inp.prone) {
+      inp.prone = false;
+      if (this.prone) this._getUp(true);
+      else this._goProne();
+    }
     if (inp.crouch) {
       inp.crouch = false;
-      if (this.grounded) this.crouched = !this.crouched;
+      if (this.prone) this._getUp(true);
+      else if (this.grounded) this.crouched = !this.crouched;
     }
+    if (inp.jump && this.prone) { inp.jump = false; this._getUp(false); }
     if (inp.jump) {
       inp.jump = false;
       const l = this.ledge();
@@ -271,7 +285,10 @@ export class PlayerController {
       // (or crouch-walking) while you reload.
       if (!this.busy && !this.reloading && !this.healing && this.c.armed !== false && (!this.vitals || this.vitals.canReload())) {
         if (this.vitals?.gun === 'shotgun') this._startShells();
-        else {
+        else if (this.prone) {
+          // Lying down the whole body reloads (the clip rolls onto its side).
+          if (!this.busy && c.play('prone_reloading', { fade: 0.25, once: true, timeScale: 1.6, restart: true, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = 'prone_reloading';
+        } else {
           const name = this.crouched && c.has('crouch_reload') ? 'crouch_reload' : 'reloading';
           if (c.playUpper(name, { timeScale: name === 'crouch_reload' ? 1.8 : 1.15, fade: 0.25, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = name;
         }
@@ -283,15 +300,15 @@ export class PlayerController {
     }
     // While the grenade button is held the throw waits with the arm drawn
     // back; letting go finishes the throw (a little faster).
-    if (this._toss && this.busy === 'toss_grenade') {
-      const a = c.actions.toss_grenade;
+    if (this._toss && this.busy === this._toss.clip) {
+      const a = c.actions[this._toss.clip], T = TOSS[this._toss.clip];
       const t = a.time;
-      if (!this._toss.grabbed && t >= GRAB_T) { this._toss.grabbed = true; this.onGrenadeGrab?.(); }
+      if (!this._toss.grabbed && t >= T.grab) { this._toss.grabbed = true; this.onGrenadeGrab?.(); }
       if (!this._toss.released) {
-        if (inp.grenadeHeld && t >= HOLD_T) a.paused = true;
+        if (inp.grenadeHeld && t >= T.hold) a.paused = true;
         else if (a.paused && !inp.grenadeHeld) { a.paused = false; a.timeScale = 1.6; }
       }
-      if (!this._toss.released && t >= RELEASE_T) { this._toss.released = true; this.onGrenadeRelease?.(); }
+      if (!this._toss.released && t >= T.release) { this._toss.released = true; this.onGrenadeRelease?.(); }
     }
 
     // ---- movement ------------------------------------------------------------------
@@ -303,10 +320,11 @@ export class PlayerController {
       else if ((this.healing.t += dt) >= this.healing.dur) { this.healing = null; this.onHealDone?.(); }
     }
     if (amount < 0.15 || this.busy) amount = 0;
-    const moving = amount > 0;
+    let moving = amount > 0;
 
     let gait = 'run';
-    if (this.crouched) gait = 'crouch';
+    if (this.prone) gait = 'prone';
+    else if (this.crouched) gait = 'crouch';
     else if (inp.aim || inp.walk || amount < 0.55) gait = 'walk';
     else if (inp.sprint || amount > 0.97) gait = 'sprint';
     // Loading shells: Fire or Aim pressed, or trying to sprint, stops it after the shell in hand.
@@ -316,18 +334,23 @@ export class PlayerController {
     // The character faces where the camera looks while moving, aiming or
     // shooting (strafing uses the 8-way clips). Standing still the upper body
     // follows the camera, and the feet only turn once it has looked far away.
-    let d = Math.atan2(Math.sin(camYaw - this.facing), Math.cos(camYaw - this.facing));
-    if (Math.abs(d) > 0.75) this._turning = true;
-    else if (Math.abs(d) < 0.1) this._turning = false;
     const prevFacing = this.facing;
-    if (moving || inp.aim || inp.fire || this.busy === 'toss_grenade' || this._turning) {
-      this.facing += d * (1 - Math.exp(-(this._turning && !moving ? 8 : 14) * dt));
+    let dirName = 'forward', twist = 0, crawl = 0, turn = 0;
+    if (this.prone) {
+      ({ crawl, turn } = this._proneMove(dt, camYaw, amount, mx, my));
+      moving = crawl !== 0;
+    } else {
+      const d = wrap(camYaw - this.facing);
+      if (Math.abs(d) > 0.75) this._turning = true;
+      else if (Math.abs(d) < 0.1) this._turning = false;
+      if (moving || inp.aim || inp.fire || this._toss || this._turning) {
+        this.facing += d * (1 - Math.exp(-(this._turning && !moving ? 8 : 14) * dt));
+      }
     }
     root.rotation.y = this.facing;
     const turnRate = dt > 0 ? Math.atan2(Math.sin(this.facing - prevFacing), Math.cos(this.facing - prevFacing)) / dt : 0;
 
-    let dirName = 'forward', twist = 0;
-    if (moving) {
+    if (moving && !this.prone) {
       // World move direction from camera-relative input.
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
       const rx = -fz, rz = fx; // right of the camera
@@ -393,7 +416,7 @@ export class PlayerController {
     // click (short-stroking); held through, the next shot comes when the pump is done.
     if (!inp.fire) this._shortStroked = false;
     if (pressed && armed && c.pumping) { this._shortStroked = true; this.onShortStroke?.(); }
-    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint' && !this._shortStroked && !c.pumping;
+    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint' && !this._shortStroked && !c.pumping && !(this.prone && moving);
     if (shooting && this.fireTimer <= 0) {
       this.fireTimer = this.fireInterval ?? FIRE_INTERVAL;
       this._lastShot = 0;
@@ -407,8 +430,22 @@ export class PlayerController {
     const sprinting = moving && gait === 'sprint';
     // Shotgun: pulled into the shoulder while aiming and for a moment after a shot; a little at rest.
     this._lastShot = (this._lastShot ?? 9) + dt;
-    c.pocketTarget = sprinting || !this.grounded ? 0 : inp.aim || shooting || this._lastShot < 1.2 ? 1 : 0.35;
+    c.pocketTarget = sprinting || !this.grounded || this.prone ? 0 : inp.aim || shooting || this._lastShot < 1.2 ? 1 : 0.35;
     c.carryTarget = sprinting && !this.reloading ? 1 : 0;
+    c.prone = this.prone;
+    if (this.prone) {
+      // Lying down: the clips hold the gun; the body (not the spine) turns to aim, only a little
+      // correction on top, and none while crawling, reloading or throwing.
+      if (this.busy || this.reloading) Object.assign(t, { yaw: 0, pitch: 0, ik: this.reloading === 'shells' ? 1 : 0, head: 0.3 });
+      else if (inp.aim || shooting) Object.assign(t, { yaw: 1, pitch: 0.55, ik: 1, head: 1 });
+      else if (moving) Object.assign(t, { yaw: 0, pitch: 0, ik: 1, head: 0.5 });
+      else Object.assign(t, { yaw: 0.3, pitch: 0.2, ik: 1, head: 0.9 });
+      c.stanceTarget = 0; c.hipTwistTarget = 0; c.headTravelTarget = 0; c.peekTarget = 0; c.leanTarget = 0;
+      c.breathRate = 0.28 + this.exert * 0.55;
+      this.exert = THREE.MathUtils.clamp(this.exert - 0.06 * dt, 0, 1);
+      if (!this.busy) this._proneAnim(dt, crawl, turn, shooting, inp.aim, pump);
+      return;
+    }
     // Face up against a wall: the gun comes up across the chest instead of going through it.
     if (this.solids && !inp.aim && !shooting && !this.reloading) {
       _chest.copy(root.position).y += this.crouched ? 0.9 : 1.3;
@@ -417,7 +454,7 @@ export class PlayerController {
     if (this.shells) Object.assign(t, { yaw: 0.85, pitch: 0.35, ik: 1, head: 0.8 }); // the gun stays up, the left hand does the work
     else if (this.reloading) Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
     else if (this.healing) Object.assign(t, { yaw: 0.4, pitch: 0, ik: 1, head: 0.3 });
-    else if (this.busy === 'toss_grenade') Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.6 });
+    else if (this._toss) Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.6 });
     else if (sprinting) Object.assign(t, { yaw: 0, pitch: 0, ik: 1, head: 0.7 });
     else if (!this.grounded) Object.assign(t, { yaw: 1, pitch: 0.5, ik: 1, head: 1 });
     else Object.assign(t, { yaw: 1, pitch: inp.aim || shooting ? 1 : 0.75, ik: 1, head: 1 });
@@ -444,6 +481,83 @@ export class PlayerController {
       clip = gait === 'crouch' ? `walk_crouching_${dirName}` : `${gait}_${dirName}`;
     }
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: clipScale(clip) });
+    this.state = this.reloading ? this.reloading : clip;
+  }
+
+  // ---- prone ------------------------------------------------------------------------------------
+  // Lie down: from standing or crouching, through the crouch-to-prone clip.
+  _goProne() {
+    if (!this.grounded || this.busy || this.move || this.reloading || this.healing || this.dead) return false;
+    this.crouched = false;
+    this.prone = true;
+    this._proneIdle = 0;
+    this._oneShot('crouch_to_prone', 0.3, 1.3);
+    this.onProne?.(true);
+    return true;
+  }
+
+  // Get up (into a crouch, or all the way up): the same clip backwards.
+  _getUp(crouch) {
+    if (!this.prone || this.busy || this.reloading || this.dead) return false;
+    this.busy = 'prone_up';
+    this.c.play('crouch_to_prone', { fade: 0.2, once: true, timeScale: 1.5, reverse: true, restart: true, onDone: () => {
+      this.busy = null;
+      this.prone = false;
+      this.c.prone = false;
+      this.crouched = crouch;
+    } });
+    this.onProne?.(false);
+    return true;
+  }
+
+  // Lying down: turn the body and crawl. Returns { crawl: 1 forwards / -1 backwards / 0, turn: 1 left / -1 right / 0 }.
+  // Still, the body turns to where you look only once you look well away (or aim or shoot), slowly, as
+  // you'd shuffle round on your elbows; crawling, it turns into the way you go (backwards: it crawls back).
+  _proneMove(dt, camYaw, amount, mx, my) {
+    const inp = this.input, root = this.c.root;
+    const aimYaw = camYaw - (this.c.proneAimOffset || 0); // facing that puts the rifle on the crosshair
+    const still = inp.aim || inp.fire || this.reloading || this.busy || this.healing || this._toss;
+    let want = this.facing, crawl = 0;
+    if (amount > 0 && !still) {
+      const fx = Math.sin(camYaw), fz = Math.cos(camYaw), wx = fx * my - fz * mx, wz = fz * my + fx * mx;
+      const moveYaw = Math.atan2(wx, wz);
+      crawl = Math.abs(wrap(moveYaw - camYaw)) > 1.9 ? -1 : 1;
+      want = crawl > 0 ? moveYaw : moveYaw + Math.PI;
+      this._turning = false;
+    } else {
+      const d = wrap(aimYaw - this.facing);
+      if (inp.aim || inp.fire || this._toss || Math.abs(d) > 0.6) this._turning = true;
+      else if (Math.abs(d) < 0.04) this._turning = false;
+      if (this._turning && !this.reloading && this.busy !== 'prone_up') want = aimYaw;
+    }
+    const dd = wrap(want - this.facing), step = THREE.MathUtils.clamp(dd, -PRONE.turnRate * dt, PRONE.turnRate * dt);
+    this.facing += step;
+    // Crawl only once lined up with the way you go (pivot first).
+    if (crawl && Math.abs(dd) < 0.5) {
+      const v = crawl * PRONE.crawl * (this.healing ? 0.5 : 1) * dt;
+      root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * v, -this.bounds, this.bounds);
+      root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * v, -this.bounds, this.bounds);
+      this.solids?.push(root.position, true);
+    } else crawl = 0;
+    return { crawl, turn: !crawl && Math.abs(dd) > 0.02 ? Math.sign(dd) : 0 };
+  }
+
+  // Lying down: which clip.
+  _proneAnim(dt, crawl, turn, shooting, aim, pump) {
+    const c = this.c;
+    if (this.reloading === 'prone_reloading') { this.state = 'prone_reloading'; return; }
+    let clip = 'prone_idle', ts = 1;
+    if (crawl) { clip = 'prone_forward'; ts = crawl * (PRONE.crawl / PRONE.clipCrawl); }
+    else if (turn) clip = turn > 0 ? 'prone_left_turn' : 'prone_right_turn';
+    else if (shooting || this._lastShot < 0.35) clip = pump ? 'prone_firing_rifle_2' : 'prone_firing_rifle';
+    // A look round now and then while lying still, not aiming.
+    if (clip === 'prone_idle' && !aim) {
+      this._proneIdle += dt;
+      if (this._proneIdle > PRONE.lookEvery) this._proneIdle = -(c.clips.prone_lookaround_left_turn?.duration ?? 1);
+      if (this._proneIdle < 0) clip = 'prone_lookaround_left_turn';
+    } else this._proneIdle = 0;
+    if (clip !== c.currentName) c.play(clip, { fade: 0.25, timeScale: ts });
+    else c.actions[clip].timeScale = ts;
     this.state = this.reloading ? this.reloading : clip;
   }
 
@@ -497,11 +611,12 @@ export class PlayerController {
   // Pull out a grenade (returns false if the player can't right now).
   startGrenade() {
     if (!this.grounded || this.busy || this.reloading || this.healing || this.dead) return false;
-    this.crouched = false;
-    this._toss = { grabbed: false, released: false };
+    const clip = this.prone && this.c.has('prone_throw_grenade') ? 'prone_throw_grenade' : 'toss_grenade'; // lying down: thrown from the ground
+    if (!this.prone) this.crouched = false;
+    this._toss = { clip, grabbed: false, released: false };
     // Hand the rifle to the left hand now, while both hands are still on it.
     this.onGrenadeStart?.();
-    this._oneShot('toss_grenade', 0.2, 1.2, () => { this._toss = null; this.onGrenadeEnd?.(); });
+    this._oneShot(clip, 0.2, 1.2, () => { this._toss = null; this.onGrenadeEnd?.(); });
     return true;
   }
 
@@ -521,7 +636,7 @@ export class PlayerController {
   // Put the grenade away without throwing; the rifle goes back in both hands.
   cancelGrenade() {
     if (!this._toss || this._toss.released) return false;
-    this.c.actions.toss_grenade.paused = false;
+    this.c.actions[this._toss.clip].paused = false;
     this.c._onFinished = null;
     this._toss = null;
     this.busy = null;
@@ -540,7 +655,7 @@ export class PlayerController {
 
   // Abandon any one-shot (e.g. leaving play mode mid-throw).
   cancel() {
-    if (this._toss) { this.c.actions.toss_grenade.paused = false; this._toss = null; this.onGrenadeEnd?.(); }
+    if (this._toss) { this.c.actions[this._toss.clip].paused = false; this._toss = null; this.onGrenadeEnd?.(); }
     this.busy = null;
     this.reloading = null;
     if (this.shells) this._endShells();
@@ -554,6 +669,8 @@ export class PlayerController {
     this.cancel();
     this.dead = true;
     this.crouched = false;
+    this.prone = false;
+    this.c.prone = false;
     this.vy = 0;
     this.busy = 'dead';
     Object.assign(this.c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });

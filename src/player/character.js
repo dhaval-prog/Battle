@@ -9,6 +9,7 @@ import { buildRifle } from './rifle.js';
 import { Wounds } from './wounds.js';
 import { attachFitted } from './fitgear.js';
 import { createMuzzleFlash } from '../fx/muzzle.js';
+import { PRONE_TOSS } from './prone.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
 
@@ -336,19 +337,35 @@ export class Character {
 
   // Where the grenade leaves the right hand in the throw, relative to the
   // character (the aiming arc starts here, and so does the real throw).
+  // Where the grenade leaves the hand (root space), standing and lying down; and, lying down, how far the
+  // rifle points off the way the body faces (the controller turns the body by that much, so the gun
+  // points where you look).
   _measureThrow() {
-    this.throwOrigin = new THREE.Vector3(-0.2, 1.75, 0.1);
-    const a = this.actions.toss_grenade, hand = this.bones.RightHand;
-    if (!a || !hand) return;
-    this.play('toss_grenade', { fade: 0, restart: true });
-    a.time = 1.82;
-    this.mixer.update(0);
-    this.root.updateMatrixWorld(true);
-    const s = 1 / hand.getWorldScale(new THREE.Vector3()).x;
-    this.root.worldToLocal(hand.localToWorld(this.throwOrigin.set(0, 0.085 * s, 0.03 * s)));
+    this._throwStand = new THREE.Vector3(-0.2, 1.75, 0.1);
+    this._throwProne = new THREE.Vector3(-0.2, 0.75, 0.4);
+    this.proneAimOffset = 0;
+    const hand = this.bones.RightHand;
+    if (!hand) return;
+    const at = (clip, t, out) => {
+      const a = this.actions[clip];
+      if (!a) return false;
+      this.play(clip, { fade: 0, restart: true });
+      a.time = t;
+      this.mixer.update(0);
+      this.root.updateMatrixWorld(true);
+      if (out) { const s = 1 / hand.getWorldScale(new THREE.Vector3()).x; this.root.worldToLocal(hand.localToWorld(out.set(0, 0.085 * s, 0.03 * s))); }
+      return true;
+    };
+    at('toss_grenade', 1.82, this._throwStand);
+    at('prone_throw_grenade', PRONE_TOSS.release, this._throwProne);
+    if (at('prone_idle', 0) && this.rifle) {
+      const g = this.barrelDir(new THREE.Vector3());
+      this.proneAimOffset = Math.atan2(g.x, g.z) - this.root.rotation.y;
+    }
     this.play('idle', { fade: 0, restart: true });
     this.mixer.update(0);
   }
+  get throwOrigin() { return this.prone ? this._throwProne : this._throwStand; }
 
   // World rotation a bone had in the bind (T) pose, from the skin's inverse bind matrices.
   _restWorldQuat(name) {
@@ -466,10 +483,11 @@ export class Character {
   play(name, opts = {}) {
     const next = this.actions[name];
     if (!next) return false;
-    const { fade = 0.2, once = false, timeScale = 1, onDone = null, restart = false } = opts;
-    next.timeScale = timeScale;
+    const { fade = 0.2, once = false, timeScale = 1, onDone = null, restart = false, reverse = false } = opts;
+    next.timeScale = reverse ? -Math.abs(timeScale) : timeScale;
     if (next === this.current && !restart) return true;
     next.reset();
+    if (reverse) next.time = next.getClip().duration; // backwards, from the end
     next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
     next.clampWhenFinished = once;
     next.setEffectiveWeight(1).play();
@@ -1188,9 +1206,13 @@ export class Character {
   // A gun on the back, on the right (BACK_SLOT), barrel straight up. Default: the gun of the hands.
   _slingPose(sc, gun = this.rifle) {
     const name = gun?.userData.gun;
-    // Barrel at the sky: world up seen from the spine (so it stays upright however the body leans).
+    // Barrel at the sky: world up seen from the spine (so it stays upright however the body leans);
+    // lying down (the spine near flat) it lies along the back instead, barrel towards the feet (out of the sights).
     const spine = this.bones.Spine2;
-    const z = _b2.set(0, 1, 0).applyQuaternion(spine.getWorldQuaternion(_q3).invert()).add(BAND.slingLean).normalize();
+    const z = _b2.set(0, 1, 0).applyQuaternion(spine.getWorldQuaternion(_q3).invert());
+    const flat = THREE.MathUtils.smoothstep(0.75 - z.y, 0, 0.45); // z.y: how upright the spine is
+    if (flat > 0) z.lerp(_b4.set(0, -1, 0), flat);
+    z.add(BAND.slingLean).normalize();
     const y = _b3.set(0, 0, -1).addScaledVector(z, z.z).normalize(); // top of the rifle faces away from the back
     const x = _b5.crossVectors(y, z);
     const pos = (BACK_SLOT[name] ?? BAND.slingPos).clone();

@@ -81,7 +81,7 @@ export function createHud() {
       hitDirs.textContent = '';
     },
 
-    // s: { v (Vitals), healP / reloadP (0..1 or null), reloadSegs (shells: segments in the ring, or 0), cook (seconds left or null), aimOn, crouchOn, peek,
+    // s: { v (Vitals), healP / reloadP (0..1 or null), reloadSegs (shells: segments in the ring, or 0), cook (seconds left or null), aimOn, crouchOn, proneOn, peek,
     //      dry (the shotgun clicked empty: the reload button pulses) }
     update(dt, s) {
       const v = s.v;
@@ -141,6 +141,7 @@ export function createHud() {
       // Switches that stay on look switched on.
       btn('aim').classList.toggle('on', !!s.aimOn);
       btn('crouch').classList.toggle('on', !!s.crouchOn);
+      btn('prone')?.classList.toggle('on', !!s.proneOn);
       btn('peekL').classList.toggle('on', s.peek < 0);
       btn('peekR').classList.toggle('on', s.peek > 0);
     },

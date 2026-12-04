@@ -334,3 +334,28 @@ window.fitArmour = async ({ soldier, vest, gloves }) => {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
+
+// Extra animation clips for the soldier, in a file of their own (the skeleton and the clips, no mesh):
+// e.g. public/models/prone.glb. The game adds them to the soldier's clips by bone name.
+window.convertAnims = async ({ clips }) => {
+  const anims = [];
+  let skeleton = null;
+  for (const [name, url] of Object.entries(clips)) {
+    const a = await load(url);
+    if (!skeleton) skeleton = a.getObjectByName('mixamorig1Hips');
+    const clip = a.animations[0];
+    clip.name = name;
+    clip.tracks = clip.tracks.filter((t) => t.name.endsWith('.quaternion') || /Hips\.position$/.test(t.name));
+    clip.optimize();
+    anims.push(clip);
+  }
+  const root = new THREE.Group();
+  root.name = 'skeleton';
+  root.add(skeleton);
+  root.scale.setScalar(0.01);
+  const glb = await new GLTFExporter().parseAsync(root, { binary: true, animations: anims });
+  const bytes = new Uint8Array(glb);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};

@@ -302,6 +302,7 @@ body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .
 .act.reload .big { font-size: 12px; }
 .act.reload .small { font-size: 9px; }
 .act.crouch .ico-svg, .act.jump .ico-svg { width: 62%; height: 62%; }
+.act.prone .ico-svg { width: 66%; height: 66%; }
 /* Grenade: the player's picture; a faint light edge keeps it readable on the dark button. */
 .act.grenade .gren-img { width: 40px; height: 40px; pointer-events: none; -webkit-user-drag: none; filter: drop-shadow(0 0 .6px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
 /* Jump and crouch: the player's pictures (white figures). Dark when the button is switched on (gold). */

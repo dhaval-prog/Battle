@@ -19,6 +19,7 @@ import { Shards } from './fx/shards.js';
 import { gearPictures } from './player/fitgear.js';
 import { Character, SHOTGUN_SIZE } from './player/character.js';
 import { PlayerController } from './player/controller.js';
+import { prepareProneClips } from './player/prone.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -141,8 +142,9 @@ const GROUPS = [
   ['Sprint', /^sprint_/],
   ['Crouch', /crouching/],
   ['Jump', /^jump/],
-  ['Combat', /firing|reload|grenade|hit/],
-  ['Turn', /turn/],
+  ['Prone', /prone/],
+  ['Combat', /^(?!prone|throw).*(firing|reload|grenade|hit)/],
+  ['Turn', /^(?!prone).*turn/],
   ['Death', /^death/],
 ];
 const pretty = (n) => n.replace(/_/g, ' ').replace(/\bfrom the\b/, 'from').replace('crouching ', 'crouch ');
@@ -182,9 +184,9 @@ function buildBrowser() {
 function previewClip(name) {
   viewerClip = name;
   // Deaths / one-off moves play once and hold the last frame; tap again to replay.
-  const once = /^death|reload|grenade|hit|jump_(up|down)|turn/.test(name);
+  const once = /^death|reload|grenade|hit|jump_(up|down)|turn|to_prone/.test(name) && !/prone_(left|right)_turn/.test(name);
   hero.play(name, { fade: 0.2, once, restart: true });
-  hero.rifleTo(name === 'toss_grenade' ? 'left' : 'right');
+  hero.rifleTo(/grenade/.test(name) ? 'left' : 'right');
   // Viewer: plain animation, except the left hand stays on the rifle's grip.
   Object.assign(hero.aimTarget, { yaw: 0, pitch: 0, head: 0, ik: /reload|grenade|death|hit/.test(name) ? 0 : 1 });
   hero.stanceTarget = 0;
@@ -334,7 +336,10 @@ Promise.all([
   loader.loadAsync('/models/armour.glb').then((g) => g.scene).catch(() => null),
   // The second gun, carried on the back.
   loader.loadAsync('/models/shotgun.glb').then((g) => { const m = g.scene.getObjectByName('shotgun') || g.scene; m.scale.multiplyScalar(SHOTGUN_SIZE); return m; }).catch(() => null),
-]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun]) => {
+  // Lying down (prone): its clips, added to the soldier's (player/prone.js).
+  loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
+]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun, proneClips]) => {
+  gltf.animations.push(...prepareProneClips(proneClips));
   hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: HIGH ? 'high' : 'low' });
   const armourPics = armour ? gearPictures(armour) : {};
   // What a dropped item looks like on the ground.
@@ -486,7 +491,8 @@ function setMode(m) {
     pitch = 0.03;
     ctl.facing = hero.root.rotation.y;
     ctl.busy = null;
-    hero.play('idle');
+    if (ctl.reloading === 'prone_reloading') ctl.reloading = null; // (the magazine wasn't changed)
+    hero.play(ctl.prone ? 'prone_idle' : 'idle');
     if (isTouch) { goFullscreen(); touch.idle(); }
     else canvas.requestPointerLock?.();
   } else {
@@ -574,7 +580,7 @@ function setFreeLook(on) {
   document.body.classList.toggle('freelook', on);
   document.querySelector('[data-act="eye"]')?.classList.toggle('on', on);
 }
-const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyR: 'reload' };
+const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyZ: 'prone', KeyR: 'reload' };
 const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl || paused) return;
@@ -851,7 +857,7 @@ const _hitV = new THREE.Vector3(), _hitFrom = new THREE.Vector3();
 // A grenade went off at `at`: full damage within 2 m, none past 7 m.
 function blast(at) {
   if (!ctl || ctl.dead || mode !== 'play') return;
-  const chest = hero.root.position.clone().setY(hero.root.position.y + (ctl.crouched ? 0.7 : 1.1));
+  const chest = hero.root.position.clone().setY(hero.root.position.y + (ctl.prone ? 0.3 : ctl.crouched ? 0.7 : 1.1));
   const d = blastDamage(chest.distanceTo(at));
   if (d > 0) hurt(d, { why: 'grenade', from: at });
 }
@@ -1257,7 +1263,8 @@ function placeCamera() {
   if (ads > 0) {
     // The view's eye: behind the sight (pulled back over the shoulder for the red dot).
     rayFrom.copy(sightEye);
-    if (S.back) rayFrom.addScaledVector(viewDir, -S.back).addScaledVector(right, S.right).y += S.up;
+    // (Lying down the head is lower and further back behind the sight: the eye goes further back, up and right, over the helmet.)
+    if (S.back) { const pk = ctl.prone ? 1 : 0; rayFrom.addScaledVector(viewDir, -(S.back + pk * 0.3)).addScaledVector(right, S.right + pk * 0.3).y += S.up + pk * 0.2; }
     camera.position.lerpVectors(thirdPos, rayFrom, ads);
     camera.lookAt(rayFrom.copy(camera.position).add(viewDir));
     camera.rotateZ(-hero.peek * 0.22 * ads); // peeking tilts the view too
@@ -1313,6 +1320,8 @@ const orbitCentre = new THREE.Vector3(), aimFromCam = new THREE.Vector3(), camDi
 const aimPoint = new THREE.Vector3();
 const aimFrom = new THREE.Vector3();
 let sideOffset = 0;
+let stanceDrop = 0; // how much lower the camera is: crouched, lying down
+const _fwdFlat = new THREE.Vector3();
 // Smoothed body centre, so the camera keeps the player in the middle of the screen.
 const focus = new THREE.Vector3();
 const focusTarget = new THREE.Vector3();
@@ -1387,10 +1396,10 @@ function updatePlay(dt) {
   const adsWanted = sightView && inp.aim && !freeLook && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
   adsT = adsWanted ? Math.min(1, adsT + dt / 0.18) : Math.max(0, adsT - dt / 0.12);
   ads = adsT * adsT * (3 - 2 * adsT);
-  // Holding the rifle up: a slow breathing drift, steadier crouched, more when moving.
+  // Holding the rifle up: a slow breathing drift, steadier crouched, steadier still lying down, more when moving.
   swayT += dt;
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
-  const amp = (ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * SIGHTS[viewSight()].sway;
+  const amp = (ctl.prone ? 0.0006 : ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * SIGHTS[viewSight()].sway;
   const swayYaw = (Math.sin(swayT * 0.9) + 0.3 * Math.sin(swayT * 2.3)) * amp;
   const swayPitch = Math.sin(swayT * 1.3 + 1) * amp * 0.7;
 
@@ -1398,13 +1407,17 @@ function updatePlay(dt) {
   const aim = inp.aim ? 1 : 0;
   thirdFov += (baseFov() - aim * 15 - thirdFov) * (1 - Math.exp(-10 * dt));
   const p = pitch - kick + swayPitch;
-  const dist = 1.5 - aim * 0.3;
+  const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
+  const dist = 1.5 - aim * 0.3 + proneK * (0.45 - aim * 0.25); // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
-  const crouchDrop = ctl.crouched ? 0.45 : 0;
-  pivot.copy(focus).y += 1.68 - crouchDrop;
+  // Lower crouched, and close to the ground lying down (eased, so getting down and up is smooth).
+  stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
+  pivot.copy(focus).y += 1.68 - stanceDrop;
+  // Lying down, the camera looks over the head and shoulders rather than down the length of the body.
+  if (proneK > 0) pivot.addScaledVector(_fwdFlat.set(lookDir.x, 0, lookDir.z).normalize(), 0.45 * proneK);
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
@@ -1447,12 +1460,13 @@ function updatePlay(dt) {
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
-    reloadP: ctl.shells ? vitals.mag / vitals.magSize : ctl.reloading && up ? Math.min(1, up.action.time / up.action.getClip().duration) : null,
+    reloadP: ctl.shells ? vitals.mag / vitals.magSize : ctl.reloading === 'prone_reloading' ? Math.min(1, hero.actions.prone_reloading.time / hero.clips.prone_reloading.duration) : ctl.reloading && up ? Math.min(1, up.action.time / up.action.getClip().duration) : null,
     reloadSegs: ctl.shells ? vitals.magSize : 0, // the shotgun: one segment per shell
     dry: ctl.dryFired,
     cook: gren.active && !gren.thrown ? Math.max(0, GREN_MAX - gren.cook) : null,
     aimOn: inp.aim,
     crouchOn: ctl.crouched,
+    proneOn: ctl.prone,
     peek,
     healAdd: HEAL_HP,
   });
@@ -1483,12 +1497,13 @@ function syncGun() {
   vitals.useGun(g);
   ctl.fireInterval = GUNS[g].interval;
 }
-// How far a shot is thrown off the aim (radians): more on the move and in a long burst, less aimed
-// or crouched.
+// How far a shot is thrown off the aim (radians): more on the move and in a long burst, less aimed,
+// crouched or lying down.
 function aimSpread(inp, moving) {
   let spread = 0.004 + (moving ? 0.018 : 0) + Math.min(0.02, burstShots * 0.0015);
   if (inp.aim) spread *= 0.5;
   if (ctl.crouched) spread *= 0.7;
+  if (ctl.prone) spread *= 0.5;
   return spread;
 }
 // The shotgun's crosshair: a circle round the pellet pattern (its cone plus the spread, wider still
@@ -1550,7 +1565,7 @@ function fire(inp) {
   if (G.pump) play('shotgun', { volume: G.volume, rate: rand(0.97, 1.03), pos: muzzlePos, camera, wet: 0.45, echo: 0.75 }); // boom, crack, long echo
   else play('gun', { volume: G.volume, rate: rand(0.96, 1.04) * G.rate, pos: muzzlePos, camera, wet: 0.35, echo: 0.5 });
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
-  const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.crouched ? 0.7 : 1) * G.climb;
+  const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb;
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
   recoilDebt += climb * 0.5;
   yaw += rand(-0.0025, 0.0025) * G.climb;
@@ -1623,7 +1638,7 @@ function updateSteps(dt) {
   if (stepAcc < stride) return;
   stepAcc = 0;
   const kind = surfaceAt(p);
-  play('step_' + kind, { volume: Math.min(1, 0.2 + speed * 0.09) * (ctl.crouched ? 0.45 : 0.6), rate: rand(0.92, 1.08), wet: 0.04, echo: 0.02 });
+  play('step_' + kind, { volume: Math.min(1, 0.2 + speed * 0.09) * (ctl.prone ? 0.25 : ctl.crouched ? 0.45 : 0.6), rate: rand(ctl.prone ? 0.7 : 0.92, ctl.prone ? 0.8 : 1.08), wet: 0.04, echo: 0.02 }); // crawling: a soft, low shuffle
   if (kind === 'sand' && speed > 4.5) {
     for (let i = 0; i < 2; i++) {
       effects.smoke.spawn({
