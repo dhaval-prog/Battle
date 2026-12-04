@@ -8,8 +8,8 @@ const KEY = 'battle.settings';
 // aimMode: 'tap' | 'hold' (null = tap on phones, hold with a mouse); aimSens:
 // turning speed while aiming (share of the normal speed); aimView: 'sight'
 // (first person through the red dot) | 'shoulder' (zoom behind the player);
-// dotColor: 'red' | 'green' | 'yellow'; sight: on the rifle, 'red' (red dot) | '4x'.
-const defaults = { graphics: 'high', camera: 'shoulder', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, aimView: 'sight', dotColor: 'red', sight: 'red', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+// dotColor: 'red' | 'green' | 'yellow'; sight: on the rifle, 'red' (red dot) | '4x'; time: 'day' | 'dusk' | 'night'.
+const defaults = { graphics: 'high', camera: 'shoulder', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, aimView: 'sight', dotColor: 'red', sight: 'red', time: 'day', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.

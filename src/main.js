@@ -8,6 +8,7 @@ import { createField } from './world/field.js';
 import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
 import { HOUSES, SPAWN, BORDER, borderDistance, insideBorder } from './world/layout.js';
 import { Flag } from './world/flag.js';
+import { createSky } from './world/sky.js';
 import { plantPineRing } from './world/pinering.js';
 import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
 import { ForestFloor } from './world/forestfloor.js';
@@ -26,7 +27,6 @@ import { Enemy } from './ai/enemy.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -97,12 +97,9 @@ fitFov();
 const LITE_MAP = !FULL;
 const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15, material: fieldMaterial({ lite: LITE_MAP, single: MEDIUM, renderer }) });
 
-// Soft all-round studio light + reflections, so skin and cloth look real.
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.4;
-// With the composer the sky gets tone-mapped too; a deeper blue lands on the same look.
-if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x8fb8de); }
+// The sky (world/sky.js): the dome, the light from it (blue from above, the ground's warmth from below),
+// the sun from where it is drawn, and the haze that fades the edge of the map into it.
+const sky = createSky(scene, renderer, field, settings.time || 'day');
 
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.
@@ -146,8 +143,8 @@ const blob = (() => {
   return m;
 })();
 
-// Soft light from the camera side so the player's front is never in shadow.
-const fill = new THREE.DirectionalLight(0xffffff, 1.1);
+// A little light from the camera's side, so the player's front is never black in shadow (the sky does the rest).
+const fill = new THREE.DirectionalLight(0xffffff, sky.preset.fill);
 scene.add(fill, fill.target);
 
 // ---- viewer camera ---------------------------------------------------------------
@@ -1823,6 +1820,7 @@ function tick(dt, render = true) {
     blob.material.opacity = Math.max(0, 1 - (h - gy) * 0.8);
   }
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
+  sky.update(dt, camera);
   if (!render) return;
   if (composer) composer.render();
   else renderer.render(scene, camera);
