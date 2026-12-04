@@ -1,7 +1,7 @@
 // Towers in the forest, where the map marks them (layout.js TOWERS; models packed by tools/pack-towers.mjs):
 //  - a red and white radio mast, 30 m, in the middle of the forest;
-//  - two wooden watch towers, full size: wide stairs round the legs up to a lookout cabin about 10.2 m up,
-//    the way onto the stairs facing the road;
+//  - two wooden watch towers, full size, a lookout cabin about 10 m up; their stairs rebuilt outside along
+//    one side, 3 m wide in two flights with a landing (world/watchstairs.js), the way on at the road end;
 //  - four old water towers, a rusty tank on legs, 15 m: a ladder up a leg and on up the tank (the top part
 //    added, world/ladder.js) to its roof, facing the road.
 // Each stands on level ground: the ground under it and a little round it is levelled (it eases back into the
@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { TOWERS, ROAD } from './layout.js';
 import { makeLadder, ladderEntry } from './ladder.js';
+import { rebuildWatchStairs, STAIR_PADS } from './watchstairs.js';
 
 // Half the width of each tower's foot (metres; the watch towers' stairs reach out to their corners).
 const FOOT = { radio: 1.9, watch: 4.4, water: 2.9 };
@@ -54,8 +55,16 @@ export function findTowerSpots(solids, groundAt) {
     const r = FOOT[t.kind];
     // Clear of the trunks: the marked spot, or the nearest clear one within 6 m (else the least blocked).
     let x = t.x, z = t.z, least = Infinity;
+    // (The watch towers' stairs too: 13 m by 6 m along one side.)
+    const stairs = (cx, cz) => {
+      if (t.kind !== 'watch') return 0;
+      const w = toRoad(cx, cz), yw = Math.atan2(w.x, w.y) - Math.PI / 2, c = Math.cos(yw), sn = Math.sin(yw);
+      let m = 0;
+      for (const [lx, lz, pr] of STAIR_PADS) m += blocked(cx + lx * c + lz * sn, cz - lx * sn + lz * c, pr - 0.6);
+      return m;
+    };
     search: for (const d of [0, 1, 2, 3, 4, 5, 6]) for (let a = 0; a < (d ? 12 : 1); a++) {
-      const cx = t.x + Math.cos(a * Math.PI / 6) * d, cz = t.z + Math.sin(a * Math.PI / 6) * d, n = blocked(cx, cz, r);
+      const cx = t.x + Math.cos(a * Math.PI / 6) * d, cz = t.z + Math.sin(a * Math.PI / 6) * d, n = blocked(cx, cz, r) + stairs(cx, cz);
       if (n < least) { least = n; x = cx; z = cz; }
       if (!n) break search;
     }
@@ -78,9 +87,9 @@ export function findTowerSpots(solids, groundAt) {
 }
 
 // The way in to each kind, in the model's own space: circles [x, z, radius] levelled and cleared along with
-// the foot (the watch towers' stairs start on their +x side at z -2.9; the water towers' ladder is on +z).
+// the foot (the watch towers' stairs: watchstairs.js; the water towers' ladder is on +z).
 const WAY_IN = {
-  watch: [[6.2, -2.9, 2.2], [8.8, -2.9, 2.2], [11.2, -2.9, 2]],
+  watch: STAIR_PADS, // (the last is where you come in, at the foot of the stairs)
   water: [[0.2, 4.6, 2], [0.2, 7, 2]],
 };
 
@@ -168,6 +177,7 @@ const WATER_MORE = {
 // models: { radio, watch, water } scenes. Returns the towers placed: [{ kind, x, y, z, yaw, object }].
 export function placeTowers(models, scene, solids, spots) {
   const placed = [];
+  if (models.watch) rebuildWatchStairs(models.watch);
   for (const s of spots) {
     const src = models[s.kind];
     if (!src) continue;
