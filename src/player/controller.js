@@ -242,8 +242,8 @@ export class PlayerController {
     // Up level with where it lets you off: off you go.
     if (v > 0 && p.y >= exitY) {
       m.phase = 'off'; m.t = 0; m.from = p.clone();
-    } else if (p.y <= l.y0 && v < 0) {
-      p.y = l.y0;
+    } else if (v < 0 && p.y <= Math.max(l.y0, w.groundAt(p.x, p.z, p.y + 0.3)) + 0.02) { // down at the bottom (or on the ground)
+      p.y = Math.max(l.y0, w.groundAt(p.x, p.z, p.y + 0.3));
       this._endMove();
       return false;
     }

@@ -23,7 +23,7 @@ import { Shards } from './fx/shards.js';
 import { gearPictures } from './player/fitgear.js';
 import { Character, SHOTGUN_SIZE } from './player/character.js';
 import { PlayerController, deathClip } from './player/controller.js';
-import { Enemy } from './ai/enemy.js';
+import { Enemy, hitBody } from './ai/enemy.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
@@ -470,14 +470,17 @@ Promise.all([
   };
   ctl.onLand = (h) => { if (h > 0.4) camFeel.dipV -= Math.min(2.4, 0.5 + h * 0.45); const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   // The CPU soldier (ai/enemy.js): starts at the red house, at the far end of the road, and comes for you.
-  enemy = new Enemy({ scene: enemyBody, animations: gltf.animations }, { gun, helmet }, {
-    scene, solids, felling: () => felling, home: ENEMY_HOME, bounds: field.size / 2 - 2,
+  enemy = new Enemy({ scene: enemyBody, animations: gltf.animations }, { gun, helmet, bandage }, {
+    scene, solids, felling: () => felling, grenades: () => grenades, home: ENEMY_HOME, bounds: field.size / 2 - 2,
+    light: () => SEE[sky.name] ?? 1,
     onShot: enemyShot,
     onDeath: () => toast(`Enemy down. Another one comes from the red house in a few seconds.`, 3500),
   });
+  enemy.setDifficulty(settings.difficulty);
   scene.add(enemy.root);
-  grenades.onExplode = (at) => {
-    felling?.blast(at); blast(at);
+  grenades.onExplode = (at, owner) => {
+    felling?.blast(at); blast(at, owner);
+    enemy?.hear(at, 90);
     if (enemy && !enemy.dead) { const d = blastDamage(enemy.chest(_hitV).distanceTo(at)); if (d > 0) enemy.damage(d, at.clone()); }
   };
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
@@ -960,17 +963,18 @@ const deathEl = document.getElementById('death');
 const WHY = {
   hand: 'Your grenade went off in your hand.',
   grenade: 'Killed by your own grenade.',
+  enemyGrenade: 'Killed by an enemy grenade.',
   fall: 'You fell from too high.',
   bullet: 'You were shot.',
 };
 const _hitV = new THREE.Vector3(), _hitFrom = new THREE.Vector3();
 
 // A grenade went off at `at`: full damage within 2 m, none past 7 m.
-function blast(at) {
+function blast(at, owner = 'player') {
   if (!ctl || ctl.dead || mode !== 'play') return;
   const chest = hero.root.position.clone().setY(hero.root.position.y + (ctl.prone ? 0.3 : ctl.crouched ? 0.7 : 1.1));
   const d = blastDamage(chest.distanceTo(at));
-  if (d > 0) hurt(d, { why: 'grenade', from: at });
+  if (d > 0) hurt(d, { why: owner === 'enemy' ? 'enemyGrenade' : 'grenade', from: at });
 }
 
 // Take damage (from a point, if known): health bar, red flash, which-way arc, flinch or death,
@@ -1011,32 +1015,36 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   if (!ctl.reloading && !ctl.busy && !ctl.healing) hero.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
 }
 
-// The CPU soldier fired from `from` along dir (straight at you): rolled for a hit, less likely the further
-// away you are, moving, crouched or lying down; a miss goes a little wide. Walls and trees stop it either way.
+// The CPU soldier fired from `from` along dir (its aim, error and all: ai/enemy.js): traced like your own
+// shots. Walls, glass and trees stop it; if it reaches you it hits (head or body, by where it crosses you).
+// A miss that passes close cracks past (a snap by your head) and you see its tracer go by.
 let enemy = null;
 const ENEMY_HOME = { x: HOUSES[1].x + 1.75, z: HOUSES[1].z + 9.5, facing: 0 }; // in front of the red house's door, facing down the road
-const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THREE.Vector3();
+const SEE = { day: 1, dusk: 0.78, night: 0.5 }; // how far it sees, by time of day
+const _eHit = new THREE.Vector3(), _eNear = new THREE.Vector3(), _ePass = new THREE.Vector3();
 function enemyShot(e, from, dir) {
-  const me = hero.root.position, dist = from.distanceTo(me);
-  const moving = Math.hypot(ctl.input.moveX, ctl.input.moveY) > 0.15;
-  const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (moving ? 0.7 : 1) * (ctl.prone ? 0.55 : ctl.crouched ? 0.8 : 1);
-  const hit = !ctl.dead && mode === 'play' && Math.random() < chance;
-  _eDir.copy(dir);
-  if (!hit) { // wide: off to one side and up or down
-    _eSide.crossVectors(_eDir, UP_V).normalize();
-    _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
-  }
-  let t = solids.ray(from, _eDir, 300, 'shot');
-  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
-  if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
-  const th = felling?.hit(from, _eDir, t);
-  if (th) { t = th.t; felling.damage(th.tree, 0.5, _eDir); }
-  let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
-  if (hit && t > dist - 0.7) {
-    hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
+  const me = hero.root.position;
+  let t = solids.ray(from, dir, 300, 'shot');
+  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(dir, g.t), dir);
+  if (dir.y < -1e-3) t = Math.min(t, -from.y / dir.y);
+  const th = felling?.hit(from, dir, t);
+  if (th) { t = th.t; felling.damage(th.tree, 0.5, dir); }
+  const live = !ctl.dead && mode === 'play';
+  const h = live ? hitBody(me, ctl.prone ? 0.5 : ctl.crouched ? 1.25 : 1.78, ctl.prone ? 0.45 : 0.3, from, dir, t) : null;
+  let at = t < 300 ? _eHit.copy(from).addScaledVector(dir, t) : null;
+  if (h) {
+    hurt(rand(9, 13) * e.level.damage, { why: 'bullet', from: from.clone(), head: h.head });
     at = null; // (no dust where it hit you)
+  } else if (live) {
+    // Close past your head: the crack of it going by.
+    const head = _eNear.set(me.x, me.y + (ctl.prone ? 0.3 : ctl.crouched ? 1.0 : 1.5), me.z);
+    const along = _ePass.subVectors(head, from).dot(dir);
+    if (along > 0 && along < t) {
+      const miss = _ePass.copy(from).addScaledVector(dir, along).distanceTo(head);
+      if (miss < 2.5) play('snap', { volume: 0.25 + 0.75 * (1 - miss / 2.5), rate: rand(0.9, 1.1), pos: _ePass, camera, wet: 0.05, echo: 0 });
+    }
   }
-  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false });
+  gunFx.shot(e.c.rifle, e.c.muzzle, dir, at, camera, { casing: true, smoke: false });
   play('gun', { volume: 0.8, rate: rand(0.95, 1.03), pos: from, camera, wet: 0.35, echo: 0.55 });
 }
 
@@ -1695,6 +1703,7 @@ function fire(inp) {
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
   const spread = aimSpread(inp, moving);
   burstShots++;
+  enemy?.hear(muzzlePos, G.pump ? 120 : 110); // a gunshot carries
   let eHits = 0, eHead = false; // pellets that hit the CPU soldier
   // Through the sight, the shot goes where the red dot is.
   const aimAt = ads > 0.5 ? dotPoint : aimPoint;
@@ -1850,7 +1859,7 @@ function updateSteps(dt) {
   }
 }
 
-const enemyView = { pos: null, alive: true, crouched: false, prone: false, moving: false };
+const enemyView = { pos: null, alive: true, crouched: false, prone: false, moving: false, sprinting: false, firing: false };
 function tick(dt, render = true) {
   if (hero) {
     updateFocus(dt);
@@ -1878,6 +1887,8 @@ function tick(dt, render = true) {
       const ip = ctl.input;
       enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead; enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
       enemyView.moving = Math.hypot(ip.moveX, ip.moveY) > 0.15;
+      enemyView.sprinting = enemyView.moving && (ctl.state ?? '').startsWith('sprint');
+      enemyView.firing = burstShots > 0;
       enemy.update(dt, enemyView, mode === 'play');
     }
     if (mode === 'play') placeCamera();
@@ -1906,6 +1917,8 @@ addEventListener('resize', () => {
 createSettingsMenu({
   onPeekMode: () => { peek = 0; },
   onDev: () => showDev(),
+  onDifficulty: (d) => enemy?.setDifficulty(d),
+  onTime: (t) => sky.setTime(t),
   onOpen: () => {
     document.exitPointerLock?.();
     if (ctl) resetInput();
@@ -1913,4 +1926,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, get towers() { return towers; }, flags, BORDER, solids, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, GFX, respawn, get enemy() { return enemy; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, get towers() { return towers; }, flags, BORDER, solids, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, GFX, respawn, get enemy() { return enemy; }, sky };
