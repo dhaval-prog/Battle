@@ -41,7 +41,7 @@ const groundAt = (x, z) => {
 
 // The kinds of plant (by how the model builds them) and the heights asked for, in metres; the tall pines
 // (3D trunks, 15-17 m) keep theirs.
-const HEIGHT = { pineCard: 1, young: 0.6, bush: 0.2, grass: 0.15 };
+const HEIGHT = { pineCard: 1.1, young: 0.66, bush: 0.22, grass: 0.165 };
 function kindOf(o) {
   const tris = (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
   if (/^05ade0e7/.test(o.name)) return 'pineCard';
