@@ -591,10 +591,16 @@ export class Character {
 
     this.model.updateMatrixWorld(true);
     this._updateFeet(dt);
+    // The gun trails a fast turn a little and settles (the head looks straight where you look).
+    if (this.aimDir) {
+      if (!this._aimS) this._aimS = this.aimDir.clone();
+      else this._aimS.lerp(this.aimDir, 1 - Math.exp(-(this.aimLag ?? 20) * dt)).normalize();
+    } else this._aimS = null;
     if (this.aimDir && this.rifleHand === 'right') {
-      this._aimUpperBody(this.aimDir, w.yaw, w.pitch);
+      this._aimUpperBody(this._aimS, w.yaw, w.pitch);
       this._lookHead(this.aimDir, w.head);
     }
+    this._updateHitKick(dt);
     // Moving forward at an angle the hips turn into it: the spine turns 85% of it back, so the chest
     // and the gun stay on the crosshair (less as the aim's own yaw takes over), and the head looks
     // the way you go.
@@ -1669,6 +1675,27 @@ export class Character {
         this._armIK(A, F, H, t, pole, w);
       }
     }
+  }
+
+  // ---- hit reactions -------------------------------------------------------------------------
+  // A hit from `from` (world) knocks the chest away from it: a quick spring on the spine, the way the
+  // shot pushed it (a hit from the side twists the body round, from the front bends it back).
+  hitKick(from, strength = 1) {
+    const p = this.root.position, k = (this._hk ??= { axis: new THREE.Vector3(), a: 0, v: 0 });
+    const away = _v1.set(p.x - from.x, 0, p.z - from.z);
+    if (away.lengthSq() < 1e-4) return;
+    away.normalize();
+    k.axis.crossVectors(UP, away).normalize(); // tipping away from the shot
+    k.v += 11 * strength;
+  }
+  _updateHitKick(dt) {
+    const k = this._hk;
+    if (!k || (Math.abs(k.a) < 1e-4 && Math.abs(k.v) < 1e-3)) return;
+    k.v += (-160 * k.a - 13 * k.v) * dt;
+    k.a += k.v * dt;
+    const a = THREE.MathUtils.clamp(k.a, -0.35, 0.35);
+    for (const [n, share] of [['Spine', 0.25], ['Spine1', 0.35], ['Spine2', 0.4]]) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(k.axis, a * share));
+    this.model.updateMatrixWorld(true);
   }
 
   // ---- feet on the ground ---------------------------------------------------------------------

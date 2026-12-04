@@ -49,6 +49,17 @@ const _o = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3
 
 const DIRS = ['forward', 'forward_right', 'right', 'backward_right', 'backward', 'backward_left', 'left', 'forward_left'];
 
+// The death fall for a shot from `from` (world) at a body facing `facing`: falling back from the front,
+// forward from behind, sideways from the right; a head shot has its own.
+export function deathClip(c, facing, rootPos, from, head = false) {
+  if (!from) return 'death_from_the_front';
+  const rel = Math.atan2(Math.sin(Math.atan2(from.x - rootPos.x, from.z - rootPos.z) - facing), Math.cos(Math.atan2(from.x - rootPos.x, from.z - rootPos.z) - facing));
+  const pick = (...names) => names.find((n) => c.has(n)) ?? 'death_from_the_front';
+  if (Math.abs(rel) > 2.2) return head ? pick('death_from_back_headshot', 'death_from_the_back') : pick('death_from_the_back');
+  if (rel < -0.8) return pick('death_from_right', 'death_from_the_front'); // (from the right: + yaw is to the left)
+  return head ? pick('death_from_front_headshot', 'death_from_the_front') : pick('death_from_the_front');
+}
+
 export class PlayerController {
   constructor(character, { bounds = 190 } = {}) {
     this.c = character;
@@ -58,6 +69,8 @@ export class PlayerController {
     this.prone = false; // lying down (prone.js); getting down and up are one-shots (busy)
     this._proneIdle = 0; // seconds lying still (a look round now and then)
     this.vy = 0;
+    this._vx = 0; this._vz = 0; // moving (m/s, world), eased towards what the stick asks for
+    this._step = null; // stepping round on the spot: { dir, t, dur, clip }
     this.grounded = true;
     this.busy = null; // name of a one-shot (grenade, landing, death) blocking locomotion
     this.reloading = null; // reload clip playing on the upper body (the legs keep moving), or 'shells'
@@ -121,6 +134,7 @@ export class PlayerController {
     this.move = { kind: l.kind, t: 0, T, from: p.clone(), face, over: l.top + (l.kind === 'vault' ? 0.12 : 0.04), to: l.to, edge, dir: _f.clone() };
     this.busy = 'climb';
     this.vy = 0;
+    this._vx = this._vz = 0; this._step = null;
     this.c.play('jump_up', { fade: 0.08, once: true, timeScale: 1.2 / T });
     this.onClimb?.(l.kind);
   }
@@ -145,6 +159,7 @@ export class PlayerController {
     this.busy = 'ladder';
     this.crouched = false;
     this.vy = 0;
+    this._vx = this._vz = 0; this._step = null;
     this.facing = Math.atan2(l.dir.x, l.dir.z);
     // Both hands for the rungs: the gun goes onto the back, and comes back when you're off.
     this._drawAfter = this.c.armed && this.c.holster(true);
@@ -348,13 +363,33 @@ export class PlayerController {
       const d = wrap(camYaw - this.facing);
       if (Math.abs(d) > 0.75) this._turning = true;
       else if (Math.abs(d) < 0.1) this._turning = false;
-      if (moving || inp.aim || inp.fire || this._toss || this._turning) {
+      // Standing still and looking far round: the feet step round a quarter turn with the turn clip
+      // (instead of the body spinning on the spot); the upper body keeps looking where you look.
+      const st = this._step, canStep = !moving && !inp.aim && !inp.fire && !this._toss && this.grounded && !this.busy && !this.reloading && !this.healing && !this.shells;
+      if (st) {
+        st.t += dt / st.dur;
+        if (st.t >= 1 || !canStep) {
+          // Done (or cut short: as far round as it got).
+          this.facing += st.dir * (Math.PI / 2) * (st.t >= 1 ? 1 : st.t * st.t * (3 - 2 * st.t));
+          this._step = null;
+          if (st.t >= 1) c.play(this.crouched ? 'idle_crouching' : 'idle', { fade: 0 });
+        }
+      } else if (canStep && Math.abs(d) > 1.0 && c.has('turn_90_left')) {
+        const dir = Math.sign(d), clip = `${this.crouched ? 'crouching_' : ''}turn_90_${dir > 0 ? 'left' : 'right'}`;
+        if (c.has(clip)) {
+          const ts = 1.45;
+          c.play(clip, { fade: 0.15, once: true, timeScale: ts, restart: true });
+          this._step = { dir, t: 0, dur: c.clips[clip].duration / ts, clip };
+        }
+      }
+      if (moving || inp.aim || inp.fire || this._toss || (this._turning && !this._step && Math.abs(d) <= 1.0 && !c.has('turn_90_left')) || (this._turning && moving)) {
         this.facing += d * (1 - Math.exp(-(this._turning && !moving ? 8 : 14) * dt));
       }
     }
     root.rotation.y = this.facing;
     const turnRate = dt > 0 ? Math.atan2(Math.sin(this.facing - prevFacing), Math.cos(this.facing - prevFacing)) / dt : 0;
 
+    let tvx = 0, tvz = 0, wantSpeed = 0; // the velocity the stick asks for (world, m/s)
     if (moving && !this.prone) {
       // World move direction from camera-relative input.
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
@@ -366,9 +401,7 @@ export class PlayerController {
         if (lad) { this._startLadder(lad); return; }
       }
       const speed = SPEED[gait] * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
-      root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
-      root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
-      this.solids?.push(root.position, this.crouched);
+      tvx = wx * speed; tvz = wz * speed; wantSpeed = speed;
       // Direction relative to where the character faces -> which 8-way clip.
       const ang = Math.atan2(mx, my) + (this.facing - camYaw);
       dirName = DIRS[((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8];
@@ -376,6 +409,17 @@ export class PlayerController {
       const a = Math.atan2(Math.sin(ang), Math.cos(ang));
       if (dirName.startsWith('forward')) { twist = THREE.MathUtils.clamp(-a, -TWIST_MAX, TWIST_MAX); dirName = 'forward'; }
     }
+    // Getting going and pulling up take a moment (about 0.15 s each way), in the air longer: the
+    // speed eases to what the stick asks, so the feet don't snap from still to running or slide on stopping.
+    if (!this.prone) {
+      const k = 1 - Math.exp(-(this.grounded ? (tvx || tvz ? 11 : 14) : 3) * dt);
+      this._vx += (tvx - this._vx) * k; this._vz += (tvz - this._vz) * k;
+      if (Math.abs(this._vx) + Math.abs(this._vz) > 1e-3) {
+        root.position.x = THREE.MathUtils.clamp(root.position.x + this._vx * dt, -this.bounds, this.bounds);
+        root.position.z = THREE.MathUtils.clamp(root.position.z + this._vz * dt, -this.bounds, this.bounds);
+        this.solids?.push(root.position, this.crouched);
+      } else this._vx = this._vz = 0;
+    } else this._vx = this._vz = 0;
 
     // ---- vertical --------------------------------------------------------------------
     // On a floor: up a step, down a step, or off the edge.
@@ -485,7 +529,13 @@ export class PlayerController {
     } else {
       clip = gait === 'crouch' ? `walk_crouching_${dirName}` : `${gait}_${dirName}`;
     }
+    if (this._step && !moving && this.grounded) clip = this._step.clip; // stepping round
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: clipScale(clip) });
+    // The steps keep time with the speed while it builds up (so the feet don't slide).
+    if (moving && this.grounded && wantSpeed > 0) {
+      const a = c.actions[clip];
+      if (a) a.timeScale = clipScale(clip) * THREE.MathUtils.clamp(Math.hypot(this._vx, this._vz) / wantSpeed, 0.55, 1);
+    }
     this.state = this.reloading ? this.reloading : clip;
   }
 
@@ -673,6 +723,8 @@ export class PlayerController {
     if (this.dead) return;
     this.cancel();
     this.dead = true;
+    this._vx = this._vz = 0;
+    this._step = null;
     this.crouched = false;
     this.prone = false;
     this.c.prone = false;
@@ -687,6 +739,8 @@ export class PlayerController {
 
   revive() {
     this.dead = false;
+    this._vx = this._vz = 0;
+    this._step = null;
     this.busy = null;
     this.state = 'idle';
     this.c.play('idle', { fade: 0.3 });

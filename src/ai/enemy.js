@@ -12,7 +12,7 @@
 // The game (main.js) gives it what it needs: see options below.
 import * as THREE from 'three';
 import { Character } from '../player/character.js';
-import { PlayerController } from '../player/controller.js';
+import { PlayerController, deathClip } from '../player/controller.js';
 
 export const ENEMY_HP = 100;
 const SIGHT = 70; // m: it can see you this far
@@ -94,21 +94,20 @@ export class Enemy {
   }
 
   // Took damage (from: where it came from). Returns true if that killed it.
-  damage(amount, from = null) {
+  damage(amount, from = null, head = false) {
     if (this.dead) return false;
     this.hp -= amount;
     if (from) {
       this.c.wound(from, { kind: 'bullet' });
+      this.c.hitKick(from, Math.min(1.6, amount / 22));
       this.lastSeen.copy(from); this.know = 2.5; this.alerted = 2; // it turns to the shooter
     }
     if (this.hp > 0) {
       if (!this.ctl.reloading && !this.ctl.busy) this.c.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
       return false;
     }
-    let behind = false;
-    if (from) behind = Math.abs(wrap(Math.atan2(from.x - this.c.root.position.x, from.z - this.c.root.position.z) - this.ctl.facing)) > Math.PI / 2;
     this.ctl.input.fire = false;
-    this.ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front');
+    this.ctl.die(deathClip(this.c, this.ctl.facing, this.c.root.position, from, head));
     this._dropGun(from);
     this.deadT = 0;
     this.o.onDeath?.(this);

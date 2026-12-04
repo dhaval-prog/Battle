@@ -22,7 +22,7 @@ import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { gearPictures } from './player/fitgear.js';
 import { Character, SHOTGUN_SIZE } from './player/character.js';
-import { PlayerController } from './player/controller.js';
+import { PlayerController, deathClip } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
@@ -468,7 +468,7 @@ Promise.all([
     if (stage === 'back' && eject) gunFx.eject(hero.rifle, GUNS.shotgun.port, { shell: true });
     buzz(stage === 'back' ? 8 : 12);
   };
-  ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
+  ctl.onLand = (h) => { if (h > 0.4) camFeel.dipV -= Math.min(2.4, 0.5 + h * 0.45); const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   // The CPU soldier (ai/enemy.js): starts at the red house, at the far end of the road, and comes for you.
   enemy = new Enemy({ scene: enemyBody, animations: gltf.animations }, { gun, helmet }, {
     scene, solids, felling: () => felling, home: ENEMY_HOME, bounds: field.size / 2 - 2,
@@ -982,6 +982,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   if (lost <= 0 && vitals.alive) return;
   hud.damaged(before);
   if (from && why === 'bullet' && !head) hero.wound(from, { kind: 'bullet' });
+  if (from && (why === 'bullet' || why === 'grenade')) hero.hitKick(from, Math.min(1.6, amount / 22)); // knocked away from the hit
   else if (from && (why === 'grenade' || why === 'hand')) {
     // Fragments: more of them the closer (the harder) the blast.
     hero.wound(_hitFrom.copy(from).setY(from.y + 0.15), { kind: 'blast', count: Math.max(1, Math.min(6, Math.round(amount / 22))) });
@@ -998,9 +999,8 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   }
   if (!vitals.alive) {
     buzz([60, 40, 160]);
-    // Fall the way the blast pushes you.
-    const behind = ang !== null && Math.abs(ang) > Math.PI / 2;
-    ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front');
+    // Fall the way the shot or the blast pushes you.
+    ctl.die(deathClip(hero, ctl.facing, hero.root.position, from, head));
     resetInput();
     document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
     setTimeout(() => { if (ctl.dead && mode === 'play') deathEl.classList.remove('hidden'); }, 1600);
@@ -1408,6 +1408,7 @@ function placeCamera() {
   hero.hideRifle(scoped);
   sightEl.classList.toggle('x4', vs === '4x');
   hero.recoilScale = (1 - 0.6 * ads) * gunNow().kick;
+  hero.aimLag = 20 + 25 * ads; // through the sight the gun trails less
   hero.rifle.updateMatrixWorld(true);
   hero.sightEye(sightEye);
   lastEye.copy(sightEye);
@@ -1476,11 +1477,25 @@ const _fwdFlat = new THREE.Vector3();
 // Smoothed body centre, so the camera keeps the player in the middle of the screen.
 const focus = new THREE.Vector3();
 const focusTarget = new THREE.Vector3();
+// The camera's height follows the body's eased (up a step, a ladder's top), a little dip on landing
+// (more after a longer fall) and a gentle bob while running and sprinting.
+const camFeel = { y: null, dip: 0, dipV: 0, bob: 0, phase: 0 };
 function updateFocus(dt) {
   hero.getCenter(focusTarget);
   focus.x += (focusTarget.x - focus.x) * (1 - Math.exp(-10 * dt));
   focus.z += (focusTarget.z - focus.z) * (1 - Math.exp(-10 * dt));
-  focus.y = hero.root.position.y;
+  const ty = hero.root.position.y, f = camFeel;
+  if (f.y === null || mode !== 'play') f.y = ty;
+  else {
+    f.y += (ty - f.y) * (1 - Math.exp(-(ctl?.grounded ? 12 : 30) * dt));
+    if (Math.abs(ty - f.y) > 0.35) f.y = ty - Math.sign(ty - f.y) * 0.35;
+  }
+  f.dipV += (-90 * f.dip - 15 * f.dipV) * dt;
+  f.dip += f.dipV * dt;
+  const st = ctl?.state ?? '', sp = ctl ? Math.hypot(ctl._vx, ctl._vz) : 0;
+  f.bob += ((st.startsWith('sprint') ? 1 : st.startsWith('run') ? 0.45 : 0) - f.bob) * (1 - Math.exp(-6 * dt));
+  f.phase += sp * dt * 1.25;
+  focus.y = f.y + f.dip + Math.sin(f.phase * 2) * 0.03 * f.bob;
 }
 
 // Where the player stands, at the top centre: X, height Y, Z (metres) and the way they face
@@ -1715,7 +1730,7 @@ function fire(inp) {
   }
   if (eHits) {
     const d = G.pellets > 1 ? 11 * eHits : 24; // a rifle round; buckshot by the pellet
-    enemy.damage(eHead ? d * 2.2 : d, muzzlePos.clone());
+    enemy.damage(eHead ? d * 2.2 : d, muzzlePos.clone(), eHead);
     hitMark(eHits);
   }
   if (G.pump) hero.pump();
