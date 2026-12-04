@@ -39,6 +39,18 @@ const groundAt = (x, z) => {
   return h ? h.point.y * SCALE : 0;
 };
 
+// The kinds of plant (by how the model builds them) and the heights asked for, in metres; the tall pines
+// (3D trunks, 15-17 m) keep theirs.
+const HEIGHT = { pineCard: 1, young: 0.6, bush: 0.2, grass: 0.15 };
+function kindOf(o) {
+  const tris = (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+  if (/^05ade0e7/.test(o.name)) return 'pineCard';
+  if (/^3f84aea6/.test(o.name)) return 'bush';
+  if (/^Plane\d*$/.test(o.name) && tris === 248) return 'young';
+  if (/^Plane\d*$/.test(o.name) && tris === 24) return 'grass';
+  return null;
+}
+const counts = {};
 const parts = { ground: [], bark: [], leaves: [] };
 const mats = {};
 const v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
@@ -49,11 +61,16 @@ root.traverse((o) => {
   if (box.max.x < tb.min.x || box.min.x > tb.max.x || box.max.z < tb.min.z || box.min.z > tb.max.z) return;
   const isGround = o === terrain;
   // Trees and plants keep their footing on the reshaped ground.
-  let dy = 0;
+  let dy = 0, sc = 1;
+  const c = box.getCenter(new THREE.Vector3()); toM(c);
   if (!isGround) {
-    const c = box.getCenter(new THREE.Vector3()); toM(c);
     const h = groundAt(c.x, c.z);
     dy = reshape(c.x, c.z, h) - h;
+    // Plants with a set height (above the ground they stand on) are scaled evenly to it about their foot.
+    const to = HEIGHT[kindOf(o)];
+    counts[kindOf(o) || o.name.replace(/\d+$/, '')] = (counts[kindOf(o) || o.name.replace(/\d+$/, '')] || 0) + 1;
+    if (to) sc = to / Math.max(0.01, box.max.y * SCALE - h);
+    c.y = h;
   }
   const g = o.geometry, P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv;
   nm.getNormalMatrix(o.matrixWorld);
@@ -67,6 +84,7 @@ root.traverse((o) => {
     for (let i = gr.start; i < gr.start + gr.count; i++) {
       const k = g.index ? g.index.getX(i) : i;
       v.fromBufferAttribute(P, k).applyMatrix4(o.matrixWorld); toM(v);
+      if (sc !== 1) v.sub(c).multiplyScalar(sc).add(c);
       if (isGround) v.y = reshape(v.x, v.z, v.y); else v.y += dy;
       n.fromBufferAttribute(N, k).applyMatrix3(nm).normalize();
       out.push(v.x, v.y, v.z, n.x, n.y, n.z, U ? U.getX(k) : 0, U ? U.getY(k) : 0);
@@ -105,5 +123,5 @@ const info = Object.fromEntries(Object.entries(parts).map(([k, a]) => [k, a.leng
 const glb = await new GLTFExporter().parseAsync(scene, { binary: true });
 const bytes = new Uint8Array(glb);
 let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-window.result = { info, size: [hx * 2, hz * 2], b64: btoa(s) };
+window.result = { info: { ...info, counts }, size: [hx * 2, hz * 2], b64: btoa(s) };
 </script></body></html>
