@@ -17,6 +17,7 @@ const LIE = 2.5;          // seconds a fallen tree lies on the ground
 const SINK = 1.4;         // seconds it takes to sink away
 const DOWN = 1.42;        // radians from upright where it meets the ground (a little short of flat, for slopes)
 const BINS = 6;           // height bands for each tree's width
+const TRUNK = [0.2, 0.12]; // trunk radius (m) of a pine card and a young tree: what the body walks round
 
 const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _inv = new THREE.Matrix4();
 
@@ -84,6 +85,36 @@ export class Felling {
       if (t > 0 && t < bestT) { bestT = t; best = tr; }
     }
     return best ? { tree: best, t: bestT } : null;
+  }
+
+  // Keeps a body (feet at pos, world; radius r) out of the trunks of the trees still standing: you walk round
+  // them, not through them. Returns true if it touched one. (world/solids.js calls it as one of its blockers.)
+  push(pos, r) {
+    if (!this._grid) {
+      // Each tree's foot in world metres, in 4 m cells.
+      this.mesh.updateWorldMatrix(true, false);
+      this._grid = new Map();
+      for (const tr of this.trees) {
+        _v.set(tr.x, tr.y, tr.z).applyMatrix4(this.mesh.matrixWorld);
+        tr.wx = _v.x; tr.wy = _v.y; tr.wz = _v.z;
+        const k = `${Math.floor(_v.x / 4)},${Math.floor(_v.z / 4)}`;
+        (this._grid.get(k) ?? this._grid.set(k, []).get(k)).push(tr);
+      }
+    }
+    let hit = false;
+    const cx = Math.floor(pos.x / 4), cz = Math.floor(pos.z / 4);
+    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) {
+      for (const tr of this._grid.get(`${i},${j}`) ?? []) {
+        if (tr.state !== 'stand' && tr.state !== 'sway') continue;
+        if (pos.y > tr.wy + tr.h || pos.y + 1.6 < tr.wy) continue;
+        const R = r + TRUNK[tr.kind], dx = pos.x - tr.wx, dz = pos.z - tr.wz, d = Math.hypot(dx, dz);
+        if (d >= R) continue;
+        if (d < 1e-4) { pos.x += R; hit = true; continue; }
+        pos.x = tr.wx + dx / d * R; pos.z = tr.wz + dz / d * R;
+        hit = true;
+      }
+    }
+    return hit;
   }
 
   // Takes away the standing trees whose foot is within r metres of (x, z) (world), at once: where something is
