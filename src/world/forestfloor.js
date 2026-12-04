@@ -86,10 +86,10 @@ export class ForestFloor {
   }
 
   // Scatter the small things; ground(x, z) gives the height of the ground there.
-  scatter(scene, ground, { lite = false } = {}) {
+  scatter(scene, ground, { lite = false, density } = {}) {
     const tex = (f) => { const t = loadTexture(DIR + f.replace(/\.jpg$/, '.ktx2')); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
     const stony = tex('stony-512.jpg'), needles = tex('needles-512.jpg');
-    const k = lite ? 0.35 : 1;
+    const k = density ?? (lite ? 0.35 : 1); // how many of each (Low 35%, Medium 60%)
     const kinds = [
       // name, geometry, material, how many, where (accept chance), size [min, max], scale (x, y, z), sink, shadows
       { name: 'stones', geo: stoneGeometry(), mat: new THREE.MeshStandardMaterial({ map: stony, color: 0xb8b0a2, roughness: 0.95 }), n: 650,

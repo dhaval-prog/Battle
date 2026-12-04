@@ -43,30 +43,36 @@ import { GunFx } from './weapons/gunfx.js';
 const canvas = document.getElementById('game');
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 document.body.classList.toggle('touch', isTouch);
-// If the last load never finished (a phone tab that ran out of memory is
-// silently reloaded), start on Low graphics this time and say so.
-const LOAD_KEY = 'battle.loading';
-let fellBack = false;
-if (localStorage.getItem(LOAD_KEY) && settings.graphics !== 'low') {
-  settings.graphics = 'low';
-  saveSettings();
-  fellBack = true;
-}
-localStorage.setItem(LOAD_KEY, String(Date.now()));
-// Textures are now compressed (KTX2), so a phone that was put on Low because it ran out of memory gets High
-// back, once.
-let backToHigh = false;
-if (!settings.ktx2) {
-  if (!fellBack) { backToHigh = settings.graphics === 'low'; settings.graphics = 'high'; } // (a crash just now: stay on Low)
+// Graphics: 'high' (ambient occlusion, bloom, two-scale ground; for desktops), 'medium' (built for phones:
+// the same full textures and models, shadows and anti-aliasing, without the costly screen effects, at a
+// resolution that adjusts itself to hold 60 fps) or 'low'.
+// Phones start on Medium (once, for phones that were on High or Low before Medium existed).
+let toMedium = false;
+if (!settings.gfx3) {
+  if (isTouch && settings.graphics !== 'medium') { toMedium = true; settings.graphics = 'medium'; }
+  settings.gfx3 = true;
   settings.ktx2 = true;
   saveSettings();
 }
-const HIGH = settings.graphics !== 'low';
-// High graphics: the detailed bag (2048 textures), on phones too, now that textures stay compressed (KTX2).
-const HD = HIGH;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: HIGH || !isTouch });
-// Cap the pixel ratio so phones aren't drawing 3x the pixels.
-renderer.setPixelRatio(Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : 1));
+// If the last load never finished (a phone tab that ran out of memory is silently reloaded), start a step
+// lower this time (High -> Medium -> Low) and say so.
+const LOAD_KEY = 'battle.loading';
+let fellBack = null;
+if (localStorage.getItem(LOAD_KEY) && settings.graphics !== 'low') {
+  settings.graphics = settings.graphics === 'high' ? 'medium' : 'low';
+  saveSettings();
+  fellBack = settings.graphics;
+}
+localStorage.setItem(LOAD_KEY, String(Date.now()));
+const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
+const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
+const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
+const HD = FULL; // the detailed bag (2048 textures)
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
+// Pixels drawn per screen pixel: High on a phone 1.5 (desktop 2), Low 1. Medium starts at 1.5 and moves between
+// 1 and 1.75 to hold the frame rate (dynamicResolution, below).
+const DPR_MAX = Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : MEDIUM ? 1.75 : 1);
+renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? 1.5 : DPR_MAX));
 renderer.setSize(innerWidth, innerHeight);
 freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
 reloadOnContextLoss(canvas, () => toast('Graphics were reset by the phone: restarting…'));
@@ -84,8 +90,8 @@ fitFov();
 
 // Low graphics: the lighter forest and ground. High (phones too): the full ones; with KTX2 textures
 // (tools/ktx2.mjs) they fit a phone's memory.
-const LITE_MAP = !HIGH;
-const field = createField(scene, { shadowSize: HIGH ? (isTouch ? 2048 : 4096) : 1024, shadowExtent: HIGH ? (isTouch ? 20 : 26) : 15, material: fieldMaterial({ lite: LITE_MAP, renderer }) });
+const LITE_MAP = !FULL;
+const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15, material: fieldMaterial({ lite: LITE_MAP, single: MEDIUM, renderer }) });
 
 // Soft all-round studio light + reflections, so skin and cloth look real.
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -275,7 +281,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
     if (fg) {
       m.position.set(x, y, z); m.rotation.y = THREE.MathUtils.degToRad(deg); m.updateMatrixWorld(true);
       const b = new THREE.Box3().setFromObject(fg); // world metres (its vertices are stored compressed)
-      fg.material = forestGroundMaterial(fg.material, { lite: LITE_MAP, renderer, half: [(b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2], mid: [(b.max.x + b.min.x) / 2, (b.max.z + b.min.z) / 2] });
+      fg.material = forestGroundMaterial(fg.material, { lite: LITE_MAP, single: MEDIUM, renderer, half: [(b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2], mid: [(b.max.x + b.min.x) / 2, (b.max.z + b.min.z) / 2] });
     }
     m.position.set(x, y, z);
     m.rotation.y = THREE.MathUtils.degToRad(deg);
@@ -287,7 +293,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
     // The forest's floor: stones, pebbles, sticks, pine cones and needles; and what's underfoot for footsteps.
     if (fg) {
       forestFloor = new ForestFloor(x, z);
-      forestFloor.ready.then(() => forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP })).catch((e) => console.warn('forest floor', e));
+      forestFloor.ready.then(() => forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP, density: MEDIUM ? 0.6 : undefined })).catch((e) => console.warn('forest floor', e));
       // Electric poles down the road and the guard rail round the edge stand on its ground (world/props.js).
       const ground = (px, pz) => solids.groundAt(px, pz, 30);
       loader.loadAsync('/models/electric-pole.glb').then((p) => placePoles(p.scene, scene, solids, ground)).catch((e) => console.warn('poles', e));
@@ -345,7 +351,7 @@ loader.loadAsync(LITE_MAP ? '/models/pine-forest-lite.glb' : '/models/pine-fores
 }
 
 Promise.all([
-  loader.loadAsync(HIGH ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
+  loader.loadAsync(FULL ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
   // M416 (falls back to the simple box rifle if it can't load).
   loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
@@ -362,7 +368,7 @@ Promise.all([
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
 ]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun, proneClips]) => {
   gltf.animations.push(...prepareProneClips(proneClips));
-  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: HIGH ? 'high' : 'low' });
+  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: FULL ? 'high' : 'low' });
   const armourPics = armour ? gearPictures(armour) : {};
   // What a dropped item looks like on the ground.
   lootModels = { helmet, gun, shotgun, grenade: grenadeModel, bandage, red: scope, '4x': scope4x, arm1: armourPics.vest, arm2: armourPics.vest && armourPics.gloves ? (() => {
@@ -472,8 +478,8 @@ Promise.all([
   effects.warmup(false);
   document.getElementById('loading').classList.add('hidden');
   localStorage.removeItem(LOAD_KEY); // loaded fine
-  if (fellBack) toast('Graphics set to Low: the last load did not finish (not enough memory?). You can switch back in Settings.');
-  else if (backToHigh) toast('Graphics set back to High: textures now take far less memory on phones. Low is still in Settings.');
+  if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Medium' : 'Low'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
+  else if (toMedium) toast('Graphics set to Medium, made for phones: full textures and shadows, smooth 60 fps. High and Low are in Settings.');
   document.getElementById('panel').classList.remove('hidden');
 }).catch((err) => {
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
@@ -1599,7 +1605,32 @@ const _aimBase = new THREE.Vector3(), _side = new THREE.Vector3(), _up2 = new TH
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (!window.__pause && !paused) tick(dt); // debugging: __pause freezes the game, __game.step() advances it
+  dynamicResolution();
   requestAnimationFrame(frame);
+}
+
+// Medium graphics: the resolution looks after the frame rate. Each second the frames are counted: two slow
+// seconds in a row (under 50 fps) take the resolution down a step (to 1x the screen at least); after eight
+// smooth seconds (57 fps or more), and half a minute since it last had to come down, it goes up a step again
+// (to 1.75x at most). So a phone plays smoothly in a fight and looks sharper when it has power to spare.
+const dynRes = MEDIUM ? { dpr: renderer.getPixelRatio(), last: 0, start: 0, n: 0, slow: 0, fast: 0, dropped: -1e9 } : null;
+function dynamicResolution() {
+  const d = dynRes;
+  if (!d || paused || window.__pause || mode !== 'play') { if (d) d.start = 0; return; }
+  const now = performance.now();
+  if (!d.start) { d.start = now; d.n = 0; return; }
+  d.n++;
+  if (now - d.start < 1000) return;
+  const fps = (d.n * 1000) / (now - d.start);
+  d.start = now; d.n = 0;
+  if (fps < 50) { d.slow++; d.fast = 0; } else if (fps >= 57) { d.fast++; d.slow = 0; } else d.slow = d.fast = 0;
+  let next = d.dpr;
+  if (d.slow >= 2) { next = Math.max(1, d.dpr - 0.125); d.slow = 0; d.dropped = now; } else if (d.fast >= 8 && now - d.dropped > 30000) { next = Math.min(DPR_MAX, d.dpr + 0.125); d.fast = 0; }
+  if (next !== d.dpr) {
+    d.dpr = next;
+    renderer.setPixelRatio(next);
+    renderer.setSize(innerWidth, innerHeight);
+  }
 }
 
 // Falling trees: the trunk cracks as one starts to go; it lands with a crash, a burst of needles and dust,
@@ -1724,4 +1755,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, flags, BORDER, solids, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, flags, BORDER, solids, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, GFX };

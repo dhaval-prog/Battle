@@ -3,7 +3,8 @@
 //  - The forest floor: pine needles, sandy road (with wheel ruts down it), stony earth on steep banks and
 //    grass where the old aerial photo is green; the photo itself tints them, so its patches stay. Darker under
 //    the trees, and the same grass as the field over its last metres, so the two meet without a seam.
-// Low graphics (lite): 512 colour maps, no bump maps, one sample per texture. All of them KTX2 (tools/ktx2.mjs).
+// Low graphics (lite): 512 colour maps, no bump maps, one sample per texture. Medium (single): full maps and
+// bump maps, one sample per texture. High: two scales mixed. All of them KTX2 (tools/ktx2.mjs).
 import * as THREE from 'three';
 import { loadTexture } from '../textures.js';
 
@@ -17,7 +18,7 @@ const SETS = {
 };
 
 let cache = null;
-function textures(lite, renderer) {
+function textures(lite, renderer, single = false) {
   if (cache) return cache;
   const L = new THREE.TextureLoader();
   const aniso = renderer ? Math.min(lite ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) : 4;
@@ -28,7 +29,7 @@ function textures(lite, renderer) {
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
-  cache = { lite, color: {}, normal: {} };
+  cache = { lite, two: !lite && !single, color: {}, normal: {} };
   for (const k of Object.keys(SETS)) {
     cache.color[k] = load(`${k}${lite ? '-512' : ''}.ktx2`, true); // KTX2 (tools/ktx2.mjs), from the .jpg beside it
     if (!lite) cache.normal[k] = load(`${k}-n.ktx2`, false);
@@ -40,14 +41,14 @@ function textures(lite, renderer) {
 }
 
 const v3 = (a) => `vec3(${a.map((x) => x.toFixed(3)).join(', ')})`;
-// Shared GLSL: a detail sample (two scales mixed on desktops, so the repeat is hard to see) and the field's grass.
-const COMMON = (lite) => /* glsl */`
+// Shared GLSL: a detail sample (two scales mixed on High, so the repeat is hard to see) and the field's grass.
+const COMMON = (lite, two = !lite) => /* glsl */`
   uniform sampler2D gNeedles, gSand, gStony, gGrass;
   ${lite ? '' : 'uniform sampler2D gNeedlesN, gSandN, gStonyN, gGrassN;'}
   varying vec3 gWPos;
   varying vec3 gWNor;
   vec3 gDet(sampler2D t, vec2 uv) {
-    ${lite ? 'return texture2D(t, uv).rgb;' : 'return mix(texture2D(t, uv).rgb, texture2D(t, uv * 0.29 + vec2(0.37, 0.71)).rgb, 0.3);'}
+    ${!two ? 'return texture2D(t, uv).rgb;' : 'return mix(texture2D(t, uv).rgb, texture2D(t, uv * 0.29 + vec2(0.37, 0.71)).rgb, 0.3);'}
   }
   // The field's grass at a ground point: the photo with a slow, wide variation in brightness and hue.
   vec3 gField(vec2 p) {
@@ -81,25 +82,25 @@ const NORMALS = (mix) => /* glsl */`
 `;
 
 // The field (a flat plane at y 0).
-export function fieldMaterial({ lite, renderer } = {}) {
-  const t = textures(lite, renderer);
+export function fieldMaterial({ lite, single, renderer } = {}) {
+  const t = textures(lite, renderer, single);
   const m = new THREE.MeshStandardMaterial({ roughness: 1, normalMap: lite ? null : t.normal.grass });
   m.onBeforeCompile = (shader) => {
     bind(shader, t);
     shader.vertexShader = VERT(shader.vertexShader);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + COMMON(lite))
+      .replace('#include <common>', '#include <common>\n' + COMMON(lite, t.two))
       .replace('#include <map_fragment>', 'vec2 gUv = gWPos.xz / 2.0;\ndiffuseColor.rgb *= gField(gWPos.xz);')
       .replace('#include <normal_fragment_maps>', lite ? '' : NORMALS('vec3 gN = texture2D(gGrassN, gUv).xyz * 2.0 - 1.0;'));
   };
-  m.customProgramCacheKey = () => 'field' + (lite ? '-lite' : '');
+  m.customProgramCacheKey = () => 'field' + (lite ? '-lite' : t.two ? '' : '-single');
   return m;
 }
 
 // The forest's ground: `old` is its material from the model (its map: the aerial photo); half: [x, z] half size
 // and mid: [x, z] middle, in world metres.
-export function forestGroundMaterial(old, { lite, renderer, half, mid }) {
-  const t = textures(lite, renderer);
+export function forestGroundMaterial(old, { lite, single, renderer, half, mid }) {
+  const t = textures(lite, renderer, single);
   const m = new THREE.MeshStandardMaterial({ map: old.map, roughness: 1, normalMap: lite ? null : t.normal.needles });
   m.name = 'forest ground';
   if (typeof location !== 'undefined' && location.search.includes('gdebug')) m.defines = { GDEBUG: '' };
@@ -107,7 +108,7 @@ export function forestGroundMaterial(old, { lite, renderer, half, mid }) {
     bind(shader, t, { gSplat: { value: t.splat }, gHalf: { value: new THREE.Vector2(...half) }, gMid: { value: new THREE.Vector2(...mid) } });
     shader.vertexShader = VERT(shader.vertexShader);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + COMMON(lite) + '\nuniform sampler2D gSplat;\nuniform vec2 gHalf;\nuniform vec2 gMid;')
+      .replace('#include <common>', '#include <common>\n' + COMMON(lite, t.two) + '\nuniform sampler2D gSplat;\nuniform vec2 gHalf;\nuniform vec2 gMid;')
       .replace('#include <map_fragment>', /* glsl */`
         vec3 gMacro = texture2D(map, vMapUv).rgb;
         vec4 gSp = texture2D(gSplat, vMapUv);
@@ -150,14 +151,14 @@ export function forestGroundMaterial(old, { lite, renderer, half, mid }) {
         gN = gN * 2.0 - 1.0;`))
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(1.0, 0.82, rut * wRoad);');
   };
-  m.customProgramCacheKey = () => 'forest-ground' + (lite ? '-lite' : '');
+  m.customProgramCacheKey = () => 'forest-ground' + (lite ? '-lite' : t.two ? '' : '-single');
   return m;
 }
 
 // A round patch of ground (the pine wood): its own photo laid in metres, darker under the middle of the trees,
 // turning into the field's grass over its last metres so no circle shows. mid: [x, z] its middle; radius in metres.
-export function patchGroundMaterial(old, { lite, renderer, mid, radius }) {
-  const t = textures(lite, renderer);
+export function patchGroundMaterial(old, { lite, single, renderer, mid, radius }) {
+  const t = textures(lite, renderer, single);
   const map = old.map;
   if (map) { map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = Math.min(lite ? 4 : 8, renderer ? renderer.capabilities.getMaxAnisotropy() : 4); map.needsUpdate = true; }
   const m = new THREE.MeshStandardMaterial({ map, roughness: 1, normalMap: lite ? null : t.normal.grass });
@@ -166,7 +167,7 @@ export function patchGroundMaterial(old, { lite, renderer, mid, radius }) {
     bind(shader, t, { gMid: { value: new THREE.Vector2(...mid) }, gRad: { value: radius } });
     shader.vertexShader = VERT(shader.vertexShader);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + COMMON(lite) + '\nuniform vec2 gMid;\nuniform float gRad;')
+      .replace('#include <common>', '#include <common>\n' + COMMON(lite, t.two) + '\nuniform vec2 gMid;\nuniform float gRad;')
       .replace('#include <map_fragment>', /* glsl */`
         vec2 gUv = gWPos.xz / 2.0;
         float gR = length(gWPos.xz - gMid);
@@ -181,6 +182,6 @@ export function patchGroundMaterial(old, { lite, renderer, mid, radius }) {
       `)
       .replace('#include <normal_fragment_maps>', lite ? '' : NORMALS('vec3 gN = texture2D(gGrassN, gUv).xyz * 2.0 - 1.0;'));
   };
-  m.customProgramCacheKey = () => 'pine-ground' + (lite ? '-lite' : '');
+  m.customProgramCacheKey = () => 'pine-ground' + (lite ? '-lite' : t.two ? '' : '-single');
   return m;
 }
