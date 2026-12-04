@@ -21,6 +21,7 @@ const DEFAULTS = {
   aim: { r: 170, b: 75, d: 62 },
   crouch: { r: 141, b: 146, d: 62 },
   jump: { r: 70, b: 175, d: 62 },
+  prone: { r: 141, b: 222, d: 52 },
   reload: { r: 240, b: 75, d: 52 },
   grenade: { r: 222, b: 160, d: 52, h: true },
   heal: { r: 70, b: 250, d: 48, h: true },
@@ -32,7 +33,7 @@ const DEFAULTS = {
   helmet: { r: 96, t: 30, d: 40, h: true },
   bag: { c: -127, b: 20, d: 40 }, // opens the bag (inventory): left of the health bar
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', helmet: 'Helmet', bag: 'Bag' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', prone: 'Prone', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', helmet: 'Helmet', bag: 'Bag' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {
