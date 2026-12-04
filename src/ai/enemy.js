@@ -22,11 +22,11 @@ const RESPAWN = 14; // s dead before it comes back
 const RADIUS = 0.3; // its body, for shots
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const rand = (a, b) => a + Math.random() * (b - a);
-const _e = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _m = new THREE.Vector3();
+const _e = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _m = new THREE.Vector3(), _q = new THREE.Quaternion();
 
 export class Enemy {
   // gltf: { scene (a clone of the soldier, with its own materials), animations }; gear: { gun, helmet }.
-  // opts: { solids, felling: () => the trees (or null), home: { x, z, facing }, bounds,
+  // opts: { scene, solids, felling: () => the trees (or null), home: { x, z, facing }, bounds,
   //         onShot(enemy, from, dir): its gun went off (the game rolls for the hit and does the effects),
   //         onDeath(enemy) }.
   constructor(gltf, gear, opts) {
@@ -55,6 +55,8 @@ export class Enemy {
     this.ctl.vy = 0;
     this.hp = ENEMY_HP;
     this.c.wounds?.clearAll();
+    if (this._gun) { this._gun.obj.removeFromParent(); this._gun = null; }
+    this.c.rifle.visible = true;
     const p = this.c.root.position;
     p.set(home.x, solids.groundAt(home.x, home.z, 50), home.z);
     this.yaw = this.ctl.facing = this.c.root.rotation.y = home.facing;
@@ -107,9 +109,42 @@ export class Enemy {
     if (from) behind = Math.abs(wrap(Math.atan2(from.x - this.c.root.position.x, from.z - this.c.root.position.z) - this.ctl.facing)) > Math.PI / 2;
     this.ctl.input.fire = false;
     this.ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front');
+    this._dropGun(from);
     this.deadT = 0;
     this.o.onDeath?.(this);
     return true;
+  }
+
+  // Killed: the rifle falls out of its hands, tumbles to the ground and lies there (until it comes back).
+  _dropGun(from) {
+    const r = this.c.rifle;
+    if (!r || this._gun || !this.o.scene) return;
+    r.updateMatrixWorld(true);
+    const g = r.clone();
+    r.matrixWorld.decompose(g.position, g.quaternion, g.scale);
+    g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    this.o.scene.add(g);
+    r.visible = false;
+    // Away from the shot, a little up; spinning.
+    const away = from ? _t.subVectors(this.c.root.position, from).setY(0).normalize() : _t.set(0, 0, 0);
+    this._gun = { obj: g, v: new THREE.Vector3(away.x * 1.4 + rand(-0.5, 0.5), rand(1, 2), away.z * 1.4 + rand(-0.5, 0.5)), spin: new THREE.Vector3(rand(-5, 5), rand(-3, 3), rand(-5, 5)), rest: false };
+  }
+
+  _updateGun(dt) {
+    const g = this._gun;
+    if (!g || g.rest) return;
+    const o = g.obj;
+    g.v.y -= 9.8 * dt;
+    o.position.addScaledVector(g.v, dt);
+    o.rotation.x += g.spin.x * dt; o.rotation.y += g.spin.y * dt; o.rotation.z += g.spin.z * dt;
+    const floor = this.o.solids.groundAt(o.position.x, o.position.z, o.position.y + 0.3) + 0.035;
+    if (o.position.y > floor) return;
+    // Down: lying on its side, the barrel the way it was pointing.
+    const f = _d.set(0, 0, 1).applyQuaternion(o.quaternion).setY(0);
+    if (f.lengthSq() < 1e-4) f.set(1, 0, 0);
+    o.position.y = floor;
+    o.quaternion.setFromAxisAngle(_m.set(0, 1, 0), Math.atan2(f.x, f.z)).multiply(_q.setFromAxisAngle(_e.set(0, 0, 1), Math.PI / 2 * (Math.random() < 0.5 ? 1 : -1)));
+    g.rest = true;
   }
 
   // Its chest (world), for grenades.
@@ -147,6 +182,7 @@ export class Enemy {
       this.o.onShot?.(this, _m, _d);
     }
     this.c.update(dt);
+    this._updateGun(dt);
   }
 
   _think(dt, player) {

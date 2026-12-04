@@ -241,6 +241,10 @@ export class PlayerController {
     const inp = this.input;
     const root = c.root;
     c.climbPose = null;
+    // Feet on the ground: the floor's height where each foot is (character.js).
+    if (this.solids && !c.ground) c.ground = (x, z, y) => this.solids.ground(x, z, y);
+    c.dead = this.dead;
+    c.footIK = this.grounded && !this.move && !this.dead && !this.prone;
     if (this.dead) { this.state = 'dead'; this.move = null; return; }
     if (this.move) {
       if (this._updateMove(dt)) {

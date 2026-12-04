@@ -471,7 +471,7 @@ Promise.all([
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   // The CPU soldier (ai/enemy.js): starts at the red house, at the far end of the road, and comes for you.
   enemy = new Enemy({ scene: enemyBody, animations: gltf.animations }, { gun, helmet }, {
-    solids, felling: () => felling, home: ENEMY_HOME, bounds: field.size / 2 - 2,
+    scene, solids, felling: () => felling, home: ENEMY_HOME, bounds: field.size / 2 - 2,
     onShot: enemyShot,
     onDeath: () => toast(`Enemy down. Another one comes from the red house in a few seconds.`, 3500),
   });
