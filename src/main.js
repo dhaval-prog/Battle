@@ -106,7 +106,7 @@ const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 
 
 // The sky (world/sky.js): the dome, the light from it (blue from above, the ground's warmth from below),
 // the sun from where it is drawn, and the haze that fades the edge of the map into it.
-const sky = createSky(scene, renderer, field, settings.time || 'day');
+const sky = createSky(scene, renderer, field, settings.time || 'day', { octaves: HIGH ? 6 : MEDIUM ? 5 : 4 }); // (cloud detail)
 // Dusk and night: torches, pole lamps, lit windows (src/fx/night.js).
 const night = createNight({ scene });
 const setTime = (t) => {
