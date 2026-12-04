@@ -4,7 +4,7 @@ import * as THREE from 'three';
 
 const CELL = 2; // grid cell, metres
 const STEP = 0.55; // anything lower than this under the feet is stepped up onto (two stair steps; not the 0.7 m concrete base)
-const RADIUS = 0.32; // the player's body (the stairway is only about 0.9 m wide)
+const RADIUS = 0.26; // the player's body (slim, so stairways about 0.9 m wide feel roomy)
 const BODY = [0.45, 0.95, 1.45]; // heights of the body spheres above the feet
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _p = new THREE.Vector3();
@@ -28,7 +28,9 @@ export class Solids {
     this.lastNormal = new THREE.Vector3(0, 1, 0); // of the face the last ray() hit
     this.lastId = -1;
     this.panesHit = []; // [{ pane, t }] from the last 'shot' ray
-    this.ladders = []; // { foot, dir, y0, rung, top, over, exit, stand } in world space (see main.js MAP)
+    this.ladders = []; // { foot, dir, y0, rung, top, over, exit, stand, footAt? } in world space (see main.js MAP)
+    this.ranges = new Map(); // mesh -> [first, last + 1] of its triangles, for remove()
+    this.blockers = []; // other things the body can't pass, each { push(pos, radius) -> touched } (the forest's trees)
   }
 
   // Adds every mesh under `obj` (placed in the scene, matrices up to date). A mesh with
@@ -41,6 +43,7 @@ export class Solids {
       if (m.userData.glass) { see = 2 + this.panes.length; this.panes.push({ mesh: m, broken: false, box: new THREE.Box3() }); }
       const g = m.geometry, P = g.attributes.position, I = g.index;
       const n = I ? I.count : P.count;
+      const first = this.kind.length;
       for (let i = 0; i < n; i += 3) {
         const ia = I ? I.getX(i) : i, ib = I ? I.getX(i + 1) : i + 1, ic = I ? I.getX(i + 2) : i + 2;
         _a.fromBufferAttribute(P, ia).applyMatrix4(m.matrixWorld);
@@ -63,8 +66,21 @@ export class Solids {
           (this.cells.get(k) || this.cells.set(k, []).get(k)).push(id);
         }
       }
+      this.ranges.set(m, [first, this.kind.length]);
     });
     this._stamp = new Uint32Array(this.kind.length);
+  }
+
+  // Takes a mesh's triangles out (to add it again after changing it, e.g. ground levelled under a tower).
+  remove(mesh) {
+    const r = this.ranges.get(mesh);
+    if (!r) return;
+    this.ranges.delete(mesh);
+    const [a, b] = r;
+    for (const [k, list] of this.cells) {
+      const keep = list.filter((id) => id < a || id >= b);
+      if (keep.length !== list.length) { if (keep.length) this.cells.set(k, keep); else this.cells.delete(k); }
+    }
   }
 
   _load(id, a, b, c) {
@@ -119,6 +135,12 @@ export class Solids {
 
   // Pushes the body standing at `pos` (feet) out of the walls. Returns true if it touched one.
   push(pos, crouched = false) {
+    let hit = false;
+    for (const b of this.blockers) if (b.push(pos, RADIUS)) hit = true;
+    return this.pushWalls(pos, crouched) || hit;
+  }
+
+  pushWalls(pos, crouched = false) {
     if (!this.kind.length || pos.x < this.box.min.x - 1 || pos.x > this.box.max.x + 1 || pos.z < this.box.min.z - 1 || pos.z > this.box.max.z + 1) return false;
     let touched = false;
     for (let it = 0; it < 3; it++) {

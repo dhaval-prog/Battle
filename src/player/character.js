@@ -1628,16 +1628,17 @@ export class Character {
         return { y: l.y0 + R * (2 * (n + e) - off + base), lift: Math.sin(Math.PI * e) };
       };
       this.model.updateMatrixWorld(true);
-      const rail = _cl.rail.copy(l.foot).addScaledVector(l.dir, -0.07);
+      // The front of the rungs at a height (a ladder can lean, or step out round an eave).
+      const railAt = (y) => (l.footAt ? l.footAt(y, _cl.rail) : _cl.rail.copy(l.foot)).addScaledVector(l.dir, -0.07);
       for (const [sd, off, A, F, H] of [[-1, 0, B.LeftArm, B.LeftForeArm, B.LeftHand], [1, 1, B.RightArm, B.RightForeArm, B.RightHand]]) {
         const h = hold(off, 4);
-        const t = _cl.t.copy(rail).addScaledVector(side, sd * 0.2).addScaledVector(l.dir, -0.04 - h.lift * 0.08).setY(h.y + 0.02);
+        const t = _cl.t.copy(railAt(h.y)).addScaledVector(side, sd * 0.2).addScaledVector(l.dir, -0.04 - h.lift * 0.08).setY(h.y + 0.02);
         const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(up, -0.6).addScaledVector(l.dir, -0.4).normalize();
         this._armIK(A, F, H, t, pole, w);
       }
       for (const [sd, off, U, L, F] of [[-1, 1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, 0, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
         const h = hold(off, 1);
-        const t = _cl.t.copy(rail).addScaledVector(side, sd * 0.14).addScaledVector(l.dir, -0.13 - h.lift * 0.1).setY(h.y + 0.08 + h.lift * 0.05);
+        const t = _cl.t.copy(railAt(h.y)).addScaledVector(side, sd * 0.14).addScaledVector(l.dir, -0.13 - h.lift * 0.1).setY(h.y + 0.08 + h.lift * 0.05);
         const pole = _cl.pole.copy(l.dir).addScaledVector(side, sd * 0.3).addScaledVector(up, 0.2).normalize();
         this._armIK(U, L, F, t, pole, w);
       }

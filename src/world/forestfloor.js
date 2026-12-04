@@ -86,7 +86,8 @@ export class ForestFloor {
   }
 
   // Scatter the small things; ground(x, z) gives the height of the ground there.
-  scatter(scene, ground, { lite = false, density } = {}) {
+  // avoid(x, z): true where nothing should lie (round the towers).
+  scatter(scene, ground, { lite = false, density, avoid = null } = {}) {
     const tex = (f) => { const t = loadTexture(DIR + f.replace(/\.jpg$/, '.ktx2')); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
     const stony = tex('stony-512.jpg'), needles = tex('needles-512.jpg');
     const k = density ?? (lite ? 0.35 : 1); // how many of each (Low 35%, Medium 60%)
@@ -113,7 +114,7 @@ export class ForestFloor {
       for (let tries = 0; placed < want && tries < want * 30; tries++) {
         const x = this.x + (r() * 2 - 1) * (this.half[0] - 1), z = this.z + (r() * 2 - 1) * (this.half[1] - 1);
         this.sample(x, z, s);
-        if (s.edge < 2 || r() > kd.where(s)) continue;
+        if (s.edge < 2 || r() > kd.where(s) || avoid?.(x, z)) continue;
         const size = kd.size[0] + (kd.size[1] - kd.size[0]) * r() ** 2;
         sc.set(kd.scale[0], kd.scale[1], kd.scale[2]).multiplyScalar(size);
         if (kd.name === 'sticks') sc.y = sc.z = size * 0.028 + 0.006;

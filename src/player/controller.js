@@ -132,7 +132,7 @@ export class PlayerController {
       // At the bottom, walking into it.
       if (wx * l.dir.x + wz * l.dir.z > 0.6 && Math.abs(p.y - l.y0) < 0.5 && Math.hypot(p.x - l.stand.x, p.z - l.stand.z) < 0.6) return { l, down: false };
       // At the top, walking from where it lets you off back towards it.
-      const tx = l.stand.x - l.exit.x, tz = l.stand.z - l.exit.z, tl = Math.hypot(tx, tz);
+      const st = l.standTop ?? l.stand, tx = st.x - l.exit.x, tz = st.z - l.exit.z, tl = Math.hypot(tx, tz);
       if ((wx * tx + wz * tz) / tl > 0.6 && Math.abs(p.y - l.top) < 0.5 && Math.hypot(p.x - l.exit.x, p.z - l.exit.z) < 0.6) return { l, down: true };
     }
     return null;
@@ -192,14 +192,15 @@ export class PlayerController {
       return true;
     }
     // Ladder. On it you face the wall; forward climbs, back goes down, Jump lets go.
-    const l = m.l, bx = l.stand.x, bz = l.stand.z;
-    const exitY = l.top + l.over;
+    const l = m.l, exitY = l.top + l.over;
+    // Where the climber is: in front of the rungs (a ladder that leans or steps out follows its rungs up).
+    const st = l.standAt ? l.standAt(m.phase === 'onto' ? exitY : p.y, _t) : l.stand, bx = st.x, bz = st.z;
     if (m.phase === 'onto') { // from the top: back over onto the rungs
       m.t += dt / 1.1;
       const e = ease(Math.min(1, m.t));
-      along(p, m.from, [...l.via].reverse(), _t.set(bx, exitY - 0.2, bz), e);
+      along(p, m.from, [...l.via].reverse(), _o.set(bx, exitY - 0.2, bz), e);
       if (m.t >= 1) { m.phase = 'on'; m.rung = p.y; }
-      this.c.climbPose = { kind: 'ladder', foot: l.foot, dir: l.dir, y0: l.y0, rung: l.rung };
+      this.c.climbPose = { kind: 'ladder', foot: l.foot, footAt: l.footAt, dir: l.dir, y0: l.y0, rung: l.rung };
       return true;
     }
     if (m.phase === 'off') { // stepping off at the top
@@ -216,7 +217,7 @@ export class PlayerController {
       this.grounded = false; this.vy = 0; this._peakY = p.y;
       return false;
     }
-    this.c.climbPose = { kind: 'ladder', foot: l.foot, dir: l.dir, y0: l.y0, rung: l.rung }; // hands and feet on the rungs
+    this.c.climbPose = { kind: 'ladder', foot: l.foot, footAt: l.footAt, dir: l.dir, y0: l.y0, rung: l.rung }; // hands and feet on the rungs
     const v = Math.abs(inp.moveY) > 0.3 ? Math.sign(inp.moveY) * LADDER_SPEED : 0;
     p.x += (bx - p.x) * Math.min(1, dt * 12); p.z += (bz - p.z) * Math.min(1, dt * 12);
     p.y += v * dt;
