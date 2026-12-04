@@ -154,7 +154,12 @@ export function createNight({ scene, shadows = false }) {
         // flat disc, so it fades out.
         t.beam.material.uniforms.k.value *= 1 - Math.pow(Math.abs(along), 2.5);
         t.lens.scale.setScalar(0.18 + dist * 0.012);
-        if (t.shadow) t.light.shadow.autoUpdate = t.k > 0.01;
+        if (t.shadow) {
+          // Its shadow map is only redrawn while the torch is on, but it must have been drawn once: the
+          // materials sample it as soon as the light is in the scene, and an empty one stops them drawing.
+          t.light.shadow.autoUpdate = t.k > 0.01;
+          if (t.light.visible && !t.light.shadow.map) t.light.shadow.needsUpdate = true;
+        }
       }
       if (!level) return;
       // The lamps and windows nearest the camera get the real lights.
