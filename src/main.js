@@ -19,6 +19,7 @@ import { Shards } from './fx/shards.js';
 import { gearPictures } from './player/fitgear.js';
 import { Character, SHOTGUN_SIZE } from './player/character.js';
 import { PlayerController } from './player/controller.js';
+import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -58,6 +59,8 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: HIGH || !isTouch }
 // Cap the pixel ratio so phones aren't drawing 3x the pixels.
 renderer.setPixelRatio(Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : 1));
 renderer.setSize(innerWidth, innerHeight);
+freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
+reloadOnContextLoss(canvas, () => toast('Graphics were reset by the phone: restarting…'));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -243,11 +246,18 @@ solids.onBreak = (pane, at, dir) => {
   play('glass', { volume: 0.9, rate: rand(0.94, 1.06), pos: at, camera, wet: 0.3, echo: 0.25 });
 };
 grenadeSolids(solids);
+// A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
+// shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
+const mapModels = new Map();
+const mapModel = (url, open) => mapModels.get(url) ?? mapModels.set(url, loader.loadAsync(url).then((g) => {
+  const m = g.scene;
+  for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
+  splitGlass(m);
+  return m;
+})).get(url);
 for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP) {
-  loader.loadAsync(url).then((g) => {
-    const m = g.scene;
-    for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
-    splitGlass(m);
+  mapModel(url, open).then((src) => {
+    const m = MAP.filter((e) => e[0] === url).length > 1 ? src.clone() : src;
     // A forest's ground gets the detailed ground (sharp textures, road, banks, shade, grass at its edges).
     const fg = /forest/.test(url) && m.getObjectByName('ground');
     if (fg) {
