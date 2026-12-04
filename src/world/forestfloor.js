@@ -81,6 +81,8 @@ export class ForestFloor {
     const s = this.sample(x, z, this._s ??= {});
     if (!s.inside) return null;
     if (s.road < 2.3 && s.edge > 1.5) return 'sand';
+    // The worn paths out to the towers (cover.js) are sand too.
+    for (const l of this.paths ?? []) for (let k = 0; k < l.length; k += 2) if (Math.abs(l[k][0] - x) < 1 && Math.abs(l[k][1] - z) < 1) return 'sand';
     if (s.edge < 5) return 'grass';
     return 'needles';
   }

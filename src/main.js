@@ -13,6 +13,9 @@ import { plantPineRing } from './world/pinering.js';
 import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
 import { ForestFloor } from './world/forestfloor.js';
 import { Felling } from './world/felling.js';
+import { wind, windMaterial, swayFrom, gustAt } from './world/wind.js';
+import { updateAmbience } from './fx/ambience.js';
+import { placeCover } from './world/cover.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
 import { findTowerSpots, levelGround, clearPlants, nearTowers, placeTowers } from './world/towers.js';
 import { createTouchControls } from './ui/touch.js';
@@ -72,7 +75,8 @@ const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium'
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
 const HD = FULL; // the detailed bag (2048 textures)
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
+const MSAA = FULL || !isTouch; // multisampled (the canvas, or the High-quality composer's target)
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: MSAA });
 // Pixels drawn per screen pixel: High on a phone 1.5 (desktop 2), Low 1. Medium starts at 1.5 and moves between
 // 1 and 1.75 to hold the frame rate (dynamicResolution, below).
 const DPR_MAX = Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : MEDIUM ? 1.75 : 1);
@@ -305,7 +309,22 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
     scene.add(m);
     solids.add(m);
     const fm = m.getObjectByName('fell-leaves');
-    if (fm) { felling = new Felling(fm); m.updateMatrixWorld(true); setupFelling(felling); solids.blockers.push(felling); } // (its trees: walked round, not through)
+    if (fm) {
+      felling = new Felling(fm); m.updateMatrixWorld(true); setupFelling(felling); solids.blockers.push(felling); // (its trees: walked round, not through)
+      // Wind: each card sways by its height above its tree's foot.
+      const foot = new Float32Array(fm.geometry.attributes.position.count);
+      for (const tr of felling.trees) for (const k of tr.v ?? []) foot[k] = tr.y;
+      swayFrom(fm.geometry, (v, i) => v.y - foot[i]);
+      windMaterial(fm.material, { msaa: MSAA });
+    }
+    // The bushes and grass sway too (a little: by their height above the ground under them).
+    const lvm = /forest/.test(url) && m.getObjectByName('leaves');
+    if (lvm) {
+      lvm.updateMatrixWorld(true);
+      const w = new THREE.Vector3();
+      swayFrom(lvm.geometry, (v) => { w.copy(v).applyMatrix4(lvm.matrixWorld); return Math.min(2.5, Math.max(0, w.y - solids.groundAt(w.x, w.z, w.y + 0.2))) * 1.6; });
+      windMaterial(lvm.material, { msaa: MSAA, flutter: 0.02 });
+    }
     // The forest's floor: stones, pebbles, sticks, pine cones and needles; and what's underfoot for footsteps.
     if (fg) {
       // The towers (world/towers.js): the radio mast, watch towers and water towers where the map marks them.
@@ -316,8 +335,14 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       const lv = m.getObjectByName('leaves');
       if (lv) clearPlants(lv, spots);
       for (const s of spots) for (const pd of s.pads) felling?.clear(pd.x, pd.z, pd.r + 0.5);
+      // Cover along the road and at the towers (logs, boulders, sandbags) and worn paths out to the towers (world/cover.js).
+      const cover = placeCover(scene, solids, { spots, felling, ground: (px, pz) => solids.groundAt(px, pz, 30), renderer, lite: LITE_MAP });
       forestFloor = new ForestFloor(x, z);
-      forestFloor.ready.then(() => forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP, density: MEDIUM ? 0.6 : undefined, avoid: nearTowers(spots) })).catch((e) => console.warn('forest floor', e));
+      forestFloor.paths = cover.paths;
+      // No bushes growing through them, and no litter on them.
+      if (lv) clearPlants(lv, cover.clear.map((c) => ({ h: c.h, pads: [c] })));
+      const onCover = (px, pz) => cover.clear.some((c) => Math.abs(px - c.x) < c.r + 0.3 && Math.abs(pz - c.z) < c.r + 0.3);
+      forestFloor.ready.then(() => forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP, density: MEDIUM ? 0.6 : undefined, avoid: (px, pz) => nearTowers(spots)(px, pz) || onCover(px, pz) })).catch((e) => console.warn('forest floor', e));
       Promise.all(['radio', 'watch', 'water'].map((k) => loader.loadAsync(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
         .then(([radio, watch, water]) => { towers = placeTowers({ radio, watch, water }, scene, solids, spots); })
         .catch((e) => console.warn('towers', e));
@@ -356,7 +381,12 @@ function addFlag(house, color) {
 
 // Pine trees all round the forest (world/pinering.js), taken from the pine wood model.
 loader.loadAsync(LITE_MAP ? '/models/pine-forest-lite.glb' : '/models/pine-forest.glb')
-  .then((g) => plantPineRing(g.scene, scene, solids))
+  .then((g) => {
+    const ims = plantPineRing(g.scene, scene, solids);
+    // Wind in their needles: the templates stand with their foot at 0, so a vertex's height is its y.
+    scene.traverse((o) => { if (o.isInstancedMesh && o.name === 'pine ring leaves' && !o.geometry.attributes.aSway) { swayFrom(o.geometry, (v) => v.y); windMaterial(o.material, { msaa: MSAA }); } });
+    return ims;
+  })
   .catch((e) => console.warn('pine ring', e));
 
 // The edge of the play area (world/layout.js): an invisible wall along the border that stops you (shots and
@@ -1870,6 +1900,8 @@ function tick(dt, render = true) {
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     felling?.update(dt);
+    wind.time.value += dt;
+    updateAmbience(dt, { camera, time: sky.name, towers, on: mode === 'play' && !paused, gust: gustAt(camera.position.x) });
     for (const f of flags) f.update(dt);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); }
     else {

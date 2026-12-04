@@ -9,6 +9,9 @@ let ctx = null;
 let master = null, reverbIn = null, echoIn = null;
 const buffers = {};
 
+// For fx/ambience.js: the context and the mix (null until the first tap).
+export const audioParts = () => (ctx && ctx.state === 'running' ? { ctx, master, reverbIn, make, buffers } : null);
+
 // Browsers only allow sound after a tap/click: call this from an input handler.
 export function unlockAudio() {
   if (!ctx) {

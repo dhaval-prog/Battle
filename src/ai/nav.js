@@ -196,9 +196,10 @@ export class Nav {
 // One map for every CPU soldier.
 export function getNav(solids, felling) {
   // (Again once the towers are in: their ladders and legs.)
-  if (!built || built.solids !== solids || built.felling !== felling || built.ladders !== solids.ladders.length) {
+  if (!built || built.solids !== solids || built.felling !== felling || built.ladders !== solids.ladders.length || built.tris !== solids.kind.length) {
     built = new Nav(solids, felling);
     built.ladders = solids.ladders.length;
+    built.tris = solids.kind.length;
   }
   return built;
 }

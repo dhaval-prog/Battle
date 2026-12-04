@@ -21,7 +21,7 @@ let cache = null;
 function textures(lite, renderer, single = false) {
   if (cache) return cache;
   const L = new THREE.TextureLoader();
-  const aniso = renderer ? Math.min(lite ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) : 4;
+  const aniso = renderer ? Math.min(lite ? 8 : 16, renderer.capabilities.getMaxAnisotropy()) : 4;
   const load = (file, srgb) => {
     const t = loadTexture(DIR + file, renderer);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -160,7 +160,7 @@ export function forestGroundMaterial(old, { lite, single, renderer, half, mid })
 export function patchGroundMaterial(old, { lite, single, renderer, mid, radius }) {
   const t = textures(lite, renderer, single);
   const map = old.map;
-  if (map) { map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = Math.min(lite ? 4 : 8, renderer ? renderer.capabilities.getMaxAnisotropy() : 4); map.needsUpdate = true; }
+  if (map) { map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = Math.min(lite ? 8 : 16, renderer ? renderer.capabilities.getMaxAnisotropy() : 4); map.needsUpdate = true; }
   const m = new THREE.MeshStandardMaterial({ map, roughness: 1, normalMap: lite ? null : t.normal.grass });
   m.name = 'pine ground';
   m.onBeforeCompile = (shader) => {
