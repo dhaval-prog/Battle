@@ -14,6 +14,8 @@ import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
 import { ForestFloor } from './world/forestfloor.js';
 import { Felling } from './world/felling.js';
 import { wind, windMaterial, swayFrom, gustAt } from './world/wind.js';
+import { updateChunks } from './world/chunks.js';
+import { createSharpen } from './fx/sharpen.js';
 import { updateAmbience } from './fx/ambience.js';
 import { placeCover } from './world/cover.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
@@ -108,6 +110,8 @@ const sky = createSky(scene, renderer, field, settings.time || 'day');
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.
 let composer = null;
+// Medium (phones): sharpened while drawn below the screen's own resolution (src/fx/sharpen.js).
+const sharpen = MEDIUM ? createSharpen(renderer) : null;
 let ripple = null; // explosion shockwave distortion (High only)
 if (HIGH) {
   const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
@@ -501,7 +505,7 @@ Promise.all([
   ctl.onLand = (h) => { if (h > 0.4) camFeel.dipV -= Math.min(2.4, 0.5 + h * 0.45); const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   // The CPU soldier (ai/enemy.js): starts at the red house, at the far end of the road, and comes for you.
   enemy = new Enemy({ scene: enemyBody, animations: gltf.animations }, { gun, helmet, bandage }, {
-    scene, solids, felling: () => felling, grenades: () => grenades, home: ENEMY_HOME, bounds: field.size / 2 - 2,
+    scene, camera, solids, felling: () => felling, grenades: () => grenades, home: ENEMY_HOME, bounds: field.size / 2 - 2,
     light: () => SEE[sky.name] ?? 1,
     onShot: enemyShot,
     onDeath: () => toast(`Enemy down. Another one comes from the red house in a few seconds.`, 3500),
@@ -1580,7 +1584,7 @@ function updatePlay(dt) {
   inp.walk = keys.has('AltLeft') || keys.has('AltRight');
   inp.peek = peek;
 
-  ctl.update(dt, yaw + Math.PI);
+  ctl.step(dt, yaw + Math.PI);
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
   kick *= Math.exp(-14 * dt);
   fovPunch *= Math.exp(-12 * dt);
@@ -1787,8 +1791,19 @@ function fire(inp) {
 }
 const _aimBase = new THREE.Vector3(), _side = new THREE.Vector3(), _up2 = new THREE.Vector3(), UP_V = new THREE.Vector3(0, 1, 0);
 
+// Frame timing: the browser's frame times wobble by a millisecond or two around the screen's refresh even
+// when no frame is missed, which shows as a fine judder in the camera and moving things. Each frame's time is
+// the average of the last five while it stays close to it (a real hitch is taken as it is, up to 50 ms).
+const frameTimes = [];
+function smoothDt(raw) {
+  const avg = frameTimes.length ? frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length : raw;
+  frameTimes.push(raw);
+  if (frameTimes.length > 5) frameTimes.shift();
+  if (raw > avg * 1.35 || raw < avg * 0.65) { frameTimes.length = 0; frameTimes.push(raw); return raw; }
+  return (avg * 4 + raw) / 5;
+}
 function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const dt = smoothDt(Math.min(clock.getDelta(), 0.05));
   if (!window.__pause && !paused) tick(dt); // debugging: __pause freezes the game, __game.step() advances it
   dynamicResolution();
   requestAnimationFrame(frame);
@@ -1901,6 +1916,7 @@ function tick(dt, render = true) {
     grenades?.update(dt, camera);
     felling?.update(dt);
     wind.time.value += dt;
+    updateChunks(camera);
     updateAmbience(dt, { camera, time: sky.name, towers, on: mode === 'play' && !paused, gust: gustAt(camera.position.x) });
     for (const f of flags) f.update(dt);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); }
@@ -1935,6 +1951,7 @@ function tick(dt, render = true) {
   sky.update(dt, camera);
   if (!render) return;
   if (composer) composer.render();
+  else if (sharpen && (sharpen.on || window.__sharpen)) sharpen.render(scene, camera);
   else renderer.render(scene, camera);
 }
 frame();

@@ -23,6 +23,7 @@ import { PlayerController, deathClip } from '../player/controller.js';
 import { GRAVITY } from '../weapons/grenades.js';
 import { getNav } from './nav.js';
 
+const _proj = new THREE.Matrix4(), _frus = new THREE.Frustum(), _sph = new THREE.Sphere();
 export const ENEMY_HP = 100;
 export const DIFFICULTY = {
   // react: s from noticing you to the first shot; err0 / errMin: aim error (radians) at first sight and at its
@@ -71,6 +72,7 @@ export class Enemy {
   //         onShot(enemy, from, dir): its gun went off along dir (the game traces it, hits you or not, and does the
   //         effects), onDeath(enemy) }.
   constructor(gltf, gear, opts) {
+    this._animT = 0;
     this.o = opts;
     this.c = new Character(gltf, { gun: gear.gun, helmet: gear.helmet, bandage: gear.bandage, quality: 'low' });
     this.c.root.name = 'enemy';
@@ -283,15 +285,30 @@ export class Enemy {
       if (this.deadT > RESPAWN && active) this.spawn();
     } else if (active && player.alive) this._think(dt, player);
     else if (active && !player.alive) { this.c.aimDir = null; this.engaged = 0; this._vis = false; }
-    ctl.update(dt, this.yaw);
+    ctl.step(dt, this.yaw);
     if (ctl.shotFired) {
       ctl.shotFired = false;
       this.c.muzzle.getWorldPosition(_m);
       this._shotDir(_m, _d);
       this.o.onShot?.(this, _m, _d);
     }
-    this.c.update(dt);
+    // Animation level of detail: posing the skeleton (blending clips, IK, the aim and the foot placement) is
+    // most of what the body costs. Close by and on screen it is posed every frame; 35 m and more away,
+    // 30 times a second; beyond 70 m, 15; off the screen, 8 (it is still there to be seen turning round).
+    this._animT += dt;
+    if (this._animT >= this._animEvery()) { this.c.update(this._animT); this._animT = 0; }
     this._updateGun(dt);
+  }
+
+  _animEvery() {
+    const cam = this.o.camera;
+    if (!cam) return 0;
+    const p = this.root.position, d = cam.position.distanceTo(p);
+    _proj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    _frus.setFromProjectionMatrix(_proj);
+    _sph.center.set(p.x, p.y + 0.9, p.z); _sph.radius = 1.3;
+    if (!_frus.intersectsSphere(_sph)) return 1 / 8;
+    return d < 35 ? 0 : d < 70 ? 1 / 30 : 1 / 15;
   }
 
   // Where this shot goes: at you, off by its aim error. Each time it finds you the first shots go wide on

@@ -5,6 +5,9 @@
 //    road, and sticks, pine cones and mounds of needles under the trees. Each kind is one instanced mesh.
 //  - surface(x, z): sand on the road, needles under the trees, grass at the edges (for footsteps and dust).
 import * as THREE from 'three';
+import { chunkInstances } from './chunks.js';
+
+const FAR = { pebbles: 40, 'pine cones': 45, sticks: 60, 'needle mounds': 70, stones: 90 }; // m
 import { loadTexture } from '../textures.js';
 
 const DIR = '/textures/ground/';
@@ -130,9 +133,9 @@ export class ForestFloor {
       im.count = placed;
       im.castShadow = !!kd.shadow;
       im.receiveShadow = true;
-      im.frustumCulled = false; // one mesh spread over the whole forest
       scene.add(im);
-      this.meshes.push(im);
+      // In squares, so only those in view are drawn; the small things not beyond where they'd show.
+      this.meshes.push(...chunkInstances(im, { cell: 24, hideBeyond: FAR[kd.name] ?? Infinity }));
     }
     return this.meshes;
   }

@@ -6,6 +6,7 @@
 //  - Worn dirt paths from the road to each tower's way in, the trees on them cleared.
 // The logs, rocks and bags are solid (shots, the view, bodies and the enemy's routes all meet them).
 import * as THREE from 'three';
+import { chunkInstances } from './chunks.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadTexture } from '../textures.js';
 import { ROAD, HOUSES, houseRect, insideBorder, borderDistance } from './layout.js';
@@ -256,8 +257,8 @@ export function placeCover(scene, solids, { spots, felling, ground, renderer, li
     bags.forEach((m, i) => im.setMatrixAt(i, m));
     im.name = 'sandbags';
     im.castShadow = im.receiveShadow = true;
-    im.frustumCulled = false;
     scene.add(im);
+    chunkInstances(im, { cell: 30 }); // (a wall per tower: only those in view drawn)
     const proxy = new THREE.Mesh(mergeGeometries(blocks), new THREE.MeshBasicMaterial());
     proxy.visible = false;
     proxy.name = 'sandbag walls';

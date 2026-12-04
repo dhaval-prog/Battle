@@ -251,6 +251,15 @@ export class PlayerController {
   }
 
   // camYaw: direction the camera looks, as a character yaw (0 = +Z).
+  // A frame in steps of at most 1/60 s (up to three): a slow frame moves, falls and collides the same
+  // way as three quick ones, so the body doesn't move differently on a slower phone.
+  step(dt, camYaw) {
+    const n = Math.max(1, Math.min(3, Math.ceil(dt * 60 - 0.05)));
+    let shot = false;
+    for (let i = 0; i < n; i++) { this.update(dt / n, camYaw); shot ||= this.shotFired; }
+    this.shotFired = shot;
+  }
+
   update(dt, camYaw) {
     const c = this.c;
     const inp = this.input;
