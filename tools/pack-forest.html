@@ -1,0 +1,108 @@
+<!doctype html><html><body><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+// Bakes the "A forest 3 with a road" FBX into one small scene for the game (see pack-forest.mjs):
+// three meshes (ground, bark, leaf cards), metres, centred, hills eased down to the field at the edges.
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const SCALE = 0.1;  // the model's units -> metres (pines 13-20 m tall)
+const EDGE = 9;     // metres over which the hills come down to the field at the border
+const FLOOR = 0.04; // lowest ground (just above the field, which is at 0)
+
+const buf = await (await fetch('/forest/forest.fbx')).arrayBuffer();
+const manager = new THREE.LoadingManager();
+const loaded = new Promise((ok) => { manager.onLoad = ok; });
+const root = new FBXLoader(manager).parse(buf, '/forest/');
+await Promise.race([loaded, new Promise((ok) => setTimeout(ok, 60000))]); // its textures
+root.updateMatrixWorld(true);
+const terrain = root.getObjectByName('Plane002');
+const tb = new THREE.Box3().setFromObject(terrain);
+const cx = (tb.min.x + tb.max.x) / 2, cz = (tb.min.z + tb.max.z) / 2;
+const hx = (tb.max.x - tb.min.x) / 2 * SCALE, hz = (tb.max.z - tb.min.z) / 2 * SCALE;
+// Model space -> metres, centred on the ground's middle.
+const toM = (v) => v.set((v.x - cx) * SCALE, v.y * SCALE, (v.z - cz) * SCALE);
+const smooth = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+// The new height for ground at h (metres) at (x, z): eased to 0 near the border, never under the field.
+function reshape(x, z, h) {
+  h *= smooth(Math.min(hx - Math.abs(x), hz - Math.abs(z)) / EDGE);
+  const k = 0.3;
+  return h >= k ? h : FLOOR + (k - FLOOR) * Math.exp((h - k) / (k - FLOOR));
+}
+// Original ground height (metres) under (x, z) in metres.
+const ray = new THREE.Raycaster();
+const groundAt = (x, z) => {
+  ray.set(new THREE.Vector3(x / SCALE + cx, 1e4, z / SCALE + cz), new THREE.Vector3(0, -1, 0));
+  const h = ray.intersectObject(terrain)[0];
+  return h ? h.point.y * SCALE : 0;
+};
+
+const parts = { ground: [], bark: [], leaves: [] };
+const mats = {};
+const v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
+root.traverse((o) => {
+  if (!o.isMesh) return;
+  const box = new THREE.Box3().setFromObject(o);
+  // The loose source objects lined up beside the ground aren't part of the scene.
+  if (box.max.x < tb.min.x || box.min.x > tb.max.x || box.max.z < tb.min.z || box.min.z > tb.max.z) return;
+  const isGround = o === terrain;
+  // Trees and plants keep their footing on the reshaped ground.
+  let dy = 0;
+  if (!isGround) {
+    const c = box.getCenter(new THREE.Vector3()); toM(c);
+    const h = groundAt(c.x, c.z);
+    dy = reshape(c.x, c.z, h) - h;
+  }
+  const g = o.geometry, P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv;
+  nm.getNormalMatrix(o.matrixWorld);
+  const ms = Array.isArray(o.material) ? o.material : [o.material];
+  const groups = g.groups.length ? g.groups : [{ start: 0, count: g.index ? g.index.count : P.count, materialIndex: 0 }];
+  for (const gr of groups) {
+    const m = ms[gr.materialIndex];
+    const part = isGround ? 'ground' : m.transparent || m.alphaMap ? 'leaves' : 'bark';
+    mats[part] ??= m;
+    const out = parts[part];
+    for (let i = gr.start; i < gr.start + gr.count; i++) {
+      const k = g.index ? g.index.getX(i) : i;
+      v.fromBufferAttribute(P, k).applyMatrix4(o.matrixWorld); toM(v);
+      if (isGround) v.y = reshape(v.x, v.z, v.y); else v.y += dy;
+      n.fromBufferAttribute(N, k).applyMatrix3(nm).normalize();
+      out.push(v.x, v.y, v.z, n.x, n.y, n.z, U ? U.getX(k) : 0, U ? U.getY(k) : 0);
+    }
+  }
+});
+
+function geometry(a) {
+  const c = a.length / 8, p = new Float32Array(c * 3), nn = new Float32Array(c * 3), uv = new Float32Array(c * 2);
+  for (let i = 0; i < c; i++) { p.set(a.slice(i * 8, i * 8 + 3), i * 3); nn.set(a.slice(i * 8 + 3, i * 8 + 6), i * 3); uv.set(a.slice(i * 8 + 6, i * 8 + 8), i * 2); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return mergeVertices(g, 1e-4);
+}
+// A texture redrawn at a web size (JPEG unless it needs its alpha).
+function tex(t, size, alpha = false) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  c.getContext('2d').drawImage(t.image, 0, 0, size, size);
+  const o = new THREE.CanvasTexture(c);
+  o.wrapS = o.wrapT = THREE.RepeatWrapping; o.flipY = t.flipY; o.colorSpace = t.colorSpace;
+  o.userData.mimeType = alpha ? 'image/png' : 'image/jpeg';
+  return o;
+}
+const srgb = (t) => { t.colorSpace = THREE.SRGBColorSpace; return t; };
+const scene = new THREE.Scene();
+const make = (name, mat) => { const m = new THREE.Mesh(geometry(parts[name]), mat); m.name = name; scene.add(m); return m; };
+const G = mats.ground, B = mats.bark, L = mats.leaves;
+make('ground', new THREE.MeshStandardMaterial({ name: 'ground', map: srgb(tex(G.map, 2048)), normalMap: G.normalMap && tex(G.normalMap, 1024), roughness: 1 }));
+make('bark', new THREE.MeshStandardMaterial({ name: 'bark', map: srgb(tex(B.map, 512)), normalMap: B.normalMap && tex(B.normalMap, 512), roughness: 0.95 }));
+// Leaf cards don't stop anyone (extras.ghost: not solid in the game).
+make('leaves', new THREE.MeshStandardMaterial({ name: 'leaves', map: srgb(tex(L.map, 2048, true)), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9 })).userData.ghost = true;
+
+const info = Object.fromEntries(Object.entries(parts).map(([k, a]) => [k, a.length / 24]));
+const glb = await new GLTFExporter().parseAsync(scene, { binary: true });
+const bytes = new Uint8Array(glb);
+let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+window.result = { info, size: [hx * 2, hz * 2], b64: btoa(s) };
+</script></body></html>

@@ -36,7 +36,7 @@ export class Solids {
   add(obj) {
     obj.updateMatrixWorld(true);
     obj.traverse((m) => {
-      if (!m.isMesh) return;
+      if (!m.isMesh || m.userData.ghost) return; // (leaves and the like: nothing stops at them)
       let see = m.userData.see ? 1 : 0;
       if (m.userData.glass) { see = 2 + this.panes.length; this.panes.push({ mesh: m, broken: false, box: new THREE.Box3() }); }
       const g = m.geometry, P = g.attributes.position, I = g.index;
