@@ -3,7 +3,7 @@
 import { settings, saveSettings } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
-export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
+export function createSettingsMenu({ onOpen, onClose, onPeekMode, onDev, onDifficulty, onTime } = {}) {
   const btn = document.getElementById('settingsBtn');
   const sheet = document.getElementById('settings');
   const opts = sheet.querySelectorAll('[data-graphics]');
@@ -54,14 +54,18 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
   markPeek();
   for (const o of peeks) o.addEventListener('click', () => { settings.peekMode = o.dataset.peek; saveSettings(); markPeek(); onPeekMode?.(); });
   toggle('vibrate', 'vibrate', () => { if (settings.vibrate) navigator.vibrate?.(30); });
+  toggle('dev', 'dev', () => onDev?.()); // developer: the animation viewer on the title screen
 
   // Aiming: tap / hold, view, sensitivity and dot colour, all applied straight away.
-  const choice = (attr, key, current = () => settings[key]) => {
+  const choice = (attr, key, current = () => settings[key], after = null) => {
     const btns = sheet.querySelectorAll(`[data-${attr}]`);
     const mark = () => btns.forEach((o) => o.classList.toggle('active', o.dataset[attr] === current()));
     mark();
-    for (const o of btns) o.addEventListener('click', () => { settings[key] = o.dataset[attr]; saveSettings(); mark(); });
+    for (const o of btns) o.addEventListener('click', () => { settings[key] = o.dataset[attr]; saveSettings(); mark(); after?.(); });
   };
+  // The enemy and the time of day: straight away.
+  choice('difficulty', 'difficulty', undefined, () => onDifficulty?.(settings.difficulty));
+  choice('time', 'time', undefined, () => onTime?.(settings.time));
   const touchDevice = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window; // same test as the game
   choice('aimmode', 'aimMode', () => settings.aimMode ?? (touchDevice ? 'tap' : 'hold'));
   choice('aimview', 'aimView');

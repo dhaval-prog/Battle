@@ -16,9 +16,49 @@
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="loading">Loading… <span id="loadPct"></span></div>
+    <div id="loading" class="hidden">Loading… <span id="loadPct"></span></div>
+    <div id="title" class="loading">
+      <div class="t-box">
+        <div class="t-logo">BATTLE</div>
+        <div class="t-sub">One forest. One road. One soldier coming for you.</div>
+        <button id="titlePlay" class="t-play" disabled><span class="t-bar"></span><span class="t-label">Loading…</span></button>
+        <div class="t-row">
+          <button id="titleHow">How to play</button>
+          <button id="titleSettings">Settings</button>
+        </div>
+        <button id="titleViewer" class="t-dev hidden">Animation viewer</button>
+        <div class="t-note" id="titleNote"></div>
+      </div>
+    </div>
+    <div id="how" class="hidden">
+      <div class="sheet how-sheet">
+        <div class="sheet-head"><span>How to play</span><button id="howClose" aria-label="Close">✕</button></div>
+        <p class="how-goal">An enemy soldier sets out from the <b>red house</b> at the far end of the road. He listens for you, searches where he last saw you, and takes cover to shoot. Find him first. You start at the <b>blue house</b>.</p>
+        <div class="how-grid touch-only">
+          <div><b>Move</b>Left thumb anywhere on the left half. Push to the edge to sprint.</div>
+          <div><b>Look</b>Drag on the right half.</div>
+          <div><b>Fire</b>The amber bullet button (one on each side).</div>
+          <div><b>Aim</b>The crosshair button: look through the sight.</div>
+          <div><b>Crouch, lie down, jump</b>The buttons round your right thumb.</div>
+          <div><b>Grenade</b>Tap to pull the pin and see the arc, Throw to throw.</div>
+          <div><b>Bag</b>Bottom middle: guns, grenades, bandages, armour.</div>
+          <div><b>Look around</b>The eye (top right) swings the camera round you.</div>
+        </div>
+        <div class="how-grid desktop-only">
+          <div><b>Move</b>W A S D · Shift sprint · Alt walk</div>
+          <div><b>Look, fire, aim</b>Mouse · left fire · right aim</div>
+          <div><b>Crouch, lie down, jump</b>C · Z · Space</div>
+          <div><b>Reload, bandage</b>R · H</div>
+          <div><b>Grenade</b>Hold G, aim the arc, let go to throw</div>
+          <div><b>Guns</b>1 M416 · 2 shotgun · V switch sight</div>
+          <div><b>Bag, pick up</b>B or Tab · F</div>
+          <div><b>Peek, look around</b>Q / E · hold X</div>
+        </div>
+        <p class="how-tips"><b>Tips.</b> Climb the watch towers' stairs and the ladders on the houses and water towers for a view. Tree trunks and tower legs stop bullets. Running and shooting are heard from far away; walking and crouching are quiet.</p>
+      </div>
+    </div>
     <div id="panel" class="hidden">
-      <div class="title">BATTLE · animations</div>
+      <div class="title">BATTLE · animations <button id="viewerBack" class="v-back">← Menu</button></div>
       <div id="groups" class="row wrap"></div>
       <div id="clips" class="clips"></div>
       <button id="playBtn" class="primary">▶ Walk around</button>
@@ -48,6 +88,7 @@
         <button data-act="eye" class="act eye" aria-label="Free look: look all round, then tap again"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/></svg></button>
         <button data-act="bag" class="act bagbtn" aria-label="Open the bag"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V6"/><path d="M5 10a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M8.5 13.5h7v3h-7z"/></svg></button>
         <button data-act="helmet" class="act helmetbtn" aria-label="Helmet: take off or put on"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 15.5a8.5 8.5 0 0 1 17 0"/><path d="M2.5 15.5h19"/><path d="M12 7v4"/><path d="M6.5 15.5v2.5h3"/></svg></button>
+        <button data-act="torch" class="act torchbtn" aria-label="Torch on the gun: on or off"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9h7l3-3v12l-3-3H6z"/><path d="M19 8.5l2-1.5"/><path d="M19.5 12H22"/><path d="M19 15.5l2 1.5"/></svg></button>
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
       <div id="crosshair">+<i class="spread"></i></div>
@@ -101,6 +142,18 @@
           <button data-camera="shoulder">Over the shoulder<small>Player on the left, clear view of the crosshair</small></button>
           <button data-camera="centre">Centred<small>Player in the middle of the screen</small></button>
         </div>
+        <div class="label">Enemy</div>
+        <div class="seg">
+          <button data-difficulty="easy">Easy<small>Slow to react, misses a lot, hits softer</small></button>
+          <button data-difficulty="normal">Normal<small>Warns you with near misses, then gets better the longer it sees you</small></button>
+          <button data-difficulty="hard">Hard<small>Quick to react, settles its aim fast, hits harder</small></button>
+        </div>
+        <div class="label">Time of day</div>
+        <div class="seg">
+          <button data-time="day">Day<small>A clear, cold winter day</small></button>
+          <button data-time="dusk">Dusk<small>Low orange sun, long blue shadows</small></button>
+          <button data-time="night">Night<small>Moonlight, stars, lit windows; torches on the guns</small></button>
+        </div>
         <div class="touch-only">
           <div class="label">Turn camera while holding a button</div>
           <div class="seg">
@@ -151,6 +204,11 @@
             <button id="layoutReset">Reset to default</button>
           </div>
           <div class="note" id="layoutNote">Keep up to three layouts and switch between them. Customize: move, resize, fade or hide buttons, or start from a preset.</div>
+        </div>
+        <div class="label">Developer</div>
+        <div class="seg">
+          <button data-dev="off">Off<small>The title screen shows Play, How to play and Settings</small></button>
+          <button data-dev="on">On<small>Adds the animation viewer to the title screen</small></button>
         </div>
         <div class="label">Credits</div>
         <div class="credits">

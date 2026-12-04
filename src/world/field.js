@@ -22,11 +22,12 @@ function grassTexture() {
 }
 
 export function createField(scene, { size = 400, shadowSize = 2048, shadowExtent = 15, material = null } = {}) {
+  // (The sky, the fog and the colours of these lights are set by world/sky.js, for the time of day.)
   scene.background = new THREE.Color(0x9cc4e4);
-  // A light haze: far trees and hills fade into the sky, which gives the forest depth.
   scene.fog = new THREE.Fog(0x9cc4e4, 30, 210);
 
-  scene.add(new THREE.HemisphereLight(0xe4f0ff, 0x6b7a4a, 0.8));
+  const hemi = new THREE.HemisphereLight(0xe4f0ff, 0x6b7a4a, 0.8);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(shadowSize);
@@ -40,7 +41,7 @@ export function createField(scene, { size = 400, shadowSize = 2048, shadowExtent
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.02;
   scene.add(sun, sun.target);
-  const sunOffset = new THREE.Vector3(18, 30, 12);
+  const sunOffset = new THREE.Vector3(18, 30, 12); // from the player towards the sun (40 m)
 
   // (material: the photo grass from ground.js; the drawn grass is the fallback.)
   let mat = material;
@@ -53,6 +54,10 @@ export function createField(scene, { size = 400, shadowSize = 2048, shadowExtent
   return {
     size,
     ground,
+    sun,
+    // The sun from the direction dir (towards it), its colour and strength; the sky's light.
+    setSun(dir, color, intensity) { sunOffset.copy(dir).normalize().multiplyScalar(40); sun.color.set(color); sun.intensity = intensity; },
+    setSkyLight(sky, ground, intensity) { hemi.color.set(sky); hemi.groundColor.set(ground); hemi.intensity = intensity; },
     // Keep the shadow area centred on the player.
     follow(pos) {
       sun.position.copy(pos).add(sunOffset);
