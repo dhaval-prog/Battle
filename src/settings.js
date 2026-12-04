@@ -1,6 +1,6 @@
 // Player settings, kept in the browser between visits.
 const KEY = 'battle.settings';
-// graphics: 'high' | 'low'; camera: 'shoulder' | 'centre'; buttonLook: a finger
+// graphics: 'high' | 'medium' | 'low'; camera: 'shoulder' | 'centre'; buttonLook: a finger
 // holding a phone button also turns the camera; vibrate: short buzz on
 // button presses and hits (Android); peekMode: 'tap' (tap on, tap off) or
 // 'hold' (lean while held); layouts: three saved button layouts ({} =
