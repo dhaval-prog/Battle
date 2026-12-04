@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
+import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
+import { ForestFloor } from './world/forestfloor.js';
+import { Felling } from './world/felling.js';
 import { createTouchControls } from './ui/touch.js';
 import { createInventory } from './ui/inventory.js';
 import { Loot } from './world/loot.js';
@@ -62,7 +65,9 @@ const baseFov = () => (camera.aspect < 1 ? 72 : 55);
 const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); };
 fitFov();
 
-const field = createField(scene, { shadowSize: HIGH ? (isTouch ? 2048 : 4096) : 1024 });
+// Phones and Low graphics: the lighter forest and ground textures (or the GPU runs out of memory).
+const LITE_MAP = !(HIGH && !isTouch);
+const field = createField(scene, { shadowSize: HIGH ? (isTouch ? 2048 : 4096) : 1024, shadowExtent: HIGH ? (isTouch ? 20 : 26) : 15, material: fieldMaterial({ lite: LITE_MAP, renderer }) });
 
 // Soft all-round studio light + reflections, so skin and cloth look real.
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -215,9 +220,12 @@ const MAP = [
     [{ foot: [0.68, 0, -4.43], dir: [0, 0, 1], y0: 0.115, rung: 0.4035, top: 3.42, via: [[1.95, 3.6, -4.65], [1.78, 3.55, -3.95]], exit: [1.49, 3.42, -3.46] }]],
   // "A forest 3 with a road" (tools/pack-forest.mjs): 96 m of pine-covered hills north of the house, its dirt
   // road running out towards the house. The ground and the trunks are solid; leaves and grass aren't.
-  ['/models/forest.glb', 14.5, 0, -40, 0],
+  // Phones and Low graphics get the lite one (smaller textures), or the GPU runs out of memory and drops textures.
+  [LITE_MAP ? '/models/forest-lite.glb' : '/models/forest.glb', -14.5, 0, -56, 0],
 ];
 const solids = new Solids();
+let forestFloor = null; // the forest's floor (forestfloor.js), once it's loaded
+let felling = null; // the forest's pine cards and young trees, which shots and grenades bring down (felling.js)
 const _glassAt = new THREE.Vector3();
 const shards = new Shards(scene, (x, z, y) => solids.groundAt(x, z, y));
 solids.onBreak = (pane, at, dir) => {
@@ -231,11 +239,25 @@ for (const [url, x, y, z, deg, open = [], ladders = []] of MAP) {
     const m = g.scene;
     for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
     splitGlass(m);
+    // A forest's ground gets the detailed ground (sharp textures, road, banks, shade, grass at its edges).
+    const fg = /forest/.test(url) && m.getObjectByName('ground');
+    if (fg) {
+      m.position.set(x, y, z); m.rotation.y = THREE.MathUtils.degToRad(deg); m.updateMatrixWorld(true);
+      const b = new THREE.Box3().setFromObject(fg); // world metres (its vertices are stored compressed)
+      fg.material = forestGroundMaterial(fg.material, { lite: LITE_MAP, renderer, half: [(b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2], mid: [(b.max.x + b.min.x) / 2, (b.max.z + b.min.z) / 2] });
+    }
     m.position.set(x, y, z);
     m.rotation.y = THREE.MathUtils.degToRad(deg);
     m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
     scene.add(m);
     solids.add(m);
+    const fm = m.getObjectByName('fell-leaves');
+    if (fm) { felling = new Felling(fm); m.updateMatrixWorld(true); setupFelling(felling); }
+    // The forest's floor: stones, pebbles, sticks, pine cones and needles; and what's underfoot for footsteps.
+    if (fg) {
+      forestFloor = new ForestFloor(x, z);
+      forestFloor.ready.then(() => forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP })).catch((e) => console.warn('forest floor', e));
+    }
     m.updateMatrixWorld(true);
     const W = (a) => m.localToWorld(new THREE.Vector3(...a));
     for (const l of ladders) {
@@ -329,7 +351,7 @@ Promise.all([
     buzz(stage === 'back' ? 8 : 12);
   };
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
-  grenades.onExplode = (at) => blast(at);
+  grenades.onExplode = (at) => { felling?.blast(at); blast(at); };
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
   // (With the rifle on the back it comes to the hands first; with no rifle the right hand just throws.)
   ctl.onGrenadeStart = () => {
@@ -753,6 +775,7 @@ function blowUpInHand() {
   ctl.input.grenadeHeld = false;
   vitals.grenades = Math.max(0, vitals.grenades - 1);
   effects.explode(at, camera);
+  felling?.blast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
 
@@ -1454,6 +1477,14 @@ function fire(inp) {
     let hit = null, t = solids.ray(muzzlePos, shotDir, 300, 'shot'); // walls first, then the ground
     for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
     if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
+    // A tree in the way takes the shot (and falls once it has taken enough).
+    const th = felling?.hit(muzzlePos, shotDir, t);
+    if (th) {
+      t = th.t;
+      felling.damage(th.tree, G.pellets > 1 ? 0.34 : 1, shotDir);
+      if (i === 0) play('woodHit', { volume: 0.5, rate: rand(0.9, 1.1), pos: _glassAt.copy(muzzlePos).addScaledVector(shotDir, t), camera, wet: 0.2, echo: 0.1 });
+      if (i < 2) leafPuff(_glassAt.copy(muzzlePos).addScaledVector(shotDir, t), 3);
+    }
     if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
     gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1 });
   }
@@ -1478,6 +1509,69 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
+// Falling trees: the trunk cracks as one starts to go; it lands with a crash, a burst of needles and dust,
+// and a shake of the camera if it came down close.
+function setupFelling(f) {
+  f.onFall = (tree, foot) => play('treeCrack', { volume: tree.kind ? 0.6 : 0.85, rate: rand(0.92, 1.08) * (tree.kind ? 1.15 : 1), pos: foot, camera, wet: 0.3, echo: 0.35 });
+  f.onLand = (tree, foot, top) => {
+    play('treeFall', { volume: tree.kind ? 0.6 : 0.9, rate: rand(0.92, 1.08) * (tree.kind ? 1.2 : 1), pos: top, camera, wet: 0.35, echo: 0.4 });
+    for (let k = 0; k < (tree.kind ? 5 : 9); k++) {
+      const p = foot.clone().lerp(top, (k + 0.5) / (tree.kind ? 5 : 9) * 1.2);
+      p.y = (hero ? solids.groundAt(p.x, p.z, p.y + 3) : p.y) + 0.2;
+      effects.smoke.spawn({
+        pos: p, vel: new THREE.Vector3(rand(-0.8, 0.8), rand(0.3, 0.9), rand(-0.8, 0.8)),
+        drag: 1.4, gravity: 0.04, size: rand(0.5, 0.8), size1: rand(1.6, 2.6), grow: 0.5, life: rand(1.6, 2.4), frame0: 8, frame1: 50,
+        color: [0.42, 0.38, 0.3], color1: [0.6, 0.56, 0.48], alpha: 0.35, fadeIn: 0.06, fadeOut: 0.8, wind: 0.3, spin: rand(-0.6, 0.6),
+      });
+      leafPuff(p.setY(p.y + 0.6), 2);
+    }
+    if (hero) {
+      const d = hero.root.position.distanceTo(top);
+      if (d < 14) effects.shake = Math.max(effects.shake, (tree.kind ? 0.06 : 0.12) * (1 - d / 14));
+    }
+  };
+}
+// A few bits of needle and leaf knocked off at p.
+function leafPuff(p, n) {
+  for (let k = 0; k < n; k++) {
+    effects.smoke.spawn({
+      pos: p.clone(), vel: new THREE.Vector3(rand(-1, 1), rand(-0.2, 0.8), rand(-1, 1)),
+      drag: 2.2, gravity: 0.5, size: rand(0.08, 0.16), size1: rand(0.2, 0.35), grow: 0.2, life: rand(0.8, 1.4), frame0: 8, frame1: 50,
+      color: [0.2, 0.27, 0.12], color1: [0.3, 0.32, 0.2], alpha: 0.6, fadeIn: 0.02, fadeOut: 0.5, wind: 0.5, spin: rand(-2, 2),
+    });
+  }
+}
+
+// Footsteps: one every stride while walking or running on the ground, sounding like what's underfoot
+// (sand on the forest road, needles under its trees, grass, the house's boards); sprinting on the sand road
+// kicks up a little dust.
+let stepAcc = 0, stepAt = null;
+const surfaceAt = (p) => forestFloor?.surface(p.x, p.z) ?? (p.y > 0.08 ? 'wood' : 'grass');
+function updateSteps(dt) {
+  const p = hero.root.position;
+  if (!stepAt) { stepAt = p.clone(); return; }
+  const dist = Math.hypot(p.x - stepAt.x, p.z - stepAt.z);
+  stepAt.copy(p);
+  if (!ctl.grounded || ctl.move || dt <= 0 || dist > 1.5) return;
+  const speed = dist / dt;
+  if (speed < 0.3) { stepAcc = Math.min(stepAcc, 0.25); return; }
+  stepAcc += dist;
+  const stride = 0.6 + speed * 0.11;
+  if (stepAcc < stride) return;
+  stepAcc = 0;
+  const kind = surfaceAt(p);
+  play('step_' + kind, { volume: Math.min(1, 0.2 + speed * 0.09) * (ctl.crouched ? 0.45 : 0.6), rate: rand(0.92, 1.08), wet: 0.04, echo: 0.02 });
+  if (kind === 'sand' && speed > 4.5) {
+    for (let i = 0; i < 2; i++) {
+      effects.smoke.spawn({
+        pos: new THREE.Vector3(p.x + rand(-0.2, 0.2), p.y + 0.12, p.z + rand(-0.2, 0.2)), vel: new THREE.Vector3(rand(-0.4, 0.4), rand(0.25, 0.6), rand(-0.4, 0.4)),
+        drag: 1.6, gravity: 0.05, size: rand(0.22, 0.32), size1: rand(1.0, 1.5), grow: 0.4, life: rand(1.2, 1.8), frame0: 8, frame1: 50,
+        color: [0.6, 0.53, 0.43], color1: [0.7, 0.65, 0.57], alpha: 0.3, fadeIn: 0.08, fadeOut: 0.6, wind: 0.3, spin: rand(-0.6, 0.6),
+      });
+    }
+  }
+}
+
 function tick(dt, render = true) {
   if (hero) {
     updateFocus(dt);
@@ -1487,7 +1581,8 @@ function tick(dt, render = true) {
     gunFx.update(dt, camera, hero.muzzle);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
-    if (mode === 'play') updatePlay(dt);
+    felling?.update(dt);
+    if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
     else {
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
@@ -1500,8 +1595,9 @@ function tick(dt, render = true) {
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
     const h = hero.root.position.y;
-    blob.position.set(hero.root.position.x, 0.01, hero.root.position.z);
-    blob.material.opacity = Math.max(0, 1 - h * 0.8);
+    const gy = solids.groundAt(hero.root.position.x, hero.root.position.z, h + 0.3); // (hills, floors)
+    blob.position.set(hero.root.position.x, gy + 0.01, hero.root.position.z);
+    blob.material.opacity = Math.max(0, 1 - (h - gy) * 0.8);
   }
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
   if (!render) return;
@@ -1526,4 +1622,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, solids, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; } };
