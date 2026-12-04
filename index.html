@@ -16,9 +16,49 @@
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="loading">Loading… <span id="loadPct"></span></div>
+    <div id="loading" class="hidden">Loading… <span id="loadPct"></span></div>
+    <div id="title" class="loading">
+      <div class="t-box">
+        <div class="t-logo">BATTLE</div>
+        <div class="t-sub">One forest. One road. One soldier coming for you.</div>
+        <button id="titlePlay" class="t-play" disabled><span class="t-bar"></span><span class="t-label">Loading…</span></button>
+        <div class="t-row">
+          <button id="titleHow">How to play</button>
+          <button id="titleSettings">Settings</button>
+        </div>
+        <button id="titleViewer" class="t-dev hidden">Animation viewer</button>
+        <div class="t-note" id="titleNote"></div>
+      </div>
+    </div>
+    <div id="how" class="hidden">
+      <div class="sheet how-sheet">
+        <div class="sheet-head"><span>How to play</span><button id="howClose" aria-label="Close">✕</button></div>
+        <p class="how-goal">An enemy soldier sets out from the <b>red house</b> at the far end of the road. He listens for you, searches where he last saw you, and takes cover to shoot. Find him first. You start at the <b>blue house</b>.</p>
+        <div class="how-grid touch-only">
+          <div><b>Move</b>Left thumb anywhere on the left half. Push to the edge to sprint.</div>
+          <div><b>Look</b>Drag on the right half.</div>
+          <div><b>Fire</b>The amber bullet button (one on each side).</div>
+          <div><b>Aim</b>The crosshair button: look through the sight.</div>
+          <div><b>Crouch, lie down, jump</b>The buttons round your right thumb.</div>
+          <div><b>Grenade</b>Tap to pull the pin and see the arc, Throw to throw.</div>
+          <div><b>Bag</b>Bottom middle: guns, grenades, bandages, armour.</div>
+          <div><b>Look around</b>The eye (top right) swings the camera round you.</div>
+        </div>
+        <div class="how-grid desktop-only">
+          <div><b>Move</b>W A S D · Shift sprint · Alt walk</div>
+          <div><b>Look, fire, aim</b>Mouse · left fire · right aim</div>
+          <div><b>Crouch, lie down, jump</b>C · Z · Space</div>
+          <div><b>Reload, bandage</b>R · H</div>
+          <div><b>Grenade</b>Hold G, aim the arc, let go to throw</div>
+          <div><b>Guns</b>1 M416 · 2 shotgun · V switch sight</div>
+          <div><b>Bag, pick up</b>B or Tab · F</div>
+          <div><b>Peek, look around</b>Q / E · hold X</div>
+        </div>
+        <p class="how-tips"><b>Tips.</b> Climb the watch towers' stairs and the ladders on the houses and water towers for a view. Tree trunks and tower legs stop bullets. Running and shooting are heard from far away; walking and crouching are quiet.</p>
+      </div>
+    </div>
     <div id="panel" class="hidden">
-      <div class="title">BATTLE · animations</div>
+      <div class="title">BATTLE · animations <button id="viewerBack" class="v-back">← Menu</button></div>
       <div id="groups" class="row wrap"></div>
       <div id="clips" class="clips"></div>
       <button id="playBtn" class="primary">▶ Walk around</button>
@@ -151,6 +191,11 @@
             <button id="layoutReset">Reset to default</button>
           </div>
           <div class="note" id="layoutNote">Keep up to three layouts and switch between them. Customize: move, resize, fade or hide buttons, or start from a preset.</div>
+        </div>
+        <div class="label">Developer</div>
+        <div class="seg">
+          <button data-dev="off">Off<small>The title screen shows Play, How to play and Settings</small></button>
+          <button data-dev="on">On<small>Adds the animation viewer to the title screen</small></button>
         </div>
         <div class="label">Credits</div>
         <div class="credits">

@@ -3,7 +3,7 @@
 import { settings, saveSettings } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
-export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
+export function createSettingsMenu({ onOpen, onClose, onPeekMode, onDev } = {}) {
   const btn = document.getElementById('settingsBtn');
   const sheet = document.getElementById('settings');
   const opts = sheet.querySelectorAll('[data-graphics]');
@@ -54,6 +54,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
   markPeek();
   for (const o of peeks) o.addEventListener('click', () => { settings.peekMode = o.dataset.peek; saveSettings(); markPeek(); onPeekMode?.(); });
   toggle('vibrate', 'vibrate', () => { if (settings.vibrate) navigator.vibrate?.(30); });
+  toggle('dev', 'dev', () => onDev?.()); // developer: the animation viewer on the title screen
 
   // Aiming: tap / hold, view, sensitivity and dot colour, all applied straight away.
   const choice = (attr, key, current = () => settings[key]) => {

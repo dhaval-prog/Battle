@@ -171,7 +171,8 @@ const pretty = (n) => n.replace(/_/g, ' ').replace(/\bfrom the\b/, 'from').repla
 
 let hero = null; // Character
 let ctl = null; // PlayerController
-let mode = 'viewer';
+let mode = 'title';
+const titleEl = document.getElementById('title'), titlePlay = document.getElementById('titlePlay'), howEl = document.getElementById('how');
 let viewerClip = 'idle';
 
 function buildBrowser() {
@@ -221,6 +222,10 @@ const loader = new GLTFLoader().setKTX2Loader(ktx2Loader(renderer));
 const setPct = (e) => {
   // Compressed downloads don't say their size: show how much has arrived instead.
   document.getElementById('loadPct').textContent = e.total ? Math.round((e.loaded / e.total) * 100) + '%' : (e.loaded / 1e6).toFixed(1) + ' MB';
+  // On the title screen's Play button: a bar (by size if known, else by the soldier's ~12 MB).
+  const k = e.total ? e.loaded / e.total : Math.min(0.95, e.loaded / 12e6);
+  titleEl.querySelector('.t-bar').style.width = `${Math.round(k * 100)}%`;
+  titleEl.querySelector('.t-label').textContent = `Loading ${Math.round(k * 100)}%`;
 };
 // A short message at the top of the screen.
 function toast(text, ms = 7000) {
@@ -513,12 +518,17 @@ Promise.all([
   effects.warmup(false);
   document.getElementById('loading').classList.add('hidden');
   localStorage.removeItem(LOAD_KEY); // loaded fine
-  if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Medium' : 'Low'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
-  else if (toMedium) toast('Graphics set to Medium, made for phones: full textures and shadows, smooth 60 fps. High and Low are in Settings.');
-  document.getElementById('panel').classList.remove('hidden');
+  if (fellBack) laterToast = (`Graphics set to ${fellBack === 'medium' ? 'Medium' : 'Low'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
+  else if (toMedium) laterToast = 'Graphics set to Medium, made for phones: full textures and shadows, smooth 60 fps. High and Low are in Settings.';
+  // Ready: the title screen's Play button comes alive, over the scene.
+  titleEl.classList.remove('loading');
+  titlePlay.disabled = false;
+  titlePlay.querySelector('.t-label').textContent = 'PLAY';
+  setMode('title');
 }).catch((err) => {
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
-  document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;
+  document.getElementById('titleNote').textContent = 'Could not load the character: ' + err.message;
+  titlePlay.querySelector('.t-label').textContent = 'Could not load';
 });
 
 // ---- modes ------------------------------------------------------------------------------
@@ -535,6 +545,8 @@ function setMode(m) {
   setPaused(false);
   document.getElementById('panel').classList.toggle('hidden', m !== 'viewer');
   document.getElementById('playHud').classList.toggle('hidden', m !== 'play');
+  titleEl.classList.toggle('hidden', m !== 'title');
+  document.body.classList.toggle('title-screen', m === 'title');
   orbit.enabled = m === 'viewer';
   // Out of the sight view whenever the mode changes.
   adsT = ads = 0;
@@ -570,8 +582,47 @@ function setMode(m) {
     hero.root.position.y = 0;
     previewClip('idle');
     viewerHome();
+    if (m === 'title') titleHome();
   }
 }
+
+// ---- title screen ---------------------------------------------------------------------------
+// Play, How to play, Settings (and the animation viewer, with the Developer setting on). The camera
+// circles the soldier behind it.
+let titleT = 0;
+function titleHome() { titleT = 0; titleCamera(0); }
+// In front of the soldier, drifting slowly from side to side; he stands right of the menu (on a
+// narrow portrait screen, in the middle above it).
+const _tc = new THREE.Vector3(), _tr = new THREE.Vector3();
+function titleCamera(dt) {
+  titleT += dt;
+  const p = hero.root.position, ry = hero.root.rotation.y, wide = camera.aspect > 1;
+  const a = ry - 1.3 + Math.sin(titleT * 0.12) * 0.22, d = wide ? 3.3 : 4.6;
+  camera.position.set(p.x + Math.sin(a) * d, p.y + 1.55 + Math.sin(titleT * 0.09) * 0.08, p.z + Math.cos(a) * d);
+  _tr.set(Math.cos(a), 0, -Math.sin(a)); // the camera's right
+  _tc.set(p.x, p.y + (wide ? 1.15 : 0.55), p.z).addScaledVector(_tr, wide ? -1.6 : 0);
+  camera.lookAt(_tc);
+}
+// Play: a fresh match (you at the blue house, the enemy at the red one, everything refilled).
+function startMatch() {
+  if (ctl.dead) respawn(); else { vitals.reset(); hud.reset(); hero.wounds?.clearAll(); }
+  hero.root.position.set(SPAWN.x, solids.groundAt(SPAWN.x, SPAWN.z, 5), SPAWN.z);
+  hero.root.rotation.y = SPAWN.facing;
+  enemy?.spawn();
+  setMode('play');
+  if (laterToast) { toast(laterToast); laterToast = null; } // (not over the title screen)
+}
+let laterToast = null;
+titlePlay.addEventListener('click', () => { if (!titlePlay.disabled) startMatch(); });
+document.getElementById('titleHow').addEventListener('click', () => howEl.classList.remove('hidden'));
+document.getElementById('howClose').addEventListener('click', () => howEl.classList.add('hidden'));
+howEl.addEventListener('click', (e) => { if (e.target === howEl) howEl.classList.add('hidden'); });
+document.getElementById('titleSettings').addEventListener('click', () => document.getElementById('settingsBtn').click());
+const titleViewer = document.getElementById('titleViewer');
+const showDev = () => titleViewer.classList.toggle('hidden', !settings.dev);
+showDev();
+titleViewer.addEventListener('click', () => setMode('viewer'));
+document.getElementById('viewerBack').addEventListener('click', () => setMode('title'));
 
 // Viewer camera: behind the player's back at head height. In portrait the
 // menu covers the bottom of the screen, so step back and show the whole body above it.
@@ -621,7 +672,7 @@ exitBtn.addEventListener('click', () => {
     return;
   }
   setPaused(false);
-  setMode('viewer');
+  setMode('title');
 });
 
 for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, unlockAudio, { capture: true, passive: true });
@@ -1798,11 +1849,14 @@ function tick(dt, render = true) {
     for (const f of flags) f.update(dt);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); }
     else {
+      if (mode === 'title') titleCamera(dt);
+      else {
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
       orbit.target.x += dx; orbit.target.z += dz;
       camera.position.x += dx; camera.position.z += dz;
       orbit.update();
+      }
     }
     hero.update(dt);
     if (enemy) {
@@ -1836,6 +1890,7 @@ addEventListener('resize', () => {
 
 createSettingsMenu({
   onPeekMode: () => { peek = 0; },
+  onDev: () => showDev(),
   onOpen: () => {
     document.exitPointerLock?.();
     if (ctl) resetInput();
