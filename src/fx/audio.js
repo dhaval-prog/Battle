@@ -66,6 +66,11 @@ function buildGraph() {
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
   for (const kind of ['sand', 'needles', 'grass', 'wood']) buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
+  // Trees that are shot or blown down: the trunk splitting, then the crash of branches on the ground; and a
+  // bullet knocking into one.
+  buffers.treeCrack = [0, 1].map((i) => make(1.3, (d, sr) => treeCrack(d, sr, i)));
+  buffers.treeFall = [0, 1].map((i) => make(1.6, (d, sr) => treeFall(d, sr, i)));
+  buffers.woodHit = [0, 1, 2].map((i) => make(0.18, (d, sr) => woodHit(d, sr, i)));
 }
 
 // ---- playback ------------------------------------------------------------------------------
@@ -301,6 +306,56 @@ function footstep(d, sr, kind, variant) {
     if (kind === 'needles') s += hp * Math.exp(-t / 0.05) * 0.12;
     if (snap > 0) { const u = t - snap; if (u > 0) s += (n * Math.exp(-u / 0.002) * 1.4 + Math.sin(2 * Math.PI * 1650 * u) * Math.exp(-u / 0.012) * 0.6); }
     d[i] = s * (t > 0.25 ? Math.max(0, 1 - (t - 0.25) / 0.05) : 1);
+  }
+}
+
+// A trunk giving way: a sharp crack, then splintering and a groaning creak as it leans.
+function treeCrack(d, sr, variant) {
+  let seed = 5 + variant * 23;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const snaps = [];
+  for (let k = 0; k < 26; k++) snaps.push({ t0: k === 0 ? 0.005 : 0.03 + rnd() ** 1.4 * 0.9, a: k === 0 ? 1.4 : 0.2 + rnd() * 0.6, dec: 0.002 + rnd() * 0.006 });
+  let hp = 0, prev = 0, lp = 0, ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    const n = noise();
+    hp = 0.8 * (hp + n - prev); prev = n;
+    lp += (n - lp) * 0.05;
+    let s = 0;
+    for (const g of snaps) { const u = t - g.t0; if (u > 0 && u < g.dec * 8) s += (hp * 0.8 + lp * 2) * Math.exp(-u / g.dec) * g.a; }
+    // The creak: a rough, slowly falling tone that swells and fades.
+    const f = 140 + 60 * Math.exp(-t * 2) + variant * 20;
+    ph += 2 * Math.PI * f / sr;
+    const env = Math.sin(Math.PI * Math.min(1, Math.max(0, (t - 0.1) / 1.1))) ** 2;
+    s += (Math.sin(ph) + 0.5 * Math.sin(ph * 2.03) + 0.3 * Math.sign(Math.sin(ph * 0.5))) * env * 0.12 * (0.7 + 0.3 * Math.abs(lp) * 8);
+    d[i] = s;
+  }
+}
+
+// A tree landing: a heavy thump and a long rush of branches and needles.
+function treeFall(d, sr, variant) {
+  let lp = 0, lp2 = 0, hp = 0, prev = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    const n = noise();
+    lp += (n - lp) * 0.03; lp2 += (n - lp2) * 0.2;
+    hp = 0.6 * (hp + n - prev); prev = n;
+    let s = Math.sin(2 * Math.PI * (48 + variant * 6) * t) * Math.exp(-t / 0.12) * (t < 0.006 ? t / 0.006 : 1) * 1.1;
+    s += lp * Math.exp(-t / 0.15) * 2.5;
+    s += (lp2 * 0.7 + hp * 0.35) * Math.exp(-t / 0.45) * (0.6 + 0.4 * Math.sin(t * 37 + variant));
+    d[i] = s;
+  }
+}
+
+// A bullet knocking into wood: a short, hollow tock with a few splinters.
+function woodHit(d, sr, variant) {
+  let hp = 0, prev = 0;
+  const f = 380 + variant * 70;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    const n = noise();
+    hp = 0.75 * (hp + n - prev); prev = n;
+    d[i] = Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.018) * 0.7 + hp * Math.exp(-t / 0.006) * 0.6 + n * Math.exp(-t / 0.0015) * 0.4;
   }
 }
 
