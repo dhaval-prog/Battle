@@ -377,8 +377,10 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 #sight.x4 .s-ammo { top: calc(var(--y) + 18vmin); }
 
 /* Free look (eye) and helmet buttons, top right. */
-.act.eye, .act.helmetbtn, .act.bagbtn { color: #fff; }
-.act.eye svg, .act.helmetbtn svg, .act.bagbtn svg { width: 24px; height: 24px; }
+.act.eye, .act.helmetbtn, .act.bagbtn, .act.torchbtn { color: #fff; }
+.act.eye svg, .act.helmetbtn svg, .act.bagbtn svg, .act.torchbtn svg { width: 24px; height: 24px; }
+.act.torchbtn.off svg { opacity: .55; }
+body.daytime .act.torchbtn { display: none; }
 .act.eye.on { background: rgba(255, 214, 110, .9); color: #1a1a14; }
 .act.helmetbtn.off svg { opacity: .55; }
 body.no-helmet .act.helmetbtn { display: none; }

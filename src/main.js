@@ -16,6 +16,7 @@ import { Felling } from './world/felling.js';
 import { wind, windMaterial, swayFrom, gustAt } from './world/wind.js';
 import { updateChunks } from './world/chunks.js';
 import { createSharpen } from './fx/sharpen.js';
+import { createNight } from './fx/night.js';
 import { updateAmbience } from './fx/ambience.js';
 import { placeCover } from './world/cover.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
@@ -106,6 +107,16 @@ const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 
 // The sky (world/sky.js): the dome, the light from it (blue from above, the ground's warmth from below),
 // the sun from where it is drawn, and the haze that fades the edge of the map into it.
 const sky = createSky(scene, renderer, field, settings.time || 'day');
+// Dusk and night: torches, pole lamps, lit windows (src/fx/night.js).
+const night = createNight({ scene });
+const setTime = (t) => {
+  sky.setTime(t); night.setTime(t);
+  document.body.classList.toggle('daytime', t === 'day');
+  if (torch) { torch.on = t === 'night'; document.querySelector('[data-act="torch"]')?.classList.toggle('off', !torch.on); } // (on by itself when night falls)
+};
+for (const h of HOUSES) for (const y of [1.7, 5.0]) night.addWindowLight(h.x, y, h.z);
+document.body.classList.toggle('daytime', sky.name === 'day');
+let torch = null, enemyTorch = null; // the torches under your gun's barrel and the enemy's
 
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.
@@ -352,7 +363,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
         .catch((e) => console.warn('towers', e));
       // Electric poles down the road and the guard rail round the edge stand on its ground (world/props.js).
       const ground = (px, pz) => solids.groundAt(px, pz, 30);
-      loader.loadAsync('/models/electric-pole.glb').then((p) => placePoles(p.scene, scene, solids, ground)).catch((e) => console.warn('poles', e));
+      loader.loadAsync('/models/electric-pole.glb').then((p) => night.addPoles(placePoles(p.scene, scene, solids, ground))).catch((e) => console.warn('poles', e));
       layPuddles(scene, (px, pz) => solids.groundAt(px, pz, 3.2), { lite: LITE_MAP, renderer }); // wet, puddled ground where the forest meets the pine trees
       loader.loadAsync('/models/guardrail.glb').then((p) => placeGuardrail(p.scene, scene, solids, ground)).catch((e) => console.warn('guard rail', e));
     }
@@ -433,6 +444,11 @@ Promise.all([
   const enemyBody = cloneSkinned(gltf.scene);
   enemyBody.traverse((o) => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone(); });
   hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: FULL ? 'high' : 'low' });
+  torch = night.addTorch(() => hero.muzzle, { shadow: HIGH });
+  torch.on = sky.name === 'night'; // (on by itself at night; T or the torch button)
+  document.querySelector('[data-act="torch"]')?.classList.toggle('off', !torch.on);
+  night.flashLights.push(hero.flashLight);
+  night.setTime(sky.name);
   const armourPics = armour ? gearPictures(armour) : {};
   // What a dropped item looks like on the ground.
   lootModels = { helmet, gun, shotgun, grenade: grenadeModel, bandage, red: scope, '4x': scope4x, arm1: armourPics.vest, arm2: armourPics.vest && armourPics.gloves ? (() => {
@@ -506,11 +522,14 @@ Promise.all([
   // The CPU soldier (ai/enemy.js): starts at the red house, at the far end of the road, and comes for you.
   enemy = new Enemy({ scene: enemyBody, animations: gltf.animations }, { gun, helmet, bandage }, {
     scene, camera, solids, felling: () => felling, grenades: () => grenades, home: ENEMY_HOME, bounds: field.size / 2 - 2,
-    light: () => SEE[sky.name] ?? 1,
+    light: () => Math.min(1, (SEE[sky.name] ?? 1) + (torch?.on && night.level ? 0.4 : 0)), // (your torch gives you away)
     onShot: enemyShot,
     onDeath: () => toast(`Enemy down. Another one comes from the red house in a few seconds.`, 3500),
   });
   enemy.setDifficulty(settings.difficulty);
+  enemyTorch = night.addTorch(() => enemy.c.muzzle);
+  night.flashLights.push(enemy.c.flashLight);
+  night.setTime(sky.name);
   scene.add(enemy.root);
   grenades.onExplode = (at, owner) => {
     felling?.blast(at); blast(at, owner);
@@ -746,6 +765,7 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && e.code === 'KeyV') swapSight();
   if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
   if (!keys.has(e.code) && e.code === 'KeyK') toggleHelmet();
+  if (!keys.has(e.code) && e.code === 'KeyT' && mode === 'play') toggleTorch();
   if (!keys.has(e.code) && e.code === 'KeyF') pickUpNearest();
   if (!keys.has(e.code) && e.code === 'Digit1') gunTap('m416');
   if (!keys.has(e.code) && e.code === 'Digit2') gunTap('shotgun');
@@ -842,6 +862,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'sight') swapSight();
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
     else if (act === 'helmet') toggleHelmet();
+    else if (act === 'torch') toggleTorch();
     else if (act === 'bag') toggleBag();
     else ctl.input[act] = true;
   }, { passive: false });
@@ -1234,6 +1255,17 @@ function toggleHolster() {
   return true;
 }
 
+// The torch under the barrel (T, or the torch button): only at dusk and night, and with a gun in the hands.
+function toggleTorch() {
+  if (!torch || !night.level) return;
+  torch.on = !torch.on;
+  play('click', { volume: 0.3, rate: 1.8, wet: 0.02, echo: 0 });
+  document.querySelector('[data-act="torch"]')?.classList.toggle('off', !torch.on);
+}
+function updateTorches() {
+  if (torch) torch.allow = !hero.holstered && !hero.rifleGone && ctl.move?.kind !== 'ladder';
+  if (enemyTorch && enemy) enemyTorch.on = !enemy.dead && enemy.ctl.move?.kind !== 'ladder';
+}
 function toggleHelmet() {
   if (!ctl || ctl.dead || ctl.healing || ctl.reloading || ctl.busy || mode !== 'play') return;
   const willWear = !hero.helmetOn;
@@ -1374,7 +1406,7 @@ function splitGlass(model) {
         const pg = new THREE.BufferGeometry();
         for (const [name, attr] of Object.entries(g.attributes)) pg.setAttribute(name, attr);
         pg.setIndex(idx);
-        const pane = new THREE.Mesh(pg, o.material);
+        const pane = new THREE.Mesh(pg, night.glass(o.material));
         pane.name = 'glass pane';
         pane.position.copy(o.position); pane.quaternion.copy(o.quaternion); pane.scale.copy(o.scale);
         pane.userData.glass = true;
@@ -1917,6 +1949,8 @@ function tick(dt, render = true) {
     felling?.update(dt);
     wind.time.value += dt;
     updateChunks(camera);
+    updateTorches();
+    night.update(dt, camera);
     updateAmbience(dt, { camera, time: sky.name, towers, on: mode === 'play' && !paused, gust: gustAt(camera.position.x) });
     for (const f of flags) f.update(dt);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); }
@@ -1967,7 +2001,7 @@ createSettingsMenu({
   onPeekMode: () => { peek = 0; },
   onDev: () => showDev(),
   onDifficulty: (d) => enemy?.setDifficulty(d),
-  onTime: (t) => sky.setTime(t),
+  onTime: (t) => setTime(t),
   onOpen: () => {
     document.exitPointerLock?.();
     if (ctl) resetInput();
@@ -1975,4 +2009,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, get towers() { return towers; }, flags, BORDER, solids, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, GFX, respawn, get enemy() { return enemy; }, sky };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, get towers() { return towers; }, flags, BORDER, solids, dropFromBag, pickUp, gunTap, get loot() { return loot; }, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, GFX, respawn, get enemy() { return enemy; }, sky, night, setTime, get torch() { return torch; } };
