@@ -152,3 +152,34 @@ export function forestGroundMaterial(old, { lite, renderer, half, mid }) {
   m.customProgramCacheKey = () => 'forest-ground' + (lite ? '-lite' : '');
   return m;
 }
+
+// A round patch of ground (the pine wood): its own photo laid in metres, darker under the middle of the trees,
+// turning into the field's grass over its last metres so no circle shows. mid: [x, z] its middle; radius in metres.
+export function patchGroundMaterial(old, { lite, renderer, mid, radius }) {
+  const t = textures(lite, renderer);
+  const map = old.map;
+  if (map) { map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = Math.min(lite ? 4 : 8, renderer ? renderer.capabilities.getMaxAnisotropy() : 4); map.needsUpdate = true; }
+  const m = new THREE.MeshStandardMaterial({ map, roughness: 1, normalMap: lite ? null : t.normal.grass });
+  m.name = 'pine ground';
+  m.onBeforeCompile = (shader) => {
+    bind(shader, t, { gMid: { value: new THREE.Vector2(...mid) }, gRad: { value: radius } });
+    shader.vertexShader = VERT(shader.vertexShader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + COMMON(lite) + '\nuniform vec2 gMid;\nuniform float gRad;')
+      .replace('#include <map_fragment>', /* glsl */`
+        vec2 gUv = gWPos.xz / 2.0;
+        float gR = length(gWPos.xz - gMid);
+        float wEdge = smoothstep(gRad - 9.0, gRad - 0.5, gR);
+        // Its own photo every 3.5 m (mixed with a larger copy so the repeat hides), a touch darker and browner
+        // in the middle of the wood.
+        vec3 gC = mix(texture2D(map, gWPos.xz / 3.5).rgb, texture2D(map, gWPos.xz / 11.0 + 0.3).rgb, 0.35);
+        gC *= mix(vec3(0.78, 0.74, 0.7), vec3(1.0), smoothstep(0.0, gRad * 0.8, gR));
+        float v = dot(texture2D(gGrass, gWPos.xz / 41.0 + 0.13).rgb, vec3(0.33));
+        gC *= 0.75 + v * 0.9;
+        diffuseColor.rgb *= mix(gC, gField(gWPos.xz), wEdge);
+      `)
+      .replace('#include <normal_fragment_maps>', lite ? '' : NORMALS('vec3 gN = texture2D(gGrassN, gUv).xyz * 2.0 - 1.0;'));
+  };
+  m.customProgramCacheKey = () => 'pine-ground' + (lite ? '-lite' : '');
+  return m;
+}

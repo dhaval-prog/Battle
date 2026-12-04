@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
-import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
+import { fieldMaterial, forestGroundMaterial, patchGroundMaterial } from './world/ground.js';
 import { ForestFloor } from './world/forestfloor.js';
 import { Felling } from './world/felling.js';
 import { createTouchControls } from './ui/touch.js';
@@ -222,6 +222,9 @@ const MAP = [
   // road running out towards the house. The ground and the trunks are solid; leaves and grass aren't.
   // Phones and Low graphics get the lite one (smaller textures), or the GPU runs out of memory and drops textures.
   [LITE_MAP ? '/models/forest-lite.glb' : '/models/forest.glb', -14.5, 0, -56, 0],
+  // "Pine forest" (tools/pack-pine.mjs): a round wood of 10 m pines, about 54 m across, just east of the forest.
+  // Its trunks are solid; branches aren't.
+  [LITE_MAP ? '/models/pine-forest-lite.glb' : '/models/pine-forest.glb', 62, 0, -56, 0],
 ];
 const solids = new Solids();
 let forestFloor = null; // the forest's floor (forestfloor.js), once it's loaded
@@ -246,6 +249,9 @@ for (const [url, x, y, z, deg, open = [], ladders = []] of MAP) {
       const b = new THREE.Box3().setFromObject(fg); // world metres (its vertices are stored compressed)
       fg.material = forestGroundMaterial(fg.material, { lite: LITE_MAP, renderer, half: [(b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2], mid: [(b.max.x + b.min.x) / 2, (b.max.z + b.min.z) / 2] });
     }
+    // The pine wood's round ground fades into the field at its rim.
+    const pg = m.getObjectByName('pine-ground');
+    if (pg) pg.material = patchGroundMaterial(pg.material, { lite: LITE_MAP, renderer, mid: [x, z], radius: 27.2 });
     m.position.set(x, y, z);
     m.rotation.y = THREE.MathUtils.degToRad(deg);
     m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
@@ -1546,7 +1552,9 @@ function leafPuff(p, n) {
 // (sand on the forest road, needles under its trees, grass, the house's boards); sprinting on the sand road
 // kicks up a little dust.
 let stepAcc = 0, stepAt = null;
-const surfaceAt = (p) => forestFloor?.surface(p.x, p.z) ?? (p.y > 0.08 ? 'wood' : 'grass');
+const PINE_WOOD = { x: 62, z: -56, r: 27.2 }; // (MAP) its ground: needles and grass, not the house's boards
+const surfaceAt = (p) => forestFloor?.surface(p.x, p.z)
+  ?? (Math.hypot(p.x - PINE_WOOD.x, p.z - PINE_WOOD.z) < PINE_WOOD.r ? (Math.hypot(p.x - PINE_WOOD.x, p.z - PINE_WOOD.z) < PINE_WOOD.r - 6 ? 'needles' : 'grass') : p.y > 0.08 ? 'wood' : 'grass');
 function updateSteps(dt) {
   const p = hero.root.position;
   if (!stepAt) { stepAt = p.clone(); return; }
