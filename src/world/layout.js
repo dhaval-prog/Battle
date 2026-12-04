@@ -12,6 +12,15 @@ export const HOUSES = [
 ];
 // The house's footprint in its own space (balcony, ladder and awnings included).
 const HOUSE_BOX = { x0: -6.45, x1: 8.55, z0: -6.3, z1: 6.6 };
+// The middle of the forest's dirt road, from its south end (by the blue house) to its north end (by the red one):
+// traced on the forest's aerial photo (tools/pack-forest.html) and turned into world metres with the photo's fit
+// (public/textures/ground/forest-splat.json).
+const ROAD_UV = [[0.6757, -0.0071], [0.6229, 0.0629], [0.5529, 0.1286], [0.47, 0.1943], [0.3929, 0.2507], [0.3364, 0.3136], [0.2993, 0.3757], [0.285, 0.4429], [0.2921, 0.5121], [0.3214, 0.5686], [0.3714, 0.6114], [0.44, 0.6464], [0.5229, 0.6829], [0.6071, 0.72], [0.6764, 0.7571], [0.7379, 0.8079], [0.7721, 0.86], [0.7836, 0.9179], [0.78, 1.0071]];
+const FIT = { u: [0.0106114, 0.00000359911, 0.495352], v: [0.0000164333, -0.0106214, 0.511882] };
+export const ROAD = ROAD_UV.map(([u, w]) => {
+  const { u: a, v: b } = FIT, det = a[0] * b[1] - a[1] * b[0], du = u - a[2], dv = w - b[2];
+  return [FOREST.x + (du * b[1] - a[1] * dv) / det, FOREST.z + (a[0] * dv - du * b[0]) / det];
+});
 // Where you start: in front of the blue house, where the road begins, facing up the road (north).
 export const SPAWN = { x: 2.5, z: -9.5, facing: Math.PI };
 

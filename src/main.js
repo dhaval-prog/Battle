@@ -5,9 +5,10 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
 import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
-import { HOUSES, SPAWN, BORDER } from './world/layout.js';
+import { HOUSES, SPAWN, BORDER, borderDistance, insideBorder } from './world/layout.js';
 import { Flag } from './world/flag.js';
 import { plantPineRing } from './world/pinering.js';
+import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
 import { ForestFloor } from './world/forestfloor.js';
 import { Felling } from './world/felling.js';
 import { createTouchControls } from './ui/touch.js';
@@ -263,6 +264,11 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
     if (fg) {
       forestFloor = new ForestFloor(x, z);
       forestFloor.ready.then(() => forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP })).catch((e) => console.warn('forest floor', e));
+      // Electric poles down the road and the guard rail round the edge stand on its ground (world/props.js).
+      const ground = (px, pz) => solids.groundAt(px, pz, 30);
+      loader.loadAsync('/models/electric-pole.glb').then((p) => placePoles(p.scene, scene, solids, ground)).catch((e) => console.warn('poles', e));
+      layPuddles(scene, (px, pz) => solids.groundAt(px, pz, 3.2), { lite: LITE_MAP, renderer }); // wet, puddled ground where the forest meets the pine trees
+      loader.loadAsync('/models/guardrail.glb').then((p) => placeGuardrail(p.scene, scene, solids, ground)).catch((e) => console.warn('guard rail', e));
     }
     m.updateMatrixWorld(true);
     if (flagColor !== null) addFlag(m, flagColor);
@@ -1596,6 +1602,14 @@ function leafPuff(p, n) {
 // kicks up a little dust.
 let stepAcc = 0, stepAt = null;
 const surfaceAt = (p) => forestFloor?.surface(p.x, p.z) ?? (p.y > 0.08 ? 'wood' : 'grass');
+// Coming up to the guard rail at the edge: say it's the end of the map (once each time you come up to it).
+let atEdge = false;
+function updateEdge() {
+  const p = hero.root.position, near = insideBorder(p.x, p.z) && borderDistance(p.x, p.z) < 3.2;
+  if (near && !atEdge) toast('End of the map area', 2500);
+  if (!near && insideBorder(p.x, p.z) && borderDistance(p.x, p.z) > 6) atEdge = false;
+  else if (near) atEdge = true;
+}
 function updateSteps(dt) {
   const p = hero.root.position;
   if (!stepAt) { stepAt = p.clone(); return; }
@@ -1632,7 +1646,7 @@ function tick(dt, render = true) {
     grenades?.update(dt, camera);
     felling?.update(dt);
     for (const f of flags) f.update(dt);
-    if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
+    if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); }
     else {
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
