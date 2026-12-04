@@ -84,7 +84,13 @@ window.ready = true;
 // Gun: Sketchfab GLB -> public/models/m416.glb, in metres, barrel along +Z,
 // origin at the pistol grip, with a "muzzle" marker. Grip/muzzle points were
 // measured from a side render (tools/gunview.html), relative to the centre.
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader as BaseGLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { ktx2Loader } from '../src/textures.js';
+// The game's models have KTX2 textures (tools/ktx2.mjs): every loader here can read them.
+let ktxRenderer = null; // one, to find which compressed formats this browser reads
+class GLTFLoader extends BaseGLTFLoader {
+  constructor() { super(); this.setKTX2Loader(ktx2Loader(ktxRenderer ??= new THREE.WebGLRenderer())); }
+}
 window.convertGun = async ({ url, length, grip, muzzle, maxTex }) => {
   const scene = (await new GLTFLoader().loadAsync(url)).scene;
   const drop = [];

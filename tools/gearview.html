@@ -2,11 +2,12 @@
 // Dev-only: look at a model from the front (+Z), side (+X) and top, axes shown (red X, green Y, blue Z).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { ktx2Loader } from '../src/textures.js';
 const q = new URLSearchParams(location.search); const url = q.get('m'); const only = q.get('only');
 const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(1200, 400); r.setScissorTest(true); document.body.appendChild(r.domElement);
 const s = new THREE.Scene(); s.background = new THREE.Color(0xdddddd);
 s.add(new THREE.HemisphereLight(0xffffff, 0x777777, 2.5)); const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(3, 5, 4); s.add(d);
-const g = await new GLTFLoader().loadAsync(url);
+const g = await new GLTFLoader().setKTX2Loader(ktx2Loader(r)).loadAsync(url); // KTX2 textures (tools/ktx2.mjs)
 let mi = 0; window.parts = []; g.scene.traverse((o) => { if (o.isMesh) { const b = new THREE.Box3().setFromObject(o); window.parts.push({ i: mi, name: o.name, min: b.min.toArray().map((v) => +v.toFixed(2)), max: b.max.toArray().map((v) => +v.toFixed(2)) }); if (only !== null && +only !== mi) o.visible = false; mi++; o.material.transparent = false; o.material.emissiveMap = null; o.material.emissive?.set(0); } });
 s.add(g.scene); g.scene.updateMatrixWorld(true);
 const bb = new THREE.Box3().setFromObject(g.scene); const k = 2 / bb.getSize(new THREE.Vector3()).length();

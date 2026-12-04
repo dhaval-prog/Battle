@@ -383,19 +383,15 @@ export class Character {
     o.material = o.material.clone();
     o.material.color.set(HAIR_COLOUR);
     // The texture has pink streaks; greyscale it so the colour is even.
-    const map = o.material.map;
-    if (map?.image) {
-      const img = map.image;
-      const c = document.createElement('canvas');
-      c.width = img.width;
-      c.height = img.height;
-      const g = c.getContext('2d');
-      g.filter = 'grayscale(1)';
-      g.drawImage(img, 0, 0);
-      const grey = map.clone();
-      grey.image = c;
-      grey.needsUpdate = true;
-      o.material.map = grey;
+    // (In the shader, so it works whatever the texture is: a compressed KTX2 one can't be drawn on a canvas.)
+    if (o.material.map) {
+      const before = o.material.onBeforeCompile;
+      o.material.onBeforeCompile = (sh, r) => {
+        before?.call(o.material, sh, r);
+        sh.fragmentShader = sh.fragmentShader.replace('diffuseColor *= sampledDiffuseColor;',
+          'sampledDiffuseColor.rgb = vec3(dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)));\n\tdiffuseColor *= sampledDiffuseColor;');
+      };
+      o.material.customProgramCacheKey = () => 'grey-hair';
     }
     // Bounce: hair vertices further down from the crown follow a spring that
     // lags behind the head, plus a little wave while running.
@@ -410,7 +406,9 @@ export class Character {
     });
     this._hairMesh = o;
     this._hair = { p: null, v: new THREE.Vector3(), last: new THREE.Vector3(), wave: 0 };
-    o.material.onBeforeCompile = (sh) => {
+    const grey = o.material.onBeforeCompile;
+    o.material.onBeforeCompile = (sh, r) => {
+      grey?.(sh, r);
       Object.assign(sh.uniforms, u);
       sh.vertexShader = 'uniform vec3 uHairOff; uniform vec3 uHairWave; uniform float uHairTime, uHairTop, uHairLen;\n' +
         sh.vertexShader.replace('#include <skinning_vertex>', `#include <skinning_vertex>

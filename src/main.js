@@ -2,6 +2,7 @@
 // tap "Walk around" to control them (keyboard + mouse, or touch on phones).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { ktx2Loader } from './textures.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
 import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
@@ -19,6 +20,7 @@ import { Shards } from './fx/shards.js';
 import { gearPictures } from './player/fitgear.js';
 import { Character, SHOTGUN_SIZE } from './player/character.js';
 import { PlayerController } from './player/controller.js';
+import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -51,13 +53,23 @@ if (localStorage.getItem(LOAD_KEY) && settings.graphics !== 'low') {
   fellBack = true;
 }
 localStorage.setItem(LOAD_KEY, String(Date.now()));
+// Textures are now compressed (KTX2), so a phone that was put on Low because it ran out of memory gets High
+// back, once.
+let backToHigh = false;
+if (!settings.ktx2) {
+  if (!fellBack) { backToHigh = settings.graphics === 'low'; settings.graphics = 'high'; } // (a crash just now: stay on Low)
+  settings.ktx2 = true;
+  saveSettings();
+}
 const HIGH = settings.graphics !== 'low';
-// The detailed bag (2048 textures) only on desktops; a phone's memory can't take it.
-const HD = HIGH && !isTouch;
+// High graphics: the detailed bag (2048 textures), on phones too, now that textures stay compressed (KTX2).
+const HD = HIGH;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: HIGH || !isTouch });
 // Cap the pixel ratio so phones aren't drawing 3x the pixels.
 renderer.setPixelRatio(Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : 1));
 renderer.setSize(innerWidth, innerHeight);
+freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
+reloadOnContextLoss(canvas, () => toast('Graphics were reset by the phone: restarting…'));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -70,8 +82,9 @@ const baseFov = () => (camera.aspect < 1 ? 72 : 55);
 const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); };
 fitFov();
 
-// Phones and Low graphics: the lighter forest and ground textures (or the GPU runs out of memory).
-const LITE_MAP = !(HIGH && !isTouch);
+// Low graphics: the lighter forest and ground. High (phones too): the full ones; with KTX2 textures
+// (tools/ktx2.mjs) they fit a phone's memory.
+const LITE_MAP = !HIGH;
 const field = createField(scene, { shadowSize: HIGH ? (isTouch ? 2048 : 4096) : 1024, shadowExtent: HIGH ? (isTouch ? 20 : 26) : 15, material: fieldMaterial({ lite: LITE_MAP, renderer }) });
 
 // Soft all-round studio light + reflections, so skin and cloth look real.
@@ -195,7 +208,9 @@ function previewClip(name) {
   document.querySelectorAll('#clips button').forEach((b) => b.classList.toggle('active', b.dataset.clip === name));
 }
 
-const loader = new GLTFLoader();
+// Models' textures are KTX2 (tools/ktx2.mjs): they stay compressed on the graphics card, so a phone
+// can hold the full-size ones. The transcoder (public/basis/) turns them into whatever this GPU reads.
+const loader = new GLTFLoader().setKTX2Loader(ktx2Loader(renderer));
 const setPct = (e) => {
   // Compressed downloads don't say their size: show how much has arrived instead.
   document.getElementById('loadPct').textContent = e.total ? Math.round((e.loaded / e.total) * 100) + '%' : (e.loaded / 1e6).toFixed(1) + ' MB';
@@ -228,7 +243,7 @@ const MAP = [
     [{ foot: [0.68, 0, -4.43], dir: [0, 0, 1], y0: 0.115, rung: 0.4035, top: 3.42, via: [[1.95, 3.6, -4.65], [1.78, 3.55, -3.95]], exit: [1.49, 3.42, -3.46] }], h.flag]),
   // "A forest 3 with a road" (tools/pack-forest.mjs): 96 m of pine-covered hills north of the house, its dirt
   // road running out towards the house. The ground and the trunks are solid; leaves and grass aren't.
-  // Phones and Low graphics get the lite one (smaller textures), or the GPU runs out of memory and drops textures.
+  // Low graphics gets the lite one (smaller textures, no normal maps).
   [LITE_MAP ? '/models/forest-lite.glb' : '/models/forest.glb', -14.5, 0, -56, 0],
 ];
 const flags = []; // waving, on the houses' roofs
@@ -243,11 +258,18 @@ solids.onBreak = (pane, at, dir) => {
   play('glass', { volume: 0.9, rate: rand(0.94, 1.06), pos: at, camera, wet: 0.3, echo: 0.25 });
 };
 grenadeSolids(solids);
+// A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
+// shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
+const mapModels = new Map();
+const mapModel = (url, open) => mapModels.get(url) ?? mapModels.set(url, loader.loadAsync(url).then((g) => {
+  const m = g.scene;
+  for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
+  splitGlass(m);
+  return m;
+})).get(url);
 for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP) {
-  loader.loadAsync(url).then((g) => {
-    const m = g.scene;
-    for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
-    splitGlass(m);
+  mapModel(url, open).then((src) => {
+    const m = MAP.filter((e) => e[0] === url).length > 1 ? src.clone() : src;
     // A forest's ground gets the detailed ground (sharp textures, road, banks, shade, grass at its edges).
     const fg = /forest/.test(url) && m.getObjectByName('ground');
     if (fg) {
@@ -451,6 +473,7 @@ Promise.all([
   document.getElementById('loading').classList.add('hidden');
   localStorage.removeItem(LOAD_KEY); // loaded fine
   if (fellBack) toast('Graphics set to Low: the last load did not finish (not enough memory?). You can switch back in Settings.');
+  else if (backToHigh) toast('Graphics set back to High: textures now take far less memory on phones. Low is still in Settings.');
   document.getElementById('panel').classList.remove('hidden');
 }).catch((err) => {
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
