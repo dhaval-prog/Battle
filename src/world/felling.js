@@ -86,6 +86,24 @@ export class Felling {
     return best ? { tree: best, t: bestT } : null;
   }
 
+  // Takes away the standing trees whose foot is within r metres of (x, z) (world), at once: where something is
+  // built (the towers). Returns how many.
+  clear(x, z, r) {
+    this.mesh.updateWorldMatrix(true, false);
+    const g = this.mesh.geometry;
+    let n = 0;
+    for (const tr of this.trees) {
+      if (tr.state !== 'stand') continue;
+      _v.set(tr.x, tr.y, tr.z).applyMatrix4(this.mesh.matrixWorld);
+      if (Math.hypot(_v.x - x, _v.z - z) > r) continue;
+      tr.state = 'gone'; tr.sink = 1;
+      this._pose(tr, g.attributes.position.array, g.attributes.normal.array);
+      n++;
+    }
+    if (n) { g.attributes.position.clearUpdateRanges(); g.attributes.normal.clearUpdateRanges(); g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true; }
+    return n;
+  }
+
   // A shot hit the tree going along dir (world): it shakes, and falls once it has taken enough.
   damage(tree, amount, dir) {
     if (tree.state !== 'stand' && tree.state !== 'sway') return;
