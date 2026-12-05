@@ -497,6 +497,7 @@ export class Character {
     this._updateSway(dt);
     this._updateHolster(dt);
     this._showRifle();
+    this._carryLeft(dt);
     this._updateHair(dt);
     this._updateClimb(dt);
     this._spreadTwist();
@@ -752,6 +753,25 @@ export class Character {
       this.rifle.quaternion.copy(this._rifleHome.quat);
       this.rifle.scale.setScalar(1 / this.handR.getWorldScale(new THREE.Vector3()).x);
     }
+  }
+
+  // The rifle in the left hand alone (throwing a grenade): carried low by its grip, the barrel down and
+  // forward at about 45° and a little out from the body, instead of swinging wherever the throw takes the
+  // hand. Turning it about its grip keeps the grip in the palm.
+  _carryLeft(dt) {
+    const want = this.rifleHand === 'left' && this.rifle.parent === this.handL ? 1 : 0;
+    this._carryW = damp(this._carryW ?? 0, want, 8, dt);
+    if (!want || this._carryW < 0.01) return;
+    const ry = this.root.rotation.y;
+    const fwd = _v1.set(Math.sin(ry), 0, Math.cos(ry)), left = _v2.set(Math.cos(ry), 0, -Math.sin(ry));
+    const z = _v3.copy(fwd).multiplyScalar(0.68).addScaledVector(left, 0.18).add(_v4.set(0, -0.71, 0)).normalize(); // barrel
+    const x = _v4.crossVectors(UP, z).normalize(); // gun's left: level
+    const y = _v1.crossVectors(z, x);
+    const wantQ = _q3.setFromRotationMatrix(_m1.makeBasis(x, y, z));
+    const cur = this.rifle.getWorldQuaternion(_q2);
+    this.handL.getWorldQuaternion(_q1);
+    this.rifle.quaternion.copy(_q1.invert().multiply(cur.slerp(wantQ, this._carryW)));
+    this.rifle.updateMatrixWorld(true);
   }
 
   // Put an object (grenade) in the right palm.
