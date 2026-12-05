@@ -1,7 +1,8 @@
 <!doctype html><html><body><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
 <script type="module">
 // Bakes the "A forest 3 with a road" FBX into one small scene for the game (see pack-forest.mjs):
-// three meshes (ground, bark, leaf cards), metres, centred, hills eased down to the field at the edges.
+// meshes (ground, leaf cards), metres, centred, hills eased down to the field at the edges. The tall pines
+// (3D trunks) are left out: the game plants its own pine model where each stood (ground.userData.tall).
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
@@ -59,6 +60,8 @@ const parts = { ground: [], bark: [], leaves: [], 'fell-bark': [], 'fell-leaves'
 // Pine cards and young trees can be shot or blown down in the game: they go into meshes of their own, each
 // vertex carrying its tree's number (_tree), and fell lists each one's foot (x, y, z), height and kind (0 pine card, 1 young).
 const fell = [];
+// The tall pines: [x, foot y, z, height] in metres, for the game's pine model (world/tallpines.js).
+const tall = [];
 const mats = {};
 const v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
 root.traverse((o) => {
@@ -80,6 +83,7 @@ root.traverse((o) => {
     c.y = h;
     const r = { pineCard: 2.4, young: 1.4 }[kindOf(o)] ?? (/^Cylinder/.test(o.name) ? 3.6 : 0);
     if (r) trees.push([c.x, c.z, r]); // shade under it
+    if (/^Cylinder/.test(o.name)) { tall.push([c.x, h + dy, c.z, box.max.y * SCALE - h].map((x) => +x.toFixed(3))); return; }
     if (kindOf(o) === 'pineCard' || kindOf(o) === 'young') {
       tree = fell.length;
       fell.push([c.x, h + dy, c.z, to, kindOf(o) === 'young' ? 1 : 0].map((x) => +x.toFixed(3)));
@@ -127,14 +131,14 @@ function tex(t, size, alpha = false) {
 const srgb = (t) => { t.colorSpace = THREE.SRGBColorSpace; return t; };
 const scene = new THREE.Scene();
 const make = (name, mat) => { const m = new THREE.Mesh(geometry(parts[name], name.startsWith('fell')), mat); m.name = name; scene.add(m); return m; };
-const G = mats.ground, B = mats.bark, L = mats.leaves;
-make('ground', new THREE.MeshStandardMaterial({ name: 'ground', map: srgb(tex(G.map, LITE ? 1024 : 2048)), roughness: 1 }));
-const barkMat = make('bark', new THREE.MeshStandardMaterial({ name: 'bark', map: srgb(tex(B.map, LITE ? 256 : 512)), normalMap: !LITE && B.normalMap ? tex(B.normalMap, 512) : null, roughness: 0.95 }));
+const G = mats.ground, L = mats.leaves;
+const groundMesh = make('ground', new THREE.MeshStandardMaterial({ name: 'ground', map: srgb(tex(G.map, LITE ? 1024 : 2048)), roughness: 1 }));
+groundMesh.userData.tall = tall;
+// (The bark was the tall pines' trunks, now left out: no bark mesh.)
 // Leaf cards don't stop anyone (extras.ghost: not solid in the game).
 const leaves = make('leaves', new THREE.MeshStandardMaterial({ name: 'leaves', map: srgb(tex(L.map, LITE ? 1024 : 2048, true)), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9 }));
 leaves.userData.ghost = true;
 // The trees that can be felled (same materials). Their trunks are solid until they fall.
-if (parts['fell-bark'].length) make('fell-bark', barkMat.material);
 const fl = make('fell-leaves', leaves.material);
 fl.userData.ghost = true;
 fl.userData.fell = fell;
@@ -174,5 +178,5 @@ const info = Object.fromEntries(Object.entries(parts).map(([k, a]) => [k, a.leng
 const glb = await new GLTFExporter().parseAsync(scene, { binary: true });
 const bytes = new Uint8Array(glb);
 let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-window.result = { splat, fit: { u: fu, v: fv, err }, info: { ...info, counts, trees: trees.length, fell: fell.length, fellTris }, size: [hx * 2, hz * 2], b64: btoa(s) };
+window.result = { splat, fit: { u: fu, v: fv, err }, info: { ...info, counts, trees: trees.length, tall: tall.length, fell: fell.length, fellTris }, size: [hx * 2, hz * 2], b64: btoa(s) };
 </script></body></html>
