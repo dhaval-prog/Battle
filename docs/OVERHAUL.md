@@ -79,8 +79,9 @@ Measured in headless Chromium with software rendering (SwiftShader), standing at
 | 1 PerformanceManager | **done** | section 3 |
 | 2 Asset pipeline | **done** | section 4 |
 | 3 Mobile input | **done** | section 5 |
-| 4 CameraController | waiting for approval | |
-| 5–8 | not started | |
+| 4 CameraController | **done** | section 6 |
+| 5 | waiting for approval | |
+| 6–8 | not started | |
 
 ## 3. Phase 1: PerformanceManager, tree LOD, welded characters
 
@@ -222,3 +223,74 @@ Not changed, on purpose: the houses. Both already share one copy of their geomet
 - Feel can only be judged on real phones. The defaults keep slow turning exactly as before; acceleration and sensitivity are in Settings if a flick feels too fast.
 - With a gun in the hands a full push (and so the run lock) runs; sprinting stays for the guns put away, as before. The lock tag says "Lock", not "Sprint", for that reason.
 - The joystick isn't part of the button-layout editor (it floats where the thumb lands, as before).
+
+## 6. Phase 4: CameraController
+
+### 6.1 What was found
+
+- The camera's height was the feet's height, unsmoothed (`updateFocus` in `src/main.js`): every 14 cm stair step moved the whole view 14 cm in one frame, a jump moved the view exactly with the body, and a landing stopped it dead.
+- Wall collision used three rays side by side from the head to the camera, and the camera stopped at the middle one of the three. Nothing looked above or below, so a ceiling or the upper floor over the camera, or a ledge under it, went unseen; nothing looked beside the camera, so sliding along a wall let the near plane cut into it. In 160 poses round and inside the blue house, 19 to 25 had a wall within 10 cm of the camera.
+- Each of those rays cost about 65 µs inside the house: the ray walk tested every face in each 2 m grid cell, the floor above and the roof included.
+- There was no shoulder switch, and the 4× scope's turning speed was fixed at 45% of the aim sensitivity.
+
+### 6.2 What changed
+
+- **`src/player/camera.js` (new)**, which `main.js` uses:
+  - `CameraHeight` keeps the camera's height as the feet's height plus an offset that eases back to zero:
+    - a step on the ground becomes offset and eases in over about 0.16 s;
+    - 60% of a jump's rise is followed at once, and the rest eases in;
+    - falls, including the frame that lands, and climbing are followed with no lag;
+    - the offset is never more than 0.35 m;
+    - a jump of over 3 m at once (respawn) snaps.
+  - Landing dip: a hard landing dips the camera by up to 8 cm (1.4 cm for each m/s over 2.5 m/s), through a critically damped spring. The spring is stepped exactly, so it is the same at 30, 60 and 120 fps.
+  - `Shoulder` handles the switch: it glides in about 0.3 s.
+- **Shoulder switch:** the T key, or a new R / L "SIDE" button (top left, next to the sight button; it is in the layout editor and can be hidden). It mirrors the camera's side offset, aiming's extra step included. Aiming through the sight is unchanged.
+- **4× scope sensitivity:** a new slider in Settings → Aiming, `settings.scopeSens`.
+  - It defaults to `null`, which means aim sensitivity × 0.45: exactly the old behaviour, and it keeps following the aim slider.
+  - "Match the zoom" sets it back to that.
+  - The 0.45 is now one constant (`SCOPE_MATCH` in `src/settings.js`), used by both the game and the settings sheet.
+- **Collision:**
+  - Four rays the shape of the view's edges (left, right, above, below); the camera stops 0.25 m short of the nearest hit.
+  - Then `solids.roomFor()`, one pass over the faces near the camera, steps it up to 18 cm off any wall, ceiling or floor nearer than that. The step is taken only if the head can still see the new spot.
+  - The existing eased pull-out is kept.
+  - If the camera still ends up within 0.5 m of the head in third person, the head is hidden (with a 10 cm margin before it shows again, so it doesn't flicker), as aiming through the sight already did.
+- **Faster rays for everything (`src/world/solids.js`):** each face now stores its lowest point as well as its highest. In each grid cell the ray walk skips faces wholly above or below the heights the ray passes through there. Skipped faces are not marked as seen, so a later cell still tests them. Shots, the crosshair ray, line of sight and the camera all use this.
+
+### 6.3 Measured before and after
+
+Measured with headless Chromium at 844×390, Low graphics, 60 fps steps, by driving `__game`. "Main" is `origin/main`, served from a worktree.
+
+| | Main | Phase 4 |
+|---|---|---|
+| Camera move in the frame of a 14 cm step | 0.138 m | 0.029 m |
+| Jump: biggest change in the camera's speed between frames | 0.095 m/frame² | 0.070 |
+| Jump: camera rise (the body rises 0.95 m) | 0.95 m | 0.85 m |
+| 3 m fall: biggest change in the camera's speed between frames | 0.145 | 0.098 |
+| Landing dip: plain jump / 3 m fall | 0 / 0 | 5.2 cm / 8.5 cm, no overshoot |
+| Poses (of 160) with a wall within 10 cm of the camera | 19–25 | 8–13 |
+| Poses (of 160) with a wall within 5 cm of the camera | 10–17 | 5–9 |
+| Camera collision cost per frame inside the house (desktop CPU) | 191–206 µs | 97 µs |
+| One 3 m ray inside the house | about 65 µs | about 15 µs |
+
+The clearance figures are ranges over 2–3 runs, because where the body settles after being placed varies a little from run to run. All 24,000 test rays (`solid`, `cam` and `see` modes round both houses) gave identical distances on main and on Phase 4.
+
+### 6.4 Checks
+
+- `npm test`: 22 pass. That includes 8 new camera tests in `tests/camera.test.mjs`: standing still, jump lag, hard landing dip without bounce, no dip on a small hop, smooth stairs, teleport snap, ladder, and the shoulder glide.
+- `npx vite build`: clean.
+- Shoulder switch:
+  - the button on the phone moved the camera from 0.56 m right of the player to 0.54 m left, and the label changed to L;
+  - T did the same on the desktop.
+- 4× scope sensitivity, tested with real touch drags:
+  - the default ("matched") turns 0.081 rad for a 60 px drag, as before;
+  - 45% turns 2× that and 90% turns 4×;
+  - the red dot is unchanged.
+- The Phase 3 touch test reads the same: a 60 px slow drag turns 0.360 rad, 0.720 at 200%, and 0.381 on a flick.
+- No page errors on the phone or desktop profiles (the same two pre-existing WebGL / `THREE.Clock` warnings).
+
+### 6.5 Known issues and what's left
+
+- Some poses still put the camera within 5 cm of a wall: in tight corners, where stepping off one wall would take it through another, or out of the head's sight, the step is refused.
+- The landing dip and the height easing are tuned by numbers in `HEIGHT` (`src/player/camera.js`). They should be judged on a phone.
+- The shoulder choice isn't saved between visits; it starts on the right, as before.
+

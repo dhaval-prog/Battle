@@ -349,3 +349,4 @@ body.freelook #crosshair { opacity: 0; }
 #coords { position: fixed; z-index: 15; left: 50%; top: calc(4px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 2px 8px; border-radius: 6px; background: rgba(0,0,0,.35); color: rgba(255,255,255,.9); font: 600 11px/14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; text-shadow: 0 0 2px #000; cursor: copy; user-select: none; -webkit-user-select: none; }
 #grenadeTimer, .toast { top: calc(26px + env(safe-area-inset-top)); }
 body.touch #playHud .help.touch-only { top: calc(26px + env(safe-area-inset-top)); }
+#settings .linkbtn { display: inline; width: auto; min-height: 0; margin: 0 0 0 4px; background: none; border: 0; padding: 0; color: #9fd0ff; font: inherit; text-decoration: underline; cursor: pointer; }

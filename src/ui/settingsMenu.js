@@ -1,6 +1,6 @@
 // Gear button (top right) + settings sheet. Changing graphics reloads the
 // page so the right model and renderer setup are used from the start.
-import { settings, saveSettings } from '../settings.js';
+import { settings, saveSettings, SCOPE_MATCH } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
 export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
@@ -89,6 +89,18 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
   const showSens = () => { sens.value = Math.round(settings.aimSens * 100); sensVal.textContent = `${sens.value}%`; };
   showSens();
   sens.addEventListener('input', () => { settings.aimSens = sens.value / 100; saveSettings(); showSens(); });
+  // 4x scope: its own sensitivity; until it's set, the aim sensitivity slowed to match the zoom (and it
+  // follows the aim slider). "Match the zoom" puts it back to that.
+  const scope = sheet.querySelector('#scopeSens'), scopeVal = sheet.querySelector('#scopeSensVal');
+  const showScope = () => {
+    const v = settings.scopeSens ?? settings.aimSens * SCOPE_MATCH;
+    scope.value = Math.round(v * 100);
+    scopeVal.textContent = `${scope.value}%${settings.scopeSens == null ? ' (matched)' : ''}`;
+  };
+  showScope();
+  sens.addEventListener('input', showScope);
+  scope.addEventListener('input', () => { settings.scopeSens = scope.value / 100; saveSettings(); showScope(); });
+  sheet.querySelector('#scopeSensAuto').addEventListener('click', () => { settings.scopeSens = null; saveSettings(); showScope(); });
 
   // Button layouts: pick one of three, edit it in a full-screen editor, or put it back to default.
   const layoutNote = sheet.querySelector('#layoutNote');

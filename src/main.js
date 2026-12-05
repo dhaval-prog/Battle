@@ -32,12 +32,13 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { settings, saveSettings } from './settings.js';
+import { settings, saveSettings, SCOPE_MATCH } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
+import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
@@ -700,6 +701,7 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
   if (!keys.has(e.code) && e.code === 'KeyV') swapSight();
+  if (!keys.has(e.code) && e.code === 'KeyT') switchShoulder();
   if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
   if (!keys.has(e.code) && e.code === 'Digit1') gunTap('tommy');
   if (!keys.has(e.code) && e.code === 'Digit2') gunTap('pistol');
@@ -755,7 +757,10 @@ addEventListener('mousemove', (e) => {
 // Aim: 'tap' turns it on and off, 'hold' aims while held. Default: tap on phones, hold on a mouse.
 const aimHold = () => (settings.aimMode ?? (isTouch ? 'tap' : 'hold')) === 'hold';
 // Turning speed (Settings: look sensitivity), slower while aiming (Settings: aim sensitivity).
-const lookScale = () => (settings.lookSens ?? 1) * (ctl?.input.aim ? settings.aimSens * (ads > 0.5 ? SIGHTS[viewSight()].sens : 1) : 1);
+// Aiming: the aim sensitivity; looking down the 4x scope: the scope's own (Settings > Aiming), which by
+// default is the aim sensitivity slowed to match the zoom.
+const scopeSens = () => settings.scopeSens ?? settings.aimSens * SCOPE_MATCH;
+const lookScale = () => (settings.lookSens ?? 1) * (!ctl?.input.aim ? 1 : ads > 0.5 && viewSight() === '4x' ? scopeSens() : settings.aimSens * (ads > 0.5 ? SIGHTS[viewSight()].sens : 1));
 // A finger turning the camera (the empty right side, or one holding a button): quick flicks turn further
 // than slow drags (Settings: look acceleration; ui/touchmath.js), each finger measured on its own.
 const fingerLook = () => {
@@ -819,6 +824,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'heal') toggleHeal();
     else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
     else if (act === 'sight') swapSight();
+    else if (act === 'shoulder') switchShoulder();
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
     else if (act === 'swap') changeGun();
     else ctl.input[act] = true;
@@ -1131,7 +1137,7 @@ const SIGHTS = {
   // A red dot barely magnifies; the eye also sits back, up and right of the sight, so the
   // shoulder stays in view and the surroundings are easy to watch.
   red: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
-  '4x': { zoom: 4, sway: 1.6, sens: 0.45 },
+  '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH },
   // The pistol's own sights (the scopes are on the Thompson's receiver).
   iron: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
 };
@@ -1223,6 +1229,7 @@ function cutOut(model, box) {
 const _camDir = new THREE.Vector3(), _camSide = new THREE.Vector3(), _camFrom = new THREE.Vector3();
 const camRoom = {};
 let camDt = 1 / 60;
+const CAM_PROBES = [[-0.22, 0], [0.22, 0], [0, 0.16], [0, -0.16]], _camHits = new Float64Array(4), _camUp = new THREE.Vector3();
 function keepCamOut(from, cam, key = 'aim') {
   _camDir.subVectors(cam, from);
   const len = _camDir.length();
@@ -1230,11 +1237,36 @@ function keepCamOut(from, cam, key = 'aim') {
   _camDir.divideScalar(len);
   _camSide.set(-_camDir.z, 0, _camDir.x);
   if (_camSide.lengthSq() < 1e-6) _camSide.set(1, 0, 0); else _camSide.normalize();
-  const t3 = [-0.22, 0, 0.22].map((o) => solids.ray(_camFrom.copy(from).addScaledVector(_camSide, o), _camDir, len + 0.25, 'cam')).sort((x, y) => x - y);
-  const want = Math.min(len, Math.max(0.1, t3[1] - 0.25));
+  _camUp.crossVectors(_camSide, _camDir);
+  // Four rays the shape of the view's edges: left, right, above and below (three side by side before: a low
+  // ceiling, stairs overhead or a ledge under the camera went unseen). The camera stops short of the nearest hit,
+  // before the view's edge goes into it.
+  for (let i = 0; i < 4; i++) {
+    const [sx, sy] = CAM_PROBES[i];
+    _camFrom.copy(from).addScaledVector(_camSide, sx).addScaledVector(_camUp, sy);
+    _camHits[i] = solids.ray(_camFrom, _camDir, len + 0.25, 'cam');
+  }
+  const want = Math.min(len, Math.max(0.1, Math.min(..._camHits) - 0.25));
   const prev = camRoom[key] ?? want;
   const d = camRoom[key] = want < prev ? want : prev + (want - prev) * (1 - Math.exp(-5 * camDt));
   if (d < len) cam.copy(from).addScaledVector(_camDir, d);
+  pushOffWalls(cam, from);
+}
+// Walls beside, above, below or behind the camera that the rays from the head don't meet (the camera sliding
+// along a wall, a ceiling just over it): step it away from them, so the view's near edge (0.1 m from the eye,
+// about 0.11 m to each side) doesn't cut into them. Only where the head can still see the new spot.
+const CAM_ROOM = 0.18, _camPush = new THREE.Vector3(), _camTry = new THREE.Vector3();
+function pushOffWalls(cam, from) {
+  _camPush.set(0, 0, 0);
+  if (!solids.roomFor(cam, CAM_ROOM, _camPush)) return;
+  // (Faces on more than one side add up: no more than the room itself.)
+  if (_camPush.lengthSq() > CAM_ROOM * CAM_ROOM) _camPush.setLength(CAM_ROOM);
+  _camTry.copy(cam).add(_camPush);
+  // (Not through another wall: the head must still see the new spot.)
+  _camDir.subVectors(_camTry, from);
+  const len = _camDir.length();
+  if (len < 1e-4) return;
+  if (solids.ray(from, _camDir.divideScalar(len), len + 0.05, 'cam') > len + 0.04) cam.copy(_camTry);
 }
 function rayTarget(out, from, dir) {
   let d = Math.min(250, solids.ray(from, dir, 250, 'see'));
@@ -1256,9 +1288,14 @@ function hitMark(pellets = 1) {
 }
 
 // Runs after the character has moved (so the camera sits exactly behind the sight this frame).
+let camHugsHead = false;
 function placeCamera() {
   const vs = viewSight(), S = SIGHTS[vs];
-  hero.setFirstPerson(ads > 0.55 && !S.back); // the red-dot view sits behind the head
+  // (Also when a wall has pushed the camera up against the head: rather than a view of the inside of the head.
+  // A little apart to come back, so it doesn't flicker at the edge.)
+  const near = thirdPos.distanceTo(orbitCentre);
+  camHugsHead = ads < 0.3 && near < (camHugsHead ? TOO_CLOSE + 0.1 : TOO_CLOSE);
+  hero.setFirstPerson((ads > 0.55 && !S.back) || camHugsHead); // the red-dot view sits behind the head
   // Looking down the 4x scope: the scope picture replaces the rifle.
   const scoped = vs === '4x' && ads > 0.85;
   hero.hideRifle(scoped);
@@ -1345,7 +1382,19 @@ function updateFocus(dt) {
   hero.getCenter(focusTarget);
   focus.x += (focusTarget.x - focus.x) * (1 - Math.exp(-10 * dt));
   focus.z += (focusTarget.z - focus.z) * (1 - Math.exp(-10 * dt));
-  focus.y = hero.root.position.y;
+  // The height eases (stairs, jumps) and dips a little on a hard landing; climbing and falls are followed closely.
+  focus.y = ctl && mode === 'play'
+    ? camHeight.update(dt, hero.root.position.y, { grounded: ctl.grounded, climbing: !!ctl.move, vy: ctl.vy })
+    : (camHeight.reset(hero.root.position.y), hero.root.position.y);
+}
+const camHeight = new CameraHeight();
+// Which shoulder the camera looks over (T, or the shoulder button): the player stands left of the
+// crosshair (right shoulder, as usual) or right of it, to look round a corner on the left.
+const shoulder = new Shoulder();
+const shoulderEl = document.querySelector('[data-act="shoulder"] .sw-txt');
+function switchShoulder() {
+  shoulder.toggle();
+  if (shoulderEl) shoulderEl.textContent = shoulder.want > 0 ? 'R' : 'L';
 }
 
 // Where the player stands, at the top centre: X, height Y, Z (metres) and the way they face
@@ -1440,7 +1489,7 @@ function updatePlay(dt) {
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += (CAM.side + aim * 0.3 - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * 0.3) * shoulder.update(dt) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * 0.45); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = Math.max(aimFromCam.y, 0.3);
