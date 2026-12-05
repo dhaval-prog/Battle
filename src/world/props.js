@@ -234,18 +234,14 @@ export function layPuddles(scene, ground, { lite = false, renderer } = {}) {
     map: tex('puddle_color.jpg', true), roughnessMap: tex('puddle_rough.jpg'), roughness: 1, metalness: 0,
     normalMap: lite ? null : tex('puddle_normal.jpg'), aoMap: lite ? null : tex('puddle_ao.jpg'),
     color: 0xa89f92, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    envMapIntensity: 0.0,
+    envMapIntensity: 0.6,
   });
-  // Stylized: the colour map only sets where the water is; mud and water are flat colours.
+  // Water is darker than the mud round it, and never a perfect mirror (the sky light would show white).
   mat.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      // Cartoon mud: flat warm brown, and the water in it a flat dark blue-green (no sky glare).
-      // Crisp edges, like a painted shape.
-      // Water only in the wettest middle of the band; mud round it.
-      float wetK = smoothstep(0.55, 0.62, 1.0 - smoothstep(0.15, 0.6, roughnessFactor)) * smoothstep(0.8, 0.86, vColor.a);
-      diffuseColor.rgb = mix(vec3(0.055, 0.032, 0.013), vec3(0.01, 0.035, 0.045), wetK);
-      diffuseColor.a = smoothstep(0.4, 0.5, diffuseColor.a);
-      roughnessFactor = 1.0;`);
+      float wetK = 1.0 - smoothstep(0.15, 0.6, roughnessFactor);
+      diffuseColor.rgb *= mix(1.0, 0.45, wetK);
+      roughnessFactor = max(roughnessFactor, 0.22);`);
   };
   mat.customProgramCacheKey = () => 'puddles';
   const m = new THREE.Mesh(g, mat);
