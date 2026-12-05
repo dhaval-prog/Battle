@@ -26,7 +26,11 @@ const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 // Grenade throw timing in the toss animation (clip seconds): the right hand
 // reaches the belt at 0.45 s, the arm is drawn back at HOLD, lets go at RELEASE.
 const GRAB_T = 0.45, HOLD_T = 1.5, RELEASE_T = 1.82;
-const TOSS = { toss_grenade: { grab: GRAB_T, hold: HOLD_T, release: RELEASE_T }, prone_throw_grenade: PRONE_TOSS };
+// Thrown on the run (run_throw_grenade, rifle2.glb): started 0.6 s in, the right hand reaches the belt at
+// 1.2 s and lets go at 1.72 s, the legs running all the while (no waiting with the arm drawn back: holding
+// the button only shows the arc). The clip runs 3.27 m/s.
+const RUN_TOSS = { grab: 1.2, hold: null, release: 1.72, start: 0.6, speed: 3.27 };
+const TOSS = { toss_grenade: { grab: GRAB_T, hold: HOLD_T, release: RELEASE_T }, prone_throw_grenade: PRONE_TOSS, run_throw_grenade: RUN_TOSS };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // Mixamo clip name suffix for each of the 8 directions, clockwise from forward.
@@ -301,7 +305,7 @@ export class PlayerController {
       const t = a.time;
       if (!this._toss.grabbed && t >= T.grab) { this._toss.grabbed = true; this.onGrenadeGrab?.(); }
       if (!this._toss.released) {
-        if (inp.grenadeHeld && t >= T.hold) a.paused = true;
+        if (inp.grenadeHeld && T.hold !== null && t >= T.hold) a.paused = true;
         else if (a.paused && !inp.grenadeHeld) { a.paused = false; a.timeScale = 1.6; }
       }
       if (!this._toss.released && t >= T.release) { this._toss.released = true; this.onGrenadeRelease?.(); }
@@ -309,13 +313,16 @@ export class PlayerController {
 
     // ---- movement ------------------------------------------------------------------
     let mx = inp.moveX, my = inp.moveY;
+    // Throwing on the run: keep running straight ahead until the throw is over.
+    const runToss = this._toss?.clip === 'run_throw_grenade' && this.busy === 'run_throw_grenade';
+    if (runToss) { mx = 0; my = 1; }
     let amount = Math.min(1, Math.hypot(mx, my));
     // Bandaging: slow, and pulling the trigger stops it.
     if (this.healing) {
       if (inp.fire) this.cancelHeal();
       else if ((this.healing.t += dt) >= this.healing.dur) { this.healing = null; this.onHealDone?.(); }
     }
-    if (amount < 0.15 || this.busy) amount = 0;
+    if (amount < 0.15 || (this.busy && !runToss)) amount = 0;
     let moving = amount > 0;
 
     let gait = 'run';
@@ -323,6 +330,7 @@ export class PlayerController {
     else if (this.crouched) gait = 'crouch';
     else if (inp.aim || inp.walk || amount < 0.55) gait = 'walk';
     else if (inp.sprint || amount > 0.97) gait = 'sprint';
+    if (runToss) gait = 'run';
     if (gait === 'sprint' && (inp.fire || my < 0.3 || this.reloading || this.healing || inp.peek)) gait = 'run'; // sprint only forwards, not while shooting or reloading
     // Sprinting only with the hands empty: both guns put away (or none at all). With a gun in the hands, it's a run.
     if (gait === 'sprint' && !this.c.rifleGone && !this.c.holstered) gait = 'run';
@@ -360,7 +368,7 @@ export class PlayerController {
       const ang = Math.atan2(mx, my) + (this.facing - camYaw);
       dirName = DIRS[((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8];
       const aimSide = gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && this.c.has('strafe_aim_' + dirName);
-      const speed = (aimSide ? AIM_STRAFE.speed : SPEED[gait]) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
+      const speed = runToss ? RUN_TOSS.speed : (aimSide ? AIM_STRAFE.speed : SPEED[gait]) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
       this.solids?.push(root.position, this.crouched);
@@ -454,6 +462,7 @@ export class PlayerController {
     c.breathRate = 0.28 + this.exert * 0.55;
 
     // ---- animation ---------------------------------------------------------------------
+    this._moving = moving; this._gait = gait; this._dir = dirName; // for startGrenade (a throw on the run)
     if (this.busy) return;
     let clip;
     if (!this.grounded) {
@@ -558,12 +567,15 @@ export class PlayerController {
   // Pull out a grenade (returns false if the player can't right now).
   startGrenade() {
     if (!this.grounded || this.busy || this.reloading || this.healing || this.dead) return false;
-    const clip = this.prone && this.c.has('prone_throw_grenade') ? 'prone_throw_grenade' : 'toss_grenade'; // lying down: thrown from the ground
+    // Lying down: thrown from the ground. Running (or sprinting) forwards: thrown on the run.
+    const onRun = !this.prone && !this.crouched && this._moving && this._dir === 'forward' && (this._gait === 'run' || this._gait === 'sprint') && this.c.has('run_throw_grenade');
+    const clip = this.prone && this.c.has('prone_throw_grenade') ? 'prone_throw_grenade' : onRun ? 'run_throw_grenade' : 'toss_grenade';
     if (!this.prone) this.crouched = false;
     this._toss = { clip, grabbed: false, released: false };
     // Hand the rifle to the left hand now, while both hands are still on it.
     this.onGrenadeStart?.();
-    this._oneShot(clip, 0.2, 1.2, () => { this._toss = null; this.onGrenadeEnd?.(); });
+    this._oneShot(clip, 0.2, onRun ? 1 : 1.2, () => { this._toss = null; this.onGrenadeEnd?.(); });
+    if (onRun) this.c.actions[clip].time = RUN_TOSS.start;
     return true;
   }
 

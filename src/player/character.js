@@ -22,6 +22,7 @@ const PEEK_ANGLE = 0.38; // radians of sideways lean when peeking
 const SPINE_SHARE = [['Spine', 0.25], ['Spine1', 0.35], ['Spine2', 0.4]];
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 const _m1 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const _lg = { axis: new THREE.Vector3(), k: new THREE.Vector3(), t: new THREE.Vector3(), w: new THREE.Vector3() };
@@ -38,6 +39,14 @@ const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-ra
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // Rotate a bone by a world-space rotation q, keeping its children attached.
+// A bone's length in the world (Mixamo bones point along their own +Y, towards the next bone), turned
+// to point up: the axis to twist it about.
+function boneAxis(bone, out) {
+  out.set(0, 1, 0).applyQuaternion(bone.getWorldQuaternion(_qa));
+  return out.y < 0 ? out.negate() : out;
+}
+const _qa = new THREE.Quaternion();
+
 function rotateWorld(bone, q) {
   bone.parent.getWorldQuaternion(_q2);
   const inv = _q2.clone().invert();
@@ -218,6 +227,7 @@ export class Character {
   _measureThrow() {
     this._throwStand = new THREE.Vector3(-0.2, 1.75, 0.1);
     this._throwProne = new THREE.Vector3(-0.2, 0.75, 0.4);
+    this._throwRun = new THREE.Vector3(-0.2, 1.7, 0.3);
     this.proneAimOffset = 0;
     const hand = this.bones.RightHand;
     if (!hand) return;
@@ -233,6 +243,7 @@ export class Character {
     };
     at('toss_grenade', 1.82, this._throwStand);
     at('prone_throw_grenade', PRONE_TOSS.release, this._throwProne);
+    at('run_throw_grenade', 1.72, this._throwRun);
     if (at('prone_idle', 0) && this.rifle) {
       const g = this.barrelDir(new THREE.Vector3());
       this.proneAimOffset = Math.atan2(g.x, g.z) - this.root.rotation.y;
@@ -240,7 +251,7 @@ export class Character {
     this.play('idle', { fade: 0, restart: true });
     this.mixer.update(0);
   }
-  get throwOrigin() { return this.prone ? this._throwProne : this._throwStand; }
+  get throwOrigin() { return this.prone ? this._throwProne : this.currentName === 'run_throw_grenade' ? this._throwRun : this._throwStand; }
 
   // World rotation a bone had in the bind (T) pose, from the skin's inverse bind matrices.
   _restWorldQuat(name) {
@@ -468,9 +479,11 @@ export class Character {
     // Moving forward at an angle the hips turn into it: the spine turns 85% of it back, so the chest
     // and the gun stay on the crosshair (less as the aim's own yaw takes over), and the head looks
     // the way you go.
+    // The turn is a twist about each bone's own length: about the vertical instead, a spine leaning
+    // into a run would also tip sideways (the shoulders roll and the head drops).
     if (Math.abs(this.hipTwist) > 1e-3) {
       const back = -this.hipTwist * 0.85 * (1 - w.yaw);
-      for (const [n, share] of SPINE_SHARE) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(UP, back * share));
+      for (const [n, share] of SPINE_SHARE) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(this._turnAxis(this.bones[n]), back * share));
       this.model.updateMatrixWorld(true);
     }
     // ...and the head looks the way you are going (not while aiming or shooting): turned the rest of
@@ -479,8 +492,9 @@ export class Character {
     if (this._headTravel > 0.01 && Math.abs(this.hipTwist) > 1e-3 && this.bones.Head) {
       this.bones.Head.getWorldQuaternion(_q1).multiply(_q2.copy(this._restHead).invert());
       const f = _v3.set(0, 0, 1).applyQuaternion(_q1);
-      const dy = THREE.MathUtils.clamp(wrap(this.root.rotation.y + this.hipTwist - Math.atan2(f.x, f.z)), -0.9, 0.9) * this._headTravel;
-      for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(UP, dy * share));
+      // Only part of the way (a glance, not the whole 45°), about the neck's own length.
+      const dy = THREE.MathUtils.clamp(wrap(this.root.rotation.y + this.hipTwist - Math.atan2(f.x, f.z)), -0.9, 0.9) * this._headTravel * 0.45;
+      for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(this._turnAxis(this.bones[n]), dy * share));
       this.model.updateMatrixWorld(true);
     }
     this._settle(dt);
@@ -584,20 +598,36 @@ export class Character {
     this.model.updateMatrixWorld(true);
   }
 
-  // Turn the spine so the barrel points along `dir` (yaw first, then pitch).
+  // Turn the spine so the barrel points along `dir`. Turned by twisting each spine bone about its own
+  // length: about the vertical, a spine leaning into a run would also tip sideways, rolling the
+  // shoulders and dropping the head (lying down the vertical is right). A twist of a leaning spine also
+  // tilts the gun a little, so the turn and the raise are worked out together over a few passes, each
+  // aiming at the same end: the gun off the aim by (1 - weight) of where the clip had it.
   _aimUpperBody(dir, wYaw, wPitch) {
-    if (wYaw > 0.001) {
-      const g = this.barrelDir(_v3);
-      const dy = wrap(Math.atan2(dir.x, dir.z) - Math.atan2(g.x, g.z)) * wYaw;
-      for (const [n, share] of SPINE_SHARE) rotateWorld(this.bones[n], _q1.setFromAxisAngle(UP, dy * share));
-    }
-    if (wPitch > 0.001) {
-      const g = this.barrelDir(_v3);
-      const dp = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)) - Math.asin(THREE.MathUtils.clamp(g.y, -1, 1)), -1.2, 1.2) * wPitch;
-      const axis = _v4.crossVectors(g, UP).normalize(); // + angle raises the barrel
-      for (const [n, share] of SPINE_SHARE) rotateWorld(this.bones[n], _q1.setFromAxisAngle(axis, dp * share));
+    if (wYaw < 0.001 && wPitch < 0.001) return;
+    const yawErr = () => { const g = this.barrelDir(_v3); return wrap(Math.atan2(dir.x, dir.z) - Math.atan2(g.x, g.z)); };
+    const pitchErr = () => { const g = this.barrelDir(_v3); return Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)) - Math.asin(THREE.MathUtils.clamp(g.y, -1, 1)); };
+    const keepYaw = yawErr() * (1 - wYaw);
+    const p0 = pitchErr(), keepPitch = p0 - THREE.MathUtils.clamp(p0, -1.2, 1.2) * wPitch; // raised at most 1.2 rad
+    for (let pass = 0; pass < 5; pass++) {
+      const dy = wYaw > 0.001 ? yawErr() - keepYaw : 0;
+      if (Math.abs(dy) > 0.004) {
+        for (const [n, share] of SPINE_SHARE) rotateWorld(this.bones[n], _q1.setFromAxisAngle(this._turnAxis(this.bones[n]), dy * share));
+        this.model.updateMatrixWorld(true);
+      }
+      const dp = wPitch > 0.001 ? pitchErr() - keepPitch : 0;
+      if (Math.abs(dp) > 0.004) {
+        const axis = _v4.crossVectors(this.barrelDir(_v3), UP).normalize(); // + angle raises the barrel
+        for (const [n, share] of SPINE_SHARE) rotateWorld(this.bones[n], _q1.setFromAxisAngle(axis, dp * share));
+        this.model.updateMatrixWorld(true);
+      }
+      if (Math.abs(dy) <= 0.004 && Math.abs(dp) <= 0.004) break;
     }
   }
+
+  // The axis to turn a spine, neck or head bone left or right about: its own length (a twist), or the
+  // vertical when lying down.
+  _turnAxis(bone) { return this.prone ? UP : boneAxis(bone, _v5); }
 
   // Head (and neck) turn the rest of the way towards where we aim.
   _lookHead(dir, wHead) {
@@ -607,8 +637,8 @@ export class Character {
     const f = _v3.set(0, 0, 1).applyQuaternion(_q1);
     const dy = THREE.MathUtils.clamp(wrap(Math.atan2(dir.x, dir.z) - Math.atan2(f.x, f.z)), -0.7, 0.7) * wHead;
     const dp = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)) - Math.asin(THREE.MathUtils.clamp(f.y, -1, 1)), -0.5, 0.5) * wHead * 0.6;
-    rotateWorld(this.bones.Neck, _q1.setFromAxisAngle(UP, dy * 0.4));
-    rotateWorld(h, _q1.setFromAxisAngle(UP, dy * 0.6));
+    rotateWorld(this.bones.Neck, _q1.setFromAxisAngle(this._turnAxis(this.bones.Neck), dy * 0.4));
+    rotateWorld(h, _q1.setFromAxisAngle(this._turnAxis(h), dy * 0.6));
     const axis = _v4.set(f.x, 0, f.z).normalize().cross(UP).normalize();
     rotateWorld(h, _q1.setFromAxisAngle(axis, dp));
   }
