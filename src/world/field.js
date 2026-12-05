@@ -23,8 +23,9 @@ function grassTexture() {
 
 export function createField(scene, { size = 400, shadowSize = 2048, shadowExtent = 15, material = null } = {}) {
   scene.background = new THREE.Color(0x9cc4e4);
-  // A light haze: far trees and hills fade into the sky, which gives the forest depth.
-  scene.fog = new THREE.Fog(0x98c6dc, 24, 195); // (a touch of blue-green: distant trees go soft and cool)
+  // Haze: near things stay clear; from 10 m on they go soft and cool, the trees across the forest are
+  // pale blue-grey shapes and the far edge fades into the sky. It gives the forest its depth.
+  scene.fog = new THREE.Fog(0xa4c6dc, 10, 125);
 
   scene.add(new THREE.HemisphereLight(0xe4f0ff, 0x6b7a4a, 0.8));
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);

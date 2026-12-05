@@ -103,7 +103,7 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.4;
 // With the composer the sky gets tone-mapped too; a deeper blue lands on the same look.
-if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x8cbcd6); }
+if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x97bfd8); }
 
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.

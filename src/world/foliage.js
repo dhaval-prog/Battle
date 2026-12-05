@@ -76,7 +76,11 @@ export function foliageMaterial({ wind = 0.05, wrap = 0.55, rim = 0.3, map = lea
 // tips: light-green highlights on the leaves of a textured model (0..1, how strong): on the upper, sunlit
 // side of each branch, stronger towards the top, in uneven patches, keeping the texture's painted detail;
 // only where the texture is leaf green (not on the bark).
-export function foliagePatch(m, { wind = 0.05, wrap = 0.55, rim = 0.3, flowers = false, nearFade = 0, tips = 0, key = m.uuid } = {}) {
+// thin: a textured model whose instances carry `iLeaf` (0..1, how much of its foliage it keeps): the leaf-
+// green parts are thinned out in clumps (the lower branches first), down to a bare, dry tree at 0.
+// nearDark: trees close to the camera are this much darker and deeper (0..1), fading out by 45 m, so the
+// near ones stand out clear and dark against the hazy ones behind.
+export function foliagePatch(m, { wind = 0.05, wrap = 0.55, rim = 0.3, flowers = false, nearFade = 0, tips = 0, thin = false, nearDark = 0, key = m.uuid } = {}) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.fTime = foliageTime;
     sh.uniforms.fWind = { value: wind };
@@ -88,10 +92,12 @@ uniform float fWind;
 attribute float sway;
 varying float vFSway;
 varying vec3 vFLocal;
+${thin ? 'attribute float iLeaf;\nvarying float vFLeaf;' : ''}
 ${flowers ? 'attribute float flower;\nattribute float iFlower;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vFSway = sway;
 vFLocal = position;
+${thin ? 'vFLeaf = iLeaf;' : ''}
 {
   vec3 fBase = vec3(0.0);
   mat3 fRot = mat3(1.0);
@@ -108,7 +114,10 @@ vFLocal = position;
   ${flowers ? 'if (flower > 0.5 && iFlower < 0.5) transformed = vec3(0.0); // no flower on this tuft' : ''}
 }`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float fRim;\nvarying float vFSway;\nvarying vec3 vFLocal;')
+      .replace('#include <common>', `#include <common>\nuniform float fRim;\nvarying float vFSway;\nvarying vec3 vFLocal;\n${thin ? 'varying float vFLeaf;\n' + THIN_GLSL : ''}`)
+      .replace('#include <map_fragment>', thin ? `#include <map_fragment>
+if (fThinned(diffuseColor.rgb, vFLocal, vFLeaf)) discard;
+diffuseColor.rgb = fDry(diffuseColor.rgb, vFLeaf);` : '#include <map_fragment>')
       .replace('#include <emissivemap_fragment>', tips ? `{
   // Light-green highlights: where the texture is leaf green, on faces turned up to the sky, more towards the top.
   vec3 fc = diffuseColor.rgb;
@@ -132,11 +141,41 @@ vFLocal = position;
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= vec3(0.8, 0.97, 1.2);')
       // A warm rim where the plant's edge turns away from the eye.
       .replace('#include <opaque_fragment>', `outgoingLight += diffuseColor.rgb * vec3(1.0, 0.93, 0.55) * fRim * pow(1.0 - saturate(abs(dot(normal, geometryViewDir))), 3.0);
+${nearDark ? `{
+  // Near trees: clear, darker and a little deeper in colour; far ones are left to the haze.
+  float fN = 1.0 - smoothstep(6.0, 45.0, length(vViewPosition));
+  float fL = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
+  outgoingLight = mix(outgoingLight, mix(vec3(fL), outgoingLight, 1.18) * ${(1 - nearDark).toFixed(2)}, fN);
+}` : ''}
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => `foliage-${wrap}-${flowers}-${key}-${nearFade}-${tips}`;
+  m.customProgramCacheKey = () => `foliage-${wrap}-${flowers}-${key}-${nearFade}-${tips}-${thin}-${nearDark}`;
   return m;
 }
+
+// Thinning a textured tree (foliagePatch's `thin`): true where a leaf-green texel is dropped. Clumps go by
+// a 3D noise over the tree's own space (1 m tall), lower ones first; leaf 1 keeps all, 0 none.
+const THIN_GLSL = `
+float fHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float fNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(fHash(i), fHash(i + vec3(1, 0, 0)), f.x), mix(fHash(i + vec3(0, 1, 0)), fHash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(fHash(i + vec3(0, 0, 1)), fHash(i + vec3(1, 0, 1)), f.x), mix(fHash(i + vec3(0, 1, 1)), fHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+bool fThinned(vec3 c, vec3 p, float leaf) {
+  if (leaf > 0.995) return false;
+  if (c.r - c.b > 0.015 && c.r > c.g * 0.95) return false; // bark (brown) stays: the trunk and branches
+  if (leaf < 0.02) return true;
+  float n = fNoise(p * 16.0) * 0.65 + fNoise(p * 41.0) * 0.35; // clumps, with ragged edges
+  return n + (0.5 - p.y) * 0.3 > 0.5 + (leaf - 0.5) * 0.45; // keeps about that share of them
+}
+// Thinned trees are drier: the bark greyer, what's left of the needles duller.
+vec3 fDry(vec3 c, float leaf) {
+  float d = 1.0 - smoothstep(0.0, 0.7, leaf);
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  return mix(c, vec3(l) * vec3(1.12, 1.0, 0.88) * 1.1, d * 0.55);
+}`;
+export const THIN_GLSL_SRC = THIN_GLSL;
 
 // ---- building plant meshes ------------------------------------------------------------------------
 export class PlantBuilder {
