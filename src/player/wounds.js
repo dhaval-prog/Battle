@@ -142,7 +142,7 @@ float wNoise(vec2 p) {
   // (smaller). Call begin() first when making several in one go (skins the body once).
   begin() { this._skin(); this._fresh = true; }
 
-  // ok(x, y, z): whether a spot can be seen (not under the vest or the bag); if not, nothing is
+  // ok(x, y, z): whether a spot can be seen (optional); if not, nothing is
   // painted and null is returned.
   hit(from, towards, { kind = 'bullet', ok = null } = {}) {
     if (!this._fresh) this._skin();

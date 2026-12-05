@@ -8,13 +8,12 @@ import { settings, saveSettings, activeLayout } from '../settings.js';
 // Default centre of each button: r/b = px from the right/bottom edge, l/t =
 // px from the left/top edge (all inside the safe area), c = px from the middle of
 // the screen (- is left), or fx/fy = a fraction of the screen; d = its normal
-// diameter; h = hidden unless the player shows it in a layout (their actions
-// are also in the bag).
+// diameter; h = hidden unless the player shows it in a layout.
 //
 // The right thumb rests over Fire, near the bottom-right corner. Around it:
 // an inner arc (one small move) with Aim on the left and Crouch / Jump above,
 // an outer arc (a deliberate reach) with Reload and Grenade on the combat
-// side, and the rarely used Bandage furthest up, out of the way in a fight.
+// side, Change gun beyond them, and the rarely used Bandage furthest up, out of the way in a fight.
 // Every pair of buttons has at least 12 px between their edges.
 const DEFAULTS = {
   fire: { r: 70, b: 75, d: 86 },
@@ -24,15 +23,15 @@ const DEFAULTS = {
   prone: { r: 141, b: 222, d: 52 },
   reload: { r: 240, b: 75, d: 52 },
   grenade: { r: 222, b: 160, d: 52 }, // hold to aim, let go to throw
-  heal: { r: 70, b: 250, d: 48, h: true },
+  heal: { r: 70, b: 250, d: 48 },
   fireL: { fx: 0.18, fy: 0.4, d: 70 },
   peekL: { l: 30, t: 92, d: 40 },
   peekR: { l: 110, t: 92, d: 40 },
-  sight: { l: 190, t: 92, d: 40, h: true },
+  sight: { l: 190, t: 92, d: 40 }, // red dot / 4x scope
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
-  bag: { c: -127, b: 20, d: 40 }, // opens the bag (inventory): left of the health bar
+  swap: { r: 300, b: 135, d: 48 }, // change gun (M416 / M3 Super 90), beyond Reload and Grenade
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', prone: 'Prone', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', bag: 'Bag' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', prone: 'Prone', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', swap: 'Change gun' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {

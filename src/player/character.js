@@ -57,13 +57,13 @@ const SCOPE4X = { scale: 0.72, sink: 0.003 };
 // and where its grip is from the middle (metres, after turning), so it hangs like the rifle.
 // In the held frame (grip at the origin, barrel +Z, top +Y, metres): the muzzle, the left hand under
 // the fore-end (a little to its left, so the closed fingers wrap its side and clear the barrel), and the eye behind the bead along the top of the receiver.
-// Guns are never worn on the back: a gun not in the hands is packed in the bag (hidden, shown only
-// in the bag panel). Putting one away, it travels from the hands to the top of the bag and is gone
-// once it gets there; taking one out, it comes up out of the bag into the hands. BACK_SLOT: where
-// that is (grip, in the upper spine's frame; metres, +X is the left side): over the bag's opening.
-const BACK_SLOT = { m416: new THREE.Vector3(-0.03, 0.05, -0.2), shotgun: new THREE.Vector3(-0.03, 0.0, -0.2) };
-// How far along the way into the bag (0..1) a gun disappears.
-const INTO_BAG = 0.85;
+// Guns are never worn on the back: a gun not in the hands is put away (hidden). Putting one away,
+// it travels from the hands back over the right shoulder and is gone once it gets there; taking one
+// out, it comes from there into the hands. BACK_SLOT: where that is (grip, in the upper spine's
+// frame; metres, +X is the left side): just behind the shoulders.
+const BACK_SLOT = { m416: new THREE.Vector3(-0.12, 0.08, -0.16), shotgun: new THREE.Vector3(-0.12, 0.03, -0.16) };
+// How far along the way there (0..1) a gun disappears.
+const PUT_AWAY = 0.85;
 // The shotgun model is drawn this much smaller than its file: 80 cm long (the file is 1 m).
 export const SHOTGUN_SIZE = 0.8;
 // Drawing a gun or putting it away: the upper body leans a little towards the right shoulder.
@@ -111,28 +111,20 @@ for (const k of ['grip', 'muzzle', 'gripL', 'eye']) SHOTGUN[k].multiplyScalar(SH
 const FINGER_CURL = { Index: [0.75, 0.8, 0.5], Middle: [0.85, 0.85, 0.5], Ring: [0.9, 0.85, 0.5], Pinky: [0.95, 0.8, 0.5], Thumb: [0.1, 0.35, 0.3] };
 // Bandaging, in the upper spine's frame (metres; +X is the left side).
 const BAND = {
-  bag: new THREE.Vector3(-0.07, 0.22, -0.14), // right hand over the shoulder, into the top of the bag
-  bagPole: new THREE.Vector3(-1, 0.7, 0.2), // elbow up and out
+  pouch: new THREE.Vector3(-0.17, -0.36, 0.0), // right hand down to a pouch on the right hip
+  pouchPole: new THREE.Vector3(-1, 0, -0.6), // elbow out and back
   front: new THREE.Vector3(-0.06, 0.0, 0.3), // roll in front of the chest
   frontPole: new THREE.Vector3(-1, -0.9, -0.2), // elbow down and out
   leftHand: new THREE.Vector3(-0.07, 0.04, 0.33), // left forearm across the chest
   leftPole: new THREE.Vector3(1, -0.8, 0),
   radius: 0.1, // the right wrist circles the forearm this far out
-  slingPos: new THREE.Vector3(-0.03, 0.05, -0.2), // the rifle goes into the bag while bandaging (BACK_SLOT)
+  slingPos: new THREE.Vector3(-0.12, 0.08, -0.16), // the rifle is put away while bandaging (BACK_SLOT)
   slingLean: new THREE.Vector3(0, 0, -0.04), // barrel straight up at the sky (world up), tipped a touch off the back
   leftRest: new THREE.Vector3(0.2, -0.33, 0.06), // left hand down by the side while the right one reaches
   leftRestPole: new THREE.Vector3(0.3, 0, -1),
 };
 // The wrap's radius at the elbow and wrist end (metres).
 const WRAP = { rElbow: 0.041, rWrist: 0.034 };
-// Bag size on the back, in metres (the model is 31 x 38 x 20 cm and is stretched to fit).
-const BAG_SIZE = { width: 0.29, height: 0.38, depth: 0.15 };
-// Left shoulder strap of the bag, in the upper spine's frame (metres; the right one is mirrored).
-// It runs just outside the body: bag top, over the shoulder, down the chest, under the arm, bag corner.
-const STRAP_PATH = [
-  [0.085, 0.07, -0.085], [0.095, 0.135, -0.06], [0.1, 0.153, -0.005], [0.102, 0.122, 0.065],
-  [0.108, 0.055, 0.118], [0.125, -0.01, 0.16], [0.165, -0.06, 0.085], [0.15, -0.13, -0.03], [0.12, -0.17, -0.08],
-];
 // A 12 gauge shell (real size): red hull, brass head. Its axis is +Y, the brass at -Y.
 function makeShell() {
   const g = new THREE.Group();
@@ -143,56 +135,6 @@ function makeShell() {
   g.add(hull, head);
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   return g;
-}
-// A flat band along a curve, facing away from the middle of the chest.
-function strapGeometry(curve, width) {
-  const n = 48, pos = [], idx = [], uv = [];
-  const p = new THREE.Vector3(), t = new THREE.Vector3(), out = new THREE.Vector3(), side = new THREE.Vector3();
-  for (let i = 0; i <= n; i++) {
-    curve.getPointAt(i / n, p);
-    curve.getTangentAt(i / n, t);
-    out.set(p.x * 0.6, p.y + 0.02, p.z - 0.02).normalize();
-    out.addScaledVector(t, -out.dot(t)).normalize();
-    side.crossVectors(t, out).multiplyScalar(width / 2);
-    pos.push(p.x + side.x, p.y + side.y, p.z + side.z, p.x - side.x, p.y - side.y, p.z - side.z);
-    // u across the strap, v along it (one texture repeat per strap width).
-    const v = (i / n) * curve.getLength() / width;
-    uv.push(0, v, 1, v);
-    if (i < n) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-// Nylon webbing: a fine weave along the strap, darker hemmed edges and a line
-// of stitching near each edge (colour map + a matching bump map).
-let _webbing = null;
-function webbingTextures() {
-  if (_webbing) return _webbing;
-  const make = (draw) => {
-    const c = document.createElement('canvas');
-    c.width = 64; c.height = 64;
-    draw(c.getContext('2d'));
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 8;
-    return t;
-  };
-  const weave = (x, dark, light, edge, stitch) => {
-    x.fillStyle = dark; x.fillRect(0, 0, 64, 64);
-    for (let i = 0; i < 64; i += 2) { x.fillStyle = (i / 2) % 2 ? light : dark; x.fillRect(4, i, 56, 1); } // weft ribs
-    for (let i = 6; i < 58; i += 3) { x.fillStyle = 'rgba(0,0,0,.12)'; x.fillRect(i, 0, 1, 64); } // warp threads
-    x.fillStyle = edge; x.fillRect(0, 0, 4, 64); x.fillRect(60, 0, 4, 64); // hemmed edges
-    x.fillStyle = stitch;
-    for (let i = 0; i < 64; i += 8) { x.fillRect(7, i + 1, 2, 5); x.fillRect(55, i + 1, 2, 5); } // stitching
-  };
-  const map = make((x) => weave(x, '#3a3126', '#463b2e', '#2a231b', '#8a7b62'));
-  map.colorSpace = THREE.SRGBColorSpace;
-  const bump = make((x) => weave(x, '#606060', '#9a9a9a', '#404040', '#c8c8c8'));
-  return (_webbing = { map, bump });
 }
 const _b1 = new THREE.Vector3(), _b2 = new THREE.Vector3(), _b3 = new THREE.Vector3(), _b4 = new THREE.Vector3(), _b5 = new THREE.Vector3();
 const _b6 = new THREE.Vector3(), _b7 = new THREE.Vector3(), _b8 = new THREE.Vector3(), _b9 = new THREE.Vector3();
@@ -205,13 +147,13 @@ const _cl = { up: new THREE.Vector3(), side: new THREE.Vector3(), rail: new THRE
 export class Character {
   // opts.gun: a gun model (barrel +Z, origin at the pistol grip, 'muzzle' child).
   // opts.quality: 'high' adds skin/fabric shading.
-  // opts.bag: a bag model worn on the back (front +Z, centred); opts.scope: a
+  // opts.scope: a
   // red-dot sight for the rifle's top rail (barrel along -X, centred).
   // opts.scope4x: a 4x scope for the same rail (barrel along -X, centred);
   // opts.bandage: the roll used when healing.
   // opts.head: names of the meshes hidden in first person (inside the head);
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
-  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, bandage = null, shotgun = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
+  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, bandage = null, shotgun = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -309,11 +251,10 @@ export class Character {
     this._attachRifle(gun);
     if (gun && scope) this._attachScope(scope);
     if (gun && scope4x) this._attachScope4x(scope4x);
-    if (bag) this._attachBag(bag);
     this._setupBandage(bandage);
     this.setBackGun(shotgun);
     this._measureThrow();
-    // High graphics: sharp textures at glancing angles (cloth, bag).
+    // High graphics: sharp textures at glancing angles (cloth).
     if (quality === 'high') {
       this.root.traverse((o) => {
         if (!o.isMesh) return;
@@ -888,16 +829,16 @@ export class Character {
   }
   // Looking down the 4x scope, the view is the scope picture: hide the rifle.
   hideRifle(on) { this._rifleHidden = on; this._showRifle(); }
-  // The gun of the hands is seen unless it is on the ground, hidden for the scope, or in the bag
-  // (put away, or packed while bandaging; it disappears near the end of the way into the bag).
-  get rifleInBag() {
-    if (this._hol) return this._hol.on && this._hol.t >= 0.4 * INTO_BAG;
+  // The gun of the hands is seen unless it is on the ground, hidden for the scope, or put away
+  // (or while bandaging; it disappears near the end of its way over the shoulder).
+  get rifleAway() {
+    if (this._hol) return this._hol.on && this._hol.t >= 0.4 * PUT_AWAY;
     const b = this._band;
-    if (b) return b.abortT < 0 && b.t >= 0.4 * INTO_BAG && b.t < b.dur - 0.45;
+    if (b) return b.abortT < 0 && b.t >= 0.4 * PUT_AWAY && b.t < b.dur - 0.45;
     return this.rifleHand === 'holster' || this.rifleHand === 'sling';
   }
   _showRifle() {
-    const on = !this._rifleHidden && !this.rifleGone && !this.rifleInBag;
+    const on = !this._rifleHidden && !this.rifleGone && !this.rifleAway;
     if (this.rifle.visible !== on) this.rifle.visible = on;
   }
   // Where the rifle points (world direction).
@@ -917,18 +858,17 @@ export class Character {
 
   // Hit by something from `from` (world): torn cloth and blood where it lands. kind 'bullet':
   // one wound; 'blast': `count` fragment wounds on the side facing it.
-  // Only spots that can be seen count (not under the bag): a few tries each.
+  // A few tries each, for spots that can be seen.
   // A bullet goes through: an exit wound on the far side too (on the back, for a shot from in
   // front), so blood shows from behind as well as from the front.
   wound(from, { kind = 'bullet', count = 1 } = {}) {
     if (!this.wounds || !this._woundBones.length) return;
     this.wounds.begin();
-    const ok = this._coverTest();
     const type = kind === 'blast' ? 'shrapnel' : 'bullet';
     for (let i = 0; i < count; i++) {
       for (let tries = 0; tries < 8; tries++) {
         const to = this._woundSpot(_v3, kind === 'blast');
-        const at = this.wounds.hit(from, to, { kind: type, ok });
+        const at = this.wounds.hit(from, to, { kind: type });
         if (!at) continue;
         if (kind === 'bullet') {
           // Out through the far side: the first spot met coming back along the same line
@@ -936,30 +876,13 @@ export class Character {
           const d = _v4.subVectors(to, from).normalize();
           for (const depth of [0.9, 0.3, 0.18, 0.11]) {
             const back = d.clone().multiplyScalar(depth).add(at);
-            if (this.wounds.hit(back, at.clone().addScaledVector(d, 0.03), { kind: 'bullet', ok })) break;
+            if (this.wounds.hit(back, at.clone().addScaledVector(d, 0.03), { kind: 'bullet' })) break;
           }
         }
         break;
       }
     }
     this.wounds.end();
-  }
-
-  // Whether a body point (world) shows: not inside the bag.
-  _coverTest() {
-    let bagBox = null, bagInv = null;
-    if (this.bag?.visible) {
-      this.bag.updateMatrixWorld(true);
-      bagInv = this.bag.matrixWorld.clone().invert();
-      bagBox = new THREE.Box3();
-      this.bag.traverse((o) => { if (o.isMesh) { o.geometry.computeBoundingBox(); bagBox.union(o.geometry.boundingBox.clone().applyMatrix4(_m1.copy(bagInv).multiply(o.matrixWorld))); } });
-      bagBox.expandByScalar(bagBox.getSize(new THREE.Vector3()).length() * 0.03);
-    }
-    const p = new THREE.Vector3();
-    return (x, y, z) => {
-      if (bagBox && bagBox.containsPoint(p.set(x, y, z).applyMatrix4(bagInv))) return false;
-      return true;
-    };
   }
 
   setFirstPerson(on) {
@@ -1004,7 +927,7 @@ export class Character {
 
   // ---- bandaging ------------------------------------------------------------------------
   // The rifle goes on the back, the right hand reaches over the shoulder into
-  // the bag for a roll, the left forearm comes up and the roll is wound round
+  // the pouch on the right hip for a roll, the left forearm comes up and the roll is wound round
   // it, then the rifle comes back to the hands. Arms are placed with IK on top
   // of whatever the legs are doing. Targets are in the upper spine's frame
   // (metres: +Y up, +Z out of the chest, +X to the left).
@@ -1053,8 +976,8 @@ export class Character {
     this.model.updateMatrixWorld(true);
     spine.attach(this.rifle); // keeps its place; it now moves with the body (already there if on the back)
     this.rifleHand = 'sling';
-    const bagAt = BAND.bag, bagPole = BAND.bagPole;
-    this._band = { t: 0, dur, abortT: -1, bagAt, bagPole, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
+    const pouchAt = BAND.pouch, pouchPole = BAND.pouchPole;
+    this._band = { t: 0, dur, abortT: -1, pouchAt, pouchPole, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
     this._wrap.sleeve.visible = false;
     this._wrap.hold = 0;
   }
@@ -1088,7 +1011,7 @@ export class Character {
     const aborting = b.abortT >= 0;
     const fade = aborting ? 1 - ss(0, 0.3, T - b.abortT) : 1; // everything eases back when cancelled
 
-    // Key times (s): reach into the bag, bring the roll round, wind, put the arms down.
+    // Key times (s): reach into the pouch, bring the roll round, wind, put the arms down.
     const wrapStart = 1.3, wrapEnd = D - 0.65;
     const wR = Math.min(ss(0.1, 0.45, T), 1 - ss(D - 0.55, D - 0.2, T)) * fade;
     const wL = Math.min(ss(0.05, 0.35, T), 1 - ss(D - 0.55, D - 0.15, T)) * fade;
@@ -1100,10 +1023,10 @@ export class Character {
     const lp = _b6.lerpVectors(Dir(BAND.leftRestPole, _b2), Dir(BAND.leftPole, _b5), lift).normalize();
     this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, lt, lp, wL);
 
-    // Right hand: into the bag, out to the front, then round and round the left forearm.
+    // Right hand: into the hip pouch, out to the front, then round and round the left forearm.
     const reach = ss(0.8, 1.3, T);
-    const target = _b4.lerpVectors(P(b.bagAt, _b2), P(BAND.front, _b5), reach);
-    const pole = _b6.lerpVectors(Dir(b.bagPole, _b2), Dir(BAND.frontPole, _b5), reach).normalize();
+    const target = _b4.lerpVectors(P(b.pouchAt, _b2), P(BAND.front, _b5), reach);
+    const pole = _b6.lerpVectors(Dir(b.pouchPole, _b2), Dir(BAND.frontPole, _b5), reach).normalize();
     const winding = ss(wrapStart - 0.15, wrapStart + 0.1, T) * (1 - ss(wrapEnd, wrapEnd + 0.2, T));
     if (winding > 0) {
       const e = this.bones.LeftForeArm.getWorldPosition(_b2), w = this.bones.LeftHand.getWorldPosition(_b5);
@@ -1118,7 +1041,7 @@ export class Character {
     }
     this._armIK(this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand, target, pole, wR);
 
-    // The roll: in the right hand from the bag until it is used up.
+    // The roll: in the right hand from the pouch until it is used up.
     const holding = !aborting && T > 0.78 && T < wrapEnd + 0.05;
     if (holding && this.bandageRoll.parent !== this.handR) this.holdInRightHand(this.bandageRoll);
     this.bandageRoll.visible = holding;
@@ -1145,7 +1068,7 @@ export class Character {
     }
   }
 
-  // Where a gun goes into the bag (BACK_SLOT), barrel up. Default: the gun of the hands.
+  // Where a gun is put away (BACK_SLOT), barrel up. Default: the gun of the hands.
   _slingPose(sc, gun = this.rifle) {
     const name = gun?.userData.gun;
     // Barrel at the sky: world up seen from the spine (so it stays upright however the body leans);
@@ -1160,8 +1083,8 @@ export class Character {
     const pos = (BACK_SLOT[name] ?? BAND.slingPos).clone();
     return { pos: pos.divideScalar(sc), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)), scale: new THREE.Vector3().setScalar(1 / sc) };
   }
-  // ---- the second gun, and putting the gun of the hands away: both into the bag ---------------
-  // The second gun (shotgun) is packed in the bag. null takes it away.
+  // ---- the second gun, and putting the gun of the hands away --------------------------------
+  // The second gun (shotgun) is carried put away (hidden). null takes it away.
   setBackGun(model) {
     const spine = this.bones.Spine2;
     if (!spine) return;
@@ -1190,7 +1113,7 @@ export class Character {
       if (fore) this.backGun.userData.fore = this._slider(fore);
       this.backGun.userData.saddle = this._buildSaddle(this.backGun);
     }
-    this._backHas = !!model && this.backGun.children.length > 0; // carried (on the back or in the bag)
+    this._backHas = !!model && this.backGun.children.length > 0; // carried (put away)
     this._poseBackGun();
   }
   get hasBackGun() { return !!this._backHas; }
@@ -1274,11 +1197,8 @@ export class Character {
     this.backGun.add(tube);
     return part;
   }
-  // The second gun is packed in the bag while the gun of the hands takes the place on the back
-  // (put away, or slung while bandaging).
-
-  // ---- two guns: one in the hands (or on the back with the hands empty), one on the back ------
-  // `this.rifle` is the gun of the hands slot, `this.backGun` the one on the right of the back;
+  // ---- two guns: one in the hands (or put away with the hands empty), the other put away ----
+  // `this.rifle` is the gun of the hands slot, `this.backGun` the other one;
   // they trade places. A gun on the ground leaves its slot empty (rifleGone / backGun hidden).
   get activeGun() { return this.rifleGone ? null : this.rifle.userData.gun; }
   // Where a gun is: 'hand' (in the hands or put on the back with the hands empty), 'back', 'ground'.
@@ -1350,13 +1270,13 @@ export class Character {
     this._swayQ.setFromEuler(_e1.set(w.x, 0, w.z));
   }
 
-  // The second gun: packed in the bag (hidden). Only seen while it goes from the hands into the
-  // bag (swapping guns), until it is most of the way there.
+  // The second gun: put away (hidden). Only seen while it goes from the hands over the shoulder
+  // (swapping guns), until it is most of the way there.
   _poseBackGun(dt = 0) {
     const g = this.backGun;
     if (!g) return;
     const st = this._stow;
-    const moving = this._backHas && st && st.obj === g && (st.t += dt) < 0.4 * INTO_BAG;
+    const moving = this._backHas && st && st.obj === g && (st.t += dt) < 0.4 * PUT_AWAY;
     g.visible = !!moving;
     if (!moving) { if (st?.obj === g) this._stow = null; return; }
     const p = this._slingPose(this.bones.Spine2.getWorldScale(_b1).x, g);
@@ -1640,60 +1560,6 @@ export class Character {
     }
     return true;
   }
-  // The bag sits on the upper back, flap outwards, worn on both shoulders,
-  // and follows the spine. Everything here is in the upper spine bone's own
-  // frame, in metres: +Y up the spine, +Z out of the chest, +X to the left.
-  _attachBag(bag) {
-    const spine = this.bones.Spine2;
-    if (!spine) return;
-    this.play('idle', { fade: 0, restart: true });
-    this.mixer.update(0);
-    this.root.updateMatrixWorld(true);
-    const pack = new THREE.Group();
-    pack.scale.setScalar(1 / spine.getWorldScale(new THREE.Vector3()).x);
-    spine.add(pack);
-
-    const b = bag.clone();
-    b.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    // Flap to the back, top leaning back a little to follow the shoulder blades.
-    b.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.2).multiply(new THREE.Quaternion().setFromAxisAngle(UP, Math.PI));
-    const box = new THREE.Box3().setFromObject(bag);
-    const size = box.getSize(new THREE.Vector3());
-    b.scale.set(BAG_SIZE.width / size.x, BAG_SIZE.height / size.y, BAG_SIZE.depth / size.z);
-    // Back panel 2.5 cm behind the shoulder blades' line, whatever the depth.
-    b.position.set(0, -0.07, -0.055 - BAG_SIZE.depth / 2);
-    pack.add(b);
-    this._bagModel = b;
-
-    // Two padded straps: from the top of the bag over each shoulder, down the
-    // chest, and back under the arm to the bag's lower corner.
-    const web = webbingTextures();
-    const mat = new THREE.MeshStandardMaterial({ map: web.map, bumpMap: web.bump, bumpScale: 1.5, roughness: 0.92, side: THREE.DoubleSide });
-    // Plastic side-release buckle on the chest, and a metal slider lower down.
-    const buckleMat = new THREE.MeshStandardMaterial({ color: 0x1b1b1a, roughness: 0.55 });
-    const sliderMat = new THREE.MeshStandardMaterial({ color: 0x77736a, roughness: 0.35, metalness: 0.8 });
-    const buckleGeo = new THREE.BoxGeometry(0.05, 0.034, 0.009);
-    const sliderGeo = new THREE.BoxGeometry(0.05, 0.012, 0.006);
-    for (const sx of [1, -1]) {
-      const pts = STRAP_PATH.map(([x, y, z]) => new THREE.Vector3(x * sx, y, z));
-      const curve = new THREE.CatmullRomCurve3(pts);
-      const strap = new THREE.Mesh(strapGeometry(curve, 0.042), mat);
-      strap.castShadow = true;
-      pack.add(strap);
-      for (const [at, geo, m] of [[0.47, buckleGeo, buckleMat], [0.6, sliderGeo, sliderMat]]) {
-        const piece = new THREE.Mesh(geo, m);
-        const p = curve.getPointAt(at), t = curve.getTangentAt(at);
-        const out = new THREE.Vector3(p.x * 0.6, p.y + 0.02, p.z - 0.02).normalize();
-        out.addScaledVector(t, -out.dot(t)).normalize();
-        piece.position.copy(p).addScaledVector(out, 0.004);
-        piece.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(t, out), t, out));
-        piece.castShadow = true;
-        pack.add(piece);
-      }
-    }
-    this.bag = pack;
-  }
-
   _attachRifle(gun) {
     const model = this.model;
     const { RightHand: handR, LeftHand: handL, RightHandMiddle1: fingersR, LeftHandMiddle1: fingersL } = this.bones;

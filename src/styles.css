@@ -88,13 +88,6 @@ body.touch .clips button, body.touch #panel .wrap button { font-size: 14px; padd
 .act.cancel.hot { background: #e0301e; --s: 1.25; }
 #grenadeTimer { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); color: #fff; font: 700 18px/1 system-ui, sans-serif; background: rgba(170,24,16,.6); border: 1px solid rgba(255,140,120,.7); padding: 4px 10px; border-radius: 12px; pointer-events: none; font-variant-numeric: tabular-nums; }
 #grenadeTimer.low { background: #e0301e; }
-/* Pick up: a small dark box for each thing on the ground close by, right of the middle. */
-#pickups { position: fixed; left: calc(50% + 70px); top: 50%; z-index: 20; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
-#pickups .pickup { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 0 !important; padding: 6px 12px 7px !important; border-radius: 3px; border: 1px solid rgba(255,255,255,.35); border-left: 3px solid #f8af2c;
-  background: rgba(20,23,26,.82); color: #fff; font-family: 'Saira Condensed', 'Arial Narrow', sans-serif; text-align: left; cursor: pointer; pointer-events: auto; touch-action: none; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
-#pickups .pk-what { font-size: 11px !important; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #b8bdc2; line-height: 1; }
-#pickups .pk-act { font-size: 17px; font-weight: 700; letter-spacing: .03em; line-height: 1.05; }
-#pickups .pickup:active { transform: scale(.96); background: rgba(40,44,48,.9); }
 body.grenade-aim #crosshair { color: #ff5a3c; }
 body.touch #playHud .help.touch-only { bottom: auto; top: calc(14px + env(safe-area-inset-top)); }
 @media (max-height: 500px) {
@@ -356,67 +349,16 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 #sight.x4 .s-ammo { top: calc(var(--y) + 18vmin); }
 
 /* Free look (eye) button, top right. */
-.act.eye, .act.bagbtn { color: #fff; }
-.act.eye svg, .act.bagbtn svg { width: 24px; height: 24px; }
+.act.eye, .act.swapgun { color: #fff; }
+.act.eye svg, .act.swapgun svg { width: 24px; height: 24px; }
+/* Gun change: the gun it switches to, under the icon. */
+.act.swapgun { flex-direction: column; gap: 0; }
+.act.swapgun small { font: 700 9px/1 system-ui, sans-serif; letter-spacing: .03em; margin-top: 1px; }
 .act.eye.on { background: rgba(255, 214, 110, .9); color: #1a1a14; }
 body.freelook #crosshair { opacity: 0; }
 .toast { position: fixed; z-index: 40; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); max-width: min(90vw, 520px); padding: 10px 16px; border-radius: 10px; background: rgba(15,20,15,.88); color: #fff; font: 500 13px/1.35 system-ui, sans-serif; text-align: center; transition: opacity .5s; pointer-events: none; }
 .toast.out { opacity: 0; }
 
-/* ---- the bag (inventory) ---- */
-@font-face { font-family: 'Saira Condensed'; font-weight: 600; font-display: swap; src: url('/fonts/saira-condensed-600.woff2') format('woff2'); }
-@font-face { font-family: 'Saira Condensed'; font-weight: 700; font-display: swap; src: url('/fonts/saira-condensed-700.woff2') format('woff2'); }
-#inventory { position: fixed; inset: 0; z-index: 40; display: flex; justify-content: center; align-items: flex-end; padding-bottom: calc(12px + env(safe-area-inset-bottom));
-  background: rgba(8,10,12,.28); -webkit-backdrop-filter: blur(9px) saturate(.85); backdrop-filter: blur(9px) saturate(.85);
-  --k: min(80vw, 900px); font-family: 'Saira Condensed', 'Arial Narrow', sans-serif; color: #fff; touch-action: none; user-select: none; -webkit-user-select: none; }
-#inventory.hidden { display: none; }
-body.bag-open #crosshair, body.bag-open #hitDirs { visibility: hidden; }
-.inv-panel { position: relative; display: flex; align-items: stretch; background: rgba(30,34,37,.94); border: 1px solid #3a3f44; border-radius: 3px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
-.inv-group { padding: calc(var(--k) * .011) calc(var(--k) * .012) calc(var(--k) * .013); }
-.inv-group + .inv-group { border-left: 2px solid #3a3f44; }
-.inv-group h3 { margin: 0 0 calc(var(--k) * .008); font-weight: 600; font-size: calc(var(--k) * .021); line-height: 1; letter-spacing: .06em; text-transform: uppercase; color: #a5aaae; }
-.inv-row { display: flex; gap: calc(var(--k) * .007); }
-.inv-tile { --w: calc(var(--k) * .062); position: relative; width: var(--w); height: calc(var(--k) * .083); padding: 0; display: flex; flex-direction: column; border: 1px solid #4a4d52; border-radius: 3px; overflow: hidden; background: #313236; color: inherit; font: inherit; text-align: center; cursor: default; }
-.inv-tile.wide { --w: calc(var(--k) * .12); }
-button.inv-tile, body.touch button.inv-tile { cursor: pointer; padding: 0; min-height: 0; font-size: inherit; -webkit-tap-highlight-color: transparent; }
-.inv-tile .inv-img { flex: 1; min-height: 0; display: grid; place-items: center; padding: 4% 6%; }
-.inv-tile .inv-img img, .inv-tile .inv-img svg { max-width: 100%; max-height: 100%; width: auto; height: 100%; object-fit: contain; filter: drop-shadow(0 2px 2px rgba(0,0,0,.45)); }
-.inv-tile.wide .inv-img img { width: 100%; height: auto; }
-.inv-tile .inv-lbl { height: calc(var(--k) * .024); display: flex; align-items: center; justify-content: center; gap: .3em; background: #3b3c3f; border-top: 1px solid #55585d;
-  font-weight: 700; font-size: calc(var(--k) * .019); line-height: 1; letter-spacing: .03em; color: #fff; }
-.inv-tile .inv-lbl svg { width: 1em; height: 1em; }
-/* Colours: gold (common supplies), blue, purple, plain grey; every coloured tile has the contour pattern. */
-.inv-tile.gold { background: var(--topo), linear-gradient(160deg, #b67a2c, #8f571c 70%); border-color: #a86f2a; }
-.inv-tile.blue { background: var(--topo), linear-gradient(160deg, #25406a, #1f3149 70%); border-color: #2f5283; }
-.inv-tile.purple { background: var(--topo), linear-gradient(160deg, #4a3866, #352b44 70%); border-color: #79559b; box-shadow: inset 0 0 0 1px rgba(201,179,240,.35); }
-.inv-tile.gold, .inv-tile.blue, .inv-tile.purple { background-size: 200% auto, cover; background-position: 30% 20%, 0 0; }
-.inv-tile.empty { background: #212224; border-color: #34363a; }
-/* Highlight (pointer over / pressed): white label with dark text and a marker under the tile. */
-button.inv-tile:hover .inv-lbl, button.inv-tile:active .inv-lbl, button.inv-tile:focus-visible .inv-lbl { background: #fff; color: #2b2b2b; border-top-color: #fff; }
-button.inv-tile:active { transform: scale(.96); }
-button.inv-tile:focus { outline: none; }
-.inv-tile.off .inv-img { opacity: .45; }
-.inv-tile.held { border-color: #ffd28a; box-shadow: inset 0 0 0 1px #ffd28a; } /* the gun in the hands */
-.inv-tile.used-up { opacity: .5; }
-.inv-tile.hidden { display: none; }
-.inv-tag { position: absolute; top: 4px; right: 5px; font-weight: 700; font-size: calc(var(--k) * .014); line-height: 1; color: #ffd28a; }
-.inv-dots { position: absolute; top: calc(var(--k) * .006); right: calc(var(--k) * .007); display: flex; gap: calc(var(--k) * .003); }
-.inv-dots i { width: calc(var(--k) * .01); height: calc(var(--k) * .01); border-radius: 50%; background: #f8af2c; box-shadow: 0 0 0 1.5px #8a5a12; }
-/* An item no longer there (dropped, used up, or on the ground): an empty slot. */
-.inv-tile.gone { background: #212224 !important; border-color: #34363a !important; box-shadow: none !important; cursor: default; }
-.inv-tile.gone > * { visibility: hidden; }
-/* Long press: the tile lifts and a copy follows the finger; out of the panel, it is dropped. */
-.inv-tile { touch-action: none; -webkit-user-drag: none; -webkit-touch-callout: none; }
-.inv-tile img { -webkit-user-drag: none; pointer-events: none; }
-.inv-tile.lifted { opacity: .35; }
-.inv-tile[data-slot="gun1"] .inv-tag, .inv-tile[data-slot="gun2"] .inv-tag { left: 5px; right: auto; }
-.inv-ghost { position: fixed; z-index: 50; margin: 0; pointer-events: none; transform: scale(1.08) rotate(-3deg); box-shadow: 0 8px 24px rgba(0,0,0,.6) !important; opacity: .95; }
-/* Portrait: the groups stack, bigger tiles. */
-@media (orientation: portrait) {
-  #inventory { --k: min(185vw, 900px); }
-  .inv-panel { flex-direction: column; }
-  .inv-group + .inv-group { border-left: 0; border-top: 2px solid #3a3f44; }
-}
 
 /* Where the player stands, at the top centre (tap to copy). */
 #coords { position: fixed; z-index: 15; left: 50%; top: calc(4px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 2px 8px; border-radius: 6px; background: rgba(0,0,0,.35); color: rgba(255,255,255,.9); font: 600 11px/14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; text-shadow: 0 0 2px #000; cursor: copy; user-select: none; -webkit-user-select: none; }
