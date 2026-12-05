@@ -21,6 +21,20 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
   sheet.querySelector('#settingsClose').addEventListener('click', () => open(false));
   sheet.addEventListener('click', (e) => { if (e.target === sheet) open(false); });
 
+  // Player (character): loads a different model, so the game reloads, like Graphics.
+  const chars = sheet.querySelectorAll('[data-character]');
+  chars.forEach((o) => {
+    o.classList.toggle('active', o.dataset.character === settings.character);
+    o.addEventListener('click', () => {
+      if (o.dataset.character === settings.character) return;
+      settings.character = o.dataset.character;
+      saveSettings();
+      chars.forEach((c) => c.classList.toggle('active', c === o));
+      document.getElementById('charNote').textContent = 'Applying…';
+      setTimeout(() => location.reload(), 150);
+    });
+  });
+
   // Camera: applies straight away, no reload.
   const cams = sheet.querySelectorAll('[data-camera]');
   const markCam = () => cams.forEach((o) => o.classList.toggle('active', o.dataset.camera === settings.camera));

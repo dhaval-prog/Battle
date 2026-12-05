@@ -72,6 +72,9 @@ const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium'
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
 const HD = FULL; // the detailed bag (2048 textures)
+// The player's body (Settings > Player). The Rock plays the soldier's animations (tools/pack-character.mjs)
+// and wears no helmet or body armour; the CPU soldier stays the soldier.
+const ROCK = settings.character === 'rock';
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // Pixels drawn per screen pixel: High on a phone 1.5 (desktop 2), Low 1. Medium starts at 1.5 and moves between
 // 1 and 1.75 to hold the frame rate (dynamicResolution, below).
@@ -375,7 +378,7 @@ loader.loadAsync(LITE_MAP ? '/models/pine-forest-lite.glb' : '/models/pine-fores
 }
 
 Promise.all([
-  loader.loadAsync(FULL ? '/models/soldier.glb' : '/models/soldier-lite.glb', setPct),
+  loader.loadAsync(FULL ? '/models/soldier.glb' : '/models/soldier-lite.glb', ROCK ? undefined : setPct),
   // M416 (falls back to the simple box rifle if it can't load).
   loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
@@ -390,13 +393,16 @@ Promise.all([
   loader.loadAsync('/models/shotgun.glb').then((g) => { const m = g.scene.getObjectByName('shotgun') || g.scene; m.scale.multiplyScalar(SHOTGUN_SIZE); return m; }).catch(() => null),
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
-]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun, proneClips]) => {
+  ROCK ? loader.loadAsync(FULL ? '/models/rock.glb' : '/models/rock-lite.glb', setPct) : null,
+]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun, proneClips, rock]) => {
   gltf.animations.push(...prepareProneClips(proneClips));
   // The CPU soldier's body: a copy of the soldier taken before the player's gear goes on, with its own
   // materials (its wounds are its own).
   const enemyBody = cloneSkinned(gltf.scene);
   enemyBody.traverse((o) => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone(); });
-  hero = new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: FULL ? 'high' : 'low' });
+  hero = ROCK
+    ? new Character({ scene: rock.scene, animations: gltf.animations }, { gun, bag, scope, scope4x, bandage, shotgun, sheen: 0, quality: FULL ? 'high' : 'low' })
+    : new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: FULL ? 'high' : 'low' });
   const armourPics = armour ? gearPictures(armour) : {};
   // What a dropped item looks like on the ground.
   lootModels = { helmet, gun, shotgun, grenade: grenadeModel, bandage, red: scope, '4x': scope4x, arm1: armourPics.vest, arm2: armourPics.vest && armourPics.gloves ? (() => {
@@ -1065,7 +1071,7 @@ function pickUp(id) {
   if (!it) return;
   // Can't take it just now (e.g. the helmet while one is still being handled): leave it there.
   if (it.kind === 'helmet' && (!hero.helmetGone || hero.helmetBusy)) return;
-  if (it.kind === 'armour' && hero.armourLevel && armourBag.spare) return;
+  if (it.kind === 'armour' && (!hero.vest || (hero.armourLevel && armourBag.spare))) return; // (a body without armour can't wear it)
   if ((it.kind === 'gun1' || it.kind === 'gun2') && (hero.gunPlace(it.kind === 'gun1' ? 'm416' : 'shotgun') !== 'ground' || hero.bandaging)) return;
   if (it.kind === 'sight' && spareSight) return;
   loot.take(id);

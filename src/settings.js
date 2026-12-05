@@ -8,14 +8,15 @@ const KEY = 'battle.settings';
 // aimMode: 'tap' | 'hold' (null = tap on phones, hold with a mouse); aimSens:
 // turning speed while aiming (share of the normal speed); aimView: 'sight'
 // (first person through the red dot) | 'shoulder' (zoom behind the player);
-// dotColor: 'red' | 'green' | 'yellow'; sight: on the rifle, 'red' (red dot) | '4x'.
-const defaults = { graphics: 'high', camera: 'shoulder', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, aimView: 'sight', dotColor: 'red', sight: 'red', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+// dotColor: 'red' | 'green' | 'yellow'; sight: on the rifle, 'red' (red dot) | '4x';
+// character: the player's body, 'soldier' | 'rock'.
+const defaults = { graphics: 'high', camera: 'shoulder', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'soldier', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.
 if (saved.layout && !saved.layouts) saved.layouts = [saved.layout, {}, {}];
 delete saved.layout;
-delete saved.character; // there was a character choice (Soldier / S.W.A.T.) for a while
+if (saved.character === 'swat') delete saved.character; // the S.W.A.T. character is gone
 export const settings = { ...defaults, ...saved };
 if (!Array.isArray(settings.layouts) || settings.layouts.length !== 3) settings.layouts = [{}, {}, {}];
 settings.slot = Math.min(2, Math.max(0, settings.slot | 0));
