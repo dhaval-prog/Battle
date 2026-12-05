@@ -1,19 +1,21 @@
-// Bushes from the Bush pack (tools/pack-anime.mjs: 28 plants, "bush-<n>": leafy bushes, grass clumps on
-// moss, mossy mounds), one picked at random for each spot, turned and sized at random (the same every load):
+// Bushes, made in code in the forest's stylized look (world/foliage.js): soft, rounded clouds of leaves,
+// in five kinds (round shrub, tall bush, wide low bush, small bush, flowering bush), one picked at random
+// for each spot, turned and sized at random (the same every load):
 //  - in the forest, where its pine cards and young trees stood (tools/pack-forest.html lists them in the
 //    ground's userData.shrubs), but none on a tower's pads;
 //  - in a ring all round the forest, up to the border (layout.js), where the pine trees used to be: none
 //    beside or behind the houses, nor in front of their doors.
-// Each kind of plant is one instanced mesh. The leafy bushes, which stand like small trees, are solid at
-// their stems (you walk into the leaves but not through the middle); grass clumps
-// and mossy mounds stop no one.
+// Each bush is a few lumpy leaf masses whose light and shade are worked out as if the bush were one ball
+// (light on top, a deep cool core underneath), fringed with leaf cards that break up its outline, on short
+// stems, with a warm rim where the sun catches its edge; it sways a little in the wind. Each kind is one
+// instanced mesh. The tall ones are solid at their stems (you walk into the leaves but not through the
+// middle).
 import * as THREE from 'three';
-import { bakedGeometry } from './geom.js';
+import { PAL, PlantBuilder, foliageMaterial, leafMass, leafCard, rng } from './foliage.js';
 import { FOREST, HOUSES, houseRect, insideBorder } from './layout.js';
 
 const SPACING = 5.2; // metres between the ring's spots
 
-function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
 
 // The ring round the forest, where the pine trees used to stand: [x, z] spots, SPACING apart.
 export function ringSpots() {
@@ -49,37 +51,99 @@ export function forestBushSpots(forest, ground) {
   });
 }
 
-const TREE_LIKE = 1.3; // metres: a plant at least this tall (at size 1) is a leafy bush, solid at its stem
+const TREE_LIKE = 1.3; // metres: a bush at least this tall (at size 1) is solid at its stem
 const STEM = 0.16;      // the stem post's radius, metres at size 1
 
-// Plants a bush at each spot ([{ x, y, z, big }]). model: the bush pack's scene; solids: the leafy bushes'
-// stems are added to it. Returns the meshes.
-export function plantBushes(model, scene, spots, solids = null, seed = 3) {
-  model.updateMatrixWorld(true);
-  const kinds = [];
-  model.traverse((o) => { if (o.isMesh) kinds.push(o); });
-  if (!kinds.length || !spots.length) return [];
-  const r = rng(seed), byKind = kinds.map(() => []);
-  for (const p of spots) byKind[Math.floor(r() * kinds.length)].push([p, r() * Math.PI * 2, (p.big ? 1.0 : 0.8) + r() * 0.4]);
+// The kinds: height and width (metres), leaf masses, flowers; big: for the spots where a big plant stood.
+const KINDS = [
+  { name: 'round', h: 1.15, w: 0.8, masses: 6, big: true },
+  { name: 'tall', h: 1.9, w: 0.62, masses: 8, big: true },
+  { name: 'wide', h: 0.8, w: 1.15, masses: 7, big: true },
+  { name: 'flowering', h: 1.05, w: 0.72, masses: 6, flowers: true, big: true },
+  { name: 'small', h: 0.6, w: 0.48, masses: 4, big: false },
+];
+
+// One bush: its geometry, foot at the origin. quality: { detail, cards }.
+export function bushGeometry(kind, seed, quality = { detail: 1, cards: 70 }) {
+  const b = new PlantBuilder(), r = rng(seed), { h, w } = kind;
+  const centre = new THREE.Vector3(0, h * 0.55, 0), c = new THREE.Color(), tint = (r() - 0.5) * 0.08;
+  // Light on top and on the sunny side, a deep cool core below and inside.
+  const colour = (p, n) => {
+    const t = THREE.MathUtils.clamp(p.y / h, 0, 1), out = Math.min(1, p.distanceTo(centre) / (w * 0.6));
+    c.copy(PAL.bushDeep).lerp(PAL.bushMid, THREE.MathUtils.smoothstep(t * 0.6 + out * 0.5, 0.15, 0.75));
+    c.lerp(PAL.bushLight, THREE.MathUtils.clamp(n.y * 0.55 + t * 0.35 - 0.25, 0, 1) * out);
+    return c.clone().offsetHSL(tint, 0, 0);
+  };
+  const sway = (p) => Math.pow(THREE.MathUtils.clamp(p.y / h, 0, 1), 2);
+  // The masses: a crown on top, the rest round it, the tall kind stacked up.
+  const masses = [];
+  for (let i = 0; i < kind.masses; i++) {
+    const top = i === 0, a = (i / kind.masses) * Math.PI * 2 + r() * 0.7;
+    const d = top ? 0 : w * (0.22 + r() * 0.2);
+    const y = top ? h * 0.66 : h * (kind.name === 'tall' ? 0.3 + (i / kind.masses) * 0.45 : 0.36 + r() * 0.2);
+    const rad = (top ? w * 0.46 : w * (0.3 + r() * 0.14)) * (kind.name === 'tall' ? 0.95 : 1);
+    const at = new THREE.Vector3(Math.cos(a) * d, y, Math.sin(a) * d);
+    masses.push([at, rad]);
+    leafMass(b, at, rad, centre, { detail: quality.detail, squash: kind.name === 'wide' ? 0.7 : 0.85, seed: seed * 0.37 + i * 3.1, colour, sway });
+  }
+  // Leaf cards round the outline (mostly on the upper side), and blossoms on the flowering kind.
+  const n = new THREE.Vector3(), foot = new THREE.Vector3(), dir = new THREE.Vector3();
+  const cards = quality.cards + (kind.flowers ? 18 : 0);
+  for (let i = 0; i < cards; i++) {
+    const [at, rad] = masses[Math.floor(r() * masses.length)];
+    dir.set(r() - 0.5, r() * 1.2 - 0.35, r() - 0.5).normalize();
+    foot.copy(at).addScaledVector(dir, rad * (0.78 + r() * 0.12));
+    if (foot.y < 0.12) continue;
+    n.subVectors(foot, centre).normalize();
+    const flower = kind.flowers && i >= quality.cards;
+    const col = flower ? PAL.petals[2 + (i % 2)].clone() : colour(foot, n).lerp(PAL.bushRim, 0.18 * r());
+    leafCard(b, foot, dir.clone().lerp(n, 0.3).add(new THREE.Vector3(0, 0.25, 0)), (flower ? 0.09 : 0.17 + r() * 0.08) * (w / 0.8 * 0.4 + 0.6), n, col, sway(foot), r);
+  }
+  // Short stems under it.
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + r(), lean = new THREE.Vector3(Math.cos(a) * 0.12, 1, Math.sin(a) * 0.12).normalize();
+    const top = lean.clone().multiplyScalar(h * 0.42), sideV = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
+    for (let k = 0; k < 5; k++) {
+      const a0 = (k / 5) * Math.PI * 2, a1 = ((k + 1) / 5) * Math.PI * 2;
+      const ring = (ang, rr, y) => sideV.clone().multiplyScalar(Math.cos(ang) * rr).add(new THREE.Vector3(0, 0, 0).crossVectors(sideV, lean).multiplyScalar(Math.sin(ang) * rr)).addScaledVector(lean, y);
+      const nn = (ang) => ring(ang, 1, 0).normalize();
+      const p00 = ring(a0, 0.035, 0), p01 = ring(a1, 0.035, 0), p10 = ring(a0, 0.02, top.length()), p11 = ring(a1, 0.02, top.length());
+      for (const [p, ang, y] of [[p00, a0, 0], [p01, a1, 0], [p11, a1, 1], [p00, a0, 0], [p11, a1, 1], [p10, a0, 1]]) b.v(p, nn(ang), c.copy(PAL.barkDark).lerp(PAL.barkLight, y * 0.6).clone(), [0.5, 0.5], 0);
+    }
+  }
+  return b.geometry();
+}
+
+// Plants a bush at each spot ([{ x, y, z, big }]). solids: the tall bushes' stems are added to it.
+// lite: fewer leaf cards (phones, Low graphics). Returns the group.
+export function plantBushes(scene, spots, solids = null, { lite = false, seed = 3 } = {}) {
+  if (!spots.length) return null;
+  const quality = lite ? { detail: 1, cards: 34 } : { detail: 1, cards: 70 };
+  const mat = foliageMaterial({ wind: 0.05, wrap: 0.6, rim: 0.4 });
+  const r = rng(seed);
+  const byKind = KINDS.map(() => []);
+  const big = KINDS.map((k, i) => (k.big ? i : -1)).filter((i) => i >= 0), small = [KINDS.length - 1, 0, 2];
+  for (const p of spots) {
+    const pick = p.big ? big : small;
+    byKind[pick[Math.floor(r() * pick.length)]].push([p, r() * Math.PI * 2, (p.big ? 0.9 : 0.75) + r() * 0.4]);
+  }
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   const group = new THREE.Group();
   group.name = 'bushes';
   const stems = new THREE.Group();
   stems.name = 'bush stems';
   const post = new THREE.CylinderGeometry(STEM, STEM, 2.4, 8, 1, true).translate(0, 1.1, 0); // open: no top to stand on
-  kinds.forEach((src, k) => {
+  KINDS.forEach((kind, k) => {
     const L = byKind[k];
     if (!L.length) return;
-    const geo = bakedGeometry(src);
-    const im = new THREE.InstancedMesh(geo, src.material, L.length);
-    L.forEach(([p, a, s], i) => im.setMatrixAt(i, M.compose(P.set(p.x, p.y - 0.05, p.z), Q.setFromAxisAngle(UP, a), S.setScalar(s))));
+    const im = new THREE.InstancedMesh(bushGeometry(kind, 101 + k * 17, quality), mat, L.length);
+    L.forEach(([p, a, s], i) => im.setMatrixAt(i, M.compose(P.set(p.x, p.y - 0.06, p.z), Q.setFromAxisAngle(UP, a), S.set(s, s * (0.9 + ((i * 37) % 10) / 50), s))));
     im.castShadow = im.receiveShadow = true;
     im.computeBoundingSphere();
     im.userData.ghost = true;
-    im.name = src.name;
+    im.name = 'bush ' + kind.name;
     group.add(im);
-    geo.computeBoundingBox();
-    if (geo.boundingBox.max.y < TREE_LIKE) return;
+    if (kind.h < TREE_LIKE) return;
     for (const [p, , sc] of L) {
       const m = new THREE.Mesh(post);
       m.position.set(p.x, p.y - 0.05, p.z);

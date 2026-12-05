@@ -7,6 +7,7 @@
 // Low graphics (lite): 512 colour maps, no bump maps, one sample per texture. Medium (single): full maps and
 // bump maps, one sample per texture. High: two scales mixed. All of them KTX2 (tools/ktx2.mjs).
 import * as THREE from 'three';
+import { foliageTime } from './foliage.js';
 import { loadTexture } from '../textures.js';
 
 const DIR = '/textures/ground/';
@@ -115,10 +116,10 @@ export function forestGroundMaterial(old, { lite, single, renderer, half, mid })
   m.name = 'forest ground';
   if (typeof location !== 'undefined' && location.search.includes('gdebug')) m.defines = { GDEBUG: '' };
   m.onBeforeCompile = (shader) => {
-    bind(shader, t, { gSplat: { value: t.splat }, gHalf: { value: new THREE.Vector2(...half) }, gMid: { value: new THREE.Vector2(...mid) } });
+    bind(shader, t, { gSplat: { value: t.splat }, gHalf: { value: new THREE.Vector2(...half) }, gMid: { value: new THREE.Vector2(...mid) }, gTime: foliageTime });
     shader.vertexShader = VERT(shader.vertexShader);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + COMMON(lite, t.two) + '\nuniform sampler2D gSplat;\nuniform vec2 gHalf;\nuniform vec2 gMid;')
+      .replace('#include <common>', '#include <common>\n' + COMMON(lite, t.two) + '\nuniform sampler2D gSplat;\nuniform vec2 gHalf;\nuniform vec2 gMid;\nuniform float gTime;')
       .replace('#include <map_fragment>', /* glsl */`
         vec3 gMacro = texture2D(map, vMapUv).rgb;
         vec4 gSp = texture2D(gSplat, vMapUv);
@@ -144,6 +145,9 @@ export function forestGroundMaterial(old, { lite, single, renderer, half, mid })
         gC = mix(gC, gS * gGrain(gSand, gP / ${SETS.sand.tile.toFixed(2)}, ${v3(SETS.sand.avg)}), wRoad);
         // Shade under the canopy: deeper and greener, not just darker.
         gC = mix(gC, gC * 0.55 + G_GRASS_DARK * 0.25, 0.75 * clamp(gShade, 0.0, 1.0) * (1.0 - wRoad));
+        // Dappled sunlight through the canopy: soft warm patches that drift slowly with the leaves.
+        float gDap = smoothstep(0.58, 0.82, gPatch(gP * 11.0 + vec2(gTime * 0.5, gTime * 0.3)) * 0.6 + gPatch(gP * 19.0 - vec2(gTime * 0.7, 0.0)) * 0.4);
+        gC *= 1.0 + vec3(0.75, 0.62, 0.3) * gDap * clamp(gShade, 0.0, 1.0) * (1.0 - wRoad);
         // Into the field's grass at the border.
         gC = mix(gC, gField(gWPos.xz), wEdge);
         diffuseColor.rgb *= gC;
