@@ -265,7 +265,7 @@ export class Character {
 
     const bone = (n) => this.model.getObjectByName('mixamorig1' + n);
     this.bones = {};
-    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) this.bones[n] = bone(n);
+    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1']) this.bones[n] = bone(n);
     this._restHead = this._restWorldQuat('Head');
 
     // Wounds (torn cloth and blood) on the body: the biggest skinned mesh that isn't head or hair.
@@ -308,15 +308,6 @@ export class Character {
     this.carryTarget = 0; // 1 while sprinting (set by the controller)
     this._carry = 0;
     this._sw = null; // the spring for guns on the back
-    // Feet on the ground (set by the controller): ground(x, z, y) gives the floor's height there (the
-    // highest no more than a step above y); footIK: standing, walking or running on it; dead: lying.
-    this.ground = null;
-    this.footIK = false;
-    this.dead = false;
-    this._footW = 0;
-    this._drop = 0; // the hips lowered so the lower foot reaches its ground (metres)
-    this._fo = [0, 0]; // each foot's ground, above or below the body's
-    this._tilt = 0; // lying dead: the body tilted along the slope or the stairs
 
     // Upper-body layer: a second mixer that plays a clip on the spine, arms
     // and head only (e.g. reloading), over whatever the legs are doing.
@@ -590,17 +581,10 @@ export class Character {
     if (this.bones.Spine2) this.bones.Spine2.rotateX(-b);
 
     this.model.updateMatrixWorld(true);
-    this._updateFeet(dt);
-    // The gun trails a fast turn a little and settles (the head looks straight where you look).
-    if (this.aimDir) {
-      if (!this._aimS) this._aimS = this.aimDir.clone();
-      else this._aimS.lerp(this.aimDir, 1 - Math.exp(-(this.aimLag ?? 20) * dt)).normalize();
-    } else this._aimS = null;
     if (this.aimDir && this.rifleHand === 'right') {
-      this._aimUpperBody(this._aimS, w.yaw, w.pitch);
+      this._aimUpperBody(this.aimDir, w.yaw, w.pitch);
       this._lookHead(this.aimDir, w.head);
     }
-    this._updateHitKick(dt);
     // Moving forward at an angle the hips turn into it: the spine turns 85% of it back, so the chest
     // and the gun stay on the crosshair (less as the aim's own yaw takes over), and the head looks
     // the way you go.
@@ -1674,91 +1658,6 @@ export class Character {
         const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(c.dir, -0.6).addScaledVector(up, -0.3).normalize();
         this._armIK(A, F, H, t, pole, w);
       }
-    }
-  }
-
-  // ---- hit reactions -------------------------------------------------------------------------
-  // A hit from `from` (world) knocks the chest away from it: a quick spring on the spine, the way the
-  // shot pushed it (a hit from the side twists the body round, from the front bends it back).
-  hitKick(from, strength = 1) {
-    const p = this.root.position, k = (this._hk ??= { axis: new THREE.Vector3(), a: 0, v: 0 });
-    const away = _v1.set(p.x - from.x, 0, p.z - from.z);
-    if (away.lengthSq() < 1e-4) return;
-    away.normalize();
-    k.axis.crossVectors(UP, away).normalize(); // tipping away from the shot
-    k.v += 11 * strength;
-  }
-  _updateHitKick(dt) {
-    const k = this._hk;
-    if (!k || (Math.abs(k.a) < 1e-4 && Math.abs(k.v) < 1e-3)) return;
-    k.v += (-160 * k.a - 13 * k.v) * dt;
-    k.a += k.v * dt;
-    const a = THREE.MathUtils.clamp(k.a, -0.35, 0.35);
-    for (const [n, share] of [['Spine', 0.25], ['Spine1', 0.35], ['Spine2', 0.4]]) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(k.axis, a * share));
-    this.model.updateMatrixWorld(true);
-  }
-
-  // ---- feet on the ground ---------------------------------------------------------------------
-  // The clips are made on flat ground. On a slope or stairs each foot is lifted onto (or lowered to) the
-  // ground under it: the hips come down by as much as the lower foot needs, the other leg bends to keep
-  // its foot on its own ground, and each foot turns to lie along the slope. Lying dead, the body is
-  // tilted along the ground from its feet to its head and laid on it.
-  _updateFeet(dt) {
-    const B = this.bones, g = this.ground, root = this.root.position;
-    if (!g || !B.LeftFoot || !B.RightFoot || !B.LeftUpLeg) return;
-    if (this.dead) {
-      // From the feet to the head, in the body's own space (it lies along its z).
-      this._footW = 0;
-      this.model.updateMatrixWorld(true);
-      const head = B.Head.getWorldPosition(_v1), feet = B.LeftFoot.getWorldPosition(_v2).add(B.RightFoot.getWorldPosition(_v3)).multiplyScalar(0.5);
-      const gh = g(head.x, head.z, root.y + 0.6), gf = g(feet.x, feet.z, root.y + 0.6), hips = B.Hips.getWorldPosition(_v3), gm = g(hips.x, hips.z, root.y + 0.6);
-      this.root.worldToLocal(head); this.root.worldToLocal(feet);
-      const along = head.z - feet.z;
-      const want = Math.abs(along) > 0.6 ? THREE.MathUtils.clamp(-Math.atan2(gh - gf, along), -0.6, 0.6) : 0;
-      this._tilt = damp(this._tilt, want, 6, dt);
-      this.model.rotation.x = this._tilt;
-      this._drop = damp(this._drop, THREE.MathUtils.clamp(gm - root.y, -0.8, 0.8), 6, dt);
-      this.model.position.y = this._drop;
-      this.model.updateMatrixWorld(true);
-      return;
-    }
-    if (this._tilt) { this._tilt = damp(this._tilt, 0, 8, dt); if (Math.abs(this._tilt) < 1e-3) this._tilt = 0; this.model.rotation.x = this._tilt; }
-    const on = this.footIK && !this.climbPose && !this.prone;
-    this._footW = damp(this._footW, on ? 1 : 0, 8, dt);
-    if (this._footW < 0.01) {
-      if (this._drop) { this._drop = damp(this._drop, 0, 10, dt); if (Math.abs(this._drop) < 1e-3) this._drop = 0; this.model.position.y = this._drop; this.model.updateMatrixWorld(true); }
-      return;
-    }
-    const w = this._footW, legs = [[B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [B.RightUpLeg, B.RightLeg, B.RightFoot]];
-    // Each foot's ground (under the foot as the clip puts it), relative to the body's.
-    let low = 0;
-    for (let i = 0; i < 2; i++) {
-      const f = legs[i][2].getWorldPosition(_v1);
-      const o = THREE.MathUtils.clamp(g(f.x, f.z, root.y - 0.2) - root.y, -0.5, 0.35); // (no higher than a step: not the stair's side or a rail)
-      this._fo[i] = damp(this._fo[i], o, 16, dt);
-      low = Math.min(low, this._fo[i]);
-    }
-    this._drop = damp(this._drop, low * w, 14, dt);
-    this.model.position.y = this._drop;
-    this.model.updateMatrixWorld(true);
-    const fwd = _v4.set(Math.sin(this.root.rotation.y), 0, Math.cos(this.root.rotation.y));
-    for (let i = 0; i < 2; i++) {
-      const [U, L, F] = legs[i];
-      const raise = (this._fo[i] - this._drop) * w;
-      const f = F.getWorldPosition(_v1);
-      if (raise > 0.004) {
-        // The knee bends forward (the way it already points, or the body's front).
-        const hip = U.getWorldPosition(_v2), knee = L.getWorldPosition(_v3);
-        const pole = knee.sub(hip.add(f).multiplyScalar(0.5));
-        if (pole.lengthSq() < 1e-6) pole.copy(fwd); else pole.normalize().addScaledVector(fwd, 0.5).normalize();
-        this._armIK(U, L, F, F.getWorldPosition(_v1).setY(f.y + raise), pole.clone(), 1);
-      }
-      // The foot along the slope (up to 22°): from the ground's height a little round it.
-      const p = F.getWorldPosition(_v1), y0 = root.y + this._fo[i] - 0.3, e = 0.14;
-      const gx = g(p.x + e, p.z, y0) - g(p.x - e, p.z, y0), gz = g(p.x, p.z + e, y0) - g(p.x, p.z - e, y0);
-      const n = _v2.set(-gx / (2 * e), 1, -gz / (2 * e)).normalize();
-      if (n.y < 0.93) n.lerp(UP, 1 - 0.93 / Math.max(n.y, 0.01)).normalize();
-      if (n.y < 0.999) rotateWorld(F, _q1.setFromUnitVectors(UP, n).slerp(_q2.identity(), 1 - w * 0.8));
     }
   }
 

@@ -9,9 +9,6 @@ let ctx = null;
 let master = null, reverbIn = null, echoIn = null;
 const buffers = {};
 
-// For fx/ambience.js: the context and the mix (null until the first tap).
-export const audioParts = () => (ctx && ctx.state === 'running' ? { ctx, master, reverbIn, make, buffers } : null);
-
 // Browsers only allow sound after a tap/click: call this from an input handler.
 export function unlockAudio() {
   if (!ctx) {
@@ -74,7 +71,6 @@ function buildGraph() {
   buffers.treeCrack = [0, 1].map((i) => make(1.3, (d, sr) => treeCrack(d, sr, i)));
   buffers.treeFall = [0, 1].map((i) => make(1.6, (d, sr) => treeFall(d, sr, i)));
   buffers.woodHit = [0, 1, 2].map((i) => make(0.18, (d, sr) => woodHit(d, sr, i)));
-  buffers.snap = [0, 1, 2].map((i) => make(0.12, (d, sr) => snap(d, sr, i)));
 }
 
 // ---- playback ------------------------------------------------------------------------------
@@ -150,18 +146,6 @@ function impulse(seconds, decay) {
 
 const noise = () => Math.random() * 2 - 1;
 const softClip = (x, k) => Math.tanh(x * k) / Math.tanh(k);
-
-// A bullet going past close by: the sharp supersonic crack of it (a snap), with a short hiss after.
-function snap(d, sr, v) {
-  let hp = 0, prev = 0;
-  for (let i = 0; i < d.length; i++) {
-    const t = i / sr, n = noise();
-    hp = 0.6 * (hp + n - prev); prev = n; // bright
-    const crack = hp * Math.exp(-t / (0.0009 + v * 0.0002)) * 1.4;
-    const hiss = hp * Math.exp(-t / 0.025) * 0.18 * Math.min(1, t / 0.002);
-    d[i] = softClip(crack + hiss, 1.6);
-  }
-}
 
 // Rifle shot: supersonic crack + muzzle blast + low body + action click.
 function gunshot(d, sr, variant) {
