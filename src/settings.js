@@ -9,8 +9,9 @@ const KEY = 'battle.settings';
 // turning speed while aiming (share of the normal speed); aimView: 'sight'
 // (first person through the red dot) | 'shoulder' (zoom behind the player);
 // dotColor: 'red' | 'green' | 'yellow'; sight: on the rifle, 'red' (red dot) | '4x';
-// character: the player's body, 'soldier' | 'rock' | 'twin'.
-const defaults = { graphics: 'high', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'soldier', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+// character: the player's body, 'soldier' | 'rock' | 'twin'; lookSens: turning speed (1 = as before);
+// lookAccel: on phones, quick flicks turn further than slow drags (ui/touchmath.js).
+const defaults = { graphics: 'high', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'soldier', lookSens: 1, lookAccel: true, snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.

@@ -17,6 +17,7 @@ import { ForestFloor } from './world/forestfloor.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
 import { findTowerSpots, levelGround, clearPlants, nearTowers, placeTowers } from './world/towers.js';
 import { createTouchControls } from './ui/touch.js';
+import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
@@ -715,7 +716,14 @@ addEventListener('keyup', (e) => {
   if (e.code === 'KeyX') setFreeLook(false);
   if (settings.peekMode === 'hold' && PEEK_KEYS[e.code] && peek === PEEK_KEYS[e.code]) peek = keys.has('KeyQ') ? -1 : keys.has('KeyE') ? 1 : 0;
 });
-addEventListener('blur', () => { keys.clear(); resetInput(); });
+// The page put away (another app, a call, the notification shade, a locked screen): let everything go, as a
+// finger lifted then may never be reported, which would leave the stick pushed or a button held.
+const letGo = () => { keys.clear(); touch.reset(); resetInput(); };
+addEventListener('blur', letGo);
+addEventListener('pagehide', letGo);
+const comeBack = () => { if (mode === 'play' && isTouch && !paused) touch.idle(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) letGo(); else comeBack(); });
+addEventListener('focus', comeBack);
 
 canvas.addEventListener('mousedown', (e) => {
   if (mode !== 'play' || isTouch || paused) return;
@@ -746,12 +754,26 @@ addEventListener('mousemove', (e) => {
 
 // Aim: 'tap' turns it on and off, 'hold' aims while held. Default: tap on phones, hold on a mouse.
 const aimHold = () => (settings.aimMode ?? (isTouch ? 'tap' : 'hold')) === 'hold';
-// Turning is slower while aiming (Settings: aim sensitivity).
-const lookScale = () => (ctl?.input.aim ? settings.aimSens * (ads > 0.5 ? SIGHTS[viewSight()].sens : 1) : 1);
+// Turning speed (Settings: look sensitivity), slower while aiming (Settings: aim sensitivity).
+const lookScale = () => (settings.lookSens ?? 1) * (ctl?.input.aim ? settings.aimSens * (ads > 0.5 ? SIGHTS[viewSight()].sens : 1) : 1);
+// A finger turning the camera (the empty right side, or one holding a button): quick flicks turn further
+// than slow drags (Settings: look acceleration; ui/touchmath.js), each finger measured on its own.
+const fingerLook = () => {
+  const c = lookCurve();
+  return {
+    start: () => c.reset(),
+    move(dx, dy, t) {
+      const [a, b] = settings.lookAccel ? c.move(dx, dy, t) : [dx, dy];
+      look(a, b, 0.006 * lookScale());
+    },
+  };
+};
+const screenLook = fingerLook();
 
 // ---- input: touch -------------------------------------------------------------------------
 const touch = createTouchControls(canvas, {
-  onLook: (dx, dy) => look(dx, dy, 0.006 * lookScale()),
+  onLook: screenLook.move,
+  onLookStart: screenLook.start,
   enabled: () => mode === 'play',
 });
 // Action buttons. FIRE (either one) is held; AIM and PEEK toggle; GRENADE is
@@ -770,16 +792,21 @@ const buzz = (ms) => { if (settings.vibrate && isTouch) navigator.vibrate?.(ms);
 const actionsEl = document.getElementById('actions');
 const swapLbl = document.querySelector('[data-swapto]');
 let lastButtonTouch = 0; // buttons fade a little when they haven't been touched for a while
+const buttonRelease = []; // each button's: forget the finger holding it (resetInput)
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
+  const turn = fingerLook();
+  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); });
   btn.addEventListener('touchstart', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!ctl || id !== null) return;
+    // (Held already, unless that finger's lift never came: it isn't on the screen any more.)
+    if (!ctl || (id !== null && [...e.touches].some((d) => d.identifier === id))) return;
     const t = e.changedTouches[0];
     if (ctl.dead || paused) return;
     id = t.identifier; lx = t.clientX; ly = t.clientY;
+    turn.start();
     btn.classList.add('pressed');
     lastButtonTouch = performance.now();
     buzz(12);
@@ -804,7 +831,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       // Optional (Settings): a finger holding a button also turns the camera. A finger holding a
       // grenade always does: that is how it is aimed.
       const aimingNade = act === 'grenade' && gren.down;
-      if (mode === 'play' && (settings.buttonLook || aimingNade)) look(t.clientX - lx, t.clientY - ly, 0.006 * lookScale());
+      if (mode === 'play' && (settings.buttonLook || aimingNade)) turn.move(t.clientX - lx, t.clientY - ly, e.timeStamp);
       if (aimingNade) cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
       lx = t.clientX; ly = t.clientY;
     }
@@ -1073,6 +1100,8 @@ function resetInput() {
   peek = 0;
   setFreeLook(false);
   fireHeld.clear();
+  for (const release of buttonRelease) release(); // (a finger still down must press again)
+  touch.unlock();
   document.querySelectorAll('.act.on, .act.pressed').forEach((b) => b.classList.remove('on', 'pressed'));
 }
 
@@ -1631,4 +1660,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemy; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemy; } };
