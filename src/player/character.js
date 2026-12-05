@@ -152,6 +152,8 @@ export class Character {
     this.current = null;
     this.currentName = null;
     this._onFinished = null;
+    this._blend = new Map(); // clip action -> its blend weight (see play)
+    this._blendRate = 5;
     this.mixer.addEventListener('finished', (e) => {
       if (e.action === this.current && this._onFinished) {
         const cb = this._onFinished;
@@ -364,6 +366,12 @@ export class Character {
   }
 
   // opts: fade (s), once (bool), timeScale, onDone (once only), restart
+  //
+  // Blending: every clip still sounding has a weight (this._blend). The clip played fades in from the weight
+  // it has now (0 if it wasn't playing) while all the others fade out, over `fade` seconds, and the weights
+  // are scaled to add up to 1 every frame. So a clip played again while it's still fading out (run, walk,
+  // run in quick succession) carries on from where it was instead of snapping to full weight and restarting,
+  // and a fade never lets the bind pose show through.
   play(name, opts = {}) {
     const next = this.actions[name];
     if (!next) return false;
@@ -371,20 +379,51 @@ export class Character {
     next.timeScale = reverse ? -Math.abs(timeScale) : timeScale;
     if (next === this.current && !restart) return true;
     const from = this.current;
-    next.reset();
-    if (reverse) next.time = next.getClip().duration; // backwards, from the end
-    else if (from && !once && GAIT.test(name) && GAIT.test(this.currentName ?? '') && from.loop === THREE.LoopRepeat) {
-      next.time = (from.time / from.getClip().duration) * next.getClip().duration; // same point of the step
+    const w0 = next !== from ? this._blend.get(next) ?? 0 : 0;
+    // Still fading out and looping (and not asked to start over): carry on where it is.
+    const resume = w0 > 0.01 && !once && !reverse && next.isRunning() && next.loop === THREE.LoopRepeat;
+    if (!resume) {
+      next.reset();
+      if (reverse) next.time = next.getClip().duration; // backwards, from the end
+      else if (from && !once && GAIT.test(name) && GAIT.test(this.currentName ?? '') && from.loop === THREE.LoopRepeat) {
+        next.time = (from.time / from.getClip().duration) * next.getClip().duration; // same point of the step
+      }
     }
     next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
     next.clampWhenFinished = once;
-    next.setEffectiveWeight(1).play();
-    if (this.current && this.current !== next && fade > 0) this.current.crossFadeTo(next, fade, false);
-    else if (this.current && this.current !== next) this.current.stop();
+    next.play();
+    if (from && from !== next && fade > 0) {
+      this._blendRate = 1 / fade;
+      if (!this._blend.has(from)) this._blend.set(from, 1);
+      this._blend.set(next, resume ? w0 : 0);
+    } else {
+      // No fade (or the same clip from the start): this clip alone, at once.
+      for (const a of this._blend.keys()) if (a !== next) a.stop();
+      this._blend.clear();
+      this._blend.set(next, 1);
+    }
     this.current = next;
     this.currentName = name;
     this._onFinished = once ? onDone : null;
+    this._applyBlend(0);
     return true;
+  }
+
+  // Moves the clip weights on by dt (the one playing up, the rest down) and hands them to the mixer, scaled
+  // to add up to 1. Clips that reach 0 stop.
+  _applyBlend(dt) {
+    const b = this._blend;
+    if (!b.size) return;
+    const step = dt * this._blendRate;
+    let total = 0;
+    for (const [a, w] of b) {
+      const on = a === this.current, nw = on ? Math.min(1, w + step) : w - step;
+      if (nw <= 0 && !on) { a.stop(); b.delete(a); continue; }
+      b.set(a, nw);
+      total += nw;
+    }
+    // (Just started, at weight 0, with nothing else left: it has it all.)
+    for (const [a, w] of b) a.setEffectiveWeight(total > 0 ? w / total : 1);
   }
 
   // The clip with only its upper-body rotation tracks, and the bones they move.
@@ -454,6 +493,7 @@ export class Character {
 
   // ---- per frame -------------------------------------------------------------------------
   update(dt) {
+    this._applyBlend(dt);
     this.mixer.update(dt);
     this._updateUpper(dt);
     this._fixLegs(dt);

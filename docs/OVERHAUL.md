@@ -80,8 +80,9 @@ Measured in headless Chromium with software rendering (SwiftShader), standing at
 | 2 Asset pipeline | **done** | section 4 |
 | 3 Mobile input | **done** | section 5 |
 | 4 CameraController | **done** | section 6 |
-| 5 | waiting for approval | |
-| 6–8 | not started | |
+| 5 PlayerController | **done** | section 7 |
+| 6 Graphics profiles | waiting for approval | |
+| 7–8 | not started | |
 
 ## 3. Phase 1: PerformanceManager, tree LOD, welded characters
 
@@ -293,4 +294,68 @@ The clearance figures are ranges over 2–3 runs, because where the body settles
 - Some poses still put the camera within 5 cm of a wall: in tight corners, where stepping off one wall would take it through another, or out of the head's sight, the step is refused.
 - The landing dip and the height easing are tuned by numbers in `HEIGHT` (`src/player/camera.js`). They should be judged on a phone.
 - The shoulder choice isn't saved between visits; it starts on the right, as before.
+
+## 7. Phase 5: PlayerController state machine and blending
+
+### 7.1 What was found
+
+- **One large decision function.** `PlayerController.update()` (`src/player/controller.js`, about 250 lines) did everything in one pass: triggers, gait, direction, movement, falling, shooting, posture and the clip choice. The clip choice could not be tested on its own.
+- **No hysteresis on gait.** The gait changed at a single stick amount: walk below 0.55, sprint above 0.97. A phone thumb resting near 0.55 flipped walk and run, and the speed with them, 4.5 times a second.
+- **No hysteresis on direction.** The 8 directions changed at the exact 22.5° sector edges. Running at about 67° (between forward-right and right) flipped `run_forward` and `run_right` 3.5 times a second.
+- **Blending popped.** `Character.play()` used three.js `crossFadeTo`, and that always fades the incoming clip in from 0 and the outgoing one out from 1. A clip played again while still fading out was reset: it jumped to its start, its weight jumped to 0, and the outgoing clip jumped to full weight. Leg bones jumped up to 40° in one frame (a straight run peaks at 19°).
+
+### 7.2 What changed
+
+- **`src/player/locomotion.js` (new, pure functions, unit-tested).** `update()` now calls it; climbing, prone, one-shots, shooting and posture are as they were.
+  - `pickGait`:
+    - Walk/run/sprint with hysteresis: walk goes to run above 0.60, run goes back to walk below 0.50, sprint holds down to 0.93.
+    - The old rules are unchanged: sprint only forwards, only with the hands empty, and not while firing, reloading, bandaging or peeking. A run throw keeps running.
+  - `pickDir`: the 8-way direction, kept until the move is 10° past the edge of its sector.
+  - `locomotionClip`: the legs' clip and playback speed for standing, moving, aiming strafes, turning on the spot and the air. It is moved out of `update()` unchanged.
+  - The pace and clip-speed tables (`SPEED`, `AIM_STRAFE`, `clipScale`) now live here.
+- **Blending (`Character.play` / `_applyBlend` in `src/player/character.js`).**
+  - Each sounding clip has its own weight. The clip played moves up from the weight it has now, and the others move down, over the fade time.
+  - The weights are scaled to add up to 1 every frame.
+  - A looping clip played again while still fading out carries on from where it is.
+  - The bind pose can't show through mid-fade.
+  - `fade: 0` and `restart` behave as before.
+  - The bot uses the same `Character` class, so it gets this too.
+
+### 7.3 Measured before and after
+
+Measured with headless Chromium, Low graphics, at 60 fps. The bot was frozen, and the stick was scripted through `__game.touch.stick`. "Bones" means the hips, spine, neck, head, legs and arms. A jerk is how much a bone's per-frame rotation changes from one frame to the next: a pop shows as a big jerk.
+
+| 6 s scenario | Main: clip switches/s | Main: biggest jerk | Main: frames with jerk over 6° | Phase 5: clip switches/s | Phase 5: biggest jerk | Phase 5: frames with jerk over 6° |
+|---|---|---|---|---|---|---|
+| Straight run (reference) | 0.2 | 18.7° | 110 | 0.2 | 18.7° | 110 |
+| Thumb wobbling round walk/run (0.55 ± 0.045) | 4.5 | 34.2° | 57 | 0.2 | 8.6° | 3 |
+| Running at 67° ± 8° (forward-right / right edge) | 3.5 | 40.2° | 95 | 0.2 | 18.7° | 110 (all from the run itself) |
+| Walk / run every 0.125 s (beyond any hysteresis) | 8 | 21.1° | 114 | 8 | 20.2° | 60 |
+| Forward / right every 0.125 s | 8 | 17.6° | 140 | 8 | 13.7° | 70 |
+| Run / stop every 0.4 s | 2.5 | 12.0° | 39 | 2.5 | 12.0° | 39 |
+
+(The 0.2 switches/s in the edge rows is the single switch from idle into moving.)
+
+### 7.4 Checks
+
+- `npm test`: 27 pass, 5 of them new locomotion tests. They cover:
+  - gait choice as before away from the edges, and every sprint rule;
+  - no flipping round the walk/run edge, and sprint holding;
+  - the 8 directions, the hysteresis and the ±180° seam;
+  - every clip choice and its playback speed.
+- The build is clean.
+- Animation regression (`main` vs Phase 5, bot frozen, full health): identical clip sequences for 16 actions:
+  - jump, crouch, crouch-walk, stand up;
+  - reload (upper body), prone, crawl, get up;
+  - grenade throw, fire, stop firing;
+  - ladder climb, letting go at the top, death, respawn;
+  - the bot.
+- Screenshots of mid-blend poses look natural: idle into run, run into walk and back, a turn to the right, stopping. No bind pose shows.
+- The Phase 3 touch test reads the same (0.360 / 0.720 rad; a flick 0.384, timing noise).
+- No page errors.
+
+### 7.5 Known issues and what's left
+
+- The hysteresis margins (0.05 on the stick, 10° on direction) are numbers in `locomotion.js`. They should be judged on a phone: a wider band makes a gait change need a firmer push.
+- The rest of `update()` (prone, climbing, one-shots, shooting, posture) is still one function. It works and is covered by the regression run above. Splitting it further would only move code: there is no measured problem it would fix.
 
