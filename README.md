@@ -42,6 +42,12 @@ Open http://localhost:5173. Viewer mode lets you orbit the soldier and switch an
 3. Start `npx vite`, then run `node tools/convert.mjs`. This writes `public/models/soldier.glb` (character + every clip, textures shrunk to 1024px). Then compress its textures: `node tools/ktx2.mjs public/models/soldier.glb public/models/soldier-lite.glb` (see Memory and quality on phones).
 4. The prone clips are kept apart: unzip `Prone.Animation.zip` (Map-Oldhouse1 release, Mixamo clips on the same skeleton) into `raw/prone/`, then `node tools/convert.mjs prone` writes `public/models/prone.glb` (animation only, about 1 MB). The game adds them to the soldier's clips by bone name (`src/player/prone.js`).
 
+## Players
+
+Settings > Player: **Soldier** (default) or **The Rock** (the game reloads to apply it). The Rock plays the soldier's animations and wears no helmet, vest or gloves (it takes no helmet or armour from the ground either); the bag, both guns and the sights are the same. The CPU soldier is always the soldier.
+
+To add a Mixamo-rigged character the same way: `node tools/pack-character.mjs raw/chars/<model>.glb <name>` writes `public/models/<name>.glb` (2048 textures) and `<name>-lite.glb` (1024; Low graphics), then `node tools/ktx2.mjs public/models/<name>.glb public/models/<name>-lite.glb`. The tool swings every bone to the soldier's T-pose, skins the mesh into it, scales the body so its hips are as high as the soldier's, and re-binds it on the soldier's bone names and axes, so the soldier's clips play on it unchanged. The head becomes a mesh of its own (`Face`), hidden in the over-the-sight view. The Rock comes from `the.rock.glb` in the `character` release.
+
 ## Graphics and effects
 
 - **Character:** the upper body turns so the rifle points at the crosshair, the head looks there too, and the left hand stays on the front grip (IK). The legs stand less sideways when still. Breathing, leaning into turns, bouncing hair, softer skin and fabric sheen (High).
@@ -96,6 +102,7 @@ The fire/smoke flipbooks in `public/fx/` are rendered by a small ray-marching sh
 - Pine wood: "pine-forest" (`pine-forest.zip` in the Map-Oldhouse1 release; author and licence not stated in the download). Modified: sky dome removed, trunks and branches split apart, ground lifted where it dipped below the field, lite copy with smaller textures (`tools/pack-pine.mjs`); single trees taken out of it and planted round the forest (`src/world/pinering.js`).
 - Font: [Saira Condensed](https://fonts.google.com/specimen/Saira+Condensed) by Omnibus-Type, licensed [SIL Open Font License 1.1](https://openfontlicense.org) (bag panel).
 - Body armour: ["Military Armor 3D Model"](https://sketchfab.com/3d-models/military-armor-3d-model-7cab57de2b844a60a43af4fd8b61a4a4) and gloves: ["Tactical Combat Gloves 3D Model"](https://sketchfab.com/3d-models/tactical-combat-gloves-3d-model-fda69c63c472449f8ded80a9e6d91562), both by Exactly, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: textures resized, fitted and rigged to the soldier (`node tools/convert.mjs armor`, `gloves`, then `armour-fit`).
+- The Rock player: "the.rock.glb" (`character` release; author and licence not stated in the download). Modified: re-posed and re-bound to the soldier's skeleton, scaled to the soldier's hip height (1.82 m), head split off, textures resized and compressed (`tools/pack-character.mjs`, `tools/ktx2.mjs`).
 - Helmet: ["Recon Helmet"](https://sketchfab.com/3d-models/recon-helmet-7de7e0104b2249ed98bb437f760dffec) by McCarthy3D, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: rescaled, textures resized (`node tools/convert.mjs helmet`).
 - Bandage: ["Bandage Roll"](https://sketchfab.com/3d-models/bandage-roll-dd33fad87aec468daeb0398ea4a6389f) by Tactical_Gamer, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: rescaled, textures resized (`node tools/convert.mjs bandage`).
 - Character and animations: [Mixamo](https://www.mixamo.com).
