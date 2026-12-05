@@ -28,7 +28,7 @@
       <!-- First, so the buttons and HUD stay on top of the sight picture. -->
       <div id="sightBlur" aria-hidden="true"></div>
       <div id="sight" aria-hidden="true"><div class="s-shade"></div><div class="s-scope"><i class="h"></i><i class="v"></i><b></b></div><div class="s-dot"></div><div class="s-ammo"></div></div>
-      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Z lie down (prone; Z or C gets up to a crouch, Space all the way) · Space jump · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · V red dot / 4x scope · hold X look around · Esc pause</div>
+      <div class="help desktop-only">WASD move · Shift sprint · Alt walk · C crouch · Z lie down (prone; Z or C gets up to a crouch, Space all the way) · Space jump · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · V red dot / 4x scope · hold X look around · 1 / 2 / 3 guns (3 changes gun) · Esc pause</div>
       <button id="pauseBtn" aria-label="Pause" title="Pause (Esc)"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg></button>
       <div id="clickToLook" class="hidden">Click to look around</div>
       <div id="state" class="state hidden"></div>
@@ -46,7 +46,7 @@
         <button data-act="peekR" class="act peek" aria-label="Peek right"><img class="ico-svg icon-img peek-img" src="/icons/peek-right.png" alt="" draggable="false" /></button>
         <button data-act="sight" class="act sightsw" aria-label="Switch sight (red dot / 4x scope)"><span class="sw-txt">1×</span><small>SIGHT</small></button>
         <button data-act="eye" class="act eye" aria-label="Free look: look all round, then tap again"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/></svg></button>
-        <button data-act="bag" class="act bagbtn" aria-label="Open the bag"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V6"/><path d="M5 10a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M8.5 13.5h7v3h-7z"/></svg></button>
+        <button data-act="swap" class="act swapgun" aria-label="Change gun"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13"/><path d="M14 5l3 3-3 3"/><path d="M20 16H7"/><path d="M10 13l-3 3 3 3"/></svg><small data-swapto>M3</small></button>
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
       <div id="crosshair">+<i class="spread"></i></div>
@@ -62,7 +62,6 @@
       </div>
       <div id="ammoHud" class="desktop-only"><div class="ah-pips" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><em>+</em><u></u></div><b data-mag>30</b><span data-reserve>/120</span><div class="ah-g">💣 <span data-gcount>4</span></div></div>
       <div id="grenadeTimer" class="hidden">5.0</div>
-      <div id="pickups"></div>
       <div id="pause" class="hidden">
         <div class="pause-box">
           <div class="pause-title">Paused</div>
@@ -169,8 +168,6 @@
           by Dries Deryckere, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (resized).<br />
           Bandage: <a href="https://sketchfab.com/3d-models/bandage-roll-dd33fad87aec468daeb0398ea4a6389f" target="_blank" rel="noopener">“Bandage Roll”</a>
           by Tactical_Gamer, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (resized).<br />
-          Bag: <a href="https://sketchfab.com/3d-models/hunting-bag-72cce306844c43828463f22931644b13" target="_blank" rel="noopener">“Hunting Bag”</a>
-          by Harrison Sikora, <a href="https://sketchfab.com/licenses" target="_blank" rel="noopener">Sketchfab Standard</a> (simplified, resized).<br />
           Old house: <a href="https://sketchfab.com/3d-models/old-house-wooden-enterable-rusty-7f496b3002d24341a618408cb8221e8c" target="_blank" rel="noopener">“Old | House | Wooden | Enterable | Rusty”</a>
           by <a href="https://sketchfab.com/erroratten" target="_blank" rel="noopener">YadroGames</a>,
           <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (textures resized, front door opened).<br />
