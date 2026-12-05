@@ -19,7 +19,6 @@ import { createInventory } from './ui/inventory.js';
 import { Loot } from './world/loot.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
-import { gearPictures } from './player/fitgear.js';
 import { Character, SHOTGUN_SIZE } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
@@ -73,7 +72,7 @@ const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
 const HD = FULL; // the detailed bag (2048 textures)
 // The player's body (Settings > Player). The Rock plays the soldier's animations (tools/pack-character.mjs)
-// and wears no helmet or body armour; the CPU soldier stays the soldier.
+// (the CPU soldier stays the soldier).
 const ROCK = settings.character === 'rock';
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // Pixels drawn per screen pixel: High on a phone 1.5 (desktop 2), Low 1. Medium starts at 1.5 and moves between
@@ -385,16 +384,14 @@ Promise.all([
   // Bag on the back and a red dot on the rifle (left off if they can't load).
   loader.loadAsync(HD ? '/models/bag-hd.glb' : '/models/bag.glb').then((g) => g.scene.getObjectByName('bag') || g.scene).catch(() => null),
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
-  // A 4x scope (switch with the sight button or V), helmet, and the bandage roll for healing.
-  ...['scope4x', 'helmet', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
-  // Body armour, fitted to the soldier: the vest (level 1), plus combat gloves (level 2).
-  loader.loadAsync('/models/armour.glb').then((g) => g.scene).catch(() => null),
+  // A 4x scope (switch with the sight button or V), and the bandage roll for healing.
+  ...['scope4x', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
   // The second gun, carried on the back.
   loader.loadAsync('/models/shotgun.glb').then((g) => { const m = g.scene.getObjectByName('shotgun') || g.scene; m.scale.multiplyScalar(SHOTGUN_SIZE); return m; }).catch(() => null),
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
   ROCK ? loader.loadAsync(FULL ? '/models/rock.glb' : '/models/rock-lite.glb', setPct) : null,
-]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, helmet, bandage, armour, shotgun, proneClips, rock]) => {
+]).then(([gltf, gun, grenadeModel, bag, scope, scope4x, bandage, shotgun, proneClips, rock]) => {
   gltf.animations.push(...prepareProneClips(proneClips));
   // The CPU soldier's body: a copy of the soldier taken before the player's gear goes on, with its own
   // materials (its wounds are its own).
@@ -402,50 +399,26 @@ Promise.all([
   enemyBody.traverse((o) => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone(); });
   hero = ROCK
     ? new Character({ scene: rock.scene, animations: gltf.animations }, { gun, bag, scope, scope4x, bandage, shotgun, sheen: 0, quality: FULL ? 'high' : 'low' })
-    : new Character(gltf, { gun, bag, scope, scope4x, helmet, bandage, armour, shotgun, quality: FULL ? 'high' : 'low' });
-  const armourPics = armour ? gearPictures(armour) : {};
+    : new Character(gltf, { gun, bag, scope, scope4x, bandage, shotgun, quality: FULL ? 'high' : 'low' });
   // What a dropped item looks like on the ground.
-  lootModels = { helmet, gun, shotgun, grenade: grenadeModel, bandage, red: scope, '4x': scope4x, arm1: armourPics.vest, arm2: armourPics.vest && armourPics.gloves ? (() => {
-    const g = new THREE.Group();
-    g.add(armourPics.vest.clone());
-    const vs = new THREE.Box3().setFromObject(armourPics.vest).getSize(new THREE.Vector3());
-    const gl = armourPics.gloves.clone();
-    gl.position.set(vs.x * 0.75, 0, 0); // the gloves beside the vest
-    g.add(gl);
-    return g;
-  })() : null };
+  lootModels = { gun, shotgun, grenade: grenadeModel, bandage, red: scope, '4x': scope4x };
   setSight(settings.sight);
-  // The helmet button only if the helmet loaded.
-  document.body.classList.toggle('no-helmet', !hero.canToggleHelmet);
   grenades = new Grenades(scene, grenadeModel, effects);
   inventory = createInventory({
     renderer,
-    models: { gun, shotgun, grenade: grenadeModel, helmet, scope, scope4x, armor: armourPics.vest, gloves: armourPics.gloves },
+    models: { gun, shotgun, grenade: grenadeModel, scope, scope4x },
     state: () => ({
-      cash: vitals.cash, helmet: vitals.helmet, helmetOn: hero.helmetOn, hasHelmet: hero.canToggleHelmet,
-      armour: vitals.armour, armourLevel: hero.armourLevel, spareArmour: armourBag.spare, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight, spareSight,
+      cash: vitals.cash, ammo: vitals.mag + vitals.reserve, grenades: vitals.grenades, bandages: vitals.bandages, sight, spareSight,
       guns: { m416: gunInfo('m416'), shotgun: gunInfo('shotgun') },
     }),
     act: {
-      helmet: () => toggleHelmet(),
       sight: () => swapSight(),
-      // Wear the level in the backpack (the one worn, if any, goes into the backpack).
-      armour: () => {
-        if (!armourBag.spare) return;
-        const worn = hero.armourLevel;
-        vitals.armourLevel = hero.setArmourLevel(armourBag.spare);
-        armourBag.spare = worn;
-        play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
-        buzz(12);
-      },
       gun1: () => gunTap('m416'),
       gun2: () => gunTap('shotgun'),
-      grenade: () => grenadeFromBag(),
       bandage: () => { toggleHeal(); return !!ctl?.healing; },
       drop: (slot) => dropFromBag(slot),
     },
   });
-  armourBag.spare = hero.vest && hero.gloves?.length ? 2 : 0; // wearing level 1, level 2 in the backpack
   loot = new Loot(scene);
   inventory.onHide = () => { if (mode === 'play' && !isTouch && !paused) canvas.requestPointerLock?.(); };
   scene.add(hero.root);
@@ -474,7 +447,7 @@ Promise.all([
   };
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   // The CPU soldier (ai/enemy.js): starts at the red house, at the far end of the road, and comes for you.
-  enemy = new Enemy({ scene: enemyBody, animations: gltf.animations }, { gun, helmet }, {
+  enemy = new Enemy({ scene: enemyBody, animations: gltf.animations }, { gun }, {
     solids, felling: () => felling, home: ENEMY_HOME, bounds: field.size / 2 - 2,
     onShot: enemyShot,
     onDeath: () => toast(`Enemy down. Another one comes from the red house in a few seconds.`, 3500),
@@ -666,7 +639,6 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
   if (!keys.has(e.code) && e.code === 'KeyV') swapSight();
   if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
-  if (!keys.has(e.code) && e.code === 'KeyK') toggleHelmet();
   if (!keys.has(e.code) && e.code === 'KeyF') pickUpNearest();
   if (!keys.has(e.code) && e.code === 'Digit1') gunTap('m416');
   if (!keys.has(e.code) && e.code === 'Digit2') gunTap('shotgun');
@@ -688,7 +660,6 @@ canvas.addEventListener('mousedown', (e) => {
   if (mode !== 'play' || isTouch || paused) return;
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
   if (e.button === 2 && gren.down) { grenadeUp(true); return; } // right click cancels the grenade
-  if (e.button === 0 && gren.latched) { grenadeUp(false); return; } // left click throws one taken from the bag
   if (e.button === 0 && handsEmpty()) { toggleHolster(); return; }
   if (ctl.dead) return;
   if (e.button === 0) ctl.input.fire = true;
@@ -724,7 +695,7 @@ const touch = createTouchControls(canvas, {
   enabled: () => mode === 'play' && !inventory?.open,
 });
 // Action buttons. FIRE (either one) is held; AIM and PEEK toggle; GRENADE is
-// held to aim; the rest are taps. Dragging a finger that is pressing any
+// held to aim (drag the same finger to aim, let go to throw); the rest are taps. Dragging a finger that is pressing any
 // button also turns the camera (if that's on in Settings).
 applyLayout(); // the player's saved button layout (or the default)
 const cancelBtn = document.getElementById('grenadeCancel');
@@ -751,18 +722,16 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     btn.classList.add('pressed');
     lastButtonTouch = performance.now();
     buzz(12);
-    if ((act === 'fire' || act === 'fireL') && gren.latched) grenadeUp(false); // throw the grenade taken from the bag
-    else if ((act === 'fire' || act === 'fireL') && handsEmpty()) toggleHolster(); // rifle on the back: Fire takes it out
+    if ((act === 'fire' || act === 'fireL') && handsEmpty()) toggleHolster(); // rifle on the back: Fire takes it out
     else if (act === 'fire' || act === 'fireL') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
     else if (act === 'aim') ctl.input.aim = aimHold() ? true : !ctl.input.aim;
-    // Grenade: a tap takes it out, pin pulled, with the red arc showing (no throw yet); Throw, Fire or
-    // another tap of the grenade button throws it, the X puts it away.
-    else if (act === 'grenade') { if (gren.latched) { grenadeUp(false); buzz(15); } else if (grenadeFromBag()) btn.classList.add('on'); }
+    // Grenade: press and hold: the pin comes out and, after a moment, the red arc shows. Drag the
+    // same finger to aim, let go to throw; let go on the X (or after only a short tap) to put it away.
+    else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
     else if (act === 'heal') toggleHeal();
     else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
     else if (act === 'sight') swapSight();
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
-    else if (act === 'helmet') toggleHelmet();
     else if (act === 'bag') toggleBag();
     else ctl.input[act] = true;
   }, { passive: false });
@@ -771,8 +740,11 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     e.stopPropagation();
     for (const t of e.changedTouches) {
       if (t.identifier !== id) continue;
-      // Optional (Settings): a finger holding a button also turns the camera.
-      if (mode === 'play' && settings.buttonLook) look(t.clientX - lx, t.clientY - ly, 0.006 * lookScale());
+      // Optional (Settings): a finger holding a button also turns the camera. A finger holding a
+      // grenade always does: that is how it is aimed.
+      const aimingNade = act === 'grenade' && gren.down;
+      if (mode === 'play' && (settings.buttonLook || aimingNade)) look(t.clientX - lx, t.clientY - ly, 0.006 * lookScale());
+      if (aimingNade) cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
       lx = t.clientX; ly = t.clientY;
     }
   }, { passive: false });
@@ -788,6 +760,13 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     if (act === 'fire' || act === 'fireL') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0; btn.classList.remove('on'); }
     if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
     if (act === 'aim' && aimHold()) ctl.input.aim = false;
+    // Grenade let go: thrown along the arc, unless on the X, the touch was cancelled, or it was
+    // only a short tap (the arc wasn't showing yet).
+    if (act === 'grenade' && gren.down) {
+      const putAway = e.type === 'touchcancel' || overCancel(t.clientX, t.clientY) || !gren.aiming;
+      grenadeUp(putAway);
+      buzz(putAway ? 8 : 15);
+    }
   };
   btn.addEventListener('touchend', up);
   btn.addEventListener('touchcancel', up);
@@ -836,39 +815,18 @@ function showAimUi(on) {
   cancelBtn.classList.toggle('hidden', !on);
   cancelBtn.classList.remove('hot');
   timerEl.classList.toggle('hidden', !on);
-  // From the bag: a Throw button, above and left of Fire.
-  throwBtn.classList.toggle('hidden', !(on && gren.latched));
-  if (on && gren.latched) {
-    const f = document.querySelector('.act.fire').getBoundingClientRect();
-    const fx = f.width ? f.left + f.width / 2 : innerWidth - 110, fy = f.width ? f.top + f.height / 2 : innerHeight - 110;
-    throwBtn.style.left = `${fx - 150}px`;
-    throwBtn.style.top = `${fy - 170}px`;
-  }
   document.body.classList.toggle('grenade-aim', on);
 }
 function grenadeDown() {
   if (mode !== 'play' || !ctl || gren.down || ctl.dead || vitals.grenades <= 0) return false;
   if (!ctl.startGrenade()) return false;
-  Object.assign(gren, { active: true, down: true, latched: false, aiming: false, thrown: false, t: 0, cook: 0 });
+  Object.assign(gren, { active: true, down: true, aiming: false, thrown: false, t: 0, cook: 0 });
   ctl.input.grenadeHeld = true;
-  return true;
-}
-// From the bag: the pin comes out and aiming starts straight away, without holding a button.
-// The Throw button (or Fire, or a click) throws, the X puts it away.
-const throwBtn = document.getElementById('throwBtn');
-const throwNow = (e) => { e.preventDefault(); e.stopPropagation(); if (gren.latched) { grenadeUp(false); buzz(15); } };
-throwBtn.addEventListener('touchstart', throwNow, { passive: false });
-throwBtn.addEventListener('mousedown', throwNow);
-function grenadeFromBag() {
-  if (!grenadeDown()) return false;
-  gren.latched = true;
-  gren.t = GREN_LONG;
   return true;
 }
 function grenadeUp(cancel) {
   if (!gren.down) return;
   gren.down = false;
-  gren.latched = false;
   showAimUi(false);
   document.querySelector('.act.grenade')?.classList.remove('on');
   if (cancel && ctl.cancelGrenade()) { gren.active = false; return; }
@@ -878,7 +836,7 @@ function grenadeUp(cancel) {
 }
 function updateGrenadeAim(dt) {
   if (!gren.active) return;
-  if (!ctl._toss) { Object.assign(gren, { active: false, down: false, latched: false }); showAimUi(false); return; } // interrupted
+  if (!ctl._toss) { Object.assign(gren, { active: false, down: false }); showAimUi(false); return; } // interrupted
   gren.cook += dt;
   if (gren.cook >= GREN_MAX) { blowUpInHand(); return; }
   if (!gren.down) return;
@@ -899,7 +857,7 @@ function blowUpInHand() {
   const at = new THREE.Vector3();
   if (heldGrenade) heldGrenade.getWorldPosition(at);
   else hero.root.localToWorld(at.copy(hero.throwOrigin));
-  Object.assign(gren, { active: false, down: false, latched: false });
+  Object.assign(gren, { active: false, down: false });
   showAimUi(false);
   document.querySelector('.act.grenade')?.classList.remove('on');
   ctl.input.grenadeHeld = false;
@@ -1003,23 +961,17 @@ function toggleHeal() {
   if (!ctl || ctl.dead || mode !== 'play') return;
   if (ctl.healing) { ctl.cancelHeal(); return; }
   if (vitals.bandages <= 0 || vitals.hp >= MAX_HP) return;
-  if (hero.helmetBusy) return;
   if (ctl.startHeal(HEAL_TIME)) hero.startBandage(HEAL_TIME);
 }
 
-// ---- helmet: off onto the right hip, or back on ----------------------------------------------
-// The helmet button takes it off (onto the belt) or puts it back on, straight away.
 // ---- dropping things from the bag, and picking them up again ---------------------------------
 // Long press a tile in the bag and flick it out: that item is put down in front of the
 // character. Walk up to anything on the ground and a Pick up box shows for it; tapping it
 // puts it straight back (worn, in the hands or in the bag).
-// Body armour: two sets, level 1 (vest) and level 2 (vest and gloves): one worn
-// (hero.armourLevel), one in the backpack (armourBag.spare), or on the ground.
-const armourBag = { spare: 2 };
 let spareSight = true; // the sight not on the rifle is in the backpack
 let loot = null, lootModels = {};
 const pickupsEl = document.getElementById('pickups');
-const NAMES = { helmet: 'Helmet', armour: 'Body armour', gun1: 'M416', gun2: 'M3 Super 90', grenades: 'Grenades', bandage: 'Bandages', sight: 'Sight' };
+const NAMES = { gun1: 'M416', gun2: 'M3 Super 90', grenades: 'Grenades', bandage: 'Bandages', sight: 'Sight' };
 function dropAt() {
   // In front of the character, a little to one side, so things don't land on each other.
   const ry = hero.root.rotation.y, n = loot.near(hero.root.position, 1.2).length;
@@ -1030,16 +982,7 @@ function dropFromBag(slot) {
   if (!loot || !ctl || ctl.dead || mode !== 'play') return false;
   const at = dropAt(), yaw = hero.root.rotation.y + (Math.random() - 0.5) * 1.2;
   const put = (kind, label, data, model, size) => loot.drop({ kind, label, data, model, at, yaw, size });
-  if (slot === 'helmet') {
-    if (!hero.canToggleHelmet || hero.helmetBusy || !hero.setHelmetCarried(false)) return false;
-    put('helmet', NAMES.helmet, { hp: vitals.helmet }, lootModels.helmet);
-  } else if (slot === 'armour' || slot === 'spareArmour') {
-    const level = slot === 'armour' ? hero.armourLevel : armourBag.spare;
-    if (!level) return false;
-    if (slot === 'armour') vitals.armourLevel = hero.setArmourLevel(0);
-    else armourBag.spare = 0;
-    put('armour', `${NAMES.armour} Lv ${level}`, { level }, lootModels[`arm${level}`], level === 2 ? 0.75 : 0.55);
-  } else if (slot === 'gun1' || slot === 'gun2') {
+  if (slot === 'gun1' || slot === 'gun2') {
     const name = slot === 'gun1' ? 'm416' : 'shotgun';
     const inHands = hero.gunPlace(name) === 'hand';
     if (inHands && gren.down) grenadeUp(true);
@@ -1069,18 +1012,12 @@ function pickUp(id) {
   if (!loot || !ctl || ctl.dead) return;
   const it = loot.items.find((x) => x.id === id);
   if (!it) return;
-  // Can't take it just now (e.g. the helmet while one is still being handled): leave it there.
-  if (it.kind === 'helmet' && (!hero.helmetGone || hero.helmetBusy)) return;
-  if (it.kind === 'armour' && (!hero.vest || (hero.armourLevel && armourBag.spare))) return; // (a body without armour can't wear it)
+  // Can't take it just now: leave it there.
   if ((it.kind === 'gun1' || it.kind === 'gun2') && (hero.gunPlace(it.kind === 'gun1' ? 'm416' : 'shotgun') !== 'ground' || hero.bandaging)) return;
   if (it.kind === 'sight' && spareSight) return;
   loot.take(id);
   const d = it.data;
-  if (it.kind === 'helmet') { hero.setHelmetCarried(true); vitals.helmet = d.hp; }
-  else if (it.kind === 'armour') {
-    if (!hero.armourLevel) vitals.armourLevel = hero.setArmourLevel(d.level); // worn if nothing is
-    else armourBag.spare = d.level; // else into the backpack
-  } else if (it.kind === 'gun1' || it.kind === 'gun2') hero.returnGun(it.kind === 'gun1' ? 'm416' : 'shotgun');
+  if (it.kind === 'gun1' || it.kind === 'gun2') hero.returnGun(it.kind === 'gun1' ? 'm416' : 'shotgun');
   else if (it.kind === 'grenades') vitals.grenades += d.n;
   else if (it.kind === 'bandage') vitals.bandages += d.n;
   else if (it.kind === 'sight') spareSight = true;
@@ -1109,24 +1046,23 @@ function updatePickups() {
 }
 function pickUpNearest() { const it = loot?.near(hero.root.position, 1.6)[0]; if (it) pickUp(it.id); }
 
-// ---- the guns: on the back (tap one in the bag), into the hands, swapped -----------------------
-// Where a gun is, for the bag: 'hand', 'back' or 'ground', and its rounds.
+// ---- the guns: one in the hands, the other packed in the bag (tap one in the bag to swap) -------
+// Where a gun is, for the bag: 'hand', 'bag' or 'ground', and its rounds.
 function gunInfo(name) {
   let at = hero.gunPlace(name);
-  if (at === 'hand' && hero.holstered) at = 'back';
-  else if (at === 'back' && hero.backGunInBag) at = 'bag'; // the place on the back is taken: packed in the bag
+  if (at === 'back' || (at === 'hand' && hero.holstered)) at = 'bag';
   const a = name === vitals.gun ? vitals : vitals.stash[name] ?? GUN_AMMO[name];
   return { at, ammo: a.mag + a.reserve };
 }
 // Nothing in the hands, but a gun to take: Fire takes it out.
 const handsEmpty = () => (hero.holstered && !hero.rifleGone) || (hero.rifleGone && hero.hasBackGun);
-// Tapping a gun in the bag: the one of the hands goes on the back or comes out; the other one is
-// swapped in (the one in the hands goes on the back).
+// Tapping a gun in the bag: the one of the hands goes into the bag or comes out; the other one is
+// swapped in (the one in the hands goes into the bag).
 function gunTap(name) {
   if (!ctl || ctl.dead || mode !== 'play') return false;
   const at = hero.gunPlace(name);
   if (at === 'hand') return toggleHolster();
-  if (at !== 'back') return false; // (on the back, or packed in the bag)
+  if (at !== 'back') return false; // ('back': the second gun's place, packed in the bag)
   if (ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
   ctl.input.aim = false;
   ctl.input.fire = false;
@@ -1148,15 +1084,6 @@ function toggleHolster() {
   play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 });
   buzz(10);
   return true;
-}
-
-function toggleHelmet() {
-  if (!ctl || ctl.dead || ctl.healing || ctl.reloading || ctl.busy || mode !== 'play') return;
-  const willWear = !hero.helmetOn;
-  if (!hero.toggleHelmet()) return;
-  play('click', { volume: 0.4, rate: 0.8, wet: 0.05, echo: 0 });
-  buzz(10);
-  document.querySelector('[data-act="helmet"]')?.classList.toggle('off', !willWear); // icon shows it's on the belt
 }
 
 // ---- the bag: inventory panel over the blurred game -------------------------------------------
@@ -1230,7 +1157,7 @@ function setSight(name) {
 }
 const SIGHTS = {
   // A red dot barely magnifies; the eye also sits back, up and right of the sight, so the
-  // helmet and shoulder stay in view and the surroundings are easy to watch.
+  // shoulder stays in view and the surroundings are easy to watch.
   red: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
   '4x': { zoom: 4, sway: 1.6, sens: 0.45 },
   // The shotgun's bead (the scopes are on the M416's rail).
@@ -1372,7 +1299,7 @@ function placeCamera() {
   if (ads > 0) {
     // The view's eye: behind the sight (pulled back over the shoulder for the red dot).
     rayFrom.copy(sightEye);
-    // (Lying down the head is lower and further back behind the sight: the eye goes further back, up and right, over the helmet.)
+    // (Lying down the head is lower and further back behind the sight: the eye goes further back, up and right, over the head.)
     if (S.back) { const pk = ctl.prone ? 1 : 0; rayFrom.addScaledVector(viewDir, -(S.back + pk * 0.3)).addScaledVector(right, S.right + pk * 0.3).y += S.up + pk * 0.2; }
     camera.position.lerpVectors(thirdPos, rayFrom, ads);
     camera.lookAt(rayFrom.copy(camera.position).add(viewDir));
@@ -1562,8 +1489,6 @@ function updatePlay(dt) {
   const up = hero.upper;
   // The shotgun's side saddle shows its spare shells.
   hero.saddleCount = vitals.gun === 'shotgun' ? vitals.reserve : (vitals.stash.shotgun ?? GUN_AMMO.shotgun).reserve;
-  vitals.helmetOn = hero.helmetOn; // a helmet on the belt protects nothing
-  vitals.armourLevel = hero.armourLevel;
   updatePickups();
   inventory?.refresh(); // live counts while the bag is open
   hero.wounds?.setBlood(Math.min(1, 0.3 + (1 - vitals.hp / MAX_HP) * 0.8)); // more health lost, more blood
