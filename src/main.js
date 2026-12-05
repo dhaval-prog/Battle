@@ -13,13 +13,12 @@ import { Grass } from './world/grass.js';
 import { tallPineSpots, tallPineTrunks, plantTallPines } from './world/tallpines.js';
 import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
 import { ForestFloor } from './world/forestfloor.js';
-import { Felling } from './world/felling.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
 import { findTowerSpots, levelGround, clearPlants, nearTowers, placeTowers } from './world/towers.js';
 import { createTouchControls } from './ui/touch.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
-import { Character, SHOTGUN_SIZE } from './player/character.js';
+import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -34,7 +33,7 @@ import { settings, saveSettings } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
-import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
+import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
@@ -70,9 +69,9 @@ localStorage.setItem(LOAD_KEY, String(Date.now()));
 const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
-// The player's body (Settings > Player). The Rock plays the soldier's animations (tools/pack-character.mjs)
-// (the CPU soldier stays the soldier).
-const ROCK = settings.character === 'rock';
+// The player's body (Settings > Player). The Rock and the Twin play the soldier's animations
+// (tools/pack-character.mjs) (the CPU soldier stays the soldier).
+const BODY = ['rock', 'twin'].includes(settings.character) ? settings.character : null;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // Pixels drawn per screen pixel: High on a phone 1.5 (desktop 2), Low 1. Medium starts at 1.5 and moves between
 // 1 and 1.75 to hold the frame rate (dynamicResolution, below).
@@ -270,9 +269,9 @@ const flags = []; // waving, on the houses' roofs
 const solids = new Solids();
 let forestFloor = null; // the forest's floor (forestfloor.js), once it's loaded
 let towers = []; // radio mast, watch towers, water towers (towers.js)
-let felling = null; // trees that shots and grenades bring down (felling.js; none in the forest now: bushes stand where they did)
 let grass = null; // the grass over the ground (world/grass.js)
 const _gs = {};
+const UP_V = new THREE.Vector3(0, 1, 0);
 const _glassAt = new THREE.Vector3();
 const shards = new Shards(scene, (x, z, y) => solids.groundAt(x, z, y));
 solids.onBreak = (pane, at, dir) => {
@@ -305,8 +304,6 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
     m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
     scene.add(m);
     solids.add(m);
-    const fm = m.getObjectByName('fell-leaves');
-    if (fm) { felling = new Felling(fm); m.updateMatrixWorld(true); setupFelling(felling); solids.blockers.push(felling); } // (its trees: walked round, not through)
     // The forest's floor: stones, pebbles, sticks, pine cones and needles; and what's underfoot for footsteps.
     if (fg) {
       // The towers (world/towers.js): the radio mast, watch towers and water towers where the map marks them.
@@ -318,7 +315,6 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       levelGround(fg, solids, spots);
       const lv = m.getObjectByName('leaves');
       if (lv) clearPlants(lv, spots);
-      for (const s of spots) for (const pd of s.pads) felling?.clear(pd.x, pd.z, pd.r + 0.5);
       const onPad = (px, pz) => spots.some((s) => s.pads.some((pd) => Math.hypot(px - pd.x, pz - pd.z) < pd.r + 0.5));
       loader.loadAsync(LITE_MAP ? '/models/tall-pine-lite.glb' : '/models/tall-pine.glb')
         .then((g) => plantTallPines(g.scene, scene, pines, trunks, solids, onPad))
@@ -330,7 +326,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
         ...ringSpots().map(([px, pz]) => ({ x: px, y: solids.groundAt(px, pz, 30), z: pz, big: true })),
       ];
       loader.loadAsync(LITE_MAP ? '/models/bushes-lite.glb' : '/models/bushes.glb')
-        .then((g) => plantBushes(g.scene, scene, bushAt))
+        .then((g) => plantBushes(g.scene, scene, bushAt, solids))
         .catch((e) => console.warn('bushes', e));
       forestFloor = new ForestFloor(x, z);
       forestFloor.ready.then(() => {
@@ -396,28 +392,28 @@ function addFlag(house, color) {
 }
 
 Promise.all([
-  loader.loadAsync(FULL ? '/models/soldier.glb' : '/models/soldier-lite.glb', ROCK ? undefined : setPct),
-  // M416 (falls back to the simple box rifle if it can't load).
-  loader.loadAsync('/models/m416.glb').then((g) => g.scene.getObjectByName('m416') || g.scene).catch(() => null),
+  loader.loadAsync(FULL ? '/models/soldier.glb' : '/models/soldier-lite.glb', BODY ? undefined : setPct),
+  // The Thompson submachine gun (falls back to the simple box rifle if it can't load).
+  loader.loadAsync('/models/tommy.glb').then((g) => g.scene.getObjectByName('tommy') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
   // A red dot on the rifle (left off if it can't load).
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
   // A 4x scope (switch with the sight button or V), and the bandage roll for healing.
   ...['scope4x', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
-  // The second gun (put away until you change to it).
-  loader.loadAsync('/models/shotgun.glb').then((g) => { const m = g.scene.getObjectByName('shotgun') || g.scene; m.scale.multiplyScalar(SHOTGUN_SIZE); return m; }).catch(() => null),
+  // The second gun, the plasma pistol (put away until you change to it).
+  loader.loadAsync('/models/pistol.glb').then((g) => g.scene.getObjectByName('pistol') || g.scene).catch(() => null),
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
-  ROCK ? loader.loadAsync(FULL ? '/models/rock.glb' : '/models/rock-lite.glb', setPct) : null,
-]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, shotgun, proneClips, rock]) => {
+  BODY ? loader.loadAsync(`/models/${BODY}${FULL ? '' : '-lite'}.glb`, setPct) : null,
+]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body]) => {
   gltf.animations.push(...prepareProneClips(proneClips));
   // The CPU soldier's body: a copy of the soldier taken before the player's gear goes on, with its own
-  // materials (its wounds are its own).
+  // materials.
   const enemyBody = cloneSkinned(gltf.scene);
   enemyBody.traverse((o) => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone(); });
-  hero = ROCK
-    ? new Character({ scene: rock.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, shotgun, sheen: 0, quality: FULL ? 'high' : 'low' })
-    : new Character(gltf, { gun, scope, scope4x, bandage, shotgun, quality: FULL ? 'high' : 'low' });
+  hero = BODY
+    ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low' })
+    : new Character(gltf, { gun, scope, scope4x, bandage, pistol, quality: FULL ? 'high' : 'low' });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
@@ -430,30 +426,18 @@ Promise.all([
   ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
   ctl.solids = solids;
   ctl.vitals = vitals;
-  ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); hero.wounds?.clearBlood(); buzz(25); }; // blood gone, the tears stay
+  ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); };
   ctl.onHealCancel = () => hero.cancelBandage();
-  ctl.onDryFire = () => { play('click', { volume: 0.5, rate: 1.2, wet: 0.03, echo: 0 }); buzz(8); }; // shotgun empty: click
-  ctl.onShortStroke = () => { play('click', { volume: 0.35, rate: 1.5, wet: 0.03, echo: 0 }); buzz(6); }; // trigger pressed mid-pump: dry
-  // The shotgun: a shell pushed in (+1 on the reload button), and the pump working (the spent
-  // shell flies out when it is all the way back).
-  ctl.onShell = () => { play('shellIn', { volume: 0.5, rate: rand(0.95, 1.05), wet: 0.05, echo: 0 }); buzz(10); hud.shellIn(); };
-  hero.onCycle = (stage, eject) => {
-    hero.muzzle.getWorldPosition(muzzlePos);
-    // Pulled back: a quieter slide; driven forward: it slams home, louder.
-    play(stage === 'back' ? 'rackBack' : 'rackFwd', { volume: stage === 'back' ? 0.45 : 0.8, rate: rand(0.96, 1.04), pos: muzzlePos, camera, wet: 0.08, echo: 0 });
-    if (stage === 'back' && eject) gunFx.eject(hero.rifle, GUNS.shotgun.port, { shell: true });
-    buzz(stage === 'back' ? 8 : 12);
-  };
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   // The CPU soldier (ai/enemy.js): starts at the red house, at the far end of the road, and comes for you.
   enemy = new Enemy({ scene: enemyBody, animations: gltf.animations }, { gun }, {
-    solids, felling: () => felling, home: ENEMY_HOME, bounds: field.size / 2 - 2,
+    solids, home: ENEMY_HOME, bounds: field.size / 2 - 2,
     onShot: enemyShot,
     onDeath: () => toast(`Enemy down. Another one comes from the red house in a few seconds.`, 3500),
   });
   scene.add(enemy.root);
   grenades.onExplode = (at) => {
-    felling?.blast(at); blast(at);
+    blast(at);
     if (enemy && !enemy.dead) { const d = blastDamage(enemy.chest(_hitV).distanceTo(at)); if (d > 0) enemy.damage(d, at.clone()); }
   };
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
@@ -500,6 +484,7 @@ Promise.all([
 }).catch((err) => {
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
   document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;
+  console.error(err);
 });
 
 // ---- modes ------------------------------------------------------------------------------
@@ -634,8 +619,8 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
   if (!keys.has(e.code) && e.code === 'KeyV') swapSight();
   if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
-  if (!keys.has(e.code) && e.code === 'Digit1') gunTap('m416');
-  if (!keys.has(e.code) && e.code === 'Digit2') gunTap('shotgun');
+  if (!keys.has(e.code) && e.code === 'Digit1') gunTap('tommy');
+  if (!keys.has(e.code) && e.code === 'Digit2') gunTap('pistol');
   if (!keys.has(e.code) && e.code === 'Digit3') changeGun(); // the other gun
   if (PEEK_KEYS[e.code] && !keys.has(e.code)) {
     const d = PEEK_KEYS[e.code];
@@ -858,7 +843,6 @@ function blowUpInHand() {
   ctl.input.grenadeHeld = false;
   vitals.grenades = Math.max(0, vitals.grenades - 1);
   effects.explode(at, camera);
-  felling?.blast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
 
@@ -874,7 +858,7 @@ const WHY = {
   fall: 'You fell from too high.',
   bullet: 'You were shot.',
 };
-const _hitV = new THREE.Vector3(), _hitFrom = new THREE.Vector3();
+const _hitV = new THREE.Vector3();
 
 // A grenade went off at `at`: full damage within 2 m, none past 7 m.
 function blast(at) {
@@ -885,18 +869,13 @@ function blast(at) {
 }
 
 // Take damage (from a point, if known): health bar, red flash, which-way arc, flinch or death,
-// and torn cloth with blood where it hit. why 'bullet': `from` is where the shot came from.
+// why 'bullet': `from` is where the shot came from.
 function hurt(amount, { why = 'grenade', from = null, pierce = false, head = false } = {}) {
   if (!ctl || ctl.dead) return;
   const before = vitals.hp;
   const lost = vitals.damage(amount, { pierce, head });
   if (lost <= 0 && vitals.alive) return;
   hud.damaged(before);
-  if (from && why === 'bullet' && !head) hero.wound(from, { kind: 'bullet' });
-  else if (from && (why === 'grenade' || why === 'hand')) {
-    // Fragments: more of them the closer (the harder) the blast.
-    hero.wound(_hitFrom.copy(from).setY(from.y + 0.15), { kind: 'blast', count: Math.max(1, Math.min(6, Math.round(amount / 22))) });
-  }
   let ang = null;
   if (from) {
     _hitV.subVectors(from, hero.root.position).setY(0);
@@ -940,8 +919,6 @@ function enemyShot(e, from, dir) {
   let t = solids.ray(from, _eDir, 300, 'shot');
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
-  const th = felling?.hit(from, _eDir, t);
-  if (th) { t = th.t; felling.damage(th.tree, 0.5, _eDir); }
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (hit && t > dist - 0.7) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
@@ -1001,8 +978,8 @@ function respawn() {
   deathEl.classList.add('hidden');
   enemy?.spawn(); // back to its house too
   vitals.reset();
+  gunInHands = null; // (the refilled ammo is the Thompson's: matched to the gun in the hands next frame)
   hud.reset();
-  hero?.wounds?.clearAll();
   if (!ctl?.dead) return;
   ctl.revive();
 }
@@ -1045,11 +1022,11 @@ const SIGHTS = {
   // shoulder stays in view and the surroundings are easy to watch.
   red: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
   '4x': { zoom: 4, sway: 1.6, sens: 0.45 },
-  // The shotgun's bead (the scopes are on the M416's rail).
+  // The pistol's own sights (the scopes are on the Thompson's receiver).
   iron: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
 };
-// The sight in use: the M416's red dot or 4x, or the shotgun's bead.
-const viewSight = () => (hero?.rifle.userData.gun === 'shotgun' ? 'iron' : sight);
+// The sight in use: the Thompson's red dot or 4x, or the pistol's own sights.
+const viewSight = () => (hero?.rifle.userData.gun === 'pistol' ? 'iron' : sight);
 
 // ---- aiming through the sight ----------------------------------------------------------------
 // ads: 0 = normal camera, 1 = looking through the red dot (eased). The camera
@@ -1154,8 +1131,7 @@ function rayTarget(out, from, dir) {
   if (dir.y < -1e-3) d = Math.min(d, -from.y / dir.y);
   return out.copy(from).addScaledVector(dir, d);
 }
-// A short X on the aim point when a shot hits someone; pellets: how many of a shotgun's pellets hit
-// (more pellets, a bigger, longer X).
+// A short X on the aim point when a shot hits someone (a bigger X for more hits at once).
 function hitMark(pellets = 1) {
   hitMarkEl.style.setProperty('--hm', String(1 + Math.min(8, pellets - 1) * 0.12));
   hitMarkEl.style.scale = String(1 + Math.min(8, pellets - 1) * 0.06);
@@ -1189,7 +1165,6 @@ function placeCamera() {
     camera.position.lerpVectors(thirdPos, rayFrom, ads);
     camera.lookAt(rayFrom.copy(camera.position).add(viewDir));
     camera.rotateZ(-hero.peek * 0.22 * ads); // peeking tilts the view too
-    camera.rotateX(-hero.pumpK * 0.017 * ads); // working the pump: the view dips 1° so the action shows
   }
   camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads);
   camera.near = ads > 0.01 ? 0.02 : 0.1;
@@ -1241,6 +1216,16 @@ const orbitCentre = new THREE.Vector3(), aimFromCam = new THREE.Vector3(), camDi
 const aimPoint = new THREE.Vector3();
 const aimFrom = new THREE.Vector3();
 let sideOffset = 0;
+let camUp = 0; // how far above the head the camera's pivot is (eased)
+// Camera angles (Settings > Camera): how far behind the player (m), how far to the right of them (m), how
+// far above the head the camera looks from (m, eased out while aiming), and how much closer aiming brings it.
+// pubg: the classic battle-royale third person: well back and above, the player low and left of the
+// crosshair, with a wide view of the ground ahead.
+const CAMERAS = {
+  pubg: { dist: 2.75, side: 0.55, up: 0.32, aimIn: 1.15 },
+  shoulder: { dist: 1.5, side: 0.42, up: 0, aimIn: 0.3 },
+  centre: { dist: 1.5, side: 0, up: 0, aimIn: 0.3 },
+};
 let stanceDrop = 0; // how much lower the camera is: crouched, lying down
 const _fwdFlat = new THREE.Vector3();
 // Smoothed body centre, so the camera keeps the player in the middle of the screen.
@@ -1330,21 +1315,22 @@ function updatePlay(dt) {
   thirdFov += (baseFov() - aim * 15 - thirdFov) * (1 - Math.exp(-10 * dt));
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
-  const dist = 1.5 - aim * 0.3 + proneK * (0.45 - aim * 0.25); // lying down: a little further back, to see over the body
+  const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25); // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   // Lower crouched, and close to the ground lying down (eased, so getting down and up is smooth).
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
-  pivot.copy(focus).y += 1.68 - stanceDrop;
+  camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
+  pivot.copy(focus).y += 1.68 - stanceDrop + camUp;
   // Lying down, the camera looks over the head and shoulders rather than down the length of the body.
   if (proneK > 0) pivot.addScaledVector(_fwdFlat.set(lookDir.x, 0, lookDir.z).normalize(), 0.45 * proneK);
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  const shoulder = settings.camera === 'shoulder' ? 0.42 : 0;
-  sideOffset += (shoulder + aim * 0.3 - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += (CAM.side + aim * 0.3 - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * 0.45); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = Math.max(aimFromCam.y, 0.3);
@@ -1372,18 +1358,13 @@ function updatePlay(dt) {
   if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
   updateGrenadeAim(dt);
   const up = hero.upper;
-  // The shotgun's side saddle shows its spare shells.
-  hero.saddleCount = vitals.gun === 'shotgun' ? vitals.reserve : (vitals.stash.shotgun ?? GUN_AMMO.shotgun).reserve;
   // The Change gun button names the gun it changes to.
-  const swapTo = hero.backGun?.userData.gun === 'shotgun' ? 'M3' : 'M416';
+  const swapTo = hero.backGun?.userData.gun === 'pistol' ? 'Pistol' : 'Thompson';
   if (swapLbl && swapLbl.textContent !== swapTo) swapLbl.textContent = swapTo;
-  hero.wounds?.setBlood(Math.min(1, 0.3 + (1 - vitals.hp / MAX_HP) * 0.8)); // more health lost, more blood
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
-    reloadP: ctl.shells ? vitals.mag / vitals.magSize : ctl.reloading === 'prone_reloading' ? Math.min(1, hero.actions.prone_reloading.time / hero.clips.prone_reloading.duration) : ctl.reloading && up ? Math.min(1, up.action.time / up.action.getClip().duration) : null,
-    reloadSegs: ctl.shells ? vitals.magSize : 0, // the shotgun: one segment per shell
-    dry: ctl.dryFired,
+    reloadP: ctl.reloading === 'prone_reloading' ? Math.min(1, hero.actions.prone_reloading.time / hero.clips.prone_reloading.duration) : ctl.reloading && up ? Math.min(1, up.action.time / up.action.getClip().duration) : null,
     cook: gren.active && !gren.thrown ? Math.max(0, GREN_MAX - gren.cook) : null,
     aimOn: inp.aim,
     crouchOn: ctl.crouched,
@@ -1391,28 +1372,26 @@ function updatePlay(dt) {
     peek,
     healAdd: HEAL_HP,
   });
-  spreadCross(inp);
   actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);
 }
 
 // One bullet: tracer from the muzzle towards the crosshair (with a little
 // spread), sound, casing, recoil.
 let burstShots = 0;
-// The two guns. interval: seconds between shots; pellets per shot, spread over `cone` (radians);
-// climb: how hard the aim kicks up; kick: how far the gun jumps back in the hands.
-// low: rounds left at which the count shows under the sight. punch: the view jumps this many degrees
-// wider for a moment (a heavy shot); shake: a short camera shake.
-// pump: each shot is followed by the pump (boom, chk-chk), which throws out the spent shell.
+// The two guns. interval: seconds between shots; climb: how hard the aim kicks up; kick: how far the
+// gun jumps back in the hands; low: rounds left at which the count shows under the sight; damage per
+// hit (twice that to the head). The pistol is semi-automatic (a shot per pull of the trigger).
 const GUNS = {
-  m416: { interval: 0.1, pellets: 1, cone: 0, climb: 1, kick: 1, rate: 1, volume: 0.85, low: 9 },
-  // 12 gauge: 8 buckshot pellets, a slow heavy kick, a deeper boom, then the pump (0.65 s a shot).
-  shotgun: { interval: 0.65, pellets: 8, cone: 0.032, climb: 3.2, kick: 1.9, rate: 0.68, volume: 1, low: 2, punch: 2.5, shake: 0.2, pump: true, buzz: 35, port: new THREE.Vector3(-0.03, 0.1, 0.12) },
+  // .45 submachine gun: fast, heavy rounds, a deep thud.
+  tommy: { interval: 0.085, climb: 1.15, kick: 1.1, rate: 0.85, volume: 0.85, low: 12, damage: 22 },
+  // Plasma pistol: a bright, sharp bolt, a hard kick in one hand.
+  pistol: { interval: 0.18, climb: 1.6, kick: 1.3, rate: 1.35, volume: 0.75, low: 4, damage: 28, plasma: true },
 };
-const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.m416;
+const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.tommy;
 // Keep the ammo, fire rate and sight in step with the gun in the hands.
-let gunInHands = 'm416';
+let gunInHands = null; // (null: set on the first frame)
 function syncGun() {
-  const g = hero.rifle.userData.gun ?? 'm416';
+  const g = GUNS[hero.rifle.userData.gun] ? hero.rifle.userData.gun : 'tommy';
   if (g === gunInHands) return;
   gunInHands = g;
   vitals.useGun(g);
@@ -1427,72 +1406,34 @@ function aimSpread(inp, moving) {
   if (ctl.prone) spread *= 0.5;
   return spread;
 }
-// The shotgun's crosshair: a circle round the pellet pattern (its cone plus the spread, wider still
-// while the pump is worked), white while the aim point is in range, grey beyond.
-const SHOTGUN_RANGE = 15;
-function spreadCross(inp) {
-  const G = gunNow();
-  const on = !!G.pump && hero.rifleHand === 'right';
-  crossEl.classList.toggle('pump', on);
-  if (!on) return;
-  const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
-  const ang = G.cone + aimSpread(inp, moving) * 1.4 + (hero.pumping ? 0.012 : 0);
-  const focal = innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-  const r = THREE.MathUtils.clamp(Math.tan(ang) * focal, 8, 90);
-  crossEl._r = crossEl._r ? crossEl._r + (r - crossEl._r) * 0.25 : r;
-  crossEl.style.setProperty('--r', `${crossEl._r.toFixed(1)}px`);
-  crossEl.classList.toggle('far', aimPoint.distanceTo(hero.root.position) > SHOTGUN_RANGE);
-}
 function fire(inp) {
   const G = gunNow();
   hero.muzzle.getWorldPosition(muzzlePos);
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
   const spread = aimSpread(inp, moving);
   burstShots++;
-  let eHits = 0, eHead = false; // pellets that hit the CPU soldier
   // Through the sight, the shot goes where the red dot is.
   const aimAt = ads > 0.5 ? dotPoint : aimPoint;
-  const base = _aimBase.copy(aimAt).sub(muzzlePos).normalize();
-  base.x += rand(-spread, spread);
-  base.y += rand(-spread, spread);
-  base.z += rand(-spread, spread);
-  base.normalize();
-  for (let i = 0; i < G.pellets; i++) {
-    shotDir.copy(base);
-    if (G.cone) {
-      // Buckshot: each pellet a little off the line, spread over a round pattern.
-      const a = Math.random() * Math.PI * 2, r = G.cone * Math.sqrt(Math.random());
-      _side.crossVectors(base, UP_V).normalize();
-      _up2.crossVectors(_side, base);
-      shotDir.addScaledVector(_side, Math.cos(a) * r).addScaledVector(_up2, Math.sin(a) * r).normalize();
-    }
-    let hit = null, t = solids.ray(muzzlePos, shotDir, 300, 'shot'); // walls first, then the ground
-    for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
-    if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
-    // A tree in the way takes the shot (and falls once it has taken enough).
-    const th = felling?.hit(muzzlePos, shotDir, t);
-    if (th) {
-      t = th.t;
-      felling.damage(th.tree, G.pellets > 1 ? 0.34 : 1, shotDir);
-      if (i === 0) play('woodHit', { volume: 0.5, rate: rand(0.9, 1.1), pos: _glassAt.copy(muzzlePos).addScaledVector(shotDir, t), camera, wet: 0.2, echo: 0.1 });
-      if (i < 2) leafPuff(_glassAt.copy(muzzlePos).addScaledVector(shotDir, t), 3);
-    }
-    const eh = enemy?.hitTest(muzzlePos, shotDir, t);
-    if (eh) { t = eh.t; eHits++; eHead ||= eh.head; }
-    if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
-    gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: i === 0 && !G.pump, smoke: i === 0, port: G.port, pellet: G.pellets > 1 });
+  shotDir.copy(aimAt).sub(muzzlePos).normalize();
+  shotDir.x += rand(-spread, spread);
+  shotDir.y += rand(-spread, spread);
+  shotDir.z += rand(-spread, spread);
+  shotDir.normalize();
+  let hit = null, t = solids.ray(muzzlePos, shotDir, 300, 'shot'); // walls first, then the ground
+  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
+  if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
+  const eh = enemy?.hitTest(muzzlePos, shotDir, t);
+  if (eh) t = eh.t;
+  if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
+  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: true, plasma: !!G.plasma });
+  if (eh) {
+    enemy.damage(eh.head ? G.damage * 2.2 : G.damage, muzzlePos.clone());
+    hitMark();
   }
-  if (eHits) {
-    const d = G.pellets > 1 ? 11 * eHits : 24; // a rifle round; buckshot by the pellet
-    enemy.damage(eHead ? d * 2.2 : d, muzzlePos.clone());
-    hitMark(eHits);
-  }
-  if (G.pump) hero.pump();
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
   if (G.buzz) buzz(G.buzz);
-  if (G.pump) play('shotgun', { volume: G.volume, rate: rand(0.97, 1.03), pos: muzzlePos, camera, wet: 0.45, echo: 0.75 }); // boom, crack, long echo
-  else play('gun', { volume: G.volume, rate: rand(0.96, 1.04) * G.rate, pos: muzzlePos, camera, wet: 0.35, echo: 0.5 });
+  play('gun', { volume: G.volume, rate: rand(0.96, 1.04) * G.rate, pos: muzzlePos, camera, wet: 0.35, echo: 0.5 });
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
   const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb;
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
@@ -1500,7 +1441,6 @@ function fire(inp) {
   yaw += rand(-0.0025, 0.0025) * G.climb;
   kick = Math.min(kick + 0.008 * G.kick, 0.03 * G.kick);
 }
-const _aimBase = new THREE.Vector3(), _side = new THREE.Vector3(), _up2 = new THREE.Vector3(), UP_V = new THREE.Vector3(0, 1, 0);
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -1530,39 +1470,6 @@ function dynamicResolution() {
     d.dpr = next;
     renderer.setPixelRatio(next);
     renderer.setSize(innerWidth, innerHeight);
-  }
-}
-
-// Falling trees: the trunk cracks as one starts to go; it lands with a crash, a burst of needles and dust,
-// and a shake of the camera if it came down close.
-function setupFelling(f) {
-  f.onFall = (tree, foot) => play('treeCrack', { volume: tree.kind ? 0.6 : 0.85, rate: rand(0.92, 1.08) * (tree.kind ? 1.15 : 1), pos: foot, camera, wet: 0.3, echo: 0.35 });
-  f.onLand = (tree, foot, top) => {
-    play('treeFall', { volume: tree.kind ? 0.6 : 0.9, rate: rand(0.92, 1.08) * (tree.kind ? 1.2 : 1), pos: top, camera, wet: 0.35, echo: 0.4 });
-    for (let k = 0; k < (tree.kind ? 5 : 9); k++) {
-      const p = foot.clone().lerp(top, (k + 0.5) / (tree.kind ? 5 : 9) * 1.2);
-      p.y = (hero ? solids.groundAt(p.x, p.z, p.y + 3) : p.y) + 0.2;
-      effects.smoke.spawn({
-        pos: p, vel: new THREE.Vector3(rand(-0.8, 0.8), rand(0.3, 0.9), rand(-0.8, 0.8)),
-        drag: 1.4, gravity: 0.04, size: rand(0.5, 0.8), size1: rand(1.6, 2.6), grow: 0.5, life: rand(1.6, 2.4), frame0: 8, frame1: 50,
-        color: [0.42, 0.38, 0.3], color1: [0.6, 0.56, 0.48], alpha: 0.35, fadeIn: 0.06, fadeOut: 0.8, wind: 0.3, spin: rand(-0.6, 0.6),
-      });
-      leafPuff(p.setY(p.y + 0.6), 2);
-    }
-    if (hero) {
-      const d = hero.root.position.distanceTo(top);
-      if (d < 14) effects.shake = Math.max(effects.shake, (tree.kind ? 0.06 : 0.12) * (1 - d / 14));
-    }
-  };
-}
-// A few bits of needle and leaf knocked off at p.
-function leafPuff(p, n) {
-  for (let k = 0; k < n; k++) {
-    effects.smoke.spawn({
-      pos: p.clone(), vel: new THREE.Vector3(rand(-1, 1), rand(-0.2, 0.8), rand(-1, 1)),
-      drag: 2.2, gravity: 0.5, size: rand(0.08, 0.16), size1: rand(0.2, 0.35), grow: 0.2, life: rand(0.8, 1.4), frame0: 8, frame1: 50,
-      color: [0.2, 0.27, 0.12], color1: [0.3, 0.32, 0.2], alpha: 0.6, fadeIn: 0.02, fadeOut: 0.5, wind: 0.5, spin: rand(-2, 2),
-    });
   }
 }
 
@@ -1614,7 +1521,6 @@ function tick(dt, render = true) {
     gunFx.update(dt, camera, hero.muzzle);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
-    felling?.update(dt);
     grass?.update(camera);
     for (const f of flags) f.update(dt);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); }
@@ -1663,4 +1569,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, GFX, respawn, get enemy() { return enemy; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, GFX, respawn, get enemy() { return enemy; } };

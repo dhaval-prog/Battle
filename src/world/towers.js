@@ -9,8 +9,8 @@
 // hillside over a few metres), and the bushes, grass, stones and young trees there are cleared, so the way
 // in is open. It stands clear of the forest's big trunks (moved a few metres off its mark if one is in the
 // way), and is solid: you walk round its legs and up the watch towers' stairs, shots and grenades stop at it.
-// In order, once the forest is in place: findTowerSpots, levelGround, clearPlants (and Felling.clear, and the
-// forest floor scattered round them: nearTowers), then placeTowers once the models are loaded.
+// In order, once the forest is in place: findTowerSpots, levelGround, clearPlants (and the forest floor scattered
+// round them: nearTowers), then placeTowers once the models are loaded.
 import * as THREE from 'three';
 import { TOWERS, ROAD } from './layout.js';
 import { makeLadder, ladderEntry } from './ladder.js';

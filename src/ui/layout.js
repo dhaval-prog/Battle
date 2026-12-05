@@ -29,7 +29,7 @@ const DEFAULTS = {
   peekR: { l: 110, t: 92, d: 40 },
   sight: { l: 190, t: 92, d: 40 }, // red dot / 4x scope
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
-  swap: { r: 300, b: 135, d: 48 }, // change gun (M416 / M3 Super 90), beyond Reload and Grenade
+  swap: { r: 300, b: 135, d: 48 }, // change gun (Thompson / pistol), beyond Reload and Grenade
 };
 const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', prone: 'Prone', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', swap: 'Change gun' };
 

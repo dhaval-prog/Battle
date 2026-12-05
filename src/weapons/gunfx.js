@@ -15,7 +15,7 @@ const PELLET_SPEED = 400, PELLET_BLUR = 2.5;
 const CASING_LIFE = 12, SHELL_LIFE = 40;
 // A shotgun's shots are slow, so a burst lasts while shots come under a second apart.
 const BURST_GAP = 0.18, HEAVY_GAP = 1;
-// Ejection port on the M416, in gun space (origin at the pistol grip, barrel +Z, right = -X).
+// Ejection port on the Thompson, in gun space (origin at the pistol grip, barrel +Z, right = -X).
 const EJECT_PORT = new THREE.Vector3(-0.028, 0.085, 0.07);
 // A spent 12 gauge shell: red hull on a brass head, scaled from the 5.56 casing (about 2 x 1.6 the size).
 const SHELL_SCALE = new THREE.Vector3(2.2, 1.55, 2.2);
@@ -23,21 +23,24 @@ const BRASS = new THREE.Color(0xd2a24a), HULL = new THREE.Color(0xa8231c);
 const rand = (a, b) => a + Math.random() * (b - a);
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3(1, 1, 1);
 const Y = new THREE.Vector3(0, 1, 0);
+const ROUND = [8, 5, 2.2], PLASMA = [1.6, 4.5, 9]; // tracer colours (HDR, they bloom)
 
 const TRACER_VERT = /* glsl */ `
 attribute float aT;
 attribute float aS;
+attribute vec3 aC;
 varying float vT;
 varying float vS;
+varying vec3 vC;
 #include <fog_pars_vertex>
 void main() {
-  vT = aT; vS = aS;
+  vT = aT; vS = aS; vC = aC;
   vec4 mvPosition = viewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
 }`;
 const TRACER_FRAG = /* glsl */ `
-uniform vec3 color;
+varying vec3 vC;
 varying float vT;
 varying float vS;
 #include <fog_pars_fragment>
@@ -48,7 +51,7 @@ void main() {
   #ifdef USE_FOG
     fogF = smoothstep(fogNear, fogFar, vFogDepth);
   #endif
-  gl_FragColor = vec4(color * k * (1.0 - fogF), 1.0);
+  gl_FragColor = vec4(vC * k * (1.0 - fogF), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -81,10 +84,12 @@ export class GunFx {
     }
     tg.setAttribute('aT', new THREE.BufferAttribute(aT, 1));
     tg.setAttribute('aS', new THREE.BufferAttribute(aS, 1));
+    // Each streak's colour: a hot orange round, or the plasma pistol's blue bolt.
+    tg.setAttribute('aC', new THREE.BufferAttribute(new Float32Array(MAX_TRACERS * 12), 3).setUsage(THREE.DynamicDrawUsage));
     tg.setIndex(idx);
     tg.setDrawRange(0, 0);
     const tm = new THREE.ShaderMaterial({
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { color: { value: new THREE.Color(8, 5, 2.2) } }]),
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog]),
       vertexShader: TRACER_VERT, fragmentShader: TRACER_FRAG, fog: true,
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     });
@@ -103,7 +108,8 @@ export class GunFx {
   // opts: casing / smoke false for the extra pellets of a shotgun shot; port: the gun's ejection port.
   // pellet: one buckshot pellet (no tracer, a small impact; the first one of a shot counts it,
   // makes the sound and the big cloud of smoke).
-  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false } = {}) {
+  // plasma: the plasma pistol's shot, a thicker blue bolt and no casing.
+  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false } = {}) {
     if (casing || (pellet && smoke)) this.burst++;
     this.heavy = pellet;
     this.sinceShot = 0;
@@ -112,7 +118,7 @@ export class GunFx {
     // Tracer.
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
     const dist = hit ? hit.distanceTo(start) : 300;
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, pellet, loud: !pellet || smoke });
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, pellet, plasma, loud: !pellet || smoke });
     // Buckshot: a wide grey cloud rolls out of the muzzle and hangs for a second and a half.
     if (pellet && smoke) {
       for (let i = 0; i < 5; i++) this.fx.smoke.spawn({
@@ -244,8 +250,8 @@ export class GunFx {
     this.casingMesh.instanceColor.needsUpdate = true;
 
     // Tracers.
-    const pos = this.tracerGeo.getAttribute('position');
-    const P = pos.array;
+    const pos = this.tracerGeo.getAttribute('position'), col = this.tracerGeo.getAttribute('aC');
+    const P = pos.array, C = col.array;
     const camPos = camera.position;
     let n = 0;
     for (let i = this.tracers.length - 1; i >= 0; i--) {
@@ -264,7 +270,9 @@ export class GunFx {
       const reach = t.pellet ? Math.min(t.dist, PELLET_BLUR) : Math.min(t.traveled, t.dist);
       const head = _v.copy(t.start).addScaledVector(t.dir, reach);
       const tail = _v2.copy(t.start).addScaledVector(t.dir, t.pellet ? 0.4 : Math.min(t.dist, Math.max(0.5, t.traveled - TRACER_LEN)));
-      const width = t.pellet ? 0.006 : 0.022 + head.distanceTo(camPos) * 0.0015; // stays visible far away
+      const width = (t.pellet ? 0.006 : 0.022 + head.distanceTo(camPos) * 0.0015) * (t.plasma ? 1.8 : 1); // stays visible far away
+      const c = t.plasma ? PLASMA : ROUND;
+      for (let k = 0; k < 4; k++) C.set(c, n * 12 + k * 3);
       const side = new THREE.Vector3().crossVectors(t.dir, new THREE.Vector3().subVectors(camPos, head)).normalize().multiplyScalar(width);
       const o = n * 12;
       P[o] = tail.x - side.x; P[o + 1] = tail.y - side.y; P[o + 2] = tail.z - side.z;
@@ -273,7 +281,7 @@ export class GunFx {
       P[o + 9] = head.x + side.x; P[o + 10] = head.y + side.y; P[o + 11] = head.z + side.z;
       n++;
     }
-    pos.needsUpdate = true;
+    pos.needsUpdate = col.needsUpdate = true;
     this.tracerGeo.setDrawRange(0, n * 6);
   }
 }
