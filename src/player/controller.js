@@ -388,6 +388,7 @@ export class PlayerController {
         const fell = this._peakY - floor;
         this._peakY = 0;
         this.onLand?.(fell); // how far it fell (fall damage)
+        this.c.land?.(fell); // the body dips and springs back
         if (this.dead) return;
         if (!moving) this._oneShot('jump_down', 0.1, 1.6);
       }
