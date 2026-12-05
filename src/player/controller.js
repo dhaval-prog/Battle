@@ -388,6 +388,7 @@ export class PlayerController {
         const fell = this._peakY - floor;
         this._peakY = 0;
         this.onLand?.(fell); // how far it fell (fall damage)
+        this.c.land?.(fell); // the body dips and springs back
         if (this.dead) return;
         if (!moving) this._oneShot('jump_down', 0.1, 1.6);
       }
@@ -457,10 +458,17 @@ export class PlayerController {
       if (this.crouched) clip = inp.aim || shooting ? 'idle_crouching_aiming' : 'idle_crouching';
       else if (shooting) clip = 'firing_rifle';
       else clip = inp.aim ? 'idle_aiming' : 'idle';
+      // Turning on the spot (the camera has looked far away): the feet step round with the body
+      // instead of the body spinning on planted feet (a side step the way it turns; + yaw is left).
+      if (this._turning && !shooting && !inp.aim && Math.abs(turnRate) > 0.6) {
+        const side = turnRate > 0 ? 'left' : 'right';
+        const step = this.crouched ? `walk_crouching_${side}` : `walk_${side}`;
+        if (c.has(step)) clip = step;
+      }
     } else {
       clip = gait === 'crouch' ? `walk_crouching_${dirName}` : `${gait}_${dirName}`;
     }
-    if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: clipScale(clip) });
+    if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: moving ? clipScale(clip) : clip.startsWith('walk') ? 1.15 : 1 });
     this.state = this.reloading ? this.reloading : clip;
   }
 

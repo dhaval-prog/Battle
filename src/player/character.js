@@ -24,7 +24,15 @@ const SPINE_SHARE = [['Spine', 0.25], ['Spine1', 0.35], ['Spine2', 0.4]];
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _m1 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
-const TWIST_SHARE = 0.5; // how much of the hand's twist the forearm takes
+const _lg = { axis: new THREE.Vector3(), k: new THREE.Vector3(), t: new THREE.Vector3(), w: new THREE.Vector3() };
+const TWIST_SHARE = 0.6; // how much of the hand's twist the forearm takes (a real forearm takes most of it)
+// Joint limits for the arm IK: the arm never reaches out quite straight (a locked elbow snaps), and the
+// elbow never folds tighter than this (the forearm would go into the upper arm).
+const REACH = 0.985, ELBOW_MIN = 32 * DEG;
+const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // on a ladder: as before (only a straightening guard)
+// Looping gaits whose cycles line up (each starts on the same foot): blending from one to another keeps
+// the step's phase, so the legs don't pass through each other mid-blend.
+const GAIT = /^(walk|run|sprint)_|^walk_crouching_/;
 const UP = new THREE.Vector3(0, 1, 0);
 const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -145,8 +153,15 @@ export class Character {
 
     const bone = (n) => this.model.getObjectByName('mixamorig1' + n);
     this.bones = {};
-    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1']) this.bones[n] = bone(n);
+    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) this.bones[n] = bone(n);
     this._restHead = this._restWorldQuat('Head');
+    // Legs: hip, knee, ankle, toe per side, and the knee's rest turn (for lying down).
+    this._legs = ['Left', 'Right'].map((s) => {
+      const up = bone(s + 'UpLeg'), knee = bone(s + 'Leg'), foot = bone(s + 'Foot'), toe = bone(s + 'ToeBase');
+      return up && knee && foot && toe ? { up, knee, foot, toe, kneeRest: knee.quaternion.clone() } : null;
+    }).filter(Boolean);
+    this._land = 0; this._landV = 0; // landing dip (a spring)
+    this._yawLag = 0; this._lastYaw = null; // the head lags a quick turn a little
     // Forearm twist: each hand's rest turn, and the forearm's long axis (in the forearm's frame).
     this._twist = ['Left', 'Right'].map((s) => {
       const f = this.bones[s + 'ForeArm'], h = this.bones[s + 'Hand'];
@@ -344,8 +359,12 @@ export class Character {
     const { fade = 0.2, once = false, timeScale = 1, onDone = null, restart = false, reverse = false } = opts;
     next.timeScale = reverse ? -Math.abs(timeScale) : timeScale;
     if (next === this.current && !restart) return true;
+    const from = this.current;
     next.reset();
     if (reverse) next.time = next.getClip().duration; // backwards, from the end
+    else if (from && !once && GAIT.test(name) && GAIT.test(this.currentName ?? '') && from.loop === THREE.LoopRepeat) {
+      next.time = (from.time / from.getClip().duration) * next.getClip().duration; // same point of the step
+    }
     next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
     next.clampWhenFinished = once;
     next.setEffectiveWeight(1).play();
@@ -426,6 +445,7 @@ export class Character {
   update(dt) {
     this.mixer.update(dt);
     this._updateUpper(dt);
+    this._fixLegs(dt);
     const w = this.aimW, t = this.aimTarget;
     for (const k in w) w[k] = damp(w[k], t[k], 8, dt);
 
@@ -463,6 +483,7 @@ export class Character {
       for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(UP, dy * share));
       this.model.updateMatrixWorld(true);
     }
+    this._settle(dt);
     // Peek: tilt the spine sideways about the way the body faces.
     this.peek = damp(this.peek, this.peekTarget, 10, dt);
     if (Math.abs(this.peek) > 1e-3) {
@@ -477,6 +498,7 @@ export class Character {
     this._updateSway(dt);
     this._updateHolster(dt);
     this._showRifle();
+    this._carryLeft(dt);
     this._updateHair(dt);
     this._updateClimb(dt);
     this._spreadTwist();
@@ -493,6 +515,73 @@ export class Character {
   // the rifle about 10° low.)
   barrelDir(target = new THREE.Vector3()) {
     return target.set(0, 0, 1).transformDirection(this.rifle.matrixWorld);
+  }
+
+  // The legs, after the clips: (1) each knee points the way its foot does (a knee over the toes, not
+  // knocked in or bowed out: the clips' rest pose and blends between gaits turn the knees inward), by
+  // turning the thigh about the hip-ankle line, which leaves the ankle where it was; (2) lying down,
+  // the knees mostly straightened so the feet rest on the ground instead of hanging in the air.
+  _fixLegs() {
+    const n = this.currentName ?? '';
+    if (/^death/.test(n) || (this._climbW ?? 0) > 0.05) return;
+    const lying = this.prone && /^prone_/.test(n);
+    if (!lying && !this.prone) this.model.updateMatrixWorld(true);
+    for (const L of this._legs) {
+      if (lying) {
+        L.knee.quaternion.slerp(L.kneeRest, 0.6);
+        // ...and the thigh swung down until the toes touch the ground (never lifted)
+        this.model.updateMatrixWorld(true);
+        const h = L.up.getWorldPosition(_v1), t = L.toe.getWorldPosition(_v2);
+        const d = _lg.axis.subVectors(t, h), len = d.length(), drop = t.y - (this.root.position.y + 0.03);
+        if (drop > 0.005 && len > 0.1) {
+          const side = _lg.k.crossVectors(d, UP).normalize(); // + turns the leg up
+          rotateWorld(L.up, _q1.setFromAxisAngle(side, -Math.asin(Math.min(1, drop / len))));
+        }
+        continue;
+      }
+      if (this.prone) continue; // getting down or up
+      const h = L.up.getWorldPosition(_v1), k = L.knee.getWorldPosition(_v2), a = L.foot.getWorldPosition(_v3);
+      const t = L.toe.getWorldPosition(_v4);
+      const axis = _lg.axis.subVectors(a, h);
+      const len = axis.length();
+      if (len < 1e-4) continue;
+      axis.divideScalar(len);
+      // Where the knee is off the hip-ankle line, and where it should be: towards the toes (seen along the line).
+      const kOff = _lg.k.subVectors(k, h).addScaledVector(axis, -_lg.t.subVectors(k, h).dot(axis));
+      const want = _lg.t.subVectors(t, a).addScaledVector(axis, -_lg.w.subVectors(t, a).dot(axis));
+      if (kOff.lengthSq() < 1e-5 || want.lengthSq() < 1e-6) continue; // leg straight: nothing to turn
+      kOff.normalize(); want.normalize();
+      let ang = Math.acos(THREE.MathUtils.clamp(kOff.dot(want), -1, 1));
+      if (_lg.w.crossVectors(kOff, want).dot(axis) < 0) ang = -ang;
+      ang = THREE.MathUtils.clamp(ang, -0.6, 0.6) * 0.7; // most of the way; never more than ~25°
+      const footQ = L.foot.getWorldQuaternion(_q3);
+      rotateWorld(L.up, _q1.setFromAxisAngle(axis, ang));
+      setWorldQuat(L.foot, footQ); // the foot stays planted as it was
+    }
+  }
+
+  // Follow-through: a landing dips the chest and nods the head, then springs back; a quick turn of the
+  // body leaves the head a moment behind. land(v): called on touching down, v = fall height (m).
+  land(v) { this._landV -= Math.min(1, 0.25 + v * 0.15) * 2; }
+  _settle(dt) {
+    // landing: a damped spring (overshoots a little)
+    this._landV += (-this._land * 140 - this._landV * 14) * dt;
+    this._land += this._landV * dt;
+    const yaw = this.root.rotation.y;
+    if (this._lastYaw !== null && dt > 0) {
+      const vel = wrap(yaw - this._lastYaw) / dt;
+      this._yawLag = damp(this._yawLag, THREE.MathUtils.clamp(-vel * 0.045, -0.18, 0.18), 10, dt);
+    }
+    this._lastYaw = yaw;
+    if (this.prone || (this._climbW ?? 0) > 0.05) return;
+    const B = this.bones;
+    if (Math.abs(this._land) > 1e-3 && B.Spine1) {
+      const ry = this.root.rotation.y, side = _v4.set(Math.cos(ry), 0, -Math.sin(ry)); // body's right
+      rotateWorld(B.Spine1, _q1.setFromAxisAngle(side, -this._land * 0.5));
+      if (B.Head) rotateWorld(B.Head, _q1.setFromAxisAngle(side, -this._land * 0.6));
+    }
+    if (Math.abs(this._yawLag) > 1e-3 && B.Head && !(this.aimW.head > 0.5)) rotateWorld(B.Head, _q1.setFromAxisAngle(UP, this._yawLag));
+    this.model.updateMatrixWorld(true);
   }
 
   // Turn the spine so the barrel points along `dir` (yaw first, then pitch).
@@ -552,7 +641,9 @@ export class Character {
     const bp = B.getWorldPosition(new THREE.Vector3());
     const c = curC;
     const lab = a.distanceTo(bp), lcb = bp.distanceTo(c);
-    const lat = THREE.MathUtils.clamp(a.distanceTo(target), 0.01, lab + lcb - 0.002);
+    // Never quite straight, never folded tighter than ELBOW_MIN (law of cosines for the shortest reach).
+    const minReach = Math.sqrt(lab * lab + lcb * lcb - 2 * lab * lcb * Math.cos(ELBOW_MIN));
+    const lat = THREE.MathUtils.clamp(a.distanceTo(target), minReach, (lab + lcb) * REACH);
     const ac = _v3.subVectors(c, a).normalize();
     const ab = _v4.subVectors(bp, a).normalize();
     const ba = new THREE.Vector3().subVectors(a, bp).normalize();
@@ -663,6 +754,25 @@ export class Character {
       this.rifle.quaternion.copy(this._rifleHome.quat);
       this.rifle.scale.setScalar(1 / this.handR.getWorldScale(new THREE.Vector3()).x);
     }
+  }
+
+  // The rifle in the left hand alone (throwing a grenade): carried low by its grip, the barrel down and
+  // forward at about 45° and a little out from the body, instead of swinging wherever the throw takes the
+  // hand. Turning it about its grip keeps the grip in the palm.
+  _carryLeft(dt) {
+    const want = this.rifleHand === 'left' && this.rifle.parent === this.handL ? 1 : 0;
+    this._carryW = damp(this._carryW ?? 0, want, 8, dt);
+    if (!want || this._carryW < 0.01) return;
+    const ry = this.root.rotation.y;
+    const fwd = _v1.set(Math.sin(ry), 0, Math.cos(ry)), left = _v2.set(Math.cos(ry), 0, -Math.sin(ry));
+    const z = _v3.copy(fwd).multiplyScalar(0.68).addScaledVector(left, 0.18).add(_v4.set(0, -0.71, 0)).normalize(); // barrel
+    const x = _v4.crossVectors(UP, z).normalize(); // gun's left: level
+    const y = _v1.crossVectors(z, x);
+    const wantQ = _q3.setFromRotationMatrix(_m1.makeBasis(x, y, z));
+    const cur = this.rifle.getWorldQuaternion(_q2);
+    this.handL.getWorldQuaternion(_q1);
+    this.rifle.quaternion.copy(_q1.invert().multiply(cur.slerp(wantQ, this._carryW)));
+    this.rifle.updateMatrixWorld(true);
   }
 
   // Put an object (grenade) in the right palm.
@@ -1135,13 +1245,13 @@ export class Character {
         const h = hold(off, 4);
         const t = _cl.t.copy(railAt(h.y)).addScaledVector(side, sd * 0.2).addScaledVector(l.dir, -0.04 - h.lift * 0.08).setY(h.y + 0.02);
         const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(up, -0.6).addScaledVector(l.dir, -0.4).normalize();
-        this._armIK(A, F, H, t, pole, w);
+        this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
       for (const [sd, off, U, L, F] of [[-1, 1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, 0, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
         const h = hold(off, 1);
         const t = _cl.t.copy(railAt(h.y)).addScaledVector(side, sd * 0.14).addScaledVector(l.dir, -0.13 - h.lift * 0.1).setY(h.y + 0.08 + h.lift * 0.05);
         const pole = _cl.pole.copy(l.dir).addScaledVector(side, sd * 0.3).addScaledVector(up, 0.2).normalize();
-        this._armIK(U, L, F, t, pole, w);
+        this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
     }
     if (c && c.kind !== 'ladder') {
@@ -1157,19 +1267,21 @@ export class Character {
       for (const [sd, A, F, H] of hands) {
         const t = _cl.t.copy(c.edge).addScaledVector(c.dir, 0.12).addScaledVector(side, sd * (c.kind === 'vault' ? 0.1 : 0.24)).setY(c.edge.y + 0.04);
         const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(c.dir, -0.6).addScaledVector(up, -0.3).normalize();
-        this._armIK(A, F, H, t, pole, w);
+        this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
     }
   }
 
   // Two-bone IK with an elbow direction (pole), blended by w.
-  _armIK(A, B, C, target, pole, w) {
+  // maxReach, fold: the joint limits (default the arms'; climbing passes looser ones: on a ladder a hand
+  // stretches up to the next rung and a knee folds tight for a high step).
+  _armIK(A, B, C, target, pole, w, maxReach = REACH, fold = ELBOW_MIN) {
     if (!A || !B || !C || w < 0.005) return;
     const qa = A.quaternion.clone(), qb = B.quaternion.clone();
     const a = A.getWorldPosition(new THREE.Vector3()), b = B.getWorldPosition(new THREE.Vector3()), c = C.getWorldPosition(new THREE.Vector3());
     const l1 = a.distanceTo(b), l2 = b.distanceTo(c);
     const dir = new THREE.Vector3().subVectors(target, a);
-    const d = THREE.MathUtils.clamp(dir.length(), 0.03, l1 + l2 - 1e-3);
+    const d = THREE.MathUtils.clamp(dir.length(), Math.sqrt(l1 * l1 + l2 * l2 - 2 * l1 * l2 * Math.cos(fold)), (l1 + l2) * maxReach);
     dir.normalize();
     const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
     const h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
