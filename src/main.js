@@ -27,7 +27,7 @@ import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/Bu
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { skyEnvironment } from './world/skyenv.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -50,9 +50,10 @@ import { GunFx } from './weapons/gunfx.js';
 const canvas = document.getElementById('game');
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 document.body.classList.toggle('touch', isTouch);
-// Graphics: 'high' (ambient occlusion, bloom, two-scale ground; for desktops), 'medium' (built for phones:
-// the same full textures and models, shadows and anti-aliasing, without the costly screen effects, at a
-// resolution that adjusts itself to hold 60 fps) or 'low'.
+// Graphics profiles (Settings > Graphics; the saved values are the old names): 'high' = High (ambient
+// occlusion, bloom, two-scale ground; for desktops), 'medium' = Balanced (built for phones: the same full
+// textures and models, shadows and anti-aliasing, without the costly screen effects, at a resolution that
+// adjusts itself to hold 60 fps) or 'low' = Performance (lighter models and textures).
 // Phones start on Medium (once, for phones that were on High or Low before Medium existed).
 let toMedium = false;
 if (!settings.gfx3) {
@@ -102,10 +103,11 @@ fitFov();
 const LITE_MAP = !FULL;
 const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15, material: fieldMaterial({ lite: LITE_MAP, single: MEDIUM, renderer }) });
 
-// Soft all-round studio light + reflections, so skin and cloth look real.
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.4;
+// Soft all-round light + reflections from the outdoor sky (world/skyenv.js): a cool sky above, the ground's
+// green-brown below and the sun's glow, so skin, cloth and metal look as they would outside (an indoor
+// studio's lights were reflected before).
+scene.environment = skyEnvironment(renderer, field.sunDir);
+scene.environmentIntensity = 1.2; // (as bright overall as the studio light was at 0.4: the sky is dimmer than its lamps)
 // With the composer the sky gets tone-mapped too; a deeper blue lands on the same look.
 if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x97bfd8); }
 
@@ -170,7 +172,9 @@ const perf = new PerformanceManager({
   },
   applyQuality,
   dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: 1, dprMin: Math.min(0.75, renderer.getPixelRatio()),
-  level: HIGH ? 3 : 2,
+  // High on a phone starts without ambient occlusion (the most costly screen effect a phone can drop) and
+  // turns it on only when frames have time to spare; on a computer it starts with it, as before.
+  level: HIGH && !isTouch ? 3 : 2, maxLevel: HIGH ? 3 : 2,
 });
 applyQuality(perf.level);
 renderer.info.autoReset = false;
@@ -559,8 +563,8 @@ Promise.all([
   effects.warmup(false);
   document.getElementById('loading').classList.add('hidden');
   localStorage.removeItem(LOAD_KEY); // loaded fine
-  if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Medium' : 'Low'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
-  else if (toMedium) toast('Graphics set to Medium, made for phones: full textures and shadows, smooth 60 fps. High and Low are in Settings.');
+  if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
+  else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
   document.getElementById('panel').classList.remove('hidden');
   characterIn();
 }).catch((err) => {

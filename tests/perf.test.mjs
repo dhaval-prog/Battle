@@ -85,3 +85,12 @@ test('a device under 5 fps is still judged', () => {
   run(700, 30);
   assert.ok(pm.dpr < 1.5);
 });
+
+test('High on a phone: starts below its top level and steps up to it (ambient occlusion) only on smooth frames', () => {
+  const { pm, calls, run } = make({ level: 2, maxLevel: 3 });
+  run(16.7, 20);
+  assert.deepEqual(calls.level, [3]); // after 8 smooth seconds
+  const slow = make({ level: 2, maxLevel: 3 });
+  slow.run(19, 60); // just under 60 fps but not smooth enough: never turned on
+  assert.ok(!slow.calls.level.includes(3));
+});
