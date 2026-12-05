@@ -1,6 +1,6 @@
 // Player settings, kept in the browser between visits.
 const KEY = 'battle.settings';
-// graphics: 'high' | 'medium' | 'low'; camera: 'shoulder' | 'centre'; buttonLook: a finger
+// graphics: 'high' | 'medium' | 'low'; camera: 'pubg' (classic battle-royale third person) | 'shoulder' | 'centre'; buttonLook: a finger
 // holding a phone button also turns the camera; vibrate: short buzz on
 // button presses and hits (Android); peekMode: 'tap' (tap on, tap off) or
 // 'hold' (lean while held); layouts: three saved button layouts ({} =
@@ -9,8 +9,8 @@ const KEY = 'battle.settings';
 // turning speed while aiming (share of the normal speed); aimView: 'sight'
 // (first person through the red dot) | 'shoulder' (zoom behind the player);
 // dotColor: 'red' | 'green' | 'yellow'; sight: on the rifle, 'red' (red dot) | '4x';
-// character: the player's body, 'soldier' | 'rock'.
-const defaults = { graphics: 'high', camera: 'shoulder', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'soldier', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+// character: the player's body, 'soldier' | 'rock' | 'twin'.
+const defaults = { graphics: 'high', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'soldier', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.
@@ -20,6 +20,8 @@ if (saved.character === 'swat') delete saved.character; // the S.W.A.T. characte
 export const settings = { ...defaults, ...saved };
 if (!Array.isArray(settings.layouts) || settings.layouts.length !== 3) settings.layouts = [{}, {}, {}];
 settings.slot = Math.min(2, Math.max(0, settings.slot | 0));
+// The classic (PUBG-style) camera is new: everyone starts on it once.
+if (!settings.cam2) { settings.camera = 'pubg'; settings.cam2 = true; }
 // The old "Left fire button: Off" switch is now "hidden" in each layout.
 if (settings.leftFire === false) for (const l of settings.layouts) l.fireL = { ...(l.fireL || {}), h: true };
 delete settings.leftFire;

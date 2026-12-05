@@ -1,4 +1,4 @@
-// The CPU soldier: the same soldier as the player, with an M416, who starts at the far (red)
+// The CPU soldier: the same soldier as the player, with a Thompson, who starts at the far (red)
 // house and comes to find you and kill you. It is moved by its own PlayerController (so it runs, climbs,
 // is stopped by walls and trees, falls and dies exactly as you do); this file is only its "player":
 //  - hunting: it always has a rough idea where you are (updated every few seconds), and runs there;
@@ -26,7 +26,7 @@ const _e = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3
 
 export class Enemy {
   // gltf: { scene (a clone of the soldier, with its own materials), animations }; gear: { gun }.
-  // opts: { solids, felling: () => the trees (or null), home: { x, z, facing }, bounds,
+  // opts: { solids, home: { x, z, facing }, bounds,
   //         onShot(enemy, from, dir): its gun went off (the game rolls for the hit and does the effects),
   //         onDeath(enemy) }.
   constructor(gltf, gear, opts) {
@@ -54,7 +54,6 @@ export class Enemy {
     this.ctl.move = null;
     this.ctl.vy = 0;
     this.hp = ENEMY_HP;
-    this.c.wounds?.clearAll();
     const p = this.c.root.position;
     p.set(home.x, solids.groundAt(home.x, home.z, 50), home.z);
     this.yaw = this.ctl.facing = this.c.root.rotation.y = home.facing;
@@ -96,7 +95,6 @@ export class Enemy {
     if (this.dead) return false;
     this.hp -= amount;
     if (from) {
-      this.c.wound(from, { kind: 'bullet' });
       this.lastSeen.copy(from); this.know = 2.5; this.alerted = 2; // it turns to the shooter
     }
     if (this.hp > 0) {
@@ -126,8 +124,6 @@ export class Enemy {
     if (dist > SIGHT) return false;
     _d.divideScalar(dist);
     if (this.o.solids.ray(_e, _d, dist, 'see') < dist - 0.4) return false;
-    const f = this.o.felling?.();
-    if (f && f.hit(_e, _d, dist - 0.4)) return false;
     return true;
   }
 

@@ -4,7 +4,9 @@
 //    ground's userData.shrubs), but none on a tower's pads;
 //  - in a ring all round the forest, up to the border (layout.js), where the pine trees used to be: none
 //    beside or behind the houses, nor in front of their doors.
-// Each kind of plant is one instanced mesh. They don't stop anyone (nor shots): leaves and moss.
+// Each kind of plant is one instanced mesh. The leafy bushes, which stand like small trees, are solid at
+// their stems (you walk into the leaves but not through the middle); grass clumps
+// and mossy mounds stop no one.
 import * as THREE from 'three';
 import { bakedGeometry } from './geom.js';
 import { FOREST, HOUSES, houseRect, insideBorder } from './layout.js';
@@ -47,8 +49,12 @@ export function forestBushSpots(forest, ground) {
   });
 }
 
-// Plants a bush at each spot ([{ x, y, z, big }]). model: the bush pack's scene. Returns the meshes.
-export function plantBushes(model, scene, spots, seed = 3) {
+const TREE_LIKE = 1.3; // metres: a plant at least this tall (at size 1) is a leafy bush, solid at its stem
+const STEM = 0.16;      // the stem post's radius, metres at size 1
+
+// Plants a bush at each spot ([{ x, y, z, big }]). model: the bush pack's scene; solids: the leafy bushes'
+// stems are added to it. Returns the meshes.
+export function plantBushes(model, scene, spots, solids = null, seed = 3) {
   model.updateMatrixWorld(true);
   const kinds = [];
   model.traverse((o) => { if (o.isMesh) kinds.push(o); });
@@ -58,6 +64,9 @@ export function plantBushes(model, scene, spots, seed = 3) {
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   const group = new THREE.Group();
   group.name = 'bushes';
+  const stems = new THREE.Group();
+  stems.name = 'bush stems';
+  const post = new THREE.CylinderGeometry(STEM, STEM, 2.4, 8, 1, true).translate(0, 1.1, 0); // open: no top to stand on
   kinds.forEach((src, k) => {
     const L = byKind[k];
     if (!L.length) return;
@@ -69,7 +78,18 @@ export function plantBushes(model, scene, spots, seed = 3) {
     im.userData.ghost = true;
     im.name = src.name;
     group.add(im);
+    geo.computeBoundingBox();
+    if (geo.boundingBox.max.y < TREE_LIKE) return;
+    for (const [p, , sc] of L) {
+      const m = new THREE.Mesh(post);
+      m.position.set(p.x, p.y - 0.05, p.z);
+      m.scale.setScalar(sc);
+      m.visible = false;
+      m.userData.see = true; // the camera and the view pass (so a bush behind you doesn't pull the camera in)
+      stems.add(m);
+    }
   });
   scene.add(group);
+  if (solids && stems.children.length) { scene.add(stems); stems.updateMatrixWorld(true); solids.add(stems); }
   return group;
 }

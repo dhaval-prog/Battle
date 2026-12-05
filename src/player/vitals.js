@@ -1,8 +1,8 @@
 // Health and supplies (bandages, grenades, ammo).
 export const MAX_HP = 100;
-export const MAG = 30;
+export const MAG = 50;
 // Each gun's magazine and the rounds carried for it (the full load at the start).
-export const GUN_AMMO = { m416: { mag: 30, reserve: 120 }, shotgun: { mag: 7, reserve: 35 } };
+export const GUN_AMMO = { tommy: { mag: 50, reserve: 150 }, pistol: { mag: 12, reserve: 48 } };
 
 // Grenade blast: full damage within 2 m, nothing beyond 7 m.
 export const BLAST = { full: 2, none: 7, damage: 180 };
@@ -23,10 +23,10 @@ export class Vitals {
     this.cash = 4000;
     this.bandages = 5;
     this.grenades = 4;
-    this.gun = 'm416'; // whose rounds mag/reserve are; the other gun's wait in `stash`
+    this.gun = 'tommy'; // whose rounds mag/reserve are; the other gun's wait in `stash`
     this.magSize = MAG;
     this.mag = MAG;
-    this.reserve = GUN_AMMO.m416.reserve;
+    this.reserve = GUN_AMMO.tommy.reserve;
     this.stash = {};
   }
   // The gun in the hands changed: its own magazine and rounds.
@@ -57,12 +57,5 @@ export class Vitals {
     const n = Math.min(this.magSize - this.mag, this.reserve);
     this.mag += n;
     this.reserve -= n;
-  }
-  // The shotgun loads one shell at a time.
-  loadShell() {
-    if (!this.canReload()) return false;
-    this.mag++;
-    this.reserve--;
-    return true;
   }
 }
