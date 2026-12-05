@@ -1,4 +1,4 @@
-// The CPU soldier: the same soldier as the player, with an M416 and a helmet, who starts at the far (red)
+// The CPU soldier: the same soldier as the player, with an M416, who starts at the far (red)
 // house and comes to find you and kill you. It is moved by its own PlayerController (so it runs, climbs,
 // is stopped by walls and trees, falls and dies exactly as you do); this file is only its "player":
 //  - hunting: it always has a rough idea where you are (updated every few seconds), and runs there;
@@ -25,13 +25,13 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const _e = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _m = new THREE.Vector3();
 
 export class Enemy {
-  // gltf: { scene (a clone of the soldier, with its own materials), animations }; gear: { gun, helmet }.
+  // gltf: { scene (a clone of the soldier, with its own materials), animations }; gear: { gun }.
   // opts: { solids, felling: () => the trees (or null), home: { x, z, facing }, bounds,
   //         onShot(enemy, from, dir): its gun went off (the game rolls for the hit and does the effects),
   //         onDeath(enemy) }.
   constructor(gltf, gear, opts) {
     this.o = opts;
-    this.c = new Character(gltf, { gun: gear.gun, helmet: gear.helmet, quality: 'low' });
+    this.c = new Character(gltf, { gun: gear.gun, quality: 'low' });
     this.c.root.name = 'enemy';
     this.ctl = new PlayerController(this.c, { bounds: opts.bounds });
     this.ctl.solids = opts.solids;

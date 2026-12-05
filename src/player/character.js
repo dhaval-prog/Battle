@@ -7,7 +7,6 @@
 import * as THREE from 'three';
 import { buildRifle } from './rifle.js';
 import { Wounds } from './wounds.js';
-import { attachFitted } from './fitgear.js';
 import { createMuzzleFlash } from '../fx/muzzle.js';
 import { PRONE_TOSS } from './prone.js';
 
@@ -54,27 +53,17 @@ const SIGHT_EYE = new THREE.Vector3(0, 0.183, -0.1);
 const IRON_EYE = new THREE.Vector3(0, 0.17, -0.12);
 // The 4x scope: its size (share of the 16 cm model) and how far its mount sinks into the rail (m).
 const SCOPE4X = { scale: 0.72, sink: 0.003 };
-// Helmet in the head bone's frame: size factor on the 30 cm model and offset (metres).
-const HELMET = { scale: 1.12, pos: new THREE.Vector3(-0.004, 0.083, -0.012) };
-// A removed helmet hangs from the right of the belt, in the hips' frame (metres; +X is the left
-// side). helmetPos / helmetQuat: the helmet under the strap, dome outwards, opening against the leg.
-const HELMET_HOOK = {
-  pos: new THREE.Vector3(-0.128, 0.1, -0.03), // on the belt, against the right hip, just under the vest
-  strap: 0.06,
-  helmetPos: new THREE.Vector3(-0.017, -0.17, 0), // hangs out past the thigh
-  helmetQuat: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2),
-};
 // The second gun (shotgun, 1 m long, its middle at the origin): which way its barrel points
 // and where its grip is from the middle (metres, after turning), so it hangs like the rifle.
 // In the held frame (grip at the origin, barrel +Z, top +Y, metres): the muzzle, the left hand under
 // the fore-end (a little to its left, so the closed fingers wrap its side and clear the barrel), and the eye behind the bead along the top of the receiver.
-// One gun place on the back: on the right, straight up, right beside the bag and set into the back.
-// Grip position in the upper spine's frame (metres; +X is the left side): the shotgun hangs lower,
-// so its muzzle doesn't stand up past the head. With the place taken (the gun of the hands put
-// away), the second gun is packed in the bag: hidden, shown only in the bag panel.
-// Grip position in the upper spine's frame: just right of the bag (its right edge is 14.5 cm out)
-// and flat against the back, the grip pressed into the vest.
-const BACK_SLOT = { m416: new THREE.Vector3(-0.215, -0.1, 0.035), shotgun: new THREE.Vector3(-0.2, -0.24, 0.035) };
+// Guns are never worn on the back: a gun not in the hands is packed in the bag (hidden, shown only
+// in the bag panel). Putting one away, it travels from the hands to the top of the bag and is gone
+// once it gets there; taking one out, it comes up out of the bag into the hands. BACK_SLOT: where
+// that is (grip, in the upper spine's frame; metres, +X is the left side): over the bag's opening.
+const BACK_SLOT = { m416: new THREE.Vector3(-0.03, 0.05, -0.2), shotgun: new THREE.Vector3(-0.03, 0.0, -0.2) };
+// How far along the way into the bag (0..1) a gun disappears.
+const INTO_BAG = 0.85;
 // The shotgun model is drawn this much smaller than its file: 80 cm long (the file is 1 m).
 export const SHOTGUN_SIZE = 0.8;
 // Drawing a gun or putting it away: the upper body leans a little towards the right shoulder.
@@ -129,7 +118,7 @@ const BAND = {
   leftHand: new THREE.Vector3(-0.07, 0.04, 0.33), // left forearm across the chest
   leftPole: new THREE.Vector3(1, -0.8, 0),
   radius: 0.1, // the right wrist circles the forearm this far out
-  slingPos: new THREE.Vector3(-0.2, -0.1, -0.13), // grip, right beside the bag (its right edge is 14.5 cm out)
+  slingPos: new THREE.Vector3(-0.03, 0.05, -0.2), // the rifle goes into the bag while bandaging (BACK_SLOT)
   slingLean: new THREE.Vector3(0, 0, -0.04), // barrel straight up at the sky (world up), tipped a touch off the back
   leftRest: new THREE.Vector3(0.2, -0.33, 0.06), // left hand down by the side while the right one reaches
   leftRestPole: new THREE.Vector3(0.3, 0, -1),
@@ -219,10 +208,10 @@ export class Character {
   // opts.bag: a bag model worn on the back (front +Z, centred); opts.scope: a
   // red-dot sight for the rifle's top rail (barrel along -X, centred).
   // opts.scope4x: a 4x scope for the same rail (barrel along -X, centred);
-  // opts.helmet: worn on the head (front +Z); opts.bandage: the roll used when healing.
+  // opts.bandage: the roll used when healing.
   // opts.head: names of the meshes hidden in first person (inside the head);
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
-  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, helmet = null, bandage = null, armour = null, shotgun = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
+  constructor(gltf, { gun = null, quality = 'high', bag = null, scope = null, scope4x = null, bandage = null, shotgun = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -321,12 +310,10 @@ export class Character {
     if (gun && scope) this._attachScope(scope);
     if (gun && scope4x) this._attachScope4x(scope4x);
     if (bag) this._attachBag(bag);
-    if (helmet) this._attachHelmet(helmet);
-    this._attachArmour(armour);
     this._setupBandage(bandage);
     this.setBackGun(shotgun);
     this._measureThrow();
-    // High graphics: sharp textures at glancing angles (cloth, bag, helmet).
+    // High graphics: sharp textures at glancing angles (cloth, bag).
     if (quality === 'high') {
       this.root.traverse((o) => {
         if (!o.isMesh) return;
@@ -618,9 +605,9 @@ export class Character {
     if (w.ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(w.ik); this._curlLeft(w.ik); }
     this._triggerFinger(dt);
     this._updateBandage(dt);
-    this._updateHelmet(dt);
     this._updateSway(dt);
     this._updateHolster(dt);
+    this._showRifle();
     this._updateHair(dt);
     this._updateClimb(dt);
 
@@ -900,44 +887,22 @@ export class Character {
     return name;
   }
   // Looking down the 4x scope, the view is the scope picture: hide the rifle.
-  hideRifle(on) { this.rifle.visible = !on && !this.rifleGone; }
+  hideRifle(on) { this._rifleHidden = on; this._showRifle(); }
+  // The gun of the hands is seen unless it is on the ground, hidden for the scope, or in the bag
+  // (put away, or packed while bandaging; it disappears near the end of the way into the bag).
+  get rifleInBag() {
+    if (this._hol) return this._hol.on && this._hol.t >= 0.4 * INTO_BAG;
+    const b = this._band;
+    if (b) return b.abortT < 0 && b.t >= 0.4 * INTO_BAG && b.t < b.dur - 0.45;
+    return this.rifleHand === 'holster' || this.rifleHand === 'sling';
+  }
+  _showRifle() {
+    const on = !this._rifleHidden && !this.rifleGone && !this.rifleInBag;
+    if (this.rifle.visible !== on) this.rifle.visible = on;
+  }
   // Where the rifle points (world direction).
   sightDir(out) { return out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); }
   // Hide the head (face, eyes, hair) while the camera is inside it.
-  // Body armour, fitted and rigged to the body ahead of time (armour.glb): level 1 the vest,
-  // level 2 the vest and gloves.
-  _attachArmour(armour) {
-    this.armourLevel = 0;
-    const body = this._body;
-    if (body && armour) {
-      try {
-        const a = attachFitted(body, armour);
-        this.vest = a.vest;
-        this.gloves = a.gloves;
-        // The bag sits on the vest's back (and back on the body without it).
-        if (this.vest && this._bagModel) this._bagVest = { z0: this._bagModel.position.z, off: a.backOffset * body.getWorldScale(_v1).x };
-      } catch (e) {
-        console.warn('armour failed', e);
-      }
-    }
-    this.setArmourLevel(this.vest ? 1 : 0);
-  }
-
-  // 0: none; 1: vest only; 2: vest and combat gloves. Returns the level worn.
-  setArmourLevel(level) {
-    if (!this.vest) return (this.armourLevel = 0);
-    this.armourLevel = level <= 0 ? 0 : level >= 2 && this.gloves?.length ? 2 : 1;
-    this.vest.visible = this.armourLevel > 0;
-    for (const g of this.gloves ?? []) g.visible = this.armourLevel === 2;
-    this._bagOnVest(this.armourLevel > 0 ? 1 : 0);
-    return this.armourLevel;
-  }
-  // The bag moves back by the vest's thickness when it is worn (k 0..1).
-  _bagOnVest(k) {
-    if (this._bagVest) this._bagModel.position.z = this._bagVest.z0 - this._bagVest.off * k;
-  }
-
-  // A random spot on the body (world), weighted; lowDown favours the legs (grenade fragments).
   _woundSpot(out, lowDown = false) {
     const list = this._woundBones;
     const wt = ([b, , w]) => w * (lowDown && LEG_SPOTS.test(b.name) ? 3 : 1);
@@ -952,7 +917,7 @@ export class Character {
 
   // Hit by something from `from` (world): torn cloth and blood where it lands. kind 'bullet':
   // one wound; 'blast': `count` fragment wounds on the side facing it.
-  // Only spots that can be seen count (not under the vest or the bag): a few tries each.
+  // Only spots that can be seen count (not under the bag): a few tries each.
   // A bullet goes through: an exit wound on the far side too (on the back, for a shot from in
   // front), so blood shows from behind as well as from the front.
   wound(from, { kind = 'bullet', count = 1 } = {}) {
@@ -980,21 +945,8 @@ export class Character {
     this.wounds.end();
   }
 
-  // Whether a body point (world) shows: not within a few cm of the worn vest, nor inside the bag.
+  // Whether a body point (world) shows: not inside the bag.
   _coverTest() {
-    const cell = 0.025; // a body point within 2.5-5 cm of the vest is under it
-    const key = (x, y, z) => ((Math.floor(x / cell) + 512) * 1024 + Math.floor(y / cell) + 512) * 1024 + Math.floor(z / cell) + 512;
-    const vestCells = new Set();
-    const vest = this.vest?.visible ? this.vest : null;
-    if (vest) {
-      vest.updateMatrixWorld(true);
-      const v = new THREE.Vector3(), n = vest.geometry.attributes.position.count;
-      for (let i = 0; i < n; i += 3) {
-        vest.getVertexPosition(i, v);
-        v.applyMatrix4(vest.matrixWorld);
-        vestCells.add(key(v.x, v.y, v.z));
-      }
-    }
     let bagBox = null, bagInv = null;
     if (this.bag?.visible) {
       this.bag.updateMatrixWorld(true);
@@ -1005,13 +957,6 @@ export class Character {
     }
     const p = new THREE.Vector3();
     return (x, y, z) => {
-      if (vestCells.size) {
-        const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
-        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
-          if (!vestCells.has(((cx + a + 512) * 1024 + cy + b + 512) * 1024 + cz + c + 512)) continue;
-          return false;
-        }
-      }
       if (bagBox && bagBox.containsPoint(p.set(x, y, z).applyMatrix4(bagInv))) return false;
       return true;
     };
@@ -1020,8 +965,7 @@ export class Character {
   setFirstPerson(on) {
     if (this._fp === on) return;
     this._fp = on;
-    for (const m of this._headMeshes ?? []) m.visible = !on && !(this.helmetOn && m.userData.underHelmet);
-    if (this.helmet) this.helmet.visible = !(on && this.helmetOn);
+    for (const m of this._headMeshes ?? []) m.visible = !on;
   }
 
   // Red dot on the M416's top rail, a little ahead of the rear sight.
@@ -1104,7 +1048,7 @@ export class Character {
 
   // Start the animation; `dur` is how long the bandage takes (s).
   startBandage(dur) {
-    if (!this._wrap || this._band || this._helm || this._hol || (this.rifleHand !== 'right' && this.rifleHand !== 'holster')) return;
+    if (!this._wrap || this._band || this._hol || (this.rifleHand !== 'right' && this.rifleHand !== 'holster')) return;
     const spine = this.bones.Spine2;
     this.model.updateMatrixWorld(true);
     spine.attach(this.rifle); // keeps its place; it now moves with the body (already there if on the back)
@@ -1201,7 +1145,7 @@ export class Character {
     }
   }
 
-  // A gun on the back, on the right (BACK_SLOT), barrel straight up. Default: the gun of the hands.
+  // Where a gun goes into the bag (BACK_SLOT), barrel up. Default: the gun of the hands.
   _slingPose(sc, gun = this.rifle) {
     const name = gun?.userData.gun;
     // Barrel at the sky: world up seen from the spine (so it stays upright however the body leans);
@@ -1216,9 +1160,8 @@ export class Character {
     const pos = (BACK_SLOT[name] ?? BAND.slingPos).clone();
     return { pos: pos.divideScalar(sc), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)), scale: new THREE.Vector3().setScalar(1 / sc) };
   }
-  // ---- the second gun on the back, and putting the rifle on the back ------------------------
-  // The second gun (shotgun) is carried on the left of the back, barrel up, like the rifle
-  // while bandaging. null takes it away.
+  // ---- the second gun, and putting the gun of the hands away: both into the bag ---------------
+  // The second gun (shotgun) is packed in the bag. null takes it away.
   setBackGun(model) {
     const spine = this.bones.Spine2;
     if (!spine) return;
@@ -1333,7 +1276,6 @@ export class Character {
   }
   // The second gun is packed in the bag while the gun of the hands takes the place on the back
   // (put away, or slung while bandaging).
-  get backGunInBag() { return this.hasBackGun && (this.rifleHand === 'holster' || this.rifleHand === 'sling' || !!this._hol?.on); }
 
   // ---- two guns: one in the hands (or on the back with the hands empty), one on the back ------
   // `this.rifle` is the gun of the hands slot, `this.backGun` the one on the right of the back;
@@ -1347,7 +1289,7 @@ export class Character {
   }
   // The gun on the back into the hands; the one in the hands (if any) onto the back.
   swapGuns() {
-    if (!this._backHas || this._band || this._helm || this._hol || this.handsBusy) return false;
+    if (!this._backHas || this._band || this._hol || this.handsBusy) return false;
     this.cancelPump();
     const handObj = this.rifle, backObj = this.backGun, had = !this.rifleGone;
     const spine = this.bones.Spine2;
@@ -1408,25 +1350,20 @@ export class Character {
     this._swayQ.setFromEuler(_e1.set(w.x, 0, w.z));
   }
 
+  // The second gun: packed in the bag (hidden). Only seen while it goes from the hands into the
+  // bag (swapping guns), until it is most of the way there.
   _poseBackGun(dt = 0) {
     const g = this.backGun;
     if (!g) return;
-    g.visible = this._backHas && !this.backGunInBag;
-    if (!g.visible) { if (this._stow?.obj === g) this._stow = null; return; }
-    const p = this._slingPose(this.bones.Spine2.getWorldScale(_b1).x, g);
     const st = this._stow;
-    if (st && st.obj === g && (st.t += dt) < 0.4) {
-      const k = THREE.MathUtils.smoothstep(st.t, 0, 0.4);
-      g.position.lerpVectors(st.from.pos, p.pos, k);
-      g.quaternion.slerpQuaternions(st.from.quat, p.quat, k);
-      g.scale.lerpVectors(st.from.scale, p.scale, k);
-      return;
-    }
-    this._stow = null;
-    g.position.copy(p.pos);
-    g.quaternion.copy(p.quat);
-    if (this._swayQ) g.quaternion.premultiply(this._swayQ);
-    g.scale.copy(p.scale);
+    const moving = this._backHas && st && st.obj === g && (st.t += dt) < 0.4 * INTO_BAG;
+    g.visible = !!moving;
+    if (!moving) { if (st?.obj === g) this._stow = null; return; }
+    const p = this._slingPose(this.bones.Spine2.getWorldScale(_b1).x, g);
+    const k = THREE.MathUtils.smoothstep(st.t, 0, 0.4);
+    g.position.lerpVectors(st.from.pos, p.pos, k);
+    g.quaternion.slerpQuaternions(st.from.quat, p.quat, k);
+    g.scale.lerpVectors(st.from.scale, p.scale, k);
   }
 
   // ---- the shotgun's pump ------------------------------------------------------------------
@@ -1537,7 +1474,7 @@ export class Character {
   get holstered() { return this.rifleHand === 'holster' || !!this._hol; }
   get armed() { return this.rifleHand === 'right' && !this._hol; }
   holster(on) {
-    if (this._band || this._helm || this._hol || this.rifleGone) return false;
+    if (this._band || this._hol || this.rifleGone) return false;
     if (on && this.rifleHand !== 'right') return false;
     if (!on && this.rifleHand !== 'holster') return false;
     this.model.updateMatrixWorld(true);
@@ -1686,77 +1623,10 @@ export class Character {
     }
   }
 
-  // Helmet on the head (in the head bone's frame, metres: +Y up, +Z forward).
-  _attachHelmet(helmet) {
-    const head = this.bones.Head;
-    if (!head) return;
-    const g = new THREE.Group();
-    g.scale.setScalar(1 / head.getWorldScale(new THREE.Vector3()).x);
-    const h = helmet.clone();
-    h.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    h.scale.setScalar(HELMET.scale);
-    h.position.copy(HELMET.pos);
-    g.add(h);
-    head.add(g);
-    this.helmet = g;
-    this.helmetOn = true;
-    this._helmetHome = { pos: g.position.clone(), quat: g.quaternion.clone() };
-    this.helmetGone = false;
-    // The hair would poke through the shell.
-    for (const m of this._headMeshes ?? []) if (/hair/i.test(m.name)) { m.userData.underHelmet = true; m.visible = false; }
-    this._setupHelmetHook();
-  }
-
-  // Where a removed helmet hangs: a carabiner on the right of the belt and a
-  // short strap; the helmet swings under it like a keychain.
-  _setupHelmetHook() {
-    const hips = this.bones.Hips;
-    if (!hips) return;
-    const sc = hips.getWorldScale(new THREE.Vector3()).x;
-    const hook = new THREE.Group();
-    hook.scale.setScalar(1 / sc);
-    hook.position.copy(HELMET_HOOK.pos).divideScalar(sc);
-    hips.add(hook);
-    const swing = new THREE.Group(); // turned every frame: hangs down, swings with the body's movement
-    hook.add(swing);
-    const metal = new THREE.MeshStandardMaterial({ color: 0x8a8a86, roughness: 0.3, metalness: 0.9 });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0028, 8, 20), metal);
-    ring.scale.y = 1.5;
-    const web = webbingTextures();
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.016, HELMET_HOOK.strap, 0.003).translate(0, -HELMET_HOOK.strap / 2 - 0.015, 0),
-      new THREE.MeshStandardMaterial({ map: web.map, roughness: 0.92 }));
-    for (const o of [ring, strap]) { o.castShadow = true; o.visible = false; swing.add(o); }
-    this._hook = { hook, swing, parts: [ring, strap], ang: new THREE.Vector2(), vel: new THREE.Vector2(), lastPos: null, lastVel: new THREE.Vector3() };
-  }
-
-  get canToggleHelmet() { return !!this.helmet && !this.helmetGone; }
-  // Helmet dropped on the ground (gone from the head and the belt), or straight back on the head.
-  setHelmetCarried(on) {
-    const g = this.helmet;
-    if (!g || this._helm || on === !this.helmetGone) return false;
-    this.helmetGone = !on;
-    if (on) {
-      const head = this.bones.Head;
-      head.add(g);
-      g.scale.setScalar(1 / head.getWorldScale(_b1).x);
-      g.position.copy(this._helmetHome.pos);
-      g.quaternion.copy(this._helmetHome.quat);
-      this.helmetOn = true;
-      this._setHairUnderHelmet(true);
-      g.visible = !this._fp;
-    } else {
-      g.visible = false;
-      this.helmetOn = false;
-      this._setHairUnderHelmet(false);
-      for (const o of this._hook?.parts ?? []) o.visible = false; // nothing left on the belt hook
-    }
-    return true;
-  }
-
   // The rifle dropped on the ground (hands empty, like with it on the back), or given back
   // straight into the hands.
   setRifleCarried(on) {
-    if (this._band || this._helm || this._hol) return false;
+    if (this._band || this._hol) return false;
     if (!on) {
       if (this.rifleHand === 'right') { this.model.updateMatrixWorld(true); this.bones.Spine2.attach(this.rifle); this.rifleHand = 'holster'; }
       if (this.rifleHand !== 'holster') return false;
@@ -1770,88 +1640,6 @@ export class Character {
     }
     return true;
   }
-  get helmetBusy() { return !!this._helm; }
-  // Take the helmet off (onto the hip) or put it back on, with the left hand. Returns false if it can't now.
-  toggleHelmet() {
-    if (!this.helmet || this._helm || this._band || this.rifleHand !== 'right') return false;
-    this._helm = { t: 0, off: this.helmetOn, held: false, placed: false, from: null };
-    return true;
-  }
-
-  _updateHelmet(dt) {
-    const hk = this._hook;
-    if (!hk) return;
-    // The hanging strap: a damped pendulum pushed by the hips' acceleration.
-    const pos = hk.hook.getWorldPosition(_b1);
-    if (hk.lastPos && dt > 0) {
-      const v = _b2.subVectors(pos, hk.lastPos).divideScalar(dt);
-      const a = _b3.subVectors(v, hk.lastVel).divideScalar(dt);
-      hk.lastVel.copy(v);
-      // Into the hips' yaw frame: forward / sideways acceleration tilts it back / out.
-      const hq = this.bones.Hips.getWorldQuaternion(_q3);
-      const f = _b4.set(0, 0, 1).applyQuaternion(hq).setY(0).normalize();
-      const r = _b5.crossVectors(UP, f);
-      const tx = THREE.MathUtils.clamp(-a.dot(f) / 9.8, -0.6, 0.6), tz = THREE.MathUtils.clamp(a.dot(r) / 9.8, -0.6, 0.6);
-      for (const [i, tgt] of [[0, tx], [1, tz]]) {
-        const acc = -45 * (hk.ang.getComponent(i) - tgt) - 3.5 * hk.vel.getComponent(i);
-        hk.vel.setComponent(i, hk.vel.getComponent(i) + acc * dt);
-        hk.ang.setComponent(i, THREE.MathUtils.clamp(hk.ang.getComponent(i) + hk.vel.getComponent(i) * dt, -0.9, 0.9));
-      }
-      // Hang straight down in the world (only following the body's heading), then swing.
-      const yawQ = _q1.setFromUnitVectors(_b6.set(0, 0, 1), f);
-      const want = yawQ.multiply(_q2.setFromEuler(_e1.set(hk.ang.x, 0, hk.ang.y)));
-      hk.swing.quaternion.copy(hk.hook.getWorldQuaternion(_q2).invert().multiply(want));
-    } else hk.lastVel.set(0, 0, 0);
-    hk.lastPos = (hk.lastPos || new THREE.Vector3()).copy(pos);
-    hk.swing.updateMatrixWorld(true);
-
-    const h = this._helm;
-    if (!h) return;
-    h.t += dt;
-    const T = h.t;
-    const ss = (a, c, v) => { const k = THREE.MathUtils.clamp((v - a) / (c - a), 0, 1); return k * k * (3 - 2 * k); };
-    const spine = this.bones.Spine2;
-    const Dir = (v, out) => out.copy(v).transformDirection(spine.matrixWorld);
-    const g = this.helmet;
-    // Points the hand goes to: the top of the helmet on the head, and the hook.
-    const headTop = this.bones.Head.localToWorld(_b7.set(0, 0, 0)).add(_b8.set(0, 0.17, 0));
-    const hookAt = hk.swing.localToWorld(_b8.set(-0.05, -0.17, 0));
-    const [from, to] = h.off ? [headTop, hookAt] : [hookAt, headTop];
-    // 0-0.35 s reach, 0.35-0.85 s carry, 0.85-1.0 s settle, hand back to the rifle by 1.2 s.
-    const carry = ss(0.35, 0.85, T);
-    const target = _b9.lerpVectors(from, to, carry);
-    target.addScaledVector(Dir(_b6.set(-0.25, 0.1, 0.5), _b6), Math.sin(Math.PI * carry) * 0.35); // round the front of the body
-    const w = Math.min(ss(0, 0.3, T), 1 - ss(0.95, 1.2, T));
-    this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, target, Dir(_b5.set(1, -0.6, 0.2), _b5).normalize(), w);
-    if (!h.held && T >= 0.35) {
-      // Grab it: it now moves with the hand.
-      h.held = true;
-      this.bones.LeftHand.updateMatrixWorld(true);
-      this.bones.LeftHand.attach(g);
-      if (h.off) this._setHairUnderHelmet(false);
-      for (const o of hk.parts) o.visible = true; // the hook is always on the belt once used
-    }
-    if (h.held && !h.placed && T >= 0.85) {
-      h.placed = true;
-      (h.off ? hk.swing : this.bones.Head).attach(g);
-      h.from = { pos: g.position.clone(), quat: g.quaternion.clone() };
-    }
-    if (h.placed) {
-      // Settle into place on the hook / on the head.
-      const k = ss(0.85, 1.0, T);
-      g.position.lerpVectors(h.from.pos, h.off ? HELMET_HOOK.helmetPos : this._helmetHome.pos, k);
-      g.quaternion.slerpQuaternions(h.from.quat, h.off ? HELMET_HOOK.helmetQuat : this._helmetHome.quat, k);
-      if (!h.off && T >= 0.95) this._setHairUnderHelmet(true);
-    }
-    if (T >= 1.2) {
-      this.helmetOn = !h.off;
-      this._helm = null;
-    }
-  }
-  _setHairUnderHelmet(under) {
-    for (const m of this._headMeshes ?? []) if (m.userData.underHelmet) m.visible = !under && !this._fp;
-  }
-
   // The bag sits on the upper back, flap outwards, worn on both shoulders,
   // and follows the spine. Everything here is in the upper spine bone's own
   // frame, in metres: +Y up the spine, +Z out of the chest, +X to the left.

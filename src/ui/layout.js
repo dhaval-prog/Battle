@@ -23,17 +23,16 @@ const DEFAULTS = {
   jump: { r: 70, b: 175, d: 62 },
   prone: { r: 141, b: 222, d: 52 },
   reload: { r: 240, b: 75, d: 52 },
-  grenade: { r: 222, b: 160, d: 52, h: true },
+  grenade: { r: 222, b: 160, d: 52 }, // hold to aim, let go to throw
   heal: { r: 70, b: 250, d: 48, h: true },
   fireL: { fx: 0.18, fy: 0.4, d: 70 },
   peekL: { l: 30, t: 92, d: 40 },
   peekR: { l: 110, t: 92, d: 40 },
   sight: { l: 190, t: 92, d: 40, h: true },
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
-  helmet: { r: 96, t: 30, d: 40, h: true },
   bag: { c: -127, b: 20, d: 40 }, // opens the bag (inventory): left of the health bar
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', prone: 'Prone', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', helmet: 'Helmet', bag: 'Bag' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', prone: 'Prone', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', bag: 'Bag' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {

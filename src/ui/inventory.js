@@ -1,23 +1,18 @@
 // The bag: an inventory panel over a blurred game. Three groups of tiles:
-//   RESOURCES       cash · helmet (tap: take off / put on) · body armour worn (level 1 vest,
-//                   2 vest + gloves)
-//   LOADOUT ITEMS   rifle (tap: onto the back / back into the hands) · second gun (on the back) ·
-//                   grenades (tap: get one ready to throw) · two empty slots
-//   SMALL BACKPACK  bandages (tap: put one on) · the sight not on the rifle (tap: swap) ·
-//                   the body armour level not worn (tap: wear it) · one empty
+//   RESOURCES       cash
+//   LOADOUT ITEMS   rifle and second gun (tap: into the hands / back into the bag; a gun not in
+//                   the hands is packed in the bag) · grenades (hold the grenade button to
+//                   throw one) · two empty slots
+//   SMALL BACKPACK  bandages (tap: put one on) · the sight not on the rifle (tap: swap) · two empty
 // Long press any item and flick it out of the panel (or drag it out): it is dropped on the
 // ground. Tapping anywhere outside the panel closes it.
-// Gun, sights, helmet and grenade tiles show pictures rendered from the game's own models.
+// Gun, sight and grenade tiles show pictures rendered from the game's own models.
 import * as THREE from 'three';
 
 // Hand-drawn icons (white / tinted, on the coloured tiles).
 const ICON = {
   cash: `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="invCash" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".55" stop-color="#cfd3d6"/><stop offset="1" stop-color="#8d9297"/></linearGradient></defs>
     <path d="M35 6h-6v6.2c-7.6 1-12.8 5.8-12.8 12.4 0 7.7 6.3 10.6 13.4 12.4l5.6 1.4c4 1 5.6 2.4 5.6 4.6 0 2.8-2.9 4.6-7.4 4.6-4.9 0-8.1-2-8.6-5.8h-9.4c.4 7.5 5.9 12.5 13.6 13.5V58h6v-6.2c8.2-1 13.4-6 13.4-12.9 0-7.6-5.7-10.4-13.3-12.2l-5.4-1.3c-3.7-.9-5.5-2.2-5.5-4.4 0-2.7 2.6-4.4 6.8-4.4 4.1 0 6.8 1.8 7.4 5.1h9.2c-.4-6.9-5.4-11.6-12.6-12.6z" fill="url(#invCash)" stroke="#2b2d30" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
-  vest: `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="invVest" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9c8ff"/><stop offset="1" stop-color="#9c7fe0"/></linearGradient></defs>
-    <path d="M21 6h7c.8 3.6 2.2 5.5 4 5.5s3.2-1.9 4-5.5h7l1.5 9 7.5 6v33c-4 2-11 3-19.5 3S16.5 56 12.5 54V21l7.5-6z" fill="url(#invVest)" stroke="#4b3a78" stroke-width="1.4" stroke-linejoin="round"/>
-    <path d="M17 44h30M17 49h30" stroke="#7a62c2" stroke-width="2"/>
-    <path d="M44 34h12v15c0 3-3 6-6 7-3-1-6-4-6-7z" fill="#f2f2f4" stroke="#55575c" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
   plus: `<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="22" fill="none" stroke="#f4f4f4" stroke-width="5"/><circle cx="32" cy="32" r="22" fill="none" stroke="#2b2d30" stroke-width="1" opacity=".5"/>
     <path d="M32 19v26M19 32h26" stroke="#f4f4f4" stroke-width="7" stroke-linecap="round"/></svg>`,
   bullets: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9c0-3 1-5 2-6 1 1 2 3 2 6v12H5zM10 9c0-3 1-5 2-6 1 1 2 3 2 6v12h-4zM15 9c0-3 1-5 2-6 1 1 2 3 2 6v12h-4z" fill="currentColor"/></svg>`,
@@ -124,20 +119,18 @@ export function createInventory({ renderer, models, state, act }) {
     <div class="inv-panel" role="dialog" aria-label="Bag">
       <section class="inv-group"><h3>Resources</h3><div class="inv-row">
         <div class="inv-tile wide gold" data-slot="cash"><div class="inv-img">${ICON.cash}</div><div class="inv-lbl" data-lbl></div></div>
-        <button class="inv-tile blue" data-slot="helmet" aria-label="Helmet: take off or put on"><div class="inv-img"></div><span class="inv-tag" data-tag></span><div class="inv-lbl" data-lbl></div></button>
-        <button class="inv-tile purple" data-slot="armour" aria-label="Body armour worn (long press to remove)"><div class="inv-img">${ICON.vest}</div><span class="inv-tag" data-tag></span><div class="inv-lbl" data-lbl></div></button>
       </div></section>
       <section class="inv-group"><h3>Loadout items</h3><div class="inv-row">
-        <button class="inv-tile wide blue" data-slot="gun1" aria-label="M416: put it on the back or take it out"><span class="inv-dots"><i></i><i></i><i></i></span><span class="inv-tag" data-tag></span><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
-        <button class="inv-tile wide blue" data-slot="gun2" aria-label="M3 Super 90: take it in the hands or put it on the back"><span class="inv-dots"><i></i><i></i><i></i></span><span class="inv-tag" data-tag></span><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
-        <button class="inv-tile grey" data-slot="grenades" aria-label="Get a grenade ready to throw"><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
+        <button class="inv-tile wide blue" data-slot="gun1" aria-label="M416: into the hands, or back into the bag"><span class="inv-dots"><i></i><i></i><i></i></span><span class="inv-tag" data-tag></span><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
+        <button class="inv-tile wide blue" data-slot="gun2" aria-label="M3 Super 90: into the hands, or back into the bag"><span class="inv-dots"><i></i><i></i><i></i></span><span class="inv-tag" data-tag></span><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
+        <div class="inv-tile grey" data-slot="grenades" aria-label="Grenades (hold the grenade button to throw one)"><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></div>
         <div class="inv-tile empty"></div>
         <div class="inv-tile empty"></div>
       </div></section>
       <section class="inv-group"><h3>Small backpack</h3><div class="inv-row">
         <button class="inv-tile gold" data-slot="bandage" aria-label="Put on a bandage"><div class="inv-img">${ICON.plus}</div><div class="inv-lbl" data-lbl></div></button>
         <button class="inv-tile grey" data-slot="sight" aria-label="Swap the sight on the rifle"><div class="inv-img"></div><div class="inv-lbl" data-lbl></div></button>
-        <button class="inv-tile purple" data-slot="spareArmour" aria-label="Swap body armour"><div class="inv-img">${ICON.vest}</div><div class="inv-lbl" data-lbl></div></button>
+        <div class="inv-tile empty"></div>
         <div class="inv-tile empty"></div>
       </div></section>
     </div>`;
@@ -156,57 +149,24 @@ export function createInventory({ renderer, models, state, act }) {
     t('gun', models.gun, 220, 100, { tilt: 0, pad: 1.04 });
     t('shotgun', models.shotgun, 220, 100, { tilt: 0, pad: 1.04 });
     t('grenade', models.grenade, 100, 100, { upright: true, tilt: 0.12, yaw: 0.5, pad: 1.2 }); // standing, as modelled
-    t('helmet', models.helmet, 100, 100, { tilt: 0.25, yaw: -0.7, pad: 1.15 });
     t('red', models.scope, 110, 100, { tilt: 0.15, yaw: 0.3, pad: 1.2 });
     t('4x', models.scope4x, 110, 100, { tilt: 0.15, yaw: 0.3, pad: 1.15 });
-    // Body armour: level 1 the vest, level 2 the vest with the gloves in front of it.
-    t('arm1', models.armor, 100, 110, { upright: true, tilt: 0.1, yaw: 0.35, pad: 1.1 });
-    if (models.armor && models.gloves) {
-      const g = new THREE.Group();
-      g.add(models.armor.clone());
-      // The gloves at their real size against the vest, in front of its lower right.
-      const vs = new THREE.Box3().setFromObject(models.armor).getSize(new THREE.Vector3());
-      const gl = models.gloves.clone();
-      gl.position.set(vs.x * 0.3, -vs.y * 0.22, vs.z * 0.65);
-      g.add(gl);
-      t('arm2', g, 100, 110, { upright: true, tilt: 0.1, yaw: 0.35, pad: 1.1 });
-    }
     setImg('gun1', pics.gun);
     setImg('gun2', pics.shotgun);
     setImg('grenades', pics.grenade);
-    setImg('helmet', pics.helmet);
   };
 
-  let shownSight = null, shownArmour = null;
+  let shownSight = null;
   const refresh = () => {
     const s = state();
     lbl('cash').textContent = `$${s.cash}`;
-    lbl('helmet').textContent = String(Math.ceil(s.helmet));
-    slot('helmet').classList.toggle('off', !s.helmetOn);
-    slot('helmet').querySelector('[data-tag]').textContent = s.helmetOn ? '' : 'OFF';
-    slot('helmet').classList.toggle('gone', !s.hasHelmet);
-    // Worn armour level (none: an empty tile), and the level in the backpack (tap: wear it).
-    const key = `${s.armourLevel}/${s.spareArmour}`;
-    if (key !== shownArmour) {
-      shownArmour = key;
-      const worn = s.armourLevel, spare = s.spareArmour, a = slot('armour');
-      a.classList.toggle('gone', !worn);
-      a.querySelector('[data-tag]').textContent = worn ? `LV ${worn}` : '';
-      if (worn && pics?.[`arm${worn}`]) setImg('armour', pics[`arm${worn}`]);
-      if (spare && pics?.[`arm${spare}`]) setImg('spareArmour', pics[`arm${spare}`]);
-      lbl('spareArmour').textContent = spare ? `LV ${spare}` : '';
-      slot('spareArmour').setAttribute('aria-label', spare === 2 ? 'Wear body armour level 2 (vest and gloves)' : 'Wear body armour level 1 (vest)');
-      slot('spareArmour').classList.toggle('gone', !spare);
-    }
-    lbl('armour').textContent = String(Math.ceil(s.armour));
-    // Each gun: its rounds, and where it is: IN HANDS (the tile lit), BACK (the one place on the
-    // back, on the right) or IN BAG (the back is taken, so it's packed away).
-    const TAG = { hand: 'IN HANDS', back: 'BACK', bag: 'IN BAG' };
+    // Each gun: its rounds, and where it is: IN HANDS (the tile lit) or IN BAG.
+    const TAG = { hand: 'IN HANDS', bag: 'IN BAG' };
     for (const [k, g] of [['gun1', s.guns.m416], ['gun2', s.guns.shotgun]]) {
       lbl(k).innerHTML = `${ICON.bullets}<span>${g.ammo}</span>`;
       slot(k).classList.toggle('gone', g.at === 'ground');
       slot(k).querySelector('[data-tag]').textContent = TAG[g.at] ?? '';
-      slot(k).classList.toggle('off', g.at === 'back' || g.at === 'bag');
+      slot(k).classList.toggle('off', g.at === 'bag');
       slot(k).classList.toggle('held', g.at === 'hand');
     }
     slot('grenades').classList.toggle('gone', s.grenades <= 0);
@@ -229,7 +189,6 @@ export function createInventory({ renderer, models, state, act }) {
     show() {
       if (!pics) makePics();
       shownSight = null;
-      shownArmour = null;
       refresh();
       root.classList.remove('hidden');
       document.body.classList.add('bag-open');
@@ -316,8 +275,7 @@ export function createInventory({ renderer, models, state, act }) {
     el.addEventListener('pointercancel', up);
   }
 
-  // Taps: helmet, sight, guns and armour act and the bag stays open; a bandage or a grenade
-  // starts and the bag closes.
+  // Taps: the sight and the guns act and the bag stays open; a bandage starts and the bag closes.
   const tap = (el, fn) => el.addEventListener('click', (e) => {
     e.stopPropagation();
     if (suppressClick) { suppressClick = false; return; } // the end of a long press
@@ -325,14 +283,10 @@ export function createInventory({ renderer, models, state, act }) {
     fn();
     refresh();
   });
-  tap(slot('helmet'), () => act.helmet());
   tap(slot('sight'), () => act.sight());
-  tap(slot('spareArmour'), () => act.armour());
-  tap(slot('armour'), () => act.armour());
   tap(slot('gun1'), () => act.gun1());
   tap(slot('gun2'), () => act.gun2());
   tap(slot('bandage'), () => { if (act.bandage()) inv.hide(); });
-  tap(slot('grenades'), () => { if (act.grenade()) inv.hide(); });
   // Anywhere outside the panel closes it.
   root.addEventListener('click', (e) => { if (!e.target.closest('.inv-panel')) inv.hide(); });
   // Keep the game's touch handlers off the panel.
