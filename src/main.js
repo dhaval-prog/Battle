@@ -9,6 +9,7 @@ import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
 import { HOUSES, SPAWN, BORDER, borderDistance, insideBorder } from './world/layout.js';
 import { Flag } from './world/flag.js';
 import { plantPineRing } from './world/pinering.js';
+import { tallPineSpots, tallPineTrunks, plantTallPines } from './world/tallpines.js';
 import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
 import { ForestFloor } from './world/forestfloor.js';
 import { Felling } from './world/felling.js';
@@ -259,7 +260,8 @@ const MAP = [
     // it lets you off onto (the roof, at its ridge), and the way off over the top (via points to exit).
     [{ front: [[5.9, 0.68, -4.43], [6.3, 0.68, -4.62]], dir: [0, 0, 1], y0: 0.115, rung: 0.4035, top: 7.9, via: [[0.68, 8.6, -4.85], [0.68, 8.35, -4.2]], exit: [0.68, 7.95, -3.7], more: HOUSE_LADDER }], h.flag]),
   // "A forest 3 with a road" (tools/pack-forest.mjs): 96 m of pine-covered hills north of the house, its dirt
-  // road running out towards the house. The ground and the trunks are solid; leaves and grass aren't.
+  // road running out towards the house. Its tall pines are the Towering Pine model (world/tallpines.js).
+  // The ground and the trunks are solid; leaves and grass aren't.
   // Low graphics gets the lite one (smaller textures, no normal maps).
   [LITE_MAP ? '/models/forest-lite.glb' : '/models/forest.glb', -14.5, 0, -56, 0],
 ];
@@ -307,11 +309,17 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       // The towers (world/towers.js): the radio mast, watch towers and water towers where the map marks them.
       // First their spots: the ground there levelled, the bushes, grass and young trees taken away (before
       // anything else stands on the ground: the poles, the rail, the puddles, the forest floor).
+      // The tall pines (world/tallpines.js): their trunks are solid now, before the towers look for clear ground.
+      const pines = tallPineSpots(m, fg), trunks = tallPineTrunks(pines, solids);
       const spots = findTowerSpots(solids, (px, pz) => solids.groundAt(px, pz, 30));
       levelGround(fg, solids, spots);
       const lv = m.getObjectByName('leaves');
       if (lv) clearPlants(lv, spots);
       for (const s of spots) for (const pd of s.pads) felling?.clear(pd.x, pd.z, pd.r + 0.5);
+      const onPad = (px, pz) => spots.some((s) => s.pads.some((pd) => Math.hypot(px - pd.x, pz - pd.z) < pd.r + 0.5));
+      loader.loadAsync(LITE_MAP ? '/models/tall-pine-lite.glb' : '/models/tall-pine.glb')
+        .then((g) => plantTallPines(g.scene, scene, pines, trunks, solids, onPad))
+        .catch((e) => console.warn('tall pines', e));
       forestFloor = new ForestFloor(x, z);
       forestFloor.ready.then(() => forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP, density: MEDIUM ? 0.6 : undefined, avoid: nearTowers(spots) })).catch((e) => console.warn('forest floor', e));
       Promise.all(['radio', 'watch', 'water'].map((k) => loader.loadAsync(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
