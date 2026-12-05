@@ -5,6 +5,7 @@
 //  - plantTallPines(): the trees themselves, one instanced mesh, once the model has loaded; none where a
 //    tower's pad was cleared (and their posts go too).
 import * as THREE from 'three';
+import { bakedGeometry } from './geom.js';
 
 const TRUNK = 0.03; // trunk radius, as a share of the tree's height (measured on the model)
 const SINK = 0.25;  // metres the foot goes into the ground, so the roots stay in it on a slope
@@ -43,17 +44,7 @@ export function plantTallPines(model, scene, spots, trunks, solids, cleared = ()
   model.traverse((o) => { if (o.isMesh && !src) src = o; });
   if (!src) return 0;
   model.updateMatrixWorld(true);
-  // 1 m tall, foot at the origin (its vertices are stored compressed: unpacked to floats, then the node's
-  // transform baked in).
-  const geo = src.geometry.clone();
-  for (const name of ['position', 'normal', 'uv']) {
-    const A = geo.attributes[name];
-    if (!A || A.array instanceof Float32Array) continue;
-    const f = new Float32Array(A.count * A.itemSize);
-    for (let i = 0; i < A.count; i++) for (let e = 0; e < A.itemSize; e++) f[i * A.itemSize + e] = A.getComponent(i, e);
-    geo.setAttribute(name, new THREE.BufferAttribute(f, A.itemSize));
-  }
-  geo.applyMatrix4(src.matrixWorld);
+  const geo = bakedGeometry(src); // 1 m tall, foot at the origin
   const posts = [...trunks.children];
   const keep = spots.filter((p, i) => {
     if (!cleared(p.x, p.z)) return true;

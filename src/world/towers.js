@@ -1,7 +1,8 @@
 // Towers in the forest, where the map marks them (layout.js TOWERS; models packed by tools/pack-towers.mjs):
 //  - a red and white radio mast, 30 m, in the middle of the forest;
-//  - two wooden watch towers, full size: wide stairs round the legs up to a lookout cabin about 10.2 m up,
-//    the way onto the stairs facing the road;
+//  - two wooden watchtowers (Anime_Assets, tools/pack-anime.mjs), 12 m: one steep flight of stairs up the side
+//    to a lookout cabin 7.5 m up, the way onto the stairs facing the road. The stairs are as steep as a
+//    ladder (55 degrees), so they are climbed like one: walk into them at the foot, off onto the deck at the top;
 //  - four old water towers, a rusty tank on legs, 15 m: a ladder up a leg and on up the tank (the top part
 //    added, world/ladder.js) to its roof, facing the road.
 // Each stands on level ground: the ground under it and a little round it is levelled (it eases back into the
@@ -15,7 +16,7 @@ import { TOWERS, ROAD } from './layout.js';
 import { makeLadder, ladderEntry } from './ladder.js';
 
 // Half the width of each tower's foot (metres; the watch towers' stairs reach out to their corners).
-const FOOT = { radio: 1.9, watch: 4.4, water: 2.9 };
+const FOOT = { radio: 1.9, watch: 4.6, water: 2.9 };
 export const PAD = 1.2; // level ground this far past the foot
 const BLEND = 4;   // then easing back into the hillside over this far
 const PLANTS = 3.2; // leaves lower than this above the ground on the pad are taken away (bushes, grass, ferns)
@@ -78,9 +79,9 @@ export function findTowerSpots(solids, groundAt) {
 }
 
 // The way in to each kind, in the model's own space: circles [x, z, radius] levelled and cleared along with
-// the foot (the watch towers' stairs start on their +x side at z -2.9; the water towers' ladder is on +z).
+// the foot (the watchtowers' stairs start at their +x end, x 4.5, z 0; the water towers' ladder is on +z).
 const WAY_IN = {
-  watch: [[6.2, -2.9, 2.2], [8.8, -2.9, 2.2], [11.2, -2.9, 2]],
+  watch: [[6.4, 0, 2.2], [9, 0, 2.2], [11.4, 0, 2]],
   water: [[0.2, 4.6, 2], [0.2, 7, 2]],
 };
 
@@ -165,6 +166,14 @@ const WATER_MORE = {
   material: new THREE.MeshStandardMaterial({ color: 0x4d443d, roughness: 0.75, metalness: 0.4 }),
 };
 
+// The watchtowers' stairs, climbed like a ladder (in the model's own space; see world/ladder.js ladderEntry):
+// their treads run from x 4.6 at the ground to x -0.2 at the deck (7.5 m), along z 0; the climber stands
+// 0.38 m out from `front`, so `front` is the stairs' line moved that far in (feet on the treads all the way).
+const WATCH_STAIRS = {
+  front: [[0, 4.22, 0], [7.5, -0.58, 0]], dir: [-1, 0, 0], y0: 0, rung: 0.34, top: 7.5,
+  via: [[-0.45, 7.8, 0]], exit: [-1.3, 7.55, 0],
+};
+
 // models: { radio, watch, water } scenes. Returns the towers placed: [{ kind, x, y, z, yaw, object }].
 export function placeTowers(models, scene, solids, spots) {
   const placed = [];
@@ -181,6 +190,7 @@ export function placeTowers(models, scene, solids, spots) {
     placed.push({ kind: s.kind, x: s.x, y: o.position.y, z: s.z, yaw: s.yaw, object: o });
   }
   for (const p of placed) solids.add(p.object);
+  for (const p of placed) if (p.kind === 'watch') solids.ladders.push(ladderEntry(p.object, WATCH_STAIRS));
   // The water towers' ladders (added after, so the part added isn't solid: nothing to snag on the way up).
   for (const p of placed) {
     if (p.kind !== 'water') continue;
