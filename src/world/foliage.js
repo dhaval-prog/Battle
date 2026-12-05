@@ -153,8 +153,10 @@ ${nearDark ? `{
   return m;
 }
 
-// Thinning a textured tree (foliagePatch's `thin`): true where a leaf-green texel is dropped. Clumps go by
-// a 3D noise over the tree's own space (1 m tall), lower ones first; leaf 1 keeps all, 0 none.
+// Thinning a textured tree (foliagePatch's `thin`): true where a texel is dropped. Whole branches go: the
+// noise varies round the trunk and with height, not outwards, so a branch is kept or dropped from trunk to
+// tip, the lower ones first; leaf 1 keeps all, 0 (dead) only the trunk itself. p: the tree's own space
+// (1 m tall, trunk up the y axis).
 const THIN_GLSL = `
 float fHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float fNoise(vec3 p) {
@@ -164,10 +166,13 @@ float fNoise(vec3 p) {
 }
 bool fThinned(vec3 c, vec3 p, float leaf) {
   if (leaf > 0.995) return false;
-  if (c.r - c.b > 0.015 && c.r > c.g * 0.95) return false; // bark (brown) stays: the trunk and branches
-  if (leaf < 0.02) return true;
-  float n = fNoise(p * 16.0) * 0.65 + fNoise(p * 41.0) * 0.35; // clumps, with ragged edges
-  return n + (0.5 - p.y) * 0.3 > 0.5 + (leaf - 0.5) * 0.45; // keeps about that share of them
+  float rr = length(p.xz);
+  if (leaf < 0.02) return rr > 0.024 * (1.0 - p.y * 0.65); // dead: the trunk alone
+  if (c.g < max(c.r, c.b) * 1.04 && rr < 0.03) return false; // bark by the trunk stays
+  float a = atan(p.z, p.x);
+  vec3 q = vec3(cos(a) * 1.6, p.y * 11.0, sin(a) * 1.6);
+  float n = fNoise(q) * 0.75 + fNoise(q * 2.3) * 0.25;
+  return n + (0.5 - p.y) * 0.3 > 0.5 + (leaf - 0.5) * 0.45; // keeps about that share of the branches
 }
 // Thinned trees are drier: the bark greyer, what's left of the needles duller.
 vec3 fDry(vec3 c, float leaf) {

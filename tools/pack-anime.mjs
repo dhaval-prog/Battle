@@ -44,7 +44,7 @@ function material(m, size, normal) {
   if (normal && m.getNormalTexture()) m.getNormalTexture().setImage(resize(m.getNormalTexture().getImage(), size)).setMimeType('image/jpeg');
   else m.setNormalTexture(null);
 }
-// Simplifies indices (triangles of pos/uv) to about `tris`, keeping the texture apart (see pack-tallpine.mjs).
+// Simplifies indices (triangles of pos/uv) to about `tris`, keeping the texture apart: the uv counts in the error, so texture seams stay put.
 function simplify(idx, pos, uv, tris, error = 0.05) {
   if (idx.length / 3 <= tris) return idx;
   const [out] = MeshoptSimplifier.simplifyWithAttributes(idx, pos, 3, uv, 2, [4, 4], null, tris * 3, error, ['Prune', 'Permissive']);
