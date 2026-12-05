@@ -1,0 +1,87 @@
+// The player's locomotion decisions, kept apart from the page so they can be tested (tests/locomotion.test.mjs):
+//  - pickGait: walk / run / sprint (or crouch / prone) from the stick, with hysteresis: a thumb resting near
+//    a boundary doesn't flip the gait (and the clip, and the speed) back and forth every few frames.
+//  - pickDir: which of the 8 directions the move is, relative to where the body faces, with hysteresis
+//    for the same reason (forward-right vs right, and so on).
+//  - locomotionClip: which clip the legs play for a state (standing, moving, in the air), and how fast.
+// PlayerController (controller.js) calls these each frame; the rest of its update (climbing, prone,
+// one-shots, shooting, posture) is unchanged.
+
+export const DIRS = ['forward', 'forward_right', 'right', 'backward_right', 'backward', 'backward_left', 'left', 'forward_left'];
+
+// Stick amounts (0..1) where the gait changes. Going up needs a little more than coming down.
+export const GAIT_EDGE = {
+  walkRun: 0.55, // the old single threshold, now the middle of the band
+  walkRunBand: 0.05, // walk -> run above 0.60, run -> walk below 0.50
+  sprint: 0.97, // run -> sprint above this...
+  sprintBand: 0.04, // ...sprint -> run below 0.93
+};
+// A direction is kept until the move is this far past the edge of its 45° sector (radians, 10°).
+export const DIR_HYST = 10 * Math.PI / 180;
+
+// gait: the gait last frame (null at first). s: { amount, aim, walk, sprint, crouched, prone, fire,
+// forward (stick forward part), busy (reloading / healing), peek, handsEmpty, runToss }.
+export function pickGait(prev, s) {
+  if (s.runToss) return 'run'; // throwing on the run: keeps running whatever else
+  if (s.prone) return 'prone';
+  if (s.crouched) return 'crouch';
+  let gait;
+  if (s.aim || s.walk) gait = 'walk';
+  else {
+    const fast = prev === 'run' || prev === 'sprint';
+    const runAt = GAIT_EDGE.walkRun + (fast ? -GAIT_EDGE.walkRunBand : GAIT_EDGE.walkRunBand);
+    if (s.amount < runAt) gait = 'walk';
+    else {
+      const sprintAt = GAIT_EDGE.sprint - (prev === 'sprint' ? GAIT_EDGE.sprintBand : 0);
+      gait = s.sprint || s.amount > sprintAt ? 'sprint' : 'run';
+    }
+  }
+  // Sprint only forwards, not while shooting, reloading, bandaging or peeking, and only with the hands
+  // empty (both guns put away): with a gun in the hands it's a run.
+  if (gait === 'sprint' && (s.fire || s.forward < 0.3 || s.busy || s.peek || !s.handsEmpty)) gait = 'run';
+  return gait;
+}
+
+// prev: last frame's direction index (0..7, or null when not moving). ang: the move's angle relative to
+// where the body faces (radians, 0 = forward, + = right). Returns the index into DIRS.
+export function pickDir(prev, ang) {
+  const step = Math.PI / 4;
+  const raw = ((Math.round(ang / step) % 8) + 8) % 8;
+  if (prev === null || prev === undefined || prev === raw) return raw;
+  const off = Math.abs(Math.atan2(Math.sin(ang - prev * step), Math.cos(ang - prev * step)));
+  return off <= step / 2 + DIR_HYST ? prev : raw;
+}
+
+// The walk, run and sprint clips were made for 1.9, 4.6 and 6.6 m/s; the paces are SPEED in controller.js.
+export const SPEED = { walk: 1.71, run: 4.2, sprint: 6.2, crouch: 1.7 };
+const CLIP_SPEED = { walk: 1.9, run: 4.6, sprint: 6.6 };
+// Played slower to match the pace, so the feet don't slide.
+export const clipScale = (clip) => { const k = clip.split('_')[0]; return CLIP_SPEED[k] && !clip.includes('crouch') ? SPEED[k] / CLIP_SPEED[k] : 1; };
+// Walking straight sideways while aiming or shooting: the shouldered strafes, at a slower pace. The clips
+// step 1.41 m/s (left) and 0.76 m/s (right); played at the pace's speed.
+export const AIM_STRAFE = { speed: 1.3, left: 1.41, right: 0.76 };
+
+// The legs' clip (not prone, not a one-shot). s: { grounded, vy, current (the clip playing), moving, gait,
+// dir (a DIRS name, forward diagonals already folded into 'forward'), crouched, aim, fire, shooting, turning,
+// turnRate, has (name -> bool) }. Returns { clip, timeScale }.
+export function locomotionClip(s) {
+  let clip;
+  if (!s.grounded) clip = s.vy > 1.5 && s.current === 'jump_up' ? 'jump_up' : 'jump_loop';
+  else if (!s.moving) {
+    if (s.crouched) clip = s.aim || s.shooting ? 'idle_crouching_aiming' : 'idle_crouching';
+    else if (s.shooting) clip = 'firing_rifle';
+    else clip = s.aim ? 'idle_aiming' : 'idle';
+    // Turning on the spot (the camera has looked far away): the feet step round with the body instead of
+    // the body spinning on planted feet (a side step the way it turns; + yaw is left).
+    if (s.turning && !s.shooting && !s.aim && Math.abs(s.turnRate) > 0.6) {
+      const side = s.turnRate > 0 ? 'left' : 'right';
+      const step = s.crouched ? `walk_crouching_${side}` : `walk_${side}`;
+      if (s.has(step)) clip = step;
+    }
+  } else {
+    clip = s.gait === 'crouch' ? `walk_crouching_${s.dir}` : `${s.gait}_${s.dir}`;
+    if (s.gait === 'walk' && (s.aim || s.fire) && (s.dir === 'left' || s.dir === 'right') && s.has('strafe_aim_' + s.dir)) clip = 'strafe_aim_' + s.dir;
+  }
+  const timeScale = clip.startsWith('strafe_aim_') ? AIM_STRAFE.speed / AIM_STRAFE[clip.slice(11)] : s.moving ? clipScale(clip) : clip.startsWith('walk') ? 1.15 : 1;
+  return { clip, timeScale };
+}

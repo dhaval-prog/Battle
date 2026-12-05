@@ -7,16 +7,9 @@
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
 import { PRONE, PRONE_TOSS } from './prone.js';
+import { DIRS, SPEED, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './locomotion.js';
 
 
-const SPEED = { walk: 1.71, run: 4.2, sprint: 6.2, crouch: 1.7 };
-// The walk, run and sprint clips were made for 1.9, 4.6 and 6.6 m/s: played slower to match, so the feet
-// don't slide.
-const CLIP_SPEED = { walk: 1.9, run: 4.6, sprint: 6.6 };
-const clipScale = (clip) => { const k = clip.split('_')[0]; return CLIP_SPEED[k] && !clip.includes('crouch') ? SPEED[k] / CLIP_SPEED[k] : 1; };
-// Walking straight sideways while aiming or shooting: the shouldered strafes (rifle2.glb), at a slower
-// pace. The clips step 1.41 m/s (left) and 0.76 m/s (right); played at the pace's speed.
-const AIM_STRAFE = { speed: 1.3, left: 1.41, right: 0.76 };
 // Moving forward at an angle (up to 45° either side), the legs and hips turn into the way you go
 // and the chest twists back to where you look (see Character.hipTwist).
 const TWIST_MAX = Math.PI / 4;
@@ -47,8 +40,6 @@ const along = (out, a, via, b, e) => {
   return out.lerpVectors(pts[i], pts[i + 1], e * n - i);
 };
 const _o = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3();
-
-const DIRS = ['forward', 'forward_right', 'right', 'backward_right', 'backward', 'backward_left', 'left', 'forward_left'];
 
 export class PlayerController {
   constructor(character, { bounds = 190 } = {}) {
@@ -325,15 +316,11 @@ export class PlayerController {
     if (amount < 0.15 || (this.busy && !runToss)) amount = 0;
     let moving = amount > 0;
 
-    let gait = 'run';
-    if (this.prone) gait = 'prone';
-    else if (this.crouched) gait = 'crouch';
-    else if (inp.aim || inp.walk || amount < 0.55) gait = 'walk';
-    else if (inp.sprint || amount > 0.97) gait = 'sprint';
-    if (runToss) gait = 'run';
-    if (gait === 'sprint' && (inp.fire || my < 0.3 || this.reloading || this.healing || inp.peek)) gait = 'run'; // sprint only forwards, not while shooting or reloading
-    // Sprinting only with the hands empty: both guns put away (or none at all). With a gun in the hands, it's a run.
-    if (gait === 'sprint' && !this.c.rifleGone && !this.c.holstered) gait = 'run';
+    // Walk / run / sprint (with hysteresis: see locomotion.js).
+    const gait = this._gaitNow = pickGait(this._gaitNow ?? null, {
+      amount, aim: inp.aim, walk: inp.walk, sprint: inp.sprint, crouched: this.crouched, prone: this.prone, runToss,
+      fire: inp.fire, forward: my, busy: !!(this.reloading || this.healing), peek: inp.peek, handsEmpty: !!(this.c.rifleGone || this.c.holstered),
+    });
 
     // The character faces where the camera looks while moving, aiming or
     // shooting (strafing uses the 8-way clips). Standing still the upper body
@@ -351,6 +338,7 @@ export class PlayerController {
         this.facing += d * (1 - Math.exp(-(this._turning && !moving ? 8 : 14) * dt));
       }
     }
+    if (!moving) this._dirIdx = null;
     root.rotation.y = this.facing;
     const turnRate = dt > 0 ? Math.atan2(Math.sin(this.facing - prevFacing), Math.cos(this.facing - prevFacing)) / dt : 0;
 
@@ -366,7 +354,8 @@ export class PlayerController {
       }
       // Direction relative to where the character faces -> which 8-way clip.
       const ang = Math.atan2(mx, my) + (this.facing - camYaw);
-      dirName = DIRS[((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8];
+      this._dirIdx = pickDir(this._dirIdx ?? null, Math.atan2(Math.sin(ang), Math.cos(ang)));
+      dirName = DIRS[this._dirIdx];
       const aimSide = gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && this.c.has('strafe_aim_' + dirName);
       const speed = runToss ? RUN_TOSS.speed : (aimSide ? AIM_STRAFE.speed : SPEED[gait]) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
@@ -464,25 +453,10 @@ export class PlayerController {
     // ---- animation ---------------------------------------------------------------------
     this._moving = moving; this._gait = gait; this._dir = dirName; // for startGrenade (a throw on the run)
     if (this.busy) return;
-    let clip;
-    if (!this.grounded) {
-      clip = this.vy > 1.5 && c.currentName === 'jump_up' ? 'jump_up' : 'jump_loop';
-    } else if (!moving) {
-      if (this.crouched) clip = inp.aim || shooting ? 'idle_crouching_aiming' : 'idle_crouching';
-      else if (shooting) clip = 'firing_rifle';
-      else clip = inp.aim ? 'idle_aiming' : 'idle';
-      // Turning on the spot (the camera has looked far away): the feet step round with the body
-      // instead of the body spinning on planted feet (a side step the way it turns; + yaw is left).
-      if (this._turning && !shooting && !inp.aim && Math.abs(turnRate) > 0.6) {
-        const side = turnRate > 0 ? 'left' : 'right';
-        const step = this.crouched ? `walk_crouching_${side}` : `walk_${side}`;
-        if (c.has(step)) clip = step;
-      }
-    } else {
-      clip = gait === 'crouch' ? `walk_crouching_${dirName}` : `${gait}_${dirName}`;
-      if (gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && c.has('strafe_aim_' + dirName)) clip = 'strafe_aim_' + dirName;
-    }
-    const scale = clip.startsWith('strafe_aim_') ? AIM_STRAFE.speed / AIM_STRAFE[clip.slice(11)] : moving ? clipScale(clip) : clip.startsWith('walk') ? 1.15 : 1;
+    const { clip, timeScale: scale } = locomotionClip({
+      grounded: this.grounded, vy: this.vy, current: c.currentName, moving, gait, dir: dirName, crouched: this.crouched,
+      aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n),
+    });
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: scale });
     this.state = this.reloading ? this.reloading : clip;
   }
