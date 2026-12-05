@@ -1,10 +1,10 @@
 // The forest's tall trees, planted where each of the forest's own tall pines stood (tools/pack-forest.html
 // leaves those out and lists each one's foot and height in the ground's userData.tall), at that height:
-//  - pines (most of them): the painted AI pine model (Aipine_tree_3d.glb, Anime_Assets release, packed by
-//    tools/pack-tallpine.mjs into public/models/tall-pine.glb and tall-pine-lite.glb: 1 m tall, foot at
-//    the origin), each one different: full, medium, sparse (its needle clumps thinned out, the lower
-//    branches first) or dead and bare (PINE_KINDS), taller or shorter, wider or narrower, turned and
-//    leaning a little;
+//  - pines (most of them): the Meshy AI pine model (packed by tools/simplify/pack-tallpine.sh into
+//    public/models/tall-pine.glb and tall-pine-lite.glb: 1 m tall, foot at the origin), each one
+//    different: full, medium, sparse (whole branches thinned out, the lower ones first) or dead and bare
+//    (PINE_KINDS; the dead ones get dry branches made in code), taller or shorter, wider or narrower, turned and
+//    leaning a little; and young pines (saplings) a few metres from some of them;
 //  - broadleaf trees (about one in four of the shorter ones), made in code in the forest's stylized look
 //    (world/foliage.js): a trunk with a few big branches under a round canopy of lumpy leaf masses shaded
 //    as one cloud and fringed with big leaves.
@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import { bakedGeometry } from './geom.js';
 import { PAL, PlantBuilder, foliageMaterial, foliagePatch, leafMass, leafCard, rng, THIN_GLSL_SRC } from './foliage.js';
 
-const TRUNK = 0.03; // trunk radius, as a share of the tree's height (measured on the model)
+const TRUNK = 0.022; // trunk radius, as a share of the tree's height (measured on the model)
 const SINK = 0.25;  // metres the foot goes into the ground, so the roots stay in it on a slope
 
 
@@ -110,36 +110,55 @@ function broadleafGeometry(seed, lite) {
 }
 
 // Bare dry branches for a dead pine (1 tall, foot at the origin, the model's trunk up the middle): whorls of
-// thin, tapering limbs sloping down and out, longer low down, with a few twigs; grey-brown bark.
-function deadBranchesGeometry(seed, lite) {
-  const b = new PlantBuilder(), r = rng(seed), c = new THREE.Color();
-  const side = new THREE.Vector3(), up2 = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
-  const limb = (from, dir, len, r0, segs) => {
-    dir.normalize();
-    side.crossVectors(dir, Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : Y).normalize();
+// thin limbs that leave the trunk level and droop under their own weight, longer low down, many snapped
+// short; each forks into twigs and the twigs into finer ones. Grey, sun-bleached bark.
+export function deadBranchesGeometry(seed, lite) {
+  const b = new PlantBuilder(), r = rng(seed), c = new THREE.Color(), grey = new THREE.Color(0x9a8f84);
+  const side = new THREE.Vector3(), up2 = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), X = new THREE.Vector3(1, 0, 0);
+  // A tapering limb from `from` along `dir`, bending down by `droop` (share of its length) at the tip.
+  // Returns the point at share t along it, for the forks.
+  const limb = (from, dir, len, r0, droop, segs, col) => {
+    dir = dir.clone().normalize();
+    side.crossVectors(dir, Math.abs(dir.y) > 0.9 ? X : Y).normalize();
     up2.crossVectors(side, dir);
-    const S = side.clone(), U = up2.clone();
-    const ring = (a, t) => from.clone().addScaledVector(dir, len * t).addScaledVector(S, Math.cos(a) * r0 * (1 - t * 0.85)).addScaledVector(U, Math.sin(a) * r0 * (1 - t * 0.85)).add(new THREE.Vector3(0, -0.04 * len * t * t, 0));
-    const nn = (a) => S.clone().multiplyScalar(Math.cos(a)).addScaledVector(U, Math.sin(a));
-    const col = c.copy(PAL.barkLight).lerp(new THREE.Color(0x9c7f62), 0.5 + r() * 0.3).clone(); // weathered, sun-bleached
-    for (let k = 0; k < segs; k++) {
-      const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
-      for (const [a, t] of [[a0, 0], [a1, 0], [a1, 1], [a0, 0], [a1, 1], [a0, 1]]) { const q = ring(a, t); b.v(q, nn(a), col, [0.5, 0.5], q.y * q.y * 0.3); }
+    const S = side.clone(), U = up2.clone(), at = (t) => from.clone().addScaledVector(dir, len * t).add(new THREE.Vector3(0, -droop * len * t * t, 0));
+    const steps = lite ? 2 : 3;
+    for (let s = 0; s < steps; s++) {
+      const t0 = s / steps, t1 = (s + 1) / steps;
+      for (let k = 0; k < segs; k++) {
+        const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
+        for (const [a, t] of [[a0, t0], [a1, t0], [a1, t1], [a0, t0], [a1, t1], [a0, t1]]) {
+          const n = S.clone().multiplyScalar(Math.cos(a)).addScaledVector(U, Math.sin(a));
+          const q = at(t).addScaledVector(n, r0 * (1 - t * 0.88));
+          b.v(q, n, col, [0.5, 0.5], q.y * q.y * 0.3);
+        }
+      }
     }
+    return at;
   };
-  for (let y = 0.22; y < 0.97; y += 0.045 + r() * 0.03) {
-    const n = 3 + Math.floor(r() * 3), a0 = r() * Math.PI * 2;
+  for (let y = 0.2; y < 0.97; y += 0.035 + r() * 0.03) {
+    const n = 3 + Math.floor(r() * 4), a0 = r() * Math.PI * 2;
     for (let i = 0; i < n; i++) {
-      if (r() < 0.25) continue; // broken off
-      const a = a0 + (i / n) * Math.PI * 2 + r() * 0.4;
-      const len = (0.06 + 0.26 * Math.pow(1 - y, 1.2)) * (0.5 + r() * 0.6);
-      const out = new THREE.Vector3(Math.cos(a), -0.25 - r() * 0.25, Math.sin(a));
-      const rt = TRUNK * (1 - y * 0.8);
-      const from = new THREE.Vector3(Math.cos(a) * rt * 0.6, y, Math.sin(a) * rt * 0.6);
-      limb(from, out.clone(), len, 0.0035 + 0.004 * (1 - y), lite ? 3 : 4);
-      if (!lite && len > 0.08) for (let t = 0; t < 2; t++) { // twigs
-        const at = from.clone().addScaledVector(out.clone().normalize(), len * (0.4 + r() * 0.4));
-        limb(at, out.clone().add(new THREE.Vector3(r() - 0.5, 0.5, r() - 0.5)), len * 0.3, 0.0015, 3);
+      if (r() < 0.2) continue; // gone
+      const a = a0 + (i / n) * Math.PI * 2 + r() * 0.5;
+      const snapped = r() < 0.35; // broken off short
+      const len = (0.05 + 0.24 * Math.pow(1 - y, 1.2)) * (0.55 + r() * 0.6) * (snapped ? 0.3 + r() * 0.25 : 1);
+      const out = new THREE.Vector3(Math.cos(a), 0.05 - r() * 0.2, Math.sin(a));
+      const rt = TRUNK * (1 - y * 0.7);
+      const from = new THREE.Vector3(Math.cos(a) * rt * 0.5, y, Math.sin(a) * rt * 0.5);
+      const col = c.copy(PAL.barkLight).lerp(grey, 0.45 + r() * 0.4).clone();
+      const at = limb(from, out, len, 0.0022 + 0.0026 * (1 - y), 0.25 + r() * 0.25, lite ? 3 : 4, col);
+      if (snapped || len < 0.05) continue;
+      const forks = lite ? 2 : 3 + Math.floor(r() * 3);
+      for (let t = 0; t < forks; t++) { // twigs, angled out and forward along the limb, drooping too
+        const u = 0.3 + r() * 0.6, p0 = at(u);
+        const d = out.clone().normalize().add(new THREE.Vector3((r() - 0.5) * 1.6, (r() - 0.3) * 0.6, (r() - 0.5) * 1.6));
+        const tl = len * (0.22 + r() * 0.2) * (1 - u * 0.5);
+        const at2 = limb(p0, d, tl, 0.0011, 0.3, 3, col);
+        if (!lite && tl > 0.03 && r() < 0.6) { // and finer ones off those
+          const d2 = d.clone().add(new THREE.Vector3(r() - 0.5, r() * 0.3, r() - 0.5));
+          limb(at2(0.5 + r() * 0.3), d2, tl * 0.45, 0.0006, 0.3, 3, col);
+        }
       }
     }
   }
@@ -205,6 +224,12 @@ export function plantTrees(scene, pine, spots, trunks, solids, cleared = () => f
   for (const p of keep) {
     const broad = r() < 0.27 && p.h < 16;
     shapes[broad ? 1 + Math.floor(r() * 2) : 0].at.push(p);
+    // Young pines: now and then one or two saplings a few metres from a big one (no posts: they're small).
+    if (!broad) for (let n = r() < 0.45 ? 1 + Math.floor(r() * 2) : 0; n > 0; n--) {
+      const a = r() * Math.PI * 2, d = 3.5 + r() * 4, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+      const y = solids.groundAt(x, z, p.y + 3);
+      if (!cleared(x, z) && Math.abs(y - p.y) < 2.5) shapes[0].at.push({ x, y: y + SINK - 0.08, z, h: 1.6 + r() * 3.4, young: true }); // (not on a rock or roof)
+    }
   }
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   const group = new THREE.Group();
@@ -219,7 +244,7 @@ export function plantTrees(scene, pine, spots, trunks, solids, cleared = () => f
       if (leaf) {
         // A pine of one kind: full, medium, sparse or dead; then its own width and height.
         let u = r(), k = PINE_KINDS[0];
-        for (const kk of PINE_KINDS) { if (u < kk.p) { k = kk; break; } u -= kk.p; }
+        if (!p.young) for (const kk of PINE_KINDS) { if (u < kk.p) { k = kk; break; } u -= kk.p; }
         leaf[i] = E(k.leaf);
         wide = E(k.wide);
         tall = E(k.tall);
@@ -229,7 +254,7 @@ export function plantTrees(scene, pine, spots, trunks, solids, cleared = () => f
       lean.setFromAxisAngle(ax.set(r() - 0.5, 0, r() - 0.5).normalize(), r() * 0.05);
       Q.setFromAxisAngle(UP, r() * Math.PI * 2).premultiply(lean);
       im.setMatrixAt(i, M.compose(P.set(p.x, p.y - SINK, p.z), Q, S.set(h * wide, h, h * wide * (0.9 + r() * 0.2))));
-      if (leaf && leaf[i] < 0.02) dead.m.push(M.clone().multiply(new THREE.Matrix4().makeScale(1.25, 1, 1.25))); // its bare branches
+      if (leaf && leaf[i] < 0.02) dead.m.push(M.clone().multiply(new THREE.Matrix4().makeScale(1.2, 1, 1.2))); // its bare branches
     });
     if (leaf) {
       sh.geo.setAttribute('iLeaf', new THREE.InstancedBufferAttribute(leaf, 1));
