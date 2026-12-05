@@ -10,7 +10,7 @@ import { HOUSES, SPAWN, BORDER, borderDistance, insideBorder } from './world/lay
 import { Flag } from './world/flag.js';
 import { ringSpots, forestBushSpots, plantBushes } from './world/bushes.js';
 import { Grass } from './world/grass.js';
-import { tallPineSpots, tallPineTrunks, plantTrees } from './world/tallpines.js';
+import { tallPineSpots, tallPineTrunks, plantTrees, PINES, MAPLE } from './world/tallpines.js';
 import { updateFoliage, Motes } from './world/foliage.js';
 import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
 import { ForestFloor } from './world/forestfloor.js';
@@ -320,8 +320,10 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       if (lv) { clearPlants(lv, spots); lv.visible = false; } // its photo-textured shrubs and ferns: the stylized bushes and grass stand in for them
       const onPad = (px, pz) => spots.some((s) => s.pads.some((pd) => Math.hypot(px - pd.x, pz - pd.z) < pd.r + 0.5));
       // The trees (world/tallpines.js): the pine model, and stylized broadleaf trees made in code.
-      loader.loadAsync(LITE_MAP ? '/models/tall-pine-lite.glb' : '/models/tall-pine.glb')
-        .then((g) => plantTrees(scene, g.scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM }))
+      // Three pine models, a third of the pines each (PINES); pine-b's full one is heavy: High graphics only.
+      // The broadleaf trees are the maple (MAPLE): its full model on High only.
+      Promise.all([...PINES, MAPLE].map(({ name }) => loader.loadAsync(`/models/${name}${LITE_MAP || ((name === 'pine-b' || name === 'maple') && !HIGH) ? '-lite' : ''}.glb`)))
+        .then((gs) => plantTrees(scene, gs.slice(0, PINES.length).map((g) => g.scene), gs[PINES.length].scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM }))
         .catch((e) => console.warn('tall pines:', e));
       // Bushes (world/bushes.js) where the forest's pine cards and young trees stood, and in a ring round the
       // forest where the pine trees were.
