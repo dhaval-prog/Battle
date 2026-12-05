@@ -10,7 +10,8 @@ import { HOUSES, SPAWN, BORDER, borderDistance, insideBorder } from './world/lay
 import { Flag } from './world/flag.js';
 import { ringSpots, forestBushSpots, plantBushes } from './world/bushes.js';
 import { Grass } from './world/grass.js';
-import { tallPineSpots, tallPineTrunks, plantTallPines } from './world/tallpines.js';
+import { tallPineSpots, tallPineTrunks, plantTrees } from './world/tallpines.js';
+import { updateFoliage, Motes } from './world/foliage.js';
 import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
 import { ForestFloor } from './world/forestfloor.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
@@ -102,7 +103,7 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.4;
 // With the composer the sky gets tone-mapped too; a deeper blue lands on the same look.
-if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x8fb8de); }
+if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x8cbcd6); }
 
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.
@@ -270,6 +271,8 @@ const solids = new Solids();
 let forestFloor = null; // the forest's floor (forestfloor.js), once it's loaded
 let towers = []; // radio mast, watch towers, water towers (towers.js)
 let grass = null; // the grass over the ground (world/grass.js)
+// Pollen drifting in the light round the camera (world/foliage.js); none on Low graphics.
+const motes = LITE_MAP ? null : new Motes(scene, MEDIUM ? 120 : 220);
 const _gs = {};
 const UP_V = new THREE.Vector3(0, 1, 0);
 const _glassAt = new THREE.Vector3();
@@ -314,20 +317,19 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       const spots = findTowerSpots(solids, (px, pz) => solids.groundAt(px, pz, 30));
       levelGround(fg, solids, spots);
       const lv = m.getObjectByName('leaves');
-      if (lv) clearPlants(lv, spots);
+      if (lv) { clearPlants(lv, spots); lv.visible = false; } // its photo-textured shrubs and ferns: the stylized bushes and grass stand in for them
       const onPad = (px, pz) => spots.some((s) => s.pads.some((pd) => Math.hypot(px - pd.x, pz - pd.z) < pd.r + 0.5));
+      // The trees (world/tallpines.js): the pine model, and stylized broadleaf trees made in code.
       loader.loadAsync(LITE_MAP ? '/models/tall-pine-lite.glb' : '/models/tall-pine.glb')
-        .then((g) => plantTallPines(g.scene, scene, pines, trunks, solids, onPad))
-        .catch((e) => console.warn('tall pines', e));
+        .then((g) => plantTrees(scene, g.scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM }))
+        .catch((e) => console.warn('tall pines:', e));
       // Bushes (world/bushes.js) where the forest's pine cards and young trees stood, and in a ring round the
       // forest where the pine trees were.
       const bushAt = [
         ...forestBushSpots(m, fg).filter((p) => !onPad(p.x, p.z)),
         ...ringSpots().map(([px, pz]) => ({ x: px, y: solids.groundAt(px, pz, 30), z: pz, big: true })),
       ];
-      loader.loadAsync(LITE_MAP ? '/models/bushes-lite.glb' : '/models/bushes.glb')
-        .then((g) => plantBushes(g.scene, scene, bushAt, solids))
-        .catch((e) => console.warn('bushes', e));
+      plantBushes(scene, bushAt, solids, { lite: LITE_MAP || MEDIUM });
       forestFloor = new ForestFloor(x, z);
       forestFloor.ready.then(() => {
         forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP, density: MEDIUM ? 0.6 : undefined, avoid: nearTowers(spots) });
@@ -335,7 +337,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
         grass = new Grass(scene, {
           ground: (px, pz) => solids.groundAt(px, pz, 30), surface: (px, pz) => forestFloor.surface(px, pz), avoid: nearTowers(spots),
           chance: (px, pz) => { const f = forestFloor.sample(px, pz, _gs); return !f.inside || f.edge < 6 ? 1 : 0.75 - 0.4 * Math.min(1, f.shade); }, // thinner on the needles under the trees
-          lite: LITE_MAP, density: LITE_MAP ? 0.7 : MEDIUM ? 1.3 : 1.8, reach: LITE_MAP ? 35 : MEDIUM ? 50 : 70,
+          density: LITE_MAP ? 0.7 : MEDIUM ? 1.3 : 1.8, reach: LITE_MAP ? 35 : MEDIUM ? 50 : 70, blades: LITE_MAP ? 6 : MEDIUM ? 10 : 15,
         });
       }).catch((e) => console.warn('forest floor', e));
       Promise.all(['radio', 'watch', 'water'].map((k) => loader.loadAsync(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
@@ -1522,6 +1524,8 @@ function tick(dt, render = true) {
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     grass?.update(camera);
+    updateFoliage(dt);
+    motes?.update(dt, camera);
     for (const f of flags) f.update(dt);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); }
     else {
