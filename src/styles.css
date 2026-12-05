@@ -350,3 +350,5 @@ body.freelook #crosshair { opacity: 0; }
 #grenadeTimer, .toast { top: calc(26px + env(safe-area-inset-top)); }
 body.touch #playHud .help.touch-only { top: calc(26px + env(safe-area-inset-top)); }
 #settings .linkbtn { display: inline; width: auto; min-height: 0; margin: 0 0 0 4px; background: none; border: 0; padding: 0; color: #9fd0ff; font: inherit; text-decoration: underline; cursor: pointer; }
+#settings .rec { display: block; color: #d9c98f; font-weight: 700; }
+#settings button.active .rec { color: #6b5a12; }

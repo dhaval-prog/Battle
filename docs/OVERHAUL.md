@@ -81,8 +81,9 @@ Measured in headless Chromium with software rendering (SwiftShader), standing at
 | 3 Mobile input | **done** | section 5 |
 | 4 CameraController | **done** | section 6 |
 | 5 PlayerController | **done** | section 7 |
-| 6 Graphics profiles | waiting for approval | |
-| 7–8 | not started | |
+| 6 Graphics profiles | **done** | section 8 |
+| 7 Bots, multiplayer | waiting for approval | |
+| 8 | not started | |
 
 ## 3. Phase 1: PerformanceManager, tree LOD, welded characters
 
@@ -358,4 +359,66 @@ Measured with headless Chromium, Low graphics, at 60 fps. The bot was frozen, an
 
 - The hysteresis margins (0.05 on the stick, 10° on direction) are numbers in `locomotion.js`. They should be judged on a phone: a wider band makes a gait change need a firmer push.
 - The rest of `update()` (prone, climbing, one-shots, shooting, posture) is still one function. It works and is covered by the regression run above. Splitting it further would only move code: there is no measured problem it would fix.
+
+## 8. Phase 6: graphics profiles, lighting, materials, effects
+
+### 8.1 What was found
+
+- **Profiles.** There were already three: High, Medium and Low.
+  - Each has its own models, textures, shadow map, post-processing and resolution.
+  - Phase 1's PerformanceManager adapts the resolution and quality levels within each.
+  - The names didn't say who each was for, and the Settings sheet didn't say which suits the device.
+- **High on a phone.** High always started at its top quality level, with ambient occlusion on, even on a phone. AO is the biggest optional piece of High's chain (GTAO + bloom + ripple through a 4× MSAA half-float target). Measured in SwiftShader at 900×420:
+  - turning AO off saves about 13% of the frame;
+  - bloom costs about 1.5%;
+  - MSAA about 10%.
+
+  SwiftShader renders on the CPU, so these are only proportions, not phone timings. On the same view, Medium took about 0.44× as long as High.
+- **Lighting.** Every profile's `scene.environment` was three.js's `RoomEnvironment`: an indoor studio with box lamps, at 0.4. In this outdoor scene, skin, cloth, the guns and the ground reflected grey studio lights instead of the sky.
+- **Materials and effects.** The material setup is already consistent: standard materials, KTX2 textures from phase 2, and the skin/cloth shading from earlier work. The effects are already split by profile: bloom and the ripple are on High; particles, flipbooks and the muzzle flash are on all profiles. I found nothing measurable to fix there.
+
+### 8.2 What changed
+
+- **Profile names.** Settings now shows **High**, **Balanced** and **Performance**, with new descriptions. The profile for this kind of device is marked "Recommended for this device": Balanced on phones and tablets, High with a mouse.
+  - The saved values are unchanged (`high`, `medium`, `low`), so nobody's setting changes.
+  - The two automatic messages (the first visit on a phone, and falling back after a load that didn't finish) use the new names.
+- **High on phones.** On a touch device, High starts at quality level 2: everything except ambient occlusion. The PerformanceManager may step up to level 3, turning AO on, only after 8 smooth seconds, and drops it again if frames slow down. Desktop High is unchanged and starts at level 3. There is a new unit test for this.
+- **Outdoor sky lighting** (`src/world/skyenv.js`).
+  - The new environment is a dome: blue overhead, the bright haze at the horizon, the field's green-brown below, and a warm glow towards the sun (the direction now comes from `createField`).
+  - It is rendered once at load into the PMREM. There is no per-frame cost, and it replaces `RoomEnvironment` on every profile.
+  - Its intensity, 1.2, was calibrated so the frames are as bright as before, within 1%.
+
+### 8.3 Measured before and after
+
+Same views on `main` and on Phase 6: average brightness (0–255) of four frames, three close-ups of the player and one wide view.
+
+| | Main | Phase 6 |
+|---|---|---|
+| Balanced (front, side, back, wide) | 179.4, 186.4, 188.4, 194.8 | 178.7, 187.3, 189.5, 195.5 |
+| High (front, side, back, wide) | 172.1, 180.8, 182.7, 189.7 | 171.3, 181.6, 183.8, 190.4 |
+| Draw calls / triangles: Performance | 138 / 1,328k | 137 / 1,329k |
+| Draw calls / triangles: Balanced | 142 / 1,925k | 142 / 1,927k |
+| Draw calls / triangles: High | 273 / 5,531k | 285 / 5,533k |
+| Geometries / textures held: Balanced | 120 / 90 | 107 / 89 |
+| High on a phone at start: quality level, AO | 3, on | 2, off (on later only with time to spare) |
+| High on a desktop at start | 3, on | 3, on |
+
+- The draw-call counts move by a few from run to run, depending on how many trees the LOD has switched at that moment.
+- The look changes only a little, but in the right direction: dark cloth and metal pick up a cool sky from above and a dark green bounce from below, not grey studio highlights.
+- SwiftShader frame times are not shown: they are CPU rendering and say nothing about a phone's GPU.
+
+### 8.4 Checks
+
+- `npm test`: 28 pass, including the new phone-High PerformanceManager test.
+- The build is clean.
+- Phone context on High: level 2, AO off, the sky environment in place. Desktop on High: level 3, AO on.
+- I checked the Settings sheet on a phone: the three names, and Balanced marked "Recommended for this device".
+- Screenshots of all three profiles on main and on Phase 6.
+- No page errors.
+
+### 8.5 Known issues and what's left
+
+- Whether AO turns on for High on a given phone can only be seen on the phone. The `?perf` readout shows the quality level.
+- The new sky lighting is subtle by design (the same brightness, a different colour). If you want a stronger outdoor look, the colours are in `SKY_ENV`.
+- Balanced still has no bloom: it would need the post-processing chain that Balanced leaves out to save phone time.
 

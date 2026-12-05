@@ -8,6 +8,9 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
   const sheet = document.getElementById('settings');
   const opts = sheet.querySelectorAll('[data-graphics]');
   const mark = () => opts.forEach((o) => o.classList.toggle('active', o.dataset.graphics === settings.graphics));
+  // The profile made for this kind of device: Balanced on phones and tablets, High with a mouse.
+  const recommended = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window ? 'medium' : 'high';
+  for (const o of opts) if (o.dataset.graphics === recommended) o.querySelector('small')?.insertAdjacentHTML('afterbegin', '<b class="rec">Recommended for this device</b>');
   mark();
 
   const open = (show) => {
