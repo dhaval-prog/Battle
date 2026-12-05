@@ -19,7 +19,6 @@ export const PAL = {
   grassRoot: hex(0x3d7a24), grassMid: hex(0x5c9e2e), grassTip: hex(0xa6d64e), grassDry: hex(0xc9c35a),
   bushDeep: hex(0x173d22), bushMid: hex(0x3f8a2e), bushLight: hex(0x92cf46), bushRim: hex(0xc4e46a),
   pineDeep: hex(0x10301f), pineMid: hex(0x2c6b38), pineLight: hex(0x5ea442), pineTop: hex(0x7fbf4c),
-  frondDeep: hex(0x121e0b), frondMid: hex(0x3a5218), frondLight: hex(0x74892a), frondTip: hex(0x97a83c),
   leafDeep: hex(0x23501d), leafMid: hex(0x5a9a2a), leafLight: hex(0xb2d84a),
   barkDark: hex(0x3a2416), barkLight: hex(0x7a5236), moss: hex(0x4f7d2a),
   petals: [hex(0xf6f1e4), hex(0xf7d34a), hex(0xf29ab8), hex(0xb89af2)],
@@ -63,54 +62,18 @@ export function leafTexture() {
   return _leaf;
 }
 
-// A fir frond: a feathery branch, base at the bottom (v 0) and tip at the top (v 1), stem down the middle
-// (u 0.5) with needles combed forward to both sides, widest a third of the way out. Painted in greys
-// (darker round the stem, light at the needle tips) for the vertex colour to tint; a solid core keeps
-// its outline when it's small and far away. Its middle (0.5, 0.5) is solid, for the trunk.
-let _frond = null;
-export function frondTexture() {
-  if (_frond) return _frond;
-  const W = 128, H = 256, c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const g = c.getContext('2d'), r = rng(913), mx = W / 2;
-  const env = (t) => Math.pow(Math.sin(Math.PI * Math.min(1, t * 0.95 + 0.04)), 0.65) * (1 - 0.3 * t);
-  // The solid core.
-  g.fillStyle = '#686868';
-  g.beginPath();
-  for (let i = 0; i <= 40; i++) { const t = i / 40; g.lineTo(mx - env(t) * W * 0.24, H * (1 - t)); }
-  for (let i = 40; i >= 0; i--) { const t = i / 40; g.lineTo(mx + env(t) * W * 0.24, H * (1 - t)); }
-  g.fill();
-  // Needles, in clumps, combed towards the tip.
-  g.lineCap = 'round';
-  for (let i = 0; i < 110; i++) {
-    const t = 0.02 + (i / 110) * 0.96, y = H * (1 - t);
-    for (const side of [-1, 1]) for (let k = 0; k < 3; k++) {
-      const len = env(t) * W * 0.44 * (0.55 + r() * 0.45), ang = 0.55 + r() * 0.4 + k * 0.12;
-      const x0 = mx + side * 2, y0 = y + r() * 3, x1 = mx + side * len * Math.cos(ang), y1 = y0 - len * Math.sin(ang) * 0.9;
-      const xm = (x0 + x1) / 2, ym = (y0 + y1) / 2;
-      g.lineWidth = 2.4 - k * 0.5;
-      g.strokeStyle = `rgb(${100 + r() * 30 | 0},${100 + r() * 30 | 0},${100 + r() * 30 | 0})`;
-      g.beginPath(); g.moveTo(x0, y0); g.lineTo(xm, ym); g.stroke();
-      const v = 180 + r() * 75 | 0;
-      g.strokeStyle = `rgb(${v},${v},${v})`;
-      g.beginPath(); g.moveTo(xm, ym); g.lineTo(x1, y1); g.stroke();
-    }
-  }
-  // The stem.
-  g.strokeStyle = '#a8a8a8'; g.lineWidth = 3;
-  g.beginPath(); g.moveTo(mx, H); g.lineTo(mx, H * 0.03); g.stroke();
-  _frond = new THREE.CanvasTexture(c);
-  _frond.colorSpace = THREE.SRGBColorSpace;
-  _frond.anisotropy = 4;
-  return _frond;
-}
-
 // The foliage material. wind: metres the top of a plant sways; wrap: how far light wraps round (0..1);
 // rim: the sunlit edge; map: the leaf picture (null: vertex colours only); flowers: some grass tufts
 // show their flower heads (per-instance attribute iFlower); nearFade: metres from the camera inside which
 // the plant dissolves (so a branch between the camera and the player doesn't fill the screen).
 export function foliageMaterial({ wind = 0.05, wrap = 0.55, rim = 0.3, map = leafTexture(), alphaTest = 0.5, side = THREE.DoubleSide, flowers = false, nearFade = 0 } = {}) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, map, alphaTest: map ? alphaTest : 0, side, roughness: 0.9, metalness: 0 });
+  return foliagePatch(m, { wind, wrap, rim, flowers, nearFade, key: !!map });
+}
+
+// Gives any standard material (a model's own) the foliage look: wind, wrap light, tinted shade, rim,
+// the near-camera fade. Its geometry needs a `sway` attribute (and `flower`, iFlower with flowers).
+export function foliagePatch(m, { wind = 0.05, wrap = 0.55, rim = 0.3, flowers = false, nearFade = 0, key = m.uuid } = {}) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.fTime = foliageTime;
     sh.uniforms.fWind = { value: wind };
@@ -154,7 +117,7 @@ ${flowers ? 'attribute float flower;\nattribute float iFlower;' : ''}`)
       .replace('#include <opaque_fragment>', `outgoingLight += diffuseColor.rgb * vec3(1.0, 0.93, 0.55) * fRim * pow(1.0 - saturate(abs(dot(normal, geometryViewDir))), 3.0);
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => `foliage-${wrap}-${flowers}-${!!map}-${nearFade}`;
+  m.customProgramCacheKey = () => `foliage-${wrap}-${flowers}-${key}-${nearFade}`;
   return m;
 }
 

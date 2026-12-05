@@ -319,8 +319,10 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       const lv = m.getObjectByName('leaves');
       if (lv) { clearPlants(lv, spots); lv.visible = false; } // its photo-textured shrubs and ferns: the stylized bushes and grass stand in for them
       const onPad = (px, pz) => spots.some((s) => s.pads.some((pd) => Math.hypot(px - pd.x, pz - pd.z) < pd.r + 0.5));
-      // The trees (world/tallpines.js: stylized pines and broadleaf trees, made in code).
-      plantTrees(scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM });
+      // The trees (world/tallpines.js): the pine model, and stylized broadleaf trees made in code.
+      loader.loadAsync(LITE_MAP ? '/models/tall-pine-lite.glb' : '/models/tall-pine.glb')
+        .then((g) => plantTrees(scene, g.scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM }))
+        .catch((e) => console.warn('tall pines:', e));
       // Bushes (world/bushes.js) where the forest's pine cards and young trees stood, and in a ring round the
       // forest where the pine trees were.
       const bushAt = [
