@@ -29,6 +29,7 @@ const TWIST_SHARE = 0.6; // how much of the hand's twist the forearm takes (a re
 // Joint limits for the arm IK: the arm never reaches out quite straight (a locked elbow snaps), and the
 // elbow never folds tighter than this (the forearm would go into the upper arm).
 const REACH = 0.985, ELBOW_MIN = 32 * DEG;
+const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // on a ladder: as before (only a straightening guard)
 // Looping gaits whose cycles line up (each starts on the same foot): blending from one to another keeps
 // the step's phase, so the legs don't pass through each other mid-blend.
 const GAIT = /^(walk|run|sprint)_|^walk_crouching_/;
@@ -152,7 +153,7 @@ export class Character {
 
     const bone = (n) => this.model.getObjectByName('mixamorig1' + n);
     this.bones = {};
-    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1']) this.bones[n] = bone(n);
+    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) this.bones[n] = bone(n);
     this._restHead = this._restWorldQuat('Head');
     // Legs: hip, knee, ankle, toe per side, and the knee's rest turn (for lying down).
     this._legs = ['Left', 'Right'].map((s) => {
@@ -1244,13 +1245,13 @@ export class Character {
         const h = hold(off, 4);
         const t = _cl.t.copy(railAt(h.y)).addScaledVector(side, sd * 0.2).addScaledVector(l.dir, -0.04 - h.lift * 0.08).setY(h.y + 0.02);
         const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(up, -0.6).addScaledVector(l.dir, -0.4).normalize();
-        this._armIK(A, F, H, t, pole, w);
+        this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
       for (const [sd, off, U, L, F] of [[-1, 1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, 0, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
         const h = hold(off, 1);
         const t = _cl.t.copy(railAt(h.y)).addScaledVector(side, sd * 0.14).addScaledVector(l.dir, -0.13 - h.lift * 0.1).setY(h.y + 0.08 + h.lift * 0.05);
         const pole = _cl.pole.copy(l.dir).addScaledVector(side, sd * 0.3).addScaledVector(up, 0.2).normalize();
-        this._armIK(U, L, F, t, pole, w);
+        this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
     }
     if (c && c.kind !== 'ladder') {
@@ -1266,19 +1267,21 @@ export class Character {
       for (const [sd, A, F, H] of hands) {
         const t = _cl.t.copy(c.edge).addScaledVector(c.dir, 0.12).addScaledVector(side, sd * (c.kind === 'vault' ? 0.1 : 0.24)).setY(c.edge.y + 0.04);
         const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(c.dir, -0.6).addScaledVector(up, -0.3).normalize();
-        this._armIK(A, F, H, t, pole, w);
+        this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
     }
   }
 
   // Two-bone IK with an elbow direction (pole), blended by w.
-  _armIK(A, B, C, target, pole, w) {
+  // maxReach, fold: the joint limits (default the arms'; climbing passes looser ones: on a ladder a hand
+  // stretches up to the next rung and a knee folds tight for a high step).
+  _armIK(A, B, C, target, pole, w, maxReach = REACH, fold = ELBOW_MIN) {
     if (!A || !B || !C || w < 0.005) return;
     const qa = A.quaternion.clone(), qb = B.quaternion.clone();
     const a = A.getWorldPosition(new THREE.Vector3()), b = B.getWorldPosition(new THREE.Vector3()), c = C.getWorldPosition(new THREE.Vector3());
     const l1 = a.distanceTo(b), l2 = b.distanceTo(c);
     const dir = new THREE.Vector3().subVectors(target, a);
-    const d = THREE.MathUtils.clamp(dir.length(), Math.sqrt(l1 * l1 + l2 * l2 - 2 * l1 * l2 * Math.cos(ELBOW_MIN)), (l1 + l2) * REACH);
+    const d = THREE.MathUtils.clamp(dir.length(), Math.sqrt(l1 * l1 + l2 * l2 - 2 * l1 * l2 * Math.cos(fold)), (l1 + l2) * maxReach);
     dir.normalize();
     const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
     const h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
