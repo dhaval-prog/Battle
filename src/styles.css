@@ -185,6 +185,12 @@ body.editing-layout #panel, body.editing-layout #settingsBtn { visibility: hidde
 
 /* Joystick: a faint ring where it last was, so the left side reads as "move". */
 .joy-base.idle { opacity: .35; }
+/* Run lock: the tag above the stick shows when it's pushed all the way up, lights when the thumb is past
+   the ring (let go there to lock), and stays lit, with the knob up, while locked. */
+.joy-lock { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 3px; padding: 3px 9px 3px 6px; border-radius: 12px; font: 700 12px/1 system-ui, sans-serif; color: #fff; background: rgba(0,0,0,.35); border: 1.5px solid rgba(255,255,255,.4); opacity: 0; transition: opacity .15s, background .15s; white-space: nowrap; }
+.joy-base.lock-hint .joy-lock { opacity: .8; }
+.joy-base.lock-ready .joy-lock, .joy-base.locked .joy-lock { opacity: 1; background: #d9c98f; color: #1b1b12; border-color: #d9c98f; }
+.joy-base.idle.locked { opacity: .8; }
 
 /* ---- pause ---- */
 #pauseBtn { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); width: 40px; height: 40px; min-height: 0 !important; padding: 0 !important; display: grid; place-items: center; border-radius: 10px; background: rgba(15,20,15,.6); }

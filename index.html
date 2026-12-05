@@ -105,7 +105,15 @@
           <button data-camera="shoulder">Over the shoulder<small>Close, player on the left, clear view of the crosshair</small></button>
           <button data-camera="centre">Centred<small>Player in the middle of the screen</small></button>
         </div>
+        <div class="label">Look sensitivity <b id="lookSensVal"></b></div>
+        <input id="lookSens" class="slider" type="range" min="30" max="200" step="5" aria-label="Look sensitivity" />
+        <div class="note">How fast the camera turns when you drag (or move the mouse). 100% is the original speed.</div>
         <div class="touch-only">
+          <div class="label">Look acceleration</div>
+          <div class="seg">
+            <button data-lookaccel="on">On<small>Slow drags aim finely; quick flicks turn further (up to 1.5x)</small></button>
+            <button data-lookaccel="off">Off<small>The camera always turns exactly as far as your finger moves</small></button>
+          </div>
           <div class="label">Turn camera while holding a button</div>
           <div class="seg">
             <button data-btnlook="on">On<small>Dragging a finger that holds a button also turns the camera</small></button>

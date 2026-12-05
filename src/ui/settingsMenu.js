@@ -62,6 +62,11 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
     }
   };
   toggle('btnlook', 'buttonLook'); // turning the camera with a finger that holds a button
+  toggle('lookaccel', 'lookAccel'); // quick flicks turn further (ui/touchmath.js)
+  const lsens = sheet.querySelector('#lookSens'), lsensVal = sheet.querySelector('#lookSensVal');
+  const showLook = () => { lsens.value = Math.round(settings.lookSens * 100); lsensVal.textContent = `${lsens.value}%`; };
+  showLook();
+  lsens.addEventListener('input', () => { settings.lookSens = lsens.value / 100; saveSettings(); showLook(); });
   // Peek: tap on / tap off, or lean only while held.
   const peeks = sheet.querySelectorAll('[data-peek]');
   const markPeek = () => peeks.forEach((o) => o.classList.toggle('active', o.dataset.peek === settings.peekMode));

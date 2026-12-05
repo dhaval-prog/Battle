@@ -78,8 +78,9 @@ Measured in headless Chromium with software rendering (SwiftShader), standing at
 | Audit | done | above |
 | 1 PerformanceManager | **done** | section 3 |
 | 2 Asset pipeline | **done** | section 4 |
-| 3 Mobile input | waiting for approval | |
-| 4–8 | not started | |
+| 3 Mobile input | **done** | section 5 |
+| 4 CameraController | waiting for approval | |
+| 5–8 | not started | |
 
 ## 3. Phase 1: PerformanceManager, tree LOD, welded characters
 
@@ -177,3 +178,47 @@ Not changed, on purpose: the houses. Both already share one copy of their geomet
 - Draw calls are still about 140 on Medium (houses 24, grass cells 13, tree and bush LOD levels). Reducing them further would need texture atlases for the houses. Not planned unless phone tests show it matters.
 - `oldhouse1.glb` (5.2 MB) is now the biggest download with the soldier. Its tin roof carries 27k vertices with tangents. Simplifying it is possible but changes how it looks, so it's left for a decision.
 - Meshopt geometry compression was not added. It would need a runtime decoder (a new dependency in the game itself).
+
+## 5. Phase 3: mobile input
+
+### 5.1 What was found
+
+- The joystick had a fixed 55 px radius on every screen and no dead zone: any offset moved the player, so a resting thumb crept.
+- Turning was a fixed 0.006 rad per pixel. There was no sensitivity setting other than the one for aiming.
+- When the phone switched app or the page lost focus mid-touch, a finger's lift was sometimes never reported. The stick kept its last push, and a held button (Fire, Aim, Grenade) stayed "taken" until it was pressed again. `resetInput()` cleared the button's action but not which finger held it.
+- Multi-touch was already correct: each finger is followed by its own touch id. Kept as touch events, not rewritten as pointer events. Touch events already tie each finger to the element it came down on, as pointer capture would, on iOS and Android. Rewriting them would risk the 14 buttons and the layout editor for no gain on a phone.
+
+### 5.2 What changed
+
+| File | Change |
+|---|---|
+| `src/ui/touchmath.js` (new) | The arithmetic: stick radius by screen (15 % of the short side, 50–75 px); 12 % dead zone, rescaled so the move grows from 0 at its edge; the run-lock zone (1.6 radii straight up); look acceleration (gain 1 below 0.5 px/ms, rising smoothly to 1.5× at 2.5 px/ms, speed smoothed over moves). |
+| `src/ui/touch.js` | Uses it. Run lock: drag up past the ring (the "Lock" tag lights) and let go to keep going forwards; touch the stick again to stop. On each new touch, fingers no longer on the screen are let go. `reset()` also ends the run lock. |
+| `src/main.js` | One look path for the empty right side and for fingers on buttons (Settings → Look sensitivity × aim sensitivity, plus the acceleration curve, each finger measured on its own). Every held button, the stick and the run lock are let go on blur, page hide and the page going hidden, and on any `resetInput()` (pause, death). The joystick ring comes back when the page does. A button whose finger is no longer on the screen takes a new press. |
+| `src/settings.js`, `src/ui/settingsMenu.js`, `index.html`, `src/styles.css` | Settings: Look sensitivity (30–200 %, default 100 %, also the mouse) and Look acceleration (on/off, default on, phones). The run-lock tag. |
+| `tests/touch.test.mjs` (new) | 6 tests of the arithmetic. |
+
+### 5.3 Checks
+
+- `npm test`: 14/14.
+- `npm run build` passes.
+- No page errors on a phone-sized page or on desktop.
+- End-to-end on a phone-sized page with real touch events (Chrome DevTools protocol, several fingers):
+
+| Check | Result |
+|---|---|
+| Dead zone (4 px) | stick 0, 0 |
+| Half push (R/2) | forward 0.43 |
+| Stick held while another finger turns | stays 0.43 |
+| Slow 60 px drag | 0.360 rad, exactly the old speed |
+| Same drag at 200 % sensitivity | 0.720 rad |
+| Quick 60 px flick, acceleration on / off | 0.384 / 0.360 rad |
+| Run lock | the tag lights past the ring; locked, the player moved 6.3 m in 1.5 s with no finger down; a touch on the stick unlocks |
+| Fire held, then the page loses focus | fire off; a new press works and lifts normally |
+| Stick held, then focus lost | centred, no finger followed |
+
+### 5.4 Known issues and what's left
+
+- Feel can only be judged on real phones. The defaults keep slow turning exactly as before; acceleration and sensitivity are in Settings if a flick feels too fast.
+- With a gun in the hands a full push (and so the run lock) runs; sprinting stays for the guns put away, as before. The lock tag says "Lock", not "Sprint", for that reason.
+- The joystick isn't part of the button-layout editor (it floats where the thumb lands, as before).
