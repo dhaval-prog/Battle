@@ -48,7 +48,7 @@ Measured in headless Chromium with software rendering (SwiftShader), standing at
 3. **Resolution scaling is Medium-only and the steps are coarse.** It only looks at whole-second FPS, and no other setting (shadows, grass distance, tree detail) ever adapts.
 4. **High uses a heavy post-processing chain on any device**: GTAO plus bloom plus ripple, rendered through a 4× MSAA half-float target. The AO pass also walks the whole scene every frame. Phones start on Medium, but anyone who switches to High gets all of it.
 5. **Tree textures are uncompressed** (PNG/JPEG decoded to RGBA): 35 MB of GPU memory where KTX2 would be about 6–9 MB.
-6. **Houses**: tin roof 27k vertices with tangents, glass panes as 17 separate meshes per house, and the house drawn twice (two copies, not shared).
+6. **Houses**: tin roof 27k vertices with tangents, glass panes as 17 separate meshes per house. (Corrected in phase 2: the two houses already share one copy of their geometry and textures; only their draw calls are doubled. The panes must stay separate: each breaks on its own when shot.)
 7. **There is no on-screen performance readout**, so tests on real phones can't report numbers.
 
 ### 1.4 Order of work
@@ -77,8 +77,9 @@ Measured in headless Chromium with software rendering (SwiftShader), standing at
 |---|---|---|
 | Audit | done | above |
 | 1 PerformanceManager | **done** | section 3 |
-| 2 Asset pipeline | waiting for approval | |
-| 3–8 | not started | |
+| 2 Asset pipeline | **done** | section 4 |
+| 3 Mobile input | waiting for approval | |
+| 4–8 | not started | |
 
 ## 3. Phase 1: PerformanceManager, tree LOD, welded characters
 
@@ -133,3 +134,46 @@ The manager was also checked running in the real page (`?perf`). Headless runs a
 - The full-detail tall pines near the player are still 40k triangles each (8 in view = 320k). A mid-distance level (12k, the lite model) would cut that further; it can be added as a level in `InstancedLOD`.
 - Tree textures are still uncompressed (35 MB+). Phase 2: KTX2.
 - The readout's draw calls and triangles cover the whole frame, including the shadow pass and, on High, the post-processing passes.
+
+## 4. Phase 2: asset pipeline
+
+### 4.1 What changed
+
+| File | Change |
+|---|---|
+| `public/models/{tall-pine,pine-a,pine-b,maple}*.glb` (10 files) | Textures converted to KTX2 (ETC1S) with the existing `tools/ktx2.mjs`. You approved a dev-only install of `ktx2-encoder` and `@gltf-transform/*` (`npm i --no-save`, not in package.json, not shipped). Files 13.8 → 10.3 MB. |
+| `public/models/soldier.glb`, `soldier-lite.glb` | Welded offline by the new `tools/weld-glb.mjs`: 107,934 → 22,841 vertices (the same result as Phase 1's weld at load, which stays as a fallback for unwelded models). Animations, nodes, skins and materials unchanged. 10.12 → 5.57 MB and 8.76 → 4.20 MB. |
+| `src/main.js` | Trees, towers, poles and guard rail start downloading once the character is in (`afterCharacter`), not alongside it. The loading screen waits for the same things as before. |
+| `src/world/instlod.js` | The trees' and bushes' vertex data is freed from page memory once uploaded (`onUpload`). They're never ray-cast. |
+| `tools/weld-glb.mjs` (new), `tools/simplify/pack-far.sh`, `README.md` | Tool and notes. |
+
+Not changed, on purpose: the houses. Both already share one copy of their geometry and textures, and the 17 glass panes per house stay separate meshes because each one breaks on its own. Merging them would remove that.
+
+### 4.2 Measured before and after
+
+| Measure | Before (end of phase 1) | After |
+|---|---|---|
+| Texture memory on the graphics card, Medium | 65 MB | **33 MB** |
+| Time until playable, Medium, 10 Mbit/s, production build | 37.2 s | **25.3 s** (−32 %) |
+| Time until playable, Low, 10 Mbit/s | 29.8 s | **16.9 s** (−43 %) |
+| Trees and towers in, Medium | 54 s | 40 s |
+| Total download, Medium | 39.9 MB | **33.5 MB** |
+| Total download, Low | 31.9 MB | **26.8 MB** |
+| JS heap after loading and rendering, after GC, Medium | 74 MB | **70 MB** |
+| Triangles and draw calls | unchanged | unchanged |
+
+"Until playable" is when the loading screen goes, recorded inside the page. It's measured in headless Chromium with software rendering (slow at parsing and compiling shaders), on a throttled 10 Mbit/s, 40 ms connection. A phone on Wi-Fi or 5G is faster, but the share saved is the useful number. On SwiftShader the KTX2 textures came out as ETC2, the format phones use. Desktops get BC.
+
+### 4.3 Checks
+
+- `npm run build` passes; `npm test` 8/8.
+- No page errors on Low, Medium or High.
+- Close-ups and forest views before and after: the trees look the same with KTX2, and the soldier is unchanged.
+- High, measured once the trees and towers are in: 285 calls, 5.53M triangles, the same as phase 1.
+
+### 4.4 Known issues and what's left
+
+- The trees and towers now appear a few seconds after the menu instead of being there when it opens. On a fast connection it's about a second; on slow ones, longer. You're still in the menu or viewer at that point.
+- Draw calls are still about 140 on Medium (houses 24, grass cells 13, tree and bush LOD levels). Reducing them further would need texture atlases for the houses. Not planned unless phone tests show it matters.
+- `oldhouse1.glb` (5.2 MB) is now the biggest download with the soldier. Its tin roof carries 27k vertices with tangents. Simplifying it is possible but changes how it looks, so it's left for a decision.
+- Meshopt geometry compression was not added. It would need a runtime decoder (a new dependency in the game itself).

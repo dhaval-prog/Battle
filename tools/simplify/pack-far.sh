@@ -3,7 +3,8 @@
 #   sh tools/simplify/pack-far.sh
 # reads public/models/tall-pine-lite.glb (12k triangles) and maple-lite.glb (20k) and writes tall-pine-far.glb
 # (3k) and maple-far.glb (5k), each with a 512 colour map. Seen beyond about 30 m, through the haze.
-# Needs g++, node and Python 3 with Pillow.
+# Needs g++, node and Python 3 with Pillow. It reads the lite models' JPEG maps: run it on them before
+# they're converted to KTX2, then `node tools/ktx2.mjs` on all of them (tree models are KTX2 since phase 2).
 set -e
 T="$(mktemp -d)"; D="$(dirname "$0")"; M=public/models
 g++ -O2 -std=c++17 -o "$T/simplify" "$D/simplify.cpp"

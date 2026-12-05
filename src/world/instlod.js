@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 
 const _s = new THREE.Sphere(), _f = new THREE.Frustum(), _pv = new THREE.Matrix4();
+function dropArray() { this.array = null; }
 
 export class InstancedLOD {
   // levels: [{ parts: [{ geo, mat, depth? }] }, ...] (level 0 the full model; its first part's bounds
@@ -20,6 +21,9 @@ export class InstancedLOD {
   // matrices: one Matrix4 per object. attrs: { name: Float32Array (one value per object) }, per-object
   //   values the materials read (each level's geometry gets its own packed copy). ao: drawn into the
   //   ambient-occlusion pass (the pines aren't: their alpha-cut needles would come back as a haze).
+  //   The models' own vertex data (all but the per-object values) is let go from page memory once it is on
+  //   the graphics card: nothing reads it again (these objects are never ray-cast: not solid, not in
+  //   `solids`), and a lost graphics context reloads the game.
   constructor({ levels, matrices, attrs = {}, name = 'lod', ao = false }) {
     this.n = matrices.length;
     this.matrices = matrices;
@@ -41,6 +45,9 @@ export class InstancedLOD {
       for (const k of Object.keys(attrs)) packed[k] = new THREE.InstancedBufferAttribute(new Float32Array(this.n), 1);
       const meshes = lv.parts.map((pt) => {
         const geo = pt.geo.clone(); // (its own instance attributes)
+        if (!geo.boundingSphere) geo.computeBoundingSphere();
+        for (const a of Object.values(geo.attributes)) a.onUpload?.(dropArray); // (interleaved data is kept)
+        geo.index?.onUpload(dropArray);
         for (const [k, a] of Object.entries(packed)) geo.setAttribute(k, a);
         const im = new THREE.InstancedMesh(geo, pt.mat, this.n);
         im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
