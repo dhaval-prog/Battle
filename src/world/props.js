@@ -225,7 +225,7 @@ export function layPuddles(scene, ground, { lite = false, renderer } = {}) {
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
   g.setIndex(idx);
   g.computeVertexNormals();
-  const aniso = renderer ? Math.min(lite ? 8 : 16, renderer.capabilities.getMaxAnisotropy()) : 4;
+  const aniso = renderer ? Math.min(lite ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) : 4;
   const tex = (f, srgb) => { const t = loadTexture('/textures/ground/' + f.replace(/\.jpg$/, '.ktx2'), renderer); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
   const mat = new THREE.MeshStandardMaterial({
     map: tex('puddle_color.jpg', true), roughnessMap: tex('puddle_rough.jpg'), roughness: 1, metalness: 0,

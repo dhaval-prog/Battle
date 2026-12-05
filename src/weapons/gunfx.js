@@ -46,11 +46,7 @@ void main() {
   float k = vT * vT * across * across;
   float fogF = 0.0;
   #ifdef USE_FOG
-    #ifdef FOG_EXP2
-      fogF = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    #else
-      fogF = smoothstep(fogNear, fogFar, vFogDepth);
-    #endif
+    fogF = smoothstep(fogNear, fogFar, vFogDepth);
   #endif
   gl_FragColor = vec4(color * k * (1.0 - fogF), 1.0);
   #include <tonemapping_fragment>

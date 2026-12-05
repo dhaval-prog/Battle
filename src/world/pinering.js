@@ -5,7 +5,6 @@
 //  - The fullest twelve are planted (turned and sized at random, the same every load) as instanced meshes.
 //  - Each trunk gets a solid post (an invisible six-sided one) so you can't walk through it.
 import * as THREE from 'three';
-import { chunkInstances } from './chunks.js';
 import { FOREST, HOUSES, houseRect, insideBorder } from './layout.js';
 
 const SPACING = 5.2, TEMPLATES = 12;
@@ -107,7 +106,6 @@ export function plantPineRing(model, scene, solids) {
     });
   });
   scene.add(group);
-  for (const im of [...group.children]) chunkInstances(im, { cell: 40 }); // (only the squares in view drawn)
   // Solid trunks.
   const post = new THREE.CylinderGeometry(0.26, 0.3, 4, 6, 1, true).translate(0, 2, 0); // open (no top to stand or land on)
   const posts = new THREE.Group();

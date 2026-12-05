@@ -59,11 +59,7 @@ void main() {
   float fogF = 0.0;
   vec3 fogC = vec3(0.0);
   #ifdef USE_FOG
-    #ifdef FOG_EXP2
-      fogF = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    #else
-      fogF = smoothstep(fogNear, fogFar, vFogDepth);
-    #endif
+    fogF = smoothstep(fogNear, fogFar, vFogDepth);
     fogC = fogColor;
   #endif
   #ifdef ADDITIVE

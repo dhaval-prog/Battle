@@ -31,10 +31,9 @@ const DEFAULTS = {
   sight: { l: 190, t: 92, d: 40, h: true },
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
   helmet: { r: 96, t: 30, d: 40, h: true },
-  torch: { r: 146, t: 30, d: 40 }, // (only at dusk and night)
   bag: { c: -127, b: 20, d: 40 }, // opens the bag (inventory): left of the health bar
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', prone: 'Prone', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', helmet: 'Helmet', torch: 'Torch', bag: 'Bag' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', prone: 'Prone', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', eye: 'Free look', helmet: 'Helmet', bag: 'Bag' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {
