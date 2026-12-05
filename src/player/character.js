@@ -218,6 +218,7 @@ export class Character {
   _measureThrow() {
     this._throwStand = new THREE.Vector3(-0.2, 1.75, 0.1);
     this._throwProne = new THREE.Vector3(-0.2, 0.75, 0.4);
+    this._throwRun = new THREE.Vector3(-0.2, 1.7, 0.3);
     this.proneAimOffset = 0;
     const hand = this.bones.RightHand;
     if (!hand) return;
@@ -233,6 +234,7 @@ export class Character {
     };
     at('toss_grenade', 1.82, this._throwStand);
     at('prone_throw_grenade', PRONE_TOSS.release, this._throwProne);
+    at('run_throw_grenade', 1.72, this._throwRun);
     if (at('prone_idle', 0) && this.rifle) {
       const g = this.barrelDir(new THREE.Vector3());
       this.proneAimOffset = Math.atan2(g.x, g.z) - this.root.rotation.y;
@@ -240,7 +242,7 @@ export class Character {
     this.play('idle', { fade: 0, restart: true });
     this.mixer.update(0);
   }
-  get throwOrigin() { return this.prone ? this._throwProne : this._throwStand; }
+  get throwOrigin() { return this.prone ? this._throwProne : this.currentName === 'run_throw_grenade' ? this._throwRun : this._throwStand; }
 
   // World rotation a bone had in the bind (T) pose, from the skin's inverse bind matrices.
   _restWorldQuat(name) {

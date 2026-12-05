@@ -90,7 +90,7 @@ if (mode === 'gun') {
   const dir = 'raw/packs2/Required Animation';
   const USE = { 'Idle Aiming': 'idle_aiming', 'Firing Rifle-4': 'firing_rifle', 'Sprint Forward': 'sprint_forward',
     'Idle Crouching': 'idle_crouching', Reloading: 'reloading', 'Toss Grenade': 'toss_grenade', 'Jump Loop': 'jump_loop',
-    'Strafe Left': 'strafe_aim_left', 'Strafe Right': 'strafe_aim_right' };
+    'Strafe Left': 'strafe_aim_left', 'Strafe Right': 'strafe_aim_right', 'Run And Throw Grenade': 'run_throw_grenade' };
   const r2 = {};
   for (const [f, name] of Object.entries(USE)) r2[name] = '/' + dir.split('/').map(encodeURIComponent).join('/') + '/' + encodeURIComponent(f + '.fbx');
   const b64 = await page.evaluate((a) => window.convertAnims(a), { clips: r2 });
