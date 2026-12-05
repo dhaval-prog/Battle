@@ -1,8 +1,9 @@
-// Realistic ground: sharp, repeating photo textures (CC0, Poly Haven) laid over the land in metres.
-//  - The field: grass, with a slow light/dark variation so the repeat doesn't show.
-//  - The forest floor: pine needles, sandy road (with wheel ruts down it), stony earth on steep banks and
-//    grass where the old aerial photo is green; the photo itself tints them, so its patches stay. Darker under
-//    the trees, and the same grass as the field over its last metres, so the two meet without a seam.
+// Stylized (cartoon) ground: clean, saturated colours in big soft patches rather than photos. The photo
+// textures (CC0, Poly Haven) are only used, blurred and faint, for a painted grain and for the slow variation.
+//  - The field: bright grass, lighter and darker in wide soft patches.
+//  - The forest floor: the same grass where the old aerial photo is green and at its edges, an olive floor of
+//    needles under the trees (deeper green in their shade), a warm sandy path (wheel ruts, paler verges) and
+//    soft grey-violet rock on steep banks; the same grass as the field over its last metres, so no seam.
 // Low graphics (lite): 512 colour maps, no bump maps, one sample per texture. Medium (single): full maps and
 // bump maps, one sample per texture. High: two scales mixed. All of them KTX2 (tools/ktx2.mjs).
 import * as THREE from 'three';
@@ -47,15 +48,24 @@ const COMMON = (lite, two = !lite) => /* glsl */`
   ${lite ? '' : 'uniform sampler2D gNeedlesN, gSandN, gStonyN, gGrassN;'}
   varying vec3 gWPos;
   varying vec3 gWNor;
+  // Palette (linear colours).
+  const vec3 G_GRASS = vec3(0.075, 0.30, 0.025), G_GRASS_LIGHT = vec3(0.17, 0.46, 0.035), G_GRASS_DARK = vec3(0.03, 0.15, 0.02);
+  const vec3 G_SAND = vec3(0.66, 0.45, 0.20), G_RUT = vec3(0.45, 0.26, 0.11), G_FLOOR = vec3(0.07, 0.20, 0.025), G_ROCK = vec3(0.11, 0.09, 0.075);
+  // Slow, wide patches (0..1) and a faint painted grain (about 1), from blurred photo textures.
+  float gPatch(vec2 p) {
+    float v = dot(texture2D(gGrass, p / 41.0 + 0.13, 4.0).rgb, vec3(1.2)) - 0.15;
+    float w = dot(texture2D(gNeedles, p / 97.0 + 0.61, 4.0).rgb, vec3(1.0)) - 0.2;
+    return clamp(0.5 + (v - 0.35) * 1.6 + (w - 0.45) * 1.0, 0.0, 1.0);
+  }
+  float gGrain(sampler2D t, vec2 uv, vec3 avg) { return mix(1.0, dot(texture2D(t, uv, 1.5).rgb, vec3(1.0)) / dot(avg, vec3(1.0)), 0.22); }
   vec3 gDet(sampler2D t, vec2 uv) {
     ${!two ? 'return texture2D(t, uv).rgb;' : 'return mix(texture2D(t, uv).rgb, texture2D(t, uv * 0.29 + vec2(0.37, 0.71)).rgb, 0.3);'}
   }
-  // The field's grass at a ground point: the photo with a slow, wide variation in brightness and hue.
+  // The field's grass at a ground point: bright green, lighter and darker in wide soft patches, a faint grain.
   vec3 gField(vec2 p) {
-    vec3 c = gDet(gGrass, p / ${SETS.grass.tile.toFixed(1)});
-    float v = dot(texture2D(gGrass, p / 41.0 + 0.13).rgb, vec3(0.33));
-    float w = dot(texture2D(gGrass, p / 97.0 + 0.61).rgb, vec3(0.33));
-    return c * vec3(0.45, 0.85, 0.5) * (0.7 + v * 1.2) * mix(vec3(1.06, 0.97, 1.1), vec3(0.94, 1.03, 0.9), clamp(w * 4.0 - 0.5, 0.0, 1.0));
+    float k = gPatch(p);
+    vec3 c = mix(G_GRASS * 0.85, G_GRASS_LIGHT, smoothstep(0.25, 0.85, k));
+    return c * gGrain(gGrass, p / ${SETS.grass.tile.toFixed(1)}, ${v3(SETS.grass.avg)});
   }
 `;
 const VERT = (s) => s
@@ -76,7 +86,7 @@ const NORMALS = (mix) => /* glsl */`
   {
     mat3 gTbn = getTangentFrame(-vViewPosition, normal, gUv);
     ${mix}
-    gN.xy *= 0.9;
+    gN.xy *= 0.3; // (soft: a cartoon ground is smooth)
     normal = normalize(gTbn * gN);
   }
 `;
@@ -122,20 +132,18 @@ export function forestGroundMaterial(old, { lite, single, renderer, half, mid })
         vec2 gL = gWPos.xz - gMid;
         float gEdge = min(gHalf.x - abs(gL.x), gHalf.y - abs(gL.y));
         float wEdge = 1.0 - smoothstep(0.5, 7.0, gEdge);
-        vec3 gD = gDet(gNeedles, gWPos.xz / ${SETS.needles.tile.toFixed(2)});
-        vec3 gA = ${v3(SETS.needles.avg)};
-        gD = mix(gD, gDet(gGrass, gWPos.xz / ${SETS.grass.tile.toFixed(2)}), wGrass); gA = mix(gA, ${v3(SETS.grass.avg)}, wGrass);
-        gD = mix(gD, gDet(gStony, gWPos.xz / ${SETS.stony.tile.toFixed(2)}), wRock); gA = mix(gA, ${v3(SETS.stony.avg)}, wRock);
-        gD = mix(gD, gDet(gSand, gWPos.xz / ${SETS.sand.tile.toFixed(2)}), wRoad); gA = mix(gA, ${v3(SETS.sand.avg)}, wRoad);
-        // The aerial photo's colour with the detail's grain, plus some of the detail's own colour.
-        vec3 gC = mix(gMacro * gD / gA, gD * mix(1.0, 1.25, wRoad), 0.18 + 0.5 * wRoad);
-        gC = mix(gC, vec3(dot(gC, vec3(0.3, 0.55, 0.15))), 0.22 * (1.0 - wRoad)) * 0.88; // less warm, a touch darker
-        // Wheel ruts down the road: darker, packed lines either side of the middle; dry, paler verges.
+        // Cartoon colours for each surface, in soft patches, with a faint grain from its photo.
+        vec2 gP = gWPos.xz;
+        float gK = gPatch(gP);
+        vec3 gC = mix(G_FLOOR * 0.8, G_FLOOR * 1.2 + vec3(0.03, 0.03, 0.0), gK) * gGrain(gNeedles, gP / ${SETS.needles.tile.toFixed(2)}, ${v3(SETS.needles.avg)});
+        gC = mix(gC, mix(G_GRASS * 0.85, G_GRASS_LIGHT, smoothstep(0.25, 0.85, gK)) * gGrain(gGrass, gP / ${SETS.grass.tile.toFixed(2)}, ${v3(SETS.grass.avg)}), wGrass);
+        gC = mix(gC, G_ROCK * (0.9 + 0.2 * gK) * gGrain(gStony, gP / ${SETS.stony.tile.toFixed(2)}, ${v3(SETS.stony.avg)}), wRock);
+        // The path: warm sand, darker packed ruts either side of the middle, paler verges.
         float rut = exp(-pow((gRoad - 0.75) / 0.28, 2.0));
-        gC *= 1.0 - 0.22 * rut * wRoad;
-        gC *= 1.0 + 0.12 * smoothstep(1.4, 2.2, gRoad) * (1.0 - smoothstep(2.2, 3.2, gRoad));
-        // Shade under the canopy.
-        gC *= 1.0 - 0.32 * clamp(gShade, 0.0, 1.0);
+        vec3 gS = mix(G_SAND, G_RUT, 0.55 * rut) * (1.0 + 0.12 * smoothstep(1.4, 2.2, gRoad) * (1.0 - smoothstep(2.2, 3.2, gRoad)));
+        gC = mix(gC, gS * gGrain(gSand, gP / ${SETS.sand.tile.toFixed(2)}, ${v3(SETS.sand.avg)}), wRoad);
+        // Shade under the canopy: deeper and greener, not just darker.
+        gC = mix(gC, gC * 0.55 + G_GRASS_DARK * 0.25, 0.75 * clamp(gShade, 0.0, 1.0) * (1.0 - wRoad));
         // Into the field's grass at the border.
         gC = mix(gC, gField(gWPos.xz), wEdge);
         diffuseColor.rgb *= gC;
