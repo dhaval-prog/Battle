@@ -17,6 +17,14 @@ import { bakedGeometry } from './geom.js';
 import { PAL, PlantBuilder, foliageMaterial, foliagePatch, leafMass, leafCard, rng, THIN_GLSL_SRC } from './foliage.js';
 
 const TRUNK = 0.022; // trunk radius, as a share of the tree's height (measured on the model)
+// The three pine models, a third of the pines each (main.js loads them in this order): the Meshy AI pine,
+// thinned into full, medium, sparse and dead ones (PINE_KINDS); and the two Sketchfab pines, needles and
+// bark apart (tools/pack-pines.py). trunk: radius as a share of the height; wide: spread of the branches.
+export const PINES = [
+  { name: 'tall-pine', trunk: TRUNK, kinds: true },
+  { name: 'pine-a', trunk: 0.02, wide: [0.9, 1.2], tall: [0.9, 1.1] },
+  { name: 'pine-b', trunk: 0.014, wide: [1.0, 1.35], tall: [0.85, 1.05] },
+];
 const SINK = 0.25;  // metres the foot goes into the ground, so the roots stay in it on a slope
 
 
@@ -24,10 +32,16 @@ const SINK = 0.25;  // metres the foot goes into the ground, so the roots stay i
 export function tallPineSpots(forest, ground) {
   forest.updateMatrixWorld(true);
   const v = new THREE.Vector3();
-  return (ground.userData.tall ?? []).map(([x, y, z, h]) => {
+  const r = rng(11);
+  const spots = (ground.userData.tall ?? []).map(([x, y, z, h]) => {
     forest.localToWorld(v.set(x, y, z));
-    return { x: v.x, y: v.y, z: v.z, h };
+    return { x: v.x, y: v.y, z: v.z, h, broad: r() < 0.27 && h < 16 };
   });
+  // The pines: a third each of the three pine models (PINES), mixed at random.
+  const pines = spots.filter((p) => !p.broad), order = pines.map((_, i) => i % PINES.length);
+  for (let i = order.length - 1; i > 0; i--) { const k = Math.floor(r() * (i + 1)); [order[i], order[k]] = [order[k], order[i]]; }
+  pines.forEach((p, i) => { p.model = order[i]; });
+  return spots;
 }
 
 // Invisible posts, one per trunk, so you walk round them and shots stop on them. Returns the group.
@@ -35,7 +49,7 @@ export function tallPineTrunks(spots, solids) {
   const group = new THREE.Group();
   group.name = 'tall pine trunks';
   for (const p of spots) {
-    const r = TRUNK * p.h;
+    const r = (p.broad ? TRUNK : PINES[p.model].trunk) * p.h;
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.9, r, 5, 8, 1, true).translate(0, 2.5 - SINK, 0)); // open: no top to stand on
     m.position.set(p.x, p.y, p.z);
     m.visible = false;
@@ -180,6 +194,24 @@ function pineShape(model) {
   return { geo, mat, depth: thinDepth(mesh.material.map) };
 }
 
+// A Sketchfab pine (tools/pack-pines.py): one part per material (needles, bark), each ready to instance,
+// with the foliage look on both (the needles alpha-tested; their shadows too).
+function partsShape(model, name) {
+  const parts = [];
+  model.updateMatrixWorld(true);
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    const geo = bakedGeometry(o), P = geo.attributes.position, sway = new Float32Array(P.count);
+    for (let i = 0; i < P.count; i++) { const y = Math.max(0, P.getY(i)); sway[i] = y * y; }
+    geo.setAttribute('sway', new THREE.BufferAttribute(sway, 1));
+    const needles = o.material.alphaTest > 0;
+    const mat = foliagePatch(o.material.clone(), { wind: 0.16, wrap: 0.45, rim: 0.25, nearFade: 2.6, tips: needles ? 0.6 : 0, nearDark: NEAR_DARK, key: name + o.name });
+    mat.side = THREE.DoubleSide;
+    parts.push({ geo, mat });
+  });
+  return parts;
+}
+
 // The pines' shadows: thinned out the same way (a bare tree throws only its trunk's and branches' shadow).
 function thinDepth(map) {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map });
@@ -207,7 +239,7 @@ const PINE_KINDS = [
 
 // The trees. pine: the loaded pine model's scene. cleared(x, z): true where none may stand (a tower's
 // pads). lite: lighter broadleaf shapes (phones).
-export function plantTrees(scene, pine, spots, trunks, solids, cleared = () => false, { lite = false } = {}) {
+export function plantTrees(scene, models, spots, trunks, solids, cleared = () => false, { lite = false } = {}) {
   const posts = [...trunks.children];
   const keep = spots.filter((p, i) => {
     if (!cleared(p.x, p.z)) return true;
@@ -215,20 +247,22 @@ export function plantTrees(scene, pine, spots, trunks, solids, cleared = () => f
     return false;
   });
   const leafMat = foliageMaterial({ wind: 0.16, wrap: 0.5, rim: 0.35, nearFade: 2.6, nearDark: NEAR_DARK });
+  const pineShapes = models.map((m, i) => i === 0 ? { ...pineShape(m), at: [], scale: 1, kind: PINES[0] }
+    : { parts: partsShape(m, PINES[i].name), at: [], scale: 1, kind: PINES[i] });
   const shapes = [
-    { ...pineShape(pine), at: [], scale: 1 },
+    ...pineShapes,
     ...[7, 19].map((s) => ({ geo: broadleafGeometry(s, lite), mat: leafMat, at: [], scale: 0.72 })),
   ];
   const dead = { geo: deadBranchesGeometry(5, lite), mat: foliageMaterial({ map: null, wind: 0.1, wrap: 0.4, rim: 0.15, nearFade: 2.6, nearDark: NEAR_DARK }), m: [] };
   const r = rng(11);
   for (const p of keep) {
-    const broad = r() < 0.27 && p.h < 16;
-    shapes[broad ? 1 + Math.floor(r() * 2) : 0].at.push(p);
+    const broad = p.broad;
+    shapes[broad ? pineShapes.length + Math.floor(r() * 2) : p.model].at.push(p);
     // Young pines: now and then one or two saplings a few metres from a big one (no posts: they're small).
     if (!broad) for (let n = r() < 0.45 ? 1 + Math.floor(r() * 2) : 0; n > 0; n--) {
       const a = r() * Math.PI * 2, d = 3.5 + r() * 4, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
       const y = solids.groundAt(x, z, p.y + 3);
-      if (!cleared(x, z) && Math.abs(y - p.y) < 2.5) shapes[0].at.push({ x, y: y + SINK - 0.08, z, h: 1.6 + r() * 3.4, young: true }); // (not on a rock or roof)
+      if (!cleared(x, z) && Math.abs(y - p.y) < 2.5) shapes[Math.floor(r() * pineShapes.length)].at.push({ x, y: y + SINK - 0.08, z, h: 1.6 + r() * 3.4, young: true }); // (not on a rock or roof)
     }
   }
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
@@ -236,7 +270,7 @@ export function plantTrees(scene, pine, spots, trunks, solids, cleared = () => f
   group.name = 'tall pines';
   for (const sh of shapes) {
     if (!sh.at.length) continue;
-    const im = new THREE.InstancedMesh(sh.geo, sh.mat, sh.at.length);
+    const mats = [];
     const leaf = sh.depth ? new Float32Array(sh.at.length) : null;
     const lean = new THREE.Quaternion(), ax = new THREE.Vector3(), E = (a) => a[0] + r() * (a[1] - a[0]);
     sh.at.forEach((p, i) => {
@@ -248,25 +282,29 @@ export function plantTrees(scene, pine, spots, trunks, solids, cleared = () => f
         leaf[i] = E(k.leaf);
         wide = E(k.wide);
         tall = E(k.tall);
-      }
+      } else if (sh.kind) { wide = E(sh.kind.wide); tall = E(sh.kind.tall); }
       const h = (p.h * tall + SINK) * sh.scale;
       // A slight lean, a few degrees any way.
       lean.setFromAxisAngle(ax.set(r() - 0.5, 0, r() - 0.5).normalize(), r() * 0.05);
       Q.setFromAxisAngle(UP, r() * Math.PI * 2).premultiply(lean);
-      im.setMatrixAt(i, M.compose(P.set(p.x, p.y - SINK, p.z), Q, S.set(h * wide, h, h * wide * (0.9 + r() * 0.2))));
+      mats.push(M.compose(P.set(p.x, p.y - SINK, p.z), Q, S.set(h * wide, h, h * wide * (0.9 + r() * 0.2))).clone());
       if (leaf && leaf[i] < 0.02) dead.m.push(M.clone().multiply(new THREE.Matrix4().makeScale(1.2, 1, 1.2))); // its bare branches
     });
-    if (leaf) {
-      sh.geo.setAttribute('iLeaf', new THREE.InstancedBufferAttribute(leaf, 1));
-      im.customDepthMaterial = sh.depth;
-      // The ambient-occlusion pass draws everything with one plain material, which would bring the thinned
-      // needles back as a haze: the pines stay out of it.
-      im.userData.noAO = true;
+    for (const part of sh.parts ?? [sh]) {
+      const im = new THREE.InstancedMesh(part.geo, part.mat, mats.length);
+      mats.forEach((m, i) => im.setMatrixAt(i, m));
+      if (leaf) {
+        part.geo.setAttribute('iLeaf', new THREE.InstancedBufferAttribute(leaf, 1));
+        im.customDepthMaterial = sh.depth;
+      }
+      // The ambient-occlusion pass draws everything with one plain material, which would bring thinned or
+      // alpha-cut needles back as a haze: the pines stay out of it.
+      if (sh.kind) im.userData.noAO = true;
+      im.castShadow = im.receiveShadow = true;
+      im.computeBoundingSphere();
+      im.userData.ghost = true; // (the trunk posts are what's solid)
+      group.add(im);
     }
-    im.castShadow = im.receiveShadow = true;
-    im.computeBoundingSphere();
-    im.userData.ghost = true; // (the trunk posts are what's solid)
-    group.add(im);
   }
   if (dead.m.length) {
     const im = new THREE.InstancedMesh(dead.geo, dead.mat, dead.m.length);
