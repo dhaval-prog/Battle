@@ -117,7 +117,7 @@ function pineShape(model) {
   const P = geo.attributes.position, sway = new Float32Array(P.count);
   for (let i = 0; i < P.count; i++) { const y = Math.max(0, P.getY(i)); sway[i] = y * y; }
   geo.setAttribute('sway', new THREE.BufferAttribute(sway, 1));
-  const mat = foliagePatch(mesh.material.clone(), { wind: 0.16, wrap: 0.45, rim: 0.25, nearFade: 2.6, key: 'tall-pine' });
+  const mat = foliagePatch(mesh.material.clone(), { wind: 0.16, wrap: 0.45, rim: 0.25, nearFade: 2.6, tips: 1.0, key: 'tall-pine' });
   mat.side = THREE.DoubleSide;
   return { geo, mat };
 }

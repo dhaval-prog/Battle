@@ -73,7 +73,10 @@ export function foliageMaterial({ wind = 0.05, wrap = 0.55, rim = 0.3, map = lea
 
 // Gives any standard material (a model's own) the foliage look: wind, wrap light, tinted shade, rim,
 // the near-camera fade. Its geometry needs a `sway` attribute (and `flower`, iFlower with flowers).
-export function foliagePatch(m, { wind = 0.05, wrap = 0.55, rim = 0.3, flowers = false, nearFade = 0, key = m.uuid } = {}) {
+// tips: light-green highlights on the leaves of a textured model (0..1, how strong): on the upper, sunlit
+// side of each branch, stronger towards the top, in uneven patches, keeping the texture's painted detail;
+// only where the texture is leaf green (not on the bark).
+export function foliagePatch(m, { wind = 0.05, wrap = 0.55, rim = 0.3, flowers = false, nearFade = 0, tips = 0, key = m.uuid } = {}) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.fTime = foliageTime;
     sh.uniforms.fWind = { value: wind };
@@ -83,8 +86,12 @@ export function foliagePatch(m, { wind = 0.05, wrap = 0.55, rim = 0.3, flowers =
 uniform float fTime;
 uniform float fWind;
 attribute float sway;
+varying float vFSway;
+varying vec3 vFLocal;
 ${flowers ? 'attribute float flower;\nattribute float iFlower;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+vFSway = sway;
+vFLocal = position;
 {
   vec3 fBase = vec3(0.0);
   mat3 fRot = mat3(1.0);
@@ -101,7 +108,17 @@ ${flowers ? 'attribute float flower;\nattribute float iFlower;' : ''}`)
   ${flowers ? 'if (flower > 0.5 && iFlower < 0.5) transformed = vec3(0.0); // no flower on this tuft' : ''}
 }`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float fRim;')
+      .replace('#include <common>', '#include <common>\nuniform float fRim;\nvarying float vFSway;\nvarying vec3 vFLocal;')
+      .replace('#include <emissivemap_fragment>', tips ? `{
+  // Light-green highlights: where the texture is leaf green, on faces turned up to the sky, more towards the top.
+  vec3 fc = diffuseColor.rgb;
+  float leaf = smoothstep(0.004, 0.03, fc.g - max(fc.r, fc.b));
+  float up = smoothstep(-0.2, 0.6, inverseTransformDirection(normal, viewMatrix).y);
+  float patchy = 0.55 + 0.45 * sin(vFLocal.x * 37.0 + sin(vFLocal.y * 23.0) * 2.0) * sin(vFLocal.z * 41.0 + vFLocal.y * 17.0);
+  float k = leaf * up * (0.45 + 0.55 * sqrt(clamp(vFSway, 0.0, 1.0))) * patchy * ${tips.toFixed(2)};
+  diffuseColor.rgb = mix(fc, fc * vec3(2.7, 3.4, 1.3) + vec3(0.02, 0.045, 0.0), clamp(k, 0.0, 1.0));
+}
+#include <emissivemap_fragment>` : '#include <emissivemap_fragment>')
       .replace('#include <clipping_planes_fragment>', nearFade ? `#include <clipping_planes_fragment>
 {
   float fNear = smoothstep(${(nearFade * 0.45).toFixed(2)}, ${nearFade.toFixed(2)}, length(vViewPosition));
@@ -117,7 +134,7 @@ ${flowers ? 'attribute float flower;\nattribute float iFlower;' : ''}`)
       .replace('#include <opaque_fragment>', `outgoingLight += diffuseColor.rgb * vec3(1.0, 0.93, 0.55) * fRim * pow(1.0 - saturate(abs(dot(normal, geometryViewDir))), 3.0);
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => `foliage-${wrap}-${flowers}-${key}-${nearFade}`;
+  m.customProgramCacheKey = () => `foliage-${wrap}-${flowers}-${key}-${nearFade}-${tips}`;
   return m;
 }
 
