@@ -21,6 +21,7 @@ export class Solids {
     this.see = []; // 0 solid, 1 see-through grille (bullets and the view pass), 2 + n glass pane n
     this.panes = []; // { mesh, broken, box } glass that breaks
     this.top = []; // highest point of each triangle
+    this.bot = []; // and lowest
     this.cells = new Map();
     this.box = new THREE.Box3();
     this._stamp = new Uint32Array(0);
@@ -57,6 +58,7 @@ export class Solids {
         this.kind.push(Math.abs(_h.y / area) > 0.6 ? 1 : 0);
         this.see.push(see);
         this.top.push(Math.max(_a.y, _b.y, _c.y));
+        this.bot.push(Math.min(_a.y, _b.y, _c.y));
         this.box.expandByPoint(_a).expandByPoint(_b).expandByPoint(_c);
         if (see >= 2) this.panes[see - 2].box.expandByPoint(_a).expandByPoint(_b).expandByPoint(_c);
         const x0 = Math.floor(Math.min(_a.x, _b.x, _c.x) / CELL), x1 = Math.floor(Math.max(_a.x, _b.x, _c.x) / CELL);
@@ -167,6 +169,25 @@ export class Solids {
     return touched;
   }
 
+  // The camera's room: adds to `out` how far to move the point p so that no face (as the camera sees them: not
+  // grilles or broken glass) is nearer than r. One pass over the faces round p (cheaper than rays each way).
+  // Returns true if any face was that near.
+  roomFor(p, r, out) {
+    if (!this.kind.length || p.x < this.box.min.x - r || p.x > this.box.max.x + r || p.z < this.box.min.z - r || p.z > this.box.max.z + r) return false;
+    let near = false;
+    this._near(p.x, p.z, r, (id) => {
+      if (this.see[id] === 1 || this.bot[id] > p.y + r || this.top[id] < p.y - r || this._gone(id)) return;
+      this._load(id, _a, _b, _c);
+      _tri.set(_a, _b, _c).closestPointToPoint(p, _q);
+      const dx = p.x - _q.x, dy = p.y - _q.y, dz = p.z - _q.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d >= r || d < 1e-6) return;
+      const k = (r - d) / d;
+      out.x += dx * k; out.y += dy * k; out.z += dz * k;
+      near = true;
+    });
+    return near;
+  }
+
   _gone(id) { const s = this.see[id]; return s >= 2 && this.panes[s - 2].broken; }
   // The pane of glass a face belongs to, or null.
   paneOf(id) { const s = this.see[id]; return s >= 2 ? this.panes[s - 2] : null; }
@@ -208,8 +229,12 @@ export class Solids {
     let t = t0;
     for (let guard = 0; t <= t1 && t <= best && guard < 4096; guard++) {
       const list = this.cells.get(key(cx, cz));
+      // The heights the ray passes through in this cell: faces wholly above or below them are skipped here
+      // (not marked as looked at: the ray may still meet them in a later cell).
+      const tn = Math.min(tX, tZ, t1, best), ya = from.y + dir.y * t, yb = from.y + dir.y * tn;
+      const lo = Math.min(ya, yb) - 1e-4, hi = Math.max(ya, yb) + 1e-4;
       if (list) for (const id of list) {
-        if (this._stamp[id] === m) continue;
+        if (this._stamp[id] === m || this.top[id] < lo || this.bot[id] > hi) continue;
         this._stamp[id] = m;
         this._load(id, _a, _b, _c);
         const sv = this.see[id];
