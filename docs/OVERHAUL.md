@@ -1,0 +1,135 @@
+# D Battle Ground: mobile-first overhaul
+
+This file records the audit, the phases, what each changed, what was measured, and what is still to do. It is updated at the end of every phase.
+
+## 1. Audit (December 2026)
+
+### 1.1 What the game is built on
+
+| Area | What is there now |
+|---|---|
+| Engine | Plain three.js 0.184 with Vite 8. There is **no React**, and the game doesn't need it. A React layer would only be worth adding for menus or the HUD, never for the render loop. |
+| Size | About 9,000 lines of JavaScript in `src/`. `main.js` (1,585 lines) holds the renderer, the frame loop, the camera, shooting, the HUD wiring and the asset loading. |
+| Player | `player/controller.js` (movement and the state logic) and `player/character.js` (animation mixer plus procedural layers: aim, IK, dual-quaternion skinning, ladder and prone fixes). |
+| Bot | `ai/enemy.js`: one CPU soldier, driven by the **same PlayerController** as the player. That is already a shared player simulation, which is a good base for more bots and for networked players. |
+| Multiplayer | **None.** There is no server and no networking code, and the site is static hosting on Vercel. An authoritative server needs a separate host that can keep WebSocket connections open. |
+| Input | `ui/touch.js`: a floating joystick and a look zone on touch events, with per-finger tracking (multi-touch works). `ui/layout.js` is a button-layout editor (move, resize, fade or hide buttons; three saved layouts). Page scrolling is blocked with `touch-action: none`. |
+| Camera | `placeCamera()` in `main.js`: PUBG-style, over-the-shoulder and centred modes, sight and 4x scope aiming, recoil and FOV kick. |
+| Graphics profiles | Low, Medium and High (Settings). Phones start on **Medium**. If a load crashes, the next load starts a profile lower. |
+| Quality scaling | Only Medium scales: `dynamicResolution()` changes the pixel ratio from 1 to 1.75 based on frames per second. High and Low don't adapt, and nothing other than resolution ever changes. |
+| Assets | GLB files with KTX2 (Basis) textures for the characters and houses. The trees have plain PNG/JPEG textures. No Meshopt. `memory.js` frees each picture's copy in page memory once it is on the graphics card, and the game restarts if the graphics context is lost. |
+
+### 1.2 Measured baseline (Medium profile, which phones use)
+
+Measured in headless Chromium with software rendering (SwiftShader), standing at the north end of the forest road. These counts (draw calls, triangles, memory) are exact. Frame times from software rendering are **not** what a phone gets, so they are only used to compare before and after.
+
+| Measure | Value |
+|---|---|
+| Draw calls per frame | 96 (Low: 123) |
+| Triangles per frame, camera view only | 787k |
+| Tree triangles in the scene | **about 1.86 million** (142 instanced trees) |
+| Grass triangles | 482k (8,028 clumps) |
+| Bush triangles | 277k |
+| Texture memory (GPU) | about 62 MB, **35 MB of it tree textures** |
+| Mesh memory (GPU) | about 58 MB |
+| JavaScript memory | about 97 MB |
+| Download | about 40 MB |
+
+### 1.3 Bottlenecks, worst first
+
+1. **Trees: no distance detail and no per-tree culling.** Each tree model is one InstancedMesh, so either every tree of that kind is drawn or none is. Each is drawn at full detail at any distance:
+   - Meshy tall pine: 40,000 triangles × 28 trees = 1.12M;
+   - "Pine tree 01": 20,000 × 19;
+   - pine-b: 8,700 × 33;
+   - maple: 20,000 each.
+
+   All of them also **cast shadows**, so the shadow pass draws them all a second time, even though the shadow map only covers 15–26 m around the player. Trees beyond the fog (125 m) are drawn too, though they can't be seen.
+2. **Skinned characters are not indexed.** The soldier's body is 47,376 vertices for 15,800 triangles (3 vertices per triangle, none shared). The face, hair and eyes are the same. Every vertex is skinned with dual quaternions in the vertex shader, for both the player and the bot. Welding shared vertices should cut the skinning work about 3–5×.
+3. **Resolution scaling is Medium-only and the steps are coarse.** It only looks at whole-second FPS, and no other setting (shadows, grass distance, tree detail) ever adapts.
+4. **High uses a heavy post-processing chain on any device**: GTAO plus bloom plus ripple, rendered through a 4× MSAA half-float target. The AO pass also walks the whole scene every frame. Phones start on Medium, but anyone who switches to High gets all of it.
+5. **Tree textures are uncompressed** (PNG/JPEG decoded to RGBA): 35 MB of GPU memory where KTX2 would be about 6–9 MB.
+6. **Houses**: tin roof 27k vertices with tangents, glass panes as 17 separate meshes per house, and the house drawn twice (two copies, not shared).
+7. **There is no on-screen performance readout**, so tests on real phones can't report numbers.
+
+### 1.4 Order of work
+
+| Phase | Content | Why in this order |
+|---|---|---|
+| **1** | **PerformanceManager**: frame-time monitor; adaptive resolution and quality on every profile, based on measured frame times; tree LOD with per-tree culling and near-only shadows; welded character meshes; an on-screen performance readout | Biggest measured costs; no gameplay change |
+| 2 | Asset pipeline: KTX2 for the tree textures; house mesh clean-up (shared copies, merged glass); load essentials first, then stream the rest; release unused assets | Memory and load time |
+| 3 | Mobile input rework: pointer events with capture, separate move and look zones, sensitivity curves | Touch feel; builds on the existing layout editor |
+| 4 | CameraController: collision, shoulder switch, separate scope sensitivity, jump and landing smoothing | Depends on 3 |
+| 5 | PlayerController state machine and blending clean-up | Animation is mostly done; formalise it |
+| 6 | Graphics profiles (Performance, Balanced, High), lighting, materials, effects | After performance headroom exists |
+| 7 | Bots (more of them, navigation, cover); multiplayer architecture | Multiplayer needs a server host: a decision for you |
+| 8 | Device testing | Needs real phones: you run them, with the readout from phase 1 |
+
+### 1.5 Risks
+
+- **No real devices here.** I can't measure phone frame rates. Phase 1 adds a readout (`?perf` in the address) so you can read FPS, frame time, resolution and quality level on your phones.
+- **Multiplayer** needs a server that is always on; Vercel's static hosting can't run one. Choosing a host is your decision, and it may cost money.
+- **Package installs**: an earlier `npm i` of Meshopt tooling was refused in this environment. Meshopt compression may need you to allow it, or it can wait.
+- **Tree LOD** swaps a tree's model at a distance. If the switch distance is too short, the change is visible; it is set beyond where the detail difference shows.
+
+## 2. Phase record
+
+| Phase | State | Notes |
+|---|---|---|
+| Audit | done | above |
+| 1 PerformanceManager | **done** | section 3 |
+| 2 Asset pipeline | waiting for approval | |
+| 3–8 | not started | |
+
+## 3. Phase 1: PerformanceManager, tree LOD, welded characters
+
+### 3.1 What changed
+
+| File | Change |
+|---|---|
+| `src/perf/PerformanceManager.js` (new) | Measures every frame while playing (ignores paused, menu and hidden time and the first frames back). Judges each second (or each 5 frames on a very slow device) against the screen's rate (60, 90 or 120 Hz, measured). Two slow seconds (average over 1.2× the target frame time, or more than 1 frame in 20 over 2×) step down: resolution by 0.125 to 1×, then quality level, then resolution to 0.75×. Eight good seconds and 30 s since the last drop step back up, the same way in reverse, never above the profile's top. Waits 0.3 s after a resolution change and 0.8 s after a quality change before judging again. Also `perfOverlay()`, the on-screen readout. |
+| `src/main.js` | Replaces the Medium-only `dynamicResolution()` with the manager on every profile. Quality levels (`QUALITY`): 0 = 512 shadows, grass 60 %, full trees to 18 m, none past 95 m; 1 = 1024 shadows, grass 80 %, 26 m / 115 m; 2 = the profile's own shadows and grass, 34 m (High 45 m) / 130 m, bloom on High; 3 (High only) = ambient occlusion too. The composer follows resolution changes (before, High never changed resolution). Draw calls and triangles are counted over the whole frame (`renderer.info.autoReset = false`). `?perf` shows the readout. The characters' skinned meshes are welded on load (`mergeVertices`, after `deinterleaveGeometry`). The far tree models load with the others. |
+| `src/world/instlod.js` (new) | `InstancedLOD`: per-object frustum and distance culling for instanced objects, with a lighter model past `near`, shadows only from full-detail objects, and objects near the player kept (for their shadows) even out of view. The objects drawn are packed to the front of each InstancedMesh each frame. |
+| `src/world/tallpines.js`, `src/world/bushes.js` | Build their instanced trees and bushes through `InstancedLOD`. They now return the LOD objects (nothing else used the return values). |
+| `src/world/field.js` | Returns the sun, so its shadow map size can change. |
+| `tools/simplify/pack-far.sh` (new), `glb2bin.cjs` | Writes `tall-pine-far.glb` (3k triangles, 0.15 MB) and `maple-far.glb` (5k, 0.27 MB) from the lite models. `glb2bin.cjs` now reads 16-bit indices. |
+| `tests/perf.test.mjs` (new), `package.json` | `npm test`: 8 tests of the manager's decisions on made-up frame times (Node's own test runner, no new packages). |
+
+Nothing was removed from gameplay. The one behaviour change: Medium's resolution steps used to be the only adaptation. Now every profile adapts, and High can lose bloom and ambient occlusion on a device that can't hold its frame rate (they come back when it can).
+
+### 3.2 Measured before and after
+
+Same spot as the audit (forest road, X −14.2, Z −22.7, looking down the road), 640×300 at 1× resolution, headless Chromium with SwiftShader. Triangles include the shadow pass.
+
+| Measure | Before | After |
+|---|---|---|
+| Triangles per frame, Medium | 5.01 M | **1.93 M** (−61 %) |
+| Triangles per frame, Low | 3.29 M | **1.33 M** (−60 %) |
+| Triangles per frame, High | 12.8 M | **5.53 M** (−57 %) |
+| Tree triangles, main view, Medium | 1.86 M | **559 k** (−70 %) |
+| Bush triangles, main view | 277 k | **39 k** (−86 %) |
+| Player's skinned vertices (skinned every frame) | 107,934 | **22,841** (−79 %) |
+| Mesh memory on the GPU, Medium | ~58 MB | **~30 MB** |
+| Draw calls, Medium | 141 | 142 (unchanged: the LOD levels add a few) |
+| Texture memory | ~62 MB | ~65 MB (the far trees' maps; tree textures go KTX2 in phase 2) |
+| Download | | +0.42 MB (the two far models) |
+| Frame time, software rendering (median) | Medium 5–6 ms, Low 7 ms, High 10 ms | Medium 4 ms, Low 4 ms, High 9 ms |
+
+Software-rendered frame times only show the direction; they are not phone frame rates.
+
+The manager was also checked running in the real page (`?perf`). Headless runs at about 1 fps, and after the slow seconds it stepped to quality 1: shadow map 2048 → 1024, grass 80 %, trees nearer. The readout showed the change.
+
+### 3.3 Checks
+
+- `npm run build`: passes.
+- `npm test`: 8/8.
+- No page errors loading Low, Medium or High, or with each body (soldier, Rock, Twin).
+- Screenshots before and after at three spots in the forest: the same trees and bushes, and the switch to the far models isn't visible through the haze.
+- Close-ups of the welded soldier, Rock and Twin: unchanged.
+
+### 3.4 Known issues and what's left
+
+- **Not measured on real phones.** Please open `?perf` on your Android and iPhone and send the readout (fps, ms, res, quality) after a minute of play.
+- Draw calls didn't go down (about 140 on Medium). The biggest remaining are the houses (17 glass panes each, two copies) and the per-kind grass cells. Planned for phase 2.
+- The full-detail tall pines near the player are still 40k triangles each (8 in view = 320k). A mid-distance level (12k, the lite model) would cut that further; it can be added as a level in `InstancedLOD`.
+- Tree textures are still uncompressed (35 MB+). Phase 2: KTX2.
+- The readout's draw calls and triangles cover the whole frame, including the shadow pass and, on High, the post-processing passes.

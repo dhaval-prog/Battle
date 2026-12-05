@@ -11,6 +11,7 @@
 // instanced mesh. The tall ones are solid at their stems (you walk into the leaves but not through the
 // middle).
 import * as THREE from 'three';
+import { InstancedLOD } from './instlod.js';
 import { PAL, PlantBuilder, foliageMaterial, leafMass, leafCard, rng } from './foliage.js';
 import { FOREST, HOUSES, houseRect, insideBorder } from './layout.js';
 
@@ -115,9 +116,10 @@ export function bushGeometry(kind, seed, quality = { detail: 1, cards: 70 }) {
 }
 
 // Plants a bush at each spot ([{ x, y, z, big }]). solids: the tall bushes' stems are added to it.
-// lite: fewer leaf cards (phones, Low graphics). Returns the group.
+// lite: fewer leaf cards (phones, Low graphics). Returns their InstancedLODs (world/instlod.js: each bush
+// culled on its own; update(camera, player, distances) each frame).
 export function plantBushes(scene, spots, solids = null, { lite = false, seed = 3 } = {}) {
-  if (!spots.length) return null;
+  if (!spots.length) return [];
   const quality = lite ? { detail: 1, cards: 34 } : { detail: 1, cards: 70 };
   const mat = foliageMaterial({ wind: 0.05, wrap: 0.6, rim: 0.4 });
   const r = rng(seed);
@@ -130,19 +132,17 @@ export function plantBushes(scene, spots, solids = null, { lite = false, seed = 
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   const group = new THREE.Group();
   group.name = 'bushes';
+  const lods = [];
   const stems = new THREE.Group();
   stems.name = 'bush stems';
   const post = new THREE.CylinderGeometry(STEM, STEM, 2.4, 8, 1, true).translate(0, 1.1, 0); // open: no top to stand on
   KINDS.forEach((kind, k) => {
     const L = byKind[k];
     if (!L.length) return;
-    const im = new THREE.InstancedMesh(bushGeometry(kind, 101 + k * 17, quality), mat, L.length);
-    L.forEach(([p, a, s], i) => im.setMatrixAt(i, M.compose(P.set(p.x, p.y - 0.06, p.z), Q.setFromAxisAngle(UP, a), S.set(s, s * (0.9 + ((i * 37) % 10) / 50), s))));
-    im.castShadow = im.receiveShadow = true;
-    im.computeBoundingSphere();
-    im.userData.ghost = true;
-    im.name = 'bush ' + kind.name;
-    group.add(im);
+    const mats = L.map(([p, a, s], i) => M.compose(P.set(p.x, p.y - 0.06, p.z), Q.setFromAxisAngle(UP, a), S.set(s, s * (0.9 + ((i * 37) % 10) / 50), s)).clone());
+    const lod = new InstancedLOD({ levels: [{ parts: [{ geo: bushGeometry(kind, 101 + k * 17, quality), mat }] }], matrices: mats, name: 'bush ' + kind.name, ao: true });
+    lods.push(lod);
+    group.add(lod.group);
     if (kind.h < TREE_LIKE) return;
     for (const [p, , sc] of L) {
       const m = new THREE.Mesh(post);
@@ -155,5 +155,5 @@ export function plantBushes(scene, spots, solids = null, { lite = false, seed = 
   });
   scene.add(group);
   if (solids && stems.children.length) { scene.add(stems); stems.updateMatrixWorld(true); solids.add(stems); }
-  return group;
+  return lods;
 }
