@@ -1,8 +1,8 @@
 // Packs the towers from the Map-Oldhouse1 release into the game, in metres, each standing on its own foot at
 // the origin (the middle of its base), textures at 1024. Then compress them: node tools/ktx2.mjs public/models/*-tower.glb
-// Usage: node tools/pack-towers.mjs <folder with radio_tower.glb, watch_tower_made_of_wood_low-poly.glb, water_tower.glb>
+// Usage: node tools/pack-towers.mjs <folder with radio_tower.glb, water_tower.glb>
 //  - radio-tower.glb: the red and white lattice mast, 30 m; its big square floor slab left out.
-//  - watch-tower.glb: the wooden watch tower with stairs, at full size (platform about 10.2 m up, 13 m tall: wide stairs, room to stand under it).
+//  (watch-tower.glb is the Anime_Assets watchtower now: tools/pack-anime.mjs.)
 //  - water-tower.glb: the old rusty tank on legs, 15 m.
 import { join } from 'node:path';
 import { NodeIO, getBounds } from '@gltf-transform/core';
@@ -29,7 +29,6 @@ async function shrink(root, size) {
 const TOWERS = [
   // [file in the release, file in the game, height in metres (null: scale), scale, nodes to leave out]
   ['radio_tower.glb', 'radio-tower.glb', 30, null, /^Floor/],
-  ['watch_tower_made_of_wood_low-poly.glb', 'watch-tower.glb', null, 1, null],
   ['water_tower.glb', 'water-tower.glb', 15, null, null],
 ];
 

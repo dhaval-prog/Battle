@@ -8,7 +8,8 @@ import { createField } from './world/field.js';
 import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
 import { HOUSES, SPAWN, BORDER, borderDistance, insideBorder } from './world/layout.js';
 import { Flag } from './world/flag.js';
-import { plantPineRing } from './world/pinering.js';
+import { ringSpots, forestBushSpots, plantBushes } from './world/bushes.js';
+import { Grass } from './world/grass.js';
 import { tallPineSpots, tallPineTrunks, plantTallPines } from './world/tallpines.js';
 import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
 import { ForestFloor } from './world/forestfloor.js';
@@ -269,7 +270,9 @@ const flags = []; // waving, on the houses' roofs
 const solids = new Solids();
 let forestFloor = null; // the forest's floor (forestfloor.js), once it's loaded
 let towers = []; // radio mast, watch towers, water towers (towers.js)
-let felling = null; // the forest's pine cards and young trees, which shots and grenades bring down (felling.js)
+let felling = null; // trees that shots and grenades bring down (felling.js; none in the forest now: bushes stand where they did)
+let grass = null; // the grass over the ground (world/grass.js)
+const _gs = {};
 const _glassAt = new THREE.Vector3();
 const shards = new Shards(scene, (x, z, y) => solids.groundAt(x, z, y));
 solids.onBreak = (pane, at, dir) => {
@@ -307,7 +310,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
     // The forest's floor: stones, pebbles, sticks, pine cones and needles; and what's underfoot for footsteps.
     if (fg) {
       // The towers (world/towers.js): the radio mast, watch towers and water towers where the map marks them.
-      // First their spots: the ground there levelled, the bushes, grass and young trees taken away (before
+      // First their spots: the ground there levelled, the bushes and grass taken away (before
       // anything else stands on the ground: the poles, the rail, the puddles, the forest floor).
       // The tall pines (world/tallpines.js): their trunks are solid now, before the towers look for clear ground.
       const pines = tallPineSpots(m, fg), trunks = tallPineTrunks(pines, solids);
@@ -320,8 +323,25 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       loader.loadAsync(LITE_MAP ? '/models/tall-pine-lite.glb' : '/models/tall-pine.glb')
         .then((g) => plantTallPines(g.scene, scene, pines, trunks, solids, onPad))
         .catch((e) => console.warn('tall pines', e));
+      // Bushes (world/bushes.js) where the forest's pine cards and young trees stood, and in a ring round the
+      // forest where the pine trees were.
+      const bushAt = [
+        ...forestBushSpots(m, fg).filter((p) => !onPad(p.x, p.z)),
+        ...ringSpots().map(([px, pz]) => ({ x: px, y: solids.groundAt(px, pz, 30), z: pz, big: true })),
+      ];
+      loader.loadAsync(LITE_MAP ? '/models/bushes-lite.glb' : '/models/bushes.glb')
+        .then((g) => plantBushes(g.scene, scene, bushAt))
+        .catch((e) => console.warn('bushes', e));
       forestFloor = new ForestFloor(x, z);
-      forestFloor.ready.then(() => forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP, density: MEDIUM ? 0.6 : undefined, avoid: nearTowers(spots) })).catch((e) => console.warn('forest floor', e));
+      forestFloor.ready.then(() => {
+        forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP, density: MEDIUM ? 0.6 : undefined, avoid: nearTowers(spots) });
+        // Grass over the ground, but not on the sand road, in the mud or on the towers' pads (world/grass.js).
+        grass = new Grass(scene, {
+          ground: (px, pz) => solids.groundAt(px, pz, 30), surface: (px, pz) => forestFloor.surface(px, pz), avoid: nearTowers(spots),
+          chance: (px, pz) => { const f = forestFloor.sample(px, pz, _gs); return !f.inside || f.edge < 6 ? 1 : 0.75 - 0.4 * Math.min(1, f.shade); }, // thinner on the needles under the trees
+          lite: LITE_MAP, density: LITE_MAP ? 0.7 : MEDIUM ? 1.3 : 1.8, reach: LITE_MAP ? 35 : MEDIUM ? 50 : 70,
+        });
+      }).catch((e) => console.warn('forest floor', e));
       Promise.all(['radio', 'watch', 'water'].map((k) => loader.loadAsync(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
         .then(([radio, watch, water]) => { towers = placeTowers({ radio, watch, water }, scene, solids, spots); })
         .catch((e) => console.warn('towers', e));
@@ -357,11 +377,6 @@ function addFlag(house, color) {
   scene.add(f.group);
   flags.push(f);
 }
-
-// Pine trees all round the forest (world/pinering.js), taken from the pine wood model.
-loader.loadAsync(LITE_MAP ? '/models/pine-forest-lite.glb' : '/models/pine-forest.glb')
-  .then((g) => plantPineRing(g.scene, scene, solids))
-  .catch((e) => console.warn('pine ring', e));
 
 // The edge of the play area (world/layout.js): an invisible wall along the border that stops you (shots and
 // the view go over it).
@@ -1600,6 +1615,7 @@ function tick(dt, render = true) {
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     felling?.update(dt);
+    grass?.update(camera);
     for (const f of flags) f.update(dt);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); }
     else {
@@ -1647,4 +1663,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, GFX, respawn, get enemy() { return enemy; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get felling() { return felling; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, GFX, respawn, get enemy() { return enemy; } };

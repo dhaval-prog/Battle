@@ -177,24 +177,27 @@ function noise2(x, z) {
 }
 
 // ground(x, z): the ground's height there (the band follows it over the forest's edge).
+// How wet the ground is at (x, z), 0..1 (the puddled ground): a band from the forest's edge outwards, its
+// outer edge ragged; dry at the houses and past the border. (Also keeps the grass out of the mud.)
+const _houses = HOUSES.map((h) => houseRect(h, 1.5));
+export function wetness(x, z) {
+  const fx0 = FOREST.x - FOREST.hx, fx1 = FOREST.x + FOREST.hx, fz0 = FOREST.z - FOREST.hz, fz1 = FOREST.z + FOREST.hz;
+  const dx = Math.max(fx0 - x, 0, x - fx1), dz = Math.max(fz0 - z, 0, z - fz1), d = Math.hypot(dx, dz);
+  const inside = x > fx0 && x < fx1 && z > fz0 && z < fz1 ? -Math.min(x - fx0, fx1 - x, z - fz0, fz1 - z) : d;
+  const reach = PUDDLE.out + noise2(x, z) * 3.5;
+  let a = THREE.MathUtils.smoothstep(inside, -PUDDLE.in, -PUDDLE.in + 2.5) * (1 - THREE.MathUtils.smoothstep(inside, reach - 3, reach));
+  a *= 0.35 + 0.65 * THREE.MathUtils.smoothstep(noise2(x * 1.9 + 40, z * 1.9 - 13), -0.45, 0.25); // patchy
+  for (const r of _houses) {
+    const e = Math.max(r.x0 - x, 0, x - r.x1, r.z0 - z, 0, z - r.z1);
+    a *= THREE.MathUtils.smoothstep(e, 0, 2.5);
+  }
+  if (!insideBorder(x, z)) return 0;
+  return a * THREE.MathUtils.smoothstep(borderDistance(x, z), 0.3, 1.8);
+}
+
 export function layPuddles(scene, ground, { lite = false, renderer } = {}) {
   const fx0 = FOREST.x - FOREST.hx, fx1 = FOREST.x + FOREST.hx, fz0 = FOREST.z - FOREST.hz, fz1 = FOREST.z + FOREST.hz;
-  const houses = HOUSES.map((h) => houseRect(h, 1.5));
-  // How wet at (x, z), 0..1: a band from the forest's edge outwards, its outer edge ragged; dry at the houses
-  // and past the border.
-  const wet = (x, z) => {
-    const dx = Math.max(fx0 - x, 0, x - fx1), dz = Math.max(fz0 - z, 0, z - fz1), d = Math.hypot(dx, dz);
-    const inside = x > fx0 && x < fx1 && z > fz0 && z < fz1 ? -Math.min(x - fx0, fx1 - x, z - fz0, fz1 - z) : d;
-    const reach = PUDDLE.out + noise2(x, z) * 3.5;
-    let a = THREE.MathUtils.smoothstep(inside, -PUDDLE.in, -PUDDLE.in + 2.5) * (1 - THREE.MathUtils.smoothstep(inside, reach - 3, reach));
-    a *= 0.35 + 0.65 * THREE.MathUtils.smoothstep(noise2(x * 1.9 + 40, z * 1.9 - 13), -0.45, 0.25); // patchy
-    for (const r of houses) {
-      const e = Math.max(r.x0 - x, 0, x - r.x1, r.z0 - z, 0, z - r.z1);
-      a *= THREE.MathUtils.smoothstep(e, 0, 2.5);
-    }
-    if (!insideBorder(x, z)) return 0;
-    return a * THREE.MathUtils.smoothstep(borderDistance(x, z), 0.3, 1.8);
-  };
+  const wet = wetness;
   // A grid over the band, only the cells that are wet somewhere.
   const C = PUDDLE.cell, X0 = fx0 - PUDDLE.out - 5, X1 = fx1 + PUDDLE.out + 5, Z0 = fz0 - PUDDLE.out - 5, Z1 = fz1 + PUDDLE.out + 5;
   const NX = Math.ceil((X1 - X0) / C), NZ = Math.ceil((Z1 - Z0) / C);
