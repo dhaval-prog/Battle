@@ -81,6 +81,22 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/prone.glb', buf);
   console.log('wrote public/models/prone.glb', Object.keys(prone).join(', '), (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'rifle2') {
+  // The 60 fps rifle clips (Required.Animation.zip in the Animations release, unzipped into
+  // raw/packs2/Required Animation/): public/models/rifle2.glb, swapped in for the soldier's own by name.
+  // Only the rifle clips: Idle, Walking, Running, Jumping and Jumping Down are unarmed (the rifle hangs
+  // loose), Rifle Jump has the jump's height baked in, and Crouch Walking doesn't match the other crouch
+  // directions. File -> clip name in the game.
+  const dir = 'raw/packs2/Required Animation';
+  const USE = { 'Idle Aiming': 'idle_aiming', 'Firing Rifle-4': 'firing_rifle', 'Sprint Forward': 'sprint_forward',
+    'Idle Crouching': 'idle_crouching', Reloading: 'reloading', 'Toss Grenade': 'toss_grenade', 'Jump Loop': 'jump_loop',
+    'Strafe Left': 'strafe_aim_left', 'Strafe Right': 'strafe_aim_right' };
+  const r2 = {};
+  for (const [f, name] of Object.entries(USE)) r2[name] = '/' + dir.split('/').map(encodeURIComponent).join('/') + '/' + encodeURIComponent(f + '.fbx');
+  const b64 = await page.evaluate((a) => window.convertAnims(a), { clips: r2 });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/rifle2.glb', buf);
+  console.log('wrote public/models/rifle2.glb', Object.keys(r2).join(', '), (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'inspect') {
   console.log(JSON.stringify(await page.evaluate((u) => window.inspect(u), '/raw/character.fbx'), null, 1));
 } else {

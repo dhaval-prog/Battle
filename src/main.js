@@ -409,8 +409,15 @@ Promise.all([
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
   BODY ? loader.loadAsync(`/models/${BODY}${FULL ? '' : '-lite'}.glb`, setPct) : null,
-]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body]) => {
+  loader.loadAsync('/models/rifle2.glb').then((g) => g.animations).catch(() => []),
+]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2]) => {
   gltf.animations.push(...prepareProneClips(proneClips));
+  // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
+  // replace by name, and the shouldered strafes for walking sideways while aiming.
+  for (const c of rifle2) {
+    const i = gltf.animations.findIndex((a) => a.name === c.name);
+    if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
+  }
   // The CPU soldier's body: a copy of the soldier taken before the player's gear goes on, with its own
   // materials.
   const enemyBody = cloneSkinned(gltf.scene);

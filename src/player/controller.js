@@ -14,6 +14,9 @@ const SPEED = { walk: 1.71, run: 4.2, sprint: 6.2, crouch: 1.7 };
 // don't slide.
 const CLIP_SPEED = { walk: 1.9, run: 4.6, sprint: 6.6 };
 const clipScale = (clip) => { const k = clip.split('_')[0]; return CLIP_SPEED[k] && !clip.includes('crouch') ? SPEED[k] / CLIP_SPEED[k] : 1; };
+// Walking straight sideways while aiming or shooting: the shouldered strafes (rifle2.glb), at a slower
+// pace. The clips step 1.41 m/s (left) and 0.76 m/s (right); played at the pace's speed.
+const AIM_STRAFE = { speed: 1.3, left: 1.41, right: 0.76 };
 // Moving forward at an angle (up to 45° either side), the legs and hips turn into the way you go
 // and the chest twists back to where you look (see Character.hipTwist).
 const TWIST_MAX = Math.PI / 4;
@@ -353,13 +356,14 @@ export class PlayerController {
         const lad = this._ladderAt(wx, wz);
         if (lad) { this._startLadder(lad); return; }
       }
-      const speed = SPEED[gait] * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
-      root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
-      root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
-      this.solids?.push(root.position, this.crouched);
       // Direction relative to where the character faces -> which 8-way clip.
       const ang = Math.atan2(mx, my) + (this.facing - camYaw);
       dirName = DIRS[((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8];
+      const aimSide = gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && this.c.has('strafe_aim_' + dirName);
+      const speed = (aimSide ? AIM_STRAFE.speed : SPEED[gait]) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
+      root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
+      root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
+      this.solids?.push(root.position, this.crouched);
       // Forward and forward-left / forward-right: the forward clip with the hips turned that way.
       const a = Math.atan2(Math.sin(ang), Math.cos(ang));
       if (dirName.startsWith('forward')) { twist = THREE.MathUtils.clamp(-a, -TWIST_MAX, TWIST_MAX); dirName = 'forward'; }
@@ -467,8 +471,10 @@ export class PlayerController {
       }
     } else {
       clip = gait === 'crouch' ? `walk_crouching_${dirName}` : `${gait}_${dirName}`;
+      if (gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && c.has('strafe_aim_' + dirName)) clip = 'strafe_aim_' + dirName;
     }
-    if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: moving ? clipScale(clip) : clip.startsWith('walk') ? 1.15 : 1 });
+    const scale = clip.startsWith('strafe_aim_') ? AIM_STRAFE.speed / AIM_STRAFE[clip.slice(11)] : moving ? clipScale(clip) : clip.startsWith('walk') ? 1.15 : 1;
+    if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: scale });
     this.state = this.reloading ? this.reloading : clip;
   }
 
