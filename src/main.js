@@ -333,6 +333,13 @@ grenadeSolids(solids);
 // A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
 // shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
 const mapModels = new Map();
+// What the loading screen waits for (the character, its guns and clips) and the ground you stand on (the
+// houses, the forest) load first. The rest of the world (the trees, towers, poles and guard rail) waits until
+// the character is in, so it doesn't share the connection with it, and comes in behind the menu.
+let characterIn;
+const characterReady = new Promise((r) => { characterIn = r; });
+const afterCharacter = (url) => characterReady.then(() => loader.loadAsync(url));
+
 const mapModel = (url, open) => mapModels.get(url) ?? mapModels.set(url, loader.loadAsync(url).then((g) => {
   const m = g.scene;
   for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
@@ -372,7 +379,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       // Further away, the tall pine and the maple are drawn from lighter models (world/instlod.js).
       const FAR = ['tall-pine', 'maple'];
       Promise.all([...[...PINES, MAPLE].map(({ name }) => `${name}${LITE_MAP || ((name === 'pine-b' || name === 'maple') && !HIGH) ? '-lite' : ''}`), ...FAR.map((n) => `${n}-far`)]
-        .map((f) => loader.loadAsync(`/models/${f}.glb`)))
+        .map((f) => afterCharacter(`/models/${f}.glb`)))
         .then((gs) => {
           const far = Object.fromEntries(FAR.map((n, i) => [n, gs[PINES.length + 1 + i].scene]));
           lods.push(...plantTrees(scene, gs.slice(0, PINES.length).map((g) => g.scene), gs[PINES.length].scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM, far }));
@@ -395,14 +402,14 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
           density: LITE_MAP ? 0.7 : MEDIUM ? 1.3 : 1.8, reach: grassReach, blades: LITE_MAP ? 6 : MEDIUM ? 10 : 15,
         });
       }).catch((e) => console.warn('forest floor', e));
-      Promise.all(['radio', 'watch', 'water'].map((k) => loader.loadAsync(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
+      Promise.all(['radio', 'watch', 'water'].map((k) => afterCharacter(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
         .then(([radio, watch, water]) => { towers = placeTowers({ radio, watch, water }, scene, solids, spots); })
         .catch((e) => console.warn('towers', e));
       // Electric poles down the road and the guard rail round the edge stand on its ground (world/props.js).
       const ground = (px, pz) => solids.groundAt(px, pz, 30);
-      loader.loadAsync('/models/electric-pole.glb').then((p) => placePoles(p.scene, scene, solids, ground)).catch((e) => console.warn('poles', e));
+      afterCharacter('/models/electric-pole.glb').then((p) => placePoles(p.scene, scene, solids, ground)).catch((e) => console.warn('poles', e));
       layPuddles(scene, (px, pz) => solids.groundAt(px, pz, 3.2), { lite: LITE_MAP, renderer }); // wet, puddled ground where the forest meets the pine trees
-      loader.loadAsync('/models/guardrail.glb').then((p) => placeGuardrail(p.scene, scene, solids, ground)).catch((e) => console.warn('guard rail', e));
+      afterCharacter('/models/guardrail.glb').then((p) => placeGuardrail(p.scene, scene, solids, ground)).catch((e) => console.warn('guard rail', e));
     }
     m.updateMatrixWorld(true);
     if (flagColor !== null) addFlag(m, flagColor);
@@ -553,7 +560,9 @@ Promise.all([
   if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Medium' : 'Low'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
   else if (toMedium) toast('Graphics set to Medium, made for phones: full textures and shadows, smooth 60 fps. High and Low are in Settings.');
   document.getElementById('panel').classList.remove('hidden');
+  characterIn();
 }).catch((err) => {
+  characterIn(); // (the world still loads)
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
   document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;
   console.error(err);
