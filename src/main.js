@@ -22,6 +22,7 @@ import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
+import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
@@ -35,6 +36,7 @@ import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
+import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
@@ -74,8 +76,8 @@ const FULL = GFX !== 'low'; // the full textures and models (they stay compresse
 // (tools/pack-character.mjs) (the CPU soldier stays the soldier).
 const BODY = ['rock', 'twin'].includes(settings.character) ? settings.character : null;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
-// Pixels drawn per screen pixel: High on a phone 1.5 (desktop 2), Low 1. Medium starts at 1.5 and moves between
-// 1 and 1.75 to hold the frame rate (dynamicResolution, below).
+// Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75, Low 1. Medium starts at
+// 1.5; on every profile the PerformanceManager (below) moves it to hold the frame rate.
 const DPR_MAX = Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : MEDIUM ? 1.75 : 1);
 renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? 1.5 : DPR_MAX));
 renderer.setSize(innerWidth, innerHeight);
@@ -109,11 +111,12 @@ if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x97bfd8); }
 // where feet meet the ground). Rendered through a composer with MSAA.
 let composer = null;
 let ripple = null; // explosion shockwave distortion (High only)
+let aoPass = null, bloomPass = null; // (turned off by the PerformanceManager when frames are slow)
 if (HIGH) {
   const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
-  const ao = new GTAOPass(scene, camera, innerWidth, innerHeight);
+  const ao = aoPass = new GTAOPass(scene, camera, innerWidth, innerHeight);
   ao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1, scale: 1 });
   // Overlays (the grenade arc) must not cast ambient occlusion: hide them from the AO pass too.
   const hideForAo = ao._overrideVisibility.bind(ao);
@@ -124,11 +127,53 @@ if (HIGH) {
   ao.blendIntensity = 0.9;
   composer.addPass(ao);
   // Bloom: only very bright things glow (fire, muzzle flash, tracers).
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.4, 1.4));
+  composer.addPass(bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.4, 1.4));
   ripple = createRipple();
   composer.addPass(ripple.pass);
   composer.addPass(new OutputPass());
 }
+
+// The PerformanceManager (perf/PerformanceManager.js): frame times are measured while playing, and when
+// they're slow the resolution, then the quality level, come down a step at a time (and back up when there's
+// time to spare), on every profile. Quality levels, lowest first; the profile starts on its top one:
+//  0: 512 shadow map, grass to 60%, full-detail trees to 18 m and none past 95 m;
+//  1: 1024 shadow map (or the profile's, if smaller), grass to 80%, full trees to 26 m, none past 115 m;
+//  2: the profile's own shadow map and grass; full trees to 34 m (High: 45 m), the haze's end (130 m);
+//     High: bloom;
+//  3 (High only): ambient occlusion too.
+const SHADOW = HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024;
+const QUALITY = [
+  { shadow: 512, grass: 0.6, trees: { near: 18, far: 95, shadowReach: 12 } },
+  { shadow: Math.min(1024, SHADOW), grass: 0.8, trees: { near: 26, far: 115, shadowReach: 16 } },
+  { shadow: SHADOW, grass: 1, trees: { near: HIGH ? 45 : 34, far: 130, shadowReach: 22 }, bloom: true },
+  { shadow: SHADOW, grass: 1, trees: { near: 45, far: 130, shadowReach: 26 }, bloom: true, ao: true },
+];
+const quality = { grass: 1, trees: QUALITY[2].trees };
+function applyQuality(level) {
+  const q = QUALITY[level];
+  const sh = field.sun.shadow;
+  if (sh.mapSize.x !== q.shadow) { sh.mapSize.setScalar(q.shadow); sh.map?.dispose(); sh.map = null; }
+  quality.grass = q.grass;
+  quality.trees = q.trees;
+  if (aoPass) aoPass.enabled = !!q.ao;
+  if (bloomPass) bloomPass.enabled = !!q.bloom;
+}
+const perf = new PerformanceManager({
+  renderer,
+  setDpr(d) {
+    renderer.setPixelRatio(d);
+    renderer.setSize(innerWidth, innerHeight);
+    composer?.setPixelRatio(d);
+    composer?.setSize(innerWidth, innerHeight);
+  },
+  applyQuality,
+  dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: 1, dprMin: Math.min(0.75, renderer.getPixelRatio()),
+  level: HIGH ? 3 : 2,
+});
+applyQuality(perf.level);
+renderer.info.autoReset = false;
+const overlay = new URLSearchParams(location.search).has('perf') || localStorage.getItem('perfOverlay') === '1'
+  ? perfOverlay(perf, renderer, () => `trees+bushes ${lods.reduce((a, t) => a + t.drawn, 0)} (${(lods.reduce((a, t) => a + t.tris, 0) / 1000).toFixed(0)}k tris)\n`) : null;
 
 // Soft dark spot under the feet (cheap contact shadow, both qualities).
 const blob = (() => {
@@ -271,6 +316,8 @@ const solids = new Solids();
 let forestFloor = null; // the forest's floor (forestfloor.js), once it's loaded
 let towers = []; // radio mast, watch towers, water towers (towers.js)
 let grass = null; // the grass over the ground (world/grass.js)
+const grassReach = LITE_MAP ? 35 : MEDIUM ? 50 : 70;
+const lods = []; // the trees and bushes, each drawn or not by distance and view (world/instlod.js)
 // Pollen drifting in the light round the camera (world/foliage.js); none on Low graphics.
 const motes = LITE_MAP ? null : new Motes(scene, MEDIUM ? 120 : 220);
 const _gs = {};
@@ -322,8 +369,14 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       // The trees (world/tallpines.js): the pine model, and stylized broadleaf trees made in code.
       // Three pine models, a third of the pines each (PINES); pine-b's full one is heavy: High graphics only.
       // The broadleaf trees are the maple (MAPLE): its full model on High only.
-      Promise.all([...PINES, MAPLE].map(({ name }) => loader.loadAsync(`/models/${name}${LITE_MAP || ((name === 'pine-b' || name === 'maple') && !HIGH) ? '-lite' : ''}.glb`)))
-        .then((gs) => plantTrees(scene, gs.slice(0, PINES.length).map((g) => g.scene), gs[PINES.length].scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM }))
+      // Further away, the tall pine and the maple are drawn from lighter models (world/instlod.js).
+      const FAR = ['tall-pine', 'maple'];
+      Promise.all([...[...PINES, MAPLE].map(({ name }) => `${name}${LITE_MAP || ((name === 'pine-b' || name === 'maple') && !HIGH) ? '-lite' : ''}`), ...FAR.map((n) => `${n}-far`)]
+        .map((f) => loader.loadAsync(`/models/${f}.glb`)))
+        .then((gs) => {
+          const far = Object.fromEntries(FAR.map((n, i) => [n, gs[PINES.length + 1 + i].scene]));
+          lods.push(...plantTrees(scene, gs.slice(0, PINES.length).map((g) => g.scene), gs[PINES.length].scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM, far }));
+        })
         .catch((e) => console.warn('tall pines:', e));
       // Bushes (world/bushes.js) where the forest's pine cards and young trees stood, and in a ring round the
       // forest where the pine trees were.
@@ -331,7 +384,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
         ...forestBushSpots(m, fg).filter((p) => !onPad(p.x, p.z)),
         ...ringSpots().map(([px, pz]) => ({ x: px, y: solids.groundAt(px, pz, 30), z: pz, big: true })),
       ];
-      plantBushes(scene, bushAt, solids, { lite: LITE_MAP || MEDIUM });
+      lods.push(...plantBushes(scene, bushAt, solids, { lite: LITE_MAP || MEDIUM }));
       forestFloor = new ForestFloor(x, z);
       forestFloor.ready.then(() => {
         forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP, density: MEDIUM ? 0.6 : undefined, avoid: nearTowers(spots) });
@@ -339,7 +392,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
         grass = new Grass(scene, {
           ground: (px, pz) => solids.groundAt(px, pz, 30), surface: (px, pz) => forestFloor.surface(px, pz), avoid: nearTowers(spots),
           chance: (px, pz) => { const f = forestFloor.sample(px, pz, _gs); return !f.inside || f.edge < 6 ? 1 : 0.75 - 0.4 * Math.min(1, f.shade); }, // thinner on the needles under the trees
-          density: LITE_MAP ? 0.7 : MEDIUM ? 1.3 : 1.8, reach: LITE_MAP ? 35 : MEDIUM ? 50 : 70, blades: LITE_MAP ? 6 : MEDIUM ? 10 : 15,
+          density: LITE_MAP ? 0.7 : MEDIUM ? 1.3 : 1.8, reach: grassReach, blades: LITE_MAP ? 6 : MEDIUM ? 10 : 15,
         });
       }).catch((e) => console.warn('forest floor', e));
       Promise.all(['radio', 'watch', 'water'].map((k) => loader.loadAsync(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
@@ -411,6 +464,14 @@ Promise.all([
   BODY ? loader.loadAsync(`/models/${BODY}${FULL ? '' : '-lite'}.glb`, setPct) : null,
   loader.loadAsync('/models/rifle2.glb').then((g) => g.animations).catch(() => []),
 ]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2]) => {
+  // The characters' meshes come with every triangle's corners stored apart (3 vertices a triangle, none
+  // shared): join the ones that are the same in every way (position, normal, texture, bones, weights), so
+  // each is skinned once a frame instead of up to six times. It looks exactly the same.
+  for (const root of [gltf.scene, body?.scene]) root?.traverse((o) => {
+    if (!o.isSkinnedMesh || o.geometry.index) return;
+    deinterleaveGeometry(o.geometry); // (mergeVertices can't read interleaved attributes)
+    o.geometry = mergeVertices(o.geometry);
+  });
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
@@ -1454,34 +1515,12 @@ function fire(inp) {
 }
 
 function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const raw = clock.getDelta(), dt = Math.min(raw, 0.05);
+  renderer.info.reset(); // (counted over the whole frame: the composer renders several passes)
   if (!window.__pause && !paused) tick(dt); // debugging: __pause freezes the game, __game.step() advances it
-  dynamicResolution();
+  perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
+  overlay?.update();
   requestAnimationFrame(frame);
-}
-
-// Medium graphics: the resolution looks after the frame rate. Each second the frames are counted: two slow
-// seconds in a row (under 50 fps) take the resolution down a step (to 1x the screen at least); after eight
-// smooth seconds (57 fps or more), and half a minute since it last had to come down, it goes up a step again
-// (to 1.75x at most). So a phone plays smoothly in a fight and looks sharper when it has power to spare.
-const dynRes = MEDIUM ? { dpr: renderer.getPixelRatio(), last: 0, start: 0, n: 0, slow: 0, fast: 0, dropped: -1e9 } : null;
-function dynamicResolution() {
-  const d = dynRes;
-  if (!d || paused || window.__pause || mode !== 'play') { if (d) d.start = 0; return; }
-  const now = performance.now();
-  if (!d.start) { d.start = now; d.n = 0; return; }
-  d.n++;
-  if (now - d.start < 1000) return;
-  const fps = (d.n * 1000) / (now - d.start);
-  d.start = now; d.n = 0;
-  if (fps < 50) { d.slow++; d.fast = 0; } else if (fps >= 57) { d.fast++; d.slow = 0; } else d.slow = d.fast = 0;
-  let next = d.dpr;
-  if (d.slow >= 2) { next = Math.max(1, d.dpr - 0.125); d.slow = 0; d.dropped = now; } else if (d.fast >= 8 && now - d.dropped > 30000) { next = Math.min(DPR_MAX, d.dpr + 0.125); d.fast = 0; }
-  if (next !== d.dpr) {
-    d.dpr = next;
-    renderer.setPixelRatio(next);
-    renderer.setSize(innerWidth, innerHeight);
-  }
 }
 
 // Footsteps: one every stride while walking or running on the ground, sounding like what's underfoot
@@ -1532,7 +1571,8 @@ function tick(dt, render = true) {
     gunFx.update(dt, camera, hero.muzzle);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
-    grass?.update(camera);
+    if (grass) { grass.reach = grassReach * quality.grass; grass.update(camera); }
+    if (hero) for (const t of lods) t.update(camera, hero.root.position, quality.trees);
     updateFoliage(dt);
     motes?.update(dt, camera);
     for (const f of flags) f.update(dt);
@@ -1582,4 +1622,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, GFX, respawn, get enemy() { return enemy; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemy; } };

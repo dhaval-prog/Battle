@@ -12,6 +12,7 @@
 //  - tallPineTrunks(): solid posts for the trunks, at once (before the towers look for clear ground).
 //  - plantTrees(): the trees themselves; none where a tower's pad was cleared (and their posts go too).
 import * as THREE from 'three';
+import { InstancedLOD } from './instlod.js';
 import { bakedGeometry } from './geom.js';
 import { PAL, PlantBuilder, foliageMaterial, foliagePatch, rng, THIN_GLSL_SRC } from './foliage.js';
 
@@ -204,19 +205,22 @@ const PINE_KINDS = [
 ];
 
 // The trees. models: the loaded pine models' scenes (in PINES order). cleared(x, z): true where none may stand (a tower's
-// pads). maple: the loaded maple. lite: lighter dead branches (phones).
-export function plantTrees(scene, models, maple, spots, trunks, solids, cleared = () => false, { lite = false } = {}) {
+// pads). maple: the loaded maple. lite: lighter dead branches (phones). far: the lighter models seen from further
+// away ({ 'tall-pine': scene, maple: scene }; tools/simplify/pack-far.sh).
+// Returns the trees' InstancedLODs (world/instlod.js): update(camera, player, distances) each frame.
+export function plantTrees(scene, models, maple, spots, trunks, solids, cleared = () => false, { lite = false, far = {} } = {}) {
   const posts = [...trunks.children];
   const keep = spots.filter((p, i) => {
     if (!cleared(p.x, p.z)) return true;
     solids.remove(posts[i]); posts[i].removeFromParent(); // its trunk post goes too
     return false;
   });
-  const pineShapes = models.map((m, i) => i === 0 ? { ...pineShape(m), at: [], scale: 1, kind: PINES[0] }
+  const pineShapes = models.map((m, i) => i === 0 ? { ...pineShape(m), at: [], scale: 1, kind: PINES[0], far: far[PINES[0].name] && [pineShape(far[PINES[0].name])] }
     : { parts: partsShape(m, PINES[i].name), at: [], scale: 1, kind: PINES[i] });
+  const tinted = (parts) => parts.map((pt) => ({ ...pt, mat: tintLeaves(pt.mat) }));
   const shapes = [
     ...pineShapes,
-    { parts: partsShape(maple, MAPLE.name).map((pt) => ({ ...pt, mat: tintLeaves(pt.mat) })), at: [], scale: MAPLE.scale, kind: MAPLE, tint: true },
+    { parts: tinted(partsShape(maple, MAPLE.name)), at: [], scale: MAPLE.scale, kind: MAPLE, tint: true, far: far[MAPLE.name] && tinted(partsShape(far[MAPLE.name], MAPLE.name + '-far')) },
   ];
   const dead = { geo: deadBranchesGeometry(5, lite), mat: foliageMaterial({ map: null, wind: 0.1, wrap: 0.4, rim: 0.15, nearFade: 2.6, nearDark: NEAR_DARK }), m: [] };
   const r = rng(11);
@@ -233,6 +237,7 @@ export function plantTrees(scene, models, maple, spots, trunks, solids, cleared 
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   const group = new THREE.Group();
   group.name = 'tall pines';
+  const lods = [];
   for (const sh of shapes) {
     if (!sh.at.length) continue;
     const mats = [];
@@ -261,22 +266,19 @@ export function plantTrees(scene, models, maple, spots, trunks, solids, cleared 
       mats.push(M.compose(P.set(p.x, p.y - SINK, p.z), Q, S.set(h * wide, h, h * wide * (0.9 + r() * 0.2))).clone());
       if (leaf && leaf[i] < 0.02) dead.m.push(M.clone().multiply(new THREE.Matrix4().makeScale(1.2, 1, 1.2))); // its bare branches
     });
-    for (const part of sh.parts ?? [sh]) {
-      const im = new THREE.InstancedMesh(part.geo, part.mat, mats.length);
-      mats.forEach((m, i) => im.setMatrixAt(i, m));
-      if (tint) part.geo.setAttribute('iTint', new THREE.InstancedBufferAttribute(tint, 1));
-      if (leaf) {
-        part.geo.setAttribute('iLeaf', new THREE.InstancedBufferAttribute(leaf, 1));
-        im.customDepthMaterial = sh.depth;
-      }
-      // The ambient-occlusion pass draws everything with one plain material, which would bring thinned or
-      // alpha-cut needles back as a haze: the pines stay out of it.
-      if (sh.kind) im.userData.noAO = true;
-      im.castShadow = im.receiveShadow = true;
-      im.computeBoundingSphere();
-      im.userData.ghost = true; // (the trunk posts are what's solid)
-      group.add(im);
-    }
+    // Each tree drawn on its own terms (world/instlod.js): culled out of view and beyond the haze, the far
+    // model further away (where there is one), shadows from the near ones only. (Out of the ambient-
+    // occlusion pass, which would bring thinned or alpha-cut needles back as a haze; not solid: the trunk
+    // posts are what's solid.)
+    const near = sh.parts ?? [sh];
+    const levels = [{ parts: near }];
+    if (sh.far) levels.push({ parts: sh.far });
+    const attrs = {};
+    if (tint) attrs.iTint = tint;
+    if (leaf) attrs.iLeaf = leaf;
+    const lod = new InstancedLOD({ levels, matrices: mats, attrs, name: sh.kind?.name ?? 'trees' });
+    lods.push(lod);
+    group.add(lod.group);
   }
   if (dead.m.length) {
     const im = new THREE.InstancedMesh(dead.geo, dead.mat, dead.m.length);
@@ -287,5 +289,5 @@ export function plantTrees(scene, models, maple, spots, trunks, solids, cleared 
     group.add(im);
   }
   scene.add(group);
-  return keep.length;
+  return lods;
 }
