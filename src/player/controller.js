@@ -51,7 +51,7 @@ export class PlayerController {
   constructor(character, { bounds = 190 } = {}) {
     this.c = character;
     this.bounds = bounds;
-    this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, jumpHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
+    this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, jumpHeld: false, jetHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
     this.crouched = false;
     this.prone = false; // lying down (prone.js); getting down and up are one-shots (busy)
     this._proneIdle = 0; // seconds lying still (a look round now and then)
@@ -400,16 +400,22 @@ export class PlayerController {
     }
     // Jetpack: Jump held in the air thrusts up, burning fuel; landing a short burst before the ground is soft
     // (a fall counts from where it last thrusted). On the ground the tank slowly fills again.
+    // (the Jetpack button, or F: flies at once, lifting off the ground too)
     this._jetHeld = inp.jumpHeld ? this._jetHeld + dt : 0;
+    const jetOn = this.jetpack && !this.busy && !this.prone && (this._jetHeld >= JET.delay || inp.jetHeld);
+    if (jetOn && inp.jetHeld && this.grounded && this.fuel > 0 && !this.move) {
+      this.grounded = false; this.crouched = false; this.vy = Math.max(this.vy, 1.5); this._peakY = root.position.y;
+      c.play('jump_up', { fade: 0.08, once: true, timeScale: 1.4 });
+    }
     this.thrust = 0;
-    if (this.jetpack && !this.grounded && this._jetHeld >= JET.delay && this.fuel > 0 && !this.busy) {
+    if (jetOn && !this.grounded && this.fuel > 0) {
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
       const high = root.position.y - floor > JET.ceiling;
       this.vy = Math.min(this.vy + (GRAVITY + (high ? 0 : JET.lift)) * dt, (high ? 0 : JET.up) + GRAVITY * dt);
       this.fuel = Math.max(0, this.fuel - JET.burn * dt);
       this._peakY = root.position.y;
       this.thrust = 1;
-    } else if (this.jetpack && !this.grounded && this._jetHeld >= JET.delay && !this.busy && this.vy < -JET.glide) {
+    } else if (jetOn && !this.grounded && this.vy < -JET.glide) {
       this.vy = Math.min(this.vy + (GRAVITY + JET.lift) * dt, -JET.glide + GRAVITY * dt); // (gravity comes off below)
       this._peakY = root.position.y;
       this.thrust = 0.3; // sputtering

@@ -662,6 +662,7 @@ for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, 
 // ---- input: keyboard + mouse --------------------------------------------------------
 const keys = new Set();
 let jumpTouch = false; // the Jump button held (the jetpack thrusts while it is)
+let jetTouch = false; // the Jetpack button held (flies at once, from the ground too)
 const look = (dx, dy, k) => {
   if (freeLook) {
     freeYaw -= dx * k;
@@ -788,7 +789,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
   const turn = fingerLook();
-  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') jumpTouch = false; });
+  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') jumpTouch = false; if (act === 'jet') jetTouch = false; });
   btn.addEventListener('touchstart', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -816,6 +817,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'shoulder') switchShoulder();
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
     else if (act === 'swap') changeGun();
+    else if (act === 'jet') jetTouch = true;
     else { ctl.input[act] = true; if (act === 'jump') jumpTouch = true; }
   }, { passive: false });
   btn.addEventListener('touchmove', (e) => {
@@ -845,6 +847,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     if (act === 'fire') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0 && !scopeFire.pending; btn.classList.remove('on'); }
     if (act === 'fireL') scopeFireUp(btn);
     if (act === 'jump') jumpTouch = false;
+    if (act === 'jet') jetTouch = false;
     if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
     if ((act === 'aim' || act === 'sight') && pickRelease(act, btn, e.type === 'touchcancel')) return;
     if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
@@ -1158,7 +1161,7 @@ function jetSmoke(pack, dt) {
   }
   jet.was = on;
 }
-const fuelEl = document.getElementById('fuel'), fuelBar = fuelEl.querySelector('i');
+const jetBtn = document.querySelector('[data-act="jet"]'), jetRing = jetBtn.querySelector('.ring .fuel');
 const HEAL_TIME = 4; // s to put on a bandage
 const HEAL_HP = 15;
 const deathEl = document.getElementById('death');
@@ -1348,8 +1351,8 @@ document.getElementById('respawnBtn').addEventListener('click', respawn);
 function resetInput() {
   if (!ctl) return;
   if (gren.down) grenadeUp(true);
-  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jumpHeld: false, peek: 0 });
-  jumpTouch = false;
+  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jumpHeld: false, jetHeld: false, peek: 0 });
+  jumpTouch = jetTouch = false;
   peek = 0;
   setFreeLook(false);
   fireHeld.clear();
@@ -1696,6 +1699,7 @@ function updatePlay(dt) {
   inp.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
   inp.walk = keys.has('AltLeft') || keys.has('AltRight');
   inp.jumpHeld = keys.has('Space') || jumpTouch;
+  inp.jetHeld = keys.has('KeyF') || jetTouch;
   inp.peek = peek;
   if (bench?.running) driveBench(dt, inp);
 
@@ -1787,12 +1791,12 @@ function updatePlay(dt) {
   setFlames(pack, jetFx, performance.now() / 1000);
   if (pack) jetSmoke(pack, dt);
   jetSound(paused ? 0 : jetFx);
-  fuelEl.classList.toggle('show', !!pack);
+  document.body.classList.toggle('has-jet', !!pack);
   if (pack) {
-    fuelBar.style.transform = `scaleY(${ctl.fuel.toFixed(3)})`;
-    fuelEl.classList.toggle('low', ctl.fuel < 0.25);
-    fuelEl.classList.toggle('burn', jetFx > 0.1);
-  }
+    jetRing.style.strokeDashoffset = (100 - ctl.fuel * 100).toFixed(1);
+    jetBtn.classList.toggle('low', ctl.fuel < 0.25);
+    jetBtn.classList.toggle('burn', jetFx > 0.1);
+  } else jetTouch = false;
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,

@@ -653,12 +653,12 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 #pickBtn .pk-txt b { font-weight: 600; font-size: 14px; }
 #pickBtn .pk-txt small { font-size: 11px; opacity: .75; letter-spacing: .04em; text-transform: uppercase; }
 body.ads #pickBtn { display: none; }
-/* The jetpack's fuel: a tank-shaped gauge at the right edge, shown while one is worn. */
-#fuel { position: fixed; right: 14px; top: 34%; z-index: 6; display: none; flex-direction: column; align-items: center; gap: 5px; pointer-events: none; }
-#fuel.show { display: flex; }
-#fuel .fu-t { position: relative; width: 14px; height: 96px; border-radius: 8px; background: rgba(12,16,22,.55); border: 1.5px solid rgba(255,255,255,.55); overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
-#fuel .fu-t i { position: absolute; inset: 2px; border-radius: 5px; background: linear-gradient(#ffd27a, #f2a33a 55%, #e0701f); transform-origin: 50% 100%; transition: transform .08s linear; }
-#fuel b { font: 600 10px/1 system-ui, sans-serif; letter-spacing: .12em; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.7); }
-#fuel.burn .fu-t { border-color: #ffd27a; box-shadow: 0 0 10px rgba(255,180,80,.6); }
-#fuel.low .fu-t i { background: linear-gradient(#ff8a7a, #e53935); animation: fuelLow .5s ease-in-out infinite alternate; }
-@keyframes fuelLow { to { opacity: .45; } }
+/* The jetpack button: only while one is worn (body.has-jet); a ring round it shows the fuel. */
+body:not(.has-jet) .act.jet { display: none !important; }
+#layoutEditor .stage .act.jet { display: grid !important; }
+.act.jet .jet-img { width: 70%; height: 70%; object-fit: contain; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+.act.jet .ring { opacity: 1; }
+.act.jet .ring .track { stroke: rgba(255,255,255,.18); stroke-dashoffset: 0; }
+.act.jet .ring .fuel { stroke: #f2a33a; stroke-dashoffset: 0; transition: stroke-dashoffset .08s linear; }
+.act.jet.low .ring .fuel { stroke: #e53935; }
+.act.jet.burn { box-shadow: 0 0 14px rgba(255,170,60,.75), 0 2px 8px rgba(0,0,0,.45); }
