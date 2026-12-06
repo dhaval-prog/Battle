@@ -1,0 +1,129 @@
+@font-face { font-family: 'Saira Condensed'; font-weight: 600; font-display: swap; src: url(/charsel/fonts/SairaCondensed-600.woff2) format('woff2'); }
+@font-face { font-family: 'Saira Condensed'; font-weight: 800; font-display: swap; src: url(/charsel/fonts/SairaCondensed-800.woff2) format('woff2'); }
+@font-face { font-family: 'Saira Condensed'; font-weight: 900; font-display: swap; src: url(/charsel/fonts/SairaCondensed-900.woff2) format('woff2'); }
+@font-face { font-family: 'Chakra Petch'; font-weight: 400; font-display: swap; src: url(/charsel/fonts/ChakraPetch-400.woff2) format('woff2'); }
+@font-face { font-family: 'Chakra Petch'; font-weight: 600; font-display: swap; src: url(/charsel/fonts/ChakraPetch-600.woff2) format('woff2'); }
+
+@keyframes csFloat { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-10px) } }
+@keyframes csShard { 0% { transform: translate(0,0) rotate(0); opacity: 0 } 15%,85% { opacity: .8 } 100% { transform: translate(-120px,260px) rotate(220deg); opacity: 0 } }
+@keyframes csPulse { 0%,100% { box-shadow: 6px 6px 0 rgba(0,0,0,.35), 0 0 0 0 rgba(255,255,255,.55) } 50% { box-shadow: 6px 6px 0 rgba(0,0,0,.35), 0 0 0 10px rgba(255,255,255,0) } }
+@keyframes csIn { from { transform: translateX(24px); opacity: 0 } to { transform: none; opacity: 1 } }
+
+#charSelect { --snap: cubic-bezier(.2,.8,.2,1); position: fixed; inset: 0; z-index: 100; overflow: hidden; background: #2a1f6a; color: #fff;
+  font-family: 'Chakra Petch', sans-serif; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: opacity .45s; }
+#charSelect.cs-out { opacity: 0; pointer-events: none; }
+/* (beats the game's own button style, styles.css; the rules that pad a button say #charSelect too) */
+#charSelect button { font: inherit; font-size: inherit; color: inherit; border: 0; border-radius: 0; padding: 0; background: none; text-align: left; cursor: pointer; }
+.cs-bg { position: absolute; inset: 0; transition: opacity .7s; }
+.cs-scan { position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(255,255,255,.035) 0 2px, transparent 2px 6px); }
+.cs-shards { position: absolute; inset: 0; pointer-events: none; }
+.cs-shard { position: absolute; border-radius: 2px 8px; background: rgba(255,255,255,.7); animation: csShard linear infinite; }
+.cs-shard:nth-child(1){left:22%;top:-4%;width:14px;height:8px;animation-duration:9s}
+.cs-shard:nth-child(2){left:38%;top:8%;width:10px;height:6px;animation-duration:11s;animation-delay:2s}
+.cs-shard:nth-child(3){left:55%;top:-6%;width:18px;height:10px;animation-duration:13s;animation-delay:4s}
+.cs-shard:nth-child(4){left:68%;top:14%;width:8px;height:5px;animation-duration:8s;animation-delay:1s}
+.cs-shard:nth-child(5){left:84%;top:2%;width:12px;height:7px;animation-duration:12s;animation-delay:6s}
+.cs-shard:nth-child(6){left:47%;top:30%;width:9px;height:5px;animation-duration:10s;animation-delay:3s}
+.cs-shard:nth-child(7){left:30%;top:40%;width:11px;height:6px;animation-duration:14s;animation-delay:5s}
+.cs-shards.few .cs-shard:nth-child(n+5) { display: none; }
+
+.cs-stage { position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%; }
+.cs-stage[hidden] { display: none; }
+.cs-desk { width: 1280px; height: 720px; }
+.cs-mob { width: 390px; height: 844px; display: flex; flex-direction: column; }
+.cs-title { font: italic 900 38px/1 'Saira Condensed', sans-serif; letter-spacing: .06em; color: var(--ink); transition: color .6s; }
+.cs-desk > .cs-title { position: absolute; left: 28px; top: 26px; }
+.cs-name { position: absolute; left: 14px; top: 78px; writing-mode: vertical-rl; font: italic 900 132px/.9 'Saira Condensed', sans-serif; letter-spacing: .02em;
+  transition: opacity .45s, transform .6s var(--snap); pointer-events: none; white-space: nowrap; }
+.cs-hero { position: absolute; left: 180px; top: 8px; width: 600px; height: 548px; transition: opacity .5s, transform .7s var(--snap); pointer-events: none; }
+.cs-bob { position: absolute; inset: 0; animation: csFloat 5s ease-in-out infinite; }
+.cs-bob img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 18px 24px rgba(0,0,0,.28)); }
+
+.cs-panel { position: absolute; left: 808px; top: 28px; width: 444px; display: flex; flex-direction: column; gap: 14px; animation: csIn .6s var(--snap) both; }
+.cs-row1 { display: flex; align-items: center; justify-content: space-between; }
+.cs-tag { background: linear-gradient(90deg,#fff 60%,rgba(255,255,255,0)); color: var(--btn); font: italic 900 22px/1.3 'Saira Condensed', sans-serif; padding: 2px 60px 2px 12px; transform: skewX(-8deg); transition: color .6s; white-space: nowrap; }
+.cs-tag.off { background: none; color: #fff; outline: 2px solid rgba(255,255,255,.55); outline-offset: -2px; padding: 2px 14px; font-size: 18px; }
+.cs-role { font: 800 18px 'Saira Condensed', sans-serif; letter-spacing: .08em; }
+.cs-lv { display: flex; align-items: center; gap: 12px; }
+.cs-lv b { font: 800 24px/1 'Saira Condensed', sans-serif; } .cs-lv small { font-size: 14px; }
+.cs-xp { flex: 1; height: 8px; background: var(--panel); transition: background .6s; }
+.cs-xp i { display: block; height: 100%; background: var(--bar); transition: width .8s var(--snap), background .6s; }
+.cs-desc { margin: 0; font-size: 14px; line-height: 1.55; color: #f1efff; min-height: 43px; }
+.cs-stat { display: flex; justify-content: space-between; align-items: center; background: var(--panel); transition: background .6s; padding: 10px 16px; }
+.cs-stats { display: flex; flex-direction: column; gap: 6px; }
+.cs-stat span { font: 600 17px 'Saira Condensed', sans-serif; letter-spacing: .08em; }
+.cs-stat em { font-style: normal; font-weight: 600; font-size: 15px; }
+.cs-stat strong { font: 800 22px/1 'Saira Condensed', sans-serif; }
+.cs-lo-h { font: 800 15px 'Saira Condensed', sans-serif; letter-spacing: .14em; margin-top: 4px; }
+.cs-lo { display: flex; gap: 22px; }
+.cs-lo > div { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.cs-hex { width: 96px; height: 96px; clip-path: polygon(25% 3%,75% 3%,100% 50%,75% 97%,25% 97%,0 50%); background: var(--panel); transition: background .6s;
+  display: grid; place-items: center; position: relative; }
+.cs-hex::before { content: ''; position: absolute; inset: 0; clip-path: inherit; box-shadow: inset 0 0 0 2px rgba(255,255,255,.2); background: linear-gradient(160deg, rgba(255,255,255,.14), transparent 60%); }
+.cs-hex svg { width: 74px; height: 28px; fill: #fff; filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
+.cs-hex img { width: 46px; height: 46px; object-fit: contain; filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
+
+.cs-cta { background: #fff !important; color: var(--btn) !important; font: italic 900 24px/1.4 'Saira Condensed', sans-serif !important; letter-spacing: .04em;
+  box-shadow: 6px 6px 0 rgba(0,0,0,.35); transition: transform .15s, color .6s; white-space: nowrap; }
+.cs-cta.pulse { animation: csPulse 1.8s ease-in-out infinite; }
+#charSelect .cs-desk .cs-cta { position: absolute; right: 28px; top: 492px; padding: 4px 34px; text-align: center; transform: skewX(-8deg); }
+.cs-desk .cs-cta:hover { transform: skewX(-8deg) translateY(-3px); }
+.cs-desk .cs-cta:active { transform: skewX(-8deg) translateY(2px); }
+
+.cs-roster { display: flex; gap: 10px; }
+.cs-desk .cs-roster { position: absolute; left: 24px; right: 0; bottom: 16px; padding-top: 14px; overflow: hidden; -webkit-mask-image: linear-gradient(90deg,#000 82%,transparent); mask-image: linear-gradient(90deg,#000 82%,transparent); }
+.cs-card { flex: 0 0 auto; width: 140px; height: 150px; display: flex; flex-direction: column; text-align: left; outline: 2px solid transparent; outline-offset: -2px;
+  transition: transform .25s var(--snap), background .5s; }
+.cs-card.sel { outline-color: #fff; transform: translateY(-10px); }
+.cs-desk .cs-card[data-i]:not(.sel):hover { transform: translateY(-8px); }
+.cs-ct { display: flex; justify-content: space-between; padding: 4px 8px; font: 800 15px 'Saira Condensed', sans-serif; }
+.cs-thumb { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.cs-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
+.cs-cb { padding: 5px 8px 7px; display: flex; flex-direction: column; gap: 5px; font: 800 15px 'Saira Condensed', sans-serif; letter-spacing: .06em; }
+.cs-cxp { height: 3px; background: rgba(0,0,0,.3); } .cs-cxp i { display: block; width: 12%; height: 100%; background: var(--bar); }
+.cs-locked { align-items: center; justify-content: center; gap: 8px; background: var(--lock); outline: 1px dashed rgba(255,255,255,.3); outline-offset: -1px; transition: background .6s; }
+.cs-locked span { font: 800 15px 'Saira Condensed', sans-serif; letter-spacing: .08em; color: #e4e0ff; }
+.cs-locked small { font-size: 11px; color: #bdb6ec; }
+.cs-lock { width: 22px; height: 16px; border: 2px solid #cfc9f5; border-radius: 3px; position: relative; margin-top: 10px; }
+.cs-lock::before { content: ''; position: absolute; left: 3px; top: -12px; width: 12px; height: 12px; border: 2px solid #cfc9f5; border-bottom: 0; border-radius: 8px 8px 0 0; box-sizing: border-box; width: 16px; left: 1px; }
+
+/* mobile */
+.cs-mhead { position: relative; display: flex; justify-content: space-between; align-items: flex-end; padding: 54px 20px 6px; }
+.cs-mhead .cs-title { font-size: 26px; }
+.cs-count { font: 800 15px 'Saira Condensed', sans-serif; letter-spacing: .08em; }
+.cs-mhero { position: relative; height: 346px; flex: 0 0 auto; }
+.cs-mhero .cs-name { left: 6px; top: 8px; font-size: 74px; }
+.cs-mhero .cs-hero { left: 78px; top: 0; right: 0; bottom: 0; width: auto; height: auto; }
+.cs-minfo { position: relative; padding: 28px 20px 0; display: flex; flex-direction: column; gap: 10px; animation: csIn .6s var(--snap) both; }
+.cs-mrow { display: flex; align-items: center; gap: 10px; }
+.cs-mrow .cs-tag { font-size: 16px; padding: 1px 12px; background: #fff; }
+.cs-mrow .cs-tag.off { background: none; font-size: 14px; padding: 1px 10px; }
+.cs-mlv { font: 800 16px 'Saira Condensed', sans-serif; white-space: nowrap; }
+.cs-mrow .cs-xp { height: 6px; }
+.cs-mob .cs-desc { font-size: 13px; line-height: 1.5; min-height: 39px; }
+.cs-chips { display: flex; gap: 6px; }
+.cs-chips span { background: var(--panel); transition: background .6s; padding: 6px 10px; font-size: 12px; font-weight: 600; }
+.cs-mob .cs-roster { position: relative; gap: 9px; overflow-x: auto; padding: 22px 20px 10px; scrollbar-width: none; }
+.cs-mob .cs-roster::-webkit-scrollbar { display: none; }
+.cs-mob .cs-card { width: 84px; height: 110px; }
+.cs-mob .cs-card.sel { transform: translateY(-6px); }
+.cs-mob .cs-ct { padding: 2px 6px; font-size: 12px; }
+.cs-mob .cs-cb { padding: 3px 6px 5px; font-size: 12px; }
+.cs-mob .cs-locked span { font-size: 12px; letter-spacing: .06em; }
+.cs-mfoot { position: relative; margin-top: auto; padding: 0 20px 34px; }
+#charSelect .cs-mob .cs-cta { text-align: center; width: 100%; height: 54px; font-size: 22px !important; box-shadow: 5px 5px 0 rgba(0,0,0,.35); }
+.cs-mob .cs-cta:active { transform: translateY(2px); }
+.cs-mhero .cs-bob img { object-position: 50% 100%; }
+/* the cyborg's drawn art is wide: give it a bigger box (head to knee, faded at the bottom) */
+.cs-hero:has(.cs-k-cyborg) { left: 84px; top: 0; width: 716px; height: 560px; }
+.cs-mhero .cs-hero:has(.cs-k-cyborg) { left: -2px; right: auto; top: auto; bottom: 0; width: 400px; height: 313px; }
+.cs-mhero .cs-name { z-index: 1; text-shadow: 0 4px 18px rgba(20,10,60,.35); }
+/* pop-out card art: the whole upper body, fist and hand reaching past the card's edges */
+.cs-thumb.cs-pop { overflow: visible; z-index: 2; }
+.cs-thumb.cs-pop img { inset: auto; left: -22px; bottom: -14px; top: auto; width: 196px; height: auto; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0,0,0,.35)); }
+.cs-mob .cs-thumb.cs-pop img { left: -19px; width: 122px; bottom: -8px; }
+.cs-card { position: relative; }
+.cs-card:has(.cs-pop) { z-index: 2; }
+.cs-desk .cs-roster { left: 0; padding-left: 24px; padding-top: 30px; }
+.cs-mob .cs-roster { padding-top: 34px; margin-top: -12px; }
+.cs-cb, .cs-mob .cs-card > span { position: relative; z-index: 3; }
