@@ -225,6 +225,11 @@ export class Character {
     }
     if (style === 'cartoon' || style === 'outline') cartoon(this.root, { cel: style === 'cartoon' });
     if (pants) tintPants(this.root, pants); // (opts.pants: player/pants.js)
+    // Hair, lashes and other cut-out cards: soft edges instead of stair-steps (where the picture is
+    // smoothed with several samples a pixel, which is most of the time; elsewhere it changes nothing).
+    this.root.traverse((o) => {
+      if (o.isMesh && !o.userData.outline) for (const m of [].concat(o.material)) if (m.alphaTest > 0 && !m.transparent) m.alphaToCoverage = true;
+    });
   }
 
   // Where the grenade leaves the right hand in the throw, relative to the

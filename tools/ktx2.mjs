@@ -36,11 +36,12 @@ function slotsOf(doc, tex) {
 }
 
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
-const MODE = process.env.KTX2_MODE ?? 'etc1s'; // etc1s | mixed (UASTC normal maps) | uastc
+const MODE = process.env.KTX2_MODE ?? 'etc1s'; // etc1s | mixed (UASTC normal maps) | color (UASTC colour pictures) | uastc
+const RDO = process.env.KTX2_RDO ? +process.env.KTX2_RDO : null; // UASTC size reduction (higher: smaller file, a little less detail)
 const QUALITY = +(process.env.KTX2_QUALITY ?? 255); // ETC1S quality 1-255
 const SKIP = process.env.KTX2_SKIP ? new RegExp(process.env.KTX2_SKIP, 'i') : null; // texture names to leave as they are
-const opts = (normal, srgb) => (MODE === 'uastc' || (MODE === 'mixed' && normal)
-  ? { isUASTC: true, needSupercompression: true, generateMipmap: true, isNormalMap: normal, isPerceptual: srgb, isSetKTX2SRGBTransferFunc: srgb, uastcLDRQualityLevel: 2, enableRDO: true, rdoQualityLevel: normal ? 0.5 : 1, imageDecoder }
+const opts = (normal, srgb) => (MODE === 'uastc' || (MODE === 'mixed' && normal) || (MODE === 'color' && srgb)
+  ? { isUASTC: true, needSupercompression: true, generateMipmap: true, isNormalMap: normal, isPerceptual: srgb, isSetKTX2SRGBTransferFunc: srgb, uastcLDRQualityLevel: 2, enableRDO: true, rdoQualityLevel: RDO ?? (normal ? 0.5 : 1), imageDecoder }
   : { isUASTC: false, qualityLevel: QUALITY, compressionLevel: 2, generateMipmap: true, isNormalMap: normal, isPerceptual: srgb, isSetKTX2SRGBTransferFunc: srgb, imageDecoder });
 for (const file of process.argv.slice(2)) {
   const t0 = Date.now(), before = statSync(file).size;
