@@ -212,7 +212,7 @@ test('room: what a player wears is checked and shared in the snapshot', () => {
   r.receive(p.id, st(s0, { hm: 'helmet3', ar: 'armor6' }));
   assert.deepEqual(r.snapshot().pl[0].slice(13), ['helmet3', 'armor6']);
   r.tick(50);
-  r.receive(p.id, st(s0, { hm: 'helmet1', ar: '<b>' }));
+  r.receive(p.id, st(s0, { hm: 'helmet1', ar: 'armor1' }));
   assert.deepEqual(r.snapshot().pl[0].slice(13), [null, null]);
   r.tick(50);
   r.receive(p.id, st(s0, { hm: 'helmet8' }));

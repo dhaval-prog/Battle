@@ -19,7 +19,7 @@
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { MAX_PLAYERS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
-const HELMET = /^helmet[2368]$/, ARMOR = /^armor[1-6]$/; // (world/gearDrops.js GEAR)
+const HELMET = /^helmet[2368]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
 const HISTORY_MS = 1000; // positions kept for looking back
 const GRENADES = 4; // a life
