@@ -382,7 +382,8 @@ body.online .toast { top: calc(56px + env(safe-area-inset-top)); }
 .fullmap .fm-close { position: absolute; right: calc(12px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); width: 46px; height: 46px; min-height: 0 !important; padding: 0 !important; border-radius: 12px; font-size: 20px; background: rgba(15,20,15,.8); color: #fff; }
 .fullmap .fm-zoom { position: absolute; right: calc(12px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
 .fullmap .fm-zoom button { width: 46px; height: 46px; min-height: 0 !important; padding: 0 !important; border-radius: 12px; font-size: 22px; font-weight: 700; background: rgba(15,20,15,.8); color: #fff; }
-.fullmap .fm-help { position: absolute; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 6px 12px; border-radius: 8px; background: rgba(0,0,0,.5); color: rgba(255,255,255,.85); font: 600 12px system-ui, sans-serif; pointer-events: none; white-space: nowrap; }
+.fullmap .fm-help.gone { opacity: 0; }
+.fullmap .fm-help { transition: opacity .6s; position: absolute; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 6px 12px; border-radius: 8px; background: rgba(0,0,0,.5); color: rgba(255,255,255,.85); font: 600 12px system-ui, sans-serif; pointer-events: none; white-space: nowrap; }
 body.editing-layout .minimap, body.editing-layout .compass { visibility: hidden; }
 
 /* Battle royale: armour, players left and kills, the zone's timer, the end of the match (game/*.js). */

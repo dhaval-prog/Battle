@@ -156,7 +156,7 @@ function zoneRings(g, zone, toX, toY, k) {
 
 // ---------------------------------------------------------------------------------------------------------
 export function createMaps({ trees = [], root, onOpen } = {}) {
-  const pic = drawMapPicture({ trees });
+  let pic = drawMapPicture({ trees });
   const el = (tag, cls, parent = root) => { const e = document.createElement(tag); if (cls) e.className = cls; parent.appendChild(e); return e; };
 
   // Minimap (a button: opens the full map).
@@ -192,6 +192,7 @@ export function createMaps({ trees = [], root, onOpen } = {}) {
     const r = fit(mc, w, h), g = mg;
     const R = w / 2, k = R / MINI_RANGE; // css px per metre
     g.setTransform(r, 0, 0, r, 0, 0);
+    g.lineJoin = 'round';
     g.clearRect(0, 0, w, h);
     g.save();
     g.beginPath(); g.arc(R, R, R - 1, 0, TAU); g.clip();
@@ -225,6 +226,7 @@ export function createMaps({ trees = [], root, onOpen } = {}) {
     if (!w) return;
     const r = fit(cc, w, h), g = cg;
     g.setTransform(r, 0, 0, r, 0, 0);
+    g.lineJoin = 'round';
     g.clearRect(0, 0, w, h);
     const span = (110 * Math.PI) / 180, k = w / span, deg = (me.b * 180) / Math.PI;
     g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -268,6 +270,7 @@ export function createMaps({ trees = [], root, onOpen } = {}) {
     if (!w) return;
     const r = fit(fc, w, h), g = fg;
     g.setTransform(r, 0, 0, r, 0, 0);
+    g.lineJoin = 'round';
     g.fillStyle = '#26301f'; g.fillRect(0, 0, w, h);
     g.imageSmoothingEnabled = view.k * r < PX * 1.5;
     g.drawImage(pic, sx(MAP_BOX.x0), sy(MAP_BOX.z0), (pic.width / PX) * view.k, (pic.height / PX) * view.k);
@@ -306,11 +309,12 @@ export function createMaps({ trees = [], root, onOpen } = {}) {
     g.font = '600 10px system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(`${m} m`, 22, h - 24);
   }
 
+  let helpT = 0;
   function setOpen(v) {
     if (v === open) return;
     open = v;
     full.classList.toggle('hidden', !open);
-    if (open) { view.x = me.x; view.z = me.z; view.k = 0; clampView(); view.k = Math.max(view.k, minK() * 1.6); clampView(); drawFull(); }
+    if (open) { help.classList.remove('gone'); clearTimeout(helpT); helpT = setTimeout(() => help.classList.add('gone'), 5000); view.x = me.x; view.z = me.z; view.k = 0; clampView(); view.k = Math.max(view.k, minK() * 1.6); clampView(); drawFull(); }
     onOpen?.(open);
   }
 
@@ -369,7 +373,9 @@ export function createMaps({ trees = [], root, onOpen } = {}) {
   full.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
 
   return {
-    picture: pic,
+    get picture() { return pic; },
+    // Draw the map picture again with these trees (the forest's own are placed once its models load).
+    setTrees(t) { pic = drawMapPicture({ trees: t }); },
     get open() { return open; },
     setOpen,
     toggle() { setOpen(!open); },

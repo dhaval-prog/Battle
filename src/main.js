@@ -419,6 +419,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       // Verdant Ridge's own trees round the districts (world/ridge/plan.js treeSpots) join the forest's.
       { const r = RIDGE.rng(5); for (const t of ridge.trees) pines.push({ ...t, model: t.broad ? undefined : Math.floor(r() * PINES.length) }); }
       const trunks = tallPineTrunks(pines, solids);
+      maps.setTrees(pines); // (the map picture with the forest's trees too)
       const spots = findTowerSpots(solids, (px, pz) => solids.groundAt(px, pz, 30));
       levelGround(fg, solids, spots);
       const lv = m.getObjectByName('leaves');
