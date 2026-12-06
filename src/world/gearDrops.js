@@ -5,27 +5,30 @@
 import * as THREE from 'three';
 import { fitGear, characterMeshes, headUnderHelmet } from '../player/fitprofile.js';
 import { useDualQuatSkinning } from '../player/dqskin.js';
+import { makeJetpack, attachJetpack } from './jetpack.js';
 
 export const GEAR = [
   // (helmets 1, 3, 4, 5, 7 and 9 of the release were taken out; the ids of the others stay as they were)
   ...[2, 6, 8].map((n, i) => ({ id: `helmet${n}`, kind: 'helmet', name: `Helmet ${i + 1}` })),
   // (armour 1 was taken out too)
   ...[2, 3, 4, 5, 6].map((n, i) => ({ id: `armor${n}`, kind: 'armor', name: `Armor ${i + 1}` })),
+  { id: 'jetpack', kind: 'jetpack', name: 'Jetpack' }, // (world/jetpack.js: made in code, not a model file)
 ];
 export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));
 const REACH = 1.7; // m: how close to an item the Pick up button shows
-const SIZE = { helmet: 0.3, armor: 0.62 }; // m: the item's largest side, lying on the ground
+const SIZE = { helmet: 0.3, armor: 0.62, jetpack: 0.56 }; // m: the item's largest side, lying on the ground
 
 // Each item's model, loaded once (and shared by the ground copies and everyone who wears it).
 const models = new Map();
 export function loadGear(loader, id) {
+  if (!models.has(id) && id === 'jetpack') models.set(id, Promise.resolve(makeJetpack()));
   if (!models.has(id)) models.set(id, loader.loadAsync(`/models/gear/${id}.glb`).then((g) => g.scene));
   return models.get(id);
 }
 
 // What a character (player/character.js; charId: its body, 'cyborg' | 'sayan' | 'soldier') wears, and putting it on.
 export function createWearer(character, charId) {
-  const worn = { helmet: null, armor: null }; // { id, mesh }
+  const worn = { helmet: null, armor: null, jetpack: null }; // { id, mesh }
   const heads = (character._headMeshes ?? []).slice(); // the head's own meshes (face, eyes, hair)
   const meshes = characterMeshes(character.model).all; // (every mesh of the body: the head may be in any)
   const draw = (m, geo) => {
@@ -53,9 +56,9 @@ export function createWearer(character, charId) {
     wear(id, scene) {
       const kind = GEAR_BY_ID[id]?.kind;
       if (!kind) return undefined;
-      const mesh = fitGear(charId, character.model, id, kind, scene);
+      const mesh = kind === 'jetpack' ? attachJetpack(charId, character.model, scene) : fitGear(charId, character.model, id, kind, scene);
       if (!mesh) return undefined;
-      for (const m of [].concat(mesh.material)) useDualQuatSkinning(m);
+      if (kind !== 'jetpack') for (const m of [].concat(mesh.material)) useDualQuatSkinning(m);
       const old = worn[kind];
       old?.mesh.removeFromParent();
       worn[kind] = { id, mesh };
@@ -85,7 +88,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     const g = it.gear.clone();
     const box = new THREE.Box3().setFromObject(g), s = box.getSize(new THREE.Vector3());
     g.scale.setScalar(SIZE[it.def.kind] / Math.max(s.x, s.y, s.z));
-    g.position.set(x, groundAt(x, z) + 0.01, z);
+    g.position.set(x, groundAt(x, z) + 0.01 - (it.def.kind === 'jetpack' ? box.min.y * g.scale.x : 0), z); // (the jetpack's middle is its origin)
     g.rotation.y = Math.random() * Math.PI * 2;
     g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     scene.add(g);

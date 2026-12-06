@@ -43,7 +43,8 @@ import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { play } from './fx/audio.js';
+import { play, jetSound } from './fx/audio.js';
+import { setFlames } from './world/jetpack.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
@@ -489,6 +490,7 @@ Promise.all([
     scene, loader, hero, charId: BODY ?? 'soldier', button: document.getElementById('pickBtn'),
     groundAt: (x, z) => solids.groundAt(x, z, 5),
     places: GEAR.map((g, i) => {
+      if (g.kind === 'jetpack') return [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]; // just ahead
       const helm = g.kind === 'helmet', n = GEAR.filter((x) => x.kind === g.kind).length, k = GEAR.filter((x, j) => j < i && x.kind === g.kind).length;
       const a = SPAWN.facing + Math.PI + (k / n) * Math.PI * 2 + (helm ? 0 : 0.5), r = helm ? 5 : 8.5;
       return [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r];
@@ -558,6 +560,7 @@ let pitch = 0.03; // + = looking down
 let freeLook = false, freeYaw = 0, freePitch = 0, freeK = 0;
 
 function setMode(m) {
+  jetSound(0);
   if (!hero) return;
   mode = m;
   document.body.classList.toggle('playing', m === 'play');
@@ -622,6 +625,7 @@ const exitBtn = document.getElementById('exitBtn');
 const exitNote = document.getElementById('exitNote');
 let exitArmed = 0;
 function setPaused(on) {
+  if (on) jetSound(0);
   paused = on;
   pauseEl.classList.toggle('hidden', !on);
   exitBtn.classList.remove('confirm');
@@ -656,6 +660,7 @@ for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, 
 
 // ---- input: keyboard + mouse --------------------------------------------------------
 const keys = new Set();
+let jumpTouch = false; // the Jump button held (the jetpack thrusts while it is)
 const look = (dx, dy, k) => {
   if (freeLook) {
     freeYaw -= dx * k;
@@ -782,7 +787,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
   const turn = fingerLook();
-  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); });
+  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') jumpTouch = false; });
   btn.addEventListener('touchstart', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -810,7 +815,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'shoulder') switchShoulder();
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
     else if (act === 'swap') changeGun();
-    else ctl.input[act] = true;
+    else { ctl.input[act] = true; if (act === 'jump') jumpTouch = true; }
   }, { passive: false });
   btn.addEventListener('touchmove', (e) => {
     e.preventDefault();
@@ -838,6 +843,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     lastButtonTouch = performance.now();
     if (act === 'fire') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0 && !scopeFire.pending; btn.classList.remove('on'); }
     if (act === 'fireL') scopeFireUp(btn);
+    if (act === 'jump') jumpTouch = false;
     if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
     if ((act === 'aim' || act === 'sight') && pickRelease(act, btn, e.type === 'touchcancel')) return;
     if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
@@ -1084,6 +1090,8 @@ function blowUpInHand() {
 const vitals = new Vitals();
 const hud = createHud();
 let gearDrops = null; // helmets and armour on the ground (world/gearDrops.js)
+let jetFx = 0; // the jetpack's flames, easing after the thrust (0-1)
+const fuelEl = document.getElementById('fuel'), fuelBar = fuelEl.querySelector('i');
 const HEAL_TIME = 4; // s to put on a bandage
 const HEAL_HP = 15;
 const deathEl = document.getElementById('death');
@@ -1273,7 +1281,8 @@ document.getElementById('respawnBtn').addEventListener('click', respawn);
 function resetInput() {
   if (!ctl) return;
   if (gren.down) grenadeUp(true);
-  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, peek: 0 });
+  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jumpHeld: false, peek: 0 });
+  jumpTouch = false;
   peek = 0;
   setFreeLook(false);
   fireHeld.clear();
@@ -1619,6 +1628,7 @@ function updatePlay(dt) {
   inp.moveY = my;
   inp.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
   inp.walk = keys.has('AltLeft') || keys.has('AltRight');
+  inp.jumpHeld = keys.has('Space') || jumpTouch;
   inp.peek = peek;
   if (bench?.running) driveBench(dt, inp);
 
@@ -1703,6 +1713,18 @@ function updatePlay(dt) {
   const swapTo = hero.backGun?.userData.gun === 'pistol' ? 'Pistol' : 'Thompson';
   if (swapLbl && swapLbl.textContent !== swapTo) swapLbl.textContent = swapTo;
   gearDrops?.update(vitals.hp <= 0);
+  // The jetpack: flames and roar while it thrusts, and its fuel gauge while it's worn.
+  const pack = gearDrops?.worn.jetpack?.mesh;
+  ctl.jetpack = !!pack;
+  jetFx += ((ctl.thrust ?? 0) - jetFx) * (1 - Math.exp(-(ctl.thrust ? 18 : 10) * dt));
+  setFlames(pack, jetFx, performance.now() / 1000);
+  jetSound(paused ? 0 : jetFx);
+  fuelEl.classList.toggle('show', !!pack);
+  if (pack) {
+    fuelBar.style.transform = `scaleY(${ctl.fuel.toFixed(3)})`;
+    fuelEl.classList.toggle('low', ctl.fuel < 0.25);
+    fuelEl.classList.toggle('burn', jetFx > 0.1);
+  }
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
