@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ktx2Loader } from './textures.js';
+import { createGearDrops, GEAR } from './world/gearDrops.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
@@ -430,6 +431,17 @@ Promise.all([
   });
   setEnemyCount(settings.bots);
   makeRemote = (id, name) => new RemotePlayer({ scene: enemyBody(), animations: gltf.animations }, { gun }, id, name);
+  // Helmets and body armour lying around the start (world/gearDrops.js): walk up to one and tap Pick up.
+  // Two rings round the start, helmets nearer, armour a little further out.
+  gearDrops = createGearDrops({
+    scene, loader, hero, button: document.getElementById('pickBtn'),
+    groundAt: (x, z) => solids.groundAt(x, z, 5),
+    places: GEAR.map((g, i) => {
+      const helm = g.kind === 'helmet', k = helm ? i : i - 9, n = helm ? 9 : 6;
+      const a = SPAWN.facing + Math.PI + (k / n) * Math.PI * 2 + (helm ? 0 : 0.5), r = helm ? 5 : 8.5;
+      return [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r];
+    }),
+  });
   if (ROOM_AT_START) startOnline(ROOM_AT_START);
   grenades.onExplode = (at) => {
     if (online) online.send({ t: 'boom', at: [at.x, at.y, at.z].map((n) => Math.round(n * 100) / 100) }); // (the server works out who it hurts)
@@ -1018,6 +1030,7 @@ function blowUpInHand() {
 // ---- health -------------------------------------------------------------------------------
 const vitals = new Vitals();
 const hud = createHud();
+let gearDrops = null; // helmets and armour on the ground (world/gearDrops.js)
 const HEAL_TIME = 4; // s to put on a bandage
 const HEAL_HP = 15;
 const deathEl = document.getElementById('death');
@@ -1636,6 +1649,7 @@ function updatePlay(dt) {
   // The Change gun button names the gun it changes to.
   const swapTo = hero.backGun?.userData.gun === 'pistol' ? 'Pistol' : 'Thompson';
   if (swapLbl && swapLbl.textContent !== swapTo) swapLbl.textContent = swapTo;
+  gearDrops?.update(vitals.hp <= 0);
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
@@ -2061,4 +2075,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { get gearDrops() { return gearDrops; }, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
