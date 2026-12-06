@@ -48,7 +48,7 @@ export const CHARACTER_FIT = {
 // Per item (by its id: 'helmet2', 'armor3', ...).
 export const GEAR_FIT = {
 };
-// Per character × item ('soldier|helmet3').
+// Per character × item ('soldier|helmet6').
 export const PAIR_FIT = {};
 
 const merge = (a, b) => {

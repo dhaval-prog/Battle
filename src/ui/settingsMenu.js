@@ -3,7 +3,7 @@
 import { settings, saveSettings, SCOPE_MATCH } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
-export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots } = {}) {
+export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolution } = {}) {
   const btn = document.getElementById('settingsBtn');
   const sheet = document.getElementById('settings');
   const opts = sheet.querySelectorAll('[data-graphics]');
@@ -37,6 +37,32 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots } = {})
       setTimeout(() => location.reload(), 150);
     });
   });
+
+  // Resolution: Auto, or one of the sizes this screen can show (resolution.options(): [{ value, name, size }]);
+  // applies straight away (resolution.apply()). The list is made again when the screen turns or resizes.
+  const resSeg = sheet.querySelector('#resSeg');
+  const drawRes = () => {
+    if (!resolution || !resSeg) return;
+    const opts = resolution.options();
+    if (settings.resolution !== 'auto' && !opts.some((o) => o.value === settings.resolution)) settings.resolution = 'auto';
+    resSeg.replaceChildren(...opts.map((o) => {
+      const b = document.createElement('button');
+      b.dataset.res = String(o.value);
+      b.classList.toggle('active', o.value === settings.resolution);
+      b.innerHTML = `${o.name}<small>${o.size}</small>`;
+      b.addEventListener('click', () => {
+        settings.resolution = o.value;
+        saveSettings();
+        resolution.apply();
+        drawRes();
+      });
+      return b;
+    }));
+  };
+  drawRes();
+  addEventListener('resize', () => { if (!sheet.classList.contains('hidden')) drawRes(); });
+  btn.addEventListener('click', drawRes);
+  document.getElementById('pauseSettings')?.addEventListener('click', drawRes);
 
   // Camera: applies straight away, no reload.
   const cams = sheet.querySelectorAll('[data-camera]');
