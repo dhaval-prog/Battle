@@ -2,7 +2,7 @@
 // draining away), supply counts, ammo, the red low-health glow,
 // hit-direction arcs round the crosshair, and button states (reload and
 // bandage progress rings, grenade countdown).
-import { MAX_HP, MAG } from '../player/vitals.js';
+import { MAX_HP, MAG, GUN_AMMO } from '../player/vitals.js';
 
 export function createHud() {
   const q = (s) => document.querySelector(s);
@@ -28,6 +28,10 @@ export function createHud() {
       arcTicks.appendChild(l);
     }
   };
+  // Inventory slots (guns, grenades, first aid) over the health bar.
+  const inv = q('#inv'), slots = {};
+  inv?.querySelectorAll('.slot').forEach((el) => { slots[el.dataset.slot] = el; });
+  const invFill = slots.heal?.querySelector('.fill');
   const btn = (a) => q(`#actions [data-act="${a}"]`);
   const reloadBtn = btn('reload'), grenBtn = btn('grenade'), healBtn = btn('heal');
   const grenCnt = grenBtn.querySelector('.cnt');
@@ -117,8 +121,27 @@ export function createHud() {
 
       // Switches that stay on look switched on.
       btn('aim').classList.toggle('on', !!s.aimOn);
-      btn('crouch').classList.toggle('on', !!s.crouchOn);
-      btn('prone')?.classList.toggle('on', !!s.proneOn);
+      const cb = btn('crouch');
+      cb.classList.toggle('on', !!s.crouchOn || !!s.proneOn);
+      cb.classList.toggle('prone', !!s.proneOn);
+
+      // Inventory: the gun in the hands is picked out; a gun's count is all its rounds (magazine and carried).
+      if (inv && s.inv) {
+        for (const g of ['tommy', 'pistol']) {
+          const el = slots[g];
+          const a = g === v.gun ? v : v.stash?.[g] ?? GUN_AMMO[g];
+          text(`[data-ammo="${g}"]`, String(a.mag + a.reserve));
+          el.classList.toggle('sel', s.inv.hand === g);
+          el.classList.toggle('gone', !s.inv.has(g));
+          el.classList.toggle('dry', a.mag + a.reserve === 0);
+          if (g === v.gun) el.classList.toggle('low', v.mag > 0 && v.mag <= v.magSize * 0.3);
+        }
+        slots.grenade.classList.toggle('dry', v.grenades === 0);
+        slots.grenade.classList.toggle('sel', s.cook != null);
+        slots.heal.classList.toggle('dry', v.bandages === 0);
+        slots.heal.classList.toggle('sel', s.healP != null);
+        invFill.style.transform = `scaleX(${s.healP ?? 0})`;
+      }
       btn('peekL').classList.toggle('on', s.peek < 0);
       btn('peekR').classList.toggle('on', s.peek > 0);
     },

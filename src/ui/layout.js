@@ -18,9 +18,8 @@ import { settings, saveSettings, activeLayout } from '../settings.js';
 const DEFAULTS = {
   fire: { r: 70, b: 75, d: 86 },
   aim: { r: 170, b: 75, d: 62 },
-  crouch: { r: 141, b: 146, d: 62 },
+  crouch: { r: 141, b: 146, d: 62 }, // tap: crouch / stand; hold: lie down (prone)
   jump: { r: 70, b: 175, d: 62 },
-  prone: { r: 141, b: 222, d: 52 },
   reload: { r: 240, b: 75, d: 52 },
   grenade: { r: 222, b: 160, d: 52 }, // hold to aim, let go to throw
   heal: { r: 70, b: 250, d: 48 },
@@ -32,7 +31,7 @@ const DEFAULTS = {
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
   swap: { r: 300, b: 135, d: 48 }, // change gun (Thompson / pistol), beyond Reload and Grenade
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', prone: 'Prone', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {

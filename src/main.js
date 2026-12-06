@@ -44,6 +44,7 @@ import { play } from './fx/audio.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
+import { createSense } from './ui/sense.js';
 import { HitFx } from './fx/hits.js';
 import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
 
@@ -287,6 +288,7 @@ const effects = new Effects(scene);
 effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
 const hitFx = new HitFx(gunFx.pops, document.body, gunFx.smoke); // (how someone shows a hit: fx/hits.js)
+const sense = createSense(camera); // (hits on you, gunfire and footsteps round you: ui/sense.js)
 let grenades = null;
 let heldGrenade = null;
 
@@ -721,14 +723,17 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     lastButtonTouch = performance.now();
     buzz(12);
     if ((act === 'fire' || act === 'fireL') && handsEmpty()) toggleHolster(); // rifle on the back: Fire takes it out
-    else if (act === 'fire' || act === 'fireL') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
-    else if (act === 'aim') ctl.input.aim = aimHold() ? true : !ctl.input.aim;
+    else if (act === 'fire') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
+    else if (act === 'fireL') scopeFireDown(btn);
+    // Aim: hold mode aims at once; tap mode toggles when the finger lifts (a long press opens the sight picker).
+    else if (act === 'aim') { pickPress(act, btn, t); if (aimHold()) ctl.input.aim = true; }
+    else if (act === 'sight') pickPress(act, btn, t);
+    else if (act === 'crouch') crouchDown(btn);
     // Grenade: press and hold: the pin comes out and, after a moment, the red arc shows. Drag the
     // same finger to aim, let go to throw; let go on the X (or after only a short tap) to put it away.
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
     else if (act === 'heal') toggleHeal();
     else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
-    else if (act === 'sight') swapSight();
     else if (act === 'shoulder') switchShoulder();
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
     else if (act === 'swap') changeGun();
@@ -742,6 +747,8 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       // Optional (Settings): a finger holding a button also turns the camera. A finger holding a
       // grenade always does: that is how it is aimed.
       const aimingNade = act === 'grenade' && gren.down;
+      if (act === 'aim') pickSlide(btn, t.clientY);
+      if (picker.btn === btn) { pickMove(t.clientX, t.clientY); lx = t.clientX; ly = t.clientY; continue; }
       if (mode === 'play' && (settings.buttonLook || aimingNade)) turn.move(t.clientX - lx, t.clientY - ly, e.timeStamp);
       if (aimingNade) cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
       lx = t.clientX; ly = t.clientY;
@@ -756,9 +763,13 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     btn.classList.remove('pressed');
     if (!ctl) return;
     lastButtonTouch = performance.now();
-    if (act === 'fire' || act === 'fireL') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0; btn.classList.remove('on'); }
+    if (act === 'fire') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0 && !scopeFire.pending; btn.classList.remove('on'); }
+    if (act === 'fireL') scopeFireUp(btn);
+    if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
+    if ((act === 'aim' || act === 'sight') && pickRelease(act, btn, e.type === 'touchcancel')) return;
     if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
-    if (act === 'aim' && aimHold()) ctl.input.aim = false;
+    if (act === 'aim') ctl.input.aim = aimHold() ? false : e.type === 'touchcancel' ? ctl.input.aim : !ctl.input.aim;
+    if (act === 'sight' && e.type !== 'touchcancel') swapSight();
     // Grenade let go: thrown along the arc, unless on the X, the touch was cancelled, or it was
     // only a short tap (the arc wasn't showing yet).
     if (act === 'grenade' && gren.down) {
@@ -769,6 +780,137 @@ for (const btn of document.querySelectorAll('[data-act]')) {
   };
   btn.addEventListener('touchend', up);
   btn.addEventListener('touchcancel', up);
+}
+// Left fire = scope + shoot: the press brings the sight up and the shooting starts as soon as it is up
+// (or after a moment, aiming over the shoulder); letting go lowers it again, unless aim was already on.
+const scopeFire = { pending: false, t: 0, raised: false };
+function scopeFireDown(btn) {
+  fireHeld.add('fireL');
+  btn.classList.add('on');
+  scopeFire.raised = !ctl.input.aim;
+  ctl.input.aim = true;
+  scopeFire.pending = true;
+  scopeFire.t = 0;
+}
+function scopeFireUp(btn) {
+  fireHeld.delete('fireL');
+  btn.classList.remove('on');
+  scopeFire.pending = false;
+  ctl.input.fire = fireHeld.size > 0;
+  if (scopeFire.raised) ctl.input.aim = false;
+  scopeFire.raised = false;
+}
+function scopeFireTick(dt) {
+  if (!scopeFire.pending) return;
+  scopeFire.t += dt;
+  if (ads > 0.6 || scopeFire.t > 0.2 || ctl.reloading || ctl.busy) { scopeFire.pending = false; if (fireHeld.has('fireL')) ctl.input.fire = true; }
+}
+
+// Crouch: a tap crouches (or stands up; from lying down, comes up to a crouch); held for a moment,
+// the player lies down (a ring fills round the button while it waits).
+const CROUCH_HOLD = 450; // ms
+let crouchTimer = 0, crouchLong = false;
+function crouchDown(btn) {
+  crouchLong = false;
+  clearTimeout(crouchTimer);
+  if (ctl.prone) return; // (lying down: the tap gets up to a crouch, on lift)
+  btn.classList.add('holding');
+  crouchTimer = setTimeout(() => {
+    crouchLong = true;
+    btn.classList.remove('holding');
+    if (ctl && !ctl.dead && !ctl.prone) { ctl.input.prone = true; buzz(20); }
+  }, CROUCH_HOLD);
+}
+function crouchUp(btn, cancelled) {
+  clearTimeout(crouchTimer);
+  btn.classList.remove('holding');
+  if (!crouchLong && !cancelled) ctl.input.crouch = true;
+  crouchLong = false;
+}
+
+// The sight picker: a long press on Aim or Sight blurs the view and puts the sights you can fit in two
+// circles above the button. Slide onto one and let go to fit it; let go anywhere else to keep the one on.
+// Aiming in hold mode, sliding the finger up from the button opens it too.
+const PICK_HOLD = 380; // ms
+const pickEl = document.getElementById('scopePick');
+const pickOpts = [...pickEl.querySelectorAll('.sp-opt')];
+const picker = { btn: null, timer: 0, hot: null, x0: 0, y0: 0, aimWas: false };
+const canPick = () => hero && !hero.holstered && !hero.rifleGone && viewSight() !== 'iron';
+function pickPress(act, btn, t) {
+  clearTimeout(picker.timer);
+  picker.x0 = t.clientX; picker.y0 = t.clientY;
+  picker.aimWas = ctl.input.aim;
+  picker.timer = setTimeout(() => { if (!(act === 'aim' && aimHold())) openPicker(btn); }, PICK_HOLD);
+}
+function openPicker(btn) {
+  if (!canPick() || picker.btn || ctl.dead || paused) return;
+  picker.btn = btn;
+  picker.hot = null;
+  if (btn.dataset.act === 'aim' && aimHold()) ctl.input.aim = picker.aimWas;
+  const r = btn.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const R = r.width / 2, gap = 58, room = cy - R - gap - 44 > 8;
+  const y = room ? cy - R - gap : cy + R + gap; // (below the button if it sits near the top)
+  pickOpts.forEach((o, i) => {
+    const x = Math.min(innerWidth - 46, Math.max(46, cx + (i ? 44 : -44)));
+    o.style.left = `${x}px`;
+    o.style.top = `${y + (room ? 1 : -1) * Math.abs(cx - x) * 0.18}px`;
+    o.classList.toggle('cur', o.dataset.pick === sight);
+    o.classList.remove('hot');
+  });
+  pickEl.style.setProperty('--bx', `${cx}px`);
+  pickEl.style.setProperty('--by', `${cy}px`);
+  pickEl.classList.toggle('below', !room);
+  pickEl.classList.remove('hidden');
+  void pickEl.offsetWidth;
+  pickEl.classList.add('open');
+  document.body.classList.add('picking');
+  btn.classList.add('picking');
+  play('click', { volume: 0.3, rate: 1.6, wet: 0.05, echo: 0 });
+  buzz(15);
+}
+function pickMove(x, y) {
+  let hot = null;
+  for (const o of pickOpts) {
+    const r = o.getBoundingClientRect();
+    const d = Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2));
+    if (d < r.width * 0.75 && (!hot || d < hot.d)) hot = { o, d };
+  }
+  const h = hot?.o.dataset.pick ?? null;
+  if (h !== picker.hot) { picker.hot = h; if (h) buzz(6); }
+  pickOpts.forEach((o) => o.classList.toggle('hot', o.dataset.pick === h));
+}
+function closePicker() {
+  if (!picker.btn) return;
+  picker.btn.classList.remove('picking');
+  picker.btn = null;
+  document.body.classList.remove('picking');
+  pickEl.classList.remove('open');
+  setTimeout(() => { if (!picker.btn) pickEl.classList.add('hidden'); }, 160);
+}
+// The finger lifted from Aim or Sight: true when the picker had it (the button's own tap is skipped).
+function pickRelease(act, btn, cancelled) {
+  clearTimeout(picker.timer);
+  if (picker.btn !== btn) return false;
+  if (picker.hot && !cancelled && picker.hot !== sight) setSight(picker.hot);
+  closePicker();
+  return true;
+}
+// Hold-to-aim: sliding up from the Aim button opens the picker.
+function pickSlide(btn, y) { if (!picker.btn && btn.dataset.act === 'aim' && aimHold() && picker.y0 - y > 40) openPicker(btn); }
+// Inventory slots over the health bar: a gun's slot takes that gun into the hands (or puts it away);
+// the first-aid slot starts (or stops) bandaging. The grenade slot only counts: grenades are held to throw.
+for (const el of document.querySelectorAll('#inv .slot')) {
+  const go = () => {
+    if (!ctl || ctl.dead || paused || mode !== 'play') return;
+    const k = el.dataset.slot;
+    lastButtonTouch = performance.now();
+    if (k === 'heal') toggleHeal();
+    else if (k !== 'grenade' && !gunTap(k)) return;
+    el.classList.remove('tapped'); void el.offsetWidth; el.classList.add('tapped');
+    buzz(10);
+  };
+  el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); go(); }, { passive: false });
+  el.addEventListener('mousedown', (e) => { e.stopPropagation(); go(); });
 }
 // The X can also be tapped (or clicked) directly.
 cancelBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); grenadeUp(true); }, { passive: false });
@@ -889,6 +1031,7 @@ function blast(at) {
 
 // Take damage (from a point, if known): health bar, red flash, which-way arc, flinch or death,
 // why 'bullet': `from` is where the shot came from.
+const senseSrc = [];
 function hurt(amount, { why = 'grenade', from = null, pierce = false, head = false, server = false } = {}) {
   if (!ctl || ctl.dead) return;
   // Online, only the server changes your health: a fall or a grenade in your hand is told to it, and its
@@ -906,6 +1049,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
       const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
       ang = Math.atan2(_hitV.x * -fz + _hitV.z * fx, _hitV.x * fx + _hitV.z * fz);
       hud.hitFrom(ang);
+      sense.damage(from);
     }
   }
   if (!vitals.alive) {
@@ -968,6 +1112,7 @@ function stepNav() {
 }
 const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THREE.Vector3();
 function enemyShot(e, from, dir) {
+  sense.gunfire(from, 'e' + enemies.indexOf(e));
   const me = hero.root.position, dist = from.distanceTo(me);
   const moving = Math.hypot(ctl.input.moveX, ctl.input.moveY) > 0.15;
   const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (moving ? 0.7 : 1) * (ctl.prone ? 0.55 : ctl.crouched ? 0.8 : 1);
@@ -1045,6 +1190,7 @@ function respawn() {
   vitals.reset();
   gunInHands = null; // (the refilled ammo is the Thompson's: matched to the gun in the hands next frame)
   hud.reset();
+  sense.reset();
   if (!ctl?.dead) return;
   ctl.revive();
 }
@@ -1057,6 +1203,8 @@ function resetInput() {
   peek = 0;
   setFreeLook(false);
   fireHeld.clear();
+  scopeFire.pending = scopeFire.raised = false;
+  clearTimeout(crouchTimer); clearTimeout(picker.timer); closePicker();
   for (const release of buttonRelease) release(); // (a finger still down must press again)
   touch.unlock();
   document.querySelectorAll('.act.on, .act.pressed').forEach((b) => b.classList.remove('on', 'pressed'));
@@ -1227,6 +1375,7 @@ function rayTarget(out, from, dir) {
 // A short X on the aim point when a shot hits someone (a bigger X for more hits at once). Cartoon
 // (HIT_STYLE.marker): bolder, yellow with a ring for a head shot, red and bigger for a kill.
 function hitMark(pellets = 1, { head = false, kill = false } = {}) {
+  if (!HIT_STYLE.marker) return; // (off: the hit shows on the target itself, fx/hits.js)
   hitMarkEl.classList.toggle('toon', HIT_STYLE.marker);
   hitMarkEl.classList.toggle('head', head && !kill);
   hitMarkEl.classList.toggle('kill', kill);
@@ -1417,6 +1566,7 @@ function updatePlay(dt) {
   const adsWanted = sightView && inp.aim && !freeLook && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
   adsT = adsWanted ? Math.min(1, adsT + dt / 0.18) : Math.max(0, adsT - dt / 0.12);
   ads = adsT * adsT * (3 - 2 * adsT);
+  scopeFireTick(dt);
   // Holding the rifle up: a slow breathing drift, steadier crouched, steadier still lying down, more when moving.
   swayT += dt;
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
@@ -1486,6 +1636,7 @@ function updatePlay(dt) {
     proneOn: ctl.prone,
     peek,
     healAdd: HEAL_HP,
+    inv: { hand: hero.holstered || hero.rifleGone ? null : hero.rifle.userData.gun, has: (g) => hero.gunPlace(g) !== 'ground' },
   });
   actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);
 }
@@ -1660,6 +1811,7 @@ function netMessage(m) {
       const r = remotes.get(m.id);
       if (!r) break;
       const from = new THREE.Vector3(...m.from), dir = new THREE.Vector3(...m.dir);
+      sense.gunfire(from, 'r' + m.id);
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
       gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma, smoke: false, plasma: !!G.plasma });
@@ -1834,6 +1986,12 @@ const enemyView = { pos: null, alive: true, crouched: false, prone: false, movin
 function tick(dt, render = true) {
   // A kill freezes the game for a split second (hit-stop); the hit effects themselves keep going.
   hitFx.update(dt, camera);
+  if (mode === 'play' && hero) {
+    senseSrc.length = 0;
+    enemies.forEach((e, i) => senseSrc.push({ key: 'e' + i, pos: e.root.position, dead: e.dead }));
+    for (const [id, r] of remotes) senseSrc.push({ key: 'r' + id, pos: r.root.position, dead: !!r.dead });
+    sense.update(dt, senseSrc, hero.root.position);
+  }
   if (hitFx.stop > 0) dt *= 0.05;
   if (hero) {
     updateFocus(dt);
@@ -1893,4 +2051,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, hitFx, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
