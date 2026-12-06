@@ -155,3 +155,22 @@ Everything solid is added to `Solids`, so the player, camera, bullets, grenades 
 - `chooseTarget` (`game/match.js`, tested): whoever hit it in the last 3 s while they stand, else the nearest of the two closest it can see, else the nearest (it hunts within 55 m, roams beyond). Each soldier re-picks every 0.45–0.65 s, staggered: at most two sight rays per soldier per pick.
 - A shot at a soldier uses the same odds as a shot at you (distance, moving, crouched, prone), and a wall or the ground stops it. Hits go through `damage(amount, from, by)`, so the victim turns on its attacker. The kill feed tells soldier-on-soldier kills apart, and only your kills count for you.
 - In free play the soldiers still all come for you.
+- Browser check (8-player match, two soldiers 22 m apart in the village, you at the base): they targeted each other, traded fire (100 → 69 and 100 → 46 HP), and one fell. The feed read "A soldier was taken out by another in Pinewood Village". `lastBy` named the killer, your kills stayed 0, and the survivor then turned to you. Soldiers parked 12 m apart in the quarry also killed each other. In one of two runs the village pair had no line of sight between them and stood without closing in. Hunting a target it can't see needs a better search (see 5.4).
+
+### 5.3 Measurements (same views as 2.3, triangles, one frame)
+
+| View | High, impostors off | High, impostors at 90 m | Low distances (18 / 135 m), off | Low, impostors at 55 m |
+|---|---|---|---|---|
+| Village: trees | 0.77M | 0.44M | 0.27M | 0.18M |
+| Market: trees | 1.15M | 0.60M | 1.01M | 0.27M |
+| Base: trees | 0.23M | 0.05M | 0.02M | 0.01M |
+| Forest: trees | 1.55M | 1.29M | 0.98M | 0.36M |
+| Forest: all, with shadows | 4.44M | 4.11M | 3.42M | 2.27M |
+
+Draw calls are unchanged (one more per tree kind in view). On the Low distances the market and forest views lose 64–74% of their tree triangles. These are the pine-a and pine-b models, which have no lighter model. The Low columns use High's models with Low's distances, so they show only what the distances do.
+
+### 5.4 Remaining
+
+- A soldier that can't see its target only goes to where it last knew it to be. It should circle round cover or switch to someone it can see.
+- No cross-fade at the impostor switch.
+- Next: a match countdown with a drop-in, then weapon kinds (AR, SMG, shotgun, sniper, pistol) with impact effects per surface.
