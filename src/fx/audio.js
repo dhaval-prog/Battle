@@ -17,7 +17,8 @@ export function unlockAudio() {
     ctx = new Ctx();
     buildGraph();
   }
-  if (ctx.state === 'suspended') ctx.resume();
+  // (Safari on iOS leaves it 'interrupted' after a call or a switch to another app, not 'suspended'.)
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
 }
 
 function buildGraph() {

@@ -6,7 +6,7 @@ import { ktx2Loader } from './textures.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
 import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
-import { HOUSES, SPAWN, TOWERS, BORDER, borderDistance, insideBorder } from './world/layout.js';
+import { HOUSES, SPAWN, TOWERS, ROAD, BORDER, borderDistance, insideBorder } from './world/layout.js';
 import { Flag } from './world/flag.js';
 import { ringSpots, forestBushSpots, plantBushes } from './world/bushes.js';
 import { Grass } from './world/grass.js';
@@ -39,6 +39,7 @@ import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
+import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
@@ -179,7 +180,11 @@ const perf = new PerformanceManager({
 });
 applyQuality(perf.level);
 renderer.info.autoReset = false;
-const overlay = new URLSearchParams(location.search).has('perf') || localStorage.getItem('perfOverlay') === '1'
+// The device test (?bench, perf/bench.js): the readout is on for it too.
+const BENCH_ON = new URLSearchParams(location.search).has('bench');
+// When loading reached each stage (s since the page was opened), for the device test's report.
+const loadMarks = { playable: null, world: null, nav: null };
+const overlay = BENCH_ON || new URLSearchParams(location.search).has('perf') || localStorage.getItem('perfOverlay') === '1'
   ? perfOverlay(perf, renderer, () => `trees+bushes ${lods.reduce((a, t) => a + t.drawn, 0)} (${(lods.reduce((a, t) => a + t.tris, 0) / 1000).toFixed(0)}k tris)\n`) : null;
 
 // Soft dark spot under the feet (cheap contact shadow, both qualities).
@@ -572,6 +577,8 @@ Promise.all([
   if (ripple) { ripple.pass.enabled = true; composer.render(); ripple.pass.enabled = false; }
   effects.warmup(false);
   document.getElementById('loading').classList.add('hidden');
+  loadMarks.playable = performance.now() / 1000;
+  if (BENCH_ON) benchOffer();
   localStorage.removeItem(LOAD_KEY); // loaded fine
   if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
@@ -1058,6 +1065,7 @@ function setEnemyCount(n) {
 let nav = null, navBuild = null;
 const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
 function startNav() {
+  loadMarks.world = performance.now() / 1000;
   const b = solids.box, cell = 0.5, x0 = Math.floor(b.min.x) - 1, z0 = Math.floor(b.min.z) - 1;
   nav = new NavGrid({ x0, z0, nx: Math.ceil((b.max.x - x0 + 1) / cell), nz: Math.ceil((b.max.z - z0 + 1) / cell), cell });
   // (Spread from where you and the soldiers start: everywhere a soldier can walk to from there.)
@@ -1068,7 +1076,7 @@ function startNav() {
 function stepNav() {
   const t0 = performance.now();
   const ms = mode === 'play' ? NAV_BUDGET.play : NAV_BUDGET.menu;
-  while (performance.now() - t0 < ms) if (navBuild.next().done) { navBuild = null; break; }
+  while (performance.now() - t0 < ms) if (navBuild.next().done) { navBuild = null; loadMarks.nav = performance.now() / 1000; break; }
 }
 const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THREE.Vector3();
 function enemyShot(e, from, dir) {
@@ -1491,6 +1499,7 @@ function updatePlay(dt) {
   inp.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
   inp.walk = keys.has('AltLeft') || keys.has('AltRight');
   inp.peek = peek;
+  if (bench?.running) driveBench(dt, inp);
 
   ctl.update(dt, yaw + Math.PI);
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
@@ -1652,11 +1661,91 @@ function fire(inp) {
   kick = Math.min(kick + 0.008 * G.kick, 0.03 * G.kick);
 }
 
+// ---- the device test (?bench; perf/bench.js) --------------------------------------------------------------
+let bench = null;
+const benchEl = document.createElement('div');
+benchEl.id = 'bench';
+benchEl.className = 'hidden';
+document.body.appendChild(benchEl);
+const benchPanel = (html) => { benchEl.innerHTML = `<div class="sheet">${html}</div>`; benchEl.classList.remove('hidden'); };
+// After loading: what the test does, and Start.
+function benchOffer() {
+  benchPanel(`<div class="sheet-head"><span>Device test</span></div>
+    <p>About 75 seconds. The game plays by itself: up the road with three enemy soldiers about, a look round at the red house, and back. Keep the phone still and the screen on.</p>
+    <p class="note">At the end you can copy the report and paste it in a message. Nothing is sent anywhere.</p>
+    <button data-b="start" class="primary">Start</button>`);
+  benchEl.querySelector('[data-b="start"]').onclick = startBench;
+}
+function startBench() {
+  benchEl.classList.add('hidden');
+  setMode('play');
+  respawn();
+  hero.root.position.set(SPAWN.x, 0, SPAWN.z);
+  ctl.vy = 0;
+  bench = { running: true, s: { phase: 'north', i: 0, t: 0 }, ms: [], parts: { north: [], look: [], back: [] }, peak: { calls: 0, tris: 0 }, bots: enemies.length, skipped: 0 };
+  setEnemyCount(BENCH.bots);
+  for (const e of enemies) e.spawn();
+}
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+function driveBench(dt, inp) {
+  const o = benchStep(ROAD, bench.s, hero.root.position, dt);
+  if (o.done) { finishBench(); return; }
+  bench.phase = o.phase;
+  if (o.yaw !== null) yaw += wrapAngle(o.yaw - yaw) * Math.min(1, dt * (o.phase === 'look' ? 20 : 5));
+  pitch = 0.04;
+  inp.moveX = 0; inp.moveY = o.move * 0.9; inp.sprint = inp.walk = false;
+  inp.fire = o.fire;
+  vitals.hp = MAX_HP; // (nobody dies during the test)
+}
+function benchFrame(ms) {
+  if (bench.s.t < 1) return; // (the first second: things settling)
+  if (ms > 1000) { bench.skipped++; return; } // (the page was hidden: not a real frame)
+  bench.ms.push(ms);
+  bench.parts[bench.phase]?.push(ms);
+  const r = renderer.info.render;
+  if (r.calls > bench.peak.calls) bench.peak.calls = r.calls;
+  if (r.triangles > bench.peak.tris) bench.peak.tris = r.triangles;
+}
+function finishBench() {
+  bench.running = false;
+  ctl.input.fire = false; ctl.input.moveY = 0;
+  setEnemyCount(bench.bots);
+  const names = { north: 'up the road', look: 'look round', back: 'back' };
+  const phases = Object.entries(bench.parts).filter(([, a]) => a.length).map(([k, a]) => ({ name: names[k], ...frameStats(a) }));
+  const report = benchReport({
+    device: deviceInfo(renderer),
+    profile: { high: 'High', medium: 'Balanced', low: 'Performance' }[settings.graphics] ?? settings.graphics,
+    bots: BENCH.bots,
+    load: loadMarks,
+    stats: frameStats(bench.ms),
+    phases,
+    perf,
+    peak: bench.peak,
+    heap: performance.memory?.usedJSHeapSize,
+    build: new URL(import.meta.url).pathname.split('/').pop(),
+  }) + (bench.skipped ? `\nInterrupted: the page was hidden ${bench.skipped} time(s)` : '');
+  benchPanel(`<div class="sheet-head"><span>Device test: done</span></div>
+    <textarea readonly rows="12"></textarea>
+    <div class="row"><button data-b="copy" class="primary">Copy report</button><button data-b="again">Run again</button><button data-b="close">Close</button></div>`);
+  const ta = benchEl.querySelector('textarea');
+  ta.value = report;
+  benchEl.querySelector('[data-b="copy"]').onclick = (e) => {
+    const done = () => { e.target.textContent = 'Copied'; };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(report).then(done, () => { ta.select(); document.execCommand('copy'); done(); });
+    else { ta.select(); document.execCommand('copy'); done(); }
+  };
+  benchEl.querySelector('[data-b="again"]').onclick = startBench;
+  benchEl.querySelector('[data-b="close"]').onclick = () => benchEl.classList.add('hidden');
+  console.log(report);
+  window.__benchReport = report;
+}
+
 function frame() {
   const raw = clock.getDelta(), dt = Math.min(raw, 0.05);
   renderer.info.reset(); // (counted over the whole frame: the composer renders several passes)
   if (!window.__pause && !paused) tick(dt); // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
+  if (bench?.running) benchFrame(raw * 1000);
   overlay?.update();
   requestAnimationFrame(frame);
 }
@@ -1762,4 +1851,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks };

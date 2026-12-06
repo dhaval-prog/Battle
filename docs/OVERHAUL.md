@@ -83,7 +83,7 @@ Measured in headless Chromium with software rendering (SwiftShader), standing at
 | 5 PlayerController | **done** | section 7 |
 | 6 Graphics profiles | **done** | section 8 |
 | 7 Bots, multiplayer | **done** (bots; multiplayer planned, waiting for your choice of host) | section 9 |
-| 8 Device testing | waiting for approval | |
+| 8 Device testing | **tools done**; waiting for results from real phones | section 10, `docs/DEVICE-TESTING.md` |
 
 ## 3. Phase 1: PerformanceManager, tree LOD, welded characters
 
@@ -563,3 +563,56 @@ The site is static files on Vercel. Real multiplayer needs a server that stays c
 - **Cover choice uses straight-line distance.** A spot just round a wall can be a longer walk. Getting there is given 8 s, after which it gives up and fights on.
 - On a phone the grid takes longer to build (an estimated 10–15 s of play at 2 ms a frame, less if you sit in the menu first). Until then the bots move as before.
 - Multiplayer: waiting for your choice of host (9.5).
+
+## 10. Phase 8: device testing
+
+### 10.1 What was found
+
+- **Readout only.** The only tool for real phones was the `?perf` readout: frame rate, p95, resolution, quality, draw calls. You had to read it off the screen while playing by hand.
+- **Nothing comparable.** There was no fixed route, so two phones (or two runs) couldn't be compared, and nothing recorded load times, the worst moments (1% lows, stalls), the GPU or memory.
+- **I have no phones.** Every measurement in phases 1–7 was in a desktop browser rendering on the CPU (SwiftShader). Those runs give exact counts (draw calls, triangles, memory), but their frame times are not a phone's.
+- **Phone handling in the code** (checked):
+  - the notch and home-bar insets (`env(safe-area-inset-*)`) are used for every on-screen control;
+  - `viewport-fit=cover` and the home-screen app manifest are set;
+  - the vibration calls are guarded (iPhones have none);
+  - a lost graphics context restarts the game;
+  - sound starts on the first tap.
+- **One bug: sound after a call (iPhone).** Safari leaves the sound system "interrupted", not "suspended", after a call or a switch to another app, and the game only resumed it from "suspended". So the sound could stay off until a reload.
+
+### 10.2 What changed
+
+- **The device test** (`?bench`; `src/perf/bench.js`, new, wired up in `main.js`).
+  - After loading, a sheet explains the test and waits for **Start**. The game then plays itself for about 75 s:
+    - running up the dirt road with three enemy soldiers, firing a burst every 6 s;
+    - an 8 s look all round at the red house;
+    - back down the road.
+  - You can't die during it, and the readout is on. The PerformanceManager works as usual, so the report shows both how smooth it was and where it had to settle.
+  - At the end, a report: the device (browser, GPU, cores, memory, screen), the profile, the load times, frame statistics (average, median, 1% and 5% lows, frames over 33 ms and 100 ms, the worst) overall and for each part, the final resolution and quality with each change, the busiest frame, and JavaScript memory.
+  - **Copy report** puts it on the clipboard (with a fallback for browsers without clipboard access). **Run again** repeats it. The number of enemy soldiers goes back to your setting afterwards.
+- **Load times.** These are now recorded for the report:
+  - **playable:** the loading screen gone;
+  - **whole map:** every model and everything on the ground in place;
+  - **bots' map:** the walkable grid ready.
+- **Sound after a call (iPhone).** It is resumed from any state but running.
+- **`docs/DEVICE-TESTING.md`.** Which phones to use, how to run the test on each profile and again after 10 minutes (heat), a by-hand checklist, and what to send.
+- **Unit tests** (`tests/bench.test.mjs`, 4 tests):
+  - the frame statistics;
+  - the route (up, look all round, back, the end);
+  - the bursts of fire;
+  - the report's lines, including unknown values.
+
+### 10.3 Checks
+
+- `npm test`: 41 pass (4 new).
+- The build is clean.
+- The whole test ran in a phone-sized headless Chromium: Start, the three parts, the end after 75.5 s, the report, Copy, and the soldier count back to 1. There were no page errors.
+- I checked screenshots of the Start sheet and the report.
+
+### 10.4 What's left (waiting for you)
+
+- **Results from real phones** (`docs/DEVICE-TESTING.md`). With the reports, the next step is to tune each profile's starting resolution and quality, and the PerformanceManager's thresholds, from real numbers, and to fix whatever the checklist turns up.
+- **What a browser can't report:**
+  - Safari gives neither the device's memory nor JavaScript memory;
+  - some browsers hide the GPU's name;
+  - heat and battery show only as a slower second run.
+- I couldn't test Safari here: only Chromium is installed. The iPhone checks rely on you.
