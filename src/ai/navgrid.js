@@ -41,9 +41,8 @@ export class NavGrid {
     // A*'s working arrays, reused.
     this._g = new Float32Array(n);
     this._from = new Int32Array(n);
-    // Per search, each cell's mark: 2 * gen once seen, 2 * gen + 1 once done (one 16-bit number a cell,
-    // started over when it runs out: the grid of the whole map is about 1.3M cells).
-    this._mark = new Uint16Array(n);
+    this._seen = new Uint32Array(n);
+    this._done = new Uint32Array(n);
     this._gen = 0;
     this._heap = new Heap();
   }
@@ -160,18 +159,17 @@ export class NavGrid {
   }
 
   _astar(s, g) {
-    const { nx, _g: G, _from: from, _mark: mark, _heap: open } = this;
-    if (++this._gen > 32766) { mark.fill(0); this._gen = 1; }
-    const S = this._gen * 2, D = S + 1; // seen, done
+    const { nx, _g: G, _from: from, _seen: seen, _done: done, _heap: open } = this;
+    const gen = ++this._gen;
     const gc = g % nx, gr = (g - gc) / nx;
     const W = this.greed, hcost = (i) => { const c = i % nx, r = (i - c) / nx, dx = Math.abs(c - gc), dz = Math.abs(r - gr); return W * (Math.max(dx, dz) + (SQ2 - 1) * Math.min(dx, dz)); };
     open.clear();
-    G[s] = 0; from[s] = -1; mark[s] = S; open.push(s, hcost(s));
+    G[s] = 0; from[s] = -1; seen[s] = gen; open.push(s, hcost(s));
     let n = 0;
     while (open.size) {
       const i = open.pop();
-      if (mark[i] === D) continue;
-      mark[i] = D;
+      if (done[i] === gen) continue;
+      done[i] = gen;
       if (i === g) break;
       if (++n > this.maxExpand) return null;
       const c = i % nx, r = (i - c) / nx;
@@ -179,16 +177,16 @@ export class NavGrid {
         const c2 = c + NDX[k], r2 = r + NDZ[k];
         if (c2 < 0 || r2 < 0 || c2 >= nx || r2 >= this.nz) continue;
         const j = r2 * nx + c2;
-        if (this.state[j] !== 1 || mark[j] === D || !this._step(i, j)) continue;
+        if (this.state[j] !== 1 || done[j] === gen || !this._step(i, j)) continue;
         // Diagonally only where both cells beside the move are walkable too (no cutting a wall's corner).
         if (k >= 4 && (this.state[r * nx + c2] !== 1 || this.state[r2 * nx + c] !== 1)) continue;
         const ng = G[i] + NCOST[k] + (this.near[j] ? this.nearCost : 0);
-        if (mark[j] === S && ng >= G[j]) continue;
-        mark[j] = S; G[j] = ng; from[j] = i;
+        if (seen[j] === gen && ng >= G[j]) continue;
+        seen[j] = gen; G[j] = ng; from[j] = i;
         open.push(j, ng + hcost(j));
       }
     }
-    if (mark[g] !== D) return null;
+    if (done[g] !== gen) return null;
     const out = [];
     for (let i = g; i !== -1; i = from[i]) out.push(i);
     return out.reverse();

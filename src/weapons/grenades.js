@@ -12,10 +12,6 @@ export const FUSE = 3.5; // seconds from release to explosion (quick throw)
 // Houses (world/solids.js): grenades bounce off their walls and land on their floors.
 let solids = null;
 export function setSolids(s) { solids = s; }
-// Where the flat field (y = 0, not a mesh in solids) is under the grenade; elsewhere the ground is the terrain
-// mesh in solids. Default: everywhere (the old flat map).
-let onField = () => true;
-export function setField(f) { onField = f; }
 const _dir = new THREE.Vector3(), _n = new THREE.Vector3();
 
 // One physics step for a grenade { pos, vel, spin }. Returns true if it hit the ground or a wall.
@@ -52,22 +48,21 @@ function stepBody(g, dt) {
   } else p.addScaledVector(v, dt);
   if (solids) {
     const floor = solids.ground(p.x, p.z, p.y - 0.55); // the highest floor at or below the grenade
-    if (floor > -60 && p.y <= floor + RADIUS + 1e-3) {
+    if (floor > 0 && p.y <= floor + RADIUS + 1e-3) {
       if (p.y < floor + RADIUS) p.y = floor + RADIUS;
       if (v.y < 0 && Math.abs(v.y) < 1) v.y = 0;
       const f = Math.exp(-2.5 * dt);
       v.x *= f; v.z *= f;
     }
   }
-  const field = onField(p.x, p.z);
-  if (field && p.y < RADIUS) {
+  if (p.y < RADIUS) {
     hit = v.y < 0;
     // Bounce, losing energy; the ground also slows it sideways.
     p.y = RADIUS;
     v.y = Math.abs(v.y) > 1 ? -v.y * 0.35 : 0;
     if (hit) { v.x *= 0.65; v.z *= 0.65; g.spin?.multiplyScalar(0.6); }
   }
-  if (field && p.y <= RADIUS + 1e-3) {
+  if (p.y <= RADIUS + 1e-3) {
     const f = Math.exp(-2.5 * dt); // rolling friction
     v.x *= f;
     v.z *= f;

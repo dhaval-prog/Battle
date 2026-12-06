@@ -5,17 +5,10 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ktx2Loader } from './textures.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
-import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
-import { HOUSES, SPAWN, TOWERS, ROAD, BORDER, borderDistance, insideBorder } from './world/layout.js';
+import { fieldMaterial } from './world/ground.js';
 import { Flag } from './world/flag.js';
-import { ringSpots, forestBushSpots, plantBushes } from './world/bushes.js';
-import { Grass } from './world/grass.js';
-import { tallPineSpots, tallPineTrunks, plantTrees, PINES, MAPLE } from './world/tallpines.js';
-import { updateFoliage, Motes } from './world/foliage.js';
-import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
-import { ForestFloor } from './world/forestfloor.js';
+import { updateFoliage } from './world/foliage.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
-import { findTowerSpots, levelGround, clearPlants, nearTowers, placeTowers } from './world/towers.js';
 import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
@@ -29,7 +22,6 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
 import { skyEnvironment } from './world/skyenv.js';
-import { buildRidge, plan as RIDGE, onField } from './world/ridge/index.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -37,12 +29,6 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { settings, saveSettings, SCOPE_MATCH } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
-import { createMaps, bearingOf } from './ui/minimap.js';
-import { SafeZone } from './game/zone.js';
-import { LootField, rollLoot, ITEMS } from './game/loot.js';
-import { pickSpawns, roamGoal, ordinal, chooseTarget } from './game/match.js';
-import { Chute, DROP, makeCanopy } from './game/drop.js';
-import { makeZoneWall } from './game/zonewall.js';
 import { createHud } from './ui/hud.js';
 import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
@@ -56,7 +42,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { play } from './fx/audio.js';
-import { Grenades, setSolids as grenadeSolids, setField as grenadeField } from './weapons/grenades.js';
+import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
 
@@ -111,7 +97,7 @@ const baseFov = () => (camera.aspect < 1 ? 72 : 55);
 const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); };
 fitFov();
 
-// Low graphics: the lighter forest and ground. High (phones too): the full ones; with KTX2 textures
+// Low graphics: the lighter ground textures. High (phones too): the full ones; with KTX2 textures
 // (tools/ktx2.mjs) they fit a phone's memory.
 const LITE_MAP = !FULL;
 const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15, material: fieldMaterial({ lite: LITE_MAP, single: MEDIUM, renderer }) });
@@ -153,28 +139,19 @@ if (HIGH) {
 // The PerformanceManager (perf/PerformanceManager.js): frame times are measured while playing, and when
 // they're slow the resolution, then the quality level, come down a step at a time (and back up when there's
 // time to spare), on every profile. Quality levels, lowest first; the profile starts on its top one:
-//  0: 512 shadow map, grass to 60%, full-detail trees to 18 m and none past 95 m;
-//  1: 1024 shadow map (or the profile's, if smaller), grass to 80%, full trees to 26 m, none past 115 m;
-//  2: the profile's own shadow map and grass; full trees to 34 m (High: 45 m), the haze's end (130 m);
-//     High: bloom;
+//  0: 512 shadow map; 1: 1024 (or the profile's, if smaller); 2: the profile's own, High: bloom;
 //  3 (High only): ambient occlusion too.
 const SHADOW = HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024;
 const QUALITY = [
-  { shadow: 512, grass: 0.6, fog: 150, trees: { near: 18, far: 135, shadowReach: 12, impostor: 55 } },
-  { shadow: Math.min(1024, SHADOW), grass: 0.8, fog: 190, trees: { near: 26, far: 170, shadowReach: 16, impostor: 70 } },
-  { shadow: SHADOW, grass: 1, fog: 240, trees: { near: HIGH ? 45 : 34, far: 215, shadowReach: 22, impostor: 90 }, bloom: true },
-  { shadow: SHADOW, grass: 1, fog: 260, trees: { near: 45, far: 235, shadowReach: 26, impostor: 110 }, bloom: true, ao: true },
+  { shadow: 512 },
+  { shadow: Math.min(1024, SHADOW) },
+  { shadow: SHADOW, bloom: true },
+  { shadow: SHADOW, bloom: true, ao: true },
 ];
-// (Verdant Ridge is ten times the old forest: the haze reaches further so districts are seen from afar,
-// and recedes with the quality level on slow devices.)
-const quality = { grass: 1, trees: QUALITY[2].trees };
 function applyQuality(level) {
   const q = QUALITY[level];
   const sh = field.sun.shadow;
   if (sh.mapSize.x !== q.shadow) { sh.mapSize.setScalar(q.shadow); sh.map?.dispose(); sh.map = null; }
-  quality.grass = q.grass;
-  quality.trees = q.trees;
-  scene.fog.near = 28; scene.fog.far = q.fog;
   if (aoPass) aoPass.enabled = !!q.ao;
   if (bloomPass) bloomPass.enabled = !!q.bloom;
 }
@@ -197,9 +174,9 @@ renderer.info.autoReset = false;
 // The device test (?bench, perf/bench.js): the readout is on for it too.
 const BENCH_ON = new URLSearchParams(location.search).has('bench');
 // When loading reached each stage (s since the page was opened), for the device test's report.
-const loadMarks = { playable: null, world: null, nav: null, navWork: 0 }; // (navWork: ms spent building the nav grid)
+const loadMarks = { playable: null, world: null, nav: null };
 const overlay = BENCH_ON || new URLSearchParams(location.search).has('perf') || localStorage.getItem('perfOverlay') === '1'
-  ? perfOverlay(perf, renderer, () => `trees+bushes ${lods.reduce((a, t) => a + t.drawn, 0)} (${(lods.reduce((a, t) => a + t.tris, 0) / 1000).toFixed(0)}k tris)\n`) : null;
+  ? perfOverlay(perf, renderer) : null;
 
 // Soft dark spot under the feet (cheap contact shadow, both qualities).
 const blob = (() => {
@@ -311,42 +288,15 @@ const gunFx = new GunFx(scene, effects);
 let grenades = null;
 let heldGrenade = null;
 
-// The houses' outside ladder carried on up from the top of the gable wall (6.2 m) to above the ridge (7.9 m),
-// standing out from the wall on brackets so it clears the roof's edge board; wood, the model's rung spacing.
-const HOUSE_LADDER = {
-  x0: 0.425, x1: 0.925, front: -4.62, back: -4.55, wall: -4.4, y0: 5.85, y1: 8.95,
-  rungs: Array.from({ length: 6 }, (_, k) => 0.115 + 0.4035 * (16 + k)), brackets: [6.05, 7.3, 8.55],
-  material: new THREE.MeshStandardMaterial({ color: 0x6e5c48, roughness: 0.95 }),
-};
-// Buildings on the map: [model, x, y, z, facing in degrees (as the coordinates readout shows it),
-// boxes in the model's own space whose faces are taken out (a closed door left open), ladders, flag colour].
-// The layout (where the houses stand, the border, the spawn) is in world/layout.js.
-const MAP = [
-  // "Old | House | Wooden | Enterable | Rusty" by YadroGames, CC-BY-4.0; its front door and balcony door opened.
-  // The ladder up its outside wall lets you off onto the balcony through a gap cut in the fence.
-  // One at each end of the forest's dirt road, its door to the road: a blue flag on the south one, red on the north.
-  ...HOUSES.map((h) => ['/models/oldhouse1.glb', h.x, 0, h.z, h.deg, [[-2.36, 0.12, -4.12, -1.14, 2.36, -3.8], [1.47, 3.45, -1.94, 1.61, 5.75, -0.54], [1.62, 3.45, -4.25, 2.3, 5.8, -3.82]],
-    // Ladder (world/ladder.js ladderEntry): the front of its rungs going up ([y, x, z]: the model's ladder
-    // to the top of the gable wall, then the one added on up to the ridge stands a little out, clear of the
-    // roof's edge), the way into the wall, the first rung's height less one rung, rung spacing, the floor
-    // it lets you off onto (the roof, at its ridge), and the way off over the top (via points to exit).
-    [{ front: [[5.9, 0.68, -4.43], [6.3, 0.68, -4.62]], dir: [0, 0, 1], y0: 0.115, rung: 0.4035, top: 7.9, via: [[0.68, 8.6, -4.85], [0.68, 8.35, -4.2]], exit: [0.68, 7.95, -3.7], more: HOUSE_LADDER }], h.flag]),
-  // "A forest 3 with a road" (tools/pack-forest.mjs): 96 m of pine-covered hills north of the house, its dirt
-  // road running out towards the house. Its tall pines are the Towering Pine model (world/tallpines.js).
-  // The ground and the trunks are solid; leaves and grass aren't.
-  // Low graphics gets the lite one (smaller textures, no normal maps).
-  [LITE_MAP ? '/models/forest-lite.glb' : '/models/forest.glb', -14.5, 0, -56, 0],
-];
-const flags = []; // waving, on the houses' roofs
+// The map: an empty flat field (world/field.js) for now. Models placed on it go in MAP:
+// [model, x, y, z, facing in degrees (as the coordinates readout shows it), boxes in the model's own space
+// whose faces are taken out (a closed door left open), ladders (world/ladder.js ladderEntry), flag colour].
+// Each is solid (walls stop you and shots, floors are walked on; glass breaks).
+const MAP = [];
+// Where you start (the soldiers start round it: ENEMY_HOMES).
+const SPAWN = { x: 0, z: 0, facing: Math.PI };
+const flags = []; // waving, on roofs
 const solids = new Solids();
-let forestFloor = null; // the forest's floor (forestfloor.js), once it's loaded
-let towers = []; // radio mast, watch towers, water towers (towers.js)
-let grass = null; // the grass over the ground (world/grass.js)
-const grassReach = LITE_MAP ? 35 : MEDIUM ? 50 : 70;
-const lods = []; // the trees and bushes, each drawn or not by distance and view (world/instlod.js)
-// Pollen drifting in the light round the camera (world/foliage.js); none on Low graphics.
-const motes = LITE_MAP ? null : new Motes(scene, MEDIUM ? 120 : 220);
-const _gs = {};
 const UP_V = new THREE.Vector3(0, 1, 0);
 const _glassAt = new THREE.Vector3();
 const shards = new Shards(scene, (x, z, y) => solids.groundAt(x, z, y));
@@ -356,128 +306,34 @@ solids.onBreak = (pane, at, dir) => {
   play('glass', { volume: 0.9, rate: rand(0.94, 1.06), pos: at, camera, wet: 0.3, echo: 0.25 });
 };
 grenadeSolids(solids);
-// VERDANT RIDGE (world/ridge/): the terrain, river, five districts round the forest, their buildings and props,
-// all solid. Built in code (no download), before the forest so its trees and bushes can join the forest's.
-const ridge = buildRidge(scene, solids, { lite: LITE_MAP, single: MEDIUM, renderer });
-// The forest keeps its flat field at y = 0 (no mesh: its own floor is drawn there); everywhere else the
-// floor is the terrain mesh, which goes below 0 (the quarry pit, the river bed).
-solids.base = (x, z) => (onField(x, z) ? 0 : -200);
-grenadeField(onField);
-// Minimap, compass and full map (ui/minimap.js), in the play HUD under the buttons (so a button moved over the
-// minimap in a custom layout still gets the tap). Opening the full map lets go of the mouse without pausing.
-const playHudEl = document.getElementById('playHud');
-const maps = createMaps({
-  trees: ridge.trees, root: playHudEl,
-  onOpen: (open) => {
-    resetInput?.();
-    if (open) document.exitPointerLock?.();
-    else if (!isTouch && mode === 'play' && !paused) canvas.requestPointerLock?.();
-  },
-});
-for (const e of [...playHudEl.querySelectorAll(':scope > .minimap, :scope > .compass')].reverse()) playHudEl.prepend(e);
-field.ground.visible = false; // (the terrain replaces the flat field)
-console.info(`Verdant Ridge built in ${ridge.ms.toFixed(0)} ms`);
 // A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
 // shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
 const mapModels = new Map();
-// What the loading screen waits for (the character, its guns and clips) and the ground you stand on (the
-// houses, the forest) load first. The rest of the world (the trees, towers, poles and guard rail) waits until
-// the character is in, so it doesn't share the connection with it, and comes in behind the menu.
-let characterIn;
-const characterReady = new Promise((r) => { characterIn = r; });
-const afterCharacter = (url) => characterReady.then(() => loader.loadAsync(url));
-
 const mapModel = (url, open) => mapModels.get(url) ?? mapModels.set(url, loader.loadAsync(url).then((g) => {
   const m = g.scene;
   for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
   splitGlass(m);
   return m;
 })).get(url);
-// (What the soldiers' walkable grid waits for: every map model, and what's placed on the forest's ground.)
-const mapLoads = [], mapExtras = [];
+// (What the soldiers' walkable grid waits for: every map model.)
+const mapLoads = [];
 for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP) {
   mapLoads.push(mapModel(url, open).then((src) => {
     const m = MAP.filter((e) => e[0] === url).length > 1 ? src.clone() : src;
-    // A forest's ground gets the detailed ground (sharp textures, road, banks, shade, grass at its edges).
-    const fg = /forest/.test(url) && m.getObjectByName('ground');
-    if (fg) {
-      m.position.set(x, y, z); m.rotation.y = THREE.MathUtils.degToRad(deg); m.updateMatrixWorld(true);
-      const b = new THREE.Box3().setFromObject(fg); // world metres (its vertices are stored compressed)
-      fg.material = forestGroundMaterial(fg.material, { lite: LITE_MAP, single: MEDIUM, renderer, half: [(b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2], mid: [(b.max.x + b.min.x) / 2, (b.max.z + b.min.z) / 2] });
-    }
     m.position.set(x, y, z);
     m.rotation.y = THREE.MathUtils.degToRad(deg);
     m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
     scene.add(m);
     solids.add(m);
-    // The forest's floor: stones, pebbles, sticks, pine cones and needles; and what's underfoot for footsteps.
-    if (fg) {
-      // The towers (world/towers.js): the radio mast, watch towers and water towers where the map marks them.
-      // First their spots: the ground there levelled, the bushes and grass taken away (before
-      // anything else stands on the ground: the poles, the rail, the puddles, the forest floor).
-      // The tall pines (world/tallpines.js): their trunks are solid now, before the towers look for clear ground.
-      const pines = tallPineSpots(m, fg);
-      // Verdant Ridge's own trees round the districts (world/ridge/plan.js treeSpots) join the forest's.
-      // (Only the pine model with a light far model: the ridge's trees are mostly seen from afar, and the
-      // other two would be drawn at full detail out to the haze.)
-      for (const t of ridge.trees) pines.push({ ...t, model: t.broad ? undefined : 0, ridge: true });
-      const trunks = tallPineTrunks(pines, solids);
-      maps.setTrees(pines); // (the map picture with the forest's trees too)
-      const spots = findTowerSpots(solids, (px, pz) => solids.groundAt(px, pz, 30));
-      levelGround(fg, solids, spots);
-      const lv = m.getObjectByName('leaves');
-      if (lv) { clearPlants(lv, spots); lv.visible = false; } // its photo-textured shrubs and ferns: the stylized bushes and grass stand in for them
-      const onPad = (px, pz) => spots.some((s) => s.pads.some((pd) => Math.hypot(px - pd.x, pz - pd.z) < pd.r + 0.5));
-      // The trees (world/tallpines.js): the pine model, and stylized broadleaf trees made in code.
-      // Three pine models, a third of the pines each (PINES); pine-b's full one is heavy: High graphics only.
-      // The broadleaf trees are the maple (MAPLE): its full model on High only.
-      // Further away, the tall pine and the maple are drawn from lighter models (world/instlod.js).
-      const FAR = ['tall-pine', 'maple'];
-      mapExtras.push(Promise.all([...[...PINES, MAPLE].map(({ name }) => `${name}${LITE_MAP || ((name === 'pine-b' || name === 'maple') && !HIGH) ? '-lite' : ''}`), ...FAR.map((n) => `${n}-far`)]
-        .map((f) => afterCharacter(`/models/${f}.glb`)))
-        .then((gs) => {
-          const far = Object.fromEntries(FAR.map((n, i) => [n, gs[PINES.length + 1 + i].scene]));
-          lods.push(...plantTrees(scene, gs.slice(0, PINES.length).map((g) => g.scene), gs[PINES.length].scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM, far, impostor: { renderer, cell: HIGH && !isTouch ? [256, 512] : [128, 256] } }));
-        })
-        .catch((e) => console.warn('tall pines:', e)));
-      // Bushes (world/bushes.js) where the forest's pine cards and young trees stood, and in a ring round the
-      // forest where the pine trees were.
-      const bushAt = [
-        ...forestBushSpots(m, fg).filter((p) => !onPad(p.x, p.z)),
-        ...ringSpots().map(([px, pz]) => ({ x: px, y: solids.groundAt(px, pz, 30), z: pz, big: true })).filter((p) => !RIDGE.clearAt(p.x, p.z)),
-        ...ridge.bushes,
-      ];
-      lods.push(...plantBushes(scene, bushAt, solids, { lite: LITE_MAP || MEDIUM }));
-      forestFloor = new ForestFloor(x, z);
-      forestFloor.ready.then(() => {
-        forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP, density: MEDIUM ? 0.6 : undefined, avoid: nearTowers(spots) });
-        // Grass over the ground, but not on the sand road, in the mud or on the towers' pads (world/grass.js).
-        grass = new Grass(scene, {
-          ground: (px, pz) => solids.groundAt(px, pz, 30), surface: (px, pz) => forestFloor.surface(px, pz), avoid: nearTowers(spots),
-          chance: (px, pz) => { const f = forestFloor.sample(px, pz, _gs); return !f.inside || f.edge < 6 ? 1 : 0.75 - 0.4 * Math.min(1, f.shade); }, // thinner on the needles under the trees
-          density: LITE_MAP ? 0.7 : MEDIUM ? 1.3 : 1.8, reach: grassReach, blades: LITE_MAP ? 6 : MEDIUM ? 10 : 15,
-        });
-      }).catch((e) => console.warn('forest floor', e));
-      mapExtras.push(Promise.all(['radio', 'watch', 'water'].map((k) => afterCharacter(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
-        .then(([radio, watch, water]) => { towers = placeTowers({ radio, watch, water }, scene, solids, spots); })
-        .catch((e) => console.warn('towers', e)));
-      // Electric poles down the road and the guard rail round the edge stand on its ground (world/props.js).
-      const ground = (px, pz) => solids.groundAt(px, pz, 30);
-      mapExtras.push(afterCharacter('/models/electric-pole.glb').then((p) => placePoles(p.scene, scene, solids, ground)).catch((e) => console.warn('poles', e)));
-      layPuddles(scene, (px, pz) => solids.groundAt(px, pz, 3.2), { lite: LITE_MAP, renderer }); // wet, puddled ground where the forest meets the pine trees
-      // (The guard rail round the old forest-only map is gone: the forest opens onto Verdant Ridge.)
-    }
     m.updateMatrixWorld(true);
     if (flagColor !== null) addFlag(m, flagColor);
-    const W = (a) => m.localToWorld(new THREE.Vector3(...a));
     for (const l of ladders) {
       if (l.more) m.add(makeLadder(l.more)); // (not solid: nothing to bump into on the way up)
       solids.ladders.push(ladderEntry(m, l));
     }
   }).catch((e) => console.warn('map model', url, e)));
 }
-// (mapExtras is filled as each model arrives, so it's read once they all have.)
-Promise.allSettled(mapLoads).then(() => Promise.allSettled(mapExtras)).then(() => startNav());
+Promise.allSettled(mapLoads).then(() => startNav());
 
 // A flag on the house's roof: on the highest point near its middle.
 function addFlag(house, color) {
@@ -495,8 +351,6 @@ function addFlag(house, color) {
   scene.add(f.group);
   flags.push(f);
 }
-
-// (The edge of the play area is Verdant Ridge's border now: world/ridge/index.js.)
 
 Promise.all([
   loader.loadAsync(FULL ? '/models/soldier.glb' : '/models/soldier-lite.glb', BODY ? undefined : setPct),
@@ -543,24 +397,24 @@ Promise.all([
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
-  // Start in front of the blue house, facing up the road.
+  // Start in the middle of the field.
   hero.root.position.set(SPAWN.x, 0, SPAWN.z);
   hero.root.rotation.y = SPAWN.facing;
   hero.mixer.update(0);
   hero.getCenter(focus);
   viewerHome();
-  ctl = new PlayerController(hero, { bounds: 320 });
+  ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
   ctl.solids = solids;
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
   ctl.onHealCancel = () => hero.cancelBandage();
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
-  // The CPU soldiers (ai/enemy.js): the first starts at the red house, at the far end of the road, the
-  // others (Settings: Enemy soldiers) at the far side of the forest; they come for you.
+  // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
+  // soldiers) ahead to the left and right; they come for you.
   makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
-    solids, home, bounds: 320, nav,
+    solids, home, bounds: field.size / 2 - 2, nav,
     onShot: enemyShot,
-    onDeath: (e) => { if (match) matchKill(e); else toast(`Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500); },
+    onDeath: () => toast(`Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
   setEnemyCount(settings.bots);
   makeRemote = (id, name) => new RemotePlayer({ scene: enemyBody(), animations: gltf.animations }, { gun }, id, name);
@@ -613,9 +467,7 @@ Promise.all([
   if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
   if (mode !== 'play') document.getElementById('panel').classList.remove('hidden'); // (an invite link has started online play already)
-  characterIn();
 }).catch((err) => {
-  characterIn(); // (the world still loads)
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
   document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;
   console.error(err);
@@ -666,8 +518,7 @@ function setMode(m) {
     ctl.cancel();
     if (ctl.dead) respawn();
     fitFov();
-    if (match) endMatch();
-    hero.root.position.y = solids.groundAt(hero.root.position.x, hero.root.position.z, hero.root.position.y + 1.5);
+    hero.root.position.y = 0;
     previewClip('idle');
     viewerHome();
   }
@@ -748,7 +599,6 @@ const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyZ: 'pro
 const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl || paused) return;
-  if (!keys.has(e.code) && (e.code === 'KeyM' || (e.code === 'Escape' && maps.open))) { maps.toggle(); e.preventDefault(); }
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
@@ -798,8 +648,8 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   // Esc on desktop releases the mouse: that pauses the game.
-  if (!locked && mode === 'play' && !paused && ctl && !ctl.dead && !maps.open && settingsSheet.classList.contains('hidden')) setPaused(true);
-  document.getElementById('clickToLook').classList.toggle('hidden', mode !== 'play' || locked || paused || maps.open);
+  if (!locked && mode === 'play' && !paused && ctl && !ctl.dead && settingsSheet.classList.contains('hidden')) setPaused(true);
+  document.getElementById('clickToLook').classList.toggle('hidden', mode !== 'play' || locked || paused);
 });
 const settingsSheet = document.getElementById('settings');
 addEventListener('mousemove', (e) => {
@@ -1023,7 +873,6 @@ const WHY = {
   hand: 'Your grenade went off in your hand.',
   grenade: 'Killed by your own grenade.',
   fall: 'You fell from too high.',
-  zone: 'Caught outside the safe zone.',
   bullet: 'You were shot.',
 };
 const _hitV = new THREE.Vector3();
@@ -1044,7 +893,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   // answer comes back here (server: true).
   if (online && !server) { if (why === 'fall' || why === 'hand') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
   const before = vitals.hp;
-  const lost = vitals.damage(amount, { pierce: pierce || server, head }); // (online: the server's damage is final)
+  const lost = vitals.damage(amount, { pierce, head });
   if (lost <= 0 && vitals.alive) return;
   hud.damaged(before);
   let ang = null;
@@ -1064,8 +913,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
     ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front');
     resetInput();
     document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
-    if (match) matchOver(false, why);
-    else setTimeout(() => { if (ctl.dead && mode === 'play') deathEl.classList.remove('hidden'); }, 1600);
+    setTimeout(() => { if (ctl.dead && mode === 'play') deathEl.classList.remove('hidden'); }, 1600);
     return;
   }
   buzz(40);
@@ -1078,12 +926,11 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
 const enemies = []; // those in the game (1 to 3, Settings)
 const enemyPool = []; // made so far (one taken out of the game is kept for later)
 let makeEnemy = null;
-// Where each starts (and comes back): in front of the red house's door, facing down the road; by the water
-// tower at the forest's west side; by the one at its north-west corner. All far from where you start.
+// Where each starts (and comes back): out on the field ahead of where you start, facing you.
 const ENEMY_HOMES = [
-  { x: HOUSES[1].x + 1.75, z: HOUSES[1].z + 9.5, facing: 0, name: 'the red house' },
-  { x: TOWERS[4].x + 4, z: TOWERS[4].z, facing: Math.PI / 2, name: 'the west of the forest' },
-  { x: TOWERS[3].x + 4, z: TOWERS[3].z + 3, facing: Math.PI / 4, name: 'the north of the forest' },
+  { x: 0, z: -40, facing: 0, name: 'straight ahead' },
+  { x: -26, z: -34, facing: Math.atan2(26, 34), name: 'the left' },
+  { x: 26, z: -34, facing: Math.atan2(-26, 34), name: 'the right' },
 ];
 function setEnemyCount(n) {
   n = online ? 0 : Math.max(1, Math.min(ENEMY_HOMES.length, n | 0)); // (online: no CPU soldiers yet)
@@ -1092,8 +939,7 @@ function setEnemyCount(n) {
   while (enemies.length < n) {
     const i = enemies.length, e = enemyPool[i] ?? (enemyPool[i] = makeEnemy(ENEMY_HOMES[i]));
     e.o.nav = nav;
-    e.o.respawn = true; e.o.roam = null; // (after a match: back to coming for you)
-    e.spawn(ENEMY_HOMES[i]);
+    e.spawn();
     enemies.push(e);
     scene.add(e.root);
   }
@@ -1104,6 +950,7 @@ let nav = null, navBuild = null;
 const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
 function startNav() {
   loadMarks.world = performance.now() / 1000;
+  if (solids.box.isEmpty()) { loadMarks.nav = loadMarks.world; return; } // (an empty field: nothing to walk round)
   const b = solids.box, cell = 0.5, x0 = Math.floor(b.min.x) - 1, z0 = Math.floor(b.min.z) - 1;
   nav = new NavGrid({ x0, z0, nx: Math.ceil((b.max.x - x0 + 1) / cell), nz: Math.ceil((b.max.z - z0 + 1) / cell), cell });
   // (Spread from where you and the soldiers start: everywhere a soldier can walk to from there.)
@@ -1115,11 +962,9 @@ function stepNav() {
   const t0 = performance.now();
   const ms = mode === 'play' ? NAV_BUDGET.play : NAV_BUDGET.menu;
   while (performance.now() - t0 < ms) if (navBuild.next().done) { navBuild = null; loadMarks.nav = performance.now() / 1000; break; }
-  loadMarks.navWork += performance.now() - t0;
 }
 const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THREE.Vector3();
 function enemyShot(e, from, dir) {
-  if (e.foe) { soldierShot(e, e.foe, from, dir); return; }
   const me = hero.root.position, dist = from.distanceTo(me);
   const moving = Math.hypot(ctl.input.moveX, ctl.input.moveY) > 0.15;
   const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (moving ? 0.7 : 1) * (ctl.prone ? 0.55 : ctl.crouched ? 0.8 : 1);
@@ -1131,33 +976,12 @@ function enemyShot(e, from, dir) {
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
-  t = Math.min(t, fieldHit(from, _eDir));
+  if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (hit && t > dist - 0.7) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
     at = null; // (no dust where it hit you)
   }
-  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false });
-  play('gun', { volume: 0.8, rate: rand(0.95, 1.03), pos: from, camera, wet: 0.35, echo: 0.55 });
-}
-
-// A soldier's shot at another soldier: the same odds as at you (by distance, and less if it moves,
-// crouches or lies down), stopped by whatever is in the way.
-const _sChest = new THREE.Vector3();
-function soldierShot(e, foe, from, dir) {
-  const dist = from.distanceTo(foe.chest(_sChest)), v = foe.asTarget;
-  const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (v.moving ? 0.7 : 1) * (v.prone ? 0.55 : v.crouched ? 0.8 : 1);
-  const hit = !foe.dead && Math.random() < chance;
-  _eDir.copy(dir);
-  if (!hit) {
-    _eSide.crossVectors(_eDir, UP_V).normalize();
-    _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
-  }
-  let t = solids.ray(from, _eDir, 300, 'shot');
-  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
-  t = Math.min(t, fieldHit(from, _eDir));
-  let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
-  if (hit && t > dist - 0.7) { foe.damage(rand(9, 13) * (Math.random() < 0.08 ? HEAD_MULT : 1), from.clone(), e); at = null; }
   gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false });
   play('gun', { volume: 0.8, rate: rand(0.95, 1.03), pos: from, camera, wet: 0.35, echo: 0.55 });
 }
@@ -1206,174 +1030,6 @@ function toggleHolster() {
   play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 });
   buzz(10);
   return true;
-}
-
-// ---------------------------------------------------------------------------------------------------------
-// Battle royale (offline, against CPU soldiers): everyone starts spread over the districts with only their
-// guns, loot lies in the buildings (game/loot.js), the safe zone closes in (game/zone.js), nobody comes back;
-// the last one standing wins. The soldiers roam from building to building inside the zone and fight whoever
-// they come across (you: they don't fight each other yet). Online matches need the server's side of this:
-// see docs/VERDANT-RIDGE.md.
-const loot = new LootField(scene, { lite: LITE_MAP });
-const zoneWall = makeZoneWall();
-scene.add(zoneWall.mesh);
-const brHud = document.getElementById('brHud'), brZone = document.getElementById('brZone'), resultEl = document.getElementById('result');
-// Players in a match (you and the soldiers): fewer on phones.
-const BR_SIZES = isTouch ? [6, 8, 10] : [8, 12, 16];
-let brSize = BR_SIZES.includes(+settings.brSize) ? +settings.brSize : BR_SIZES[1];
-let match = null; // { zone, kills, t, over, seed, size }
-const matchSpots = () => ridge.loot.filter((s) => RIDGE.insidePlay(s.x, s.z, 6));
-function startMatch() {
-  if (!hero || !makeEnemy || online) return;
-  const seed = (Math.random() * 2 ** 31) | 0;
-  if (ctl.dead) ctl.revive();
-  setMode('play');
-  const zone = new SafeZone({ area: RIDGE.PLAY, seed, land: (x, z) => !RIDGE.inWater(x, z) && RIDGE.heightAt(x, z) < 14 });
-  match = { zone, kills: 0, t: 0, over: false, seed, size: brSize, zoneHurt: 0 };
-  const spots = matchSpots(), starts = pickSpawns(spots, brSize, { seed });
-  loot.set(rollLoot(ridge.loot, { seed }));
-  // You.
-  deathEl.classList.add('hidden'); resultEl.classList.add('hidden');
-  vitals.reset();
-  vitals.reserve = 100; vitals.grenades = 1; vitals.bandages = 1; // (light: the rest is found)
-  gunInHands = null; hud.reset();
-  const me = starts[0];
-  hero.root.position.set(me.x, solids.groundAt(me.x, me.z, me.y + 1), me.z);
-  ctl.vy = 0; ctl.facing = hero.root.rotation.y = me.facing; yaw = me.facing + Math.PI;
-  // The soldiers: one at each of the other starts.
-  while (enemies.length) scene.remove(enemies.pop().root);
-  for (let i = 1; i < starts.length; i++) {
-    const s = starts[i], e = enemyPool[i - 1] ?? (enemyPool[i - 1] = makeEnemy({ ...s, name: s.district }));
-    e.o.nav = nav; e.o.respawn = false;
-    e.o.roam = (e) => { const g = roamGoal(spots, zone.next.r > 0 ? zone.next : zone.cur, e.root.position); g.stale = () => zone.outside(g.x, g.z) > -2; return g; };
-    e.spawn({ x: s.x, z: s.z, facing: s.facing, name: s.district });
-    enemies.push(e); scene.add(e.root);
-  }
-  // The drop-in: everyone hangs high over their start for the countdown, then falls and steers in
-  // (game/drop.js). The soldiers aim for open ground near their start (not a roof).
-  const lift = (root, c, extra) => { root.position.y += DROP.height + extra; c.grounded = false; c.vy = 0; c.chute = new Chute(); };
-  lift(hero.root, ctl, 0);
-  if (hero.armed) hero.holster(true); // (the gun on the back for the drop: Fire takes it out once down)
-  pitch = 0.75; // looking down at the map, to pick where to land
-  enemies.forEach((e) => { e.dropTo = openGroundNear(e.root.position.x, e.root.position.z); lift(e.root, e.ctl, rand(-6, 6)); });
-  match.phase = 'countdown'; match.count = COUNTDOWN;
-  brHud.classList.remove('hidden'); brZone.classList.remove('hidden');
-  updateMatchHud();
-  toast(`Battle royale: ${brSize} players. Steer your drop with the move controls; Jump opens the canopy early. Find ammo, armour and first aid in the buildings; stay inside the blue circle. Last one standing wins.`, 7000);
-}
-const COUNTDOWN = 5; // s before the drop
-const brCount = document.getElementById('brCount');
-// Open ground (no roof, no water) near (x, z): where a soldier aims to land (in the old forest, anywhere).
-function openGroundNear(x, z) {
-  for (let r = 0; r <= 40; r += 4) {
-    for (let k = 0, n = r ? 12 : 1; k < n; k++) {
-      const a = (k / n) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
-      if (!RIDGE.insidePlay(px, pz) || RIDGE.inWater(px, pz)) continue;
-      if (onField(px, pz) || Math.abs(solids.groundAt(px, pz, 200) - RIDGE.heightAt(px, pz)) < 0.3) return { x: px, z: pz }; // (the forest's ground is its own: any spot there; a soldier on a roof walks off it)
-    }
-  }
-  return { x, z };
-}
-let heroCanopy = null;
-// The canopies: shown over whoever is under one.
-function updateCanopies() {
-  if (!heroCanopy) hero.root.add(heroCanopy = makeCanopy());
-  heroCanopy.userData.open(ctl.chute?.opened ? ctl.chute.openT : 0);
-  for (const e of enemies) {
-    if (!e.canopy) e.root.add(e.canopy = makeCanopy());
-    e.canopy.userData.open(e.ctl.chute?.opened ? e.ctl.chute.openT : 0);
-  }
-}
-const aliveCount = () => enemies.filter((e) => !e.dead).length + (ctl?.dead ? 0 : 1);
-function matchKill(e) {
-  if (!match || match.over) return;
-  if (e.lastBy) toast(`A soldier was taken out by another in ${districtName(e.root.position)}. ${aliveCount()} left.`, 2600);
-  else if (e.lastFrom) { match.kills++; toast(`You took out a soldier in ${districtName(e.root.position)}. ${aliveCount()} left.`, 2600); }
-  else toast(`A soldier fell to the zone. ${aliveCount()} left.`, 2600);
-  updateMatchHud();
-  if (!ctl.dead && enemies.every((x) => x.dead)) matchOver(true);
-}
-const districtName = (p) => RIDGE.districtAt(p.x, p.z)?.name ?? 'the open';
-function matchOver(won, why) {
-  if (!match || match.over) return;
-  match.over = true;
-  const place = won ? 1 : aliveCount() + 1, t = match.t, mm = Math.floor(t / 60), ss = String(Math.floor(t % 60)).padStart(2, '0');
-  document.getElementById('resultTitle').textContent = won ? 'Victory' : `${ordinal(place)} place`;
-  document.getElementById('resultSub').textContent = won ? 'Last one standing on Verdant Ridge.' : (WHY[why] || 'You were taken out.');
-  document.getElementById('resultStats').innerHTML = `<span><b>${ordinal(place)}</b>of ${match.size}</span><span><b>${match.kills}</b>kills</span><span><b>${mm}:${ss}</b>survived</span>`;
-  resultEl.classList.toggle('lost', !won);
-  setTimeout(() => { if (match?.over) { resultEl.classList.remove('hidden'); document.exitPointerLock?.(); } }, won ? 600 : 1800);
-  if (won) { play('click', { volume: 0.6 }); buzz([30, 60, 30]); }
-}
-function endMatch() {
-  if (!match) return;
-  match = null;
-  loot.clear();
-  maps.setZone(null);
-  zoneWall.update(0, null);
-  brHud.classList.add('hidden'); brZone.classList.add('hidden'); resultEl.classList.add('hidden'); brCount.classList.add('hidden');
-  ctl.chute = null; heroCanopy?.userData.open(0);
-  while (enemies.length) scene.remove(enemies.pop().root);
-  setEnemyCount(settings.bots);
-  vitals.reset(); gunInHands = null; hud.reset();
-}
-let _hudAlive = -1, _hudKills = -1, _hudZone = '';
-function updateMatchHud() {
-  if (!match) return;
-  const a = aliveCount();
-  if (a !== _hudAlive) brHud.querySelector('[data-alive]').textContent = _hudAlive = a;
-  if (match.kills !== _hudKills) brHud.querySelector('[data-kills]').textContent = _hudKills = match.kills;
-}
-function updateMatch(dt) {
-  const z = match.zone, p = hero.root.position;
-  updateCanopies();
-  // The countdown (everyone hanging still), then the drop; the zone's clock starts with the drop.
-  if (match.phase === 'countdown') {
-    match.count -= dt;
-    const n = Math.ceil(match.count);
-    if (brCount.dataset.n !== String(n)) {
-      brCount.dataset.n = n; brCount.classList.remove('hidden');
-      brCount.innerHTML = n > 0 ? `<b>${n}</b><span>Drop in: steer with the move controls · Jump opens the canopy</span>` : '<b>GO</b>';
-      if (n > 0) play('click', { volume: 0.4, rate: 0.9 });
-    }
-    if (match.count <= 0) {
-      match.phase = 'drop';
-      ctl.chute?.release();
-      for (const e of enemies) e.ctl.chute?.release();
-      play('click', { volume: 0.6, rate: 1.3 }); buzz(20);
-      setTimeout(() => { if (match?.phase !== 'countdown') brCount.classList.add('hidden'); }, 900);
-    }
-  }
-  if (match.phase !== 'countdown') {
-    if (!match.over) match.t += dt;
-    z.update(dt);
-  }
-  maps.setZone({ cur: z.cur, next: z.done ? null : z.next });
-  zoneWall.update(dt, z.cur, camera.position);
-  // Outside: health lost every second (blue edge on the screen meanwhile).
-  const out = z.outside(p.x, p.z) > 0;
-  if (out && !ctl.dead) {
-    match.zoneHurt += dt;
-    if (match.zoneHurt >= 1) { match.zoneHurt -= 1; hurt(z.dps, { why: 'zone', pierce: true }); }
-  } else match.zoneHurt = 0;
-  for (const e of enemies) if (!e.dead && z.outside(e.root.position.x, e.root.position.z) > 0) e.damage(z.dps * dt, null);
-  // Loot: walk over it.
-  const got = ctl.dead ? null : loot.update(dt, p, vitals);
-  if (got) { toast(`+ ${ITEMS[got.kind].name}`, 1600); play('click', { volume: 0.5, rate: 1.4 }); buzz(12); }
-  // The zone's line.
-  const left = Math.ceil(z.timeLeft), txt = z.done ? 'Final zone' : `${z.shrinking ? 'Zone closing' : 'Zone shrinks in'} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${out ? ' · OUTSIDE: get in!' : ''}`;
-  if (txt !== _hudZone) { brZone.textContent = _hudZone = txt; brZone.classList.toggle('closing', z.shrinking); brZone.classList.toggle('outside', out); }
-  updateMatchHud();
-}
-document.getElementById('brBtn').addEventListener('click', startMatch);
-document.getElementById('againBtn').addEventListener('click', () => { endMatch(); startMatch(); });
-document.getElementById('resultMenu').addEventListener('click', () => { endMatch(); setMode('viewer'); });
-{
-  const el = document.getElementById('brSize');
-  el.innerHTML = '<span>Players</span>' + BR_SIZES.map((n) => `<button data-n="${n}">${n}</button>`).join('');
-  const mark = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.n === brSize));
-  el.addEventListener('click', (e) => { const n = +e.target.dataset?.n; if (n) { brSize = n; settings.brSize = n; saveSettings(); mark(); } });
-  mark();
 }
 
 function respawn() {
@@ -1558,16 +1214,9 @@ function pushOffWalls(cam, from) {
   if (len < 1e-4) return;
   if (solids.ray(from, _camDir.divideScalar(len), len + 0.05, 'cam') > len + 0.04) cam.copy(_camTry);
 }
-// Where a ray going down meets the forest's own floor (y = 0, not in solids: the terrain mesh has a hole
-// there), or Infinity. Elsewhere the Verdant Ridge terrain is in solids, so its rays already stop on it.
-function fieldHit(from, dir) {
-  if (dir.y > -1e-3) return Infinity;
-  const t = -from.y / dir.y;
-  return onField(from.x + dir.x * t, from.z + dir.z * t) ? t : Infinity;
-}
 function rayTarget(out, from, dir) {
   let d = Math.min(250, solids.ray(from, dir, 250, 'see'));
-  d = Math.min(d, fieldHit(from, dir));
+  if (dir.y < -1e-3) d = Math.min(d, -from.y / dir.y);
   return out.copy(from).addScaledVector(dir, d);
 }
 // A short X on the aim point when a shot hits someone (a bigger X for more hits at once).
@@ -1878,7 +1527,7 @@ function fire(inp) {
   shotDir.normalize();
   let hit = null, t = solids.ray(muzzlePos, shotDir, 300, 'shot'); // walls first, then the ground
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
-  t = Math.min(t, fieldHit(muzzlePos, shotDir));
+  if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
   const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
   let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
   for (const e of enemies) { const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
@@ -2035,7 +1684,7 @@ const benchPanel = (html) => { benchEl.innerHTML = `<div class="sheet">${html}</
 // After loading: what the test does, and Start.
 function benchOffer() {
   benchPanel(`<div class="sheet-head"><span>Device test</span></div>
-    <p>About 75 seconds. The game plays by itself: up the road with three enemy soldiers about, a look round at the red house, and back. Keep the phone still and the screen on.</p>
+    <p>About 75 seconds. The game plays by itself: 60 m ahead with three enemy soldiers about, a look round, and back. Keep the phone still and the screen on.</p>
     <p class="note">At the end you can copy the report and paste it in a message. Nothing is sent anywhere.</p>
     <button data-b="start" class="primary">Start</button>`);
   benchEl.querySelector('[data-b="start"]').onclick = startBench;
@@ -2050,9 +1699,11 @@ function startBench() {
   setEnemyCount(BENCH.bots);
   for (const e of enemies) e.spawn();
 }
+// The device test's run: 60 m straight ahead from where you start, and back.
+const BENCH_ROUTE = Array.from({ length: 7 }, (_, i) => [SPAWN.x, SPAWN.z - i * 10]);
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function driveBench(dt, inp) {
-  const o = benchStep(ROAD, bench.s, hero.root.position, dt);
+  const o = benchStep(BENCH_ROUTE, bench.s, hero.root.position, dt);
   if (o.done) { finishBench(); return; }
   bench.phase = o.phase;
   if (o.yaw !== null) yaw += wrapAngle(o.yaw - yaw) * Math.min(1, dt * (o.phase === 'look' ? 20 : 5));
@@ -2074,7 +1725,7 @@ function finishBench() {
   bench.running = false;
   ctl.input.fire = false; ctl.input.moveY = 0;
   setEnemyCount(bench.bots);
-  const names = { north: 'up the road', look: 'look round', back: 'back' };
+  const names = { north: 'out', look: 'look round', back: 'back' };
   const phases = Object.entries(bench.parts).filter(([, a]) => a.length).map(([k, a]) => ({ name: names[k], ...frameStats(a) }));
   const report = benchReport({
     device: deviceInfo(renderer),
@@ -2115,25 +1766,9 @@ function frame() {
 }
 
 // Footsteps: one every stride while walking or running on the ground, sounding like what's underfoot
-// (sand on the forest road, needles under its trees, grass, the house's boards); sprinting on the sand road
-// kicks up a little dust.
+// (grass on the field, wood on a floor above it).
 let stepAcc = 0, stepAt = null;
-const RIDGE_STEP = { asphalt: 'concrete', dirt: 'sand', gravel: 'gravel', water: 'water', grass: 'grass', rock: 'gravel' };
-const surfaceAt = (p) => {
-  const f = forestFloor?.surface(p.x, p.z);
-  if (f) return f;
-  const g = RIDGE.heightAt(p.x, p.z);
-  if (p.y > g + 0.12) return solids.lastFloorKind?.(p) ?? 'wood'; // on a building's floor
-  return RIDGE_STEP[RIDGE.surfaceAt(p.x, p.z, p.y)] ?? 'grass';
-};
-// Coming up to the guard rail at the edge: say it's the end of the map (once each time you come up to it).
-let atEdge = false;
-function updateEdge() {
-  const p = hero.root.position, near = !RIDGE.insidePlay(p.x, p.z, 3.2);
-  if (near && !atEdge) toast('End of the map area', 2500);
-  if (!near && RIDGE.insidePlay(p.x, p.z, 6)) atEdge = false;
-  else if (near) atEdge = true;
-}
+const surfaceAt = (p) => (p.y > 0.08 ? 'wood' : 'grass');
 function updateSteps(dt) {
   const p = hero.root.position;
   if (!stepAt) { stepAt = p.clone(); return; }
@@ -2160,32 +1795,6 @@ function updateSteps(dt) {
 }
 
 const enemyView = { pos: null, alive: true, crouched: false, prone: false, moving: false };
-// In a match the soldiers fight each other as well as you: each one re-picks whom it goes for about twice
-// a second, staggered (game/match.js chooseTarget: whoever hit it last, else the nearest it can see, else
-// the nearest). foe: the soldier it goes for (null: you).
-const _youCand = { pos: null, alive: true };
-const _cands = [];
-function pickFoes(dt) {
-  _youCand.pos = hero.root.position; _youCand.alive = !ctl.dead;
-  _cands.length = 0;
-  _cands.push(_youCand);
-  for (const e of enemies) {
-    e._cand ??= { pos: e.root.position, alive: true, e };
-    e._cand.alive = !e.dead;
-    _cands.push(e._cand);
-  }
-  for (const e of enemies) {
-    if (e.dead) { e.foe = null; continue; }
-    if (e.foe?.dead) e.pickT = 0;
-    if ((e.pickT = (e.pickT ?? Math.random() * 0.5) - dt) > 0) continue;
-    e.pickT = 0.45 + Math.random() * 0.2;
-    const attacker = e.hitT < 3 && e.lastFrom ? (e.lastBy ? e.lastBy._cand : _youCand) : null;
-    const t = chooseTarget(e._cand, _cands, { attacker, sees: (c) => e.sees(c.pos) });
-    const foe = t?.e ?? null;
-    if (foe !== e.foe) { e.foe = foe; e.retarget(); }
-  }
-}
-const _mapDir = new THREE.Vector3();
 function tick(dt, render = true) {
   if (hero) {
     updateFocus(dt);
@@ -2195,13 +1804,9 @@ function tick(dt, render = true) {
     gunFx.update(dt, camera, hero.muzzle);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
-    if (grass) { grass.reach = grassReach * quality.grass; grass.update(camera); }
-    if (hero) for (const t of lods) t.update(camera, hero.root.position, quality.trees);
     updateFoliage(dt);
-    ridge.update(dt);
-    motes?.update(dt, camera);
     for (const f of flags) f.update(dt);
-    if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); if (match) updateMatch(dt); }
+    if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
     else {
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
@@ -2214,16 +1819,11 @@ function tick(dt, render = true) {
       const ip = ctl.input;
       enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead; enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
       enemyView.moving = Math.hypot(ip.moveX, ip.moveY) > 0.15;
-      if (match && !match.over) pickFoes(dt);
-      for (const e of enemies) e.update(dt, e.foe ? e.foe.asTarget : enemyView, mode === 'play');
+      for (const e of enemies) e.update(dt, enemyView, mode === 'play');
     }
     if (online) updateOnline(dt);
     if (navBuild) stepNav();
-    if (mode === 'play') {
-      placeCamera();
-      camera.getWorldDirection(_mapDir);
-      maps.update(dt, hero.root.position.x, hero.root.position.z, bearingOf(_mapDir.x, _mapDir.z));
-    } else if (maps.open) maps.setOpen(false);
+    if (mode === 'play') placeCamera();
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
     const h = hero.root.position.y;
@@ -2255,4 +1855,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { ridge, RIDGE, maps, loot, zoneWall, get match() { return match; }, startMatch, endMatch, THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, finishNav() { const t = performance.now(); if (navBuild) { while (!navBuild.next().done); navBuild = null; loadMarks.nav = performance.now() / 1000; } return performance.now() - t; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { THREE, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

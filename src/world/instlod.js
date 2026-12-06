@@ -6,8 +6,7 @@
 //  - out of the camera's view, or beyond `far` (the haze hides it): not drawn;
 //  - nearer than `near`: the full model, casting a shadow;
 //  - further: the lighter model (level 1, if there is one), without a shadow (the sun's shadow only
-//    covers the ground round the player);
-//  - beyond `impostor` (a level marked impostor: true, world/impostor.js): a picture of it on a quad.
+//    covers the ground round the player).
 // Objects near the player (within `shadowReach`) are kept even out of view, so their shadows still fall
 // into it. The objects in each level are packed to the front of that level's InstancedMesh and its
 // count set, so only those are drawn.
@@ -41,8 +40,6 @@ export class InstancedLOD {
       this.centers.set([_s.center.x, _s.center.y, _s.center.z], i * 3);
       this.radii[i] = _s.radius;
     });
-    this.imp = levels.findIndex((lv) => lv.impostor); // (-1: none)
-    this.mid = levels.findIndex((lv, i) => i > 0 && !lv.impostor); // the lighter model (-1: none)
     this.levels = levels.map((lv, li) => {
       const packed = {};
       for (const k of Object.keys(attrs)) packed[k] = new THREE.InstancedBufferAttribute(new Float32Array(this.n), 1);
@@ -72,20 +69,19 @@ export class InstancedLOD {
   }
 
   // camera: the view; focus: the player (for shadows); near / far / shadowReach in metres.
-  update(camera, focus, { near = 32, far = 130, shadowReach = 22, impostor = Infinity } = {}) {
+  update(camera, focus, { near = 32, far = 130, shadowReach = 22 } = {}) {
     _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _f.setFromProjectionMatrix(_pv);
-    const cp = camera.position, mid = this.mid >= 0 ? this.mid : 0, imp = this.imp >= 0 ? this.imp : mid;
+    const cp = camera.position, last = this.levels.length - 1;
     for (const lv of this.levels) lv.count = 0;
     for (let i = 0; i < this.n; i++) {
       const x = this.centers[i * 3], y = this.centers[i * 3 + 1], z = this.centers[i * 3 + 2], r = this.radii[i];
       const d = Math.hypot(x - cp.x, y - cp.y, z - cp.z);
       if (d - r > far) continue;
       _s.center.set(x, y, z); _s.radius = r;
-      // (across the ground; from high above, e.g. dropping in, the height over its top counts too)
-      const nearPlayer = focus && Math.hypot(x - focus.x, z - focus.z, Math.max(0, focus.y - y - r)) - r < shadowReach;
+      const nearPlayer = focus && Math.hypot(x - focus.x, z - focus.z) - r < shadowReach;
       if (!_f.intersectsSphere(_s) && !nearPlayer) continue;
-      const lv = this.levels[d < near || nearPlayer ? 0 : d > impostor ? imp : mid];
+      const lv = this.levels[d < near || nearPlayer ? 0 : last];
       lv.idx[lv.count++] = i;
     }
     let drawn = 0, tris = 0;

@@ -102,11 +102,9 @@ export class Solids {
     }
   }
 
-  // Height of the floor under (x, z): the highest one no more than a step above y (the base, if none).
-  // base(x, z): the floor that isn't a mesh: by default the flat field at 0 everywhere; with a terrain mesh
-  // in solids, set to 0 only where the field has no mesh (Verdant Ridge: the forest) and far below elsewhere.
+  // Height of the floor under (x, z): the highest one no more than a step above y (0, the field, if none).
   ground(x, z, y) {
-    let best = this.base ? this.base(x, z) : 0;
+    let best = 0;
     this._near(x, z, 0, (id) => {
       if (!this.kind[id] || this._gone(id)) return;
       this._load(id, _a, _b, _c);
@@ -116,7 +114,7 @@ export class Solids {
     return best;
   }
 
-  // The highest floor at or below y (the base, if none).
+  // The highest floor at or below y (0, the field, if none).
   groundAt(x, z, y) { return this.ground(x, z, y - STEP); }
 
   // The lowest face above y at (x, z) (a ceiling), or Infinity.

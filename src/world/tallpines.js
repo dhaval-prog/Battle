@@ -13,7 +13,6 @@
 //  - plantTrees(): the trees themselves; none where a tower's pad was cleared (and their posts go too).
 import * as THREE from 'three';
 import { InstancedLOD } from './instlod.js';
-import { bakeImpostor, impostorQuad, impostorMaterial } from './impostor.js';
 import { bakedGeometry } from './geom.js';
 import { PAL, PlantBuilder, foliageMaterial, foliagePatch, rng, THIN_GLSL_SRC } from './foliage.js';
 
@@ -207,10 +206,9 @@ const PINE_KINDS = [
 
 // The trees. models: the loaded pine models' scenes (in PINES order). cleared(x, z): true where none may stand (a tower's
 // pads). maple: the loaded maple. lite: lighter dead branches (phones). far: the lighter models seen from further
-// away ({ 'tall-pine': scene, maple: scene }; tools/simplify/pack-far.sh). impostor: { renderer, cell: [w, h] } to
-// bake each kind's picture (world/impostor.js) for the furthest trees.
+// away ({ 'tall-pine': scene, maple: scene }; tools/simplify/pack-far.sh).
 // Returns the trees' InstancedLODs (world/instlod.js): update(camera, player, distances) each frame.
-export function plantTrees(scene, models, maple, spots, trunks, solids, cleared = () => false, { lite = false, far = {}, impostor = null } = {}) {
+export function plantTrees(scene, models, maple, spots, trunks, solids, cleared = () => false, { lite = false, far = {} } = {}) {
   const posts = [...trunks.children];
   const keep = spots.filter((p, i) => {
     if (!cleared(p.x, p.z)) return true;
@@ -233,7 +231,7 @@ export function plantTrees(scene, models, maple, spots, trunks, solids, cleared 
     if (!broad) for (let n = r() < 0.45 ? 1 + Math.floor(r() * 2) : 0; n > 0; n--) {
       const a = r() * Math.PI * 2, d = 3.5 + r() * 4, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
       const y = solids.groundAt(x, z, p.y + 3);
-      if (!cleared(x, z) && Math.abs(y - p.y) < 2.5) shapes[p.ridge ? 0 : Math.floor(r() * pineShapes.length)].at.push({ x, y: y + SINK - 0.08, z, h: 1.6 + r() * 3.4, young: true }); // (Verdant Ridge's: the pine with a far model) // (not on a rock or roof)
+      if (!cleared(x, z) && Math.abs(y - p.y) < 2.5) shapes[Math.floor(r() * pineShapes.length)].at.push({ x, y: y + SINK - 0.08, z, h: 1.6 + r() * 3.4, young: true }); // (not on a rock or roof)
     }
   }
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
@@ -278,20 +276,6 @@ export function plantTrees(scene, models, maple, spots, trunks, solids, cleared 
     const attrs = {};
     if (tint) attrs.iTint = tint;
     if (leaf) attrs.iLeaf = leaf;
-    if (impostor) {
-      // Its pictures: one per look (the nearest is used for each tree). Baked from the near model.
-      const looks = leaf ? [1, 0.68, 0.38, 0].map((v) => ({ iLeaf: v })) : tint ? [0, 1, 2].map((v) => ({ iTint: v })) : [{}];
-      const key = leaf ? 'iLeaf' : tint ? 'iTint' : null, vals = leaf ?? tint;
-      const imp = bakeImpostor(impostor.renderer, scene, near, { variants: looks, cell: impostor.cell });
-      const cell = new Float32Array(sh.at.length);
-      if (key) for (let i = 0; i < cell.length; i++) {
-        let best = 0;
-        looks.forEach((lk, j) => { if (Math.abs(lk[key] - vals[i]) < Math.abs(looks[best][key] - vals[i])) best = j; });
-        cell[i] = best;
-      }
-      attrs.iCell = cell;
-      levels.push({ parts: [{ geo: impostorQuad(), mat: impostorMaterial(imp) }], impostor: true });
-    }
     const lod = new InstancedLOD({ levels, matrices: mats, attrs, name: sh.kind?.name ?? 'trees' });
     lods.push(lod);
     group.add(lod.group);
