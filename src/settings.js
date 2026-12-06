@@ -10,7 +10,7 @@ const KEY = 'battle.settings';
 // turning speed while aiming (share of the normal speed); aimView: 'sight'
 // (first person through the red dot) | 'shoulder' (zoom behind the player);
 // dotColor: 'red' | 'green' | 'yellow'; sight: on the rifle, 'red' (red dot) | '4x';
-// character: the player's body, 'cyborg' | 'sayan'; lookSens: turning speed (1 = as before);
+// character: the player's body, 'cyborg' | 'sayan' | 'nini'; lookSens: turning speed (1 = as before);
 // lookAccel: on phones, quick flicks turn further than slow drags (ui/touchmath.js); scopeSens: turning speed
 // looking down the 4x scope (share of the normal speed; null = matched to the zoom, see SCOPE_MATCH).
 // bots: how many CPU soldiers come for you (1 to 3).

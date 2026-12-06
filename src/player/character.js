@@ -196,6 +196,9 @@ export class Character {
     this.peek = 0;
     this.breathRate = 0.28; // breaths per second
     this._breath = 0;
+    this.skyBank = 0; // falling: -1 turning left .. 1 right
+    this.skyPose = 0; // the drop (player/controller.js sky): 1..2 falling face down (2: diving head first)
+    this._sky = { fall: 0, dive: 0, bank: 0 }; // eased
     this.recoil = 0;
     this.recoilScale = 1; // less visible kick while looking through the sight
     this._stow = null; // the gun going from the hands to its place on the back
@@ -508,6 +511,7 @@ export class Character {
     this.mixer.update(dt);
     this._updateUpper(dt);
     this._fixLegs(dt);
+    this._skyBody(dt);
     const w = this.aimW, t = this.aimTarget;
     for (const k in w) w[k] = damp(w[k], t[k], 8, dt);
 
@@ -625,6 +629,85 @@ export class Character {
       rotateWorld(L.up, _q1.setFromAxisAngle(axis, ang));
       setWorldQuat(L.foot, footQ); // the foot stays planted as it was
     }
+  }
+
+  // The drop: falling face down, arms and legs spread (the whole body tipped forward; head first, steeply,
+  // diving). Turning, it rolls about its own length (leanTarget, from the controller) into the turn, the arm on
+  // the inside of it dropping, the other lifting. Each limb is turned to point a way in the body's own frame
+  // (x: its left, y: up, z: forward), over whatever the clip has (jump_loop).
+  _skyBody(dt) {
+    const S = this._sky, p = this.skyPose;
+    S.fall = damp(S.fall, p >= 1 ? 1 : 0, 5, dt);
+    S.dive = damp(S.dive, p >= 1 ? p - 1 : 0, 3, dt);
+    S.bank = damp(S.bank, p >= 1 ? this.skyBank : 0, 5, dt);
+    // The roll (model.rotation.z) is about the body's length, 1 m up (where the hips are), not the feet.
+    const roll = S.fall > 0.01 ? this.model.rotation.z : 0;
+    // With the drop's own clips (skydive.glb) they do the rest: the body is turned and posed by them.
+    if (this.actions.skydive) {
+      // Diving the body tips well down, head first (about the hips), and the wind buffets it: the arms, legs
+      // and back shake, faster and harder the faster it goes.
+      const tip = S.fall * S.dive * 0.95;
+      this.model.rotation.x = tip;
+      this.model.position.set(Math.sin(roll), (1 - Math.cos(roll)) + (1 - Math.cos(tip)), -Math.sin(tip));
+      if (S.fall < 0.01) return;
+      this.model.updateMatrixWorld(true);
+      if (Math.abs(S.bank) > 0.02) this._skyTurn(S.bank * S.fall);
+      this._buffet(S.fall * (0.35 + 0.65 * S.dive));
+      return;
+    }
+    const tip = S.fall * (1.15 + 0.35 * S.dive);
+    // Tipped about the hips (1 m up), so the body stays where it is.
+    this.model.rotation.x = tip;
+    this.model.position.set(Math.sin(roll), 1 - Math.cos(tip) + (1 - Math.cos(roll)), -Math.sin(tip));
+    if (S.fall < 0.01) return;
+    this.model.updateMatrixWorld(true);
+    const B = this.bones, L = this._legs, f = S.fall, d = S.dive;
+    for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
+      const leg = L.find((l) => l.up.name.includes(side));
+      // Arms out and forward of the head, elbows bent; tucked back along the body diving.
+      this._pointBone(B[side + 'Arm'], B[side + 'ForeArm'], _v1.set(sx * (0.85 - 0.45 * d), 0.35 - 0.2 * d, -0.35 - 0.6 * d), f);
+      this._pointBone(B[side + 'ForeArm'], B[side + 'Hand'], _v1.set(sx * (0.4 - 0.1 * d), 0.85 - 1.2 * d, -0.2 - 0.3 * d), f);
+      if (leg) {
+        this._pointBone(leg.up, leg.knee, _v1.set(sx * (0.35 - 0.2 * d), -0.92, -0.15 + 0.1 * d), f);
+        this._pointBone(leg.knee, leg.foot, _v1.set(sx * (0.25 - 0.15 * d), -0.5 - 0.4 * d, -0.85 + 0.6 * d), f);
+      }
+    }
+    // Falling, the head looks up, ahead (where you're going), not at the ground.
+    if (B.Head) this._pointBone(B.Neck ?? B.Head, B.Head, _v1.set(0, 0.6 - 0.5 * d, 0.8), f * 0.8);
+    if (Math.abs(S.bank) > 0.02) this._skyTurn(S.bank * f);
+  }
+
+  // Turning in the fall (bank: -1 left .. 1 right): the arm on the inside of the turn drops down past the hip,
+  // the outside one reaches out wide; the head turns to look into the turn.
+  _skyTurn(bank) {
+    const B = this.bones, w = Math.min(1, Math.abs(bank)) * 0.7, inner = bank < 0 ? 'Left' : 'Right', outer = bank < 0 ? 'Right' : 'Left';
+    const si = bank < 0 ? 1 : -1; // (the inside's side, x: +1 its left)
+    this._pointBone(B[inner + 'Arm'], B[inner + 'ForeArm'], _v1.set(si * 0.55, -0.75, -0.35), w);
+    this._pointBone(B[outer + 'Arm'], B[outer + 'ForeArm'], _v1.set(-si * 0.95, 0.15, 0.25), w);
+    if (B.Head) this._pointBone(B.Neck ?? B.Head, B.Head, _v1.set(si * 0.35, 0.3, 0.85), w * 0.6);
+  }
+
+  // The wind of a fast fall shaking the body (w 0..1): small quick turns of the arms, legs and back.
+  _buffet(w) {
+    const t = performance.now() / 1000, B = this.bones;
+    const n = (k, o) => (Math.sin(t * k + o) * 0.6 + Math.sin(t * k * 2.31 + o * 1.7) * 0.4) * w;
+    const ax = _v1;
+    for (const [name, k, a] of [['LeftForeArm', 23, 0.09], ['RightForeArm', 21, 0.09], ['LeftArm', 17, 0.05], ['RightArm', 19, 0.05], ['LeftLeg', 15, 0.07], ['RightLeg', 16, 0.07], ['Spine1', 11, 0.025], ['Head', 13, 0.04]]) {
+      const b = B[name] ?? this._legs.find((l) => l.knee.name.endsWith(name))?.knee;
+      if (!b) continue;
+      b.quaternion.multiply(_q1.setFromAxisAngle(ax.set(1, 0.3, 0.2).normalize(), n(k, name.length) * a));
+    }
+    this.model.updateMatrixWorld(true);
+  }
+
+  // Turn `bone` (in the world) so the way to `child` is `dir` (in the body's frame), by weight w.
+  _pointBone(bone, child, dir, w) {
+    if (!bone || !child) return;
+    const a = bone.getWorldPosition(_v2), now = child.getWorldPosition(_v3).sub(a).normalize();
+    const want = _v4.copy(dir).transformDirection(this.model.matrixWorld);
+    _q1.setFromUnitVectors(now, want);
+    if (w < 1) _q1.slerp(_q3.identity(), 1 - w);
+    rotateWorld(bone, _q1);
   }
 
   // Follow-through: a landing dips the chest and nods the head, then springs back; a quick turn of the

@@ -15,6 +15,11 @@ export const CHARACTERS = [
     desc: 'An old master with iron fists. The same Thompson and sights as the cyborg, but he would rather you came closer.',
     th: { bg: 'linear-gradient(115deg,#e9b65c 0%,#d4683a 45%,#9c2f36 100%)', ink: '#3a0f12', btn: '#7a1f22', panel: 'rgba(92,22,26,.5)', bar: '#ffe27a',
       on: 'linear-gradient(165deg,#ffd76e 0%,#e08a2e 100%)', off: 'rgba(92,22,26,.6)', lock: 'rgba(70,16,20,.45)' } },
+  // A light background: the text that sits on it is dark (txt), the big name pink (name); milk bottles and bubbles float round her (baby).
+  { key: 'nini', name: 'Nini', pop: true, baby: true, role: 'Speedster', look: 'Mech suit, pigtails, pacifier',
+    desc: 'The smallest pilot on the field, strapped into a full roller-mech. Pacifier in, wheels down — she is gone before you can blink.',
+    th: { bg: 'linear-gradient(115deg,#fff0f5 0%,#ffd3e3 45%,#ffb0cc 100%)', ink: '#7a1f4d', btn: '#b0306c', panel: 'rgba(160,40,96,.78)', bar: '#ff5d9e',
+      on: 'linear-gradient(165deg,#ff8fb8 0%,#d9467f 100%)', off: 'rgba(160,40,96,.7)', lock: 'rgba(160,40,96,.32)', name: '#ff7fae', txt: '#5a1538' } },
 ];
 const LOCKED = 6, TOTAL = CHARACTERS.length + LOCKED;
 const pad = (n) => String(n).padStart(2, '0');
@@ -28,6 +33,17 @@ const LOADOUT = [
   { name: 'Grenade', art: '<img src="/icons/grenade.png" alt="">' },
 ];
 const LOCK = '<i class="cs-lock"></i>';
+// Nini's floating milk bottles and bubbles: [left, top, scale, base tilt (deg), seconds, delay] and [left, top, size, seconds, delay]
+// (in each stage's own pixels).
+const BABY = {
+  desk: { bottles: [[196, 130, 1, -125, 4.2, 0], [720, 80, 0.85, 35, 5, 1.2], [770, 380, 1.1, 150, 4.6, 0.6], [236, 430, 0.8, -60, 5.4, 2]],
+    bubbles: [[320, 600, 22, 7, 0], [460, 640, 14, 6, 1.5], [600, 620, 28, 8, 3], [250, 560, 12, 5.5, 2.5], [720, 600, 18, 7.5, 4], [540, 680, 10, 6.5, 0.8]] },
+  mob: { bottles: [[300, 130, 0.7, 110, 4.2, 0], [96, 300, 0.6, -40, 5, 1.2], [318, 360, 0.8, -150, 4.6, 0.6]],
+    bubbles: [[120, 470, 16, 7, 0], [220, 500, 10, 6, 1.5], [300, 480, 20, 8, 3], [180, 440, 12, 6.5, 2]] },
+};
+const baby = (base, k) => `<div class="cs-baby">${BABY[k].bottles.map(([x, y, sc, a, d, dl]) =>
+  `<i class="cs-bottle" style="left:${x}px;top:${y}px;transform:scale(${sc}) rotate(${a}deg)"><img src="${base}fx-milk-bottle.webp" alt="" draggable="false" style="animation-duration:${d}s;animation-delay:${dl}s"></i>`).join('')
+  }${BABY[k].bubbles.map(([x, y, z, d, dl]) => `<i class="cs-bubble" style="left:${x}px;top:${y}px;width:${z}px;height:${z}px;background-image:url(${base}fx-bubble.webp);animation-duration:${d}s;animation-delay:${dl}s"></i>`).join('')}</div>`;
 
 export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', onDeploy, onSettings } = {}) {
   let view = Math.max(0, CHARACTERS.findIndex((c) => c.key === equipped));
@@ -40,6 +56,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
   el.innerHTML = `
     ${layers('cs-bg', () => '')}<div class="cs-shards">${shards(7)}</div><div class="cs-scan"></div>
     <div class="cs-stage cs-desk">
+      ${baby(base, 'desk')}
       <div class="cs-title">CHARACTER</div>
       ${layers('cs-name', (c) => c.name.toUpperCase())}
       ${layers("cs-hero", (c) => `<div class="cs-bob cs-k-${c.key}"><img src="${base}${c.key}.webp" alt="${c.name}" draggable="false"></div>`)}
@@ -57,6 +74,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
     </div>
     <div class="cs-stage cs-mob">
       <div class="cs-mhead"><span class="cs-title">CHARACTER</span><span class="cs-mright"><span class="cs-count">${pad(CHARACTERS.length)} / ${pad(TOTAL)}</span><button type="button" class="cs-gear" aria-label="Settings" title="Settings">${GEAR}</button></span></div>
+      ${baby(base, 'mob')}
       <div class="cs-mhero">
         ${layers('cs-name', (c) => c.name.toUpperCase())}
         ${layers("cs-hero", (c) => `<div class="cs-bob cs-k-${c.key}"><img src="${base}${c.key}.webp" alt="${c.name}" draggable="false"></div>`)}
@@ -104,11 +122,14 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
   function render() {
     const c = CHARACTERS[view], t = c.th, on = eq === c.key;
     const s = el.style;
+    s.setProperty('--txt', t.txt ?? '#fff'); s.setProperty('--desc', t.txt ?? '#f1efff');
+    el.classList.toggle('cs-light', !!t.txt);
+    el.querySelectorAll('.cs-baby').forEach((n) => { n.style.opacity = c.baby ? 1 : 0; });
     s.setProperty('--ink', t.ink); s.setProperty('--btn', t.btn); s.setProperty('--panel', t.panel); s.setProperty('--bar', t.bar); s.setProperty('--lock', t.lock);
     el.querySelectorAll('[data-i]').forEach((n) => {
       const j = +n.dataset.i, dir = j < view ? -1 : 1, act = j === view;
       if (n.classList.contains('cs-bg')) { n.style.background = CHARACTERS[j].th.bg; n.style.opacity = act ? 1 : 0; }
-      else if (n.classList.contains('cs-name')) { n.style.opacity = act ? 1 : 0; n.style.transform = act ? 'none' : `translateY(${dir * -60}px)`; }
+      else if (n.classList.contains('cs-name')) { n.style.color = CHARACTERS[j].th.name ?? '#fff'; n.style.opacity = act ? 1 : 0; n.style.transform = act ? 'none' : `translateY(${dir * -60}px)`; }
       else if (n.classList.contains('cs-hero')) { n.style.opacity = act ? 1 : 0; n.style.transform = act ? 'none' : `translateX(${dir * 80}px) scale(.94)`; }
       else if (n.classList.contains('cs-card')) {
         n.classList.toggle('sel', act);

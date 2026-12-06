@@ -21,6 +21,16 @@ const JUMP_SPEED = 6;
 // `rest` s, a full tank takes 1 / refill s; ceiling: the highest it lifts above the ground under it (m); glide:
 // with the tank empty, Jump held still slows a fall to this (m/s), so running dry up high isn't the end.
 export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, rest: 0.8, ceiling: 45, glide: 4 };
+// The drop from the plane (world/skydrop.js), face down all the way. fall: the speed down (m/s); glide: how fast
+// it slides forward pushing the stick a little; dive: the stick pushed right up, head first: down at up to `dive`
+// m/s and forward at up to `diveGlide`. Left / right turns (bank: -1..1, eased in at `bankIn` /s; it turns at up
+// to `yaw` rad/s, `diveYaw` diving, and the camera turns with it). Near the ground it flares (`flare` m above it,
+// more falling faster: down to `touch` m/s) and lands in a roll and a flip (the clip `roll`), carried forward at
+// `rollSpeed` m/s: no harm from it.
+export const SKY = { fall: 20, glide: 13, dive: 46, diveGlide: 22, yaw: 1.1, diveYaw: 1.6, bankIn: 2.4, flare: 9, touch: 7, rollSpeed: 3.4 };
+// Parts of the drop's clips (public/models/skydive.glb) held to, played back and forth (s): the head-first
+// dive (its first moments level out of the spread).
+const SKY_WIN = { skydive_2: [0.8, 4] };
 const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 // Grenade throw timing in the toss animation (clip seconds): the right hand
 // reaches the belt at 0.45 s, the arm is drawn back at HOLD, lets go at RELEASE.
@@ -75,6 +85,120 @@ export class PlayerController {
     this._turning = false;
     this.solids = null; // houses: walls stop the player, floors and stairs carry them (world/solids.js)
     this.move = null; // climbing a ladder, over a ledge or out of a window: { kind, ... } (scripted)
+    // The drop at the start of a match: { phase: 'plane' | 'fall' | 'roll', vel }, null once on your feet.
+    // 'plane': riding in it (the game puts you at its seat); 'fall': face down; 'roll': landing, rolling over.
+    this.sky = null;
+  }
+
+  // ---- the drop from the plane ------------------------------------------------------------------------
+  boardPlane() {
+    this.cancel();
+    this.crouched = this.prone = false; this.c.prone = false;
+    this.busy = null; this.move = null;
+    this.grounded = false; this.vy = 0; this.thrust = 0;
+    this.sky = { phase: 'plane', vel: new THREE.Vector3(), bank: 0, dYaw: 0, dive: 0 }; // (dive: 0..1, eased) // (dYaw: how far it turned, for the camera)
+  }
+
+  // Out of the plane, at `vel` (its speed: it falls behind as the air slows it).
+  jumpOut(vel) {
+    if (this.sky?.phase !== 'plane') return false;
+    this.sky.phase = 'fall';
+    this.sky.vel.copy(vel);
+    this._skyClip(this.c.has('skydive') ? 'skydive' : 'jump_loop', 0.3);
+    this.onSky?.('fall');
+    return true;
+  }
+
+  _skyClip(name, fade, win = null) {
+    this.c.play(name, { fade, restart: true });
+    this._skyWin = win;
+  }
+
+  _updateSky(dt, camYaw) {
+    const c = this.c, inp = this.input, root = c.root, s = this.sky;
+    Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });
+    c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0; c.headTravelTarget = 0;
+    inp.jump = inp.crouch = inp.prone = inp.reload = inp.grenade = false;
+    this.state = 'sky ' + s.phase;
+    if (s.phase === 'plane') { c.skyPose = 0; return; }
+    const v = s.vel, k = (r) => 1 - Math.exp(-r * dt);
+    if (s.phase === 'roll') { this._skyRoll(dt); return; }
+    // Left / right: bank and turn that way (the camera turns with it: dYaw), harder diving. Forward: head first,
+    // faster down and forward (dive); back: spread out flat, slowing a little. The body faces where you look.
+    const dive = Math.max(0, inp.moveY);
+    s.dive += (dive - s.dive) * k(2);
+    s.bank += (THREE.MathUtils.clamp(inp.moveX, -1, 1) - s.bank) * k(SKY.bankIn);
+    const yaw = -s.bank * (SKY.yaw + (SKY.diveYaw - SKY.yaw) * s.dive) * dt;
+    s.dYaw += yaw;
+    const before = this.facing;
+    const turn = wrap(camYaw + yaw - this.facing);
+    this.facing = wrap(this.facing + Math.sign(turn) * Math.min(Math.abs(turn), 4 * dt));
+    const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
+    const fwd = inp.moveY >= 0 ? SKY.glide * Math.min(1, inp.moveY * 3) * (1 - s.dive) + SKY.diveGlide * s.dive : SKY.glide * 0.35 * inp.moveY;
+    // (turning, it carves sideways into the turn a little)
+    const tx = fx * fwd - fz * s.bank * 3, tz = fz * fwd + fx * s.bank * 3;
+    const ty = -(SKY.fall + (SKY.dive - SKY.fall) * s.dive) * (1 - 0.12 * Math.min(0, inp.moveY));
+    v.x += (tx - v.x) * k(1.2); v.z += (tz - v.z) * k(1.2); v.y += (ty - v.y) * k(1.1);
+    c.skyPose = 1 + s.dive; // 1: spread out, 2: head down
+    c.skyBank = s.bank;
+    // Flat and spread out (skydive); pushed forward, head first (skydive_2).
+    const want = s.dive > 0.45 && c.has('skydive_2') ? 'skydive_2' : c.has('skydive') ? 'skydive' : null;
+    if (want && c.currentName !== want) this._skyClip(want, 0.5, SKY_WIN[want]);
+    // A clip held to part of itself (SKY_WIN): it plays back and forth between the two times.
+    const w = this._skyWin, act = c.actions[c.currentName];
+    if (w && act) {
+      if (act.time > w[1] && act.timeScale > 0) act.timeScale = -act.timeScale;
+      else if (act.time < w[0] && act.timeScale < 0) act.timeScale = -act.timeScale;
+    }
+    // Rolled into the turn (and a little into a quick turn of the camera).
+    c.leanTarget = THREE.MathUtils.clamp(-s.bank * 0.75 - wrap(this.facing - before) / Math.max(dt, 1e-3) * 0.12, -0.9, 0.9);
+    root.rotation.y = this.facing;
+    root.position.x = THREE.MathUtils.clamp(root.position.x + v.x * dt, -this.bounds, this.bounds);
+    root.position.z = THREE.MathUtils.clamp(root.position.z + v.z * dt, -this.bounds, this.bounds);
+    root.position.y += v.y * dt;
+    const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y + 0.5) : 0;
+    const h = root.position.y - floor;
+    // Close to the ground: flare (out of the dive, slowing hard) and start the roll as the feet come down.
+    // (From higher up the faster it falls: about 3 g to come out of a full dive.)
+    if (h < SKY.flare + -v.y * 0.55) {
+      v.y += (-(SKY.touch + h * 1.1) - v.y) * k(5);
+      s.dive += (0 - s.dive) * k(4);
+      if (h < Math.max(0.5, -v.y * 0.14)) this._skyLand();
+    }
+  }
+
+  // Landing: the roll and flip (or, without the clip, a plain landing), carried on forward over the ground.
+  _skyLand() {
+    const c = this.c, s = this.sky;
+    s.phase = 'roll'; s.t = 0;
+    c.skyPose = 0; c.skyBank = 0; c.leanTarget = 0;
+    s.bank = 0; s.dive = 0;
+    this._skyWin = null;
+    if (c.has('roll')) { c.play('roll', { fade: 0.15, once: true, restart: true }); s.len = c.clips.roll.duration - 0.25; }
+    else { c.play('idle', { fade: 0.25 }); c.land(1.2); s.len = 0; }
+    this.onSky?.('roll');
+  }
+
+  _skyRoll(dt) {
+    const c = this.c, s = this.sky, root = c.root, v = s.vel;
+    s.t += dt;
+    // Down onto the ground first, then rolling along it, slowing at the end of the flip.
+    const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y + 0.5) : 0;
+    v.y = root.position.y > floor ? Math.min(0, v.y - 30 * dt) : 0;
+    root.position.y = Math.max(floor, root.position.y + v.y * dt);
+    const sp = SKY.rollSpeed * (s.len ? THREE.MathUtils.clamp((s.len + 0.2 - s.t) / 0.5, 0, 1) : 0);
+    root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, -this.bounds, this.bounds);
+    root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, -this.bounds, this.bounds);
+    this.solids?.push(root.position, true);
+    root.rotation.y = this.facing;
+    if (s.t < s.len || root.position.y > floor + 0.05) return;
+    // On your feet, ready.
+    root.position.y = floor;
+    this.sky = null;
+    c.skyPose = 0; c.leanTarget = 0;
+    this.grounded = true; this.vy = 0; this._peakY = 0;
+    c.play('idle', { fade: 0.3 });
+    this.onSky?.('landed');
   }
 
   // ---- climbing ---------------------------------------------------------------------------
@@ -254,6 +378,7 @@ export class PlayerController {
       }
       return;
     }
+    if (this.sky) { this._updateSky(dt, camYaw); return; }
     if (this.move) {
       if (this._updateMove(dt)) {
         root.rotation.y = this.facing;
@@ -645,6 +770,7 @@ export class PlayerController {
     if (this.dead) return;
     this.cancel();
     this.dead = true;
+    if (this.sky) { this.sky = null; this.c.skyPose = 0; this.onSky?.('dead'); }
     this.crouched = false;
     this.prone = false;
     this.c.prone = false;
@@ -659,6 +785,7 @@ export class PlayerController {
 
   revive() {
     this.dead = false;
+    if (this.sky) { this.sky = null; this.c.skyPose = 0; this.onSky?.('off'); }
     this.fuel = 1; this.thrust = 0;
     this.busy = null;
     this.state = 'idle';

@@ -365,3 +365,41 @@ window.convertAnims = async ({ clips }) => {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
+
+// Several clips from one FBX (a Meshy "All animation" export: bones named mixamorig<Bone>, already in metres):
+// those named in `pick` (its clip name -> the game's), bones renamed to the game's mixamorig1<Bone>, rotations
+// only (the hips stay where the body's own clips put them). E.g. public/models/skydive.glb.
+// packs: [{ url, pick: { clip name in the FBX: name in the game }, hips }] (or one { url, pick }). Rotations only,
+// unless the pack has `hips` (the soldier's hips height at rest, cm): then the hips' moves are kept too, scaled
+// to the soldier (the game keeps their height: a roll goes down to the ground).
+window.convertAnimPack = async ({ url, pick, packs = [{ url, pick }] }) => {
+  const anims = [];
+  let a;
+  for (const pk of packs) {
+    const f = await load(pk.url);
+    a ??= f;
+    const restY = f.getObjectByName('mixamorigHips').position.y;
+    for (const [from, to] of Object.entries(pk.pick)) {
+      const clip = f.animations.find((c) => c.name === from);
+      if (!clip) throw new Error('no clip ' + from);
+      clip.name = to;
+      clip.tracks = clip.tracks.filter((t) => t.name.endsWith('.quaternion') || (pk.hips && /Hips\.position$/.test(t.name)));
+      for (const t of clip.tracks) {
+        t.name = t.name.replace(/^mixamorig(?!1)/, 'mixamorig1');
+        if (t.name.endsWith('.position')) for (let i = 0; i < t.values.length; i++) t.values[i] *= pk.hips / restY;
+      }
+      clip.optimize();
+      anims.push(clip);
+    }
+  }
+  const skeleton = a.getObjectByName('mixamorigHips');
+  skeleton.traverse((o) => { if (/^mixamorig(?!1)/.test(o.name)) o.name = o.name.replace(/^mixamorig/, 'mixamorig1'); });
+  const root = new THREE.Group();
+  root.name = 'skeleton';
+  root.add(skeleton);
+  const glb = await new GLTFExporter().parseAsync(root, { binary: true, animations: anims });
+  const bytes = new Uint8Array(glb);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};

@@ -648,11 +648,21 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 #pickBtn:active { background: rgba(60,70,84,.75); }
 #pickBtn .pk-ico { width: 38px; height: 38px; border-radius: 10px; background: rgba(255,255,255,.12); display: grid; place-items: center; }
 #pickBtn .pk-ico svg { width: 26px; height: 26px; display: none; }
-#pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor, #pickBtn .pk-ico[data-kind="jetpack"] .i-jetpack, #pickBtn .pk-ico[data-kind="gun"] .i-gun { display: block; }
+#pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor, #pickBtn .pk-ico[data-kind="jetpack"] .i-jetpack, #pickBtn .pk-ico[data-kind="gun"] .i-gun, #pickBtn .pk-ico[data-kind="grenade"] .i-grenade, #pickBtn .pk-ico[data-kind="bandage"] .i-bandage { display: block; }
 #pickBtn .pk-txt { display: flex; flex-direction: column; align-items: flex-start; }
 #pickBtn .pk-txt b { font-weight: 600; font-size: 14px; }
 #pickBtn .pk-txt small { font-size: 11px; opacity: .75; letter-spacing: .04em; text-transform: uppercase; }
 body.ads #pickBtn { display: none; }
+/* The drop from the plane (body.sky): one big button (Jump; then only the height, falling) and nothing to
+   fight with. */
+#skyBtn { width: 76px; height: 76px; z-index: 7; --fade: .9; left: calc(100% - 150px); top: calc(100% - 150px); cursor: pointer; }
+#skyBtn.hidden { display: none; }
+#skyBtn .icon-img { width: 46px; height: 46px; }
+/* The height above the ground in the drop, under the coordinates. */
+#skyAlt { position: fixed; left: 50%; top: calc(46px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 6; padding: 3px 12px; border-radius: 10px; background: rgba(12,16,12,.45); color: #fff; font: 500 13px system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; pointer-events: none; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+#skyAlt.hidden { display: none; }
+#skyAlt b { font-size: 17px; }
+body.sky #actions .act:not(.eye), body.sky #inv, body.sky #crosshair, body.sky #ammoArc, body.sky #pickBtn, body.sky #ammoHud, body.sky #grenadeTimer, body.sky #healBar { display: none !important; }
 /* The jetpack button: only while one is worn (body.has-jet); a ring round it shows the fuel. */
 body:not(.has-jet) .act.jet { display: none !important; }
 #layoutEditor .stage .act.jet { display: grid !important; }
