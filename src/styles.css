@@ -474,6 +474,13 @@ body.touch #inv .slot .key { display: none; }
 #inv .slot.dry:not(.gun) { opacity: .45; }
 #inv .slot.gone { opacity: .3; pointer-events: none; }
 #inv .slot.gone .n { visibility: hidden; }
+/* The jetpack in the slot of the gun it replaced: its picture and a fuel bar along the bottom. */
+#inv .slot .jet-art, #inv .slot .jfuel { display: none; }
+#inv .slot.jet { opacity: 1; pointer-events: auto; --rar: #2fb5a9; }
+#inv .slot.jet .art, #inv .slot.jet .n, #inv .slot.jet .key { visibility: hidden; }
+#inv .slot.jet .jet-art { display: block; position: absolute; left: 50%; top: 45%; width: 32px; height: 32px; transform: translate(-50%, -50%); filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); pointer-events: none; }
+#inv .slot.jet .jfuel { display: block; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: #f2a33a; transform-origin: left; }
+#inv .slot.jet.jlow .jfuel { background: #e53935; }
 #inv .slot.tapped { animation: slotTap .18s ease-out; }
 @keyframes slotTap { 50% { transform: translateY(-2px) scale(.92); } }
 #inv .slot.nade { cursor: default; }
@@ -636,7 +643,7 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 #pickBtn:active { background: rgba(60,70,84,.75); }
 #pickBtn .pk-ico { width: 38px; height: 38px; border-radius: 10px; background: rgba(255,255,255,.12); display: grid; place-items: center; }
 #pickBtn .pk-ico svg { width: 26px; height: 26px; display: none; }
-#pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor, #pickBtn .pk-ico[data-kind="jetpack"] .i-jetpack { display: block; }
+#pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor, #pickBtn .pk-ico[data-kind="jetpack"] .i-jetpack, #pickBtn .pk-ico[data-kind="gun"] .i-gun { display: block; }
 #pickBtn .pk-txt { display: flex; flex-direction: column; align-items: flex-start; }
 #pickBtn .pk-txt b { font-weight: 600; font-size: 14px; }
 #pickBtn .pk-txt small { font-size: 11px; opacity: .75; letter-spacing: .04em; text-transform: uppercase; }

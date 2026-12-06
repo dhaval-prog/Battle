@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The game's own jetpack (world/jetpack.js): a dark back plate, two teal tanks with amber bands, a nozzle and a flame under each. -->
+  <defs>
+    <linearGradient id="tank" x1="0" x2="1">
+      <stop offset="0" stop-color="#1f6f6b"/><stop offset=".35" stop-color="#3fb5ad"/><stop offset=".55" stop-color="#7fe0d6"/><stop offset="1" stop-color="#22807a"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" x2="1">
+      <stop offset="0" stop-color="#2a3036"/><stop offset=".5" stop-color="#6b7680"/><stop offset="1" stop-color="#2a3036"/>
+    </linearGradient>
+    <linearGradient id="fire" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffbe0"/><stop offset=".35" stop-color="#ffc552"/><stop offset="1" stop-color="#ff6a1a" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- flames -->
+  <path d="M14.5 47.5 q4.5 6 4.5 15 q0-9 4.5-15z" fill="url(#fire)"/>
+  <path d="M40.5 47.5 q4.5 6 4.5 15 q0-9 4.5-15z" fill="url(#fire)"/>
+  <!-- back plate and frame -->
+  <rect x="24" y="9" width="16" height="38" rx="4" fill="#1d2126" stroke="#0b0d10" stroke-width="1.5"/>
+  <rect x="29.5" y="16" width="5" height="16" rx="1.5" fill="#7ff0ff"/>
+  <!-- tanks -->
+  <g stroke="#0b2524" stroke-width="1.5">
+    <rect x="10" y="6" width="18" height="38" rx="9" fill="url(#tank)"/>
+    <rect x="36" y="6" width="18" height="38" rx="9" fill="url(#tank)"/>
+  </g>
+  <g fill="#f2a33a" stroke="#7a4a10" stroke-width="1">
+    <rect x="10" y="14" width="18" height="4"/><rect x="10" y="32" width="18" height="4"/>
+    <rect x="36" y="14" width="18" height="4"/><rect x="36" y="32" width="18" height="4"/>
+  </g>
+  <!-- caps and nozzles -->
+  <g fill="url(#metal)" stroke="#0b0d10" stroke-width="1.2">
+    <rect x="16" y="2.5" width="6" height="4.5" rx="1"/><rect x="42" y="2.5" width="6" height="4.5" rx="1"/>
+    <path d="M14 43 h10 l2 6 h-14z"/><path d="M40 43 h10 l2 6 h-14z"/>
+  </g>
+</svg>

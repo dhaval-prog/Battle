@@ -489,6 +489,7 @@ Promise.all([
   gearDrops = createGearDrops({
     scene, loader, hero, charId: BODY ?? 'soldier', button: document.getElementById('pickBtn'),
     groundAt: (x, z) => solids.groundAt(x, z, 5),
+    swap: jetSwap,
     places: GEAR.map((g, i) => {
       if (g.kind === 'jetpack') return [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]; // just ahead
       const helm = g.kind === 'helmet', n = GEAR.filter((x) => x.kind === g.kind).length, k = GEAR.filter((x, j) => j < i && x.kind === g.kind).length;
@@ -1091,10 +1092,33 @@ const vitals = new Vitals();
 const hud = createHud();
 let gearDrops = null; // helmets and armour on the ground (world/gearDrops.js)
 let jetFx = 0; // the jetpack's flames, easing after the thrust (0-1)
-// The jetpack's smoke (fx/explosion.js smoke: soft, lit puffs). While it thrusts, a thin grey trail from each
+// The jetpack takes an inventory slot: picking it up puts the gun in the hands down on the ground, and the
+// jetpack sits in that gun's slot (jetSlot: its name). Picking the gun up again gives it back to its slot and
+// puts the jetpack down in its place. (Not while busy: reloading, bandaging, throwing, putting a gun away.)
+let jetSlot = null;
+function jetSwap(def) {
+  if (def.kind !== 'jetpack' && def.kind !== 'gun') return true;
+  if (!ctl || ctl.dead || ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
+  if (def.kind === 'jetpack') {
+    const g = hero.rifle.userData.gun; // the hands' slot (empty if that gun is already on the ground)
+    if (!hero.rifleGone) {
+      ctl.input.aim = ctl.input.fire = false;
+      if (!hero.dropGun(g)) return false;
+      gearDrops.drop(g);
+      play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
+    }
+    jetSlot = g;
+    return true;
+  }
+  if (!hero.returnGun(def.id)) return false; // (the gun back where it was: in the hands, or put away)
+  if (def.id === jetSlot) { if (gearDrops.worn.jetpack) gearDrops.takeOff('jetpack'); jetSlot = null; }
+  play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 });
+  return true;
+}
+// The jetpack's smoke (fx/explosion.js smoke: soft, lit puffs), white. While it thrusts, a thin trail from each
 // nozzle, pushed down by the exhaust and left hanging in the air behind; near the ground the blast also kicks
-// up dust round the feet. When the flame cuts out (let go, or the tank runs dry) each nozzle coughs a thicker,
-// darker puff that rolls out and drifts off on the wind.
+// up dust round the feet. When the flame cuts out (let go, or the tank runs dry) each nozzle coughs a thicker
+// white puff that rolls out and drifts off on the wind.
 const jet = { acc: 0, was: 0, at: [new THREE.Vector3(), new THREE.Vector3()] };
 function jetSmoke(pack, dt) {
   const on = ctl.thrust, noz = pack.userData.flames.map((f, i) => { const v = f.parent.getWorldPosition(jet.at[i]); v.y -= 0.06; return v; });
@@ -1105,7 +1129,7 @@ function jetSmoke(pack, dt) {
         pos: at.clone().add(new THREE.Vector3(rand(-0.03, 0.03), -rand(0.25, 0.45) * on, rand(-0.03, 0.03))),
         vel: new THREE.Vector3(rand(-0.35, 0.35), -rand(2.2, 3.4) * on, rand(-0.35, 0.35)),
         drag: 2.4, gravity: -0.12, size: rand(0.14, 0.22), size1: rand(0.8, 1.3), grow: 0.45, life: rand(1.6, 2.4),
-        frame0: 4, frame1: 56, color: [0.5, 0.49, 0.48], color1: [0.7, 0.7, 0.69], alpha: 0.42 * on, fadeIn: 0.06, fadeOut: 0.65,
+        frame0: 4, frame1: 56, color: [0.97, 0.97, 0.97], color1: [1, 1, 1], alpha: 0.5 * on, fadeIn: 0.06, fadeOut: 0.65,
         wind: 0.5, spin: rand(-0.8, 0.8),
       });
     }
@@ -1127,7 +1151,7 @@ function jetSmoke(pack, dt) {
         pos: at.clone().add(new THREE.Vector3(rand(-0.05, 0.05), -rand(0, 0.15), rand(-0.05, 0.05))),
         vel: new THREE.Vector3(rand(-0.6, 0.6), rand(-1.2, 0.1), rand(-0.6, 0.6)),
         drag: 1.8, gravity: -0.18, size: rand(0.2, 0.3), size1: rand(1.1, 1.7), grow: 0.35, life: rand(2.4, 3.4),
-        frame0: 2, frame1: 60, color: [0.26, 0.25, 0.25], color1: [0.55, 0.55, 0.54], alpha: rand(0.55, 0.7), fadeIn: 0.04, fadeOut: 0.7,
+        frame0: 2, frame1: 60, color: [0.93, 0.93, 0.93], color1: [1, 1, 1], alpha: rand(0.7, 0.85), fadeIn: 0.04, fadeOut: 0.7,
         wind: 0.7, spin: rand(-0.5, 0.5), delay: i * 0.025,
       });
     }
@@ -1779,7 +1803,7 @@ function updatePlay(dt) {
     proneOn: ctl.prone,
     peek,
     healAdd: HEAL_HP,
-    inv: { hand: hero.holstered || hero.rifleGone ? null : hero.rifle.userData.gun, has: (g) => hero.gunPlace(g) !== 'ground' },
+    inv: { hand: hero.holstered || hero.rifleGone ? null : hero.rifle.userData.gun, has: (g) => hero.gunPlace(g) !== 'ground', jet: gearDrops?.worn.jetpack ? jetSlot : null, fuel: ctl.fuel },
   });
   actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);
 }
