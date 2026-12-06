@@ -224,6 +224,7 @@ const quickDeploy = sessionStorage.getItem(DEPLOY_KEY) === '1';
 sessionStorage.removeItem(DEPLOY_KEY);
 const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise((resolve) => showCharacterSelect({
   equipped: settings.character,
+  onSettings: () => document.getElementById('settingsBtn').click(),
   onDeploy(key) {
     if (key === settings.character) { resolve(); return; }
     settings.character = key;

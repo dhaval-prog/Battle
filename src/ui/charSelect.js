@@ -1,6 +1,6 @@
 import './charSelect.css';
 // Character select ("1A Arena Poster"): shown when the app opens. Pick a body, equip it, deploy.
-// showCharacterSelect({ equipped, base, onDeploy(key) }) builds the screen in document.body and removes it
+// showCharacterSelect({ equipped, base, onDeploy(key), onSettings() }) builds the screen in document.body and removes it
 // when Deploy is pressed (unless onDeploy returns false: then it stays, showing Loading…). Two layouts:
 // desktop (landscape, a 1280×720 stage) and mobile (portrait, 390×844); each stage is scaled to fit the window.
 // The pictures are in public/charsel/: <key>.webp (the big one), thumb-<key>.webp (the card) or, for a
@@ -11,14 +11,16 @@ export const CHARACTERS = [
     desc: 'Half machine, all nerve. The robot arm and leg carry the same rifle and sights as any soldier — with a lot more attitude.',
     th: { bg: 'linear-gradient(115deg,#5a86ea 0%,#5a49d8 42%,#4a2cb4 100%)', ink: '#1a1442', btn: '#2a1f7a', panel: 'rgba(28,18,104,.6)', bar: '#4fd6ff',
       on: 'linear-gradient(165deg,#ff7a9a 0%,#c4398e 100%)', off: '#2c2480', lock: 'rgba(22,14,70,.55)' } },
-  { key: 'soldier', name: 'Soldier', role: 'Rifleman', look: 'Red combat suit',
-    desc: 'Quick and sharp in a red combat suit. The same Thompson and sights as the cyborg — a lighter, cleaner build.',
+  // (key 'soldier': the game's soldier body, settings.character)
+  { key: 'soldier', name: 'Sayan', pop: true, role: 'Brawler', look: 'Torn orange gi, white sash',
+    desc: 'An old master with iron fists. The same Thompson and sights as the cyborg, but he would rather you came closer.',
     th: { bg: 'linear-gradient(115deg,#e9b65c 0%,#d4683a 45%,#9c2f36 100%)', ink: '#3a0f12', btn: '#7a1f22', panel: 'rgba(92,22,26,.5)', bar: '#ffe27a',
       on: 'linear-gradient(165deg,#ffd76e 0%,#e08a2e 100%)', off: 'rgba(92,22,26,.6)', lock: 'rgba(70,16,20,.45)' } },
 ];
 const LOCKED = 6, TOTAL = CHARACTERS.length + LOCKED;
 const pad = (n) => String(n).padStart(2, '0');
 
+const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 const TOMMY = '<svg viewBox="0 0 64 24"><path d="M3 10.5h6.5l1.6-2.2h25.5l1.3-1.8h3.2l.6 1.8h9.8v1.6h-3v2.4l-7.2.4-1.2 1.7H34l-1.4 3.9c-.3.8-1.1 1.3-2 1.3h-2.4l1.4-5.2h-3.4l-.9 2.4h-4.5l.4-2.4h-3.6l-3.2 3.2c-.6.6-1.5.8-2.3.6L3.6 17.6c-.8-.2-1.3-1-1.1-1.8z"/><path d="M41.5 12.6h4.6v8.9c0 .7-.6 1.2-1.3 1.2h-2.1c-.7 0-1.2-.5-1.2-1.2z" opacity=".75"/><path d="M49.5 9.3h11.8v1.9H49.5z"/></svg>';
 const PISTOL = '<svg viewBox="0 0 64 24"><path d="M17 6.2h27.5c.9 0 1.6.7 1.6 1.6v1.8h2.1v2.2h-2.1v.6c0 .8-.6 1.4-1.4 1.4H30.4l-1 1.9h-3l.4 1.3c.3 1.1-.1 2.3-1.1 2.9l-3.3 2.1c-.7.4-1.6.3-2.1-.4L16.9 18c-.6-.8-.6-1.8-.1-2.6l2-3.1-2.3-.9c-.6-.2-.9-.8-.9-1.4V7.8c0-.9.6-1.6 1.4-1.6z"/></svg>';
 const LOADOUT = [
@@ -28,7 +30,7 @@ const LOADOUT = [
 ];
 const LOCK = '<i class="cs-lock"></i>';
 
-export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', onDeploy } = {}) {
+export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', onDeploy, onSettings } = {}) {
   let view = Math.max(0, CHARACTERS.findIndex((c) => c.key === equipped));
   let eq = CHARACTERS[view].key;
   const el = document.createElement('div');
@@ -43,7 +45,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
       ${layers('cs-name', (c) => c.name.toUpperCase())}
       ${layers("cs-hero", (c) => `<div class="cs-bob cs-k-${c.key}"><img src="${base}${c.key}.webp" alt="${c.name}" draggable="false"></div>`)}
       <div class="cs-panel">
-        <div class="cs-row1"><div class="cs-tag"></div><div class="cs-role"></div></div>
+        <div class="cs-row1"><div class="cs-tag"></div><button type="button" class="cs-gear" aria-label="Settings" title="Settings">${GEAR}</button></div>
         <div class="cs-lv"><b><small>LV</small> 1</b><div class="cs-xp"><i></i></div></div>
         <p class="cs-desc"></p>
         <div class="cs-stats"><div class="cs-stat"><span>LOOK</span><em class="cs-look"></em></div>
@@ -55,7 +57,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
       <div class="cs-roster"></div>
     </div>
     <div class="cs-stage cs-mob">
-      <div class="cs-mhead"><span class="cs-title">CHARACTER</span><span class="cs-count">${pad(CHARACTERS.length)} / ${pad(TOTAL)}</span></div>
+      <div class="cs-mhead"><span class="cs-title">CHARACTER</span><span class="cs-mright"><span class="cs-count">${pad(CHARACTERS.length)} / ${pad(TOTAL)}</span><button type="button" class="cs-gear" aria-label="Settings" title="Settings">${GEAR}</button></span></div>
       <div class="cs-mhero">
         ${layers('cs-name', (c) => c.name.toUpperCase())}
         ${layers("cs-hero", (c) => `<div class="cs-bob cs-k-${c.key}"><img src="${base}${c.key}.webp" alt="${c.name}" draggable="false"></div>`)}
@@ -81,6 +83,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
         : `<div class="cs-card cs-locked">${LOCK}<span>COMING SOON</span><small>Slot ${pad(CHARACTERS.length + k + 1)}</small></div>`).join('');
   });
   el.querySelectorAll('.cs-card[data-i]').forEach((b) => b.addEventListener('click', () => { view = +b.dataset.i; render(); }));
+  el.querySelectorAll('.cs-gear').forEach((b) => b.addEventListener('click', () => onSettings?.()));
   el.querySelectorAll('.cs-cta').forEach((b) => b.addEventListener('click', () => {
     const c = CHARACTERS[view];
     if (eq !== c.key) { eq = c.key; render(); return; }
@@ -115,7 +118,6 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
       }
     });
     el.querySelectorAll('.cs-tag').forEach((n) => { n.textContent = on ? 'Equipped ✓' : `Equipped: ${CHARACTERS.find((x) => x.key === eq).name}`; n.classList.toggle('off', !on); });
-    el.querySelectorAll('.cs-role').forEach((n) => { n.textContent = c.role.toUpperCase(); });
     el.querySelectorAll('.cs-desc').forEach((n) => { n.textContent = c.desc; });
     el.querySelectorAll('.cs-look').forEach((n) => { n.textContent = c.look; });
     el.querySelectorAll('.cs-xp i').forEach((n) => { n.style.width = on ? '34%' : '12%'; });
