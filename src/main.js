@@ -24,6 +24,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { settings, saveSettings, SCOPE_MATCH } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
@@ -136,6 +137,13 @@ if (HIGH) {
   ripple = createRipple();
   composer.addPass(ripple.pass);
   composer.addPass(new OutputPass());
+} else if (!renderer.getContextAttributes()?.antialias) {
+  // No smoothing from the graphics card (Low): a cheap smoothing pass over the finished picture (FXAA)
+  // instead, so edges and hair don't show stair-steps.
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new OutputPass());
+  composer.addPass(new FXAAPass());
 }
 
 // The PerformanceManager (perf/PerformanceManager.js): frame times are measured while playing, and when
