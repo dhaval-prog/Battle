@@ -162,7 +162,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
       const p = hero.root.position;
       let best = null, bd = REACH * REACH;
       if (!dead) for (const it of items) {
-        if (!it.ground) continue;
+        if (!it.ground || Math.abs(it.ground.position.y - p.y) > 1.5) continue; // (not from up in the air)
         const d = (it.at.x - p.x) ** 2 + (it.at.y - p.z) ** 2;
         if (d < bd) { bd = d; best = it; }
       }
