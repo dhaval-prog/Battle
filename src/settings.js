@@ -12,9 +12,10 @@ const KEY = 'battle.settings';
 // character: the player's body, 'soldier' | 'rock' | 'twin'; lookSens: turning speed (1 = as before);
 // lookAccel: on phones, quick flicks turn further than slow drags (ui/touchmath.js); scopeSens: turning speed
 // looking down the 4x scope (share of the normal speed; null = matched to the zoom, see SCOPE_MATCH).
+// bots: how many CPU soldiers come for you (1 to 3).
 // The 4x scope's sensitivity until the player sets their own (scopeSens: null): the aim sensitivity times this.
 export const SCOPE_MATCH = 0.45;
-const defaults = { graphics: 'high', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'soldier', lookSens: 1, lookAccel: true, snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+const defaults = { graphics: 'high', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'soldier', lookSens: 1, lookAccel: true, bots: 1, snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.

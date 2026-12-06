@@ -82,8 +82,8 @@ Measured in headless Chromium with software rendering (SwiftShader), standing at
 | 4 CameraController | **done** | section 6 |
 | 5 PlayerController | **done** | section 7 |
 | 6 Graphics profiles | **done** | section 8 |
-| 7 Bots, multiplayer | waiting for approval | |
-| 8 | not started | |
+| 7 Bots, multiplayer | **done** (bots; multiplayer planned, waiting for your choice of host) | section 9 |
+| 8 Device testing | waiting for approval | |
 
 ## 3. Phase 1: PerformanceManager, tree LOD, welded characters
 
@@ -422,3 +422,144 @@ Same views on `main` and on Phase 6: average brightness (0–255) of four frames
 - The new sky lighting is subtle by design (the same brightness, a different colour). If you want a stronger outdoor look, the colours are in `SKY_ENV`.
 - Balanced still has no bloom: it would need the post-processing chain that Balanced leaves out to save phone time.
 
+## 9. Phase 7: bots (navigation, cover, more of them); multiplayer architecture
+
+### 9.1 What was found
+
+- **One CPU soldier** (`src/ai/enemy.js`). It is moved by the same `PlayerController` as the player.
+- **Hunting.** It ran in a straight line at where it thought you were. When it was stuck, it stepped aside and jumped. It had no pathfinding: walls, house corners and the forest's trunks cost it time, and sometimes the whole trip.
+- **Fighting.** It strafed in the open. It had no cover, and its gun never ran dry, so it never reloaded.
+- **Wiring.** `main.js` held one `enemy` and used it for the player's shots, grenades, respawn and updates. `solids.blockers` is unused; the tree trunks are solids.
+
+### 9.2 What changed
+
+- **Walkable grid** (`src/ai/navgrid.js`, new).
+  - 0.5 m cells over the map: 293 × 285 = 83,505 cells, 60,331 of them walkable.
+  - It is found by a flood fill from where you and the soldiers start. Each step goes from one cell to the next as a soldier would walk: up at most 0.6 m, down at most 2 m, and only where the 26 cm body isn't pushed out of a wall or a trunk.
+  - So it follows the hills, the houses' steps and the towers' pads, and leaves out roofs and closed-in spots.
+  - Cells beside a wall cost a little more, so paths keep to the middle of doorways.
+  - Connected parts get a region number, so a way to somewhere unreachable isn't searched for at all.
+- **Spread over frames.** The grid is built after the map and everything on it is in place, 2 ms per frame while playing and 6 ms before. Until it's ready, the soldiers run straight at you, as before.
+- **Paths.** A* over the grid, with corners cut where the straight way is clear.
+  - The search counts the remaining distance double. This makes the longest search on the map 5.4 ms → 0.7 ms, for ways about 1.5% longer.
+  - Only one soldier starts a new path in a frame.
+- **Hunting.** The soldier follows its path and finds a new one:
+  - every 2.5–3.5 s;
+  - when its idea of where you are moves 3 m;
+  - when it gets stuck.
+
+  It still steps aside and jumps when stuck. At the end of a path (a goal up a tower or upstairs, off the grid) it goes straight on, as before.
+- **Cover.** It looks for cover in a fight when:
+  - a hit leaves it below 55 HP; or
+  - its drum is down to 8 rounds.
+
+  It picks the best nearby walkable spot (within 14 m, near, and not towards you) where your eye can't see a crouched soldier's head. It runs there, crouches, reloads and waits 2–3.5 s, then comes out to fight or hunt. Behind something low (standing up there, its head is in sight), it pops up and shoots for 3–5 s, ducking for a moment when hit. It doesn't look for cover again for 7 s.
+- **Ammo** (behaviour change). The soldier's Thompson now has the same 50-round drum as yours, and it reloads with the reload animation when the drum is empty or in cover.
+
+  Before, it never ran dry. This was needed for "go to cover to reload", and it gives you a moment to push it.
+- **More soldiers.** Settings → **Enemy soldiers**: One (the default, as before), Two or Three. The change takes effect at once, with no reload.
+  - The second starts by the water tower at the forest's west side, the third by the one at its north-west.
+  - `main.js` now keeps an `enemies` list. Your shots hit the nearest soldier on the line, grenades hurt every soldier in range, and respawning puts them all back.
+  - "Enemy down" names where the next one comes from.
+- **Unit tests** (`tests/nav.test.mjs`, 9 tests). They cover these pure functions on small paper maps:
+  - ways round walls and through gaps;
+  - closed rooms;
+  - steps and drops;
+  - corners not cut;
+  - the build yielding;
+  - unreachable goals;
+  - cover behind a tall wall, a low wall to peek over, and none in the open.
+
+### 9.3 Measured before and after
+
+Headless Chromium on this machine (the scripts drive the game in steps of 1/30 s). The CPU costs are desktop JavaScript times, not phone times.
+
+**Navigation.** 14 trips, from seeded starts to seeded goals round the map. The "player" is 80 m above each goal, so the bot hunts towards it without fighting. Each trip has a 60 s limit, and "there" means within 6 m.
+
+| | Main | Phase 7, run 1 | Phase 7, run 2 |
+|---|---|---|---|
+| Got there | 13 of 14 | 14 of 14 | 14 of 14 |
+| Time stuck (moving under 0.5 m/s), all trips | 31.9 s | 7.1 s | 3.7 s |
+| Mean time, trips that got there | 15.6 s | 19.2 s | 16.7 s |
+| Red house → blue house (109 m) | 37.0 s | 34.9 s | 27.8 s |
+| Blue house → far north (129 m) | not there in 60 s | 34.5 s | 34.8 s |
+
+The bot's idea of where you are has ±6 m of noise, so single trips vary from run to run. Phase 7's means include the long trip that main never finished.
+
+**Cover.** 12 staged fights at 6 places: the bot is hit for 50, or its drum drops to 6 rounds, 1 s after it first sees you.
+
+| | Main | Phase 7 |
+|---|---|---|
+| Fights where it went to cover | 0 | 9 of 12 (none within 14 m in the other 3; it fought on and reloaded when empty) |
+| Reached the cover | n/a | 9 of 9 |
+| Time crouched in cover / time out of your sight there | n/a | 34.9 s / all of it (43.3 s out of sight, counting time behind low cover) |
+| Popping up over low cover | n/a | 8.4 s in 2 fights |
+| Reloads | 0 (it never ran dry) | 8 |
+
+**Cost.**
+
+| | Main | Phase 7 |
+|---|---|---|
+| A bot's update (think, controller, animation), mean / 99th percentile, ms per frame | 0.38 / 1.4 (1 bot) | 1 bot: 0.36–0.44 / 1.3–1.8; 3 bots: 0.20–0.36 / 0.5–1.2 each |
+| A new path: mean / longest | none | 0.1–0.4 ms / 0.7–1.3 ms (the very first, 6 ms, is the JavaScript engine warming up, once) |
+| Looking for cover | none | 0.4–0.9 ms (up to 30 rays), at most once per 7 s per bot |
+| Building the grid | none | about 0.8 s of CPU in all, about 290 frames at 2 ms (about 5 s at 60 fps) |
+
+### 9.4 Checks
+
+- `npm test`: 37 pass (9 new).
+- The build is clean.
+- The animation regression run: the player's clip sequence for 16 actions is identical to main.
+- The real-touch test (joystick, sprint lock, two fingers, letting go on blur) passes.
+- Settings → Enemy soldiers on a phone-sized page:
+  - Three puts 3 soldiers in the scene and is saved;
+  - One takes 2 out;
+  - I checked a screenshot of the sheet.
+- 3 bots for 60 s: all three start on walkable ground, find you and fight.
+- No page errors in any run.
+
+### 9.5 Multiplayer: the plan (nothing built yet)
+
+The site is static files on Vercel. Real multiplayer needs a server that stays connected to every player, so **the first decision is yours: where it runs.** Nothing below is built, because each option means an account and possibly a bill.
+
+**Options**
+
+| | What it is | For | Against |
+|---|---|---|---|
+| A. Authoritative room server (recommended) | A small Node program. Each match is a room that runs the game's rules at 20–30 Hz, and players connect over WebSocket. | Cheating is hard: the server decides hits and health. It can reuse this code: `solids.js`, `navgrid.js` and the bots' logic are plain JavaScript. | Needs a host that keeps connections open. Some cost once people play. |
+| B. Hosted realtime relay (Ably, Pusher, Supabase Realtime and similar) | Clients send each other their state through the service. | Little to run. | No referee: any client can claim hits. Each message goes through the relay, adding delay. Bots would have to run on one player's phone. |
+| C. Peer-to-peer (WebRTC) | Phones talk to each other directly. | No game server. | Many phone networks block direct connections (a relay is needed anyway). 20 players means 19 connections each. One player's phone hosts. |
+
+**Recommended design (option A)**
+
+- **Host.** Two good fits for a room-per-match server in JavaScript:
+  - **Cloudflare Durable Objects** (each room is one object holding its WebSockets; scales by itself);
+  - **Fly.io** (an ordinary Node server in a region near the players).
+
+  Either keeps Vercel for the page.
+- **Shared code.** Split `PlayerController` into a movement core (no animation; runs on server and client) and the animation part (client only). Server and client share `solids.js`, `navgrid.js` and the map layout (`world/layout.js`), loaded from the same collision data the client builds today.
+- **Messages** (binary, small).
+  - Client → server, 30 times a second: input (sequence number, stick, look angles, buttons).
+  - Server → client, 20 times a second: a snapshot (each player's and bot's position, facing, posture, clip state, health), sent as changes since the last one, and only for what's near enough to matter.
+- **Feel.**
+  - You move at once: the client predicts with the shared movement core, then corrects to the server's answer (reconciliation).
+  - Other players are shown about 100 ms in the past, eased between snapshots (interpolation).
+  - Shots are checked by the server against where targets were when you fired (rewound up to about 200 ms, lag compensation).
+- **Bots.** They run on the server, with the same code as now, to fill a room up to 20 players. The Phase 7 per-bot cost (about 0.2–0.4 ms) means 20 bots fit in a fraction of one core per room.
+- **Login and matchmaking.** Leave these out at first: a room code or link to join. Accounts can come later from any auth provider.
+- **Order of work, once you pick a host:**
+  1. Split out the movement core.
+  2. A room server with 2 players moving.
+  3. Prediction and interpolation.
+  4. Server-side shooting and health.
+  5. Bots on the server.
+  6. Lobby and room links.
+  7. Load testing with bots.
+
+### 9.6 Known issues and what's left
+
+- **One floor per cell.** Where floors stack (the houses' upper floors), the grid keeps the lower one. A soldier going after you upstairs walks to the nearest spot below, then straight on, as before. Tower ladders aren't on the grid either.
+- **Moving and breaking things don't change the grid.** Glass breaking is the only such change, and windows aren't walked through.
+- **Cover choice uses straight-line distance.** A spot just round a wall can be a longer walk. Getting there is given 8 s, after which it gives up and fights on.
+- On a phone the grid takes longer to build (an estimated 10–15 s of play at 2 ms a frame, less if you sit in the menu first). Until then the bots move as before.
+- Multiplayer: waiting for your choice of host (9.5).
