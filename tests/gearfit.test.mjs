@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { placeHelmet, placeArmor, bounded, fitProfile, FIT_DEFAULTS, CHARACTER_FIT, GEAR_FIT, PAIR_FIT } from '../src/player/fitprofile.js';
+import { placeHelmet, placeArmor, bounded, shellCells, coveredPoints, fitProfile, FIT_DEFAULTS, CHARACTER_FIT, GEAR_FIT, PAIR_FIT } from '../src/player/fitprofile.js';
 
 const BONES = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'RightArm'];
 const attr = (a) => ({ getComponent: (i, j) => a[i * 4 + j] });
@@ -73,7 +73,7 @@ test('gear fit: a helmet is sized to the head: bigger head, bigger helmet; top j
 
 test('gear fit: an open helmet is kept off the face (nothing inside the head)', () => {
   const G = shell(0.8, 1.0, 0.9), M = body({ hw: 18, hh: 24 });
-  const { P } = placeHelmet(M, G, G.P0, helm({ full: false, ease: [0.9, 0.9, 0.9] })); // (made too small on purpose)
+  const { P } = placeHelmet(M, G, G.P0, helm({ push: true, ease: [0.9, 0.9, 0.9] })); // (made too small on purpose)
   let inside = 0;
   for (let i = 0; i < P.length; i += 3) {
     const x = (P[i] - M.hc.x) / M.r.x, y = (P[i + 1] - M.hc.y) / M.r.y, z = (P[i + 2] - M.hc.z) / M.r.z;
@@ -118,12 +118,64 @@ test('gear fit: armour is skinned to the torso only', () => {
 
 test('gear fit: profiles layer: defaults, then character, then item, then the pair', () => {
   CHARACTER_FIT.testbody = { helmet: { gap: 0.05 } };
-  GEAR_FIT.testhelm = { helmet: { gap: 0.07, full: false } };
+  GEAR_FIT.testhelm = { helmet: { gap: 0.07, head: 'hide' } };
   assert.equal(fitProfile('testbody', 'helmet1', 'helmet').gap, 0.05);
   assert.equal(fitProfile('testbody', 'testhelm', 'helmet').gap, 0.07);
   PAIR_FIT['testbody|testhelm'] = { helmet: { gap: 0.09 } };
   const p = fitProfile('testbody', 'testhelm', 'helmet');
-  assert.equal(p.gap, 0.09); assert.equal(p.full, false); assert.deepEqual(p.ease, FIT_DEFAULTS.helmet.ease);
-  assert.equal(fitProfile('soldier', 'helmet5', 'helmet').full, false);
+  assert.equal(p.gap, 0.09); assert.equal(p.head, 'hide'); assert.deepEqual(p.ease, FIT_DEFAULTS.helmet.ease);
+  assert.equal(fitProfile('soldier', 'helmet5', 'helmet').push, true);
+  assert.equal(fitProfile('soldier', 'helmet1', 'helmet').head, 'cut');
   delete CHARACTER_FIT.testbody; delete GEAR_FIT.testhelm; delete PAIR_FIT['testbody|testhelm'];
+});
+
+// A box-shaped helmet as triangles, open at the bottom; with a window in the front (the face) if `visor`.
+function boxHelmet(c, half, bottom, top, visor) {
+  const T = [], N = 12, q = (a, b, cc, d) => T.push(...a, ...b, ...cc, ...a, ...cc, ...d);
+  const [hx, hz] = half;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const u0 = i / N, u1 = (i + 1) / N, v0 = j / N, v1 = (j + 1) / N, y = (v) => bottom + (top - bottom) * v, xs = (u) => c.x - hx + 2 * hx * u, zs = (u) => c.z - hz + 2 * hz * u;
+    const open = visor && u0 >= 0.25 && u1 <= 0.75 && v1 <= 0.55;
+    if (!open) q([xs(u0), y(v0), c.z + hz], [xs(u1), y(v0), c.z + hz], [xs(u1), y(v1), c.z + hz], [xs(u0), y(v1), c.z + hz]);
+    q([xs(u0), y(v0), c.z - hz], [xs(u1), y(v0), c.z - hz], [xs(u1), y(v1), c.z - hz], [xs(u0), y(v1), c.z - hz]);
+    q([c.x - hx, y(v0), zs(u0)], [c.x - hx, y(v0), zs(u1)], [c.x - hx, y(v1), zs(u1)], [c.x - hx, y(v1), zs(u0)]);
+    q([c.x + hx, y(v0), zs(u0)], [c.x + hx, y(v0), zs(u1)], [c.x + hx, y(v1), zs(u1)], [c.x + hx, y(v1), zs(u0)]);
+    q([xs(u0), top, zs(v0)], [xs(u1), top, zs(v0)], [xs(u1), top, zs(v1)], [xs(u0), top, zs(v1)]);
+  }
+  return new Float32Array(T);
+}
+const at = (M, x, y, z) => { // (a point of the made-up head at unit-sphere direction x, y, z)
+  const v = new THREE.Vector3(x, y, z).normalize();
+  return [M.hc.x + v.x * M.r.x, M.hc.y + v.y * M.r.y, M.hc.z + v.z * M.r.z];
+};
+
+test('gear fit: under a helmet, only what it covers is left out: the face in a visor, the neck below it show', () => {
+  const M = body({ hw: 16, hh: 24 }), H = M.head, p = FIT_DEFAULTS.helmet;
+  const pts = [
+    at(M, 0, 1, 0), // the crown: under the shell
+    at(M, -1, 0.3, 0), // the side of the head
+    at(M, 0, -0.1, 1), // the face, in the window
+    at(M, 0, -0.95, -0.3), // under the chin and the nape, below the rim
+  ];
+  const pos = new Float32Array(pts.flat());
+  const half = [M.r.x * 1.15, M.r.z * 1.15], bottom = M.hc.y - M.r.y * 0.35, top = H.top + H.h * 0.04;
+  const open = coveredPoints(pos, pts.length, H, shellCells(boxHelmet(M.hc, half, bottom, top, true), H.w / 48), p);
+  assert.deepEqual([...open], [1, 1, 0, 0], 'open-faced: the face and the neck show');
+  const closed = coveredPoints(pos, pts.length, H, shellCells(boxHelmet(M.hc, half, bottom, top, false), H.w / 48), p);
+  assert.deepEqual([...closed], [1, 1, 1, 0], 'closed: the face is covered, the neck still shows');
+});
+
+test('gear fit: what pokes through a helmet is left out; hair hanging below it stays', () => {
+  const M = body({ hw: 16, hh: 24 }), H = M.head, p = FIT_DEFAULTS.helmet;
+  const half = [M.r.x * 1.1, M.r.z * 1.1], bottom = M.hc.y - M.r.y * 0.2, top = H.top + H.h * 0.04;
+  const cells = shellCells(boxHelmet(M.hc, half, bottom, top, false), H.w / 48);
+  const side = M.hc.x - half[0];
+  const pts = [
+    [side - H.h * 0.02, bottom + H.h * 0.1, M.hc.z], // skin just outside the side of the shell (pokes through)
+    [side - H.h * 0.2, bottom - H.h * 0.2, M.hc.z], // further out below the rim (a jaw under a short helmet): stays
+    [side - H.h * 0.3, M.hc.y + M.r.y * 0.4, M.hc.z], // a hair tuft well outside the dome: goes
+    [M.hc.x, M.hc.y - M.r.y * 0.9, M.hc.z - M.r.z * 1.05], // hair hanging at the back, below the rim: stays
+  ];
+  const r = coveredPoints(new Float32Array(pts.flat()), 4, H, cells, p);
+  assert.deepEqual([...r], [1, 0, 1, 0]);
 });

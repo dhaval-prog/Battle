@@ -3,7 +3,7 @@
 // fitted to that character (player/fitprofile.js). Wearing another of the same kind puts the old one down
 // where the player stands. Other players online wear what they've picked up too (createWearer).
 import * as THREE from 'three';
-import { fitGear } from '../player/fitprofile.js';
+import { fitGear, characterMeshes, headUnderHelmet } from '../player/fitprofile.js';
 import { useDualQuatSkinning } from '../player/dqskin.js';
 
 export const GEAR = [
@@ -25,10 +25,21 @@ export function loadGear(loader, id) {
 export function createWearer(character, charId) {
   const worn = { helmet: null, armor: null }; // { id, mesh }
   const heads = (character._headMeshes ?? []).slice(); // the head's own meshes (face, eyes, hair)
+  const meshes = characterMeshes(character.model).all; // (every mesh of the body: the head may be in any)
+  const draw = (m, geo) => {
+    m.userData.baseGeometry ??= m.geometry;
+    if (m.geometry === geo) return;
+    m.geometry = geo;
+    for (const c of m.children) if (c.userData.outline) c.geometry = geo; // (its outline draws the same)
+  };
   const shown = () => {
-    // The head under the helmet: one that closes over the face hides the whole head, an open one only the
-    // hair; the helmet itself is hidden from inside the head (first person), like the face.
-    const h = worn.helmet?.mesh, under = h ? heads.filter((m) => h.userData.full || /hair/i.test(m.name)) : [];
+    // The head under the helmet: by default only what the shell covers (or what would poke through it) is
+    // left out, so the face, hair and neck it leaves open still show (fitprofile.js headUnderHelmet); a
+    // helmet whose profile says 'hide' hides the whole head. The helmet itself is hidden from inside the
+    // head (first person), like the face.
+    const h = worn.helmet?.mesh, how = h?.userData.head ?? 'keep';
+    for (const m of meshes) draw(m, h && how === 'cut' ? headUnderHelmet(m, h.userData.fit) : m.userData.baseGeometry ?? m.geometry);
+    const under = how === 'hide' ? heads : [];
     character._headMeshes = heads.filter((m) => !under.includes(m)).concat(h ? [h] : []);
     for (const m of heads) m.visible = !under.includes(m) && !character._fp;
     if (h) h.visible = !character._fp;
