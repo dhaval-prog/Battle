@@ -590,3 +590,8 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 #scopePick .sp-opt b { font: 600 19px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: .01em; margin: 0; }
 /* The hit / gunfire icon: a white outline with a soft red glow. */
 #sense .dmg use, #sense .gun use { filter: drop-shadow(0 0 1.5px rgba(255,60,30,.9)) drop-shadow(0 0 5px rgba(255,60,30,.55)); }
+/* Switch shoulder: a hand pointing to the side the camera looks over (mirrored for the left). */
+.act.shoulder, .act.shoulder.pressed { background: transparent; border: 0; box-shadow: none; overflow: visible; }
+.act.shoulder .hand { width: 100%; height: auto; flex: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); pointer-events: none; -webkit-user-drag: none; grid-area: 1 / 1; }
+.act.shoulder .hand-l, .act.shoulder.left .hand-r { display: none; }
+.act.shoulder.left .hand-l { display: block; }
