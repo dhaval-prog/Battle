@@ -37,6 +37,7 @@ import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
 import { GUN, HEAD_MULT, POSTURE } from './net/protocol.js';
 import { MP_SERVER } from './net/config.js';
+import { showCharacterSelect } from './ui/charSelect.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
 import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -215,6 +216,24 @@ if (settings.resolution !== 'auto') applyResolution();
 renderer.info.autoReset = false;
 // The device test (?bench, perf/bench.js): the readout is on for it too.
 const BENCH_ON = new URLSearchParams(location.search).has('bench');
+// The character select screen (ui/charSelect.js) shows as the app opens, while the game loads behind it.
+// Deploy starts play (once loaded). Equipping another body saves it and reloads (its model loads at
+// start, as with Settings > Player); DEPLOY_KEY then skips the screen once and goes straight in.
+const DEPLOY_KEY = 'battle.deploy';
+const quickDeploy = sessionStorage.getItem(DEPLOY_KEY) === '1';
+sessionStorage.removeItem(DEPLOY_KEY);
+const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise((resolve) => showCharacterSelect({
+  equipped: settings.character,
+  onSettings: () => document.getElementById('settingsBtn').click(),
+  onDeploy(key) {
+    if (key === settings.character) { resolve(); return; }
+    settings.character = key;
+    saveSettings();
+    sessionStorage.setItem(DEPLOY_KEY, '1');
+    setTimeout(() => location.reload(), 150);
+    return false;
+  },
+}));
 // When loading reached each stage (s since the page was opened), for the device test's report.
 const loadMarks = { playable: null, world: null, nav: null };
 const overlay = BENCH_ON || new URLSearchParams(location.search).has('perf') || localStorage.getItem('perfOverlay') === '1'
@@ -473,7 +492,7 @@ Promise.all([
       return [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r];
     }),
   });
-  if (ROOM_AT_START) startOnline(ROOM_AT_START);
+  if (ROOM_AT_START) (deployed ?? Promise.resolve()).then(() => startOnline(ROOM_AT_START));
   grenades.onExplode = (at) => {
     if (online) online.send({ t: 'boom', at: [at.x, at.y, at.z].map((n) => Math.round(n * 100) / 100) }); // (the server works out who it hurts)
     blast(at);
@@ -522,6 +541,7 @@ Promise.all([
   if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
   if (mode !== 'play') document.getElementById('panel').classList.remove('hidden'); // (an invite link has started online play already)
+  deployed?.then(() => { if (mode !== 'play') setMode('play'); });
 }).catch((err) => {
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
   document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;

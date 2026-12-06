@@ -1,0 +1,139 @@
+import './charSelect.css';
+// Character select ("1A Arena Poster"): shown when the app opens. Pick a body, equip it, deploy.
+// showCharacterSelect({ equipped, base, onDeploy(key), onSettings() }) builds the screen in document.body and removes it
+// when Deploy is pressed (unless onDeploy returns false: then it stays, showing Loading…). Two layouts:
+// desktop (landscape, a 1280×720 stage) and mobile (portrait, 390×844); each stage is scaled to fit the window.
+// The pictures are in public/charsel/: <key>.webp (the big one), thumb-<key>.webp (the card) or, for a
+// character with pop: true, card-<key>.webp (wider art that reaches out past the card's edges).
+
+export const CHARACTERS = [
+  { key: 'cyborg', name: 'Cyborg', pop: true, role: 'Assault', look: 'Tattoos, robot arm and leg',
+    desc: 'Half machine, all nerve. The robot arm and leg carry the same rifle and sights as any soldier — with a lot more attitude.',
+    th: { bg: 'linear-gradient(115deg,#5a86ea 0%,#5a49d8 42%,#4a2cb4 100%)', ink: '#1a1442', btn: '#2a1f7a', panel: 'rgba(28,18,104,.6)', bar: '#4fd6ff',
+      on: 'linear-gradient(165deg,#ff7a9a 0%,#c4398e 100%)', off: '#2c2480', lock: 'rgba(22,14,70,.55)' } },
+  // (key 'soldier': the game's soldier body, settings.character)
+  { key: 'soldier', name: 'Sayan', pop: true, role: 'Brawler', look: 'Torn orange gi, white sash',
+    desc: 'An old master with iron fists. The same Thompson and sights as the cyborg, but he would rather you came closer.',
+    th: { bg: 'linear-gradient(115deg,#e9b65c 0%,#d4683a 45%,#9c2f36 100%)', ink: '#3a0f12', btn: '#7a1f22', panel: 'rgba(92,22,26,.5)', bar: '#ffe27a',
+      on: 'linear-gradient(165deg,#ffd76e 0%,#e08a2e 100%)', off: 'rgba(92,22,26,.6)', lock: 'rgba(70,16,20,.45)' } },
+];
+const LOCKED = 6, TOTAL = CHARACTERS.length + LOCKED;
+const pad = (n) => String(n).padStart(2, '0');
+
+const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+const TOMMY = '<svg viewBox="0 0 64 24"><path d="M3 10.5h6.5l1.6-2.2h25.5l1.3-1.8h3.2l.6 1.8h9.8v1.6h-3v2.4l-7.2.4-1.2 1.7H34l-1.4 3.9c-.3.8-1.1 1.3-2 1.3h-2.4l1.4-5.2h-3.4l-.9 2.4h-4.5l.4-2.4h-3.6l-3.2 3.2c-.6.6-1.5.8-2.3.6L3.6 17.6c-.8-.2-1.3-1-1.1-1.8z"/><path d="M41.5 12.6h4.6v8.9c0 .7-.6 1.2-1.3 1.2h-2.1c-.7 0-1.2-.5-1.2-1.2z" opacity=".75"/><path d="M49.5 9.3h11.8v1.9H49.5z"/></svg>';
+const PISTOL = '<svg viewBox="0 0 64 24"><path d="M17 6.2h27.5c.9 0 1.6.7 1.6 1.6v1.8h2.1v2.2h-2.1v.6c0 .8-.6 1.4-1.4 1.4H30.4l-1 1.9h-3l.4 1.3c.3 1.1-.1 2.3-1.1 2.9l-3.3 2.1c-.7.4-1.6.3-2.1-.4L16.9 18c-.6-.8-.6-1.8-.1-2.6l2-3.1-2.3-.9c-.6-.2-.9-.8-.9-1.4V7.8c0-.9.6-1.6 1.4-1.6z"/></svg>';
+const LOADOUT = [
+  { name: 'Thompson SMG', art: TOMMY, wide: true },
+  { name: 'Pistol', art: PISTOL, wide: true },
+  { name: 'Grenade', art: '<img src="/icons/grenade.png" alt="">' },
+];
+const LOCK = '<i class="cs-lock"></i>';
+
+export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', onDeploy, onSettings } = {}) {
+  let view = Math.max(0, CHARACTERS.findIndex((c) => c.key === equipped));
+  let eq = CHARACTERS[view].key;
+  const el = document.createElement('div');
+  el.id = 'charSelect';
+  const shards = (n) => Array.from({ length: n }, () => '<i class="cs-shard"></i>').join('');
+  const layers = (cls, fn) => CHARACTERS.map((c, j) => `<div class="${cls}" data-i="${j}">${fn(c, j)}</div>`).join('');
+  const loadout = LOADOUT;
+  el.innerHTML = `
+    ${layers('cs-bg', () => '')}<div class="cs-shards">${shards(7)}</div><div class="cs-scan"></div>
+    <div class="cs-stage cs-desk">
+      <div class="cs-title">CHARACTER</div>
+      ${layers('cs-name', (c) => c.name.toUpperCase())}
+      ${layers("cs-hero", (c) => `<div class="cs-bob cs-k-${c.key}"><img src="${base}${c.key}.webp" alt="${c.name}" draggable="false"></div>`)}
+      <div class="cs-panel">
+        <div class="cs-row1"><div class="cs-tag"></div><button type="button" class="cs-gear" aria-label="Settings" title="Settings">${GEAR}</button></div>
+        <div class="cs-lv"><b><small>LV</small> 1</b><div class="cs-xp"><i></i></div></div>
+        <p class="cs-desc"></p>
+        <div class="cs-stats"><div class="cs-stat"><span>LOOK</span><em class="cs-look"></em></div>
+        <div class="cs-stat"><span>GEAR SLOTS</span><strong>◇ 0/2</strong></div></div>
+        <div class="cs-lo-h">LOADOUT</div>
+        <div class="cs-lo">${loadout.map((w) => `<div><div class="cs-hex${w.wide ? ' wide' : ''}">${w.art}</div><span>${w.name}</span></div>`).join('')}</div>
+      </div>
+      <button class="cs-cta" type="button"></button>
+      <div class="cs-roster"></div>
+    </div>
+    <div class="cs-stage cs-mob">
+      <div class="cs-mhead"><span class="cs-title">CHARACTER</span><span class="cs-mright"><span class="cs-count">${pad(CHARACTERS.length)} / ${pad(TOTAL)}</span><button type="button" class="cs-gear" aria-label="Settings" title="Settings">${GEAR}</button></span></div>
+      <div class="cs-mhero">
+        ${layers('cs-name', (c) => c.name.toUpperCase())}
+        ${layers("cs-hero", (c) => `<div class="cs-bob cs-k-${c.key}"><img src="${base}${c.key}.webp" alt="${c.name}" draggable="false"></div>`)}
+      </div>
+      <div class="cs-minfo">
+        <div class="cs-mrow"><div class="cs-tag"></div><b class="cs-mlv">LV 1</b><div class="cs-xp"><i></i></div></div>
+        <p class="cs-desc"></p>
+        <div class="cs-chips">${loadout.map((w) => `<span>${w.name}</span>`).join('')}</div>
+      </div>
+      <div class="cs-roster"></div>
+      <div class="cs-mfoot"><button class="cs-cta" type="button"></button></div>
+    </div>`;
+  document.body.appendChild(el);
+
+  const rosters = el.querySelectorAll('.cs-roster');
+  rosters.forEach((r, m) => {
+    r.innerHTML = CHARACTERS.map((c, j) => `
+      <button type="button" class="cs-card" data-i="${j}"><div class="cs-ct"><span>LV 1</span><span class="cs-mark"></span></div>
+        <div class="cs-thumb${c.pop ? ' cs-pop' : ''}"><img src="${base}${c.pop ? 'card' : 'thumb'}-${c.key}.webp" alt="" draggable="false"></div>
+        <div class="cs-cb"><span>${c.name.toUpperCase()}</span>${m ? '' : '<div class="cs-cxp"><i></i></div>'}</div></button>`).join('')
+      + Array.from({ length: LOCKED }, (_, k) => m
+        ? '<div class="cs-card cs-locked"><span>SOON</span></div>'
+        : `<div class="cs-card cs-locked">${LOCK}<span>COMING SOON</span><small>Slot ${pad(CHARACTERS.length + k + 1)}</small></div>`).join('');
+  });
+  el.querySelectorAll('.cs-card[data-i]').forEach((b) => b.addEventListener('click', () => { view = +b.dataset.i; render(); }));
+  el.querySelectorAll('.cs-gear').forEach((b) => b.addEventListener('click', () => onSettings?.()));
+  el.querySelectorAll('.cs-cta').forEach((b) => b.addEventListener('click', () => {
+    const c = CHARACTERS[view];
+    if (eq !== c.key) { eq = c.key; render(); return; }
+    if (onDeploy?.(eq) === false) { el.querySelectorAll('.cs-cta').forEach((n) => { n.textContent = 'Loading…'; n.disabled = true; }); return; }
+    el.classList.add('cs-out');
+    setTimeout(() => el.remove(), 450);
+  }));
+  // Swipe / arrow keys to change character.
+  let sx = null;
+  el.addEventListener('pointerdown', (e) => { sx = e.clientX; });
+  el.addEventListener('pointerup', (e) => { if (sx !== null && Math.abs(e.clientX - sx) > 60 && !e.target.closest('.cs-roster')) { view = (view + (e.clientX < sx ? 1 : -1) + CHARACTERS.length) % CHARACTERS.length; render(); } sx = null; });
+  const key = (e) => {
+    if (!el.isConnected) return removeEventListener('keydown', key);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { view = (view + (e.key === 'ArrowRight' ? 1 : -1) + CHARACTERS.length) % CHARACTERS.length; render(); }
+    if (e.key === 'Enter') el.querySelector('.cs-stage:not([hidden]) .cs-cta')?.click();
+  };
+  addEventListener('keydown', key);
+
+  function render() {
+    const c = CHARACTERS[view], t = c.th, on = eq === c.key;
+    const s = el.style;
+    s.setProperty('--ink', t.ink); s.setProperty('--btn', t.btn); s.setProperty('--panel', t.panel); s.setProperty('--bar', t.bar); s.setProperty('--lock', t.lock);
+    el.querySelectorAll('[data-i]').forEach((n) => {
+      const j = +n.dataset.i, dir = j < view ? -1 : 1, act = j === view;
+      if (n.classList.contains('cs-bg')) { n.style.background = CHARACTERS[j].th.bg; n.style.opacity = act ? 1 : 0; }
+      else if (n.classList.contains('cs-name')) { n.style.opacity = act ? 1 : 0; n.style.transform = act ? 'none' : `translateY(${dir * -60}px)`; }
+      else if (n.classList.contains('cs-hero')) { n.style.opacity = act ? 1 : 0; n.style.transform = act ? 'none' : `translateX(${dir * 80}px) scale(.94)`; }
+      else if (n.classList.contains('cs-card')) {
+        n.classList.toggle('sel', act);
+        n.style.background = act ? t.on : t.off;
+        n.querySelector('.cs-mark').textContent = CHARACTERS[j].key === eq ? '✓' : '';
+      }
+    });
+    el.querySelectorAll('.cs-tag').forEach((n) => { n.textContent = on ? 'Equipped ✓' : `Equipped: ${CHARACTERS.find((x) => x.key === eq).name}`; n.classList.toggle('off', !on); });
+    el.querySelectorAll('.cs-desc').forEach((n) => { n.textContent = c.desc; });
+    el.querySelectorAll('.cs-look').forEach((n) => { n.textContent = c.look; });
+    el.querySelectorAll('.cs-xp i').forEach((n) => { n.style.width = on ? '34%' : '12%'; });
+    el.querySelectorAll('.cs-cta').forEach((n) => { n.innerHTML = on ? 'Deploy ›' : `Equip ${c.name}`; n.classList.toggle('pulse', !on); });
+  }
+
+  function fit() {
+    const w = innerWidth, h = innerHeight, mob = h > w;
+    const d = el.querySelector('.cs-desk'), m = el.querySelector('.cs-mob');
+    d.hidden = mob; m.hidden = !mob;
+    el.querySelector('.cs-shards').classList.toggle('few', mob);
+    const st = mob ? m : d, W = mob ? 390 : 1280, H = mob ? 844 : 720;
+    const k = Math.min(w / W, h / H);
+    st.style.transform = `translate(-50%,-50%) scale(${k})`;
+  }
+  addEventListener('resize', fit);
+  render(); fit();
+  return el;
+}
