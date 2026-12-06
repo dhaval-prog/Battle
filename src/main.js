@@ -209,7 +209,7 @@ orbit.maxPolarAngle = Math.PI / 2 - 0.03;
 // ---- animation browser groups -------------------------------------------------------
 const GROUPS = [
   ['Idle', /^idle/],
-  ['Walk', /^walk_(?!crouching)/],
+  ['Walk', /^(walk_(?!crouching)|strafe_aim)/],
   ['Run', /^run_/],
   ['Sprint', /^sprint_/],
   ['Crouch', /crouching/],
