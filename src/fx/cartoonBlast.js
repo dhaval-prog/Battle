@@ -1,7 +1,7 @@
 // The grenade blast as a hand-drawn cartoon flipbook: a white star flash, puffy yellow and orange balls
 // (lit top left, shaded bottom right) swelling into a mushroom over a bright star, the cloud turning
 // orange-red and breaking into separate puffs with flying dots, and the puffs thinning into crescents
-// that vanish. Every frame is drawn here on a canvas (once, the first time), from one set of balls that
+// that vanish; or the same in pink (pale pink to magenta, shaded purple). Every frame is drawn here on a canvas (once, the first time), from one set of balls that
 // moves through the frames, so it reads as one animation. Shown as a picture facing the camera, standing
 // on the spot.
 import * as THREE from 'three';
@@ -12,9 +12,14 @@ const FRAME_S = 0.075; // seconds per frame (the flash a little longer)
 const SIZE = 5.2; // metres: the frame's width in the world
 const BASE = 0.16; // where the blast's ground point is in the frame (from the bottom)
 
-const C = {
-  white: '#fffbea', pale: '#fff3a6', yellow: '#ffd43a', gold: '#ffb52a', orange: '#ff8a1f', deep: '#f2621b', red: '#d9441a',
+// The colour sets, as in the sheet's rows: fire (yellow to orange-red) and pink (pale pink to magenta and
+// purple). Each blast is one or the other, at random. The names are the fire set's; the pink set fills the
+// same parts (the flash, the young cloud, the grown one, its shading, the last crescents).
+export const PALETTES = {
+  fire: { white: '#fffbea', pale: '#fff3a6', yellow: '#ffd43a', gold: '#ffb52a', orange: '#ff8a1f', deep: '#f2621b', red: '#d9441a' },
+  pink: { white: '#fff7fd', pale: '#ffd6f3', yellow: '#f9addf', gold: '#f08ad6', orange: '#e46ccf', deep: '#c955c4', red: '#a43fae' },
 };
+let C = PALETTES.fire; // (the set being drawn)
 function rnd(seed) {
   let s = seed >>> 0 || 1;
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -109,19 +114,19 @@ function drawFrame(g, i, { B, dots }) {
   }
 }
 
-let FR = null;
-function frames() {
-  if (FR) return FR;
+const FR = {};
+function frames(name = 'fire') {
+  if (FR[name]) return FR[name];
   const set = makeBalls();
-  FR = Array.from({ length: FRAMES }, (_, i) => {
+  C = PALETTES[name];
+  return (FR[name] = Array.from({ length: FRAMES }, (_, i) => {
     const c = document.createElement('canvas');
     c.width = c.height = PX;
     drawFrame(c.getContext('2d'), i, set);
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
-  });
-  return FR;
+  }));
 }
 
 export class CartoonBlasts {
@@ -132,10 +137,11 @@ export class CartoonBlasts {
   }
 
   // Draws the frames now (the first blast would otherwise wait for them).
-  warmup() { frames(); }
+  warmup() { for (const n in PALETTES) frames(n); }
 
-  spawn(pos) {
-    const F = frames();
+  // A blast at pos; colours: 'fire', 'pink', or left out for either at random.
+  spawn(pos, colours = Math.random() < 0.5 ? 'fire' : 'pink') {
+    const F = frames(colours);
     let s = this.pool.pop();
     if (!s) {
       s = new THREE.Sprite(new THREE.SpriteMaterial({ map: F[0], transparent: true, depthWrite: false, fog: false }));
@@ -151,11 +157,10 @@ export class CartoonBlasts {
     s.scale.set(SIZE, SIZE, 1);
     s.visible = true;
     this.scene.add(s);
-    this.live.push({ s, age: 0 });
+    this.live.push({ s, age: 0, F });
   }
 
   update(dt) {
-    const F = frames();
     for (let i = this.live.length - 1; i >= 0; i--) {
       const b = this.live[i];
       b.age += dt;
@@ -167,7 +172,7 @@ export class CartoonBlasts {
         this.live.splice(i, 1);
         continue;
       }
-      b.s.material.map = F[f];
+      b.s.material.map = b.F[f];
       const k = SIZE * (1 + b.age * 0.25); // (it keeps swelling a little)
       b.s.scale.set(k, k, 1);
     }
