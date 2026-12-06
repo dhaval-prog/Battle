@@ -17,7 +17,13 @@ export const GEAR = [
 export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));
 // The guns can lie on the ground too (the one in the hands is put down to make room for the jetpack).
 export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Pistol', size: 0.36 } };
-const DEF = (id) => GEAR_BY_ID[id] ?? GUN_ITEMS[id];
+// Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
+// player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
+export const SUPPLY = {
+  grenades: { id: 'grenades', kind: 'supply', name: 'Grenades', give: 'grenades', n: 2, model: 'grenade', size: 0.2 },
+  bandages: { id: 'bandages', kind: 'supply', name: 'Bandages', give: 'bandages', n: 2, model: 'bandage', size: 0.16 },
+};
+const DEF = (id) => GEAR_BY_ID[id] ?? GUN_ITEMS[id] ?? SUPPLY[id];
 const REACH = 1.7; // m: how close to an item the Pick up button shows
 const SIZE = { helmet: 0.3, armor: 0.62, jetpack: 0.56 }; // m: the item's largest side, lying on the ground
 
@@ -25,6 +31,7 @@ const SIZE = { helmet: 0.3, armor: 0.62, jetpack: 0.56 }; // m: the item's large
 const models = new Map();
 export function loadGear(loader, id) {
   if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
+  if (!models.has(id) && SUPPLY[id]) { const m = SUPPLY[id].model; models.set(id, loader.loadAsync(`/models/${m}.glb`).then((g) => g.scene.getObjectByName(m) || g.scene)); }
   if (!models.has(id) && id === 'jetpack') models.set(id, Promise.resolve(makeJetpack()));
   if (!models.has(id)) models.set(id, loader.loadAsync(`/models/gear/${id}.glb`).then((g) => g.scene));
   return models.get(id);
@@ -98,7 +105,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     const box = new THREE.Box3().setFromObject(g), s = box.getSize(new THREE.Vector3());
     g.scale.setScalar((it.def.size ?? SIZE[kind]) / Math.max(s.x, s.y, s.z));
     // (helmets and armour stand on their own origin; the jetpack and the guns have theirs in the middle)
-    const lift = kind === 'jetpack' || kind === 'gun' ? -box.min.y * g.scale.x : 0;
+    const lift = kind === 'jetpack' || kind === 'gun' || kind === 'supply' ? -box.min.y * g.scale.x : 0;
     g.position.set(x, groundAt(x, z) + 0.01 + lift, z);
     g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.visible = o.visible && o.name !== 'flame'; } });
     scene.add(g);
@@ -122,6 +129,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
   function wear(it) {
     if (swap(it.def) === false) return;
     if (it.def.kind === 'gun') { scene.remove(it.ground); it.ground = null; return; } // (back in the hands' slot: swap() did that)
+    if (it.def.kind === 'supply') { scene.remove(it.ground); it.ground = null; items.splice(items.indexOf(it), 1); return; } // (added by swap())
     const off = wearer.wear(it.def.id, it.gear);
     if (off === undefined) return;
     scene.remove(it.ground);
@@ -156,6 +164,32 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     drop,
     // Takes off what's worn of that kind and puts it down at the player's feet.
     takeOff(kind) { const id = wearer.take(kind); if (id) drop(id); return id; },
+    // A new match: everything worn is taken off and back where it started, the supplies cleared away.
+    reset() {
+      for (const kind of Object.keys(wearer.worn)) wearer.take(kind);
+      for (const it of items.slice()) {
+        if (it.def.kind === 'supply') { if (it.ground) scene.remove(it.ground); items.splice(items.indexOf(it), 1); continue; }
+        const i = GEAR.indexOf(it.def);
+        if (i < 0) continue; // (guns: scatter() puts them down)
+        if (it.ground) scene.remove(it.ground);
+        putDown(it, places[i][0], places[i][1]);
+      }
+    },
+    // Puts items down where given: [[id, x, z], ...] (a gun moves there from wherever it lay; each supply is a new one).
+    scatter(list) {
+      for (const [id, x, z] of list) {
+        const def = DEF(id);
+        if (!def) continue;
+        const old = def.kind !== 'supply' && items.find((it) => it.def.id === id);
+        if (old) { if (old.ground) scene.remove(old.ground); putDown(old, x, z); continue; }
+        loadGear(loader, id).then((gear) => {
+          if (def.kind !== 'supply' && items.some((it) => it.def.id === id)) return;
+          const it = { def, gear, ground: null, at: null };
+          items.push(it);
+          putDown(it, x, z);
+        }).catch((e) => console.warn('loot', id, e));
+      }
+    },
     wearId(id) { const it = items.find((x) => x.def.id === id && x.ground); if (it) wear(it); return !!it; },
     // Shows the Pick up button for the nearest item within reach.
     update(dead = false) {
@@ -169,7 +203,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
       if (best !== near) {
         near = best;
         button.classList.toggle('show', !!best);
-        if (best) { label.textContent = best.def.name; icon.dataset.kind = best.def.kind; }
+        if (best) { label.textContent = best.def.name + (best.def.n ? ` ×${best.def.n}` : ''); icon.dataset.kind = best.def.model ?? best.def.kind; }
       }
     },
   };

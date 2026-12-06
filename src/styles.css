@@ -648,29 +648,25 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 #pickBtn:active { background: rgba(60,70,84,.75); }
 #pickBtn .pk-ico { width: 38px; height: 38px; border-radius: 10px; background: rgba(255,255,255,.12); display: grid; place-items: center; }
 #pickBtn .pk-ico svg { width: 26px; height: 26px; display: none; }
-#pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor, #pickBtn .pk-ico[data-kind="jetpack"] .i-jetpack, #pickBtn .pk-ico[data-kind="gun"] .i-gun { display: block; }
+#pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor, #pickBtn .pk-ico[data-kind="jetpack"] .i-jetpack, #pickBtn .pk-ico[data-kind="gun"] .i-gun, #pickBtn .pk-ico[data-kind="grenade"] .i-grenade, #pickBtn .pk-ico[data-kind="bandage"] .i-bandage { display: block; }
 #pickBtn .pk-txt { display: flex; flex-direction: column; align-items: flex-start; }
 #pickBtn .pk-txt b { font-weight: 600; font-size: 14px; }
 #pickBtn .pk-txt small { font-size: 11px; opacity: .75; letter-spacing: .04em; text-transform: uppercase; }
 body.ads #pickBtn { display: none; }
 /* The drop from the plane (body.sky): one big button (Jump, then Parachute; then the height, gliding) and
    nothing to fight with. */
-#skyBtn { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 7; display: flex; align-items: center; gap: 12px;
-  padding: 9px 22px 9px 10px; border-radius: 18px; border: 1.5px solid rgba(255,255,255,.5); background: rgba(232,98,26,.82); color: #fff;
-  font: 500 13px/1.15 system-ui, -apple-system, sans-serif; box-shadow: 0 6px 18px rgba(0,0,0,.35); pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+#skyBtn { width: 76px; height: 76px; z-index: 7; --fade: .9; left: calc(100% - 150px); top: calc(100% - 150px); cursor: pointer; }
 #skyBtn.hidden { display: none; }
-@media (pointer: coarse) { #skyBtn { left: auto; right: calc(6% + env(safe-area-inset-right)); bottom: calc(26% + env(safe-area-inset-bottom)); transform: none; } }
-#skyBtn:active { filter: brightness(.85); }
-#skyBtn svg { width: 40px; height: 40px; padding: 6px; border-radius: 12px; background: rgba(0,0,0,.18); display: none; }
-#skyBtn[data-phase="plane"] .sk-jump, #skyBtn:not([data-phase="plane"]) .sk-chute { display: block; }
-#skyBtn .sk-txt { display: flex; flex-direction: column; align-items: flex-start; }
-#skyBtn .sk-txt b { font-weight: 700; font-size: 19px; letter-spacing: .02em; text-transform: uppercase; }
-#skyBtn .sk-txt small { font-size: 12px; opacity: .85; font-variant-numeric: tabular-nums; }
-#skyBtn kbd { font: 600 11px system-ui, sans-serif; padding: 3px 7px; border-radius: 6px; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.35); }
-#skyBtn[data-phase="fall"] { animation: skyPulse 1s ease-in-out infinite; }
-#skyBtn[data-phase="chute"] { background: rgba(20,24,30,.55); border-color: rgba(255,255,255,.3); pointer-events: none; }
-#skyBtn[data-phase="chute"] kbd { display: none; }
-@keyframes skyPulse { 50% { box-shadow: 0 0 0 6px rgba(232,98,26,.35), 0 6px 18px rgba(0,0,0,.35); } }
+#skyBtn .icon-img { width: 46px; height: 46px; }
+#skyBtn .sk-chute { width: 58%; height: 58%; display: none; }
+#skyBtn[data-phase="fall"] .sk-chute { display: block; }
+#skyBtn[data-phase="fall"] .sk-jump { display: none; }
+#skyBtn[data-phase="fall"] { animation: skyPulse 1.1s ease-in-out infinite; }
+@keyframes skyPulse { 50% { box-shadow: 0 0 0 7px rgba(255,255,255,.25), 0 2px 8px rgba(0,0,0,.45); } }
+/* The height above the ground in the drop, under the coordinates. */
+#skyAlt { position: fixed; left: 50%; top: calc(46px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 6; padding: 3px 12px; border-radius: 10px; background: rgba(12,16,12,.45); color: #fff; font: 500 13px system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; pointer-events: none; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+#skyAlt.hidden { display: none; }
+#skyAlt b { font-size: 17px; }
 body.sky #actions .act:not(.eye), body.sky #inv, body.sky #crosshair, body.sky #ammoArc, body.sky #pickBtn, body.sky #ammoHud, body.sky #grenadeTimer, body.sky #healBar { display: none !important; }
 /* The jetpack button: only while one is worn (body.has-jet); a ring round it shows the fuel. */
 body:not(.has-jet) .act.jet { display: none !important; }

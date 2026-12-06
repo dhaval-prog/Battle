@@ -1117,6 +1117,8 @@ let jetFx = 0; // the jetpack's flames, easing after the thrust (0-1)
 // puts the jetpack down in its place. (Not while busy: reloading, bandaging, throwing, putting a gun away.)
 let jetSlot = null;
 function jetSwap(def) {
+  // Grenades and bandages: added to what you carry.
+  if (def.kind === 'supply') { vitals[def.give] += def.n; play('click', { volume: 0.4, rate: 1.1, wet: 0.05, echo: 0 }); buzz(15); return true; }
   if (def.kind !== 'jetpack' && def.kind !== 'gun') return true;
   if (!ctl || ctl.dead || ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
   if (def.kind === 'jetpack') {
@@ -1131,6 +1133,8 @@ function jetSwap(def) {
     return true;
   }
   if (!hero.returnGun(def.id)) return false; // (the gun back where it was: in the hands, or put away)
+  // Hands empty and it went on the back (the start of a match): into the hands with it.
+  if (hero.rifleGone && hero.backGun?.userData.gun === def.id && !(gearDrops.worn.jetpack && jetSlot === hero.rifle.userData.gun)) hero.swapGuns();
   if (def.id === jetSlot) { if (gearDrops.worn.jetpack) gearDrops.takeOff('jetpack'); jetSlot = null; }
   play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 });
   return true;
@@ -1354,13 +1358,36 @@ function toggleHolster() {
 // ---- the drop at the start of a match (world/skydrop.js, controller sky) ---------------------------------
 let skyCam = 0; // how much further back the camera is in the drop (eased)
 const skyBtn = document.getElementById('skyBtn');
-const skyTxt = skyBtn.querySelector('b'), skyAlt = skyBtn.querySelector('small');
+const skyAltEl = document.getElementById('skyAlt'), skyAlt = skyAltEl.querySelector('b');
+// The Jump / Parachute button goes where the Jump button is (on a phone; on a desktop bottom right).
+function placeSkyBtn() {
+  const r = document.querySelector('[data-act="jump"]')?.getBoundingClientRect();
+  if (isTouch && r?.width) { skyBtn.style.left = r.x + r.width / 2 + 'px'; skyBtn.style.top = r.y + r.height / 2 + 'px'; }
+}
+// A new match starts with nothing: both guns, grenades and bandages lie on the ground round the middle of the
+// map (LOOT, a few metres apart, each spot turned at random), and what was worn is back where it started.
+const LOOT = [['tommy', 14], ['pistol', 22], ['grenades', 11], ['grenades', 30], ['grenades', 46], ['bandages', 17], ['bandages', 36], ['bandages', 55]];
+function emptyHanded() {
+  ctl.input.aim = ctl.input.fire = false;
+  for (const g of ['tommy', 'pistol']) hero.dropGun(g);
+  hero.rifleHand = 'holster';
+  jetSlot = null;
+  vitals.reset();
+  vitals.grenades = vitals.bandages = 0;
+  gunInHands = null;
+  hud.reset();
+  gearDrops?.reset();
+  const turn = Math.random() * Math.PI * 2;
+  gearDrops?.scatter(LOOT.map(([id, r], i) => { const a = turn + i * 2.4; return [id, SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r]; }));
+}
 function startDrop() {
+  emptyHanded();
   ctl.boardPlane();
   skyDrop.start(SPAWN.x, SPAWN.z);
   skyDrop.seat(hero.root.position);
   hero.root.visible = false;
   skyCam = 24;
+  placeSkyBtn(); // (before the game's buttons are hidden for the drop)
   document.body.classList.add('sky');
   showDrop();
 }
@@ -1376,15 +1403,17 @@ function endDrop(now = false) {
   if (now) skyDrop.stop(); else skyDrop.foldChute();
   document.body.classList.remove('sky');
   skyBtn.classList.add('hidden');
+  skyAltEl.classList.add('hidden');
   skySound(0, 0);
 }
 function showDrop() {
   const s = ctl.sky;
-  skyBtn.classList.toggle('hidden', !s);
+  // Jump in the plane, Parachute in the same place once out; gone once it's open.
+  skyBtn.classList.toggle('hidden', !s || s.phase === 'chute');
+  skyAltEl.classList.toggle('hidden', !s);
   if (!s) return;
-  const txt = s.phase === 'plane' ? 'Jump' : s.phase === 'fall' ? 'Parachute' : 'Gliding';
-  if (skyTxt.textContent !== txt) skyTxt.textContent = txt;
   skyBtn.dataset.phase = s.phase;
+  skyBtn.setAttribute('aria-label', s.phase === 'plane' ? 'Jump out (Space)' : 'Open the parachute (Space)');
 }
 function updateDrop(dt) {
   const s = ctl.sky;
@@ -1393,13 +1422,14 @@ function updateDrop(dt) {
     if (skyDrop.done) skyAct(); // the end of its run: out you go
   }
   const floor = solids.ground(hero.root.position.x, hero.root.position.z, hero.root.position.y);
-  const alt = Math.max(0, Math.round(hero.root.position.y - floor)) + ' m';
+  const alt = String(Math.max(0, Math.round(hero.root.position.y - floor)));
   if (skyAlt.textContent !== alt) skyAlt.textContent = alt;
   const speed = s.vel.length();
   skySound(paused ? 0 : s.phase === 'plane' ? 1 : 0, paused ? 0 : s.phase === 'fall' ? Math.min(1, speed / 34) : s.phase === 'chute' ? 0.25 : 0);
   if (s.phase === 'chute') skyDrop.sway(THREE.MathUtils.clamp(hero.leanTarget * -0.6, -0.3, 0.3), 0);
 }
 for (const ev of ['touchstart', 'mousedown']) skyBtn.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); buzz(15); skyAct(); }, { passive: false });
+addEventListener('resize', () => { if (ctl?.sky) { document.body.classList.remove('sky'); placeSkyBtn(); document.body.classList.add('sky'); } });
 
 function respawn() {
   // Online: ask the server (it says where, with 'spawn'); it waits RESPAWN_MS after a death.
@@ -1412,6 +1442,7 @@ function respawn() {
   sense.reset();
   if (!ctl?.dead) return;
   ctl.revive();
+  if (mode === 'play' && settings.skyDrop !== false) startDrop(); // (offline a respawn is a new match: back in the plane)
 }
 document.getElementById('respawnBtn').addEventListener('click', respawn);
 
@@ -2250,7 +2281,7 @@ function tick(dt, render = true) {
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     for (const f of flags) f.update(dt);
-    skyDrop.update(dt);
+    skyDrop.update(dt, effects);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
     else {
       // Keep the orbit centred on the body as animations shift it.
@@ -2302,4 +2333,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get gearDrops() { return gearDrops; }, skyDrop, skyAct, startDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { get gearDrops() { return gearDrops; }, skyDrop, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
