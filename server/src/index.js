@@ -5,10 +5,14 @@
 // WebSocket, its messages in, the replies out, and a snapshot of everyone to everyone SNAP_HZ times a second
 // while anyone is in the room. A room keeps nothing once it's empty (no storage is used).
 import { Room } from './room.js';
+import { MapCollision } from './map.js';
+import MAP_FILE from '../map/collision.bin'; // (the map's collision: tools/export-map.cjs)
 import { SNAP_HZ } from '../../src/net/protocol.js';
 
 const ROOM = /^\/room\/([A-Za-z0-9]{3,16})$/;
 const MAX_MSG = 2048; // bytes: anything longer isn't one of ours
+let map = null; // loaded once for all the rooms this server runs (about 50 ms)
+const theMap = () => (map ??= new MapCollision(MAP_FILE));
 
 export default {
   async fetch(req, env) {
@@ -31,7 +35,7 @@ export class RoomObject {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
-    this.room = new Room();
+    this.room = new Room({ map: theMap() });
     this.sockets = new Map(); // id -> WebSocket
     this.timer = null;
     this.bytesOut = 0; // (bytes sent, for measuring)
@@ -51,7 +55,8 @@ export class RoomObject {
     const { player, welcome } = joined;
     const id = player.id;
     this.sockets.set(id, server);
-    this.send(server, { ...welcome, room: url.pathname.split('/').pop().toUpperCase() });
+    // (map: the fingerprint of the server's map, for the game to compare with its own.)
+    this.send(server, { ...welcome, room: url.pathname.split('/').pop().toUpperCase(), map: theMap().hash });
     this.broadcast({ t: 'join', id, name: player.name }, id);
     server.addEventListener('message', (e) => {
       if (typeof e.data !== 'string' || e.data.length > MAX_MSG) return;
