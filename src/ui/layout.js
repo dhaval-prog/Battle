@@ -10,26 +10,25 @@ import { settings, saveSettings, activeLayout } from '../settings.js';
 // the screen (- is left), or fx/fy = a fraction of the screen; d = its normal
 // diameter; h = hidden unless the player shows it in a layout.
 //
-// The right thumb rests over Fire, near the bottom-right corner. Around it:
-// an inner arc (one small move) with Aim on the left and Crouch / Jump above,
-// an outer arc (a deliberate reach) with Reload and Grenade on the combat
-// side, Change gun beyond them, and the rarely used Bandage furthest up, out of the way in a fight.
-// Every pair of buttons has at least 12 px between their edges.
+// The player's own layout (measured from their phone): Fire low on the right with Jump and Aim round it,
+// Crouch and a small Reload below, the left fire button and Aim stacked at the right edge, peek top left.
+// Grenade, Bandage, Sight and Change gun are hidden by default: the inventory slots change gun and start
+// bandaging, and holding Aim picks the sight; a layout can show any of them again.
 const DEFAULTS = {
-  fire: { r: 70, b: 75, d: 86 },
-  aim: { r: 170, b: 75, d: 62 },
-  crouch: { r: 141, b: 146, d: 62 }, // tap: crouch / stand; hold: lie down (prone)
-  jump: { r: 70, b: 175, d: 62 },
-  reload: { r: 240, b: 75, d: 52 },
-  grenade: { r: 222, b: 160, d: 52 }, // hold to aim, let go to throw
-  heal: { r: 70, b: 250, d: 48 },
-  fireL: { fx: 0.18, fy: 0.4, d: 70 },
-  peekL: { l: 30, t: 92, d: 40 },
-  peekR: { l: 110, t: 92, d: 40 },
-  sight: { l: 190, t: 92, d: 40 }, // red dot / 4x scope
+  fire: { r: 70, b: 74, d: 86 },
+  aim: { r: 2, b: 139, d: 76 }, // hold: pick the sight (1x / 4x)
+  crouch: { r: 162, b: 27, d: 62 }, // tap: crouch / stand; hold: lie down (prone)
+  jump: { r: 146, b: 123, d: 62 },
+  reload: { r: 242, b: -5, d: 36 },
+  grenade: { r: 222, b: 160, d: 52, h: true }, // hold to aim, let go to throw
+  heal: { r: 70, b: 250, d: 48, h: true },
+  fireL: { r: 3, t: 98, d: 76 },
+  peekL: { l: 2, t: 151, d: 49 },
+  peekR: { l: 66, t: 151, d: 49 },
+  sight: { l: 190, t: 92, d: 40, h: true }, // red dot / 4x scope
   shoulder: { l: 18, b: 8, d: 38 }, // bottom left corner: which shoulder the camera looks over (the hand points that way)
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
-  swap: { r: 300, b: 135, d: 48 }, // change gun (Thompson / pistol), beyond Reload and Grenade
+  swap: { r: 300, b: 135, d: 48, h: true }, // change gun (Thompson / pistol)
 };
 const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun' };
 
@@ -73,10 +72,13 @@ function place(act, layout) {
   const W = innerWidth, H = innerHeight;
   const extra = { s: c?.s ?? 1, o: c?.o ?? 1, h: !!(c?.h ?? d.h), d: d.d };
   if (c && typeof c.x === 'number') return { x: c.x * W, y: c.y * H, ...extra };
-  const i = insets();
+  // (at least the margins of a phone with a notch, so the buttons keep the same spacing on every phone)
+  const n = insets(), i = { t: n.t, l: Math.max(n.l, 44), r: Math.max(n.r, 44), b: Math.max(n.b, 18) };
   const x = d.fx !== undefined ? d.fx * W : d.c !== undefined ? W / 2 + d.c : d.l !== undefined ? 14 + i.l + d.l : W - 14 - i.r - d.r;
   const y = d.fy !== undefined ? d.fy * H : d.t !== undefined ? 14 + i.t + d.t : H - 14 - i.b - d.b;
-  return { x, y, ...extra };
+  // (kept wholly on the screen: on a phone without a notch the edge buttons would otherwise hang off it)
+  const r = d.d / 2 + 4;
+  return { x: Math.min(W - r, Math.max(r, x)), y: Math.min(H - r, Math.max(r, y)), ...extra };
 }
 
 function style(el, p) {
