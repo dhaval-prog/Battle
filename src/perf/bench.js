@@ -1,8 +1,8 @@
 // The device test (open the game with ?bench in the address): the same run on every phone, so results can be
 // compared. After loading it waits for a tap on Start, then plays by itself for about 75 s:
-//  - you run north up the dirt road from the blue house to the red one, firing a burst every few seconds;
-//  - at the red house you stand and look all the way round;
-//  - and you run back south down the road;
+//  - you run 60 m straight ahead from where you start, firing a burst every few seconds;
+//  - at the end you stand and look all the way round;
+//  - and you run back;
 //  with three enemy soldiers in the game (you can't be killed during the test). The PerformanceManager
 // works as it always does (the resolution and quality settle where the frames are smooth), so the report
 // shows both how smooth it was and what it took to get there.
@@ -13,7 +13,7 @@
 //
 // Everything about the run that isn't measuring is in the pure functions below, tested in tests/bench.test.mjs.
 
-// The route: the road's points (world/layout.js ROAD, south to north), then a look round, then back.
+// The route: points ahead of where you start (BENCH_ROUTE in main.js), then a look round, then back.
 export const BENCH = { lookTime: 8, maxTime: 110, burstEvery: 6, burstLength: 1.2, reach: 3, bots: 3 };
 
 // Frame times (ms) -> the numbers in the report.

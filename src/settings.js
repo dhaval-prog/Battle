@@ -9,13 +9,13 @@ const KEY = 'battle.settings';
 // turning speed while aiming (share of the normal speed); aimView: 'sight'
 // (first person through the red dot) | 'shoulder' (zoom behind the player);
 // dotColor: 'red' | 'green' | 'yellow'; sight: on the rifle, 'red' (red dot) | '4x';
-// character: the player's body, 'soldier' | 'rock' | 'twin'; lookSens: turning speed (1 = as before);
+// character: the player's body, 'cyborg' | 'soldier' | 'rock' | 'twin'; lookSens: turning speed (1 = as before);
 // lookAccel: on phones, quick flicks turn further than slow drags (ui/touchmath.js); scopeSens: turning speed
 // looking down the 4x scope (share of the normal speed; null = matched to the zoom, see SCOPE_MATCH).
 // bots: how many CPU soldiers come for you (1 to 3).
 // The 4x scope's sensitivity until the player sets their own (scopeSens: null): the aim sensitivity times this.
 export const SCOPE_MATCH = 0.45;
-const defaults = { graphics: 'high', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'soldier', lookSens: 1, lookAccel: true, bots: 1, snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+const defaults = { graphics: 'high', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.
@@ -25,6 +25,8 @@ if (saved.character === 'swat') delete saved.character; // the S.W.A.T. characte
 export const settings = { ...defaults, ...saved };
 if (!Array.isArray(settings.layouts) || settings.layouts.length !== 3) settings.layouts = [{}, {}, {}];
 settings.slot = Math.min(2, Math.max(0, settings.slot | 0));
+// The cyborg is the new default body: everyone starts as it once (Settings > Player changes it).
+if (!settings.char2) { settings.character = 'cyborg'; settings.char2 = true; }
 // The classic (PUBG-style) camera is new: everyone starts on it once.
 if (!settings.cam2) { settings.camera = 'pubg'; settings.cam2 = true; }
 // The old "Left fire button: Off" switch is now "hidden" in each layout.

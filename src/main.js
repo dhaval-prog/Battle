@@ -4,18 +4,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ktx2Loader } from './textures.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
-import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
-import { HOUSES, SPAWN, TOWERS, ROAD, BORDER, borderDistance, insideBorder } from './world/layout.js';
 import { Flag } from './world/flag.js';
-import { ringSpots, forestBushSpots, plantBushes } from './world/bushes.js';
-import { Grass } from './world/grass.js';
-import { tallPineSpots, tallPineTrunks, plantTrees, PINES, MAPLE } from './world/tallpines.js';
-import { updateFoliage, Motes } from './world/foliage.js';
-import { placePoles, placeGuardrail, layPuddles } from './world/props.js';
-import { ForestFloor } from './world/forestfloor.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
-import { findTowerSpots, levelGround, clearPlants, nearTowers, placeTowers } from './world/towers.js';
 import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
@@ -28,7 +20,6 @@ import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/Bu
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
-import { skyEnvironment } from './world/skyenv.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -82,9 +73,9 @@ localStorage.setItem(LOAD_KEY, String(Date.now()));
 const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
-// The player's body (Settings > Player). The Rock and the Twin play the soldier's animations
-// (tools/pack-character.mjs) (the CPU soldier stays the soldier).
-const BODY = ['rock', 'twin'].includes(settings.character) ? settings.character : null;
+// The player's body (Settings > Player): the cyborg (the default), the soldier, the Rock or the Twin. The
+// others play the soldier's animations (tools/pack-character.mjs) (the CPU soldiers stay the soldier).
+const BODY = ['cyborg', 'rock', 'twin'].includes(settings.character) ? settings.character : null;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75, Low 1. Medium starts at
 // 1.5; on every profile the PerformanceManager (below) moves it to hold the frame rate.
@@ -105,18 +96,16 @@ const baseFov = () => (camera.aspect < 1 ? 72 : 55);
 const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); };
 fitFov();
 
-// Low graphics: the lighter forest and ground. High (phones too): the full ones; with KTX2 textures
-// (tools/ktx2.mjs) they fit a phone's memory.
-const LITE_MAP = !FULL;
-const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15, material: fieldMaterial({ lite: LITE_MAP, single: MEDIUM, renderer }) });
-
-// Soft all-round light + reflections from the outdoor sky (world/skyenv.js): a cool sky above, the ground's
-// green-brown below and the sun's glow, so skin, cloth and metal look as they would outside (an indoor
-// studio's lights were reflected before).
-scene.environment = skyEnvironment(renderer, field.sunDir);
-scene.environmentIntensity = 1.2; // (as bright overall as the studio light was at 0.4: the sky is dimmer than its lamps)
-// With the composer the sky gets tone-mapped too; a deeper blue lands on the same look.
-if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x97bfd8); }
+// The plain grey field (world/field.js): no sky, sun or haze; no environment reflections either.
+const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15 });
+// Soft studio reflections (no visible sky: the background stays grey), so metal such as the cyborg's chrome
+// arm and leg has something to mirror; the cartoon materials don't use them.
+{
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+  pm.dispose();
+  scene.environmentIntensity = 0.7;
+}
 
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.
@@ -147,25 +136,19 @@ if (HIGH) {
 // The PerformanceManager (perf/PerformanceManager.js): frame times are measured while playing, and when
 // they're slow the resolution, then the quality level, come down a step at a time (and back up when there's
 // time to spare), on every profile. Quality levels, lowest first; the profile starts on its top one:
-//  0: 512 shadow map, grass to 60%, full-detail trees to 18 m and none past 95 m;
-//  1: 1024 shadow map (or the profile's, if smaller), grass to 80%, full trees to 26 m, none past 115 m;
-//  2: the profile's own shadow map and grass; full trees to 34 m (High: 45 m), the haze's end (130 m);
-//     High: bloom;
+//  0: 512 shadow map; 1: 1024 (or the profile's, if smaller); 2: the profile's own, High: bloom;
 //  3 (High only): ambient occlusion too.
 const SHADOW = HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024;
 const QUALITY = [
-  { shadow: 512, grass: 0.6, trees: { near: 18, far: 95, shadowReach: 12 } },
-  { shadow: Math.min(1024, SHADOW), grass: 0.8, trees: { near: 26, far: 115, shadowReach: 16 } },
-  { shadow: SHADOW, grass: 1, trees: { near: HIGH ? 45 : 34, far: 130, shadowReach: 22 }, bloom: true },
-  { shadow: SHADOW, grass: 1, trees: { near: 45, far: 130, shadowReach: 26 }, bloom: true, ao: true },
+  { shadow: 512 },
+  { shadow: Math.min(1024, SHADOW) },
+  { shadow: SHADOW, bloom: true },
+  { shadow: SHADOW, bloom: true, ao: true },
 ];
-const quality = { grass: 1, trees: QUALITY[2].trees };
 function applyQuality(level) {
   const q = QUALITY[level];
   const sh = field.sun.shadow;
   if (sh.mapSize.x !== q.shadow) { sh.mapSize.setScalar(q.shadow); sh.map?.dispose(); sh.map = null; }
-  quality.grass = q.grass;
-  quality.trees = q.trees;
   if (aoPass) aoPass.enabled = !!q.ao;
   if (bloomPass) bloomPass.enabled = !!q.bloom;
 }
@@ -190,7 +173,7 @@ const BENCH_ON = new URLSearchParams(location.search).has('bench');
 // When loading reached each stage (s since the page was opened), for the device test's report.
 const loadMarks = { playable: null, world: null, nav: null };
 const overlay = BENCH_ON || new URLSearchParams(location.search).has('perf') || localStorage.getItem('perfOverlay') === '1'
-  ? perfOverlay(perf, renderer, () => `trees+bushes ${lods.reduce((a, t) => a + t.drawn, 0)} (${(lods.reduce((a, t) => a + t.tris, 0) / 1000).toFixed(0)}k tris)\n`) : null;
+  ? perfOverlay(perf, renderer) : null;
 
 // Soft dark spot under the feet (cheap contact shadow, both qualities).
 const blob = (() => {
@@ -223,7 +206,7 @@ orbit.maxPolarAngle = Math.PI / 2 - 0.03;
 // ---- animation browser groups -------------------------------------------------------
 const GROUPS = [
   ['Idle', /^idle/],
-  ['Walk', /^walk_(?!crouching)/],
+  ['Walk', /^(walk_(?!crouching)|strafe_aim)/],
   ['Run', /^run_/],
   ['Sprint', /^sprint_/],
   ['Crouch', /crouching/],
@@ -302,42 +285,15 @@ const gunFx = new GunFx(scene, effects);
 let grenades = null;
 let heldGrenade = null;
 
-// The houses' outside ladder carried on up from the top of the gable wall (6.2 m) to above the ridge (7.9 m),
-// standing out from the wall on brackets so it clears the roof's edge board; wood, the model's rung spacing.
-const HOUSE_LADDER = {
-  x0: 0.425, x1: 0.925, front: -4.62, back: -4.55, wall: -4.4, y0: 5.85, y1: 8.95,
-  rungs: Array.from({ length: 6 }, (_, k) => 0.115 + 0.4035 * (16 + k)), brackets: [6.05, 7.3, 8.55],
-  material: new THREE.MeshStandardMaterial({ color: 0x6e5c48, roughness: 0.95 }),
-};
-// Buildings on the map: [model, x, y, z, facing in degrees (as the coordinates readout shows it),
-// boxes in the model's own space whose faces are taken out (a closed door left open), ladders, flag colour].
-// The layout (where the houses stand, the border, the spawn) is in world/layout.js.
-const MAP = [
-  // "Old | House | Wooden | Enterable | Rusty" by YadroGames, CC-BY-4.0; its front door and balcony door opened.
-  // The ladder up its outside wall lets you off onto the balcony through a gap cut in the fence.
-  // One at each end of the forest's dirt road, its door to the road: a blue flag on the south one, red on the north.
-  ...HOUSES.map((h) => ['/models/oldhouse1.glb', h.x, 0, h.z, h.deg, [[-2.36, 0.12, -4.12, -1.14, 2.36, -3.8], [1.47, 3.45, -1.94, 1.61, 5.75, -0.54], [1.62, 3.45, -4.25, 2.3, 5.8, -3.82]],
-    // Ladder (world/ladder.js ladderEntry): the front of its rungs going up ([y, x, z]: the model's ladder
-    // to the top of the gable wall, then the one added on up to the ridge stands a little out, clear of the
-    // roof's edge), the way into the wall, the first rung's height less one rung, rung spacing, the floor
-    // it lets you off onto (the roof, at its ridge), and the way off over the top (via points to exit).
-    [{ front: [[5.9, 0.68, -4.43], [6.3, 0.68, -4.62]], dir: [0, 0, 1], y0: 0.115, rung: 0.4035, top: 7.9, via: [[0.68, 8.6, -4.85], [0.68, 8.35, -4.2]], exit: [0.68, 7.95, -3.7], more: HOUSE_LADDER }], h.flag]),
-  // "A forest 3 with a road" (tools/pack-forest.mjs): 96 m of pine-covered hills north of the house, its dirt
-  // road running out towards the house. Its tall pines are the Towering Pine model (world/tallpines.js).
-  // The ground and the trunks are solid; leaves and grass aren't.
-  // Low graphics gets the lite one (smaller textures, no normal maps).
-  [LITE_MAP ? '/models/forest-lite.glb' : '/models/forest.glb', -14.5, 0, -56, 0],
-];
-const flags = []; // waving, on the houses' roofs
+// The map: an empty flat field (world/field.js) for now. Models placed on it go in MAP:
+// [model, x, y, z, facing in degrees (as the coordinates readout shows it), boxes in the model's own space
+// whose faces are taken out (a closed door left open), ladders (world/ladder.js ladderEntry), flag colour].
+// Each is solid (walls stop you and shots, floors are walked on; glass breaks).
+const MAP = [];
+// Where you start (the soldiers start round it: ENEMY_HOMES).
+const SPAWN = { x: 0, z: 0, facing: Math.PI };
+const flags = []; // waving, on roofs
 const solids = new Solids();
-let forestFloor = null; // the forest's floor (forestfloor.js), once it's loaded
-let towers = []; // radio mast, watch towers, water towers (towers.js)
-let grass = null; // the grass over the ground (world/grass.js)
-const grassReach = LITE_MAP ? 35 : MEDIUM ? 50 : 70;
-const lods = []; // the trees and bushes, each drawn or not by distance and view (world/instlod.js)
-// Pollen drifting in the light round the camera (world/foliage.js); none on Low graphics.
-const motes = LITE_MAP ? null : new Motes(scene, MEDIUM ? 120 : 220);
-const _gs = {};
 const UP_V = new THREE.Vector3(0, 1, 0);
 const _glassAt = new THREE.Vector3();
 const shards = new Shards(scene, (x, z, y) => solids.groundAt(x, z, y));
@@ -350,97 +306,31 @@ grenadeSolids(solids);
 // A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
 // shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
 const mapModels = new Map();
-// What the loading screen waits for (the character, its guns and clips) and the ground you stand on (the
-// houses, the forest) load first. The rest of the world (the trees, towers, poles and guard rail) waits until
-// the character is in, so it doesn't share the connection with it, and comes in behind the menu.
-let characterIn;
-const characterReady = new Promise((r) => { characterIn = r; });
-const afterCharacter = (url) => characterReady.then(() => loader.loadAsync(url));
-
 const mapModel = (url, open) => mapModels.get(url) ?? mapModels.set(url, loader.loadAsync(url).then((g) => {
   const m = g.scene;
   for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
   splitGlass(m);
   return m;
 })).get(url);
-// (What the soldiers' walkable grid waits for: every map model, and what's placed on the forest's ground.)
-const mapLoads = [], mapExtras = [];
+// (What the soldiers' walkable grid waits for: every map model.)
+const mapLoads = [];
 for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP) {
   mapLoads.push(mapModel(url, open).then((src) => {
     const m = MAP.filter((e) => e[0] === url).length > 1 ? src.clone() : src;
-    // A forest's ground gets the detailed ground (sharp textures, road, banks, shade, grass at its edges).
-    const fg = /forest/.test(url) && m.getObjectByName('ground');
-    if (fg) {
-      m.position.set(x, y, z); m.rotation.y = THREE.MathUtils.degToRad(deg); m.updateMatrixWorld(true);
-      const b = new THREE.Box3().setFromObject(fg); // world metres (its vertices are stored compressed)
-      fg.material = forestGroundMaterial(fg.material, { lite: LITE_MAP, single: MEDIUM, renderer, half: [(b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2], mid: [(b.max.x + b.min.x) / 2, (b.max.z + b.min.z) / 2] });
-    }
     m.position.set(x, y, z);
     m.rotation.y = THREE.MathUtils.degToRad(deg);
     m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
     scene.add(m);
     solids.add(m);
-    // The forest's floor: stones, pebbles, sticks, pine cones and needles; and what's underfoot for footsteps.
-    if (fg) {
-      // The towers (world/towers.js): the radio mast, watch towers and water towers where the map marks them.
-      // First their spots: the ground there levelled, the bushes and grass taken away (before
-      // anything else stands on the ground: the poles, the rail, the puddles, the forest floor).
-      // The tall pines (world/tallpines.js): their trunks are solid now, before the towers look for clear ground.
-      const pines = tallPineSpots(m, fg), trunks = tallPineTrunks(pines, solids);
-      const spots = findTowerSpots(solids, (px, pz) => solids.groundAt(px, pz, 30));
-      levelGround(fg, solids, spots);
-      const lv = m.getObjectByName('leaves');
-      if (lv) { clearPlants(lv, spots); lv.visible = false; } // its photo-textured shrubs and ferns: the stylized bushes and grass stand in for them
-      const onPad = (px, pz) => spots.some((s) => s.pads.some((pd) => Math.hypot(px - pd.x, pz - pd.z) < pd.r + 0.5));
-      // The trees (world/tallpines.js): the pine model, and stylized broadleaf trees made in code.
-      // Three pine models, a third of the pines each (PINES); pine-b's full one is heavy: High graphics only.
-      // The broadleaf trees are the maple (MAPLE): its full model on High only.
-      // Further away, the tall pine and the maple are drawn from lighter models (world/instlod.js).
-      const FAR = ['tall-pine', 'maple'];
-      mapExtras.push(Promise.all([...[...PINES, MAPLE].map(({ name }) => `${name}${LITE_MAP || ((name === 'pine-b' || name === 'maple') && !HIGH) ? '-lite' : ''}`), ...FAR.map((n) => `${n}-far`)]
-        .map((f) => afterCharacter(`/models/${f}.glb`)))
-        .then((gs) => {
-          const far = Object.fromEntries(FAR.map((n, i) => [n, gs[PINES.length + 1 + i].scene]));
-          lods.push(...plantTrees(scene, gs.slice(0, PINES.length).map((g) => g.scene), gs[PINES.length].scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM, far }));
-        })
-        .catch((e) => console.warn('tall pines:', e)));
-      // Bushes (world/bushes.js) where the forest's pine cards and young trees stood, and in a ring round the
-      // forest where the pine trees were.
-      const bushAt = [
-        ...forestBushSpots(m, fg).filter((p) => !onPad(p.x, p.z)),
-        ...ringSpots().map(([px, pz]) => ({ x: px, y: solids.groundAt(px, pz, 30), z: pz, big: true })),
-      ];
-      lods.push(...plantBushes(scene, bushAt, solids, { lite: LITE_MAP || MEDIUM }));
-      forestFloor = new ForestFloor(x, z);
-      forestFloor.ready.then(() => {
-        forestFloor.scatter(scene, (px, pz) => solids.groundAt(px, pz, 30), { lite: LITE_MAP, density: MEDIUM ? 0.6 : undefined, avoid: nearTowers(spots) });
-        // Grass over the ground, but not on the sand road, in the mud or on the towers' pads (world/grass.js).
-        grass = new Grass(scene, {
-          ground: (px, pz) => solids.groundAt(px, pz, 30), surface: (px, pz) => forestFloor.surface(px, pz), avoid: nearTowers(spots),
-          chance: (px, pz) => { const f = forestFloor.sample(px, pz, _gs); return !f.inside || f.edge < 6 ? 1 : 0.75 - 0.4 * Math.min(1, f.shade); }, // thinner on the needles under the trees
-          density: LITE_MAP ? 0.7 : MEDIUM ? 1.3 : 1.8, reach: grassReach, blades: LITE_MAP ? 6 : MEDIUM ? 10 : 15,
-        });
-      }).catch((e) => console.warn('forest floor', e));
-      mapExtras.push(Promise.all(['radio', 'watch', 'water'].map((k) => afterCharacter(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
-        .then(([radio, watch, water]) => { towers = placeTowers({ radio, watch, water }, scene, solids, spots); })
-        .catch((e) => console.warn('towers', e)));
-      // Electric poles down the road and the guard rail round the edge stand on its ground (world/props.js).
-      const ground = (px, pz) => solids.groundAt(px, pz, 30);
-      mapExtras.push(afterCharacter('/models/electric-pole.glb').then((p) => placePoles(p.scene, scene, solids, ground)).catch((e) => console.warn('poles', e)));
-      layPuddles(scene, (px, pz) => solids.groundAt(px, pz, 3.2), { lite: LITE_MAP, renderer }); // wet, puddled ground where the forest meets the pine trees
-      mapExtras.push(afterCharacter('/models/guardrail.glb').then((p) => placeGuardrail(p.scene, scene, solids, ground)).catch((e) => console.warn('guard rail', e)));
-    }
     m.updateMatrixWorld(true);
     if (flagColor !== null) addFlag(m, flagColor);
-    const W = (a) => m.localToWorld(new THREE.Vector3(...a));
     for (const l of ladders) {
       if (l.more) m.add(makeLadder(l.more)); // (not solid: nothing to bump into on the way up)
       solids.ladders.push(ladderEntry(m, l));
     }
   }).catch((e) => console.warn('map model', url, e)));
 }
-// (mapExtras is filled as each model arrives, so it's read once they all have.)
-Promise.allSettled(mapLoads).then(() => Promise.allSettled(mapExtras)).then(() => startNav());
+Promise.allSettled(mapLoads).then(() => startNav());
 
 // A flag on the house's roof: on the highest point near its middle.
 function addFlag(house, color) {
@@ -457,23 +347,6 @@ function addFlag(house, color) {
   f.group.rotation.y = 0.6; // flying with the wind
   scene.add(f.group);
   flags.push(f);
-}
-
-// The edge of the play area (world/layout.js): an invisible wall along the border that stops you (shots and
-// the view go over it).
-{
-  const pos = [];
-  for (let i = 0; i < BORDER.length; i++) {
-    const [ax, az] = BORDER[i], [bx, bz] = BORDER[(i + 1) % BORDER.length];
-    pos.push(ax, -1, az, bx, -1, bz, bx, 8, bz, ax, -1, az, bx, 8, bz, ax, 8, az);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  const wall = new THREE.Mesh(g);
-  wall.name = 'map border';
-  wall.visible = false;
-  wall.userData.see = true;
-  solids.add(wall);
 }
 
 Promise.all([
@@ -516,12 +389,12 @@ Promise.all([
     return b;
   };
   hero = BODY
-    ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low' })
+    ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low', style: BODY === 'cyborg' ? 'outline' : 'cartoon' })
     : new Character(gltf, { gun, scope, scope4x, bandage, pistol, quality: FULL ? 'high' : 'low' });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
-  // Start in front of the blue house, facing up the road.
+  // Start in the middle of the field.
   hero.root.position.set(SPAWN.x, 0, SPAWN.z);
   hero.root.rotation.y = SPAWN.facing;
   hero.mixer.update(0);
@@ -533,8 +406,8 @@ Promise.all([
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
   ctl.onHealCancel = () => hero.cancelBandage();
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
-  // The CPU soldiers (ai/enemy.js): the first starts at the red house, at the far end of the road, the
-  // others (Settings: Enemy soldiers) at the far side of the forest; they come for you.
+  // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
+  // soldiers) ahead to the left and right; they come for you.
   makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
     solids, home, bounds: field.size / 2 - 2, nav,
     onShot: enemyShot,
@@ -591,9 +464,7 @@ Promise.all([
   if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
   if (mode !== 'play') document.getElementById('panel').classList.remove('hidden'); // (an invite link has started online play already)
-  characterIn();
 }).catch((err) => {
-  characterIn(); // (the world still loads)
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
   document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;
   console.error(err);
@@ -1052,12 +923,11 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
 const enemies = []; // those in the game (1 to 3, Settings)
 const enemyPool = []; // made so far (one taken out of the game is kept for later)
 let makeEnemy = null;
-// Where each starts (and comes back): in front of the red house's door, facing down the road; by the water
-// tower at the forest's west side; by the one at its north-west corner. All far from where you start.
+// Where each starts (and comes back): out on the field ahead of where you start, facing you.
 const ENEMY_HOMES = [
-  { x: HOUSES[1].x + 1.75, z: HOUSES[1].z + 9.5, facing: 0, name: 'the red house' },
-  { x: TOWERS[4].x + 4, z: TOWERS[4].z, facing: Math.PI / 2, name: 'the west of the forest' },
-  { x: TOWERS[3].x + 4, z: TOWERS[3].z + 3, facing: Math.PI / 4, name: 'the north of the forest' },
+  { x: 0, z: -40, facing: 0, name: 'straight ahead' },
+  { x: -26, z: -34, facing: Math.atan2(26, 34), name: 'the left' },
+  { x: 26, z: -34, facing: Math.atan2(-26, 34), name: 'the right' },
 ];
 function setEnemyCount(n) {
   n = online ? 0 : Math.max(1, Math.min(ENEMY_HOMES.length, n | 0)); // (online: no CPU soldiers yet)
@@ -1078,6 +948,7 @@ const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
 function startNav() {
   loadMarks.world = performance.now() / 1000;
   checkMap();
+  if (solids.box.isEmpty()) { loadMarks.nav = loadMarks.world; return; } // (an empty field: nothing to walk round)
   const b = solids.box, cell = 0.5, x0 = Math.floor(b.min.x) - 1, z0 = Math.floor(b.min.z) - 1;
   nav = new NavGrid({ x0, z0, nx: Math.ceil((b.max.x - x0 + 1) / cell), nz: Math.ceil((b.max.z - z0 + 1) / cell), cell });
   // (Spread from where you and the soldiers start: everywhere a soldier can walk to from there.)
@@ -1825,7 +1696,7 @@ const benchPanel = (html) => { benchEl.innerHTML = `<div class="sheet">${html}</
 // After loading: what the test does, and Start.
 function benchOffer() {
   benchPanel(`<div class="sheet-head"><span>Device test</span></div>
-    <p>About 75 seconds. The game plays by itself: up the road with three enemy soldiers about, a look round at the red house, and back. Keep the phone still and the screen on.</p>
+    <p>About 75 seconds. The game plays by itself: 60 m ahead with three enemy soldiers about, a look round, and back. Keep the phone still and the screen on.</p>
     <p class="note">At the end you can copy the report and paste it in a message. Nothing is sent anywhere.</p>
     <button data-b="start" class="primary">Start</button>`);
   benchEl.querySelector('[data-b="start"]').onclick = startBench;
@@ -1840,9 +1711,11 @@ function startBench() {
   setEnemyCount(BENCH.bots);
   for (const e of enemies) e.spawn();
 }
+// The device test's run: 60 m straight ahead from where you start, and back.
+const BENCH_ROUTE = Array.from({ length: 7 }, (_, i) => [SPAWN.x, SPAWN.z - i * 10]);
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function driveBench(dt, inp) {
-  const o = benchStep(ROAD, bench.s, hero.root.position, dt);
+  const o = benchStep(BENCH_ROUTE, bench.s, hero.root.position, dt);
   if (o.done) { finishBench(); return; }
   bench.phase = o.phase;
   if (o.yaw !== null) yaw += wrapAngle(o.yaw - yaw) * Math.min(1, dt * (o.phase === 'look' ? 20 : 5));
@@ -1864,7 +1737,7 @@ function finishBench() {
   bench.running = false;
   ctl.input.fire = false; ctl.input.moveY = 0;
   setEnemyCount(bench.bots);
-  const names = { north: 'up the road', look: 'look round', back: 'back' };
+  const names = { north: 'out', look: 'look round', back: 'back' };
   const phases = Object.entries(bench.parts).filter(([, a]) => a.length).map(([k, a]) => ({ name: names[k], ...frameStats(a) }));
   const report = benchReport({
     device: deviceInfo(renderer),
@@ -1905,18 +1778,9 @@ function frame() {
 }
 
 // Footsteps: one every stride while walking or running on the ground, sounding like what's underfoot
-// (sand on the forest road, needles under its trees, grass, the house's boards); sprinting on the sand road
-// kicks up a little dust.
+// (grass on the field, wood on a floor above it).
 let stepAcc = 0, stepAt = null;
-const surfaceAt = (p) => forestFloor?.surface(p.x, p.z) ?? (p.y > 0.08 ? 'wood' : 'grass');
-// Coming up to the guard rail at the edge: say it's the end of the map (once each time you come up to it).
-let atEdge = false;
-function updateEdge() {
-  const p = hero.root.position, near = insideBorder(p.x, p.z) && borderDistance(p.x, p.z) < 3.2;
-  if (near && !atEdge) toast('End of the map area', 2500);
-  if (!near && insideBorder(p.x, p.z) && borderDistance(p.x, p.z) > 6) atEdge = false;
-  else if (near) atEdge = true;
-}
+const surfaceAt = (p) => (p.y > 0.08 ? 'wood' : 'grass');
 function updateSteps(dt) {
   const p = hero.root.position;
   if (!stepAt) { stepAt = p.clone(); return; }
@@ -1952,12 +1816,8 @@ function tick(dt, render = true) {
     gunFx.update(dt, camera, hero.muzzle);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
-    if (grass) { grass.reach = grassReach * quality.grass; grass.update(camera); }
-    if (hero) for (const t of lods) t.update(camera, hero.root.position, quality.trees);
-    updateFoliage(dt);
-    motes?.update(dt, camera);
     for (const f of flags) f.update(dt);
-    if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); }
+    if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
     else {
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
@@ -2006,4 +1866,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { THREE, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
