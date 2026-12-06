@@ -35,6 +35,7 @@ import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
 import { GUN, HEAD_MULT, POSTURE } from './net/protocol.js';
 import { MP_SERVER } from './net/config.js';
+import { packMap, liveIds, mapHash } from './net/mapdata.js';
 import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
@@ -946,6 +947,7 @@ let nav = null, navBuild = null;
 const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
 function startNav() {
   loadMarks.world = performance.now() / 1000;
+  checkMap();
   if (solids.box.isEmpty()) { loadMarks.nav = loadMarks.world; return; } // (an empty field: nothing to walk round)
   const b = solids.box, cell = 0.5, x0 = Math.floor(b.min.x) - 1, z0 = Math.floor(b.min.z) - 1;
   nav = new NavGrid({ x0, z0, nx: Math.ceil((b.max.x - x0 + 1) / cell), nz: Math.ceil((b.max.z - z0 + 1) / cell), cell });
@@ -1572,6 +1574,7 @@ function startOnline(code) {
 }
 function leaveOnline() {
   if (!online) return;
+  mapChecked = false;
   online.close();
   online = null;
   for (const r of remotes.values()) r.dispose(scene);
@@ -1596,10 +1599,23 @@ function placeAt([x, z]) {
   hero.root.position.set(x, solids.groundAt(x, z, 60), z);
   ctl.vy = 0;
 }
+// The server checks walls with its own copy of the map (server/map, net/mapdata.js). If that copy isn't the
+// same as this game's (the server not deployed again after the map changed), say so: walls would not
+// match. (Compared once the welcome and the whole map are both here: packing it takes a moment.)
+let mapChecked = false;
+function checkMap() {
+  if (mapChecked || !online?.serverMap || !loadMarks.world) return;
+  mapChecked = true;
+  const mine = mapHash(packMap({ pos: solids.pos, see: solids.see, live: liveIds(solids), ladders: solids.ladders }));
+  if (mine !== online.serverMap) {
+    console.warn(`The multiplayer server's map (${online.serverMap}) isn't this game's (${mine}): run tools/export-map.cjs and deploy the server.`);
+    toast('The server’s map is out of date: walls may not match on it.', 5000);
+  }
+}
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': placeAt(m.spawn); toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': online.serverMap = m.map ?? null; checkMap(); placeAt(m.spawn); toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'full': toast('That room is full (20 players). Try another.', 5000); leaveOnline(); break;
     case 'lost': toast('Lost the connection to the server.', 5000); leaveOnline(); break;
     case 'join': if (m.id !== me) toast(`${m.name} joined`, 2000); break;

@@ -50,27 +50,43 @@ export class Solids {
         _a.fromBufferAttribute(P, ia).applyMatrix4(m.matrixWorld);
         _b.fromBufferAttribute(P, ib).applyMatrix4(m.matrixWorld);
         _c.fromBufferAttribute(P, ic).applyMatrix4(m.matrixWorld);
-        _e1.subVectors(_b, _a); _e2.subVectors(_c, _a); _h.crossVectors(_e1, _e2);
-        const area = _h.length();
-        if (area < 1e-6) continue;
-        const id = this.kind.length;
-        this.pos.push(_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, _c.x, _c.y, _c.z);
-        this.kind.push(Math.abs(_h.y / area) > 0.6 ? 1 : 0);
-        this.see.push(see);
-        this.top.push(Math.max(_a.y, _b.y, _c.y));
-        this.bot.push(Math.min(_a.y, _b.y, _c.y));
-        this.box.expandByPoint(_a).expandByPoint(_b).expandByPoint(_c);
-        if (see >= 2) this.panes[see - 2].box.expandByPoint(_a).expandByPoint(_b).expandByPoint(_c);
-        const x0 = Math.floor(Math.min(_a.x, _b.x, _c.x) / CELL), x1 = Math.floor(Math.max(_a.x, _b.x, _c.x) / CELL);
-        const z0 = Math.floor(Math.min(_a.z, _b.z, _c.z) / CELL), z1 = Math.floor(Math.max(_a.z, _b.z, _c.z) / CELL);
-        for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
-          const k = key(x, z);
-          (this.cells.get(k) || this.cells.set(k, []).get(k)).push(id);
-        }
+        this._addTri(_a, _b, _c, see);
       }
       this.ranges.set(m, [first, this.kind.length]);
     });
     this._stamp = new Uint32Array(this.kind.length);
+  }
+
+  // Triangles given as numbers (9 a triangle) with their see values (0 solid, 1 grille, 2 glass): the map as
+  // the multiplayer server loads it (net/mapdata.js). The glass all counts as one pane, never broken.
+  addTriangles(pos, see) {
+    if (!this.panes.length) this.panes.push({ mesh: null, broken: false, box: new THREE.Box3() });
+    for (let i = 0; i < see.length; i++) {
+      const o = i * 9;
+      _a.set(pos[o], pos[o + 1], pos[o + 2]); _b.set(pos[o + 3], pos[o + 4], pos[o + 5]); _c.set(pos[o + 6], pos[o + 7], pos[o + 8]);
+      this._addTri(_a, _b, _c, see[i] >= 2 ? 2 : see[i]);
+    }
+    this._stamp = new Uint32Array(this.kind.length);
+  }
+
+  _addTri(a, b, c, see) {
+    _e1.subVectors(b, a); _e2.subVectors(c, a); _h.crossVectors(_e1, _e2);
+    const area = _h.length();
+    if (area < 1e-6) return;
+    const id = this.kind.length;
+    this.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    this.kind.push(Math.abs(_h.y / area) > 0.6 ? 1 : 0);
+    this.see.push(see);
+    this.top.push(Math.max(a.y, b.y, c.y));
+    this.bot.push(Math.min(a.y, b.y, c.y));
+    this.box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
+    if (see >= 2) this.panes[see - 2].box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
+    const x0 = Math.floor(Math.min(a.x, b.x, c.x) / CELL), x1 = Math.floor(Math.max(a.x, b.x, c.x) / CELL);
+    const z0 = Math.floor(Math.min(a.z, b.z, c.z) / CELL), z1 = Math.floor(Math.max(a.z, b.z, c.z) / CELL);
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+      const k = key(x, z);
+      (this.cells.get(k) || this.cells.set(k, []).get(k)).push(id);
+    }
   }
 
   // Takes a mesh's triangles out (to add it again after changing it, e.g. ground levelled under a tower).
@@ -202,7 +218,9 @@ export class Solids {
   // (lastNormal and lastId then tell which face it hit). Broken glass never stops it. mode:
   //   'solid' everything else does; 'see' (the view) and 'shot' go through grilles and glass, and
   //   a shot lists the panes it went through before what stopped it in this.panesHit; 'cam' (the
-  //   camera) goes through grilles but not through glass that's still whole.
+  //   camera) goes through grilles but not through glass that's still whole; 'body' (a body moving, for the
+  //   multiplayer server) meets only walls: not floors, and not glass (which may have been broken); 'wall' (the
+  //   server: a gun poking out past its shooter) meets only solid walls: not floors, grilles or glass.
   ray(from, dir, max = 300, mode = 'solid') {
     if (mode === 'shot') this.panesHit.length = 0;
     if (!this.kind.length) return Infinity;
@@ -238,6 +256,7 @@ export class Solids {
         this._stamp[id] = m;
         this._load(id, _a, _b, _c);
         const sv = this.see[id];
+        if ((mode === 'body' || mode === 'wall') && (this.kind[id] || sv >= (mode === 'wall' ? 1 : 2))) continue;
         if (sv && (mode === 'see' || mode === 'shot' || (mode === 'cam' && sv === 1) || this._gone(id))) {
           if (mode === 'shot' && sv >= 2 && !this._gone(id)) {
             const d = rayTri(from, dir, _a, _b, _c);

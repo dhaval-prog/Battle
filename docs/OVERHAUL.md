@@ -85,6 +85,7 @@ Measured in headless Chromium with software rendering (SwiftShader), standing at
 | 7 Bots, multiplayer | **done** (bots; multiplayer planned, waiting for your choice of host) | section 9 |
 | 8 Device testing | **tools done**; waiting for results from real phones | section 10, `docs/DEVICE-TESTING.md` |
 | 9 Multiplayer, step 1 | **done and tested locally**; the server isn't deployed yet (needs your Cloudflare account) | section 11, `server/` |
+| 10 Multiplayer, step 2: walls and ground on the server | **done and tested locally** | section 12 |
 
 ## 3. Phase 1: PerformanceManager, tree LOD, welded characters
 
@@ -703,8 +704,8 @@ A phone on mobile data copes with 31 KB/s, but it is the main thing to cut next 
   1. In `server/`, run `npx wrangler login` and then `npm run deploy`. That prints an address like `https://battle-server.<you>.workers.dev`.
   2. Set `VITE_MP_SERVER=wss://battle-server.<you>.workers.dev` in Vercel's environment variables and redeploy.
   3. Until then, **Play online** says that online play isn't switched on yet.
-- **Walls aren't checked by the server.** The shooter's game says how far the first wall was, and the server only refuses hits beyond it. A cheating client could shoot through walls. **Next step:** the map's collision on the server.
-- **Movement is checked only for speed**, not for walls or the ground. That is also fixed by the collision step.
+- ~~**Walls aren't checked by the server.**~~ Done in step 2 (section 12).
+- ~~**Movement is checked only for speed.**~~ Walls and the ground are checked since step 2 (section 12).
 - **Other players always carry the Thompson** on your screen (the pistol's shots and damage are right; only their model shows the rifle).
 - **Others' grenades** show only the blast, not the throw and flight.
 - **No CPU bots online yet** (the server bots of 9.5).
@@ -712,3 +713,85 @@ A phone on mobile data copes with 31 KB/s, but it is the main thing to cut next 
 - **Ping shown when first joining** can read high for a few seconds if the page is still busy loading. It settles after the next pings.
 - **No accounts or lobby.** Rooms are by code and link only. Everyone is "Player N" for now: there's no name setting yet (the server already accepts a name).
 - Tested only in Chromium and in Node, not on phones or on Cloudflare itself (that needs the deploy).
+
+## 12. Phase 10: multiplayer, step 2: walls and ground on the server
+
+### 12.1 What was found
+
+- **All of the map that stops you is in one place.** `world/solids.js` holds it as triangles in a 2 m grid: the houses, towers, hills, the border wall, tree trunks, bush stems, fences and glass. The game uses it for walking, shots, the camera and the bots.
+- **Size:** 114,998 triangles in use, plus 8 ladders. (The grid also keeps 5,346 old triangles that it no longer uses: the ground levelled under the towers.)
+- **The same on every graphics setting.** Hashed piece by piece, Low and High hold exactly the same triangles. Only the order the pieces load in changes.
+- **The server can't build the map itself.** Building it means loading the game's models and textures, which needs a browser. So the server needs a copy of the result.
+- **Scripted moves.** Some of the game's movement ignores walls on purpose:
+  - **ladders:** climbers go up walls, over edges and through hatches;
+  - **ledge climbs and vaults:** the body is carried over the top edge of what it climbs, and the feet briefly sit below that edge.
+  A server rule that ignored this would yank players back mid-climb.
+
+### 12.2 What changed
+
+| File | Change |
+|---|---|
+| `src/net/mapdata.js` (new) | The map file's format and code. Triangles are kept to the centimetre as 16-bit numbers, with whether each is solid, a grille or glass, plus each ladder's path (foot, up the rungs, the way off at the top). The triangles are sorted so the same map always gives the same bytes, and `mapHash` gives the map's fingerprint. |
+| `tools/export-map.cjs` (new) | Opens the game in a headless browser, waits for the whole map, and writes `server/map/collision.bin` (2.1 MB; 627 KB compressed) and `collision.json` (its fingerprint and counts). Run it after any change to the map, then deploy the server again. It needs Playwright, which is not a dependency of the game. |
+| `src/world/solids.js` | Additions only, with the game's behaviour unchanged (the exported fingerprint is identical before and after): `addTriangles()` loads triangles from numbers (`add()` now shares its per-triangle code); `ray()` gains two modes for the server. `'body'` meets walls and grilles, not floors or glass (glass may have been broken in someone's game). `'wall'` meets only solid walls. |
+| `server/src/map.js` (new) | Loads the file into the game's own `Solids` class, so the server's answers come from the same code. It provides how far a shot goes (`shotRange`), whether a line is clear, the floor under a point, and whether a point is near a ladder. |
+| `server/src/room.js` | The new rules (12.3). Without a map, the rules are as before, so the old tests still describe that case. |
+| `server/src/index.js`, `server/wrangler.toml` | The map file is bundled with the Worker as data and loaded once per server instance (about 50–80 ms). The welcome message carries the map's fingerprint. |
+| `src/main.js` | When online and the whole map has loaded, the game packs its own map, compares fingerprints, and warns ("The server's map is out of date…") if they differ. |
+
+### 12.3 The new rules
+
+**Shots**
+- A shot goes as far as the server's map says: the first wall or the ground, through grilles and glass, as in the game.
+- A hit further than that, by more than 0.3 m, does nothing.
+- The tracer others see ends there too.
+- **Grazing:** where the shot only skims what stopped it (under about 3.4°), rounding to the centimetre can move that point by a metre. There the server doesn't hold the wall against the shooter.
+- **Gun through a wall:** a shot whose muzzle is on the far side of a solid wall from the shooter's eyes (stood against a wall, or a cheat) hits nothing.
+
+**Moves**
+- **Through walls:** a move that crosses a wall or grille at the body's height (0.95 m; 0.6 m lying down) is put back. The one exception is a wall that a line 2 m above the feet also clears: that's a ledge or low wall the game can climb (up to 1.75 m).
+- **Rising:** rising more than 2.5 m above the floor last stood on is put back to that floor. A jump rises 1 m, and a climb up to about 2 m.
+- **Time off the ground:** being off the ground for more than 4 s is put back to that floor. The longest fall, off a water tower, takes about 2 s.
+- **Under the field:** falling below it is put back.
+- **Ladders:** within 1.5 m of a ladder's path only the speed counts, and the ladder counts as the floor last stood on.
+
+**Unchanged:** grenades still hurt by distance only, as offline (the game's own grenades don't stop at walls either).
+
+### 12.4 Measurements
+
+| What | Result |
+|---|---|
+| The server's map against the game's own collision (20,000 random shots, 20,000 floor heights, 20,000 short body moves, in the game in a browser) | **Floors:** 6 differ. **Shots:** 47 differ (0.2 %), almost all by a few centimetres, from rounding to the centimetre. A few rays that run almost along a surface differ by up to a metre: the grazing rule covers those. **Body moves:** 5 differ. |
+| False alarms in real play: every position at 20 a second, replayed through the server's rules | **0 in 30,025 positions.** That covers: all 8 ladders up to the top and back down; letting go halfway; walking off a water tower roof (a 19 m fall); 25 vaults (windows and low walls) and 25 ledge climbs; 3 bots chasing you for 2 minutes across 8 places, upstairs included; and the 80 s device-test run. |
+| Cheats on the real map | A shot through a house wall: refused. The same shot with the target on this side: hits. A walk through the wall: put back. |
+| Server cost | Map load: 50–80 ms, once per server instance. Memory: about 45 MB (the Durable Object limit is 128 MB). A state message: 16 µs; a shot: 17 µs. 20 players sending 20 states and 10 shots a second each: about 10 ms of CPU a second (1 % of a core). |
+| Worker size | 2.6 MB, 738 KB compressed (the free plan allows 3 MB compressed). |
+| The game packing its map for the fingerprint | 69 ms in a desktop browser, once, when online and the map has loaded. |
+
+### 12.5 Checks
+
+- `npm test`: 62 pass (10 new):
+  - packing (centimetres, the same bytes in any order, ladders, removed triangles);
+  - `addTriangles` against `add` on 2,000 random rays in every mode;
+  - the server's map on a small made-up map and on the real file (its fingerprint, and shots measured in the game);
+  - the room's rules with a map: walls, low walls, a gun through a wall, rising, hanging in the air, a ladder, under the field;
+  - a shot and a walk through a real house wall.
+- The build is clean.
+- The local Worker (wrangler dev) loads the map, and the two-player test passes:
+  - B walked about 50 m to A with the game's own controls (steered along the bots' route), and was never put back;
+  - A saw B exactly where B was, and shot B dead;
+  - respawn and leave worked;
+  - neither page reported an error or a map-fingerprint mismatch.
+- A test script that moved B by setting its position directly (straight through bush stems) was put back at every step: the server refusing what the game itself wouldn't allow.
+- Offline, nothing changed. The bot count setting, touch controls and every animation pass with no errors.
+
+### 12.6 Known issues and what's next
+
+- **Glass doesn't stop bodies on the server.** Each player breaks glass in their own game only. So the server lets bodies through windows, which the game vaults through anyway.
+- **Going down through a floor isn't checked.** Only rising is. This is small: you can't get under the map, and the drop is at most one storey.
+- **Grenades** still go through walls, as they do offline.
+- **The map file must follow map changes.** After changing the map, run `tools/export-map.cjs` and deploy the server. If they differ, the game warns when it goes online.
+- **Next steps:**
+  - bots on the server (they can use this same map for their navigation grid);
+  - smaller binary messages;
+  - other players' weapon and grenade throws shown.
