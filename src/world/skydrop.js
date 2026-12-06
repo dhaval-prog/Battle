@@ -26,7 +26,7 @@ export class SkyDrop {
     this.dir = new THREE.Vector3(0, 0, 1);
     this.t = 0; // seconds along the run
     this.flying = false;
-    this._open = 0; this._opening = false; this._folding = 0;
+    this._open = 0; this._opening = false; this._folding = 0; this._bank = 0;
     this.ready = Promise.all([
       loader.loadAsync('/models/drop-plane.glb').then((g) => {
         const m = g.scene;
@@ -175,7 +175,8 @@ export class SkyDrop {
     on.add(this.chute);
     this.chute.position.set(0, 1.45, -0.12); // the lines' ends at the shoulders
     this.chute.visible = true;
-    this._open = 0; this._opening = true; this._folding = 0;
+    this._open = 0; this._opening = true; this._folding = 0; this._bank = 0;
+    this.chute.rotation.set(0, 0, 0);
   }
 
   foldChute() {
@@ -207,16 +208,23 @@ export class SkyDrop {
       c.position.y = -e * 1.2;
       if (e >= 1) { this.hideChute(); c.position.y = 0; c.rotation.x = 0; c.scale.setScalar(1); }
     } else {
-      // In the air: it breathes a little.
-      const t = performance.now() / 1000;
-      c.scale.set(1 + Math.sin(t * 2.1) * 0.015, 1, 1 + Math.sin(t * 1.7 + 1) * 0.02);
+      // In the air: it breathes a little. Steering (_bank): the whole rig banks into the turn about the pilot's
+      // hands, the canopy turns into it ahead of the pilot and its inner wing, pulled down, folds in a little
+      // while the fabric ripples in the wind.
+      const t = performance.now() / 1000, b = this._bank, ab = Math.abs(b);
+      const ripple = Math.sin(t * 9.5) * 0.012 + Math.sin(t * 13.7 + 1) * 0.008;
+      c.scale.set(1 + Math.sin(t * 2.1) * 0.015 - ab * 0.06 + ripple * ab, 1 + ripple * (0.5 + ab), 1 + Math.sin(t * 1.7 + 1) * 0.02 + ripple * ab);
+      c.rotation.set(-ab * 0.12, -b * 0.22, b * 0.12);
     }
   }
 
-  // Swing with the turns (roll, rad) and pitch with the speed.
-  sway(roll, pitch) {
-    this.chute.rotation.z += (roll - this.chute.rotation.z) * 0.1;
-    this.chute.rotation.x += (pitch - this.chute.rotation.x) * 0.1;
+  // Steering (bank: -1 left .. 1 right, roll: the pilot's swing, rad): the canopy banks with the pilot, about
+  // the hands on the lines.
+  steer(bank, roll) {
+    this._bank = bank;
+    this.chute.rotation.z = roll;
+    this.chute.position.x = 0.65 * Math.sin(roll); // (it hangs from above the hands: pivot 0.65 m above the shoulders)
+    this.chute.position.y = 1.45 + 0.65 * (1 - Math.cos(roll));
   }
 
   stop() { this.flying = false; this.plane.visible = false; this.hideChute(); }

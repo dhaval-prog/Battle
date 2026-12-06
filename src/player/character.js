@@ -196,6 +196,7 @@ export class Character {
     this.peek = 0;
     this.breathRate = 0.28; // breaths per second
     this._breath = 0;
+    this.skySteer = 0; // under the parachute: -1 pulling the left line (turning left) .. 1 the right
     this.skyPose = 0; // the drop (player/controller.js sky): 1..2 falling face down (2: diving), -1 under a parachute
     this._sky = { fall: 0, dive: 0, chute: 0 }; // eased
     this.recoil = 0;
@@ -638,8 +639,21 @@ export class Character {
     S.fall = damp(S.fall, p >= 1 ? 1 : 0, 5, dt);
     S.dive = damp(S.dive, p >= 1 ? p - 1 : 0, 3, dt);
     S.chute = damp(S.chute, p < 0 ? 1 : 0, 4, dt);
-    // With the drop's own clips (skydive.glb) they do it all: the body is turned and posed by them.
-    if (this.actions.skydive) { this.model.rotation.x = 0; this.model.position.set(0, 0, 0); return; }
+    // Steering the parachute: the whole body swings about the hands on the lines (the roll is leanTarget, set by
+    // the controller), and the hand on the side it turns to pulls its line down to the chin.
+    const roll = S.chute > 0.01 ? this.model.rotation.z : 0, hang = 2.1;
+    this._steer = damp(this._steer ?? 0, S.chute > 0.5 ? this.skySteer : 0, 6, dt);
+    // With the drop's own clips (skydive.glb) they do the rest: the body is turned and posed by them.
+    if (this.actions.skydive) {
+      // Diving the body tips further head down (about the hips), and the wind buffets it: the arms, legs
+      // and back shake a little, faster and harder the faster it goes.
+      const tip = S.fall * S.dive * 0.4;
+      this.model.rotation.x = tip;
+      this.model.position.set(hang * Math.sin(roll), hang * (1 - Math.cos(roll)) + (1 - Math.cos(tip)), -Math.sin(tip));
+      if (Math.abs(this._steer) > 0.01) this._pullLine(this._steer);
+      if (S.fall > 0.01) this._buffet(S.fall * (0.35 + 0.65 * S.dive));
+      return;
+    }
     const tip = S.fall * (1.15 + 0.35 * S.dive);
     // Tipped about the hips (1 m up), so the body stays where it is.
     this.model.rotation.x = tip;
@@ -672,6 +686,29 @@ export class Character {
     }
     // Falling, the head looks up, ahead (where you're going), not at the ground.
     if (f > 0.01 && B.Head) this._pointBone(B.Neck ?? B.Head, B.Head, _v1.set(0, 0.6 - 0.5 * d, 0.8), f * 0.8);
+  }
+
+  // The wind of a fast fall shaking the body (w 0..1): small quick turns of the arms, legs and back.
+  _buffet(w) {
+    const t = performance.now() / 1000, B = this.bones;
+    const n = (k, o) => (Math.sin(t * k + o) * 0.6 + Math.sin(t * k * 2.31 + o * 1.7) * 0.4) * w;
+    const ax = _v1;
+    for (const [name, k, a] of [['LeftForeArm', 23, 0.09], ['RightForeArm', 21, 0.09], ['LeftArm', 17, 0.05], ['RightArm', 19, 0.05], ['LeftLeg', 15, 0.07], ['RightLeg', 16, 0.07], ['Spine1', 11, 0.025], ['Head', 13, 0.04]]) {
+      const b = B[name] ?? this._legs.find((l) => l.knee.name.endsWith(name))?.knee;
+      if (!b) continue;
+      b.quaternion.multiply(_q1.setFromAxisAngle(ax.set(1, 0.3, 0.2).normalize(), n(k, name.length) * a));
+    }
+    this.model.updateMatrixWorld(true);
+  }
+
+  // One hand pulls its parachute line down (steer: -1 the left, 1 the right): elbow out and down, hand in front of
+  // the chin; the legs swing out a little the other way.
+  _pullLine(steer) {
+    this.model.updateMatrixWorld(true);
+    const B = this.bones, w = Math.min(1, Math.abs(steer)), side = steer < 0 ? 'Left' : 'Right', sx = steer < 0 ? 1 : -1;
+    this._pointBone(B[side + 'Arm'], B[side + 'ForeArm'], _v1.set(sx * 0.6, -0.15, 0.4), w);
+    this._pointBone(B[side + 'ForeArm'], B[side + 'Hand'], _v1.set(-sx * 0.15, 0.6, 0.55), w);
+    for (const L of this._legs) this._pointBone(L.up, L.knee, _v1.set(-sx * 0.35 + (L.up.name.includes('Left') ? 0.1 : -0.1), -1, 0.25), w * 0.5);
   }
 
   // Turn `bone` (in the world) so the way to `child` is `dir` (in the body's frame), by weight w.
