@@ -74,4 +74,59 @@ src/world/ridge/
   index.js       buildRidge(scene, solids, opts): builds everything and adds the solids
 ```
 
-Everything solid is added to `Solids`, so the player, camera, bullets, grenades and bot navigation work on the new map with no changes to those systems.
+Everything solid is added to `Solids`, so the player, camera, bullets, grenades and bot navigation work on the new map. (One change was needed after all, see 2.2: floors below `y = 0`.)
+
+## 2. Phase 2: the map (December 2026)
+
+### 2.1 Implemented
+
+- `src/world/ridge/` as planned in 1.7, about 440 × 480 m of play area (`PLAY` in `plan.js`) with mountains beyond as scenery.
+- **Districts:** Greenfield Forest in the middle (unchanged, flat at `y = 0`); Pinewood Village south; Central Market east (2.5 m terrace, plaza, fountain, stalls); Ridge Military Base north-east (8 m plateau, fence with two gates); Quarry Point north-west (a 14 m stepped pit with two haul ramps); Riverside west (river, ford, road bridge, footbridge). The ridge between quarry and base is the highest ground (about 20 m).
+- **Buildings (procedural, `buildings.js`):** 15 types, 48 placed. Interiors and stairs: the two-storey house (16 steps), the shop's outside stair to its roof, the market block (two flights and a roof hut), the hangar catwalk, the warehouse mezzanine, watchtower decks. Glass panes break (merged per district, a collision quad each). Furniture throughout. 148 loot spots are recorded as they are built.
+- **Props (`props.js`):** cars, trucks, jeeps, street lights, picket and chain fences, containers, stalls, benches, playground, barriers, sandbags, radar, comm tower, excavator, dump trucks, conveyor, boats, docks, bridges, boulders (noise-displaced icosahedra), bins, hydrants and signposts.
+- **Terrain (`terrain.js`):** one heightfield, 2 m cells in 48 m chunks, with a hole under the forest's own ground. It is painted by a mask: asphalt with lane and edge markings, dirt tracks, gravel, sandy banks, wet mud at the water and rock on slopes. There is also a scrolling river shader and a far mountain ring.
+- **Footsteps:** concrete or asphalt, gravel, water and metal sounds (`fx/audio.js`).
+- **Trees:** 520 trees and 420 bushes from the forest's own models, kept off roads, pads and water.
+
+### 2.2 Fixes to existing systems
+
+- `Solids.ground()` assumed a floor at 0 everywhere. It now takes `solids.base(x, z)`: 0 over the forest's own ground and far below elsewhere, so the quarry pit (-9 m) and the river bed (-1.8 m) are walkable. This was checked in the browser at the pit floor, a ramp, the river bed, the ford, the bridge deck (1.6 m), the base (8 m), the summit (19.7 m) and the forest (0 m).
+- Shot rays (yours and the soldiers') and the crosshair only stop at the plane `y = 0` over the forest. Grenades bounce off the terrain mesh elsewhere, so a grenade can roll into the pit.
+- The old guard-rail border was removed. The edge is an invisible wall round `PLAY`.
+
+### 2.3 Measurements (headless Chromium, SwiftShader, so GPU figures are counts, not frame rates)
+
+- Map build while loading: 1.3–1.5 s. Plan heightfield: 145 ms.
+- Nav grid: 1132 × 1196 cells (0.5 m), 1.32M walkable. A full build takes 4.4 s of CPU, spread over frames (6 ms a frame in the menu, 2 ms in play). Bots run straight at their goals until it is ready. Memory is about 32 MB of typed arrays after the search-mark change (from about 40 MB).
+- Render counts: see 2.4.
+
+### 2.4 Remaining
+
+- Triangle load in the districts' views is high (see 2.3). The ~600 trees use the forest's 40–60k-triangle models near and their lighter model out to 215 m. The next step is an impostor (billboard) level for trees past about 90 m, and saplings using the far model.
+- Nav memory: 16-bit heights and regions would save about 8 MB more on phones.
+- Buildings are procedural (1.5). Hand-made GLBs can replace any type with the same footprint.
+
+## 3. Phase 3: map navigation
+
+- **Minimap** (top right, under the free-look button; 92–150 px by screen height). It turns with the camera, shows 85 m to the edge with north marked, your view cone, the district you're in, the marker (pinned to the rim when off the minimap) and the safe zone. Redrawn at 30 Hz from one pre-drawn picture. It sits under the touch buttons in the stacking order, so a custom button layout still gets its taps.
+- **Compass strip** (top centre): 110° of view, ticks every 5°, numbers every 15°, the eight directions, and the marker's bearing.
+- **Full map** (M, or a tap on the minimap): north-up, drag to pan, pinch or wheel or +/− to zoom (from the whole map to 8 px per metre), ◎ re-centres, and a tap drops or clears a marker. It shows district names, the Ridge Mast, a 50 m grid, a scale bar, the marker's distance and the zone (current circle, next circle dashed). Opening it frees the mouse without pausing. Esc or M closes it.
+- **The picture** (`drawMapPicture`): drawn once from the plan, at 2 px per metre. It has height and slope shading lit from the north-west, river and banks, roads with edges, the plaza, bridges, every tree, the base fence, every building footprint in its roof colour, and the forest's road, houses and towers.
+- **Axes:** north is −z and east is +x (`bearingOf`, unit-tested together with the districts' compass directions).
+
+## 4. Phase 4: battle royale (offline)
+
+- **Lobby:** the menu has ⚔ Battle royale with Players 8 / 12 / 16 (6 / 8 / 10 on phones, saved in settings).
+- **Start:** everyone starts spread over the districts, at least 38 m apart where possible (`pickSpawns`). You start light: 100 spare rounds, 1 grenade, 1 bandage.
+- **Loot** (`game/loot.js`): seeded, about 80% of the 148 spots filled, weighted by district (the base has more armour and grenades, the village more first aid). Seven kinds: Thompson ammo, pistol rounds, bandages, first aid kit (+60 HP), grenade, vest, helmet. Each is a small model made in code, slowly turning over a coloured glow (rarer is warmer). Each kind is one instanced mesh, so about 8 draw calls for all loot. Walking over an item takes it if it is of use (the same floor only, not the floor above).
+- **Armour** (`Vitals`): a vest soaks 55% of bullet and blast damage until its 100 points are gone. A helmet halves head hits. Falls, the zone and online server damage pierce it. A blue bar under health shows it.
+- **Safe zone** (`game/zone.js`): six phases (wait, then shrink), each circle random inside the last, middles kept off the river and the summit, 412 s in total. Damage outside is 1, 2, 4, 7, 10 then 15 HP/s. It is seeded, so a server can produce the same circles. It is shown as a translucent banded wall in the world (one draw call), on both maps, and as a timer line with an "OUTSIDE" alert.
+- **Soldiers:** they don't respawn in a match. They roam from building to building inside the current or next circle, and come for you when they see or hear you (within 55 m) or are shot. They take zone damage too.
+- **End:** a kill feed by toast, players left and kills at the top. The result screen shows Victory or your place, kills and time survived, with Play again or Menu. Leaving restores free play (1–3 soldiers that come for you).
+- **Tests:** `zone.test.mjs`, `loot.test.mjs` (also armour), `match.test.mjs`.
+
+### 4.1 Not yet (plan)
+
+- **Soldiers fighting each other.** Each soldier would get a target list (the player and other soldiers), pick the nearest one in sight, and route hits through the same `damage(from)`. The cost is line-of-sight checks: n² every 1/8 s, so they would be staggered.
+- **Online battle royale.** The Durable Object (`server/`) would own the seed, run `SafeZone` (pure, so the same file) and `rollLoot`, rule on pickups (first claim wins) and apply zone damage. Clients would only draw. The server also needs the map's collision for its hit checks (today it trusts wall distance from the shooter).
+- **A pre-match countdown and a jump or drop-in.**

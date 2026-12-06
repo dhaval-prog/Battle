@@ -417,7 +417,9 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       // The tall pines (world/tallpines.js): their trunks are solid now, before the towers look for clear ground.
       const pines = tallPineSpots(m, fg);
       // Verdant Ridge's own trees round the districts (world/ridge/plan.js treeSpots) join the forest's.
-      { const r = RIDGE.rng(5); for (const t of ridge.trees) pines.push({ ...t, model: t.broad ? undefined : Math.floor(r() * PINES.length) }); }
+      // (Only the pine model with a light far model: the ridge's trees are mostly seen from afar, and the
+      // other two would be drawn at full detail out to the haze.)
+      for (const t of ridge.trees) pines.push({ ...t, model: t.broad ? undefined : 0, ridge: true });
       const trunks = tallPineTrunks(pines, solids);
       maps.setTrees(pines); // (the map picture with the forest's trees too)
       const spots = findTowerSpots(solids, (px, pz) => solids.groundAt(px, pz, 30));

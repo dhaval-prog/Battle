@@ -231,7 +231,7 @@ export function plantTrees(scene, models, maple, spots, trunks, solids, cleared 
     if (!broad) for (let n = r() < 0.45 ? 1 + Math.floor(r() * 2) : 0; n > 0; n--) {
       const a = r() * Math.PI * 2, d = 3.5 + r() * 4, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
       const y = solids.groundAt(x, z, p.y + 3);
-      if (!cleared(x, z) && Math.abs(y - p.y) < 2.5) shapes[Math.floor(r() * pineShapes.length)].at.push({ x, y: y + SINK - 0.08, z, h: 1.6 + r() * 3.4, young: true }); // (not on a rock or roof)
+      if (!cleared(x, z) && Math.abs(y - p.y) < 2.5) shapes[p.ridge ? 0 : Math.floor(r() * pineShapes.length)].at.push({ x, y: y + SINK - 0.08, z, h: 1.6 + r() * 3.4, young: true }); // (Verdant Ridge's: the pine with a far model) // (not on a rock or roof)
     }
   }
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
