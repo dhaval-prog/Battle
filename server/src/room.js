@@ -12,8 +12,11 @@
 //    shooter's ping plus the INTERP_MS the shooter sees others behind). The damage is the server's (GUN).
 //  - Grenades: the thrower says where it went off (near enough to where they are, at most 4 a life); the
 //    damage to everyone round it is the server's (blastDamage).
-//  - Not yet checked here: walls between shooter and target (the shooter's game stops the shot at the
-//    first wall and says how far it went; the server has no map yet). See docs/OVERHAUL.md section 11.
+//  - The map (map.js, the game's own collision; optional, so the rules can be tested without it): a shot
+//    stops at the first wall, as in the game, and can't start on the far side of a wall from its shooter;
+//    a move may not pass through a wall too high to climb, or leave the ground for longer, or higher, than
+//    a jump, a climb or a fall can (ladders aside); a move that does is put back ('fix'). Without a map the
+//    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { MAX_PLAYERS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
 
@@ -21,11 +24,22 @@ const HISTORY_MS = 1000; // positions kept for looking back
 const GRENADES = 4; // a life
 const CLIPS = /^[a-z_]{1,40}$/; // clip names (shown to others; nothing else is done with them)
 const r2 = (v) => Math.round(v * 100) / 100;
+// With the map:
+const CHEST = [0.95, 0.95, 0.6]; // (by POSTURE) the height above the feet a move is checked for walls at: the
+// game's body spheres (world/solids.js BODY), lying down above a step's height
+const EYE = [1.45, 1.0, 0.45]; // (by POSTURE) where a shooter's gun can't be through a wall from
+const SLACK = 0.3; // m a hit may be past where the server's map stops the shot (the file's rounding)
+const RISE = 2.5; // m off the ground a player may rise (a jump is 1 m; climbing a ledge up to about 2 m)
+const AIR_MAX = 4; // s off the ground at most (a fall from the highest tower takes 2)
+const OVER = 2.0; // m above the feet: a wall that stops a body there too is too high to climb (the game
+// climbs ledges up to 1.75 m, and its climbs carry the body over their top edge)
+const ON_FLOOR = 0.3; // m above the floor under the feet that still counts as standing on it
 
 export class Room {
-  constructor({ now = () => Date.now(), random = Math.random } = {}) {
+  constructor({ now = () => Date.now(), random = Math.random, map = null } = {}) {
     this.now = now;
     this.random = random;
+    this.map = map; // map.js MapCollision, or null
     this.players = new Map(); // id -> player
     this.nextId = 1;
   }
@@ -46,6 +60,7 @@ export class Room {
       last: this.now(), // when its position was last accepted
       placed: false, // its first position after a spawn is taken as it is (the ground's height is the client's)
       history: [], shots: [], grenades: GRENADES, bandages: HEAL.count, healedAt: -1e9,
+      air: 0, groundY: 0, lastGround: [x, 0, z], // (with the map: time off the ground, the floor last stood on)
     };
     this.players.set(id, p);
     return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], players: [...this.players.values()].map((q) => [q.id, q.name]) } };
@@ -93,10 +108,13 @@ export class Room {
           out.reply.push({ t: 'fix', p: p.pos.map(r2) });
           return;
         }
+        const back = this.map && this._mapMove(p, m, dt);
+        if (back) { out.reply.push({ t: 'fix', p: back.map(r2) }); return; }
       } else {
         // The first position after a spawn: near the spawn point (any height: the client puts it on the ground).
         if (Math.hypot(m.p[0] - p.pos[0], m.p[2] - p.pos[2]) > 3) { out.reply.push({ t: 'fix', p: p.pos.map(r2) }); return; }
         p.placed = true;
+        p.air = 0; p.groundY = this.map ? this.map.ground(m.p[0], m.p[2], m.p[1]) : 0; p.lastGround = m.p.map(Number);
       }
       p.pos = m.p.map(Number);
       p.last = now;
@@ -111,6 +129,29 @@ export class Room {
     if (Number.isFinite(m.rtt)) p.rtt = Math.max(0, Math.min(1000, m.rtt));
     p.history.push({ t: now, pos: p.pos.slice(), k: p.k });
     while (p.history.length && p.history[0].t < now - HISTORY_MS) p.history.shift();
+  }
+
+  // A move from p.pos to m.p checked against the map: where to put the player back to, or null if it's fine.
+  _mapMove(p, m, dt) {
+    const M = this.map, np = m.p.map(Number);
+    if (np[1] < -2) return p.lastGround; // (under the field)
+    // On or by a ladder, climbers go up walls, over edges and through the hatches in floors: only the speed
+    // counts there.
+    // (A ladder counts as standing where you are on it: what a climber does next is measured from there.)
+    if (M.nearLadder(p.pos) || M.nearLadder(np)) { p.air = 0; p.groundY = np[1]; p.lastGround = np; return null; }
+    // Through a wall: one that stops the body (at its height), and a climb couldn't have gone over.
+    const k = m.k === POSTURE.prone || m.k === POSTURE.crouch ? m.k : POSTURE.stand, h = CHEST[k];
+    const line = (y) => M.clear([p.pos[0], p.pos[1] + y, p.pos[2]], [np[0], np[1] + y, np[2]], 'body');
+    if (!line(h) && !line(OVER)) return p.pos;
+    const g = M.ground(np[0], np[2], np[1]);
+    if (np[1] <= g + ON_FLOOR) {
+      p.air = 0; p.groundY = g; p.lastGround = np;
+    } else {
+      // Off the ground: no higher than a jump or a climb takes you, and not for long.
+      p.air += Math.min(dt, 1);
+      if (np[1] - p.groundY > RISE || p.air > AIR_MAX) { p.air = 0; return p.lastGround; }
+    }
+    return null;
   }
 
   // Where q was at time t (from its history, eased between the two nearest), or now.
@@ -141,15 +182,26 @@ export class Room {
     p.shots = p.shots.filter((t) => t > now - 1000);
     if (p.shots.length >= Math.ceil(1 / gun.interval * 1.15) + 1) return;
     p.shots.push(now);
-    const wall = Number.isFinite(m.wall) ? Math.max(0, Math.min(300, m.wall)) : 300;
+    // How far it goes: with the map, to the first wall or the ground (nowhere, if the gun is through a wall
+    // from its shooter); without, as far as the shooter's game says.
+    let wall, reach;
+    if (this.map) {
+      const eye = [p.pos[0], p.pos[1] + EYE[p.k], p.pos[2]];
+      if (!this.map.clear(eye, m.from, 'wall')) { wall = 0; reach = -1; }
+      else { const r = this.map.shotRange(m.from, dir); wall = Math.min(300, r.t); reach = r.graze ? 300 : wall + SLACK; }
+    } else {
+      wall = Number.isFinite(m.wall) ? Math.max(0, Math.min(300, m.wall)) : 300;
+      reach = wall + 0.5;
+    }
     out.all.push({ t: 'shot', id: p.id, from: m.from.map(r2), dir: dir.map((v) => Math.round(v * 1e4) / 1e4), end: r2(wall), gun: m.g ?? m.gun });
+    if (reach < 0) return;
     if (m.hit === null || m.hit === undefined) return;
     const q = this.players.get(m.hit);
     if (!q || !q.alive || q === p) return;
     // Where the target was on the shooter's screen: its ping and the delay others are shown behind.
     const back = Math.min(MAX_REWIND_MS, p.rtt / 2 + INTERP_MS);
     const at = this.posAt(q, now - back);
-    const hit = bodyHit(at.pos, at.k, m.from, dir, wall + 0.5, 0.2) || bodyHit(q.pos, q.k, m.from, dir, wall + 0.5, 0.2);
+    const hit = bodyHit(at.pos, at.k, m.from, dir, reach, 0.2) || bodyHit(q.pos, q.k, m.from, dir, reach, 0.2);
     if (!hit) return;
     const head = !!m.head && hit.head !== false && at.k !== POSTURE.prone;
     this._damage(q, gun.damage * (head ? HEAD_MULT : 1), p, { head, from: m.from }, out);
@@ -198,7 +250,7 @@ export class Room {
   _respawn(p, out) {
     if (p.alive || this.now() - p.diedAt < RESPAWN_MS) return;
     const [x, z] = this.spawnPoint();
-    Object.assign(p, { pos: [x, 0, z], hp: MAX_HP, alive: true, placed: false, history: [], shots: [], grenades: GRENADES, bandages: HEAL.count, healedAt: -1e9, last: this.now() });
+    Object.assign(p, { pos: [x, 0, z], hp: MAX_HP, alive: true, placed: false, history: [], shots: [], grenades: GRENADES, bandages: HEAL.count, healedAt: -1e9, last: this.now(), air: 0, lastGround: [x, 0, z] });
     const msg = { t: 'spawn', id: p.id, spawn: [x, z] };
     out.reply.push(msg);
     out.all.push(msg);

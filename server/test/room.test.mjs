@@ -135,3 +135,73 @@ test('room: bandages heal, one at a time, 5 a life, never over full', () => {
   assert.equal(a.hp, 100);
   assert.equal(a.bandages, 0);
 });
+
+// ---- with a map (server/test/scene.mjs: a wall across z = -10, a platform 3 m up at x 10..14, a ladder at x 20)
+import { scene } from './scene.mjs';
+function mroom() {
+  let t = 1000;
+  const r = new Room({ now: () => t, random: () => 0, map: scene() });
+  r.tick = (ms) => { t += ms; };
+  return r;
+}
+function mput(r, id, x, y, z) {
+  put(r, id, x, z);
+  const p = r.players.get(id);
+  p.pos[1] = y; p.history[0].pos[1] = y; p.groundY = y; p.lastGround = [x, y, z]; p.air = 0;
+}
+
+test('room + map: a wall stops the shot (whatever the shooter says), and a gun through a wall hits nothing', () => {
+  const r = mroom(), a = r.join().player, b = r.join().player;
+  mput(r, a.id, 0, 0, 0); mput(r, b.id, 0, 0, -20);
+  const out = r.receive(a.id, { t: 'shot', from: [0, 1.4, -0.6], dir: [0, 0, -1], g: 'tommy', wall: 300, hit: b.id, head: false });
+  assert.equal(b.hp, 100);
+  assert.ok(Math.abs(out.all.find((m) => m.t === 'shot').end - 9.4) < 0.01); // (the tracer ends at the wall)
+  r.tick(200);
+  // B on this side of the wall: hit.
+  mput(r, b.id, 0, 0, -8);
+  r.receive(a.id, { t: 'shot', from: [0, 1.4, -0.6], dir: [0, 0, -1], g: 'tommy', hit: b.id, head: false });
+  assert.equal(b.hp, 100 - GUN.tommy.damage);
+  r.tick(200);
+  // A against the wall with the muzzle poked through it, at B behind it.
+  mput(r, a.id, 0, 0, -9.8); mput(r, b.id, 0, 0, -20);
+  r.receive(a.id, { t: 'shot', from: [0, 1.4, -10.4], dir: [0, 0, -1], g: 'tommy', hit: b.id, head: false });
+  assert.equal(b.hp, 100 - GUN.tommy.damage); // (unchanged)
+});
+
+test('room + map: a move through a wall, into a floor, or up into the air is put back; a ladder is climbed', () => {
+  const r = mroom(), p = r.join().player;
+  mput(r, p.id, 0, 0, -9.6);
+  const move = (pos, o) => { r.tick(50); return r.receive(p.id, st(pos, o)).reply[0]; };
+  assert.equal(move([0, 0, -9.8]), undefined); // up to the wall: fine
+  assert.deepEqual(move([0, 0, -10.2]).p, [0, 0, -9.8]); // through it: back
+  assert.deepEqual(move([0, 0, -10.2], { k: POSTURE.prone }).p, [0, 0, -9.8]); // lying down too
+  // A low wall (1.5 m: climbed over) is fine; a high one (3 m) isn't.
+  mput(r, p.id, 0, 0, -14.6);
+  assert.equal(move([0, 0, -14.8]), undefined);
+  assert.equal(move([0, 0.8, -15.2]), undefined);
+  mput(r, p.id, 0, 0, -9.8);
+  assert.deepEqual(move([0, 0.8, -10.2]).p, [0, 0, -9.8]);
+  // Standing on the platform: on the ground (a jump from there is measured from it).
+  mput(r, p.id, 12, 3, 0);
+  assert.equal(move([12.2, 3, 0]), undefined);
+  assert.equal(p.groundY, 3);
+  // Off the ground: a jump (1 m) is fine; rising 3 m isn't (back to the floor last stood on).
+  mput(r, p.id, 30, 0, 0);
+  for (const y of [0.4, 0.8, 1.0, 0.8, 0.3, 0]) assert.equal(move([30, y, 0]), undefined);
+  let back;
+  for (let y = 0.4; y <= 3.2 && !back; y += 0.4) back = move([30, y, 0]);
+  assert.deepEqual(back.p, [30, 0, 0]);
+  // Hanging 1 m up for over 4 s: back down.
+  mput(r, p.id, 30, 0, 0);
+  move([30, 1, 0]);
+  let fixed = null;
+  for (let i = 0; i < 100 && !fixed; i++) fixed = move([30, 1, 0]);
+  assert.ok(fixed && r.now() > 4000);
+  // Up the ladder (6 m) and off at the top: fine.
+  mput(r, p.id, 20, 0, 0);
+  for (let y = 0.05; y <= 6; y += 0.06) assert.equal(move([20, y, 0]), undefined);
+  assert.equal(move([20, 6, 0.5]), undefined);
+  // Under the field: back.
+  mput(r, p.id, 30, 0, 0);
+  assert.deepEqual(move([30, -2.5, 0]).p, [30, 0, 0]);
+});

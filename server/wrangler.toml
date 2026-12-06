@@ -4,6 +4,12 @@ name = "battle-server"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
+# The map's collision (map/collision.bin, from tools/export-map.cjs) is imported as bytes.
+[[rules]]
+type = "Data"
+globs = ["**/*.bin"]
+fallthrough = false
+
 [vars]
 # The game's pages that may connect (comma-separated). Local development (localhost) is always allowed.
 ALLOWED_ORIGINS = "https://dbattle-ground.vercel.app"

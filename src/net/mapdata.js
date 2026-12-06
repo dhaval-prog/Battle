@@ -1,0 +1,100 @@
+// The map's collision for the multiplayer server: the triangles that stop you, your shots and the camera
+// (world/solids.js), and the ladders' paths, packed small, so the server (server/src/map.js) checks walls
+// and floors with the same shapes the game uses.
+//
+// tools/export-map.cjs writes the file (server/map/collision.bin) from the game itself, once the whole map
+// has loaded. Each player's game works out the same packing when it goes online and sends its fingerprint
+// (mapHash), so a server with an older map is noticed (see main.js startOnline).
+//
+// The file (little-endian):
+//   u32 'BGM1'; u32 triangles; u32 ladders
+//   i16 x 9 per triangle: its corners in centimetres (the map is well within ±327 m)
+//   u8 per triangle: 0 solid, 1 see-through grille (shots and the view pass), 2 glass (shots pass; breaks)
+//   per ladder: u16 points, then i16 x 3 per point (cm): the path a climber takes, foot to top to the way off
+// Triangles are in a fixed order (sorted by their numbers), so the same map always packs the same, whatever
+// order its pieces loaded in.
+export const MAP_MAGIC = 0x314d4742; // 'BGM1'
+const CM = 100;
+
+const q = (v) => {
+  const n = Math.round(v * CM);
+  if (n < -32768 || n > 32767) throw new Error(`map coordinate out of range: ${v}`);
+  return n;
+};
+
+// Ladder paths from world/solids.js ladders: points a climber passes through, as [x, y, z] in metres.
+export function ladderPaths(ladders) {
+  return ladders.map((l) => {
+    const pts = [];
+    const top = l.top + (l.over ?? 0);
+    if (l.standAt) for (let y = l.y0; y < top + 0.5; y += 1) { const s = l.standAt(Math.min(y, top)); pts.push([s.x, Math.min(y, top), s.z]); }
+    else pts.push([l.stand.x, l.y0, l.stand.z], [l.stand.x, top, l.stand.z]);
+    for (const v of l.via ?? []) pts.push([v.x, v.y, v.z]);
+    pts.push([l.exit.x, l.exit.y, l.exit.z]);
+    return pts;
+  });
+}
+
+// solids: a world/solids.js Solids (or { pos, see, live }: live = the triangle ids still in use).
+// Returns the file's bytes (Uint8Array).
+export function packMap({ pos, see, live, ladders = [] }) {
+  const ids = live ?? Array.from({ length: see.length }, (_, i) => i);
+  const n = ids.length;
+  const Q = new Int16Array(n * 9), S = new Uint8Array(n);
+  for (let k = 0; k < n; k++) {
+    const id = ids[k];
+    for (let j = 0; j < 9; j++) Q[k * 9 + j] = q(pos[id * 9 + j]);
+    S[k] = see[id] >= 2 ? 2 : see[id];
+  }
+  // The fixed order.
+  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
+    for (let j = 0; j < 9; j++) { const d = Q[a * 9 + j] - Q[b * 9 + j]; if (d) return d; }
+    return S[a] - S[b];
+  });
+  const lad = ladderPaths(ladders);
+  const size = 12 + n * 18 + n + lad.reduce((s, p) => s + 2 + p.length * 6, 0);
+  const buf = new ArrayBuffer(size), dv = new DataView(buf);
+  dv.setUint32(0, MAP_MAGIC, true); dv.setUint32(4, n, true); dv.setUint32(8, lad.length, true);
+  let o = 12;
+  for (const i of order) for (let j = 0; j < 9; j++, o += 2) dv.setInt16(o, Q[i * 9 + j], true);
+  for (const i of order) dv.setUint8(o++, S[i]);
+  for (const p of lad) {
+    dv.setUint16(o, p.length, true); o += 2;
+    for (const v of p) for (const c of v) { dv.setInt16(o, q(c), true); o += 2; }
+  }
+  return new Uint8Array(buf);
+}
+
+// The triangles a Solids still uses (remove() takes a mesh's out of the grid but leaves them in its lists).
+export function liveIds(solids) {
+  const s = new Set();
+  for (const list of solids.cells.values()) for (const id of list) s.add(id);
+  return [...s].sort((a, b) => a - b);
+}
+
+// The bytes back: { pos: Float32Array (9 per triangle, metres), see: Uint8Array, ladders: [[[x, y, z], ...]] }.
+export function unpackMap(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  if (dv.getUint32(0, true) !== MAP_MAGIC) throw new Error('not a map file');
+  const n = dv.getUint32(4, true), nl = dv.getUint32(8, true);
+  const pos = new Float32Array(n * 9), see = new Uint8Array(n);
+  let o = 12;
+  for (let i = 0; i < n * 9; i++, o += 2) pos[i] = dv.getInt16(o, true) / CM;
+  for (let i = 0; i < n; i++) see[i] = dv.getUint8(o++);
+  const ladders = [];
+  for (let k = 0; k < nl; k++) {
+    const m = dv.getUint16(o, true); o += 2;
+    const pts = [];
+    for (let i = 0; i < m; i++, o += 6) pts.push([dv.getInt16(o, true) / CM, dv.getInt16(o + 2, true) / CM, dv.getInt16(o + 4, true) / CM]);
+    ladders.push(pts);
+  }
+  return { pos, see, ladders };
+}
+
+// A fingerprint of the packed bytes (FNV-1a, 32 bits, as 8 hex digits).
+export function mapHash(bytes) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
