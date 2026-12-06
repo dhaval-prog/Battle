@@ -11,10 +11,10 @@ export const HIT_STYLE = {
   marker: true, // the hit X at the crosshair: bolder, yellow with a ring for a head shot, red and bigger for a kill
 };
 export const GUN_STYLE = {
-  lightSmoke: true, // one small puff per shot, drifting back past you instead of hanging between you and the target
-  softLight: true, // a weaker, shorter muzzle light (no glare on the shooter)
-  toonCasings: true, // bigger casings with a black outline
-  tracerEvery: 3, // every nth bullet draws the full fat streak; the others a short one (1: all full)
-  flashCycle: true, // the flash shapes in turn rather than at random, with a stretched first flash of a burst
-  dirtChips: true, // ground hits throw chips of dirt and a ring of dust instead of a cloud
+  lightSmoke: false, // one small puff per shot, drifting back past you instead of hanging between you and the target
+  softLight: false, // a weaker, shorter muzzle light (no glare on the shooter)
+  toonCasings: false, // bigger casings with a black outline
+  tracerEvery: 1, // every nth bullet draws the full fat streak; the others a short one (1: all full)
+  flashCycle: false, // the flash shapes in turn rather than at random, with a stretched first flash of a burst
+  dirtChips: false, // ground hits throw chips of dirt and a ring of dust instead of a cloud
 };
