@@ -108,6 +108,13 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/skydive.glb', buf);
   console.log('wrote public/models/skydive.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'unarmed') {
+  // Running with nothing in the hands (a Mixamo "Running" FBX at raw/anims2/running.fbx, 6 m/s, hips kept):
+  // public/models/unarmed.glb, played when no gun is held.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/anims2/running.fbx', pick: { 'mixamo.com': 'run_empty' }, hips: true }] });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/unarmed.glb', buf);
+  console.log('wrote public/models/unarmed.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'inspect') {
   console.log(JSON.stringify(await page.evaluate((u) => window.inspect(u), '/raw/character.fbx'), null, 1));
 } else {

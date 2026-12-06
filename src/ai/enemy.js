@@ -15,6 +15,9 @@
 //    Behind something low it pops up over it to shoot and ducks back down when hit;
 //  - hit: it turns to where the shot came from. Killed, it falls, and comes back at its house after
 //    RESPAWN seconds.
+//  - the drop: at the start of a match it rides in the plane with you (board), with nothing; it jumps out at
+//    its own moment, skydives towards a spot near the middle, lands in a roll, then runs to a Thompson lying
+//    near where it came down and picks it up. Only then does it fight.
 // The game (main.js) gives it what it needs: see options below.
 import * as THREE from 'three';
 import { Character } from '../player/character.js';
@@ -61,15 +64,24 @@ export class Enemy {
     this.yaw = 0; // where it looks (a character yaw)
     this.goal = new THREE.Vector3();
     this.lastSeen = new THREE.Vector3();
+    this.drop = null; // in the drop: { at (s into the plane's run it jumps), x, z (where it heads) }
+    this.loot = null; // landed with nothing: { x, z, model } the gun on the ground it goes for
+    this.ctl.onSky = (what) => { if (what === 'landed') this._landed(); };
     this.spawn();
   }
 
   get root() { return this.c.root; }
   get dead() { return this.ctl.dead; }
 
-  // Back at its house, whole.
+  // Back at its house, whole (and armed).
   spawn() {
     const { home, solids } = this.o;
+    this._dropLoot();
+    this.drop = null;
+    if (this.ctl.sky) this.ctl.sky = null;
+    this.c.skyPose = 0;
+    this.c.root.visible = true;
+    this.c.hideRifle(false);
     if (this.ctl.dead) this.ctl.revive();
     this.ctl.cancel?.();
     this.ctl.move = null;
@@ -99,9 +111,34 @@ export class Enemy {
     this.hitT = 0; // s since it was last hit
   }
 
+  // The start of a match: into the plane (o.skyDrop), with nothing in its hands; it jumps out `at` s into the
+  // run and heads for (x, z).
+  board(at, x, z) {
+    this.spawn();
+    this.ctl.boardPlane();
+    this.c.root.visible = false;
+    this.c.hideRifle(true);
+    this.drop = { at, x, z };
+  }
+
+  _landed() {
+    // A Thompson lies a few metres away, the way it was going.
+    const p = this.c.root.position, a = this.ctl.facing + rand(-0.8, 0.8), d = rand(5, 9);
+    const x = THREE.MathUtils.clamp(p.x + Math.sin(a) * d, -this.o.bounds, this.o.bounds), z = THREE.MathUtils.clamp(p.z + Math.cos(a) * d, -this.o.bounds, this.o.bounds);
+    const m = this.o.gunModel?.clone() ?? null;
+    if (m) {
+      m.position.set(x, this.o.solids.groundAt(x, z, p.y + 2) + 0.06, z);
+      m.rotation.set(0, rand(0, Math.PI * 2), Math.PI / 2); // (on its side)
+      this.o.scene?.add(m);
+    }
+    this.loot = { x, z, model: m };
+  }
+
+  _dropLoot() { if (this.loot?.model) this.loot.model.removeFromParent(); this.loot = null; }
+
   // The player's shot along dir (normalised) from `from`, within max: { t, head } if it hits the body.
   hitTest(from, dir, max) {
-    if (this.dead) return null;
+    if (this.dead || !this.c.root.visible) return null;
     const p = this.c.root.position, h = this.ctl.prone ? 0.5 : this.ctl.crouched ? 1.25 : 1.78;
     // Its body: an upright cylinder; where the shot's line is inside it (seen from above)...
     const ox = from.x - p.x, oz = from.z - p.z, a = dir.x * dir.x + dir.z * dir.z;
@@ -167,6 +204,14 @@ export class Enemy {
     if (ctl.dead) {
       this.deadT += dt;
       if (this.deadT > RESPAWN && active) this.spawn();
+    } else if (ctl.sky) this._skyThink(dt);
+    else if (this.loot) {
+      // Landed with nothing: run to the gun and pick it up.
+      _runTo: {
+        const l = this.loot;
+        if (Math.hypot(l.x - p.x, l.z - p.z) < 1.1) { this._dropLoot(); this.c.hideRifle(false); this.ammo.mag = MAG; break _runTo; }
+        this._runTo(dt, l.x, l.z, 1);
+      }
     } else if (active && player.alive) this._think(dt, player);
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {
@@ -176,6 +221,23 @@ export class Enemy {
       this.o.onShot?.(this, _m, _d);
     }
     this.c.update(dt);
+  }
+
+  // In the drop: seated in the plane until its moment, then out; falling, it turns and dives towards its spot,
+  // easing off as it gets near.
+  _skyThink(dt) {
+    const ctl = this.ctl, s = ctl.sky, sky = this.o.skyDrop, p = this.c.root.position;
+    if (s.phase === 'plane') {
+      if (!sky?.flying) { this.spawn(); return; } // (no plane: just back at its house)
+      sky.seat(p);
+      if (sky.t >= this.drop.at || sky.done) { if (ctl.jumpOut(sky.velocity(_t))) this.c.root.visible = true; }
+      return;
+    }
+    if (s.phase !== 'fall' || !this.drop) return;
+    const dx = this.drop.x - p.x, dz = this.drop.z - p.z, d = Math.hypot(dx, dz);
+    const want = Math.atan2(dx, dz);
+    this.yaw += wrap(want - this.yaw) * Math.min(1, dt * 2);
+    this.ctl.input.moveY = d > 30 ? 1 : d > 8 ? 0.4 : 0;
   }
 
   // Crouched or not (the crouch input is a toggle).

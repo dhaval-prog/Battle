@@ -571,6 +571,7 @@ export class Character {
     this._updateHair(dt);
     this._updateClimb(dt);
     this._spreadTwist();
+    this._skyLate();
 
     this._sinceFlash = (this._sinceFlash ?? 9) + dt;
     if (this.flashTime > 0) {
@@ -649,10 +650,7 @@ export class Character {
       const tip = S.fall * S.dive * 0.95;
       this.model.rotation.x = tip;
       this.model.position.set(Math.sin(roll), (1 - Math.cos(roll)) + (1 - Math.cos(tip)), -Math.sin(tip));
-      if (S.fall < 0.01) return;
-      this.model.updateMatrixWorld(true);
-      if (Math.abs(S.bank) > 0.02) this._skyTurn(S.bank * S.fall);
-      this._buffet(S.fall * (0.35 + 0.65 * S.dive));
+      // (the arms, the turn and the buffeting: _skyLate, last thing in the frame, over everything else)
       return;
     }
     const tip = S.fall * (1.15 + 0.35 * S.dive);
@@ -677,10 +675,71 @@ export class Character {
     if (Math.abs(S.bank) > 0.02) this._skyTurn(S.bank * f);
   }
 
+  // Falling with the drop's clips: the arms out (_skyArms), the turn, the wind's buffeting. After everything
+  // else in the frame (the carry and holster poses would otherwise pull the arms back in).
+  _skyLate() {
+    const S = this._sky;
+    if (!this.actions.skydive || S.fall < 0.01) return;
+    this.model.updateMatrixWorld(true);
+    this._skyArms(S.fall, S.dive);
+    if (Math.abs(S.bank) > 0.02) this._skyTurn(S.bank * S.fall);
+    this._buffet(S.fall * (0.35 + 0.65 * S.dive));
+  }
+
+  // Skydiving arms (the "box" position), over whatever the clip has, also head first: both arms out to the
+  // sides and a little forward, elbows bent so the forearms point ahead, wrists relaxed and a little down,
+  // palms to the ground; they give and settle a little in the wind. In the body's own frame (from the hips,
+  // neck and shoulders), so it holds however the body is tipped. w: weight; dive 0..1 sweeps them back a little.
+  _skyArms(w, dive) {
+    const B = this.bones, t = performance.now() / 1000;
+    const hips = B.Hips.getWorldPosition(_b1), neck = (B.Neck ?? B.Head).getWorldPosition(_b2);
+    const head = _b3.subVectors(neck, hips).normalize(); // the body's length, towards the head
+    const left = _b4.subVectors(B.LeftArm.getWorldPosition(_b5), B.RightArm.getWorldPosition(_b6)).normalize();
+    left.addScaledVector(head, -left.dot(head)).normalize();
+    const back = _b7.crossVectors(head, left).normalize(); // out of the back (up, face down)
+    const dir = (out, l, h, b) => out.set(0, 0, 0).addScaledVector(left, l).addScaledVector(head, h).addScaledVector(back, b).normalize();
+    for (const [side, sx, ph] of [['Left', 1, 0], ['Right', -1, 1.7]]) {
+      const arm = B[side + 'Arm'], fore = B[side + 'ForeArm'], hand = B[side + 'Hand'];
+      if (!arm || !fore || !hand) continue;
+      const g = Math.sin(t * 1.3 + ph) * 0.05 + Math.sin(t * 2.9 + ph * 2) * 0.03; // the wind's slow push
+      this._pointWorld(arm, fore, dir(_b8, sx * 0.92, 0.36 - 0.1 * dive + g, 0.03 + g * 0.6), w);
+      this._pointWorld(fore, hand, dir(_b8, sx * 0.42, 0.86, -0.03 - g * 0.4), w);
+      const mid = B[side + 'HandMiddle1'];
+      if (mid) this._pointWorld(hand, mid, dir(_b8, sx * 0.22, 0.9, -0.2), w);
+      this._palmTo(side, _b9.copy(back).negate(), w);
+    }
+  }
+
+  // Turn `bone` (in the world) so the way to `child` is the world direction `dir`, by weight w.
+  _pointWorld(bone, child, dir, w) {
+    const a = bone.getWorldPosition(_v2), now = child.getWorldPosition(_v3).sub(a).normalize();
+    _q1.setFromUnitVectors(now, _v4.copy(dir));
+    if (w < 1) _q1.slerp(_q3.identity(), 1 - w);
+    rotateWorld(bone, _q1);
+  }
+
+  // Twist a hand about its own length so its palm faces `want` (world), by weight w.
+  _palmTo(side, want, w) {
+    const hand = this.bones[side + 'Hand'], m = this.model;
+    const idx = m.getObjectByName('mixamorig1' + side + 'HandIndex1'), pin = m.getObjectByName('mixamorig1' + side + 'HandPinky1'), mid = this.bones[side + 'HandMiddle1'];
+    if (!hand || !idx || !pin || !mid) return;
+    const at = hand.getWorldPosition(_v2);
+    const f = mid.getWorldPosition(_v3).sub(at).normalize();
+    const across = idx.getWorldPosition(_v4).sub(pin.getWorldPosition(_v5)).normalize(); // pinky -> index
+    // The palm's side: fingers x across for the right hand, the other way for the left.
+    const palm = _v5.crossVectors(f, across).multiplyScalar(side === 'Left' ? -1 : 1);
+    palm.addScaledVector(f, -palm.dot(f)).normalize();
+    const tgt = _v4.copy(want).addScaledVector(f, -want.dot(f));
+    if (tgt.lengthSq() < 1e-6) return;
+    _q1.setFromUnitVectors(palm, tgt.normalize());
+    if (w < 1) _q1.slerp(_q3.identity(), 1 - w);
+    rotateWorld(hand, _q1);
+  }
+
   // Turning in the fall (bank: -1 left .. 1 right): the arm on the inside of the turn drops down past the hip,
   // the outside one reaches out wide; the head turns to look into the turn.
   _skyTurn(bank) {
-    const B = this.bones, w = Math.min(1, Math.abs(bank)) * 0.7, inner = bank < 0 ? 'Left' : 'Right', outer = bank < 0 ? 'Right' : 'Left';
+    const B = this.bones, w = Math.min(1, Math.abs(bank)) * 0.35, inner = bank < 0 ? 'Left' : 'Right', outer = bank < 0 ? 'Right' : 'Left';
     const si = bank < 0 ? 1 : -1; // (the inside's side, x: +1 its left)
     this._pointBone(B[inner + 'Arm'], B[inner + 'ForeArm'], _v1.set(si * 0.55, -0.75, -0.35), w);
     this._pointBone(B[outer + 'Arm'], B[outer + 'ForeArm'], _v1.set(-si * 0.95, 0.15, 0.25), w);

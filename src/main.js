@@ -440,7 +440,9 @@ Promise.all([
   loader.loadAsync('/models/rifle2.glb').then((g) => g.animations).catch(() => []),
   // The drop from the plane: skydiving, diving head first, and the landing roll (tools/convert.mjs drop).
   loader.loadAsync('/models/skydive.glb').then((g) => g.animations).catch(() => []),
-]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips]) => {
+  // Running with nothing in the hands, arms pumping (tools/convert.mjs unarmed).
+  loader.loadAsync('/models/unarmed.glb').then((g) => g.animations).catch(() => []),
+]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips]) => {
   // The characters' meshes come with every triangle's corners stored apart (3 vertices a triangle, none
   // shared): join the ones that are the same in every way (position, normal, texture, bones, weights), so
   // each is skinned once a frame instead of up to six times. It looks exactly the same.
@@ -452,7 +454,7 @@ Promise.all([
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
-  gltf.animations.push(...skyClips);
+  gltf.animations.push(...skyClips, ...unarmedClips);
   for (const c of rifle2) {
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
@@ -493,7 +495,7 @@ Promise.all([
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
   makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
-    solids, home, bounds: field.size / 2 - 2, nav,
+    solids, home, bounds: field.size / 2 - 2, nav, scene, skyDrop, gunModel: gun,
     onShot: enemyShot,
     onDeath: () => toast(`Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
@@ -1387,6 +1389,12 @@ function startDrop() {
   ctl.boardPlane();
   skyDrop.start(SPAWN.x, SPAWN.z);
   skyDrop.seat(hero.root.position);
+  // The CPU soldiers ride along with nothing, each jumping at its own moment and heading for its own spot
+  // round the middle (ai/enemy.js board).
+  for (const e of enemies) {
+    const a = Math.random() * Math.PI * 2, r = 25 + Math.random() * 35;
+    e.board(2 + Math.random() * skyDrop.length * 0.7, SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r);
+  }
   hero.root.visible = false;
   skyCam = 24;
   placeSkyBtn(); // (before the game's buttons are hidden for the drop)
@@ -2295,9 +2303,9 @@ function tick(dt, render = true) {
     hero.update(dt);
     if (enemies.length) {
       const ip = ctl.input;
-      enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead; enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
+      enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead && !ctl.sky; // (they don't go for you in the air) enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
       enemyView.moving = Math.hypot(ip.moveX, ip.moveY) > 0.15;
-      for (const e of enemies) e.update(dt, enemyView, mode === 'play' && !ctl.sky); // (they wait while you drop in)
+      for (const e of enemies) e.update(dt, enemyView, mode === 'play'); // (they drop in too: ai/enemy.js)
     }
     if (online) updateOnline(dt);
     if (navBuild) stepNav();
