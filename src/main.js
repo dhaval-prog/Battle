@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ktx2Loader } from './textures.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
 import { Flag } from './world/flag.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
@@ -96,6 +97,14 @@ fitFov();
 
 // The plain grey field (world/field.js): no sky, sun or haze; no environment reflections either.
 const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15 });
+// Soft studio reflections (no visible sky: the background stays grey), so metal such as the cyborg's chrome
+// arm and leg has something to mirror; the cartoon materials don't use them.
+{
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+  pm.dispose();
+  scene.environmentIntensity = 0.7;
+}
 
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.
@@ -379,7 +388,7 @@ Promise.all([
     return b;
   };
   hero = BODY
-    ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low' })
+    ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low', style: BODY === 'cyborg' ? 'outline' : 'cartoon' })
     : new Character(gltf, { gun, scope, scope4x, bandage, pistol, quality: FULL ? 'high' : 'low' });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);

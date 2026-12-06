@@ -61,7 +61,8 @@ function outlineMaterial(skinned, width) {
 }
 
 // Turns everything under root to the cartoon look, except the head and face (keep: meshes left as they are).
-export function cartoon(root, { keep = HEAD } = {}) {
+// cel: false keeps the model's own materials (textures, metal, surface detail) and adds only the outline.
+export function cartoon(root, { keep = HEAD, cel = true } = {}) {
   const meshes = [], _s = new THREE.Vector3();
   root.updateMatrixWorld(true);
   root.traverse((o) => { if (o.isMesh && !o.userData.outline && !o.userData.cartoon && !keep.test(o.name)) meshes.push(o); });
@@ -73,7 +74,7 @@ export function cartoon(root, { keep = HEAD } = {}) {
     o.userData.cartoon = true;
     // (hair and lashes only lightly smoothed: a small mip would mix in the dark see-through pixels round them)
     const smooth = FINE.test(o.name) || mats.some((m) => m.alphaTest > 0) ? 1 : 3;
-    o.material = Array.isArray(o.material) ? o.material.map((m) => celMaterial(m, skinned, smooth)) : celMaterial(o.material, skinned, smooth);
+    if (cel) o.material = Array.isArray(o.material) ? o.material.map((m) => celMaterial(m, skinned, smooth)) : celMaterial(o.material, skinned, smooth);
     // (sizes in metres; the mesh's own units can be centimetres)
     const width = OUTLINE * root.getWorldScale(_s).x / Math.max(1e-6, o.getWorldScale(_s).x);
     const line = skinned ? new THREE.SkinnedMesh(o.geometry, outlineMaterial(true, width)) : new THREE.Mesh(o.geometry, outlineMaterial(false, width));

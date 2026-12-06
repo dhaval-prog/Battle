@@ -119,7 +119,7 @@ export class Character {
   // opts.bandage: the roll used when healing.
   // opts.head: names of the meshes hidden in first person (inside the head);
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
-  // opts.style: 'cartoon' (player/cartoon.js) or 'real' (the model's own look).
+  // opts.style: 'cartoon' (player/cartoon.js), 'outline' (the model's own look with the thin outline) or 'real'.
   constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, bandage = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon' } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
@@ -221,7 +221,7 @@ export class Character {
         for (const m of [].concat(o.material)) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) if (m[k]) m[k].anisotropy = 8;
       });
     }
-    if (style === 'cartoon') cartoon(this.root);
+    if (style === 'cartoon' || style === 'outline') cartoon(this.root, { cel: style === 'cartoon' });
   }
 
   // Where the grenade leaves the right hand in the throw, relative to the
