@@ -390,3 +390,33 @@ export function jetSound(level) {
   jet.gain.gain.setTargetAtTime(level * 0.55, t, 0.05);
   jet.lp.frequency.setTargetAtTime(500 + level * 900, t, 0.08);
 }
+
+// The drop (world/skydrop.js): the plane's engines (a low drone, engine 0-1) and the wind rushing past
+// (wind 0-1: falling fast is loud and bright, under the parachute a soft rush).
+let sky = null;
+export function skySound(engine, wind) {
+  if (!ctx || ctx.state !== 'running') return;
+  if (!sky) {
+    if (!engine && !wind) return;
+    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const noise = () => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(0, Math.random() * 2); return s; };
+    // Engines: two detuned saws through a low-pass, and a rumble of noise.
+    const eg = ctx.createGain(); eg.gain.value = 0;
+    const elp = ctx.createBiquadFilter(); elp.type = 'lowpass'; elp.frequency.value = 320; elp.Q.value = 1.2;
+    for (const f of [54, 55.7]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; const g = ctx.createGain(); g.gain.value = 0.18; o.connect(g).connect(elp); o.start(); }
+    const rum = ctx.createBiquadFilter(); rum.type = 'lowpass'; rum.frequency.value = 180;
+    const rg = ctx.createGain(); rg.gain.value = 0.9;
+    noise().connect(rum).connect(rg).connect(elp);
+    elp.connect(eg).connect(master);
+    // Wind: noise through a band-pass that opens up with the speed.
+    const wg = ctx.createGain(); wg.gain.value = 0;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 600; bp.Q.value = 0.6;
+    noise().connect(bp).connect(wg).connect(master);
+    sky = { eg, wg, bp };
+  }
+  const t = ctx.currentTime;
+  sky.eg.gain.setTargetAtTime(engine * 0.5, t, 0.3);
+  sky.wg.gain.setTargetAtTime(wind * 0.45, t, 0.15);
+  sky.bp.frequency.setTargetAtTime(400 + wind * 1400, t, 0.2);
+}

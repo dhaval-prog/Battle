@@ -21,6 +21,11 @@ const JUMP_SPEED = 6;
 // `rest` s, a full tank takes 1 / refill s; ceiling: the highest it lifts above the ground under it (m); glide:
 // with the tank empty, Jump held still slows a fall to this (m/s), so running dry up high isn't the end.
 export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, rest: 0.8, ceiling: 45, glide: 4 };
+// The drop from the plane (world/skydrop.js). Falling face down: fall, the speed down (m/s), faster pushing
+// forward (dive); glide, the most sideways. Under the parachute: sink, the speed down; fly, the speed it flies
+// on its own; steer, the most added by pushing the stick; turn, how fast it turns towards the camera (rad/s).
+// The parachute opens by itself `auto` m above the ground (if it hasn't been opened before).
+export const SKY = { fall: 20, dive: 34, glide: 13, sink: 4.2, fly: 3, steer: 7, turn: 2.2, auto: 32 };
 const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 // Grenade throw timing in the toss animation (clip seconds): the right hand
 // reaches the belt at 0.45 s, the arm is drawn back at HOLD, lets go at RELEASE.
@@ -75,6 +80,87 @@ export class PlayerController {
     this._turning = false;
     this.solids = null; // houses: walls stop the player, floors and stairs carry them (world/solids.js)
     this.move = null; // climbing a ladder, over a ledge or out of a window: { kind, ... } (scripted)
+    // The drop at the start of a match: { phase: 'plane' | 'fall' | 'chute', vel }, null on the ground.
+    // 'plane': riding in it (the game puts you at its seat); 'fall': face down; 'chute': under the canopy.
+    this.sky = null;
+  }
+
+  // ---- the drop from the plane ------------------------------------------------------------------------
+  boardPlane() {
+    this.cancel();
+    this.crouched = this.prone = false; this.c.prone = false;
+    this.busy = null; this.move = null;
+    this.grounded = false; this.vy = 0; this.thrust = 0;
+    this.sky = { phase: 'plane', vel: new THREE.Vector3() };
+  }
+
+  // Out of the plane, at `vel` (its speed: it falls behind as the air slows it).
+  jumpOut(vel) {
+    if (this.sky?.phase !== 'plane') return false;
+    this.sky.phase = 'fall';
+    this.sky.vel.copy(vel);
+    this.c.play('jump_loop', { fade: 0.3 });
+    this.onSky?.('fall');
+    return true;
+  }
+
+  openChute() {
+    if (this.sky?.phase !== 'fall') return false;
+    this.sky.phase = 'chute';
+    this.onSky?.('chute');
+    return true;
+  }
+
+  _updateSky(dt, camYaw) {
+    const c = this.c, inp = this.input, root = c.root, s = this.sky;
+    Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });
+    c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0; c.headTravelTarget = 0;
+    inp.jump = inp.crouch = inp.prone = inp.reload = inp.grenade = false;
+    this.state = 'sky ' + s.phase;
+    if (s.phase === 'plane') { c.skyPose = 0; return; }
+    // The stick, along the ground (as walking: forward is where the camera looks).
+    const sn = Math.sin(camYaw), cs = Math.cos(camYaw);
+    const wx = sn * inp.moveY - cs * inp.moveX, wz = cs * inp.moveY + sn * inp.moveX;
+    const v = s.vel, k = (r) => 1 - Math.exp(-r * dt);
+    let tx, tz, ty;
+    if (s.phase === 'fall') {
+      const dive = Math.max(0, inp.moveY);
+      tx = wx * SKY.glide; tz = wz * SKY.glide;
+      ty = -(SKY.fall + (SKY.dive - SKY.fall) * dive);
+      v.x += (tx - v.x) * k(1.2); v.z += (tz - v.z) * k(1.2); v.y += (ty - v.y) * k(1.5);
+      c.skyPose = 1 + dive; // 1: spread out, 2: head down
+    } else {
+      // Under the canopy it always flies forward a little, more pushing forward; it turns the way the camera looks.
+      const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
+      tx = fx * SKY.fly + wx * SKY.steer; tz = fz * SKY.fly + wz * SKY.steer;
+      ty = -SKY.sink * (1 + 0.25 * Math.max(0, inp.moveY));
+      v.x += (tx - v.x) * k(1.6); v.z += (tz - v.z) * k(1.6); v.y += (ty - v.y) * k(2.5);
+      c.skyPose = -1;
+    }
+    // The body turns to face where the camera looks.
+    const before = this.facing;
+    const turn = wrap(camYaw - this.facing);
+    this.facing = wrap(this.facing + Math.sign(turn) * Math.min(Math.abs(turn), (s.phase === 'chute' ? SKY.turn : 4) * dt));
+    c.leanTarget = THREE.MathUtils.clamp(-wrap(this.facing - before) / Math.max(dt, 1e-3) * 0.25, -0.5, 0.5);
+    root.rotation.y = this.facing;
+    root.position.x = THREE.MathUtils.clamp(root.position.x + v.x * dt, -this.bounds, this.bounds);
+    root.position.z = THREE.MathUtils.clamp(root.position.z + v.z * dt, -this.bounds, this.bounds);
+    root.position.y += v.y * dt;
+    const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y + 0.5) : 0;
+    if (s.phase === 'fall' && root.position.y - floor < SKY.auto) this.openChute();
+    if (root.position.y <= floor) {
+      // Down: on your feet, ready (no harm from a landing under the canopy; a fall without one is a fall).
+      const fell = s.phase === 'fall' ? -v.y * 0.6 : 0;
+      root.position.y = floor;
+      this.sky = null;
+      c.skyPose = 0;
+      c.leanTarget = 0;
+      this.grounded = true; this.vy = 0; this._peakY = 0;
+      c.play('idle', { fade: 0.25 });
+      c.land(1.2);
+      this.onSky?.('landed');
+      if (fell > 0) this.onLand?.(fell);
+    }
   }
 
   // ---- climbing ---------------------------------------------------------------------------
@@ -254,6 +340,7 @@ export class PlayerController {
       }
       return;
     }
+    if (this.sky) { this._updateSky(dt, camYaw); return; }
     if (this.move) {
       if (this._updateMove(dt)) {
         root.rotation.y = this.facing;
@@ -645,6 +732,7 @@ export class PlayerController {
     if (this.dead) return;
     this.cancel();
     this.dead = true;
+    if (this.sky) { this.sky = null; this.c.skyPose = 0; this.onSky?.('dead'); }
     this.crouched = false;
     this.prone = false;
     this.c.prone = false;
@@ -659,6 +747,7 @@ export class PlayerController {
 
   revive() {
     this.dead = false;
+    if (this.sky) { this.sky = null; this.c.skyPose = 0; this.onSky?.('off'); }
     this.fuel = 1; this.thrust = 0;
     this.busy = null;
     this.state = 'idle';

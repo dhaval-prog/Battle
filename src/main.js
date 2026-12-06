@@ -43,7 +43,8 @@ import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { play, jetSound } from './fx/audio.js';
+import { play, jetSound, skySound } from './fx/audio.js';
+import { SkyDrop } from './world/skydrop.js';
 import { setFlames } from './world/jetpack.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
@@ -334,6 +335,8 @@ function previewClip(name) {
 // Models' textures are KTX2 (tools/ktx2.mjs): they stay compressed on the graphics card, so a phone
 // can hold the full-size ones. The transcoder (public/basis/) turns them into whatever this GPU reads.
 const loader = new GLTFLoader().setKTX2Loader(ktx2Loader(renderer));
+// The drop at the start of a match (world/skydrop.js): the plane, and the parachute.
+const skyDrop = new SkyDrop(scene, loader);
 const setPct = (e) => {
   // Compressed downloads don't say their size: show how much has arrived instead.
   document.getElementById('loadPct').textContent = e.total ? Math.round((e.loaded / e.total) * 100) + '%' : (e.loaded / 1e6).toFixed(1) + ' MB';
@@ -475,6 +478,13 @@ Promise.all([
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
   ctl.onHealCancel = () => hero.cancelBandage();
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
+  ctl.onSky = (what) => {
+    if (what === 'fall') { hero.root.visible = true; play('click', { volume: 0.4, wet: 0.1, echo: 0 }); }
+    if (what === 'chute') { skyDrop.openChute(hero.root); play('click', { volume: 0.7, rate: 0.6, wet: 0.2, echo: 0 }); buzz(30); }
+    if (what === 'landed') { endDrop(); return; }
+    if (what === 'dead' || what === 'off') { endDrop(true); return; }
+    showDrop();
+  };
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
   makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
@@ -589,6 +599,7 @@ function setMode(m) {
     ctl.busy = null;
     if (ctl.reloading === 'prone_reloading') ctl.reloading = null; // (the magazine wasn't changed)
     hero.play(ctl.prone ? 'prone_idle' : 'idle');
+    if (!online && settings.skyDrop !== false && !ctl.dead) startDrop();
     if (isTouch) { goFullscreen(); touch.idle(); }
     else canvas.requestPointerLock?.();
   } else {
@@ -597,6 +608,7 @@ function setMode(m) {
     touch.reset();
     resetInput();
     ctl.cancel();
+    if (ctl.sky) endDrop(true);
     if (ctl.dead) respawn();
     fitFov();
     hero.root.position.y = 0;
@@ -684,6 +696,8 @@ const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl || paused) return;
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
+  // In the drop only moving, looking and Space (jump out, open the parachute) do anything.
+  if (ctl.sky) { if (!keys.has(e.code) && e.code === 'Space') skyAct(); keys.add(e.code); return; }
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
@@ -1334,6 +1348,56 @@ function toggleHolster() {
   return true;
 }
 
+// ---- the drop at the start of a match (world/skydrop.js, controller sky) ---------------------------------
+let skyCam = 0; // how much further back the camera is in the drop (eased)
+const skyBtn = document.getElementById('skyBtn');
+const skyTxt = skyBtn.querySelector('b'), skyAlt = skyBtn.querySelector('small');
+function startDrop() {
+  ctl.boardPlane();
+  skyDrop.start(SPAWN.x, SPAWN.z);
+  skyDrop.seat(hero.root.position);
+  hero.root.visible = false;
+  skyCam = 24;
+  document.body.classList.add('sky');
+  showDrop();
+}
+// Jump out of the plane, or open the parachute (Space or the button).
+function skyAct() {
+  if (!ctl?.sky || paused) return;
+  if (ctl.sky.phase === 'plane') { if (ctl.jumpOut(skyDrop.velocity(new THREE.Vector3()))) pitch = Math.max(pitch, 0.6); } // (look down at where you're going)
+  else if (ctl.sky.phase === 'fall') ctl.openChute();
+}
+function endDrop(now = false) {
+  if (now) { ctl.sky = null; hero.skyPose = 0; }
+  hero.root.visible = true;
+  if (now) skyDrop.stop(); else skyDrop.foldChute();
+  document.body.classList.remove('sky');
+  skyBtn.classList.add('hidden');
+  skySound(0, 0);
+}
+function showDrop() {
+  const s = ctl.sky;
+  skyBtn.classList.toggle('hidden', !s);
+  if (!s) return;
+  const txt = s.phase === 'plane' ? 'Jump' : s.phase === 'fall' ? 'Parachute' : 'Gliding';
+  if (skyTxt.textContent !== txt) skyTxt.textContent = txt;
+  skyBtn.dataset.phase = s.phase;
+}
+function updateDrop(dt) {
+  const s = ctl.sky;
+  if (s.phase === 'plane') {
+    skyDrop.seat(hero.root.position);
+    if (skyDrop.done) skyAct(); // the end of its run: out you go
+  }
+  const floor = solids.ground(hero.root.position.x, hero.root.position.z, hero.root.position.y);
+  const alt = Math.max(0, Math.round(hero.root.position.y - floor)) + ' m';
+  if (skyAlt.textContent !== alt) skyAlt.textContent = alt;
+  const speed = s.vel.length();
+  skySound(paused ? 0 : s.phase === 'plane' ? 1 : 0, paused ? 0 : s.phase === 'fall' ? Math.min(1, speed / 34) : s.phase === 'chute' ? 0.25 : 0);
+  if (s.phase === 'chute') skyDrop.sway(THREE.MathUtils.clamp(hero.leanTarget * -0.6, -0.3, 0.3), 0);
+}
+for (const ev of ['touchstart', 'mousedown']) skyBtn.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); buzz(15); skyAct(); }, { passive: false });
+
 function respawn() {
   // Online: ask the server (it says where, with 'spawn'); it waits RESPAWN_MS after a death.
   if (online) { if (ctl?.dead) { online.send({ t: 'respawn' }); setTimeout(() => { if (ctl.dead) online?.send({ t: 'respawn' }); }, 3200); } return; }
@@ -1555,7 +1619,7 @@ function placeCamera() {
   hero.setFirstPerson((ads > 0.55 && !S.back) || camHugsHead); // the red-dot view sits behind the head
   // Looking down the 4x scope: the scope picture replaces the rifle.
   const scoped = vs === '4x' && ads > 0.85;
-  hero.hideRifle(scoped);
+  hero.hideRifle(scoped || !!ctl.sky); // (put away for the drop)
   sightEl.classList.toggle('x4', vs === '4x');
   hero.recoilScale = (1 - 0.6 * ads) * gunNow().kick;
   hero.rifle.updateMatrixWorld(true);
@@ -1640,6 +1704,7 @@ function updateFocus(dt) {
   focus.x += (focusTarget.x - focus.x) * (1 - Math.exp(-10 * dt));
   focus.z += (focusTarget.z - focus.z) * (1 - Math.exp(-10 * dt));
   // The height eases (stairs, jumps) and dips a little on a hard landing; climbing and falls are followed closely.
+  if (ctl?.sky) { camHeight.reset(hero.root.position.y); focus.copy(focusTarget); return; } // (up high, followed exactly)
   focus.y = ctl && mode === 'play'
     ? camHeight.update(dt, hero.root.position.y, { grounded: ctl.grounded, climbing: !!ctl.move, vy: ctl.vy })
     : (camHeight.reset(hero.root.position.y), hero.root.position.y);
@@ -1702,6 +1767,7 @@ function updatePlay(dt) {
   inp.jetHeld = keys.has('KeyF') || jetTouch;
   inp.peek = peek;
   if (bench?.running) driveBench(dt, inp);
+  if (ctl.sky) updateDrop(dt);
 
   ctl.update(dt, yaw + Math.PI);
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
@@ -1720,7 +1786,7 @@ function updatePlay(dt) {
   if (inp.aim && !wasAim) { play('click', { volume: 0.5, wet: 0.05, echo: 0 }); buzz(8); }
   wasAim = inp.aim;
   const sightView = settings.aimView !== 'shoulder';
-  const adsWanted = sightView && inp.aim && !freeLook && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
+  const adsWanted = sightView && inp.aim && !freeLook && !ctl.sky && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
   adsT = adsWanted ? Math.min(1, adsT + dt / 0.18) : Math.max(0, adsT - dt / 0.12);
   ads = adsT * adsT * (3 - 2 * adsT);
   scopeFireTick(dt);
@@ -1738,7 +1804,10 @@ function updatePlay(dt) {
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25); // lying down: a little further back, to see over the body
+  // In the drop the camera stands well back: round the plane, behind the falling body, below the canopy.
+  const sp = ctl.sky?.phase;
+  skyCam += ((sp === 'plane' ? 24 : sp === 'fall' ? 3.4 : sp === 'chute' ? 5.5 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -1747,6 +1816,10 @@ function updatePlay(dt) {
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
   pivot.copy(focus).y += 1.68 - stanceDrop + camUp;
+  if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 3;
+  // (From where the body is now, after this frame's move: falling 20-30 m/s, last frame's would leave it behind.)
+  else if (sp === 'fall') pivot.copy(hero.root.position).y += 1.1; // (the body in the middle)
+  else if (sp === 'chute') pivot.copy(hero.root.position).y += 2.6; // (the body and the canopy above it)
   // Lying down, the camera looks over the head and shoulders rather than down the length of the body.
   if (proneK > 0) pivot.addScaledVector(_fwdFlat.set(lookDir.x, 0, lookDir.z).normalize(), 0.45 * proneK);
   orbitCentre.copy(pivot);
@@ -2174,6 +2247,7 @@ function tick(dt, render = true) {
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     for (const f of flags) f.update(dt);
+    skyDrop.update(dt);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
     else {
       // Keep the orbit centred on the body as animations shift it.
@@ -2187,7 +2261,7 @@ function tick(dt, render = true) {
       const ip = ctl.input;
       enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead; enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
       enemyView.moving = Math.hypot(ip.moveX, ip.moveY) > 0.15;
-      for (const e of enemies) e.update(dt, enemyView, mode === 'play');
+      for (const e of enemies) e.update(dt, enemyView, mode === 'play' && !ctl.sky); // (they wait while you drop in)
     }
     if (online) updateOnline(dt);
     if (navBuild) stepNav();
@@ -2225,4 +2299,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get gearDrops() { return gearDrops; }, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { get gearDrops() { return gearDrops; }, skyDrop, skyAct, startDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

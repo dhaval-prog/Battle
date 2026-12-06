@@ -653,6 +653,25 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 #pickBtn .pk-txt b { font-weight: 600; font-size: 14px; }
 #pickBtn .pk-txt small { font-size: 11px; opacity: .75; letter-spacing: .04em; text-transform: uppercase; }
 body.ads #pickBtn { display: none; }
+/* The drop from the plane (body.sky): one big button (Jump, then Parachute; then the height, gliding) and
+   nothing to fight with. */
+#skyBtn { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 7; display: flex; align-items: center; gap: 12px;
+  padding: 9px 22px 9px 10px; border-radius: 18px; border: 1.5px solid rgba(255,255,255,.5); background: rgba(232,98,26,.82); color: #fff;
+  font: 500 13px/1.15 system-ui, -apple-system, sans-serif; box-shadow: 0 6px 18px rgba(0,0,0,.35); pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+#skyBtn.hidden { display: none; }
+@media (pointer: coarse) { #skyBtn { left: auto; right: calc(6% + env(safe-area-inset-right)); bottom: calc(26% + env(safe-area-inset-bottom)); transform: none; } }
+#skyBtn:active { filter: brightness(.85); }
+#skyBtn svg { width: 40px; height: 40px; padding: 6px; border-radius: 12px; background: rgba(0,0,0,.18); display: none; }
+#skyBtn[data-phase="plane"] .sk-jump, #skyBtn:not([data-phase="plane"]) .sk-chute { display: block; }
+#skyBtn .sk-txt { display: flex; flex-direction: column; align-items: flex-start; }
+#skyBtn .sk-txt b { font-weight: 700; font-size: 19px; letter-spacing: .02em; text-transform: uppercase; }
+#skyBtn .sk-txt small { font-size: 12px; opacity: .85; font-variant-numeric: tabular-nums; }
+#skyBtn kbd { font: 600 11px system-ui, sans-serif; padding: 3px 7px; border-radius: 6px; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.35); }
+#skyBtn[data-phase="fall"] { animation: skyPulse 1s ease-in-out infinite; }
+#skyBtn[data-phase="chute"] { background: rgba(20,24,30,.55); border-color: rgba(255,255,255,.3); pointer-events: none; }
+#skyBtn[data-phase="chute"] kbd { display: none; }
+@keyframes skyPulse { 50% { box-shadow: 0 0 0 6px rgba(232,98,26,.35), 0 6px 18px rgba(0,0,0,.35); } }
+body.sky #actions .act:not(.eye), body.sky #inv, body.sky #crosshair, body.sky #ammoArc, body.sky #pickBtn, body.sky #ammoHud, body.sky #grenadeTimer, body.sky #healBar { display: none !important; }
 /* The jetpack button: only while one is worn (body.has-jet); a ring round it shows the fuel. */
 body:not(.has-jet) .act.jet { display: none !important; }
 #layoutEditor .stage .act.jet { display: grid !important; }

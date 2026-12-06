@@ -196,6 +196,8 @@ export class Character {
     this.peek = 0;
     this.breathRate = 0.28; // breaths per second
     this._breath = 0;
+    this.skyPose = 0; // the drop (player/controller.js sky): 1..2 falling face down (2: diving), -1 under a parachute
+    this._sky = { fall: 0, dive: 0, chute: 0 }; // eased
     this.recoil = 0;
     this.recoilScale = 1; // less visible kick while looking through the sight
     this._stow = null; // the gun going from the hands to its place on the back
@@ -508,6 +510,7 @@ export class Character {
     this.mixer.update(dt);
     this._updateUpper(dt);
     this._fixLegs(dt);
+    this._skyBody(dt);
     const w = this.aimW, t = this.aimTarget;
     for (const k in w) w[k] = damp(w[k], t[k], 8, dt);
 
@@ -625,6 +628,58 @@ export class Character {
       rotateWorld(L.up, _q1.setFromAxisAngle(axis, ang));
       setWorldQuat(L.foot, footQ); // the foot stays planted as it was
     }
+  }
+
+  // The drop: falling face down, arms and legs spread (the whole body tipped forward; more, head first, diving),
+  // or hanging under a parachute, hands up on the lines. Each limb is turned to point a way in the body's own
+  // frame (x: its left, y: up, z: forward), over whatever the clip has (jump_loop).
+  _skyBody(dt) {
+    const S = this._sky, p = this.skyPose;
+    S.fall = damp(S.fall, p >= 1 ? 1 : 0, 5, dt);
+    S.dive = damp(S.dive, p >= 1 ? p - 1 : 0, 3, dt);
+    S.chute = damp(S.chute, p < 0 ? 1 : 0, 4, dt);
+    const tip = S.fall * (1.15 + 0.35 * S.dive);
+    // Tipped about the hips (1 m up), so the body stays where it is.
+    this.model.rotation.x = tip;
+    this.model.position.set(0, 1 - Math.cos(tip), -Math.sin(tip));
+    if (S.fall < 0.01 && S.chute < 0.01) return;
+    this.model.updateMatrixWorld(true);
+    const B = this.bones, L = this._legs, f = S.fall, d = S.dive, c = S.chute;
+    for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
+      const leg = L.find((l) => l.up.name.includes(side));
+      if (f > 0.01) {
+        // Arms out and forward of the head, elbows bent; tucked back along the body diving.
+        this._pointBone(B[side + 'Arm'], B[side + 'ForeArm'], _v1.set(sx * (0.85 - 0.45 * d), 0.35 - 0.2 * d, -0.35 - 0.6 * d), f);
+        this._pointBone(B[side + 'ForeArm'], B[side + 'Hand'], _v1.set(sx * (0.4 - 0.1 * d), 0.85 - 1.2 * d, -0.2 - 0.3 * d), f);
+        if (leg) {
+          this._pointBone(leg.up, leg.knee, _v1.set(sx * (0.35 - 0.2 * d), -0.92, -0.15 + 0.1 * d), f);
+          this._pointBone(leg.knee, leg.foot, _v1.set(sx * (0.25 - 0.15 * d), -0.5 - 0.4 * d, -0.85 + 0.6 * d), f);
+        }
+      }
+      if (c > 0.01) {
+        // Hanging: hands up on the lines, legs down, a little bent and swinging.
+        const t = performance.now() / 1000;
+        this._pointBone(B[side + 'Arm'], B[side + 'ForeArm'], _v1.set(sx * 0.55, 0.8, 0.15), c);
+        this._pointBone(B[side + 'ForeArm'], B[side + 'Hand'], _v1.set(sx * 0.12, 1, 0.1), c);
+        if (leg) {
+          const sw = Math.sin(t * 1.6 + sx) * 0.08;
+          this._pointBone(leg.up, leg.knee, _v1.set(sx * 0.12, -1, 0.12 + sw), c);
+          this._pointBone(leg.knee, leg.foot, _v1.set(sx * 0.05, -1, -0.12 + sw), c);
+        }
+      }
+    }
+    // Falling, the head looks up, ahead (where you're going), not at the ground.
+    if (f > 0.01 && B.Head) this._pointBone(B.Neck ?? B.Head, B.Head, _v1.set(0, 0.6 - 0.5 * d, 0.8), f * 0.8);
+  }
+
+  // Turn `bone` (in the world) so the way to `child` is `dir` (in the body's frame), by weight w.
+  _pointBone(bone, child, dir, w) {
+    if (!bone || !child) return;
+    const a = bone.getWorldPosition(_v2), now = child.getWorldPosition(_v3).sub(a).normalize();
+    const want = _v4.copy(dir).transformDirection(this.model.matrixWorld);
+    _q1.setFromUnitVectors(now, want);
+    if (w < 1) _q1.slerp(_q3.identity(), 1 - w);
+    rotateWorld(bone, _q1);
   }
 
   // Follow-through: a landing dips the chest and nods the head, then springs back; a quick turn of the
