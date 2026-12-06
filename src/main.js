@@ -181,6 +181,37 @@ const perf = new PerformanceManager({
   level: HIGH && !isTouch ? 3 : 2, maxLevel: HIGH ? 3 : 2,
 });
 applyQuality(perf.level);
+// Settings > Resolution: 'auto' leaves the resolution to the PerformanceManager (above); a fixed one ('native':
+// the screen's own pixels, or a picture height in pixels, on the screen's shorter side) holds it there (only the
+// quality levels still step down if frames slow).
+const AUTO_RES = { dpr: perf.dpr, dprMin: perf.dprMin, dprFloor: perf.dprFloor, dprMax: perf.dprMax };
+const RES_HEIGHTS = [540, 720, 900, 1080, 1440, 2160];
+const shortSide = () => Math.max(1, Math.min(innerWidth, innerHeight));
+function resolutionDpr(r) {
+  if (r === 'native') return devicePixelRatio;
+  return Math.min(devicePixelRatio, Math.max(0.25, r / shortSide()));
+}
+function resolutionOptions() {
+  const sz = (d) => `${Math.round(innerWidth * d)}×${Math.round(innerHeight * d)}`;
+  const native = shortSide() * devicePixelRatio;
+  return [
+    { value: 'auto', name: 'Auto', size: 'Adjusts itself to hold a smooth frame rate (recommended)' },
+    ...RES_HEIGHTS.filter((h) => h < native - 20).map((h) => ({ value: h, name: `${h}p`, size: sz(resolutionDpr(h)) })),
+    { value: 'native', name: 'Full screen sharpness', size: `${sz(devicePixelRatio)}: every pixel of the screen; the hardest work` },
+  ];
+}
+function applyResolution() {
+  const r = settings.resolution;
+  if (r === 'auto' || r == null) {
+    Object.assign(perf, { dprMin: AUTO_RES.dprMin, dprFloor: AUTO_RES.dprFloor, dprMax: AUTO_RES.dprMax });
+    perf.setResolution(AUTO_RES.dpr, 'auto'); // (from where the profile starts; it moves from there)
+  } else {
+    const d = resolutionDpr(r);
+    Object.assign(perf, { dprMin: d, dprFloor: d, dprMax: d });
+    perf.setResolution(d, 'fixed');
+  }
+}
+if (settings.resolution !== 'auto') applyResolution();
 renderer.info.autoReset = false;
 // The device test (?bench, perf/bench.js): the readout is on for it too.
 const BENCH_ON = new URLSearchParams(location.search).has('bench');
@@ -2064,9 +2095,11 @@ addEventListener('resize', () => {
   fitFov();
   renderer.setSize(innerWidth, innerHeight);
   composer?.setSize(innerWidth, innerHeight);
+  if (settings.resolution !== 'auto') applyResolution(); // (the same picture height on the turned or resized screen)
 });
 
 createSettingsMenu({
+  resolution: { options: resolutionOptions, apply: applyResolution },
   onPeekMode: () => { peek = 0; },
   onBots: (n) => setEnemyCount(n),
   onOpen: () => {
