@@ -601,3 +601,29 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
   animation: hbPlay .5s steps(9, jump-none) forwards, hbFade .5s linear forwards; }
 @keyframes hbPlay { from { background-position-x: 0%; } to { background-position-x: 100%; } }
 @keyframes hbFade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Hit on an opponent, final look: a heavy slanted cyan number with a dark edge and a neon glow. */
+.dmgNum { font: italic 900 24px/1 "Arial Black", "Helvetica Neue", Roboto, "Inter", system-ui, sans-serif; letter-spacing: -.01em;
+  color: #2af0ff; -webkit-text-stroke: 5px #062a3c; paint-order: stroke fill;
+  text-shadow: 0 0 4px #20d8ff, 0 0 10px rgba(30,190,255,.95), 0 0 20px rgba(30,170,255,.6);
+  animation: dmgNum4 .9s cubic-bezier(.2,.7,.3,1) forwards; }
+.dmgNum.head { color: #ffe24a; -webkit-text-stroke-color: #3a2600; font-size: 28px;
+  text-shadow: 0 0 4px #ffc21c, 0 0 10px rgba(255,180,30,.95), 0 0 20px rgba(255,160,20,.6); }
+.dmgNum.kill { color: #ff6b5e; -webkit-text-stroke-color: #3c0a06; font-size: 30px;
+  text-shadow: 0 0 4px #ff3b30, 0 0 10px rgba(255,60,48,.95), 0 0 20px rgba(255,40,30,.6); }
+@keyframes dmgNum4 { 0% { transform: translate(0, 4px) skewX(-6deg) scale(.6); opacity: 0; } 12% { transform: translate(0, 0) skewX(-6deg) scale(1.12); opacity: 1; }
+  28% { transform: translate(calc(var(--dx) * .3), -6px) skewX(-6deg) scale(1); } 72% { transform: translate(calc(var(--dx) * .7), -16px) skewX(-6deg); opacity: 1; }
+  100% { transform: translate(var(--dx), -22px) skewX(-6deg); opacity: 0; } }
+
+
+/* The bullet curve beside the crosshair, neon: rounded cyan bars with a pale core and a soft glow,
+   bright at the first rounds and fading toward the last, with a few sparks off the bright end. */
+#ammoArc { --c: #35dcff; filter: drop-shadow(0 0 1.5px var(--c)) drop-shadow(0 0 5px rgba(30,190,255,.75)); }
+#ammoArc .ticks line { stroke: var(--c); stroke-linecap: round; opacity: calc(var(--f) * .16); }
+#ammoArc .ticks line.on { stroke: #aef4ff; opacity: var(--f); }
+#ammoArc.low { --c: #ffc93a; } #ammoArc.low .ticks line.on { stroke: #ffe9a6; }
+#ammoArc.empty { --c: #ff5a3c; } #ammoArc.empty .ticks line { stroke: #ff7a60; opacity: calc(var(--f) * .4); }
+#ammoArc .spark { fill: #c9f6ff; stroke: none; animation: arcSpark 2.4s ease-in-out infinite; }
+#ammoArc.low .spark { fill: #fff0bf; } #ammoArc.empty .spark { opacity: 0; animation: none; }
+@keyframes arcSpark { 0%, 100% { opacity: .15; } 50% { opacity: .85; } }
+#ammoArc .rl-track { stroke: rgba(53,220,255,.25); } #ammoArc .rl-fill { stroke: #aef4ff; }
