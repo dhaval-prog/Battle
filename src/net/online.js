@@ -34,7 +34,7 @@ export function bracket(snaps, t) {
 
 const lerpAngle = (a, b, u) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * u;
 
-// Player id's state at time t from the snapshots: { x, y, z, f, pi, c, u, k, a, g, hp, alive } or null.
+// Player id's state at time t from the snapshots: { x, y, z, f, pi, c, u, k, a, g, hp, alive, hm, ar } or null.
 export function stateAt(snaps, id, t) {
   const br = bracket(snaps, t);
   if (!br) return null;
@@ -48,7 +48,7 @@ export function stateAt(snaps, id, t) {
   return {
     x: P ? P[1] : A[1] + (B[1] - A[1]) * u, y: P ? P[2] : A[2] + (B[2] - A[2]) * u, z: P ? P[3] : A[3] + (B[3] - A[3]) * u,
     f: lerpAngle(A[4], B[4], u), pi: A[5] + (B[5] - A[5]) * u,
-    c: N[6], u: N[7], k: N[8], a: N[9], g: N[10], hp: N[11], alive: !!N[12],
+    c: N[6], u: N[7], k: N[8], a: N[9], g: N[10], hp: N[11], alive: !!N[12], hm: N[13] ?? null, ar: N[14] ?? null,
   };
 }
 

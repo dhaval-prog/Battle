@@ -19,6 +19,7 @@
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { MAX_PLAYERS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
+const HELMET = /^helmet[2368]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
 const HISTORY_MS = 1000; // positions kept for looking back
 const GRENADES = 4; // a life
@@ -55,7 +56,7 @@ export class Room {
     const [x, z] = this.spawnPoint();
     const p = {
       id, num, name: clean || `Player ${num}`,
-      pos: [x, 0, z], f: 0, pi: 0, c: 'idle', u: null, k: POSTURE.stand, a: 0, g: 'tommy',
+      pos: [x, 0, z], f: 0, pi: 0, c: 'idle', u: null, k: POSTURE.stand, a: 0, g: 'tommy', hm: null, ar: null,
       hp: MAX_HP, alive: true, diedAt: 0, rtt: 100,
       last: this.now(), // when its position was last accepted
       placed: false, // its first position after a spawn is taken as it is (the ground's height is the client's)
@@ -126,6 +127,9 @@ export class Room {
     if (m.k === POSTURE.stand || m.k === POSTURE.crouch || m.k === POSTURE.prone) p.k = m.k;
     p.a = m.a ? 1 : 0;
     p.g = m.g in GUN ? m.g : null;
+    // What they wear (the client fits it to its body): a helmet and an armour vest, each one of the set or none.
+    p.hm = typeof m.hm === 'string' && HELMET.test(m.hm) ? m.hm : null;
+    p.ar = typeof m.ar === 'string' && ARMOR.test(m.ar) ? m.ar : null;
     if (Number.isFinite(m.rtt)) p.rtt = Math.max(0, Math.min(1000, m.rtt));
     p.history.push({ t: now, pos: p.pos.slice(), k: p.k });
     while (p.history.length && p.history[0].t < now - HISTORY_MS) p.history.shift();
@@ -259,7 +263,7 @@ export class Room {
   // Everyone's state, for the snapshot sent to all.
   snapshot() {
     const pl = [];
-    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0]);
+    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null]);
     return { t: 'snap', ts: this.now(), pl };
   }
 }

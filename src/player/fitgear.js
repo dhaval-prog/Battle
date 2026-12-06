@@ -10,10 +10,10 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-const boneKey = (n) => n.replace(/^mixamorig\d*/, '').replace(/_\d+$/, '');
+export const boneKey = (n) => n.replace(/^mixamorig\d*/, '').replace(/_\d+$/, '');
 
 // Spatial hash for nearest-point queries (numeric cell keys; searches outwards ring by ring).
-class Grid {
+export class Grid {
   constructor(pts, idx, cell) {
     this.p = pts; this.cell = cell; this.map = new Map();
     for (const i of idx) {
@@ -47,7 +47,7 @@ class Grid {
 }
 
 // The body in its bind pose: positions, normals, main bone per vertex, bone positions by name.
-function bodyData(body) {
+export function bodyData(body) {
   const g = body.geometry, n = g.attributes.position.count;
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), main = new Uint16Array(n);
   const v = new THREE.Vector3(), nm = new THREE.Matrix3().getNormalMatrix(body.bindMatrix);
@@ -71,7 +71,7 @@ function bodyData(body) {
 }
 
 // One mesh's geometry in the gear's own space (non-indexed, so it can be split and rebuilt).
-function gearGeometry(gear) {
+export function gearGeometry(gear) {
   gear.updateMatrixWorld(true);
   const inv = gear.matrixWorld.clone().invert();
   let mesh = null;
@@ -83,7 +83,7 @@ function gearGeometry(gear) {
 }
 
 // Push points that are inside (or just under) the skin out to `margin` above it.
-function pushOut(P, count, D, grid, margin, reach) {
+export function pushOut(P, count, D, grid, margin, reach) {
   for (let i = 0; i < count; i++) {
     const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
     const q = grid.nearest(x, y, z, reach);
@@ -96,7 +96,7 @@ function pushOut(P, count, D, grid, margin, reach) {
 
 // A skinned mesh on the body's skeleton from bind-space positions and skin data.
 // (Non-indexed input; flip: the fit mirrored it, so the triangles' winding is turned back.)
-function skinned(body, geo, P, SI, SW, material, flip = false) {
+export function skinned(body, geo, P, SI, SW, material, flip = false) {
   let g = new THREE.BufferGeometry();
   const inv = body.bindMatrix.clone().invert(); // (the gear binds with its own inverse of bindMatrix)
   const v = new THREE.Vector3(), out = new Float32Array(P.length);
@@ -173,64 +173,6 @@ export function fitVest(body, gear, { wide = 1.2, deep = 1.32, margin = 0.9 } = 
   const mesh = skinned(body, g, P, SI, SW, G.material);
   mesh.name = 'vest';
   return { mesh, backOffset: Number.isFinite(bodyBack + vestBack) ? Math.max(0, bodyBack - vestBack) : 0 };
-}
-
-// Body armour (a plate carrier, y up, facing +Z): the vest fit, as a mesh beside the body (or null).
-export function fitArmor(body, gear) {
-  // (looser than the soldier's own vest, and kept further off the skin: these are bulkier, with bigger
-  // triangles, so the body would show between them)
-  const v = fitVest(body, gear, { wide: 1.3, deep: 1.5, margin: 2.4 });
-  return v ? v.mesh : null;
-}
-
-// ---- helmet ------------------------------------------------------------------------------------
-// A helmet over the head: `heads` are the body's skinned meshes that carry the head (the face, the hair);
-// the helmet (y up, facing +Z, bottom at y = 0) is scaled evenly so it's a little wider than the head,
-// its top a little over the top of the head, anything that ends up inside the head pushed out, and it
-// follows the head bone. full: it closes over the face too (the head is hidden under it by the caller), so
-// it's sized to the head and nothing is pushed out (that would crumple the face guard over the nose).
-// Returns the mesh (added beside the body), or null.
-export function fitHelmet(body, heads, gear, { full = false } = {}) {
-  const G = gearGeometry(gear);
-  if (!G) return null;
-  const D = bodyData(body);
-  const headBone = D.bones.Head;
-  if (headBone === undefined) return null;
-  // The head's points (in the body's bind space), from every mesh that has some.
-  const pts = [], nrm = [];
-  for (const h of heads) {
-    const H = h === body ? D : bodyData(h);
-    for (let i = 0; i < H.n; i++) {
-      if (H.name[H.main[i]] !== 'Head' && H.name[H.main[i]] !== 'HeadTop_End') continue;
-      pts.push(H.pos[i * 3], H.pos[i * 3 + 1], H.pos[i * 3 + 2]);
-      nrm.push(H.nor[i * 3], H.nor[i * 3 + 1], H.nor[i * 3 + 2]);
-    }
-  }
-  if (pts.length < 30) return null;
-  let x0 = Infinity, x1 = -Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-  for (let i = 0; i < pts.length; i += 3) {
-    x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y1 = Math.max(y1, pts[i + 1]);
-    z0 = Math.min(z0, pts[i + 2]); z1 = Math.max(z1, pts[i + 2]);
-  }
-  const g = G.geo, pa = g.attributes.position, n = pa.count;
-  g.computeBoundingBox();
-  const bb = g.boundingBox, gs = bb.getSize(new THREE.Vector3());
-  const k = full ? Math.max(((x1 - x0) * 1.1) / gs.x, ((z1 - z0) * 1.04) / gs.z) : Math.max(((x1 - x0) * 1.14) / gs.x, ((z1 - z0) * 1.1) / gs.z);
-  const top = y1 + (x1 - x0) * 0.07, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-  const P = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    P[i * 3] = cx + (pa.getX(i) - (bb.min.x + bb.max.x) / 2) * k;
-    P[i * 3 + 1] = top - (bb.max.y - pa.getY(i)) * k;
-    P[i * 3 + 2] = cz + (pa.getZ(i) - (bb.min.z + bb.max.z) / 2) * k;
-  }
-  const HD = { pos: new Float32Array(pts), nor: new Float32Array(nrm) };
-  const idx = Array.from({ length: pts.length / 3 }, (_, i) => i);
-  if (!full) pushOut(P, n, HD, new Grid(HD.pos, idx, (x1 - x0) / 10), (x1 - x0) * 0.03, (x1 - x0) * 0.4);
-  const SI = new Uint16Array(n * 4), SW = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) { SI[i * 4] = headBone; SW[i * 4] = 1; }
-  const mesh = skinned(body, g, P, SI, SW, G.material);
-  mesh.name = 'helmet';
-  return mesh;
 }
 
 // ---- gloves ------------------------------------------------------------------------------------
