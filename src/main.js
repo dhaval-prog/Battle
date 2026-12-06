@@ -40,6 +40,10 @@ import { createHud } from './ui/hud.js';
 import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
+import { Online, newRoomCode, stateAt } from './net/online.js';
+import { RemotePlayer } from './net/remote.js';
+import { GUN, HEAD_MULT, POSTURE } from './net/protocol.js';
+import { MP_SERVER } from './net/config.js';
 import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
@@ -525,7 +529,7 @@ Promise.all([
   ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
   ctl.solids = solids;
   ctl.vitals = vitals;
-  ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); };
+  ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
   ctl.onHealCancel = () => hero.cancelBandage();
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   // The CPU soldiers (ai/enemy.js): the first starts at the red house, at the far end of the road, the
@@ -536,7 +540,10 @@ Promise.all([
     onDeath: () => toast(`Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
   setEnemyCount(settings.bots);
+  makeRemote = (id, name) => new RemotePlayer({ scene: enemyBody(), animations: gltf.animations }, { gun }, id, name);
+  if (ROOM_AT_START) startOnline(ROOM_AT_START);
   grenades.onExplode = (at) => {
+    if (online) online.send({ t: 'boom', at: [at.x, at.y, at.z].map((n) => Math.round(n * 100) / 100) }); // (the server works out who it hurts)
     blast(at);
     for (const e of enemies) if (!e.dead) { const d = blastDamage(e.chest(_hitV).distanceTo(at)); if (d > 0) e.damage(d, at.clone()); }
   };
@@ -582,7 +589,7 @@ Promise.all([
   localStorage.removeItem(LOAD_KEY); // loaded fine
   if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
-  document.getElementById('panel').classList.remove('hidden');
+  if (mode !== 'play') document.getElementById('panel').classList.remove('hidden'); // (an invite link has started online play already)
   characterIn();
 }).catch((err) => {
   characterIn(); // (the world still loads)
@@ -997,7 +1004,7 @@ const _hitV = new THREE.Vector3();
 
 // A grenade went off at `at`: full damage within 2 m, none past 7 m.
 function blast(at) {
-  if (!ctl || ctl.dead || mode !== 'play') return;
+  if (!ctl || ctl.dead || mode !== 'play' || online) return; // (online: the server's 'hit')
   const chest = hero.root.position.clone().setY(hero.root.position.y + (ctl.prone ? 0.3 : ctl.crouched ? 0.7 : 1.1));
   const d = blastDamage(chest.distanceTo(at));
   if (d > 0) hurt(d, { why: 'grenade', from: at });
@@ -1005,8 +1012,11 @@ function blast(at) {
 
 // Take damage (from a point, if known): health bar, red flash, which-way arc, flinch or death,
 // why 'bullet': `from` is where the shot came from.
-function hurt(amount, { why = 'grenade', from = null, pierce = false, head = false } = {}) {
+function hurt(amount, { why = 'grenade', from = null, pierce = false, head = false, server = false } = {}) {
   if (!ctl || ctl.dead) return;
+  // Online, only the server changes your health: a fall or a grenade in your hand is told to it, and its
+  // answer comes back here (server: true).
+  if (online && !server) { if (why === 'fall' || why === 'hand') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
   const before = vitals.hp;
   const lost = vitals.damage(amount, { pierce, head });
   if (lost <= 0 && vitals.alive) return;
@@ -1049,7 +1059,7 @@ const ENEMY_HOMES = [
   { x: TOWERS[3].x + 4, z: TOWERS[3].z + 3, facing: Math.PI / 4, name: 'the north of the forest' },
 ];
 function setEnemyCount(n) {
-  n = Math.max(1, Math.min(ENEMY_HOMES.length, n | 0));
+  n = online ? 0 : Math.max(1, Math.min(ENEMY_HOMES.length, n | 0)); // (online: no CPU soldiers yet)
   if (!makeEnemy) return;
   while (enemies.length > n) scene.remove(enemies.pop().root);
   while (enemies.length < n) {
@@ -1148,6 +1158,8 @@ function toggleHolster() {
 }
 
 function respawn() {
+  // Online: ask the server (it says where, with 'spawn'); it waits RESPAWN_MS after a death.
+  if (online) { if (ctl?.dead) { online.send({ t: 'respawn' }); setTimeout(() => { if (ctl.dead) online?.send({ t: 'respawn' }); }, 3200); } return; }
   deathEl.classList.add('hidden');
   for (const e of enemies) e.spawn(); // back where they started too
   vitals.reset();
@@ -1602,9 +1614,9 @@ let burstShots = 0;
 // hit (twice that to the head). The pistol is semi-automatic (a shot per pull of the trigger).
 const GUNS = {
   // .45 submachine gun: fast, heavy rounds, a deep thud.
-  tommy: { interval: 0.085, climb: 1.15, kick: 1.1, rate: 0.85, volume: 0.85, low: 12, damage: 22 },
+  tommy: { interval: GUN.tommy.interval, climb: 1.15, kick: 1.1, rate: 0.85, volume: 0.85, low: 12, damage: GUN.tommy.damage },
   // Plasma pistol: a bright, sharp bolt, a hard kick in one hand.
-  pistol: { interval: 0.18, climb: 1.6, kick: 1.3, rate: 1.35, volume: 0.75, low: 4, damage: 28, plasma: true },
+  pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, rate: 1.35, volume: 0.75, low: 4, damage: GUN.pistol.damage, plasma: true },
 };
 const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.tommy;
 // Keep the ammo, fire rate and sight in step with the gun in the hands.
@@ -1641,12 +1653,18 @@ function fire(inp) {
   let hit = null, t = solids.ray(muzzlePos, shotDir, 300, 'shot'); // walls first, then the ground
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
   if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
-  let eh = null, hitEnemy = null; // the nearest soldier the shot meets before anything else
+  const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
+  let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
   for (const e of enemies) { const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
+  for (const r of remotes.values()) { const h = r.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
   if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
   gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: true, plasma: !!G.plasma });
-  if (eh) {
-    hitEnemy.damage(eh.head ? G.damage * 2.2 : G.damage, muzzlePos.clone());
+  if (online) {
+    // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
+    const v = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
+    online.send({ t: 'shot', from: v(muzzlePos), dir: v(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head });
+  } else if (eh) {
+    hitEnemy.damage(eh.head ? G.damage * HEAD_MULT : G.damage, muzzlePos.clone());
     hitMark();
   }
   if (G.punch) fovPunch = G.punch;
@@ -1660,6 +1678,126 @@ function fire(inp) {
   yaw += rand(-0.0025, 0.0025) * G.climb;
   kick = Math.min(kick + 0.008 * G.kick, 0.03 * G.kick);
 }
+
+// ---- online play (net/: a room on the multiplayer server, server/) ------------------------------------------
+// ?room=CODE in the address joins that room once the game has loaded; Play online makes a new one.
+let online = null, makeRemote = null, healedAt = -1e9;
+const remotes = new Map(); // id -> RemotePlayer
+const ROOM_AT_START = (new URLSearchParams(location.search).get('room') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 16).toUpperCase() || null;
+const SERVER = (new URLSearchParams(location.search).get('server') || MP_SERVER || '').replace(/\/$/, '');
+const onlineEl = document.getElementById('onlineHud');
+const onlineInfo = onlineEl.querySelector('.info');
+function startOnline(code) {
+  if (online || !hero) return;
+  if (!SERVER) { toast('Online play isn’t switched on yet: the multiplayer server isn’t set up.', 5000); return; }
+  online = new Online({ server: SERVER, room: code, name: settings.name || '', onMessage: netMessage, onStatus: (s) => { onlineStatus = s; } });
+  setEnemyCount(0);
+  const u = new URL(location.href);
+  u.searchParams.set('room', online.room);
+  history.replaceState(null, '', u);
+  onlineEl.classList.remove('hidden');
+  document.body.classList.add('online');
+  setMode('play');
+}
+function leaveOnline() {
+  if (!online) return;
+  online.close();
+  online = null;
+  for (const r of remotes.values()) r.dispose(scene);
+  remotes.clear();
+  onlineEl.classList.add('hidden');
+  document.body.classList.remove('online');
+  const u = new URL(location.href);
+  u.searchParams.delete('room');
+  history.replaceState(null, '', u);
+  setEnemyCount(settings.bots);
+  if (ctl.dead) respawn();
+}
+let onlineStatus = 'Connecting…', infoT = 0;
+const nameOf = (id) => (id === online?.id ? 'You' : online?.names.get(id) ?? 'Someone');
+// Put you at a spawn point the server chose, alive and whole.
+function placeAt([x, z]) {
+  deathEl.classList.add('hidden');
+  vitals.reset();
+  gunInHands = null;
+  hud.reset();
+  if (ctl.dead) ctl.revive();
+  hero.root.position.set(x, solids.groundAt(x, z, 60), z);
+  ctl.vy = 0;
+}
+function netMessage(m) {
+  const me = online.id;
+  switch (m.t) {
+    case 'welcome': placeAt(m.spawn); toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'full': toast('That room is full (20 players). Try another.', 5000); leaveOnline(); break;
+    case 'lost': toast('Lost the connection to the server.', 5000); leaveOnline(); break;
+    case 'join': if (m.id !== me) toast(`${m.name} joined`, 2000); break;
+    case 'leave': { const r = remotes.get(m.id); if (r) { r.dispose(scene); remotes.delete(m.id); } break; }
+    case 'hit':
+      if (m.by === me && m.target !== me) hitMark();
+      if (m.target === me) {
+        const from = m.from ? new THREE.Vector3(...m.from) : null;
+        const lose = Math.max(0, vitals.hp - m.hp);
+        if (lose > 0) hurt(lose, { why: m.why === 'grenade' ? 'grenade' : m.why === 'fall' ? 'fall' : 'bullet', from, head: m.head, server: true });
+        vitals.hp = m.hp;
+      }
+      break;
+    case 'kill':
+      if (m.target !== me || m.by !== me) toast(m.by === null || m.by === m.target ? `${nameOf(m.target)} died` : `${nameOf(m.by)} shot ${nameOf(m.target)}${m.head ? ' (head)' : ''}`, 2500);
+      break;
+    case 'shot': {
+      const r = remotes.get(m.id);
+      if (!r) break;
+      const from = new THREE.Vector3(...m.from), dir = new THREE.Vector3(...m.dir);
+      const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
+      const G = GUNS[m.gun] ?? GUNS.tommy;
+      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma, smoke: false, plasma: !!G.plasma });
+      play('gun', { volume: G.volume * 0.8, rate: rand(0.96, 1.04) * G.rate, pos: from, camera, wet: 0.35, echo: 0.55 });
+      break;
+    }
+    case 'boom': effects.explode(new THREE.Vector3(...m.at), camera); break;
+    case 'spawn': if (m.id === me) placeAt(m.spawn); break;
+    case 'fix': hero.root.position.set(...m.p); ctl.vy = 0; break;
+    case 'hp': vitals.hp = m.hp; break;
+    default: break;
+  }
+}
+// Each frame online: send your state, move the others, keep your health in step with the server's.
+const _onSt = { p: [0, 0, 0], f: 0, pi: 0, c: 'idle', u: null, k: 0, a: 0, g: 'tommy' };
+function updateOnline(dt) {
+  const p = hero.root.position, up = hero.upper && !hero.upper.ending ? hero.upper.action.getClip().name : null;
+  Object.assign(_onSt, {
+    p: [p.x, p.y, p.z].map((n) => Math.round(n * 100) / 100), f: Math.round(ctl.facing * 100) / 100, pi: Math.round(pitch * 100) / 100,
+    c: hero.currentName || 'idle', u: up, k: ctl.prone ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand,
+    a: ctl.input.aim || ctl.input.fire ? 1 : 0, g: hero.holstered || hero.rifleGone ? null : gunInHands ?? 'tommy',
+  });
+  online.update(dt, _onSt); // (dead, the server keeps you where you fell)
+  // The others: made when they first show up in a snapshot, gone when they leave.
+  const t = online.viewTime(), seen = new Set();
+  for (const id of online.others()) {
+    seen.add(id);
+    let r = remotes.get(id);
+    if (!r) { r = makeRemote(id, online.names.get(id) ?? `Player ${id}`); remotes.set(id, r); scene.add(r.root); }
+    r.update(dt, stateAt(online.snaps, id, t));
+  }
+  for (const [id, r] of remotes) if (!seen.has(id)) { r.dispose(scene); remotes.delete(id); }
+  // Health: the server's (unless you've just put on a bandage and its answer is on the way).
+  const mine = online.mine();
+  if (mine && performance.now() - healedAt > 1500 && mine[12] && Math.abs(mine[11] - vitals.hp) >= 1 && !ctl.dead) vitals.hp = mine[11];
+  infoT -= dt;
+  if (infoT <= 0) {
+    infoT = 0.5;
+    onlineInfo.textContent = online.connected ? `Room ${online.room} · ${remotes.size + 1} player${remotes.size ? 's' : ''} · ${Math.round(online.rtt)} ms` : onlineStatus;
+  }
+}
+document.getElementById('onlineBtn').addEventListener('click', () => startOnline(newRoomCode()));
+onlineEl.querySelector('[data-o="invite"]').addEventListener('click', () => {
+  const link = location.href;
+  const done = () => toast('Link copied: send it to friends to play in this room.', 3000);
+  if (navigator.share && isTouch) navigator.share({ title: 'D Battle Ground', text: `Join my room ${online?.room}`, url: link }).catch(() => {});
+  else navigator.clipboard?.writeText(link).then(done, () => toast(link, 6000));
+});
+onlineEl.querySelector('[data-o="leave"]').addEventListener('click', leaveOnline);
 
 // ---- the device test (?bench; perf/bench.js) --------------------------------------------------------------
 let bench = null;
@@ -1818,6 +1956,7 @@ function tick(dt, render = true) {
       enemyView.moving = Math.hypot(ip.moveX, ip.moveY) > 0.15;
       for (const e of enemies) e.update(dt, enemyView, mode === 'play');
     }
+    if (online) updateOnline(dt);
     if (navBuild) stepNav();
     if (mode === 'play') placeCamera();
     field.follow(hero.root.position);
@@ -1851,4 +1990,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

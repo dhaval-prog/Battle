@@ -84,6 +84,7 @@ Measured in headless Chromium with software rendering (SwiftShader), standing at
 | 6 Graphics profiles | **done** | section 8 |
 | 7 Bots, multiplayer | **done** (bots; multiplayer planned, waiting for your choice of host) | section 9 |
 | 8 Device testing | **tools done**; waiting for results from real phones | section 10, `docs/DEVICE-TESTING.md` |
+| 9 Multiplayer, step 1 | **done and tested locally**; the server isn't deployed yet (needs your Cloudflare account) | section 11, `server/` |
 
 ## 3. Phase 1: PerformanceManager, tree LOD, welded characters
 
@@ -562,7 +563,7 @@ The site is static files on Vercel. Real multiplayer needs a server that stays c
 - **Moving and breaking things don't change the grid.** Glass breaking is the only such change, and windows aren't walked through.
 - **Cover choice uses straight-line distance.** A spot just round a wall can be a longer walk. Getting there is given 8 s, after which it gives up and fights on.
 - On a phone the grid takes longer to build (an estimated 10–15 s of play at 2 ms a frame, less if you sit in the menu first). Until then the bots move as before.
-- Multiplayer: waiting for your choice of host (9.5).
+- Multiplayer: host chosen (Cloudflare Durable Objects); step 1 is in section 11.
 
 ## 10. Phase 8: device testing
 
@@ -616,3 +617,98 @@ The site is static files on Vercel. Real multiplayer needs a server that stays c
   - some browsers hide the GPU's name;
   - heat and battery show only as a slower second run.
 - I couldn't test Safari here: only Chromium is installed. The iPhone checks rely on you.
+
+## 11. Phase 9: multiplayer, step 1 (Cloudflare Durable Objects)
+
+### 11.1 What was found
+
+- **No networking at all.** The game is static files on Vercel, and Vercel can't keep WebSocket connections open, so the server needs a host of its own. You chose **Cloudflare Durable Objects**: one small server object per room, created on demand near the first player, which keeps WebSocket connections and state in memory. It runs on the Workers Free plan (with SQLite-backed objects).
+- **What the game had to share.** Movement, shooting and health were all local:
+  - the hit test was against the CPU soldiers' meshes;
+  - the damage numbers lived in `main.js`;
+  - grenades hurt whatever was near them on your own device.
+  For a server to decide hits, the damage numbers and the body shape a bullet is tested against had to move to one place that both sides use.
+- **Plan of 9.5 versus a first step.** The full plan moves the movement code and the map's collision to the server. That's a large change. This step does everything else first: it keeps the movement on each player's device and has the server check it for speed. It also leaves walls to the shooter's device (see 11.5).
+
+### 11.2 What changed
+
+**Files**
+
+| File | Change |
+|---|---|
+| `src/net/protocol.js` (new) | The messages (all listed at the top), rates and numbers both sides use: up to 20 players, 20 updates a second each way, others shown 100 ms back, shots rewound up to 250 ms, respawn after 3 s, 100 HP, head ×2.2, the guns' damage and rate of fire (the Thompson 22 per 0.085 s, the pistol 28 per 0.18 s, taken from here by `main.js` too, so nothing changed for offline play), bandages (15 HP, 5, 3.5 s apart), the body a bullet is tested against (`bodyHit`: a capsule standing, crouched or lying, with the top 0.14 of it the head) and 12 spawn points spread over the map. |
+| `server/src/room.js` (new) | The room's rules, in plain JavaScript with no Cloudflare code, so it is unit-tested in Node. See "The server decides" below. |
+| `server/src/index.js` (new) | The Worker. `/room/<CODE>` (3–16 letters or digits) opens a WebSocket to that room's Durable Object (`idFromName`, so everyone with the code reaches the same one). It only accepts pages from the site (`ALLOWED_ORIGINS`) or localhost. Messages over 2 KB are dropped. A snapshot is sent 20 times a second while anyone is connected, and the timer stops when the room empties. `/health` answers "ok". |
+| `server/wrangler.toml`, `server/package.json` (new) | The Worker's settings (the `ROOMS` binding, the v1 migration with `new_sqlite_classes`, the allowed origin) and its scripts: `npm run dev` (local, port 8787) and `npm run deploy`. Wrangler is a dev dependency of `server/` only. The game's `package.json` gains nothing but the tests in its test script. |
+| `src/net/online.js` (new) | The connection. It connects, retries up to 5 times if the connection drops, and sends your state 20 times a second plus a ping every 2 s (the median of the last 5 is shown). It keeps the last 1.5 s of snapshots and gives each other player's state as it was 100 ms ago, eased between the snapshots either side: positions and turning are eased, and a jump of over 5 m (a respawn) is not. The server's clock is matched from the snapshots that arrive soonest. |
+| `src/net/remote.js` (new) | Another player: a copy of the soldier (low-detail shaders) with a name over their head. It plays the clip their game plays, at the matching pace, plus their upper-body clip (reload, grenade, hit) and their aim, and it falls when they die. |
+| `src/net/config.js` (new) | The server address: `VITE_MP_SERVER` at build time, or `?server=wss://…` in the page address. |
+| `src/main.js` | See "In the game" below. |
+| `index.html`, `src/styles.css` | The **Play online** button on the menu, the online bar, and the messages moved below the bar while online. |
+| Tests | `server/test/room.test.mjs` (8) and `tests/online.test.mjs` (3). `npm test` runs both folders. |
+
+**In the game (`main.js`)**
+
+- **Play online** makes a new 5-character room code (letters and digits that can't be confused). It connects, puts the code in the page address, and starts play.
+- Opening a link with `?room=CODE` joins that room straight after loading.
+- The bar at the top shows the room, how many players are in it and your ping, with:
+  - **Invite**: the share sheet on a phone, a copied link on a computer;
+  - **Leave**: back to playing alone, with your bots back.
+- Online:
+  - there are no CPU soldiers (they will come back as server bots, 11.5);
+  - your shots, grenades, falls, bandages and respawns are sent to the server, and your health is what the server says;
+  - other players' shots show their muzzle flash, tracer and sound, and their grenades show the blast;
+  - kills appear as a short message ("You shot Player 2", "Player 1 shot you").
+- Offline play is unchanged.
+
+**The server decides**
+
+- **Movement.** Each position you send must be within 8.5 m/s of the last, with 1.5 m of slack. Otherwise you're put back (`fix`). Your first position after a spawn must be at the spawn point.
+- **Shots.**
+  - It checks that you're alive, the gun is one you have, and the shot starts within 2.5 m of you.
+  - Shots are limited to the gun's rate of fire, plus 15 %.
+  - The target you say you hit is tested against the same body shape, where they were when you fired: rewound by half your ping plus the 100 ms you see others behind, at most 250 ms, with 0.2 m to spare, or where they are now.
+  - A shot that passes takes the gun's damage (×2.2 for the head) off their health. One that doesn't pass does nothing.
+- **Grenades.** At most 4 a life, landing within 45 m of you. Damage is by distance, as offline.
+- **Falls** and **bandages** go through the server too. Bandages are limited to 5 a life, 3.5 s apart.
+- **Death.** It tells everyone and respawns you after 3 s at a spawn point away from the others (the furthest of 4 picked at random).
+
+### 11.3 Measurements
+
+All of these are local: wrangler dev (the same `workerd` runtime Cloudflare runs) on this machine.
+
+| What | Result |
+|---|---|
+| Two game pages in one room | Each sees the other exactly where they are (to the centimetre, 100 ms behind). A shot B from 14 m: B went 100 → 0 and died, and A saw "You shot Player 2". B respawned at another spawn point with 100 HP. When B left, A's bar went to "1 player" and B's soldier went away. No page errors. |
+| Data, 2 players | About 2.9 KB/s in and 1.4 KB/s out per player. |
+| Data, 20 players (load test, 20 scripted clients moving and shooting) | 31.1 KB/s in and 3.1 KB/s out per player. A snapshot of 20 players is about 1.5 KB. |
+| Snapshot timing, 20 players | One every 52 ms at the median; 95 % within 54 ms; the worst 76 ms. |
+| Server CPU, 20 players | About 4.5 % of one core (0.92 s over 20.5 s). |
+
+A phone on mobile data copes with 31 KB/s, but it is the main thing to cut next (11.5).
+
+### 11.4 Checks
+
+- `npm test`: 52 pass. That's 11 new: the room's rules (join and full, the movement check, hits, head shots, misses, a wall in the way, the dead, the rate limit, lag compensation, grenades, falls, respawn, snapshots, the body shape, bandages) and the client's easing and room codes.
+- The build is clean.
+- Offline, nothing changed. The phone-sized checks from earlier phases all pass with no errors:
+  - the enemy soldier count setting;
+  - the touch controls;
+  - every animation, including the bot's.
+- Bug found and fixed while testing: opening an invite link showed the start menu on top of the game, because loading finished after online play had started. The menu now stays hidden when you're already playing.
+
+### 11.5 Known issues and what's next
+
+- **Not deployed yet.** The server needs your Cloudflare account (free):
+  1. In `server/`, run `npx wrangler login` and then `npm run deploy`. That prints an address like `https://battle-server.<you>.workers.dev`.
+  2. Set `VITE_MP_SERVER=wss://battle-server.<you>.workers.dev` in Vercel's environment variables and redeploy.
+  3. Until then, **Play online** says that online play isn't switched on yet.
+- **Walls aren't checked by the server.** The shooter's game says how far the first wall was, and the server only refuses hits beyond it. A cheating client could shoot through walls. **Next step:** the map's collision on the server.
+- **Movement is checked only for speed**, not for walls or the ground. That is also fixed by the collision step.
+- **Other players always carry the Thompson** on your screen (the pistol's shots and damage are right; only their model shows the rifle).
+- **Others' grenades** show only the blast, not the throw and flight.
+- **No CPU bots online yet** (the server bots of 9.5).
+- **JSON messages.** Binary messages with only what changed would cut the 31 KB/s to a fraction.
+- **Ping shown when first joining** can read high for a few seconds if the page is still busy loading. It settles after the next pings.
+- **No accounts or lobby.** Rooms are by code and link only. Everyone is "Player N" for now: there's no name setting yet (the server already accepts a name).
+- Tested only in Chromium and in Node, not on phones or on Cloudflare itself (that needs the deploy).
