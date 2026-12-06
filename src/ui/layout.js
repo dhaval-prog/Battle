@@ -27,7 +27,7 @@ const DEFAULTS = {
   peekL: { l: 30, t: 92, d: 40 },
   peekR: { l: 110, t: 92, d: 40 },
   sight: { l: 190, t: 92, d: 40 }, // red dot / 4x scope
-  shoulder: { l: 22, b: 8, d: 38 }, // bottom left corner: which shoulder the camera looks over (the hand points that way)
+  shoulder: { l: 18, b: 8, d: 38 }, // bottom left corner: which shoulder the camera looks over (the hand points that way)
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
   swap: { r: 300, b: 135, d: 48 }, // change gun (Thompson / pistol), beyond Reload and Grenade
 };
