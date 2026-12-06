@@ -370,15 +370,15 @@ window.convertAnims = async ({ clips }) => {
 // those named in `pick` (its clip name -> the game's), bones renamed to the game's mixamorig1<Bone>, rotations
 // only (the hips stay where the body's own clips put them). E.g. public/models/skydive.glb.
 // packs: [{ url, pick: { clip name in the FBX: name in the game }, hips }] (or one { url, pick }). Rotations only,
-// unless the pack has `hips` (the soldier's hips height at rest, cm): then the hips' moves are kept too, scaled
-// to the soldier (the game keeps their height: a roll goes down to the ground).
+// unless the pack has `hips` (the soldier's hips height at rest, cm; or true: already in cm): then the hips' moves
+// are kept too, scaled to the soldier (the game keeps their height: a roll goes down to the ground).
 window.convertAnimPack = async ({ url, pick, packs = [{ url, pick }] }) => {
   const anims = [];
   let a;
   for (const pk of packs) {
     const f = await load(pk.url);
     a ??= f;
-    const restY = f.getObjectByName('mixamorigHips').position.y;
+    let restY = 1; f.traverse((o) => { if (/Hips$/.test(o.name) && restY === 1) restY = o.position.y; });
     for (const [from, to] of Object.entries(pk.pick)) {
       const clip = f.animations.find((c) => c.name === from);
       if (!clip) throw new Error('no clip ' + from);
@@ -386,13 +386,13 @@ window.convertAnimPack = async ({ url, pick, packs = [{ url, pick }] }) => {
       clip.tracks = clip.tracks.filter((t) => t.name.endsWith('.quaternion') || (pk.hips && /Hips\.position$/.test(t.name)));
       for (const t of clip.tracks) {
         t.name = t.name.replace(/^mixamorig(?!1)/, 'mixamorig1');
-        if (t.name.endsWith('.position')) for (let i = 0; i < t.values.length; i++) t.values[i] *= pk.hips / restY;
+        if (t.name.endsWith('.position') && pk.hips !== true) for (let i = 0; i < t.values.length; i++) t.values[i] *= pk.hips / restY;
       }
       clip.optimize();
       anims.push(clip);
     }
   }
-  const skeleton = a.getObjectByName('mixamorigHips');
+  let skeleton = null; a.traverse((o) => { if (!skeleton && /Hips$/.test(o.name)) skeleton = o; });
   skeleton.traverse((o) => { if (/^mixamorig(?!1)/.test(o.name)) o.name = o.name.replace(/^mixamorig/, 'mixamorig1'); });
   const root = new THREE.Group();
   root.name = 'skeleton';

@@ -52,9 +52,11 @@ export function pickDir(prev, ang) {
   return off <= step / 2 + DIR_HYST ? prev : raw;
 }
 
-// The walk, run and sprint clips were made for 1.9, 4.6 and 6.6 m/s; the paces are SPEED in controller.js.
+// The walk, run and sprint clips were made for 1.9, 4.6 and 6.6 m/s (run_empty, running with nothing in the
+// hands, 6); the paces are SPEED in controller.js.
 export const SPEED = { walk: 1.71, run: 4.2, sprint: 6.2, crouch: 1.7 };
 const CLIP_SPEED = { walk: 1.9, run: 4.6, sprint: 6.6 };
+const EMPTY_RUN = 5.97;
 // Played slower to match the pace, so the feet don't slide.
 export const clipScale = (clip) => { const k = clip.split('_')[0]; return CLIP_SPEED[k] && !clip.includes('crouch') ? SPEED[k] / CLIP_SPEED[k] : 1; };
 // Walking straight sideways while aiming or shooting: the shouldered strafes, at a slower pace. The clips
@@ -63,7 +65,7 @@ export const AIM_STRAFE = { speed: 1.3, left: 1.41, right: 0.76 };
 
 // The legs' clip (not prone, not a one-shot). s: { grounded, vy, current (the clip playing), moving, gait,
 // dir (a DIRS name, forward diagonals already folded into 'forward'), crouched, aim, fire, shooting, turning,
-// turnRate, has (name -> bool) }. Returns { clip, timeScale }.
+// turnRate, has (name -> bool), handsEmpty (no gun in the hands) }. Returns { clip, timeScale }.
 export function locomotionClip(s) {
   let clip;
   if (!s.grounded) clip = s.vy > 1.5 && s.current === 'jump_up' ? 'jump_up' : 'jump_loop';
@@ -80,6 +82,10 @@ export function locomotionClip(s) {
     }
   } else {
     clip = s.gait === 'crouch' ? `walk_crouching_${s.dir}` : `${s.gait}_${s.dir}`;
+    // Running or sprinting forward with nothing in the hands: arms pumping (not the rifle-carrying run).
+    if ((s.gait === 'run' || s.gait === 'sprint') && s.handsEmpty && (s.dir === 'forward' || s.dir === 'forward_left' || s.dir === 'forward_right') && s.has('run_empty')) {
+      return { clip: 'run_empty', timeScale: SPEED[s.gait] / EMPTY_RUN };
+    }
     if (s.gait === 'walk' && (s.aim || s.fire) && (s.dir === 'left' || s.dir === 'right') && s.has('strafe_aim_' + s.dir)) clip = 'strafe_aim_' + s.dir;
   }
   const timeScale = clip.startsWith('strafe_aim_') ? AIM_STRAFE.speed / AIM_STRAFE[clip.slice(11)] : s.moving ? clipScale(clip) : clip.startsWith('walk') ? 1.15 : 1;

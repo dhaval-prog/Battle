@@ -20,7 +20,8 @@ const JUMP_SPEED = 6;
 // (so a tap is still an ordinary jump); burn: a full tank lasts 1 / burn s; refill: on the ground, after
 // `rest` s, a full tank takes 1 / refill s; ceiling: the highest it lifts above the ground under it (m); glide:
 // with the tank empty, Jump held still slows a fall to this (m/s), so running dry up high isn't the end.
-export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, rest: 0.8, ceiling: 45, glide: 4 };
+// fly: with it on, how fast the stick moves you through the air, any way (m/s).
+export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, rest: 0.8, ceiling: 45, glide: 4, fly: 6.5 };
 // The drop from the plane (world/skydrop.js), face down all the way. fall: the speed down (m/s); glide: how fast
 // it slides forward pushing the stick a little; dive: the stick pushed right up, head first: down at up to `dive`
 // m/s and forward at up to `diveGlide`. Left / right turns (bank: -1..1, eased in at `bankIn` /s; it turns at up
@@ -503,7 +504,8 @@ export class PlayerController {
       this._dirIdx = pickDir(this._dirIdx ?? null, Math.atan2(Math.sin(ang), Math.cos(ang)));
       dirName = DIRS[this._dirIdx];
       const aimSide = gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && this.c.has('strafe_aim_' + dirName);
-      const speed = runToss ? RUN_TOSS.speed : (aimSide ? AIM_STRAFE.speed : SPEED[gait]) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
+      let speed = runToss ? RUN_TOSS.speed : (aimSide ? AIM_STRAFE.speed : SPEED[gait]) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
+      if (!this.grounded && this.jetpack) speed = Math.max(speed, JET.fly * Math.min(1, amount / 0.9)); // (flying: the stick steers, any way)
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
       this.solids?.push(root.position, this.crouched);
@@ -540,6 +542,7 @@ export class PlayerController {
       this.fuel = Math.max(0, this.fuel - JET.burn * dt);
       this._peakY = root.position.y;
       this.thrust = 1;
+      this._jetFlight = true;
     } else if (jetOn && !this.grounded && this.vy < -JET.glide) {
       this.vy = Math.min(this.vy + (GRAVITY + JET.lift) * dt, -JET.glide + GRAVITY * dt); // (gravity comes off below)
       this._peakY = root.position.y;
@@ -556,9 +559,10 @@ export class PlayerController {
         root.position.y = floor;
         this.vy = 0;
         this.grounded = true;
-        const fell = this._peakY - floor;
-        this._peakY = 0;
-        this.onLand?.(fell); // how far it fell (fall damage)
+        // (No harm coming down from a jetpack flight, however far: only a fall without one hurts.)
+        const fell = this._peakY - floor, jet = this._jetFlight;
+        this._peakY = 0; this._jetFlight = false;
+        this.onLand?.(jet ? 0 : fell); // how far it fell (fall damage)
         this.c.land?.(fell); // the body dips and springs back
         if (this.dead) return;
         if (!moving) this._oneShot('jump_down', 0.1, 1.6);
@@ -625,7 +629,7 @@ export class PlayerController {
     if (this.busy) return;
     const { clip, timeScale: scale } = locomotionClip({
       grounded: this.grounded, vy: this.thrust ? 0 : this.vy, current: c.currentName, moving, gait, dir: dirName, crouched: this.crouched,
-      aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n),
+      aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden),
     });
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: scale });
     this.state = this.reloading ? this.reloading : clip;
