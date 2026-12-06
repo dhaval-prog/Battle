@@ -50,10 +50,8 @@ const ICONS = `
   <linearGradient id="snStep" gradientUnits="userSpaceOnUse" x1="-100" x2="100" y1="0" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".8"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
   <radialGradient id="snFlash"><stop offset="0" stop-color="#fff"/><stop offset=".35" stop-color="#ffe2b0"/><stop offset=".7" stop-color="#ff6a2a" stop-opacity=".55"/><stop offset="1" stop-color="#ff3a10" stop-opacity="0"/></radialGradient>
   <filter id="snSoft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
-  <g id="snBurst">
-    <circle r="9" fill="url(#snFlash)"/>
-    <path d="M0-10 1.1-2.2 7-7 2.2-1.1 10 0 2.2 1.1 7 7 1.1 2.2 0 10-1.1 2.2-7 7-2.2 1.1-10 0-2.2-1.1-7-7-1.1-2.2Z" fill="#fff" opacity=".95"/>
-    <circle r="1.8" fill="#fff"/>
+  <g id="snBurst" fill="none" stroke="#fff" stroke-width="1.7" stroke-linejoin="miter" stroke-miterlimit="6">
+    <path d="M-8.5 8.5V-1.5L-10.5-9.5-4.8-4.6-2.6-11 1.1-5 5.6-10.2 5.1-2.6 10.8-5.6 6.6 1.4 10.6 3.4 4.2 4.8 7.2 8.5Z"/>
   </g>
   <g id="snFeet" fill="rgba(255,255,255,.92)">
     <g transform="translate(-4 2.4) rotate(-12) scale(.72)">
