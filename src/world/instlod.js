@@ -82,7 +82,8 @@ export class InstancedLOD {
       const d = Math.hypot(x - cp.x, y - cp.y, z - cp.z);
       if (d - r > far) continue;
       _s.center.set(x, y, z); _s.radius = r;
-      const nearPlayer = focus && Math.hypot(x - focus.x, z - focus.z) - r < shadowReach;
+      // (across the ground; from high above, e.g. dropping in, the height over its top counts too)
+      const nearPlayer = focus && Math.hypot(x - focus.x, z - focus.z, Math.max(0, focus.y - y - r)) - r < shadowReach;
       if (!_f.intersectsSphere(_s) && !nearPlayer) continue;
       const lv = this.levels[d < near || nearPlayer ? 0 : d > impostor ? imp : mid];
       lv.idx[lv.count++] = i;
