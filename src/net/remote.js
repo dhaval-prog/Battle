@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { Character } from '../player/character.js';
 import { clipScale } from '../player/locomotion.js';
 import { POSTURE, bodyHit } from './protocol.js';
+import { createWearer } from '../world/gearDrops.js';
 
 // A name tag: the text drawn once on a small canvas, shown as a sprite that always faces the camera.
 function nameTag(text) {
@@ -26,7 +27,7 @@ function nameTag(text) {
 }
 
 export class RemotePlayer {
-  // gltf: { scene (its own copy of the soldier), animations }; gear: { gun }.
+  // gltf: { scene (its own copy of the soldier), animations }; gear: { gun, load(id) → promise of a gear model }.
   constructor(gltf, gear, id, name) {
     this.id = id;
     this.c = new Character(gltf, { gun: gear.gun, quality: 'low' });
@@ -37,7 +38,18 @@ export class RemotePlayer {
     this.state = null;
     this.clip = null; this.upper = null;
     this.alive = true;
+    // What they wear, fitted to this (soldier) body when it changes; the models load once and are shared.
+    this.load = gear.load;
+    this.wearer = createWearer(this.c, 'soldier');
+    this.want = { helmet: null, armor: null };
     this.c.play('idle');
+  }
+
+  _dress(kind, id) {
+    if (this.want[kind] === id) return;
+    this.want[kind] = id;
+    if (!id) { this.wearer.take(kind); return; }
+    this.load?.(id).then((scene) => { if (this.want[kind] === id && !this.gone) this.wearer.wear(id, scene); }).catch(() => {});
   }
 
   get root() { return this.c.root; }
@@ -76,6 +88,7 @@ export class RemotePlayer {
         } else this.c.aimDir = null;
       }
       this.tag.visible = this.alive;
+      if (s.hm !== undefined) { this._dress('helmet', s.hm); this._dress('armor', s.ar); }
     }
     this.c.update(dt);
   }
@@ -88,6 +101,7 @@ export class RemotePlayer {
   }
 
   dispose(scene) {
+    this.gone = true;
     scene.remove(this.c.root);
     this.tag.material.map.dispose(); this.tag.material.dispose();
   }

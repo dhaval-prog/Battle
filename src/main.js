@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ktx2Loader } from './textures.js';
-import { createGearDrops, GEAR } from './world/gearDrops.js';
+import { createGearDrops, loadGear, GEAR } from './world/gearDrops.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
@@ -430,11 +430,11 @@ Promise.all([
     onDeath: () => toast(`Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
   setEnemyCount(settings.bots);
-  makeRemote = (id, name) => new RemotePlayer({ scene: enemyBody(), animations: gltf.animations }, { gun }, id, name);
+  makeRemote = (id, name) => new RemotePlayer({ scene: enemyBody(), animations: gltf.animations }, { gun, load: (gid) => loadGear(loader, gid) }, id, name);
   // Helmets and body armour lying around the start (world/gearDrops.js): walk up to one and tap Pick up.
   // Two rings round the start, helmets nearer, armour a little further out.
   gearDrops = createGearDrops({
-    scene, loader, hero, button: document.getElementById('pickBtn'),
+    scene, loader, hero, charId: BODY ?? 'soldier', button: document.getElementById('pickBtn'),
     groundAt: (x, z) => solids.groundAt(x, z, 5),
     places: GEAR.map((g, i) => {
       const helm = g.kind === 'helmet', k = helm ? i : i - 9, n = helm ? 9 : 6;
@@ -1850,7 +1850,7 @@ function netMessage(m) {
   }
 }
 // Each frame online: send your state, move the others, keep your health in step with the server's.
-const _onSt = { p: [0, 0, 0], f: 0, pi: 0, c: 'idle', u: null, k: 0, a: 0, g: 'tommy' };
+const _onSt = { p: [0, 0, 0], f: 0, pi: 0, c: 'idle', u: null, k: 0, a: 0, g: 'tommy', hm: null, ar: null };
 function updateOnline(dt) {
   const p = hero.root.position, up = hero.upper && !hero.upper.ending ? hero.upper.action.getClip().name : null;
   Object.assign(_onSt, {
@@ -1858,6 +1858,7 @@ function updateOnline(dt) {
     c: hero.currentName || 'idle', u: up, k: ctl.prone ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand,
     a: ctl.input.aim || ctl.input.fire ? 1 : 0, g: hero.holstered || hero.rifleGone ? null : gunInHands ?? 'tommy',
   });
+  [_onSt.hm, _onSt.ar] = gearDrops?.wornIds() ?? [null, null];
   online.update(dt, _onSt); // (dead, the server keeps you where you fell)
   // The others: made when they first show up in a snapshot, gone when they leave.
   const t = online.viewTime(), seen = new Set();

@@ -1,26 +1,71 @@
 // Helmets and body armour lying on the ground (public/models/gear/, packed by tools/pack-gear.mjs).
-// Walk up to one and a Pick up button shows; tap it and the player wears it at once (fitted to the body
-// on the spot: player/fitgear.js), with no animation. Wearing another of the same kind puts the old one
-// down where the player stands.
+// Walk up to one and a Pick up button shows; tap it and the player wears it at once, with no animation,
+// fitted to that character (player/fitprofile.js). Wearing another of the same kind puts the old one down
+// where the player stands. Other players online wear what they've picked up too (createWearer).
 import * as THREE from 'three';
-import { fitHelmet, fitArmor } from '../player/fitgear.js';
+import { fitGear } from '../player/fitprofile.js';
 import { useDualQuatSkinning } from '../player/dqskin.js';
 
 export const GEAR = [
-  // (full: it closes over the face as well; all but helmet 5, which leaves the face open)
-  ...Array.from({ length: 9 }, (_, i) => ({ id: `helmet${i + 1}`, kind: 'helmet', name: `Helmet ${i + 1}`, full: i + 1 !== 5 })),
+  ...Array.from({ length: 9 }, (_, i) => ({ id: `helmet${i + 1}`, kind: 'helmet', name: `Helmet ${i + 1}` })),
   ...Array.from({ length: 6 }, (_, i) => ({ id: `armor${i + 1}`, kind: 'armor', name: `Armor ${i + 1}` })),
 ];
+export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));
 const REACH = 1.7; // m: how close to an item the Pick up button shows
 const SIZE = { helmet: 0.3, armor: 0.62 }; // m: the item's largest side, lying on the ground
 
-// scene, loader (GLTFLoader with KTX2), groundAt(x, z), hero (player/character.js), places: [[x, z], ...]
-// (one per item, in GEAR's order), button: the Pick up button.
-export function createGearDrops({ scene, loader, groundAt, hero, places, button }) {
-  const items = []; // { def, gear (the loaded model), ground (its copy on the ground) or null when worn }
-  const worn = { helmet: null, armor: null }; // { item, mesh }
+// Each item's model, loaded once (and shared by the ground copies and everyone who wears it).
+const models = new Map();
+export function loadGear(loader, id) {
+  if (!models.has(id)) models.set(id, loader.loadAsync(`/models/gear/${id}.glb`).then((g) => g.scene));
+  return models.get(id);
+}
+
+// What a character (player/character.js; charId: its body, 'cyborg' | 'soldier') wears, and putting it on.
+export function createWearer(character, charId) {
+  const worn = { helmet: null, armor: null }; // { id, mesh }
+  const heads = (character._headMeshes ?? []).slice(); // the head's own meshes (face, eyes, hair)
+  const shown = () => {
+    // The head under the helmet: one that closes over the face hides the whole head, an open one only the
+    // hair; the helmet itself is hidden from inside the head (first person), like the face.
+    const h = worn.helmet?.mesh, under = h ? heads.filter((m) => h.userData.full || /hair/i.test(m.name)) : [];
+    character._headMeshes = heads.filter((m) => !under.includes(m)).concat(h ? [h] : []);
+    for (const m of heads) m.visible = !under.includes(m) && !character._fp;
+    if (h) h.visible = !character._fp;
+  };
+  return {
+    worn,
+    // Puts on item id (its loaded model), replacing what was worn of that kind. Returns the id taken off
+    // (null for none), or undefined if it couldn't be put on.
+    wear(id, scene) {
+      const kind = GEAR_BY_ID[id]?.kind;
+      if (!kind) return undefined;
+      const mesh = fitGear(charId, character.model, id, kind, scene);
+      if (!mesh) return undefined;
+      for (const m of [].concat(mesh.material)) useDualQuatSkinning(m);
+      const old = worn[kind];
+      old?.mesh.removeFromParent();
+      worn[kind] = { id, mesh };
+      if (kind === 'helmet') shown();
+      return old?.id ?? null;
+    },
+    take(kind) {
+      const old = worn[kind];
+      if (!old) return null;
+      old.mesh.removeFromParent();
+      worn[kind] = null;
+      if (kind === 'helmet') shown();
+      return old.id;
+    },
+  };
+}
+
+// scene, loader (GLTFLoader with KTX2), groundAt(x, z), hero (player/character.js), charId (its body),
+// places: [[x, z], ...] (one per item, in GEAR's order), button: the Pick up button.
+export function createGearDrops({ scene, loader, groundAt, hero, charId, places, button }) {
+  const items = []; // { def, gear (its model), ground (its copy on the ground) or null when worn, at }
+  const wearer = createWearer(hero, charId);
   let near = null;
-  let heads = null; // the head's own meshes (face, eyes, hair), as the character had them
 
   // The model on the ground: its largest side SIZE, upright, on the ground, a random turn.
   const putDown = (it, x, z) => {
@@ -36,49 +81,23 @@ export function createGearDrops({ scene, loader, groundAt, hero, places, button 
   };
 
   GEAR.forEach((def, i) => {
-    loader.loadAsync(`/models/gear/${def.id}.glb`).then((gltf) => {
-      const it = { def, gear: gltf.scene, ground: null, at: null };
+    loadGear(loader, def.id).then((gear) => {
+      const it = { def, gear, ground: null, at: null };
       items.push(it);
       putDown(it, places[i][0], places[i][1]);
     }).catch((e) => console.warn('gear', def.id, e));
   });
 
-  // The body's skinned meshes (not their outlines): the body itself and what carries the head.
-  const meshes = () => {
-    const all = [];
-    hero.model.traverse((o) => { if (o.isSkinnedMesh && !o.userData.outline && !o.userData.gear) all.push(o); });
-    const body = all.find((o) => /body/i.test(o.name)) ?? all[0];
-    return { body, all };
-  };
-
   function wear(it) {
-    const kind = it.def.kind, { body, all } = meshes();
-    if (!body) return;
-    // (the gear's own space: upright, facing +Z, bottom at y = 0, as packed)
-    const src = it.gear.clone();
-    src.position.set(0, 0, 0); src.rotation.set(0, 0, 0); src.scale.setScalar(1);
-    const mesh = kind === 'helmet' ? fitHelmet(body, all, src, { full: it.def.full }) : fitArmor(body, src);
-    if (!mesh) return;
-    mesh.userData.gear = true;
-    for (const m of [].concat(mesh.material)) useDualQuatSkinning(m);
-    // Off with what was worn of that kind: it goes down at the player's feet.
-    const old = worn[kind];
-    if (old) {
-      old.mesh.removeFromParent();
-      const p = hero.root.position, a = Math.random() * Math.PI * 2;
-      putDown(old.item, p.x + Math.cos(a) * 0.6, p.z + Math.sin(a) * 0.6);
-    }
+    const off = wearer.wear(it.def.id, it.gear);
+    if (off === undefined) return;
     scene.remove(it.ground);
     it.ground = null;
-    worn[kind] = { item: it, mesh };
-    if (kind === 'helmet') {
-      // The head under it: a helmet that closes over the face hides the whole head (face, eyes, hair);
-      // an open one only the hair. The helmet itself is hidden from inside the head (first person).
-      if (!heads) heads = (hero._headMeshes ?? []).slice();
-      const under = heads.filter((m) => it.def.full || /hair/i.test(m.name));
-      hero._headMeshes = heads.filter((m) => !under.includes(m)).concat(mesh);
-      for (const m of heads) m.visible = !under.includes(m) && !hero._fp;
-      mesh.visible = !hero._fp;
+    // What was worn of that kind goes down at the player's feet.
+    const old = off && items.find((x) => x.def.id === off);
+    if (old) {
+      const p = hero.root.position, a = Math.random() * Math.PI * 2;
+      putDown(old, p.x + Math.cos(a) * 0.6, p.z + Math.sin(a) * 0.6);
     }
   }
 
@@ -89,8 +108,12 @@ export function createGearDrops({ scene, loader, groundAt, hero, places, button 
 
   const label = button.querySelector('.pk-name'), icon = button.querySelector('.pk-ico');
   return {
-    worn,
     items,
+    worn: wearer.worn,
+    // The ids worn now (for other players online): [helmet, armour], null for none.
+    wornIds: () => [wearer.worn.helmet?.id ?? null, wearer.worn.armor?.id ?? null],
+    // Wears item id from the ground (tests, tools); false if it isn't lying anywhere.
+    wearId(id) { const it = items.find((x) => x.def.id === id && x.ground); if (it) wear(it); return !!it; },
     // Shows the Pick up button for the nearest item within reach.
     update(dead = false) {
       const p = hero.root.position;

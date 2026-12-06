@@ -205,3 +205,16 @@ test('room + map: a move through a wall, into a floor, or up into the air is put
   mput(r, p.id, 30, 0, 0);
   assert.deepEqual(move([30, -2.5, 0]).p, [30, 0, 0]);
 });
+
+test('room: what a player wears is checked and shared in the snapshot', () => {
+  const r = room(), { player: p } = r.join();
+  const s0 = [p.pos[0] + 1, 0, p.pos[2]];
+  r.receive(p.id, st(s0, { hm: 'helmet4', ar: 'armor6' }));
+  assert.deepEqual(r.snapshot().pl[0].slice(13), ['helmet4', 'armor6']);
+  r.tick(50);
+  r.receive(p.id, st(s0, { hm: 'helmet10', ar: '<b>' }));
+  assert.deepEqual(r.snapshot().pl[0].slice(13), [null, null]);
+  r.tick(50);
+  r.receive(p.id, st(s0, { hm: 'helmet1' }));
+  assert.deepEqual(r.snapshot().pl[0].slice(13), ['helmet1', null]);
+});
