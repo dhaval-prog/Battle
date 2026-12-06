@@ -18,8 +18,9 @@ const JUMP_SPEED = 6;
 // The jetpack (world/jetpack.js), when worn: holding Jump in the air thrusts up, while there's fuel. lift: the
 // upward pull over gravity (m/s²); up: the fastest climb (m/s); delay: how long Jump is held before it thrusts
 // (so a tap is still an ordinary jump); burn: a full tank lasts 1 / burn s; refill: on the ground, after
-// `rest` s, a full tank takes 1 / refill s; ceiling: the highest it lifts above the ground under it (m).
-export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, rest: 0.8, ceiling: 45 };
+// `rest` s, a full tank takes 1 / refill s; ceiling: the highest it lifts above the ground under it (m); glide:
+// with the tank empty, Jump held still slows a fall to this (m/s), so running dry up high isn't the end.
+export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, rest: 0.8, ceiling: 45, glide: 4 };
 const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 // Grenade throw timing in the toss animation (clip seconds): the right hand
 // reaches the belt at 0.45 s, the arm is drawn back at HOLD, lets go at RELEASE.
@@ -398,6 +399,10 @@ export class PlayerController {
       this.fuel = Math.max(0, this.fuel - JET.burn * dt);
       this._peakY = root.position.y;
       this.thrust = 1;
+    } else if (this.jetpack && !this.grounded && this._jetHeld >= JET.delay && !this.busy && this.vy < -JET.glide) {
+      this.vy = Math.min(this.vy + (GRAVITY + JET.lift) * dt, -JET.glide + GRAVITY * dt); // (gravity comes off below)
+      this._peakY = root.position.y;
+      this.thrust = 0.3; // sputtering
     }
     if (this.grounded) { this._restT += dt; if (this._restT > JET.rest) this.fuel = Math.min(1, this.fuel + JET.refill * dt); }
     else this._restT = 0;
