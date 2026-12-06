@@ -483,7 +483,7 @@ export class PlayerController {
     this._moving = moving; this._gait = gait; this._dir = dirName; // for startGrenade (a throw on the run)
     if (this.busy) return;
     const { clip, timeScale: scale } = locomotionClip({
-      grounded: this.grounded, vy: this.vy, current: c.currentName, moving, gait, dir: dirName, crouched: this.crouched,
+      grounded: this.grounded, vy: this.thrust ? 0 : this.vy, current: c.currentName, moving, gait, dir: dirName, crouched: this.crouched,
       aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n),
     });
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: scale });
