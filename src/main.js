@@ -1495,10 +1495,12 @@ const camHeight = new CameraHeight();
 // Which shoulder the camera looks over (T, or the shoulder button): the player stands left of the
 // crosshair (right shoulder, as usual) or right of it, to look round a corner on the left.
 const shoulder = new Shoulder();
-const shoulderEl = document.querySelector('[data-act="shoulder"] .sw-txt');
+const shoulderEl = document.querySelector('[data-act="shoulder"]');
+const showShoulder = () => shoulderEl?.classList.toggle('left', shoulder.want < 0); // (the hand points to the side the camera looks over)
+showShoulder();
 function switchShoulder() {
   shoulder.toggle();
-  if (shoulderEl) shoulderEl.textContent = shoulder.want > 0 ? 'R' : 'L';
+  showShoulder();
 }
 
 // Where the player stands, at the top centre: X, height Y, Z (metres) and the way they face
