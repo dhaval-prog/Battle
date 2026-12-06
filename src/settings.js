@@ -9,7 +9,7 @@ const KEY = 'battle.settings';
 // turning speed while aiming (share of the normal speed); aimView: 'sight'
 // (first person through the red dot) | 'shoulder' (zoom behind the player);
 // dotColor: 'red' | 'green' | 'yellow'; sight: on the rifle, 'red' (red dot) | '4x';
-// character: the player's body, 'cyborg' | 'soldier' | 'rock' | 'twin'; lookSens: turning speed (1 = as before);
+// character: the player's body, 'cyborg' | 'soldier'; lookSens: turning speed (1 = as before);
 // lookAccel: on phones, quick flicks turn further than slow drags (ui/touchmath.js); scopeSens: turning speed
 // looking down the 4x scope (share of the normal speed; null = matched to the zoom, see SCOPE_MATCH).
 // bots: how many CPU soldiers come for you (1 to 3).
@@ -21,7 +21,7 @@ const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.
 if (saved.layout && !saved.layouts) saved.layouts = [saved.layout, {}, {}];
 delete saved.layout;
-if (saved.character === 'swat') delete saved.character; // the S.W.A.T. character is gone
+if (['swat', 'rock', 'twin'].includes(saved.character)) delete saved.character; // the S.W.A.T., the Rock and the Twin are gone
 export const settings = { ...defaults, ...saved };
 if (!Array.isArray(settings.layouts) || settings.layouts.length !== 3) settings.layouts = [{}, {}, {}];
 settings.slot = Math.min(2, Math.max(0, settings.slot | 0));
