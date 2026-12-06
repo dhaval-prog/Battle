@@ -1091,6 +1091,49 @@ const vitals = new Vitals();
 const hud = createHud();
 let gearDrops = null; // helmets and armour on the ground (world/gearDrops.js)
 let jetFx = 0; // the jetpack's flames, easing after the thrust (0-1)
+// The jetpack's smoke (fx/explosion.js smoke: soft, lit puffs). While it thrusts, a thin grey trail from each
+// nozzle, pushed down by the exhaust and left hanging in the air behind; near the ground the blast also kicks
+// up dust round the feet. When the flame cuts out (let go, or the tank runs dry) each nozzle coughs a thicker,
+// darker puff that rolls out and drifts off on the wind.
+const jet = { acc: 0, was: 0, at: [new THREE.Vector3(), new THREE.Vector3()] };
+function jetSmoke(pack, dt) {
+  const on = ctl.thrust, noz = pack.userData.flames.map((f, i) => { const v = f.parent.getWorldPosition(jet.at[i]); v.y -= 0.06; return v; });
+  if (on > 0) {
+    jet.acc += dt * (on >= 1 ? 26 : 10); // puffs a second, per nozzle
+    for (; jet.acc >= 1; jet.acc--) for (const at of noz) {
+      effects.smoke.spawn({
+        pos: at.clone().add(new THREE.Vector3(rand(-0.03, 0.03), -rand(0.25, 0.45) * on, rand(-0.03, 0.03))),
+        vel: new THREE.Vector3(rand(-0.35, 0.35), -rand(2.2, 3.4) * on, rand(-0.35, 0.35)),
+        drag: 2.4, gravity: -0.12, size: rand(0.12, 0.2), size1: rand(0.7, 1.1), grow: 0.45, life: rand(1.4, 2.2),
+        frame0: 4, frame1: 56, color: [0.72, 0.71, 0.69], color1: [0.84, 0.84, 0.83], alpha: 0.22 * on, fadeIn: 0.06, fadeOut: 0.65,
+        wind: 0.5, spin: rand(-0.8, 0.8),
+      });
+    }
+    // Close over the ground the blast stirs up dust in a ring round the feet.
+    const p = hero.root.position, floor = solids.ground(p.x, p.z, p.y), h = p.y - floor;
+    if (h < 2.5 && Math.random() < dt * 30 * (1 - h / 2.5)) {
+      const a = Math.random() * Math.PI * 2, sp = rand(2, 3.5);
+      effects.smoke.spawn({
+        pos: new THREE.Vector3(p.x + Math.cos(a) * 0.3, floor + 0.08, p.z + Math.sin(a) * 0.3),
+        vel: new THREE.Vector3(Math.cos(a) * sp, rand(0.2, 0.5), Math.sin(a) * sp),
+        drag: 2.2, gravity: 0.02, size: rand(0.25, 0.35), size1: rand(1.1, 1.6), grow: 0.4, life: rand(1.2, 1.8),
+        frame0: 8, frame1: 50, color: [0.58, 0.54, 0.47], color1: [0.7, 0.67, 0.6], alpha: 0.3, fadeIn: 0.06, fadeOut: 0.6, wind: 0.3, spin: rand(-0.6, 0.6),
+      });
+    }
+  } else jet.acc = 0;
+  if (jet.was > 0 && on === 0) { // the flame went out: a last, darker puff from each nozzle
+    for (const at of noz) for (let i = 0; i < 7; i++) {
+      effects.smoke.spawn({
+        pos: at.clone().add(new THREE.Vector3(rand(-0.05, 0.05), -rand(0, 0.15), rand(-0.05, 0.05))),
+        vel: new THREE.Vector3(rand(-0.6, 0.6), rand(-1.2, 0.1), rand(-0.6, 0.6)),
+        drag: 1.8, gravity: -0.18, size: rand(0.16, 0.26), size1: rand(0.9, 1.4), grow: 0.35, life: rand(2.2, 3.2),
+        frame0: 2, frame1: 60, color: [0.42, 0.41, 0.4], color1: [0.66, 0.66, 0.65], alpha: rand(0.32, 0.42), fadeIn: 0.04, fadeOut: 0.7,
+        wind: 0.7, spin: rand(-0.5, 0.5), delay: i * 0.025,
+      });
+    }
+  }
+  jet.was = on;
+}
 const fuelEl = document.getElementById('fuel'), fuelBar = fuelEl.querySelector('i');
 const HEAL_TIME = 4; // s to put on a bandage
 const HEAL_HP = 15;
@@ -1718,6 +1761,7 @@ function updatePlay(dt) {
   ctl.jetpack = !!pack;
   jetFx += ((ctl.thrust ?? 0) - jetFx) * (1 - Math.exp(-(ctl.thrust ? 18 : 10) * dt));
   setFlames(pack, jetFx, performance.now() / 1000);
+  if (pack) jetSmoke(pack, dt);
   jetSound(paused ? 0 : jetFx);
   fuelEl.classList.toggle('show', !!pack);
   if (pack) {
