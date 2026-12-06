@@ -4,8 +4,9 @@
 import * as THREE from 'three';
 import { useDualQuatSkinning } from './dqskin.js';
 
-const OUTLINE = 0.014; // outline thickness (m)
+const OUTLINE = 0.005; // outline thickness (m): a thin line
 const FINE = /hair|eye|lash|brow/i; // thin cards cut out by their texture
+const HEAD = /head|face|eye|hair|lash|brow|teeth|tongue/i; // the head and face keep the model's own look
 
 // Colour from a smaller mip (detail smoothed away); the cut-out edges (hair, lashes) from the full one.
 const CEL_MAP = /* glsl */`
@@ -59,11 +60,11 @@ function outlineMaterial(skinned, width) {
   return m;
 }
 
-// Turns everything under root to the cartoon look.
-export function cartoon(root) {
+// Turns everything under root to the cartoon look, except the head and face (keep: meshes left as they are).
+export function cartoon(root, { keep = HEAD } = {}) {
   const meshes = [], _s = new THREE.Vector3();
   root.updateMatrixWorld(true);
-  root.traverse((o) => { if (o.isMesh && !o.userData.outline && !o.userData.cartoon) meshes.push(o); });
+  root.traverse((o) => { if (o.isMesh && !o.userData.outline && !o.userData.cartoon && !keep.test(o.name)) meshes.push(o); });
   for (const o of meshes) {
     // Only lit, solid surfaces: glass, the muzzle flash and other glowing or see-through things keep their look.
     const mats = [].concat(o.material);
