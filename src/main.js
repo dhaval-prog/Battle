@@ -1473,7 +1473,7 @@ let camUp = 0; // how far above the head the camera's pivot is (eased)
 // pubg: the classic battle-royale third person: well back and above, the player low and left of the
 // crosshair, with a wide view of the ground ahead.
 const CAMERAS = {
-  pubg: { dist: 2.75, side: 0.55, up: 0.32, aimIn: 1.15 },
+  pubg: { dist: 1.8, side: 0.36, up: 0.05, aimIn: 0.75 },
   shoulder: { dist: 1.5, side: 0.42, up: 0, aimIn: 0.3 },
   centre: { dist: 1.5, side: 0, up: 0, aimIn: 0.3 },
 };

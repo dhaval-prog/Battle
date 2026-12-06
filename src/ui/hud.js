@@ -24,8 +24,20 @@ export function createHud() {
       const l = document.createElementNS(NS, 'line');
       l.setAttribute('x1', (c * 86).toFixed(2)); l.setAttribute('y1', (sn * 86).toFixed(2));
       l.setAttribute('x2', (c * 98).toFixed(2)); l.setAttribute('y2', (sn * 98).toFixed(2));
-      l.setAttribute('stroke-width', (92 * step * 0.55).toFixed(2));
+      l.setAttribute('stroke-width', (92 * step * 0.5).toFixed(2));
+      // (bright and full at the first rounds, fading toward the last, as the light runs out along the curve)
+      l.style.setProperty('--f', (1 - (i / Math.max(1, n - 1)) * 0.62).toFixed(2));
       arcTicks.appendChild(l);
+    }
+    // A dust of sparks drifting off the bright end.
+    for (let i = 0; i < 26; i++) {
+      const a = Math.PI / 2 - Math.random() ** 1.6 * (Math.PI / 2) * 0.55, r = 92 + (Math.random() - 0.5) * 26;
+      const d = document.createElementNS(NS, 'circle');
+      d.setAttribute('cx', (Math.cos(a) * r).toFixed(1)); d.setAttribute('cy', (Math.sin(a) * r).toFixed(1));
+      d.setAttribute('r', (0.5 + Math.random() * 0.8).toFixed(2));
+      d.style.animationDelay = `${(-Math.random() * 2.4).toFixed(2)}s`;
+      d.classList.add('spark');
+      arcTicks.appendChild(d);
     }
   };
   // Inventory slots (guns, grenades, first aid) over the health bar.
@@ -95,7 +107,7 @@ export function createHud() {
       if (arc) {
         const n = v.magSize ?? MAG;
         if (n !== arcN) buildArc(n);
-        if (v.mag !== arcLit) { arcLit = v.mag; arcTicks.childNodes.forEach((l, i) => l.classList.toggle('on', i < v.mag)); }
+        if (v.mag !== arcLit) { arcLit = v.mag; arcTicks.childNodes.forEach((l, i) => i < arcN && l.classList.toggle('on', i < v.mag)); }
         arc.classList.toggle('low', v.mag > 0 && v.mag <= n * 0.3);
         arc.classList.toggle('empty', v.mag === 0);
         arc.classList.toggle('reloading', s.reloadP != null);
