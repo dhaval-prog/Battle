@@ -114,6 +114,7 @@ export class Enemy {
     this.coverAgain = 0; // s before it looks for cover again
     this.hitT = 0; // s since it was last hit
     this.lastFrom = null; this.lastBy = null;
+    this.ctl.chute = null; this.dropTo = null; this.canopy?.userData.open(0);
   }
 
   // The player's shot along dir (normalised) from `from`, within max: { t, head } if it hits the body.
@@ -187,6 +188,9 @@ export class Enemy {
     if (ctl.dead) {
       this.deadT += dt;
       if (this.deadT > RESPAWN && active && this.o.respawn !== false) this.spawn();
+    } else if (ctl.chute) { // dropping in: steer for where it means to land (dropTo), then on as usual
+      const t = this.dropTo;
+      if (t && Math.hypot(t.x - p.x, t.z - p.z) > 2) { this.yaw = Math.atan2(t.x - p.x, t.z - p.z); inp.moveY = 1; }
     } else if (active && player.alive) this._think(dt, player);
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {

@@ -41,6 +41,7 @@ import { createMaps, bearingOf } from './ui/minimap.js';
 import { SafeZone } from './game/zone.js';
 import { LootField, rollLoot, ITEMS } from './game/loot.js';
 import { pickSpawns, roamGoal, ordinal, chooseTarget } from './game/match.js';
+import { Chute, DROP, makeCanopy } from './game/drop.js';
 import { makeZoneWall } from './game/zonewall.js';
 import { createHud } from './ui/hud.js';
 import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
@@ -1248,9 +1249,40 @@ function startMatch() {
     e.spawn({ x: s.x, z: s.z, facing: s.facing, name: s.district });
     enemies.push(e); scene.add(e.root);
   }
+  // The drop-in: everyone hangs high over their start for the countdown, then falls and steers in
+  // (game/drop.js). The soldiers aim for open ground near their start (not a roof).
+  const lift = (root, c, extra) => { root.position.y += DROP.height + extra; c.grounded = false; c.vy = 0; c.chute = new Chute(); };
+  lift(hero.root, ctl, 0);
+  if (hero.armed) hero.holster(true); // (the gun on the back for the drop: Fire takes it out once down)
+  pitch = 0.75; // looking down at the map, to pick where to land
+  enemies.forEach((e) => { e.dropTo = openGroundNear(e.root.position.x, e.root.position.z); lift(e.root, e.ctl, rand(-6, 6)); });
+  match.phase = 'countdown'; match.count = COUNTDOWN;
   brHud.classList.remove('hidden'); brZone.classList.remove('hidden');
   updateMatchHud();
-  toast(`Battle royale: ${brSize} players. Find weapons' ammo, armour and first aid in the buildings; stay inside the blue circle. Last one standing wins.`, 6500);
+  toast(`Battle royale: ${brSize} players. Steer your drop with the move controls; Jump opens the canopy early. Find ammo, armour and first aid in the buildings; stay inside the blue circle. Last one standing wins.`, 7000);
+}
+const COUNTDOWN = 5; // s before the drop
+const brCount = document.getElementById('brCount');
+// Open ground (no roof, no water) near (x, z): where a soldier aims to land (in the old forest, anywhere).
+function openGroundNear(x, z) {
+  for (let r = 0; r <= 40; r += 4) {
+    for (let k = 0, n = r ? 12 : 1; k < n; k++) {
+      const a = (k / n) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (!RIDGE.insidePlay(px, pz) || RIDGE.inWater(px, pz)) continue;
+      if (onField(px, pz) || Math.abs(solids.groundAt(px, pz, 200) - RIDGE.heightAt(px, pz)) < 0.3) return { x: px, z: pz }; // (the forest's ground is its own: any spot there; a soldier on a roof walks off it)
+    }
+  }
+  return { x, z };
+}
+let heroCanopy = null;
+// The canopies: shown over whoever is under one.
+function updateCanopies() {
+  if (!heroCanopy) hero.root.add(heroCanopy = makeCanopy());
+  heroCanopy.userData.open(ctl.chute?.opened ? ctl.chute.openT : 0);
+  for (const e of enemies) {
+    if (!e.canopy) e.root.add(e.canopy = makeCanopy());
+    e.canopy.userData.open(e.ctl.chute?.opened ? e.ctl.chute.openT : 0);
+  }
 }
 const aliveCount = () => enemies.filter((e) => !e.dead).length + (ctl?.dead ? 0 : 1);
 function matchKill(e) {
@@ -1279,7 +1311,8 @@ function endMatch() {
   loot.clear();
   maps.setZone(null);
   zoneWall.update(0, null);
-  brHud.classList.add('hidden'); brZone.classList.add('hidden'); resultEl.classList.add('hidden');
+  brHud.classList.add('hidden'); brZone.classList.add('hidden'); resultEl.classList.add('hidden'); brCount.classList.add('hidden');
+  ctl.chute = null; heroCanopy?.userData.open(0);
   while (enemies.length) scene.remove(enemies.pop().root);
   setEnemyCount(settings.bots);
   vitals.reset(); gunInHands = null; hud.reset();
@@ -1293,8 +1326,28 @@ function updateMatchHud() {
 }
 function updateMatch(dt) {
   const z = match.zone, p = hero.root.position;
-  if (!match.over) match.t += dt;
-  z.update(dt);
+  updateCanopies();
+  // The countdown (everyone hanging still), then the drop; the zone's clock starts with the drop.
+  if (match.phase === 'countdown') {
+    match.count -= dt;
+    const n = Math.ceil(match.count);
+    if (brCount.dataset.n !== String(n)) {
+      brCount.dataset.n = n; brCount.classList.remove('hidden');
+      brCount.innerHTML = n > 0 ? `<b>${n}</b><span>Drop in: steer with the move controls · Jump opens the canopy</span>` : '<b>GO</b>';
+      if (n > 0) play('click', { volume: 0.4, rate: 0.9 });
+    }
+    if (match.count <= 0) {
+      match.phase = 'drop';
+      ctl.chute?.release();
+      for (const e of enemies) e.ctl.chute?.release();
+      play('click', { volume: 0.6, rate: 1.3 }); buzz(20);
+      setTimeout(() => { if (match?.phase !== 'countdown') brCount.classList.add('hidden'); }, 900);
+    }
+  }
+  if (match.phase !== 'countdown') {
+    if (!match.over) match.t += dt;
+    z.update(dt);
+  }
   maps.setZone({ cur: z.cur, next: z.done ? null : z.next });
   zoneWall.update(dt, z.cur, camera.position);
   // Outside: health lost every second (blue edge on the screen meanwhile).

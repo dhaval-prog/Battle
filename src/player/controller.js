@@ -57,6 +57,7 @@ export class PlayerController {
     this.healing = null; // { t, dur } while putting on a bandage
     this.vitals = null; // ammo (set by the game); without it the rifle never runs dry
     this._peakY = 0; // highest point of the current jump or fall
+    this.chute = null; // the drop-in (game/drop.js Chute): falling and steering under it, no shooting
     this.fireTimer = 0;
     this.facing = 0; // yaw of the character
     this.state = '';
@@ -257,6 +258,10 @@ export class PlayerController {
       if (this.prone) this._getUp(true);
       else if (this.grounded) this.crouched = !this.crouched;
     }
+    if (this.chute) { // (in the air: Jump opens the canopy; nothing to shoot or throw with)
+      if (inp.jump) this.chute.pull();
+      inp.jump = inp.fire = inp.aim = inp.grenade = inp.crouch = inp.prone = inp.reload = false;
+    }
     if (inp.jump && this.prone) { inp.jump = false; this._getUp(false); }
     if (inp.jump) {
       inp.jump = false;
@@ -357,7 +362,7 @@ export class PlayerController {
       this._dirIdx = pickDir(this._dirIdx ?? null, Math.atan2(Math.sin(ang), Math.cos(ang)));
       dirName = DIRS[this._dirIdx];
       const aimSide = gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && this.c.has('strafe_aim_' + dirName);
-      const speed = runToss ? RUN_TOSS.speed : (aimSide ? AIM_STRAFE.speed : SPEED[gait]) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
+      const speed = this.chute ? this.chute.speed : runToss ? RUN_TOSS.speed : (aimSide ? AIM_STRAFE.speed : SPEED[gait]) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
       this.solids?.push(root.position, this.crouched);
@@ -379,13 +384,17 @@ export class PlayerController {
     }
     if (!this.grounded) {
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
-      this.vy -= GRAVITY * dt;
+      if (this.chute) {
+        this.vy = this.chute.step(dt, root.position.y - floor).vy;
+        this._peakY = root.position.y; // (it comes down softly: no fall damage)
+      } else this.vy -= GRAVITY * dt;
       root.position.y += this.vy * dt;
       this._peakY = Math.max(this._peakY, root.position.y);
       if (root.position.y <= floor) {
         root.position.y = floor;
         this.vy = 0;
         this.grounded = true;
+        if (this.chute) { const ch = this.chute; this.chute = null; this._peakY = floor; this.onChuteLand?.(ch); }
         const fell = this._peakY - floor;
         this._peakY = 0;
         this.onLand?.(fell); // how far it fell (fall damage)

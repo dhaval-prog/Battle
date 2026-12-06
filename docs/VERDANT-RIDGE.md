@@ -139,7 +139,6 @@ Everything solid is added to `Solids`, so the player, camera, bullets, grenades 
 ### 4.1 Not yet (plan)
 
 - **Online battle royale.** The Durable Object (`server/`) would own the seed, run `SafeZone` (pure, so the same file) and `rollLoot`, rule on pickups (first claim wins) and apply zone damage. Clients would only draw. The server also needs the map's collision for its hit checks (today it trusts wall distance from the shooter).
-- **A pre-match countdown and a jump or drop-in.**
 
 ## 5. Phase 5: far trees and soldiers fighting each other
 
@@ -173,4 +172,19 @@ Draw calls are unchanged (one more per tree kind in view). On the Low distances 
 
 - A soldier that can't see its target only goes to where it last knew it to be. It should circle round cover or switch to someone it can see.
 - No cross-fade at the impostor switch.
-- Next: a match countdown with a drop-in, then weapon kinds (AR, SMG, shotgun, sniper, pistol) with impact effects per surface.
+- Next: weapon kinds (AR, SMG, shotgun, sniper, pistol) with impact effects per surface.
+
+## 6. Phase 6: countdown and drop-in (`src/game/drop.js`)
+
+- **Countdown:** a match starts with everyone hanging 110 m over their start (soldiers ±6 m) for 5 s. A big number counts down, with the hint "steer with the move controls · Jump opens the canopy", then GO. The camera starts looking down at the map, and the gun is put away (Fire takes it out once you're down). The zone's clock starts at GO.
+- **Drop:** free fall settles at 28 m/s while you steer at 14 m/s. The canopy opens by itself 40 m above whatever is below, or earlier with Jump. Under it you come down at 5.5 m/s and steer at 9 m/s. You land with no fall damage. From the default height you can reach about 100 m across, so where you land is a real choice. There's no shooting, throwing or healing in the air.
+- **Soldiers** drop the same way and steer for open ground near their start (no roof or water; `openGroundNear`). They fight once they land.
+- **Canopy:** made in code, a ribbed, striped dome with eight lines. It is one shared geometry and material, unfolds over half a second, and casts a shadow.
+- **Code:** `Chute` is pure and tested (`tests/drop.test.mjs`: held still, opens by itself near the ground, lands at canopy speed, an early pull takes longer and goes further, reach). PlayerController reads `ctl.chute` for the fall speed and steering speed, blocks firing and throwing, takes Jump as the pull, and keeps the fall height at zero.
+- **Browser check (8-player match):**
+  - Hanging still through the count; GO at 5 s.
+  - Holding forward carried you 55 m.
+  - The canopy opened at 36 m over the ground and you landed at 5.5 m/s with 100 HP.
+  - All 7 soldiers landed 1.7–2.2 m from their targets, at full health.
+  - Zone clock 70 → 69.4 s at GO.
+- **Not done:** there is no skydiving animation clip, so the body falls in the jump pose. No aircraft: everyone starts over their own spot.
