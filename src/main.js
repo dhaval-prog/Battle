@@ -1117,7 +1117,7 @@ function jetSwap(def) {
 }
 // The jetpack's smoke (fx/explosion.js smoke: soft, lit puffs), white. While it thrusts, a thin trail from each
 // nozzle, pushed down by the exhaust and left hanging in the air behind; near the ground the blast also kicks
-// up dust round the feet. When the flame cuts out (let go, or the tank runs dry) each nozzle coughs a thicker
+// up dust round the feet. When the flame cuts out (let go, or the tank runs dry) each nozzle lets out a small
 // white puff that rolls out and drifts off on the wind.
 const jet = { acc: 0, was: 0, at: [new THREE.Vector3(), new THREE.Vector3()] };
 function jetSmoke(pack, dt) {
@@ -1146,12 +1146,12 @@ function jetSmoke(pack, dt) {
     }
   } else jet.acc = 0;
   if (jet.was > 0 && on === 0) { // the flame went out: a last, darker puff from each nozzle
-    for (const at of noz) for (let i = 0; i < 9; i++) {
+    for (const at of noz) for (let i = 0; i < 4; i++) {
       effects.smoke.spawn({
         pos: at.clone().add(new THREE.Vector3(rand(-0.05, 0.05), -rand(0, 0.15), rand(-0.05, 0.05))),
         vel: new THREE.Vector3(rand(-0.6, 0.6), rand(-1.2, 0.1), rand(-0.6, 0.6)),
-        drag: 1.8, gravity: -0.18, size: rand(0.2, 0.3), size1: rand(1.1, 1.7), grow: 0.35, life: rand(2.4, 3.4),
-        frame0: 2, frame1: 60, color: [1.7, 1.7, 1.72], color1: [1.9, 1.9, 1.92], alpha: rand(0.85, 0.95), fadeIn: 0.04, fadeOut: 0.7,
+        drag: 1.8, gravity: -0.18, size: rand(0.14, 0.2), size1: rand(0.6, 0.9), grow: 0.35, life: rand(1.3, 1.9),
+        frame0: 2, frame1: 60, color: [1.7, 1.7, 1.72], color1: [1.9, 1.9, 1.92], alpha: rand(0.55, 0.7), fadeIn: 0.04, fadeOut: 0.7,
         wind: 0.7, spin: rand(-0.5, 0.5), delay: i * 0.025,
       });
     }
