@@ -77,11 +77,11 @@ localStorage.setItem(LOAD_KEY, String(Date.now()));
 const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
-// The player's body (Settings > Player): the cyborg (the default), the soldier, the Rock or the Twin. The
-// others play the soldier's animations (tools/pack-character.mjs) (the CPU soldiers stay the soldier).
+// The player's body (Settings > Player): the cyborg (the default) or the soldier. The cyborg plays the
+// soldier's animations (tools/pack-character.mjs) (the CPU soldiers stay the soldier).
 // The cyborg's shorts: blue (its own are black). The band is on its rest pose, in cm: waist to just above the knees.
 const CYBORG_PANTS = { color: 0x2456b8, y0: 49, y1: 104 };
-const BODY = ['cyborg', 'rock', 'twin'].includes(settings.character) ? settings.character : null;
+const BODY = settings.character === 'cyborg' ? settings.character : null;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75, Low 1. Medium starts at
 // 1.5; on every profile the PerformanceManager (below) moves it to hold the frame rate.
