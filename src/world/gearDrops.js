@@ -7,7 +7,8 @@ import { fitGear, characterMeshes, headUnderHelmet } from '../player/fitprofile.
 import { useDualQuatSkinning } from '../player/dqskin.js';
 
 export const GEAR = [
-  ...Array.from({ length: 9 }, (_, i) => ({ id: `helmet${i + 1}`, kind: 'helmet', name: `Helmet ${i + 1}` })),
+  // (helmets 1, 4, 5, 7 and 9 of the release were taken out; the ids of the others stay as they were)
+  ...[2, 3, 6, 8].map((n, i) => ({ id: `helmet${n}`, kind: 'helmet', name: `Helmet ${i + 1}` })),
   ...Array.from({ length: 6 }, (_, i) => ({ id: `armor${i + 1}`, kind: 'armor', name: `Armor ${i + 1}` })),
 ];
 export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));

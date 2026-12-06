@@ -119,13 +119,12 @@ test('gear fit: armour is skinned to the torso only', () => {
 test('gear fit: profiles layer: defaults, then character, then item, then the pair', () => {
   CHARACTER_FIT.testbody = { helmet: { gap: 0.05 } };
   GEAR_FIT.testhelm = { helmet: { gap: 0.07, head: 'hide' } };
-  assert.equal(fitProfile('testbody', 'helmet1', 'helmet').gap, 0.05);
+  assert.equal(fitProfile('testbody', 'helmet2', 'helmet').gap, 0.05);
   assert.equal(fitProfile('testbody', 'testhelm', 'helmet').gap, 0.07);
   PAIR_FIT['testbody|testhelm'] = { helmet: { gap: 0.09 } };
   const p = fitProfile('testbody', 'testhelm', 'helmet');
   assert.equal(p.gap, 0.09); assert.equal(p.head, 'hide'); assert.deepEqual(p.ease, FIT_DEFAULTS.helmet.ease);
-  assert.equal(fitProfile('soldier', 'helmet5', 'helmet').push, true);
-  assert.equal(fitProfile('soldier', 'helmet1', 'helmet').head, 'cut');
+    assert.equal(fitProfile('soldier', 'helmet2', 'helmet').head, 'cut');
   delete CHARACTER_FIT.testbody; delete GEAR_FIT.testhelm; delete PAIR_FIT['testbody|testhelm'];
 });
 

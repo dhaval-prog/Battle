@@ -45,11 +45,10 @@ export const CHARACTER_FIT = {
   cyborg: {},
   soldier: {},
 };
-// Per item (by its id: 'helmet1', 'armor3', ...).
+// Per item (by its id: 'helmet2', 'armor3', ...).
 export const GEAR_FIT = {
-  helmet5: { helmet: { push: true } }, // open-faced and close to the face: kept off the skin
 };
-// Per character × item ('soldier|helmet4').
+// Per character × item ('soldier|helmet3').
 export const PAIR_FIT = {};
 
 const merge = (a, b) => {

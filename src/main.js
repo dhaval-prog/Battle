@@ -437,7 +437,7 @@ Promise.all([
     scene, loader, hero, charId: BODY ?? 'soldier', button: document.getElementById('pickBtn'),
     groundAt: (x, z) => solids.groundAt(x, z, 5),
     places: GEAR.map((g, i) => {
-      const helm = g.kind === 'helmet', k = helm ? i : i - 9, n = helm ? 9 : 6;
+      const helm = g.kind === 'helmet', n = GEAR.filter((x) => x.kind === g.kind).length, k = GEAR.filter((x, j) => j < i && x.kind === g.kind).length;
       const a = SPAWN.facing + Math.PI + (k / n) * Math.PI * 2 + (helm ? 0 : 0.5), r = helm ? 5 : 8.5;
       return [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r];
     }),
