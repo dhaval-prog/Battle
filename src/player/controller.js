@@ -243,7 +243,17 @@ export class PlayerController {
     const inp = this.input;
     const root = c.root;
     c.climbPose = null;
-    if (this.dead) { this.state = 'dead'; this.move = null; return; }
+    if (this.dead) {
+      this.state = 'dead'; this.move = null; this.thrust = 0;
+      // Killed in the air (flying, or mid-jump): the body falls to the ground.
+      if (!this.grounded) {
+        const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
+        this.vy -= GRAVITY * dt;
+        root.position.y = Math.max(floor, root.position.y + this.vy * dt);
+        if (root.position.y <= floor) { this.vy = 0; this.grounded = true; this._peakY = 0; }
+      }
+      return;
+    }
     if (this.move) {
       if (this._updateMove(dt)) {
         root.rotation.y = this.facing;
