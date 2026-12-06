@@ -34,11 +34,11 @@ function crescent(R, span, w) {
 }
 // The crackling arc: points along it pushed in and out at random, sharpest in the middle.
 function current(R, span, amp) {
-  const a = (span * Math.PI) / 180, n = 34;
+  const a = (span * Math.PI) / 180, n = 64;
   let d = '';
   for (let i = 0; i <= n; i++) {
     const t = -a + (2 * a * i) / n, fade = Math.cos(((t / a) * Math.PI) / 2);
-    const r = R + (i % 2 ? 1 : -1) * amp * fade * (0.35 + Math.random() * 0.9);
+    const r = R + (Math.random() * 2 - 1) * amp * fade;
     d += (i ? 'L' : 'M') + (Math.sin(t) * r).toFixed(1) + ' ' + (-Math.cos(t) * r).toFixed(1);
   }
   return d;
@@ -46,19 +46,21 @@ function current(R, span, amp) {
 
 const ICONS = `
 <defs>
-  <radialGradient id="snDmg" cx="50%" cy="100%" r="100%"><stop offset="0" stop-color="#ff7a5c"/><stop offset=".55" stop-color="#ff2a1a"/><stop offset="1" stop-color="#b30d06"/></radialGradient>
+  <linearGradient id="snDmg" gradientUnits="userSpaceOnUse" x1="-100" x2="100" y1="0" y2="0"><stop offset="0" stop-color="#ff2a1a" stop-opacity="0"/><stop offset=".28" stop-color="#ff3a22" stop-opacity=".45"/><stop offset=".5" stop-color="#ff6a4a"/><stop offset=".72" stop-color="#ff3a22" stop-opacity=".45"/><stop offset="1" stop-color="#ff2a1a" stop-opacity="0"/></linearGradient>
+  <linearGradient id="snStep" gradientUnits="userSpaceOnUse" x1="-100" x2="100" y1="0" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".8"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  <radialGradient id="snFlash"><stop offset="0" stop-color="#fff"/><stop offset=".35" stop-color="#ffe2b0"/><stop offset=".7" stop-color="#ff6a2a" stop-opacity=".55"/><stop offset="1" stop-color="#ff3a10" stop-opacity="0"/></radialGradient>
   <filter id="snSoft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
   <g id="snBurst">
-    <path d="M0-15 3.6-6.2 12.8-9.7 7.6-1.6 15.2 3.6 5.9 4.4 6.9 13.6 0 7.4-6.9 13.6-5.9 4.4-15.2 3.6-7.6-1.6-12.8-9.7-3.6-6.2Z" fill="#fff" stroke="#2a0a05" stroke-width="2.2" stroke-linejoin="round"/>
-    <path d="M0-8.5 2.1-3.4 7.4-5.3 4.3-.8 8.4 2.2 3.3 2.5 3.8 7.5 0 4.1-3.8 7.5-3.3 2.5-8.4 2.2-4.3-.8-7.4-5.3-2.1-3.4Z" fill="#ff5a1f"/>
-    <path d="M0-4 1 -1.4 3.6-2.4 2-.2 4 1.2 1.5 1.3 1.6 3.6 0 2-1.6 3.6-1.5 1.3-4 1.2-2-.2-3.6-2.4-1-1.4Z" fill="#ffe14a"/>
+    <circle r="9" fill="url(#snFlash)"/>
+    <path d="M0-10 1.1-2.2 7-7 2.2-1.1 10 0 2.2 1.1 7 7 1.1 2.2 0 10-1.1 2.2-7 7-2.2 1.1-10 0-2.2-1.1-7-7-1.1-2.2Z" fill="#fff" opacity=".95"/>
+    <circle r="1.8" fill="#fff"/>
   </g>
-  <g id="snFeet" fill="#fff" stroke="rgba(15,25,35,.6)" stroke-width=".9">
-    <g transform="translate(-5.2 3) rotate(-12)">
+  <g id="snFeet" fill="rgba(255,255,255,.92)">
+    <g transform="translate(-4 2.4) rotate(-12) scale(.72)">
       <path d="M0-9.5c3.4 0 4.6 3 4.3 6.4-.3 3-1.6 4.6-1.6 6.4H-2.7c0-1.8-1.6-3.4-1.8-6.4C-4.7-6.5-3.4-9.5 0-9.5z"/>
       <path d="M-2.6 5h5.2v2.6c0 1.6-1.2 2.6-2.6 2.6S-2.6 9.2-2.6 7.6z"/>
     </g>
-    <g transform="translate(5.2 -3) rotate(12)">
+    <g transform="translate(4 -2.4) rotate(12) scale(.72)">
       <path d="M0-9.5c3.4 0 4.6 3 4.3 6.4-.3 3-1.6 4.6-1.6 6.4H-2.7c0-1.8-1.6-3.4-1.8-6.4C-4.7-6.5-3.4-9.5 0-9.5z"/>
       <path d="M-2.6 5h5.2v2.6c0 1.6-1.2 2.6-2.6 2.6S-2.6 9.2-2.6 7.6z"/>
     </g>
@@ -75,8 +77,13 @@ export function createSense(camera, layer = document.body) {
     W = innerWidth; H = innerHeight; cx = W / 2; cy = H * 0.45;
     R = Math.min(W * 0.27, H * 0.4);
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-    shapes.dmg = crescent(R, SPAN.dmg, 9);
-    shapes.step = crescent(R, SPAN.step, 7);
+    shapes.dmg = crescent(R, SPAN.dmg, 4.5);
+    shapes.step = crescent(R, SPAN.step, 3.5);
+    // (the fades along each arc run across its width, in the arc's own frame)
+    for (const [id, k] of [['snDmg', 'dmg'], ['snStep', 'step']]) {
+      const w = Math.sin((SPAN[k] * Math.PI) / 180) * (R + 6), gr = svg.querySelector('#' + id);
+      gr.setAttribute('x1', -w); gr.setAttribute('x2', w);
+    }
     for (const m of marks.values()) if (m.kind !== 'gun') m.arc.setAttribute('d', shapes[m.kind]);
   };
   const marks = new Map(); // key -> mark
@@ -91,7 +98,7 @@ export function createSense(camera, layer = document.body) {
       let glow = null;
       if (kind === 'gun') glow = el('path', { class: 'glow' }, turn);
       if (kind === 'step') el('path', { class: 'smoke', d: shapes.step, filter: 'url(#snSoft)' }, turn);
-      const arc = el('path', { class: 'arc', d: kind === 'gun' ? '' : shapes[kind], ...(kind === 'dmg' ? { fill: 'url(#snDmg)' } : {}) }, turn);
+      const arc = el('path', { class: 'arc', d: kind === 'gun' ? '' : shapes[kind], ...(kind === 'dmg' ? { fill: 'url(#snDmg)' } : kind === 'step' ? { fill: 'url(#snStep)' } : {}) }, turn);
       const icon = el('use', { href: kind === 'step' ? '#snFeet' : '#snBurst' }, g);
       m = { kind, g, turn, arc, glow, icon, pos: new THREE.Vector3(), life: 0, max: 0, t: 0, flick: 0, born: 0 };
       marks.set(key, m);
@@ -166,7 +173,7 @@ export function createSense(camera, layer = document.body) {
         if (m.kind === 'dmg') m.turn.setAttribute('transform', `translate(${cx} ${cy}) rotate(${deg.toFixed(2)}) scale(${pop.toFixed(3)})`);
         if (m.kind === 'gun' && (m.flick -= dt) <= 0) {
           m.flick = 0.05;
-          const d = current(R, SPAN.gun, 6);
+          const d = current(R, SPAN.gun, 3.2);
           m.arc.setAttribute('d', d);
           m.glow.setAttribute('d', d);
         }
@@ -174,7 +181,7 @@ export function createSense(camera, layer = document.body) {
         let ix, iy;
         if (onScreen) { ix = (_p.x * 0.5 + 0.5) * W; iy = (-_p.y * 0.5 + 0.5) * H; }
         else { const r = R + (m.kind === 'step' ? 4 : 2); ix = cx + Math.sin(ang) * r; iy = cy - Math.cos(ang) * r; }
-        const sc = (m.kind === 'step' ? 1.2 : 1.15) * (m.kind === 'dmg' ? pop * 1.08 : 1) * (m.kind === 'gun' ? 1 + 0.06 * Math.sin(m.t * 40) : 1);
+        const sc = (m.kind === 'step' ? 1 : 0.95) * (m.kind === 'dmg' ? pop * 1.08 : 1) * (m.kind === 'gun' ? 0.92 + 0.1 * Math.random() : 1);
         m.icon.setAttribute('transform', `translate(${ix.toFixed(1)} ${iy.toFixed(1)}) scale(${sc.toFixed(3)})`);
       }
     },
