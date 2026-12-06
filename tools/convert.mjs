@@ -98,9 +98,13 @@ if (mode === 'gun') {
   writeFileSync('public/models/rifle2.glb', buf);
   console.log('wrote public/models/rifle2.glb', Object.keys(r2).join(', '), (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'drop') {
-  // The drop from the plane: skydiving and hanging under a parachute (a Meshy "All animation" FBX, the one
-  // without a skin, put at raw/drop/anims.fbx): public/models/skydive.glb.
-  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { url: '/raw/drop/anims.fbx', pick: { Skydive: 'skydive', Skydive_2: 'skydive_2', Parachute_opening: 'parachute' } });
+  // The drop from the plane: skydiving and diving head first (a Meshy "All animation" FBX, the one without a
+  // skin, put at raw/drop/anims.fbx), and the landing roll and flip (raw/drop/roll.fbx, its hips' moves kept
+  // so it goes down to the ground): public/models/skydive.glb.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [
+    { url: '/raw/drop/anims.fbx', pick: { Skydive: 'skydive', Skydive_2: 'skydive_2' } },
+    { url: '/raw/drop/roll.fbx', pick: { Sprint_Roll_and_Flip: 'roll' }, hips: 102.55 },
+  ] });
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/skydive.glb', buf);
   console.log('wrote public/models/skydive.glb', (buf.length / 1e6).toFixed(2), 'MB');

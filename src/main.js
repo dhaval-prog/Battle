@@ -86,9 +86,9 @@ const FULL = GFX !== 'low'; // the full textures and models (they stay compresse
 // soldier's animations (tools/pack-character.mjs) (the CPU soldiers stay the soldier).
 // The cyborg's shorts: blue (its own are black). The band is on its rest pose, in cm: waist to just above the knees.
 const CYBORG_PANTS = { color: 0x2456b8, y0: 49, y1: 104 };
-// Sayan (the martial artist, tools/pack-character.mjs too) replaced the soldier as the second body; with
-// neither (an old save) the soldier's own model is used.
-const BODY = ['cyborg', 'sayan'].includes(settings.character) ? settings.character : null;
+// Sayan (the martial artist) and Nini (the mech girl), both packed with tools/pack-character.mjs; with
+// none of them (an old save) the soldier's own model is used.
+const BODY = ['cyborg', 'sayan', 'nini'].includes(settings.character) ? settings.character : null;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75, Low 1. Medium starts at
 // 1.5; on every profile the PerformanceManager (below) moves it to hold the frame rate.
@@ -336,7 +336,7 @@ function previewClip(name) {
 // Models' textures are KTX2 (tools/ktx2.mjs): they stay compressed on the graphics card, so a phone
 // can hold the full-size ones. The transcoder (public/basis/) turns them into whatever this GPU reads.
 const loader = new GLTFLoader().setKTX2Loader(ktx2Loader(renderer));
-// The drop at the start of a match (world/skydrop.js): the plane, and the parachute.
+// The drop at the start of a match (world/skydrop.js): the plane.
 const skyDrop = new SkyDrop(scene, loader);
 const skyFx = new SkyFx(scene); // clouds and wind streaks rushing past in a fast fall
 const setPct = (e) => {
@@ -438,7 +438,7 @@ Promise.all([
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
   BODY ? loader.loadAsync(`/models/${BODY}${FULL ? '' : '-lite'}.glb`, setPct) : null,
   loader.loadAsync('/models/rifle2.glb').then((g) => g.animations).catch(() => []),
-  // The drop from the plane: skydiving and hanging under the parachute (tools/convert.mjs drop).
+  // The drop from the plane: skydiving, diving head first, and the landing roll (tools/convert.mjs drop).
   loader.loadAsync('/models/skydive.glb').then((g) => g.animations).catch(() => []),
 ]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips]) => {
   // The characters' meshes come with every triangle's corners stored apart (3 vertices a triangle, none
@@ -485,7 +485,7 @@ Promise.all([
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
   ctl.onSky = (what) => {
     if (what === 'fall') { hero.root.visible = true; play('click', { volume: 0.4, wet: 0.1, echo: 0 }); }
-    if (what === 'chute') { skyDrop.openChute(hero.root); play('click', { volume: 0.7, rate: 0.6, wet: 0.2, echo: 0 }); buzz(30); }
+    if (what === 'roll') { play('click', { volume: 0.6, rate: 0.5, wet: 0.1, echo: 0 }); buzz(40); effects.shake = Math.max(effects.shake, 0.35); }
     if (what === 'landed') { endDrop(); return; }
     if (what === 'dead' || what === 'off') { endDrop(true); return; }
     showDrop();
@@ -701,7 +701,7 @@ const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl || paused) return;
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
-  // In the drop only moving, looking and Space (jump out, open the parachute) do anything.
+  // In the drop only moving, looking and Space (jump out) do anything.
   if (ctl.sky) { if (!keys.has(e.code) && e.code === 'Space') skyAct(); keys.add(e.code); return; }
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
@@ -1361,7 +1361,7 @@ function toggleHolster() {
 let skyCam = 0; // how much further back the camera is in the drop (eased)
 const skyBtn = document.getElementById('skyBtn');
 const skyAltEl = document.getElementById('skyAlt'), skyAlt = skyAltEl.querySelector('b');
-// The Jump / Parachute button goes where the Jump button is (on a phone; on a desktop bottom right).
+// The Jump-out button goes where the Jump button is (on a phone; on a desktop bottom right).
 function placeSkyBtn() {
   const r = document.querySelector('[data-act="jump"]')?.getBoundingClientRect();
   if (isTouch && r?.width) { skyBtn.style.left = r.x + r.width / 2 + 'px'; skyBtn.style.top = r.y + r.height / 2 + 'px'; }
@@ -1393,16 +1393,15 @@ function startDrop() {
   document.body.classList.add('sky');
   showDrop();
 }
-// Jump out of the plane, or open the parachute (Space or the button).
+// Jump out of the plane (Space or the button).
 function skyAct() {
-  if (!ctl?.sky || paused) return;
-  if (ctl.sky.phase === 'plane') { if (ctl.jumpOut(skyDrop.velocity(new THREE.Vector3()))) pitch = Math.max(pitch, 0.6); } // (look down at where you're going)
-  else if (ctl.sky.phase === 'fall') ctl.openChute();
+  if (ctl?.sky?.phase !== 'plane' || paused) return;
+  if (ctl.jumpOut(skyDrop.velocity(new THREE.Vector3()))) pitch = Math.max(pitch, 0.6); // (look down at where you're going)
 }
 function endDrop(now = false) {
   if (now) { ctl.sky = null; hero.skyPose = 0; }
   hero.root.visible = true;
-  if (now) skyDrop.stop(); else skyDrop.foldChute();
+  if (now) skyDrop.stop();
   document.body.classList.remove('sky');
   skyBtn.classList.add('hidden');
   skyAltEl.classList.add('hidden');
@@ -1410,12 +1409,9 @@ function endDrop(now = false) {
 }
 function showDrop() {
   const s = ctl.sky;
-  // Jump in the plane, Parachute in the same place once out; gone once it's open.
-  skyBtn.classList.toggle('hidden', !s || s.phase === 'chute');
-  skyAltEl.classList.toggle('hidden', !s);
-  if (!s) return;
-  skyBtn.dataset.phase = s.phase;
-  skyBtn.setAttribute('aria-label', s.phase === 'plane' ? 'Jump out (Space)' : 'Open the parachute (Space)');
+  // Jump in the plane, gone once out; the height till the landing.
+  skyBtn.classList.toggle('hidden', s?.phase !== 'plane');
+  skyAltEl.classList.toggle('hidden', !s || s.phase === 'roll');
 }
 function updateDrop(dt) {
   const s = ctl.sky;
@@ -1427,9 +1423,8 @@ function updateDrop(dt) {
   const alt = String(Math.max(0, Math.round(hero.root.position.y - floor)));
   if (skyAlt.textContent !== alt) skyAlt.textContent = alt;
   const speed = s.vel.length();
-  skySound(paused ? 0 : s.phase === 'plane' ? 1 : 0, paused ? 0 : s.phase === 'fall' ? Math.min(1, speed / 34) : s.phase === 'chute' ? 0.25 : 0);
-  if (s.phase === 'chute') skyDrop.steer(s.bank, hero.model.rotation.z);
-  if (s.phase === 'fall' && !paused) effects.shake = Math.max(effects.shake, 0.08 + 0.3 * s.dive); // (the wind shakes the view, more diving)
+  skySound(paused ? 0 : s.phase === 'plane' ? 1 : 0, paused ? 0 : s.phase === 'fall' ? Math.min(1, speed / 40) : 0);
+  if (s.phase === 'fall' && !paused) effects.shake = Math.max(effects.shake, 0.08 + 0.45 * s.dive); // (the wind shakes the view, more diving)
 }
 for (const ev of ['touchstart', 'mousedown']) skyBtn.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); buzz(15); skyAct(); }, { passive: false });
 addEventListener('resize', () => { if (ctl?.sky) { document.body.classList.remove('sky'); placeSkyBtn(); document.body.classList.add('sky'); } });
@@ -1807,7 +1802,8 @@ function updatePlay(dt) {
   if (ctl.sky) updateDrop(dt);
 
   ctl.update(dt, yaw + Math.PI);
-  if (ctl.sky?.dYaw) { yaw += ctl.sky.dYaw; ctl.sky.dYaw = 0; } // (the camera turns with the parachute)
+  if (ctl.sky?.dYaw) { yaw += ctl.sky.dYaw; ctl.sky.dYaw = 0; } // (the camera turns with the dive's turns)
+  if (ctl.sky?.phase === 'roll') pitch += (0.32 - pitch) * (1 - Math.exp(-4 * dt)); // (eases up off the ground to watch the roll)
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
   kick *= Math.exp(-14 * dt);
   fovPunch *= Math.exp(-12 * dt);
@@ -1838,14 +1834,14 @@ function updatePlay(dt) {
   // Close over-the-shoulder camera; zooms in while aiming.
   const aim = inp.aim ? 1 : 0;
   camDt = dt;
-  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 14 : 0) - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
+  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
-  // In the drop the camera stands well back: round the plane, behind the falling body, below the canopy.
+  // In the drop the camera stands well back: round the plane, behind the falling body (a little closer diving).
   const sp = ctl.sky?.phase;
   const diveK = sp === 'fall' ? ctl.sky.dive : 0;
-  skyCam += ((sp === 'plane' ? 24 : sp === 'fall' ? 3.4 - diveK * 0.6 : sp === 'chute' ? 5.5 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
+  skyCam += ((sp === 'plane' ? 24 : sp === 'fall' ? 3.4 - diveK * 0.9 : sp === 'roll' ? 2.2 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
   const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
@@ -1858,7 +1854,6 @@ function updatePlay(dt) {
   if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 3;
   // (From where the body is now, after this frame's move: falling 20-30 m/s, last frame's would leave it behind.)
   else if (sp === 'fall') pivot.copy(hero.root.position).y += 1.1; // (the body in the middle)
-  else if (sp === 'chute') pivot.copy(hero.root.position).y += 2.6; // (the body and the canopy above it)
   // Lying down, the camera looks over the head and shoulders rather than down the length of the body.
   if (proneK > 0) pivot.addScaledVector(_fwdFlat.set(lookDir.x, 0, lookDir.z).normalize(), 0.45 * proneK);
   orbitCentre.copy(pivot);

@@ -392,7 +392,7 @@ export function jetSound(level) {
 }
 
 // The drop (world/skydrop.js): the plane's engines (a low drone, engine 0-1) and the wind rushing past
-// (wind 0-1: falling fast is loud and bright, under the parachute a soft rush).
+// (wind 0-1: louder and brighter the faster you fall).
 let sky = null;
 export function skySound(engine, wind) {
   if (!ctx || ctx.state !== 'running') return;

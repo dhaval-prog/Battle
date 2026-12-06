@@ -56,7 +56,7 @@ body:has(#charSelect) #settings { z-index: 110; }
 .cs-lv b { font: 800 24px/1 'Saira Condensed', sans-serif; } .cs-lv small { font-size: 14px; }
 .cs-xp { flex: 1; height: 8px; background: var(--panel); transition: background .6s; }
 .cs-xp i { display: block; height: 100%; background: var(--bar); transition: width .8s var(--snap), background .6s; }
-.cs-desc { margin: 0; font-size: 14px; line-height: 1.55; color: #f1efff; min-height: 43px; }
+.cs-desc { margin: 0; font-size: 14px; line-height: 1.55; color: var(--desc, #f1efff); min-height: 43px; transition: color .6s; }
 .cs-stat { display: flex; justify-content: space-between; align-items: center; background: var(--panel); transition: background .6s; padding: 10px 16px; }
 .cs-stats { display: flex; flex-direction: column; gap: 6px; }
 .cs-stat span { font: 600 17px 'Saira Condensed', sans-serif; letter-spacing: .08em; }
@@ -137,3 +137,20 @@ body:has(#charSelect) #settings { z-index: 110; }
 .cs-ct, .cs-cb, .cs-mob .cs-card > span { position: relative; z-index: 3; text-shadow: 0 1px 3px rgba(0,0,0,.35); }
 /* Sayan: a cyan glow, like the energy round his fists in the art */
 .cs-k-sayan img { filter: drop-shadow(0 0 14px rgba(140,225,255,.55)) drop-shadow(0 18px 24px rgba(0,0,0,.28)); }
+/* Text sitting straight on the background: white, or dark on a light one (Nini: --txt) */
+.cs-lv b, .cs-lo-h, .cs-lo > div > span, .cs-count, .cs-mlv, .cs-tag.off { color: var(--txt, #fff); transition: color .6s; }
+.cs-tag.off { outline-color: color-mix(in srgb, var(--txt, #fff) 55%, transparent); }
+.cs-light .cs-shard { background: rgba(255,255,255,.9); }
+.cs-light .cs-scan { opacity: .5; }
+.cs-light .cs-mhero .cs-name { text-shadow: 0 4px 18px rgba(160,40,96,.18); }
+/* Nini: the big cutout, head to toe */
+.cs-hero:has(.cs-k-nini) { left: 236px; top: 4px; width: 520px; height: 700px; }
+.cs-mhero .cs-hero:has(.cs-k-nini) { left: 60px; right: 0; top: -6px; bottom: -40px; width: auto; height: auto; }
+.cs-k-nini img { filter: drop-shadow(0 18px 24px rgba(150,40,90,.25)); }
+/* Nini's milk bottles bobbing and tilting, bubbles rising (shown only while she is viewed) */
+@keyframes csBottle { 0%,100% { transform: translateY(0) rotate(-14deg) } 50% { transform: translateY(-18px) rotate(12deg) } }
+@keyframes csBubble { 0% { transform: translateY(0) scale(.6); opacity: 0 } 20% { opacity: .9 } 100% { transform: translateY(-340px) scale(1.15); opacity: 0 } }
+.cs-baby { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .7s ease; }
+.cs-bottle { position: absolute; width: 44px; height: 106px; transform-origin: center; }
+.cs-bottle img { display: block; width: 100%; height: 100%; animation: csBottle ease-in-out infinite; filter: drop-shadow(0 10px 10px rgba(150,40,90,.28)); }
+.cs-bubble { position: absolute; border-radius: 50%; background-size: cover; animation: csBubble ease-in infinite; }

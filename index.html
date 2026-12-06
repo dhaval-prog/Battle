@@ -31,10 +31,10 @@
       <!-- First, so the buttons and HUD stay on top of the sight picture. -->
       <div id="sightBlur" aria-hidden="true"></div>
       <div id="sight" aria-hidden="true"><div class="s-shade"></div><div class="s-scope"><i class="h"></i><i class="v"></i><b></b></div><div class="s-dot"></div><div class="s-ammo"></div></div>
-      <div class="help desktop-only">WASD move · Shift sprint (guns put away) · Alt walk · C crouch · Z lie down (prone; Z or C gets up to a crouch, Space all the way) · Space jump (jetpack: hold Space or F to fly; from the plane: Space jumps out, Space again opens the parachute) · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · V red dot / 4x scope · hold X look around · 1 / 2 / 3 guns (3 changes gun) · Esc pause</div>
+      <div class="help desktop-only">WASD move · Shift sprint (guns put away) · Alt walk · C crouch · Z lie down (prone; Z or C gets up to a crouch, Space all the way) · Space jump (jetpack: hold Space or F to fly; from the plane: Space jumps out; W dives, A / D turn) · Mouse: left fire, right aim · R reload · H bandage · hold Q / E peek · hold G grenade (aim, let go to throw; right click cancels) · V red dot / 4x scope · hold X look around · 1 / 2 / 3 guns (3 changes gun) · Esc pause</div>
       <button id="pauseBtn" aria-label="Pause" title="Pause (Esc)"><svg class="ico-svg" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg></button>
       <div id="clickToLook" class="hidden">Click to look around</div>
-      <button id="skyBtn" class="act sky hidden" type="button" aria-label="Jump out (Space)"><img class="ico-svg icon-img sk-jump" src="/icons/jump.png" alt="" draggable="false" /><svg class="ico-svg sk-chute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 10.5C2.5 5.8 6.8 3 12 3s9.5 2.8 9.5 7.5c-1.6-.9-3.2-.9-4.75 0-1.6-.9-3.2-.9-4.75 0-1.6-.9-3.2-.9-4.75 0-1.6-.9-3.2-.9-4.75 0z"/><path d="M3.2 11l7.3 7.5M20.8 11l-7.3 7.5M8.6 11l2.4 7.2M15.4 11l-2.4 7.2"/><rect x="10" y="18.2" width="4" height="3.6" rx="1"/></svg></button>
+      <button id="skyBtn" class="act sky hidden" type="button" aria-label="Jump out (Space)"><img class="ico-svg icon-img sk-jump" src="/icons/jump.png" alt="" draggable="false" /></button>
       <div id="skyAlt" class="hidden"><b>140</b> m</div>
       <div id="state" class="state hidden"></div>
       <div id="actions" class="touch-only">
@@ -119,6 +119,7 @@
         <div class="seg">
           <button data-character="cyborg">Cyborg<small>Tattoos, robot arm and leg</small></button>
           <button data-character="sayan">Sayan<small>Torn orange gi, white sash</small></button>
+          <button data-character="nini">Nini<small>Mech suit, pigtails, pacifier</small></button>
         </div>
         <div class="note" id="charNote">The game reloads to apply the change.</div>
         <div class="label">Enemy soldiers</div>

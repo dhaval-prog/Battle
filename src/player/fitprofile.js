@@ -40,7 +40,7 @@ export const FIT_DEFAULTS = {
   helmet: { ease: [1.12, 1.08, 1.1], gap: 0.03, offset: [0, 0, 0], margin: 0.025, aniso: 0.12, head: 'cut', cover: 0.5, through: 0.06, rim: 0.03, push: false },
   armor: { ease: [1.3, 0.95, 1.55], top: 0.06, offset: [0, 0, 0], margin: 0.035, aniso: 0.16 },
 };
-// Per character (by its id: 'cyborg', 'sayan', 'soldier', ...).
+// Per character (by its id: 'cyborg', 'sayan', 'nini', 'soldier', ...).
 export const CHARACTER_FIT = {
   cyborg: {},
   // Sayan's gi is bunched high on his back and shoulders: a deeper vest, set back a little, keeps it under.
