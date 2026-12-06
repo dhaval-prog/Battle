@@ -83,7 +83,9 @@ const FULL = GFX !== 'low'; // the full textures and models (they stay compresse
 // soldier's animations (tools/pack-character.mjs) (the CPU soldiers stay the soldier).
 // The cyborg's shorts: blue (its own are black). The band is on its rest pose, in cm: waist to just above the knees.
 const CYBORG_PANTS = { color: 0x2456b8, y0: 49, y1: 104 };
-const BODY = settings.character === 'cyborg' ? settings.character : null;
+// Sayan (the martial artist, tools/pack-character.mjs too) replaced the soldier as the second body; with
+// neither (an old save) the soldier's own model is used.
+const BODY = ['cyborg', 'sayan'].includes(settings.character) ? settings.character : null;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75, Low 1. Medium starts at
 // 1.5; on every profile the PerformanceManager (below) moves it to hold the frame rate.
@@ -455,7 +457,7 @@ Promise.all([
     return b;
   };
   hero = BODY
-    ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low', style: BODY === 'cyborg' ? 'outline' : 'cartoon', pants: BODY === 'cyborg' ? CYBORG_PANTS : null })
+    ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low', style: 'outline', pants: BODY === 'cyborg' ? CYBORG_PANTS : null })
     : new Character(gltf, { gun, scope, scope4x, bandage, pistol, quality: FULL ? 'high' : 'low' });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);

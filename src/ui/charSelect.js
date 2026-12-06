@@ -11,8 +11,7 @@ export const CHARACTERS = [
     desc: 'Half machine, all nerve. The robot arm and leg carry the same rifle and sights as any soldier — with a lot more attitude.',
     th: { bg: 'linear-gradient(115deg,#5a86ea 0%,#5a49d8 42%,#4a2cb4 100%)', ink: '#1a1442', btn: '#2a1f7a', panel: 'rgba(28,18,104,.6)', bar: '#4fd6ff',
       on: 'linear-gradient(165deg,#ff7a9a 0%,#c4398e 100%)', off: '#2c2480', lock: 'rgba(22,14,70,.55)' } },
-  // (key 'soldier': the game's soldier body, settings.character)
-  { key: 'soldier', name: 'Sayan', pop: true, role: 'Brawler', look: 'Torn orange gi, white sash',
+  { key: 'sayan', name: 'Sayan', pop: true, role: 'Brawler', look: 'Torn orange gi, white sash',
     desc: 'An old master with iron fists. The same Thompson and sights as the cyborg, but he would rather you came closer.',
     th: { bg: 'linear-gradient(115deg,#e9b65c 0%,#d4683a 45%,#9c2f36 100%)', ink: '#3a0f12', btn: '#7a1f22', panel: 'rgba(92,22,26,.5)', bar: '#ffe27a',
       on: 'linear-gradient(165deg,#ffd76e 0%,#e08a2e 100%)', off: 'rgba(92,22,26,.6)', lock: 'rgba(70,16,20,.45)' } },
