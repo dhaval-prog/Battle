@@ -29,6 +29,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
 import { skyEnvironment } from './world/skyenv.js';
+import { buildRidge, plan as RIDGE, onField } from './world/ridge/index.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -36,6 +37,11 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { settings, saveSettings, SCOPE_MATCH } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
+import { createMaps, bearingOf } from './ui/minimap.js';
+import { SafeZone } from './game/zone.js';
+import { LootField, rollLoot, ITEMS } from './game/loot.js';
+import { pickSpawns, roamGoal, ordinal } from './game/match.js';
+import { makeZoneWall } from './game/zonewall.js';
 import { createHud } from './ui/hud.js';
 import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
@@ -49,7 +55,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { play } from './fx/audio.js';
-import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
+import { Grenades, setSolids as grenadeSolids, setField as grenadeField } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
 
@@ -153,11 +159,13 @@ if (HIGH) {
 //  3 (High only): ambient occlusion too.
 const SHADOW = HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024;
 const QUALITY = [
-  { shadow: 512, grass: 0.6, trees: { near: 18, far: 95, shadowReach: 12 } },
-  { shadow: Math.min(1024, SHADOW), grass: 0.8, trees: { near: 26, far: 115, shadowReach: 16 } },
-  { shadow: SHADOW, grass: 1, trees: { near: HIGH ? 45 : 34, far: 130, shadowReach: 22 }, bloom: true },
-  { shadow: SHADOW, grass: 1, trees: { near: 45, far: 130, shadowReach: 26 }, bloom: true, ao: true },
+  { shadow: 512, grass: 0.6, fog: 150, trees: { near: 18, far: 135, shadowReach: 12 } },
+  { shadow: Math.min(1024, SHADOW), grass: 0.8, fog: 190, trees: { near: 26, far: 170, shadowReach: 16 } },
+  { shadow: SHADOW, grass: 1, fog: 240, trees: { near: HIGH ? 45 : 34, far: 215, shadowReach: 22 }, bloom: true },
+  { shadow: SHADOW, grass: 1, fog: 260, trees: { near: 45, far: 235, shadowReach: 26 }, bloom: true, ao: true },
 ];
+// (Verdant Ridge is ten times the old forest: the haze reaches further so districts are seen from afar,
+// and recedes with the quality level on slow devices.)
 const quality = { grass: 1, trees: QUALITY[2].trees };
 function applyQuality(level) {
   const q = QUALITY[level];
@@ -165,6 +173,7 @@ function applyQuality(level) {
   if (sh.mapSize.x !== q.shadow) { sh.mapSize.setScalar(q.shadow); sh.map?.dispose(); sh.map = null; }
   quality.grass = q.grass;
   quality.trees = q.trees;
+  scene.fog.near = 28; scene.fog.far = q.fog;
   if (aoPass) aoPass.enabled = !!q.ao;
   if (bloomPass) bloomPass.enabled = !!q.bloom;
 }
@@ -187,7 +196,7 @@ renderer.info.autoReset = false;
 // The device test (?bench, perf/bench.js): the readout is on for it too.
 const BENCH_ON = new URLSearchParams(location.search).has('bench');
 // When loading reached each stage (s since the page was opened), for the device test's report.
-const loadMarks = { playable: null, world: null, nav: null };
+const loadMarks = { playable: null, world: null, nav: null, navWork: 0 }; // (navWork: ms spent building the nav grid)
 const overlay = BENCH_ON || new URLSearchParams(location.search).has('perf') || localStorage.getItem('perfOverlay') === '1'
   ? perfOverlay(perf, renderer, () => `trees+bushes ${lods.reduce((a, t) => a + t.drawn, 0)} (${(lods.reduce((a, t) => a + t.tris, 0) / 1000).toFixed(0)}k tris)\n`) : null;
 
@@ -346,6 +355,27 @@ solids.onBreak = (pane, at, dir) => {
   play('glass', { volume: 0.9, rate: rand(0.94, 1.06), pos: at, camera, wet: 0.3, echo: 0.25 });
 };
 grenadeSolids(solids);
+// VERDANT RIDGE (world/ridge/): the terrain, river, five districts round the forest, their buildings and props,
+// all solid. Built in code (no download), before the forest so its trees and bushes can join the forest's.
+const ridge = buildRidge(scene, solids, { lite: LITE_MAP, single: MEDIUM, renderer });
+// The forest keeps its flat field at y = 0 (no mesh: its own floor is drawn there); everywhere else the
+// floor is the terrain mesh, which goes below 0 (the quarry pit, the river bed).
+solids.base = (x, z) => (onField(x, z) ? 0 : -200);
+grenadeField(onField);
+// Minimap, compass and full map (ui/minimap.js), in the play HUD under the buttons (so a button moved over the
+// minimap in a custom layout still gets the tap). Opening the full map lets go of the mouse without pausing.
+const playHudEl = document.getElementById('playHud');
+const maps = createMaps({
+  trees: ridge.trees, root: playHudEl,
+  onOpen: (open) => {
+    resetInput?.();
+    if (open) document.exitPointerLock?.();
+    else if (!isTouch && mode === 'play' && !paused) canvas.requestPointerLock?.();
+  },
+});
+for (const e of [...playHudEl.querySelectorAll(':scope > .minimap, :scope > .compass')].reverse()) playHudEl.prepend(e);
+field.ground.visible = false; // (the terrain replaces the flat field)
+console.info(`Verdant Ridge built in ${ridge.ms.toFixed(0)} ms`);
 // A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
 // shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
 const mapModels = new Map();
@@ -385,7 +415,10 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       // First their spots: the ground there levelled, the bushes and grass taken away (before
       // anything else stands on the ground: the poles, the rail, the puddles, the forest floor).
       // The tall pines (world/tallpines.js): their trunks are solid now, before the towers look for clear ground.
-      const pines = tallPineSpots(m, fg), trunks = tallPineTrunks(pines, solids);
+      const pines = tallPineSpots(m, fg);
+      // Verdant Ridge's own trees round the districts (world/ridge/plan.js treeSpots) join the forest's.
+      { const r = RIDGE.rng(5); for (const t of ridge.trees) pines.push({ ...t, model: t.broad ? undefined : Math.floor(r() * PINES.length) }); }
+      const trunks = tallPineTrunks(pines, solids);
       const spots = findTowerSpots(solids, (px, pz) => solids.groundAt(px, pz, 30));
       levelGround(fg, solids, spots);
       const lv = m.getObjectByName('leaves');
@@ -407,7 +440,8 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       // forest where the pine trees were.
       const bushAt = [
         ...forestBushSpots(m, fg).filter((p) => !onPad(p.x, p.z)),
-        ...ringSpots().map(([px, pz]) => ({ x: px, y: solids.groundAt(px, pz, 30), z: pz, big: true })),
+        ...ringSpots().map(([px, pz]) => ({ x: px, y: solids.groundAt(px, pz, 30), z: pz, big: true })).filter((p) => !RIDGE.clearAt(p.x, p.z)),
+        ...ridge.bushes,
       ];
       lods.push(...plantBushes(scene, bushAt, solids, { lite: LITE_MAP || MEDIUM }));
       forestFloor = new ForestFloor(x, z);
@@ -427,7 +461,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       const ground = (px, pz) => solids.groundAt(px, pz, 30);
       mapExtras.push(afterCharacter('/models/electric-pole.glb').then((p) => placePoles(p.scene, scene, solids, ground)).catch((e) => console.warn('poles', e)));
       layPuddles(scene, (px, pz) => solids.groundAt(px, pz, 3.2), { lite: LITE_MAP, renderer }); // wet, puddled ground where the forest meets the pine trees
-      mapExtras.push(afterCharacter('/models/guardrail.glb').then((p) => placeGuardrail(p.scene, scene, solids, ground)).catch((e) => console.warn('guard rail', e)));
+      // (The guard rail round the old forest-only map is gone: the forest opens onto Verdant Ridge.)
     }
     m.updateMatrixWorld(true);
     if (flagColor !== null) addFlag(m, flagColor);
@@ -458,22 +492,7 @@ function addFlag(house, color) {
   flags.push(f);
 }
 
-// The edge of the play area (world/layout.js): an invisible wall along the border that stops you (shots and
-// the view go over it).
-{
-  const pos = [];
-  for (let i = 0; i < BORDER.length; i++) {
-    const [ax, az] = BORDER[i], [bx, bz] = BORDER[(i + 1) % BORDER.length];
-    pos.push(ax, -1, az, bx, -1, bz, bx, 8, bz, ax, -1, az, bx, 8, bz, ax, 8, az);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  const wall = new THREE.Mesh(g);
-  wall.name = 'map border';
-  wall.visible = false;
-  wall.userData.see = true;
-  solids.add(wall);
-}
+// (The edge of the play area is Verdant Ridge's border now: world/ridge/index.js.)
 
 Promise.all([
   loader.loadAsync(FULL ? '/models/soldier.glb' : '/models/soldier-lite.glb', BODY ? undefined : setPct),
@@ -526,7 +545,7 @@ Promise.all([
   hero.mixer.update(0);
   hero.getCenter(focus);
   viewerHome();
-  ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
+  ctl = new PlayerController(hero, { bounds: 320 });
   ctl.solids = solids;
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
@@ -535,9 +554,9 @@ Promise.all([
   // The CPU soldiers (ai/enemy.js): the first starts at the red house, at the far end of the road, the
   // others (Settings: Enemy soldiers) at the far side of the forest; they come for you.
   makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
-    solids, home, bounds: field.size / 2 - 2, nav,
+    solids, home, bounds: 320, nav,
     onShot: enemyShot,
-    onDeath: () => toast(`Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
+    onDeath: (e) => { if (match) matchKill(e); else toast(`Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500); },
   });
   setEnemyCount(settings.bots);
   makeRemote = (id, name) => new RemotePlayer({ scene: enemyBody(), animations: gltf.animations }, { gun }, id, name);
@@ -643,7 +662,8 @@ function setMode(m) {
     ctl.cancel();
     if (ctl.dead) respawn();
     fitFov();
-    hero.root.position.y = 0;
+    if (match) endMatch();
+    hero.root.position.y = solids.groundAt(hero.root.position.x, hero.root.position.z, hero.root.position.y + 1.5);
     previewClip('idle');
     viewerHome();
   }
@@ -724,6 +744,7 @@ const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyZ: 'pro
 const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl || paused) return;
+  if (!keys.has(e.code) && (e.code === 'KeyM' || (e.code === 'Escape' && maps.open))) { maps.toggle(); e.preventDefault(); }
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
@@ -773,8 +794,8 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   // Esc on desktop releases the mouse: that pauses the game.
-  if (!locked && mode === 'play' && !paused && ctl && !ctl.dead && settingsSheet.classList.contains('hidden')) setPaused(true);
-  document.getElementById('clickToLook').classList.toggle('hidden', mode !== 'play' || locked || paused);
+  if (!locked && mode === 'play' && !paused && ctl && !ctl.dead && !maps.open && settingsSheet.classList.contains('hidden')) setPaused(true);
+  document.getElementById('clickToLook').classList.toggle('hidden', mode !== 'play' || locked || paused || maps.open);
 });
 const settingsSheet = document.getElementById('settings');
 addEventListener('mousemove', (e) => {
@@ -998,6 +1019,7 @@ const WHY = {
   hand: 'Your grenade went off in your hand.',
   grenade: 'Killed by your own grenade.',
   fall: 'You fell from too high.',
+  zone: 'Caught outside the safe zone.',
   bullet: 'You were shot.',
 };
 const _hitV = new THREE.Vector3();
@@ -1018,7 +1040,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   // answer comes back here (server: true).
   if (online && !server) { if (why === 'fall' || why === 'hand') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
   const before = vitals.hp;
-  const lost = vitals.damage(amount, { pierce, head });
+  const lost = vitals.damage(amount, { pierce: pierce || server, head }); // (online: the server's damage is final)
   if (lost <= 0 && vitals.alive) return;
   hud.damaged(before);
   let ang = null;
@@ -1038,7 +1060,8 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
     ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front');
     resetInput();
     document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
-    setTimeout(() => { if (ctl.dead && mode === 'play') deathEl.classList.remove('hidden'); }, 1600);
+    if (match) matchOver(false, why);
+    else setTimeout(() => { if (ctl.dead && mode === 'play') deathEl.classList.remove('hidden'); }, 1600);
     return;
   }
   buzz(40);
@@ -1065,7 +1088,8 @@ function setEnemyCount(n) {
   while (enemies.length < n) {
     const i = enemies.length, e = enemyPool[i] ?? (enemyPool[i] = makeEnemy(ENEMY_HOMES[i]));
     e.o.nav = nav;
-    e.spawn();
+    e.o.respawn = true; e.o.roam = null; // (after a match: back to coming for you)
+    e.spawn(ENEMY_HOMES[i]);
     enemies.push(e);
     scene.add(e.root);
   }
@@ -1087,6 +1111,7 @@ function stepNav() {
   const t0 = performance.now();
   const ms = mode === 'play' ? NAV_BUDGET.play : NAV_BUDGET.menu;
   while (performance.now() - t0 < ms) if (navBuild.next().done) { navBuild = null; loadMarks.nav = performance.now() / 1000; break; }
+  loadMarks.navWork += performance.now() - t0;
 }
 const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THREE.Vector3();
 function enemyShot(e, from, dir) {
@@ -1101,7 +1126,7 @@ function enemyShot(e, from, dir) {
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
-  if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
+  t = Math.min(t, fieldHit(from, _eDir));
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (hit && t > dist - 0.7) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
@@ -1155,6 +1180,121 @@ function toggleHolster() {
   play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 });
   buzz(10);
   return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Battle royale (offline, against CPU soldiers): everyone starts spread over the districts with only their
+// guns, loot lies in the buildings (game/loot.js), the safe zone closes in (game/zone.js), nobody comes back;
+// the last one standing wins. The soldiers roam from building to building inside the zone and fight whoever
+// they come across (you: they don't fight each other yet). Online matches need the server's side of this:
+// see docs/VERDANT-RIDGE.md.
+const loot = new LootField(scene, { lite: LITE_MAP });
+const zoneWall = makeZoneWall();
+scene.add(zoneWall.mesh);
+const brHud = document.getElementById('brHud'), brZone = document.getElementById('brZone'), resultEl = document.getElementById('result');
+// Players in a match (you and the soldiers): fewer on phones.
+const BR_SIZES = isTouch ? [6, 8, 10] : [8, 12, 16];
+let brSize = BR_SIZES.includes(+settings.brSize) ? +settings.brSize : BR_SIZES[1];
+let match = null; // { zone, kills, t, over, seed, size }
+const matchSpots = () => ridge.loot.filter((s) => RIDGE.insidePlay(s.x, s.z, 6));
+function startMatch() {
+  if (!hero || !makeEnemy || online) return;
+  const seed = (Math.random() * 2 ** 31) | 0;
+  if (ctl.dead) ctl.revive();
+  setMode('play');
+  const zone = new SafeZone({ area: RIDGE.PLAY, seed, land: (x, z) => !RIDGE.inWater(x, z) && RIDGE.heightAt(x, z) < 14 });
+  match = { zone, kills: 0, t: 0, over: false, seed, size: brSize, zoneHurt: 0 };
+  const spots = matchSpots(), starts = pickSpawns(spots, brSize, { seed });
+  loot.set(rollLoot(ridge.loot, { seed }));
+  // You.
+  deathEl.classList.add('hidden'); resultEl.classList.add('hidden');
+  vitals.reset();
+  vitals.reserve = 100; vitals.grenades = 1; vitals.bandages = 1; // (light: the rest is found)
+  gunInHands = null; hud.reset();
+  const me = starts[0];
+  hero.root.position.set(me.x, solids.groundAt(me.x, me.z, me.y + 1), me.z);
+  ctl.vy = 0; ctl.facing = hero.root.rotation.y = me.facing; yaw = me.facing + Math.PI;
+  // The soldiers: one at each of the other starts.
+  while (enemies.length) scene.remove(enemies.pop().root);
+  for (let i = 1; i < starts.length; i++) {
+    const s = starts[i], e = enemyPool[i - 1] ?? (enemyPool[i - 1] = makeEnemy({ ...s, name: s.district }));
+    e.o.nav = nav; e.o.respawn = false;
+    e.o.roam = (e) => { const g = roamGoal(spots, zone.next.r > 0 ? zone.next : zone.cur, e.root.position); g.stale = () => zone.outside(g.x, g.z) > -2; return g; };
+    e.spawn({ x: s.x, z: s.z, facing: s.facing, name: s.district });
+    enemies.push(e); scene.add(e.root);
+  }
+  brHud.classList.remove('hidden'); brZone.classList.remove('hidden');
+  updateMatchHud();
+  toast(`Battle royale: ${brSize} players. Find weapons' ammo, armour and first aid in the buildings; stay inside the blue circle. Last one standing wins.`, 6500);
+}
+const aliveCount = () => enemies.filter((e) => !e.dead).length + (ctl?.dead ? 0 : 1);
+function matchKill(e) {
+  if (!match || match.over) return;
+  if (e.lastFrom) { match.kills++; toast(`You took out a soldier in ${districtName(e.root.position)}. ${aliveCount()} left.`, 2600); }
+  else toast(`A soldier fell to the zone. ${aliveCount()} left.`, 2600);
+  updateMatchHud();
+  if (!ctl.dead && enemies.every((x) => x.dead)) matchOver(true);
+}
+const districtName = (p) => RIDGE.districtAt(p.x, p.z)?.name ?? 'the open';
+function matchOver(won, why) {
+  if (!match || match.over) return;
+  match.over = true;
+  const place = won ? 1 : aliveCount() + 1, t = match.t, mm = Math.floor(t / 60), ss = String(Math.floor(t % 60)).padStart(2, '0');
+  document.getElementById('resultTitle').textContent = won ? 'Victory' : `${ordinal(place)} place`;
+  document.getElementById('resultSub').textContent = won ? 'Last one standing on Verdant Ridge.' : (WHY[why] || 'You were taken out.');
+  document.getElementById('resultStats').innerHTML = `<span><b>${ordinal(place)}</b>of ${match.size}</span><span><b>${match.kills}</b>kills</span><span><b>${mm}:${ss}</b>survived</span>`;
+  resultEl.classList.toggle('lost', !won);
+  setTimeout(() => { if (match?.over) { resultEl.classList.remove('hidden'); document.exitPointerLock?.(); } }, won ? 600 : 1800);
+  if (won) { play('click', { volume: 0.6 }); buzz([30, 60, 30]); }
+}
+function endMatch() {
+  if (!match) return;
+  match = null;
+  loot.clear();
+  maps.setZone(null);
+  zoneWall.update(0, null);
+  brHud.classList.add('hidden'); brZone.classList.add('hidden'); resultEl.classList.add('hidden');
+  while (enemies.length) scene.remove(enemies.pop().root);
+  setEnemyCount(settings.bots);
+  vitals.reset(); gunInHands = null; hud.reset();
+}
+let _hudAlive = -1, _hudKills = -1, _hudZone = '';
+function updateMatchHud() {
+  if (!match) return;
+  const a = aliveCount();
+  if (a !== _hudAlive) brHud.querySelector('[data-alive]').textContent = _hudAlive = a;
+  if (match.kills !== _hudKills) brHud.querySelector('[data-kills]').textContent = _hudKills = match.kills;
+}
+function updateMatch(dt) {
+  const z = match.zone, p = hero.root.position;
+  if (!match.over) match.t += dt;
+  z.update(dt);
+  maps.setZone({ cur: z.cur, next: z.done ? null : z.next });
+  zoneWall.update(dt, z.cur, camera.position);
+  // Outside: health lost every second (blue edge on the screen meanwhile).
+  const out = z.outside(p.x, p.z) > 0;
+  if (out && !ctl.dead) {
+    match.zoneHurt += dt;
+    if (match.zoneHurt >= 1) { match.zoneHurt -= 1; hurt(z.dps, { why: 'zone', pierce: true }); }
+  } else match.zoneHurt = 0;
+  for (const e of enemies) if (!e.dead && z.outside(e.root.position.x, e.root.position.z) > 0) e.damage(z.dps * dt, null);
+  // Loot: walk over it.
+  const got = ctl.dead ? null : loot.update(dt, p, vitals);
+  if (got) { toast(`+ ${ITEMS[got.kind].name}`, 1600); play('click', { volume: 0.5, rate: 1.4 }); buzz(12); }
+  // The zone's line.
+  const left = Math.ceil(z.timeLeft), txt = z.done ? 'Final zone' : `${z.shrinking ? 'Zone closing' : 'Zone shrinks in'} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${out ? ' · OUTSIDE: get in!' : ''}`;
+  if (txt !== _hudZone) { brZone.textContent = _hudZone = txt; brZone.classList.toggle('closing', z.shrinking); brZone.classList.toggle('outside', out); }
+  updateMatchHud();
+}
+document.getElementById('brBtn').addEventListener('click', startMatch);
+document.getElementById('againBtn').addEventListener('click', () => { endMatch(); startMatch(); });
+document.getElementById('resultMenu').addEventListener('click', () => { endMatch(); setMode('viewer'); });
+{
+  const el = document.getElementById('brSize');
+  el.innerHTML = '<span>Players</span>' + BR_SIZES.map((n) => `<button data-n="${n}">${n}</button>`).join('');
+  const mark = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.n === brSize));
+  el.addEventListener('click', (e) => { const n = +e.target.dataset?.n; if (n) { brSize = n; settings.brSize = n; saveSettings(); mark(); } });
+  mark();
 }
 
 function respawn() {
@@ -1339,9 +1479,16 @@ function pushOffWalls(cam, from) {
   if (len < 1e-4) return;
   if (solids.ray(from, _camDir.divideScalar(len), len + 0.05, 'cam') > len + 0.04) cam.copy(_camTry);
 }
+// Where a ray going down meets the forest's own floor (y = 0, not in solids: the terrain mesh has a hole
+// there), or Infinity. Elsewhere the Verdant Ridge terrain is in solids, so its rays already stop on it.
+function fieldHit(from, dir) {
+  if (dir.y > -1e-3) return Infinity;
+  const t = -from.y / dir.y;
+  return onField(from.x + dir.x * t, from.z + dir.z * t) ? t : Infinity;
+}
 function rayTarget(out, from, dir) {
   let d = Math.min(250, solids.ray(from, dir, 250, 'see'));
-  if (dir.y < -1e-3) d = Math.min(d, -from.y / dir.y);
+  d = Math.min(d, fieldHit(from, dir));
   return out.copy(from).addScaledVector(dir, d);
 }
 // A short X on the aim point when a shot hits someone (a bigger X for more hits at once).
@@ -1652,7 +1799,7 @@ function fire(inp) {
   shotDir.normalize();
   let hit = null, t = solids.ray(muzzlePos, shotDir, 300, 'shot'); // walls first, then the ground
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
-  if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
+  t = Math.min(t, fieldHit(muzzlePos, shotDir));
   const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
   let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
   for (const e of enemies) { const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
@@ -1892,13 +2039,20 @@ function frame() {
 // (sand on the forest road, needles under its trees, grass, the house's boards); sprinting on the sand road
 // kicks up a little dust.
 let stepAcc = 0, stepAt = null;
-const surfaceAt = (p) => forestFloor?.surface(p.x, p.z) ?? (p.y > 0.08 ? 'wood' : 'grass');
+const RIDGE_STEP = { asphalt: 'concrete', dirt: 'sand', gravel: 'gravel', water: 'water', grass: 'grass', rock: 'gravel' };
+const surfaceAt = (p) => {
+  const f = forestFloor?.surface(p.x, p.z);
+  if (f) return f;
+  const g = RIDGE.heightAt(p.x, p.z);
+  if (p.y > g + 0.12) return solids.lastFloorKind?.(p) ?? 'wood'; // on a building's floor
+  return RIDGE_STEP[RIDGE.surfaceAt(p.x, p.z, p.y)] ?? 'grass';
+};
 // Coming up to the guard rail at the edge: say it's the end of the map (once each time you come up to it).
 let atEdge = false;
 function updateEdge() {
-  const p = hero.root.position, near = insideBorder(p.x, p.z) && borderDistance(p.x, p.z) < 3.2;
+  const p = hero.root.position, near = !RIDGE.insidePlay(p.x, p.z, 3.2);
   if (near && !atEdge) toast('End of the map area', 2500);
-  if (!near && insideBorder(p.x, p.z) && borderDistance(p.x, p.z) > 6) atEdge = false;
+  if (!near && RIDGE.insidePlay(p.x, p.z, 6)) atEdge = false;
   else if (near) atEdge = true;
 }
 function updateSteps(dt) {
@@ -1927,6 +2081,7 @@ function updateSteps(dt) {
 }
 
 const enemyView = { pos: null, alive: true, crouched: false, prone: false, moving: false };
+const _mapDir = new THREE.Vector3();
 function tick(dt, render = true) {
   if (hero) {
     updateFocus(dt);
@@ -1939,9 +2094,10 @@ function tick(dt, render = true) {
     if (grass) { grass.reach = grassReach * quality.grass; grass.update(camera); }
     if (hero) for (const t of lods) t.update(camera, hero.root.position, quality.trees);
     updateFoliage(dt);
+    ridge.update(dt);
     motes?.update(dt, camera);
     for (const f of flags) f.update(dt);
-    if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); }
+    if (mode === 'play') { updatePlay(dt); updateSteps(dt); updateEdge(); if (match) updateMatch(dt); }
     else {
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
@@ -1958,7 +2114,11 @@ function tick(dt, render = true) {
     }
     if (online) updateOnline(dt);
     if (navBuild) stepNav();
-    if (mode === 'play') placeCamera();
+    if (mode === 'play') {
+      placeCamera();
+      camera.getWorldDirection(_mapDir);
+      maps.update(dt, hero.root.position.x, hero.root.position.z, bearingOf(_mapDir.x, _mapDir.z));
+    } else if (maps.open) maps.setOpen(false);
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
     const h = hero.root.position.y;
@@ -1990,4 +2150,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { ridge, RIDGE, maps, loot, get match() { return match; }, startMatch, endMatch, THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, finishNav() { const t = performance.now(); if (navBuild) { while (!navBuild.next().done); navBuild = null; loadMarks.nav = performance.now() / 1000; } return performance.now() - t; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

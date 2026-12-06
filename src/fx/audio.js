@@ -66,7 +66,7 @@ function buildGraph() {
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
-  for (const kind of ['sand', 'needles', 'grass', 'wood']) buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
+  for (const kind of ['sand', 'needles', 'grass', 'wood', 'concrete', 'gravel', 'water', 'metal']) buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
   // Trees that are shot or blown down: the trunk splitting, then the crash of branches on the ground; and a
   // bullet knocking into one.
 }
@@ -282,8 +282,8 @@ function footstep(d, sr, kind, variant) {
   let seed = 31 + variant * 17 + kind.length * 101;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const grains = [];
-  const nG = { sand: 90, needles: 60, grass: 0, wood: 0 }[kind];
-  for (let k = 0; k < nG; k++) grains.push({ t0: 0.012 + rnd() ** 1.5 * (kind === 'sand' ? 0.09 : 0.11), a: 0.3 + rnd() * 0.7, dec: 0.0006 + rnd() * 0.0016 });
+  const nG = { sand: 90, needles: 60, grass: 0, wood: 0, concrete: 0, gravel: 140, water: 0, metal: 0 }[kind];
+  for (let k = 0; k < nG; k++) grains.push({ t0: 0.012 + rnd() ** 1.5 * (kind === 'sand' ? 0.09 : kind === 'gravel' ? 0.13 : 0.11), a: 0.3 + rnd() * 0.7, dec: 0.0006 + rnd() * 0.0016 });
   const snap = kind === 'needles' && variant === 2 ? 0.03 + rnd() * 0.03 : -1;
   let lp = 0, hp = 0, prev = 0, lp2 = 0;
   for (let i = 0; i < d.length; i++) {
@@ -300,7 +300,17 @@ function footstep(d, sr, kind, variant) {
       s += (Math.sin(2 * Math.PI * (310 + variant * 25) * t) * 0.5 + Math.sin(2 * Math.PI * (720 + variant * 40) * t) * 0.25) * Math.exp(-t / 0.035);
       s += hp * Math.exp(-t / 0.004) * 0.4;
     }
-    for (const g of grains) { const u = t - g.t0; if (u > 0 && u < g.dec * 8) s += hp * Math.exp(-u / g.dec) * g.a * (kind === 'sand' ? 0.55 : 0.75); }
+    for (const g of grains) { const u = t - g.t0; if (u > 0 && u < g.dec * 8) s += hp * Math.exp(-u / g.dec) * g.a * (kind === 'sand' ? 0.55 : kind === 'gravel' ? 0.7 : 0.75); }
+    // Concrete / asphalt: a hard, dry click of the heel and a little scuff.
+    if (kind === 'concrete') s += hp * Math.exp(-t / 0.0035) * 0.9 + Math.sin(2 * Math.PI * (1700 + variant * 90) * t) * Math.exp(-t / 0.006) * 0.25 + lp2 * Math.exp(-Math.max(0, t - 0.06) / 0.03) * (t > 0.06 ? 0.25 : 0);
+    // Water: a slosh (low noise swelling and falling) and a few bubbles.
+    if (kind === 'water') {
+      const e = Math.sin(Math.PI * Math.min(1, t / 0.22)) ** 1.5;
+      s = s * 0.4 + lp2 * e * 1.1 + lp * e * 0.6;
+      for (let b = 0; b < 3; b++) { const tb = 0.04 + b * 0.05 + variant * 0.01, u = t - tb; if (u > 0) s += Math.sin(2 * Math.PI * (600 + b * 260 + u * 4000) * u) * Math.exp(-u / 0.012) * 0.2; }
+    }
+    // Metal: a ringing clang of a plate.
+    if (kind === 'metal') s += (Math.sin(2 * Math.PI * (420 + variant * 30) * t) * 0.45 + Math.sin(2 * Math.PI * (1130 + variant * 55) * t) * 0.3 + Math.sin(2 * Math.PI * 2310 * t) * 0.15) * Math.exp(-t / 0.07) + hp * Math.exp(-t / 0.003) * 0.5;
     if (kind === 'needles') s += hp * Math.exp(-t / 0.05) * 0.12;
     if (snap > 0) { const u = t - snap; if (u > 0) s += (n * Math.exp(-u / 0.002) * 1.4 + Math.sin(2 * Math.PI * 1650 * u) * Math.exp(-u / 0.012) * 0.6); }
     d[i] = s * (t > 0.25 ? Math.max(0, 1 - (t - 0.25) / 0.05) : 1);

@@ -21,7 +21,9 @@
       <div class="title">BATTLE · animations</div>
       <div id="groups" class="row wrap"></div>
       <div id="clips" class="clips"></div>
-      <button id="playBtn" class="primary">▶ Walk around</button>
+      <button id="brBtn" class="primary">⚔ Battle royale</button>
+      <div id="brSize" class="row seg-mini" role="group" aria-label="Players in a match"></div>
+      <button id="playBtn">▶ Walk around</button>
       <button id="onlineBtn">Play online</button>
     </div>
     <div id="onlineHud" class="hidden"><span class="info"></span><button data-o="invite">Invite</button><button data-o="leave">Leave</button></div>
@@ -61,6 +63,18 @@
         <div class="v-row">
           <div class="v-hp"><div class="v-lost"></div><div class="v-ghost"></div><div class="v-fill"></div></div><span class="v-num">100</span>
           <div class="v-supply" title="Bandages">✚ <b data-bcount>5</b></div>
+        </div>
+        <div class="v-armor hidden" title="Armour"><div class="v-ar"><div class="v-arfill"></div></div><span class="v-helm hidden" title="Helmet">⛑</span></div>
+      </div>
+      <div id="brHud" class="hidden"><span class="br-alive" title="Players left">👤 <b data-alive>0</b></span><span class="br-kills" title="Your kills">☠ <b data-kills>0</b></span></div>
+      <div id="brZone" class="hidden"></div>
+      <div id="result" class="hidden">
+        <div class="result-box">
+          <div class="result-title" id="resultTitle">Victory</div>
+          <div class="result-sub" id="resultSub"></div>
+          <div class="result-stats" id="resultStats"></div>
+          <button id="againBtn" class="primary">Play again</button>
+          <button id="resultMenu">Menu</button>
         </div>
       </div>
       <div id="ammoHud" class="desktop-only"><b data-mag>50</b><span data-reserve>/150</span><div class="ah-g">💣 <span data-gcount>4</span></div></div>

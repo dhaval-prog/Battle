@@ -26,6 +26,7 @@ const SIGHT = 70; // m: it can see you this far
 const FIGHT = 40; // m: within this it stops to shoot
 const REACT = 0.6; // s from first seeing you to its first shot
 const RESPAWN = 14; // s dead before it comes back
+const HEAR = 55; // m: roaming (a match), it hears you (shots, steps) this near and comes; further, it goes its own way
 const RADIUS = 0.3; // its body, for shots
 const MAG = GUN_AMMO.tommy.mag; // rounds in its drum (as yours); it has as many drums as it needs
 const COVER = {
@@ -46,7 +47,10 @@ export class Enemy {
   // gltf: { scene (a clone of the soldier, with its own materials), animations }; gear: { gun }.
   // opts: { solids, home: { x, z, facing }, bounds, nav (ai/navgrid.js, shared by all the soldiers; used once ready),
   //         onShot(enemy, from, dir): its gun went off (the game rolls for the hit and does the effects),
-  //         onDeath(enemy) }.
+  //         onDeath(enemy),
+  //         respawn (default true: back at its home RESPAWN s after dying; false: stays down, in a match),
+  //         roam(enemy): where it goes when it doesn't know where you are ({ x, y, z }); without it (the
+  //         default), it always knows roughly where you are and comes for you }.
   constructor(gltf, gear, opts) {
     this.o = opts;
     this.c = new Character(gltf, { gun: gear.gun, quality: 'low' });
@@ -67,9 +71,10 @@ export class Enemy {
   get root() { return this.c.root; }
   get dead() { return this.ctl.dead; }
 
-  // Back at its house, whole.
-  spawn() {
-    const { home, solids } = this.o;
+  // Back at its house (or a new home), whole.
+  spawn(home = this.o.home) {
+    this.o.home = home;
+    const { solids } = this.o;
     if (this.ctl.dead) this.ctl.revive();
     this.ctl.cancel?.();
     this.ctl.move = null;
@@ -124,6 +129,7 @@ export class Enemy {
   // Took damage (from: where it came from). Returns true if that killed it.
   damage(amount, from = null) {
     if (this.dead) return false;
+    this.lastFrom = from; // (null: not a shot or a blast; in a match, the zone)
     this.hp -= amount;
     this.hitT = 0;
     if (this.peekT > 0) this.duckT = COVER.duck;
@@ -166,7 +172,7 @@ export class Enemy {
     Object.assign(inp, { moveX: 0, moveY: 0, aim: false, fire: false, sprint: false, walk: false, jump: false });
     if (ctl.dead) {
       this.deadT += dt;
-      if (this.deadT > RESPAWN && active) this.spawn();
+      if (this.deadT > RESPAWN && active && this.o.respawn !== false) this.spawn();
     } else if (active && player.alive) this._think(dt, player);
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {
@@ -233,9 +239,13 @@ export class Enemy {
     const dist = Math.hypot(player.pos.x - p.x, player.pos.z - p.z);
     if (this._los) { this.seen += dt; this.lastSeen.copy(player.pos); this.know = 3; }
     else this.seen = Math.max(0, this.seen - dt * 0.5);
-    // Where you are, roughly, every few seconds (so it always comes for you).
+    // Where you are, roughly, every few seconds (so it always comes for you; roaming, only when near).
     this.know -= dt;
-    if (this.know <= 0) {
+    if (this.know <= 0 && this.o.roam && dist > HEAR && !this._los) {
+      this.know = rand(1, 2);
+      if (!this._roamGoal || this.hitT < 0.1 || Math.hypot(this._roamGoal.x - p.x, this._roamGoal.z - p.z) < 3 || this._roamGoal.stale?.()) this._roamGoal = this.o.roam(this);
+      if (this._roamGoal && this.alerted <= 0) this.lastSeen.set(this._roamGoal.x, this._roamGoal.y, this._roamGoal.z);
+    } else if (this.know <= 0) {
       this.know = rand(3, 5);
       this.lastSeen.set(player.pos.x + rand(-6, 6), player.pos.y, player.pos.z + rand(-6, 6));
     }

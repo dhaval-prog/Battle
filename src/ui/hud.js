@@ -67,6 +67,13 @@ export function createHud() {
       glow = Math.max(0, glow - dt * 1.6);
       lowHp.style.opacity = glow;
 
+      // Armour (a match): the vest's points as a blue bar under the health, and the helmet.
+      const ar = vit.querySelector('.v-armor');
+      if (ar) {
+        ar.classList.toggle('hidden', !(v.armor > 0 || v.helmet));
+        ar.querySelector('.v-arfill').style.width = `${Math.max(0, Math.min(100, v.armor ?? 0))}%`;
+        ar.querySelector('.v-helm').classList.toggle('hidden', !v.helmet);
+      }
       text('[data-mag]', String(v.mag));
       text('[data-reserve]', `/${v.reserve}`);
       text('[data-gcount]', String(v.grenades));
