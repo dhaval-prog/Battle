@@ -5,9 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ktx2Loader } from './textures.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
-import { fieldMaterial } from './world/ground.js';
 import { Flag } from './world/flag.js';
-import { updateFoliage } from './world/foliage.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
 import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
@@ -21,7 +19,6 @@ import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/Bu
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
-import { skyEnvironment } from './world/skyenv.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -97,18 +94,8 @@ const baseFov = () => (camera.aspect < 1 ? 72 : 55);
 const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); };
 fitFov();
 
-// Low graphics: the lighter ground textures. High (phones too): the full ones; with KTX2 textures
-// (tools/ktx2.mjs) they fit a phone's memory.
-const LITE_MAP = !FULL;
-const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15, material: fieldMaterial({ lite: LITE_MAP, single: MEDIUM, renderer }) });
-
-// Soft all-round light + reflections from the outdoor sky (world/skyenv.js): a cool sky above, the ground's
-// green-brown below and the sun's glow, so skin, cloth and metal look as they would outside (an indoor
-// studio's lights were reflected before).
-scene.environment = skyEnvironment(renderer, field.sunDir);
-scene.environmentIntensity = 1.2; // (as bright overall as the studio light was at 0.4: the sky is dimmer than its lamps)
-// With the composer the sky gets tone-mapped too; a deeper blue lands on the same look.
-if (HIGH) { scene.background.set(0x74aae0); scene.fog.color.set(0x97bfd8); }
+// The plain grey field (world/field.js): no sky, sun or haze; no environment reflections either.
+const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15 });
 
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.
@@ -1804,7 +1791,6 @@ function tick(dt, render = true) {
     gunFx.update(dt, camera, hero.muzzle);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
-    updateFoliage(dt);
     for (const f of flags) f.update(dt);
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
     else {

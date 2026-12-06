@@ -5,6 +5,7 @@
 //  - legs stand less sideways when standing still
 //  - breathing, leaning into turns, bouncing hair, rifle recoil
 import * as THREE from 'three';
+import { cartoon } from './cartoon.js';
 import { dualQuatSkinning } from './dqskin.js';
 import { buildRifle } from './rifle.js';
 import { createMuzzleFlash } from '../fx/muzzle.js';
@@ -118,7 +119,8 @@ export class Character {
   // opts.bandage: the roll used when healing.
   // opts.head: names of the meshes hidden in first person (inside the head);
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
-  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, bandage = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6 } = {}) {
+  // opts.style: 'cartoon' (player/cartoon.js) or 'real' (the model's own look).
+  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, bandage = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon' } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -219,6 +221,7 @@ export class Character {
         for (const m of [].concat(o.material)) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) if (m[k]) m[k].anisotropy = 8;
       });
     }
+    if (style === 'cartoon') cartoon(this.root);
   }
 
   // Where the grenade leaves the right hand in the throw, relative to the
