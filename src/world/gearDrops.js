@@ -5,27 +5,34 @@
 import * as THREE from 'three';
 import { fitGear, characterMeshes, headUnderHelmet } from '../player/fitprofile.js';
 import { useDualQuatSkinning } from '../player/dqskin.js';
+import { makeJetpack, attachJetpack } from './jetpack.js';
 
 export const GEAR = [
   // (helmets 1, 3, 4, 5, 7 and 9 of the release were taken out; the ids of the others stay as they were)
   ...[2, 6, 8].map((n, i) => ({ id: `helmet${n}`, kind: 'helmet', name: `Helmet ${i + 1}` })),
   // (armour 1 was taken out too)
   ...[2, 3, 4, 5, 6].map((n, i) => ({ id: `armor${n}`, kind: 'armor', name: `Armor ${i + 1}` })),
+  { id: 'jetpack', kind: 'jetpack', name: 'Jetpack' }, // (world/jetpack.js: made in code, not a model file)
 ];
 export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));
+// The guns can lie on the ground too (the one in the hands is put down to make room for the jetpack).
+export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Pistol', size: 0.36 } };
+const DEF = (id) => GEAR_BY_ID[id] ?? GUN_ITEMS[id];
 const REACH = 1.7; // m: how close to an item the Pick up button shows
-const SIZE = { helmet: 0.3, armor: 0.62 }; // m: the item's largest side, lying on the ground
+const SIZE = { helmet: 0.3, armor: 0.62, jetpack: 0.56 }; // m: the item's largest side, lying on the ground
 
 // Each item's model, loaded once (and shared by the ground copies and everyone who wears it).
 const models = new Map();
 export function loadGear(loader, id) {
+  if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
+  if (!models.has(id) && id === 'jetpack') models.set(id, Promise.resolve(makeJetpack()));
   if (!models.has(id)) models.set(id, loader.loadAsync(`/models/gear/${id}.glb`).then((g) => g.scene));
   return models.get(id);
 }
 
 // What a character (player/character.js; charId: its body, 'cyborg' | 'sayan' | 'soldier') wears, and putting it on.
 export function createWearer(character, charId) {
-  const worn = { helmet: null, armor: null }; // { id, mesh }
+  const worn = { helmet: null, armor: null, jetpack: null }; // { id, mesh }
   const heads = (character._headMeshes ?? []).slice(); // the head's own meshes (face, eyes, hair)
   const meshes = characterMeshes(character.model).all; // (every mesh of the body: the head may be in any)
   const draw = (m, geo) => {
@@ -53,9 +60,9 @@ export function createWearer(character, charId) {
     wear(id, scene) {
       const kind = GEAR_BY_ID[id]?.kind;
       if (!kind) return undefined;
-      const mesh = fitGear(charId, character.model, id, kind, scene);
+      const mesh = kind === 'jetpack' ? attachJetpack(charId, character.model, scene) : fitGear(charId, character.model, id, kind, scene);
       if (!mesh) return undefined;
-      for (const m of [].concat(mesh.material)) useDualQuatSkinning(m);
+      if (kind !== 'jetpack') for (const m of [].concat(mesh.material)) useDualQuatSkinning(m);
       const old = worn[kind];
       old?.mesh.removeFromParent();
       worn[kind] = { id, mesh };
@@ -74,23 +81,34 @@ export function createWearer(character, charId) {
 }
 
 // scene, loader (GLTFLoader with KTX2), groundAt(x, z), hero (player/character.js), charId (its body),
-// places: [[x, z], ...] (one per item, in GEAR's order), button: the Pick up button.
-export function createGearDrops({ scene, loader, groundAt, hero, charId, places, button }) {
+// places: [[x, z], ...] (one per item, in GEAR's order), button: the Pick up button. swap(def): asked before
+// an item is picked up; false keeps it on the ground (the jetpack and the guns trade places in the hands' slot).
+export function createGearDrops({ scene, loader, groundAt, hero, charId, places, button, swap = () => true }) {
   const items = []; // { def, gear (its model), ground (its copy on the ground) or null when worn, at }
   const wearer = createWearer(hero, charId);
   let near = null;
 
-  // The model on the ground: its largest side SIZE, upright, on the ground, a random turn.
+  // The model on the ground: its largest side SIZE, on the ground (a helmet or vest upright, a gun on its
+  // side), a random turn.
   const putDown = (it, x, z) => {
-    const g = it.gear.clone();
+    const g = it.gear.clone(), kind = it.def.kind;
+    g.position.set(0, 0, 0); g.scale.setScalar(1);
+    g.quaternion.setFromEuler(new THREE.Euler(0, Math.random() * Math.PI * 2, kind === 'gun' ? Math.PI / 2 : 0, 'YXZ'));
+    g.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(g), s = box.getSize(new THREE.Vector3());
-    g.scale.setScalar(SIZE[it.def.kind] / Math.max(s.x, s.y, s.z));
-    g.position.set(x, groundAt(x, z) + 0.01, z);
-    g.rotation.y = Math.random() * Math.PI * 2;
-    g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    g.scale.setScalar((it.def.size ?? SIZE[kind]) / Math.max(s.x, s.y, s.z));
+    // (helmets and armour stand on their own origin; the jetpack and the guns have theirs in the middle)
+    const lift = kind === 'jetpack' || kind === 'gun' ? -box.min.y * g.scale.x : 0;
+    g.position.set(x, groundAt(x, z) + 0.01 + lift, z);
+    g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.visible = o.visible && o.name !== 'flame'; } });
     scene.add(g);
     it.ground = g;
     it.at = new THREE.Vector2(x, z);
+  };
+  // Something put down at the player's feet, a little to one side.
+  const atFeet = (it) => {
+    const p = hero.root.position, a = Math.random() * Math.PI * 2;
+    putDown(it, p.x + Math.cos(a) * 0.7, p.z + Math.sin(a) * 0.7);
   };
 
   GEAR.forEach((def, i) => {
@@ -102,16 +120,25 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
   });
 
   function wear(it) {
+    if (swap(it.def) === false) return;
+    if (it.def.kind === 'gun') { scene.remove(it.ground); it.ground = null; return; } // (back in the hands' slot: swap() did that)
     const off = wearer.wear(it.def.id, it.gear);
     if (off === undefined) return;
     scene.remove(it.ground);
     it.ground = null;
     // What was worn of that kind goes down at the player's feet.
     const old = off && items.find((x) => x.def.id === off);
-    if (old) {
-      const p = hero.root.position, a = Math.random() * Math.PI * 2;
-      putDown(old, p.x + Math.cos(a) * 0.6, p.z + Math.sin(a) * 0.6);
-    }
+    if (old) atFeet(old);
+  }
+  // Item id (a gun, or something worn) put down at the player's feet; loaded first if it never was.
+  function drop(id) {
+    const def = DEF(id);
+    if (!def) return;
+    let it = items.find((x) => x.def.id === id);
+    if (it?.ground) return;
+    if (it) { atFeet(it); return; }
+    loadGear(loader, id).then((gear) => { if (items.some((x) => x.def.id === id)) return; it = { def, gear, ground: null, at: null }; items.push(it); atFeet(it); })
+      .catch((e) => console.warn('drop', id, e));
   }
 
   button.addEventListener('pointerdown', (e) => {
@@ -126,13 +153,16 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     // The ids worn now (for other players online): [helmet, armour], null for none.
     wornIds: () => [wearer.worn.helmet?.id ?? null, wearer.worn.armor?.id ?? null],
     // Wears item id from the ground (tests, tools); false if it isn't lying anywhere.
+    drop,
+    // Takes off what's worn of that kind and puts it down at the player's feet.
+    takeOff(kind) { const id = wearer.take(kind); if (id) drop(id); return id; },
     wearId(id) { const it = items.find((x) => x.def.id === id && x.ground); if (it) wear(it); return !!it; },
     // Shows the Pick up button for the nearest item within reach.
     update(dead = false) {
       const p = hero.root.position;
       let best = null, bd = REACH * REACH;
       if (!dead) for (const it of items) {
-        if (!it.ground) continue;
+        if (!it.ground || Math.abs(it.ground.position.y - p.y) > 1.5) continue; // (not from up in the air)
         const d = (it.at.x - p.x) ** 2 + (it.at.y - p.z) ** 2;
         if (d < bd) { bd = d; best = it; }
       }

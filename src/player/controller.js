@@ -15,6 +15,12 @@ import { DIRS, SPEED, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './lo
 const TWIST_MAX = Math.PI / 4;
 const GRAVITY = 18;
 const JUMP_SPEED = 6;
+// The jetpack (world/jetpack.js), when worn: holding Jump in the air thrusts up, while there's fuel. lift: the
+// upward pull over gravity (m/s²); up: the fastest climb (m/s); delay: how long Jump is held before it thrusts
+// (so a tap is still an ordinary jump); burn: a full tank lasts 1 / burn s; refill: on the ground, after
+// `rest` s, a full tank takes 1 / refill s; ceiling: the highest it lifts above the ground under it (m); glide:
+// with the tank empty, Jump held still slows a fall to this (m/s), so running dry up high isn't the end.
+export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, rest: 0.8, ceiling: 45, glide: 4 };
 const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 // Grenade throw timing in the toss animation (clip seconds): the right hand
 // reaches the belt at 0.45 s, the arm is drawn back at HOLD, lets go at RELEASE.
@@ -45,7 +51,7 @@ export class PlayerController {
   constructor(character, { bounds = 190 } = {}) {
     this.c = character;
     this.bounds = bounds;
-    this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
+    this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, jumpHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
     this.crouched = false;
     this.prone = false; // lying down (prone.js); getting down and up are one-shots (busy)
     this._proneIdle = 0; // seconds lying still (a look round now and then)
@@ -57,6 +63,11 @@ export class PlayerController {
     this.healing = null; // { t, dur } while putting on a bandage
     this.vitals = null; // ammo (set by the game); without it the rifle never runs dry
     this._peakY = 0; // highest point of the current jump or fall
+    this.jetpack = false; // wearing one (set by whoever puts it on)
+    this.fuel = 1; // its fuel, 0-1
+    this.thrust = 0; // thrusting now, 0-1 (the flames)
+    this._jetHeld = 0; // how long Jump has been held
+    this._restT = 0; // how long it has been on the ground (the tank refills after a moment)
     this.fireTimer = 0;
     this.facing = 0; // yaw of the character
     this.state = '';
@@ -232,7 +243,17 @@ export class PlayerController {
     const inp = this.input;
     const root = c.root;
     c.climbPose = null;
-    if (this.dead) { this.state = 'dead'; this.move = null; return; }
+    if (this.dead) {
+      this.state = 'dead'; this.move = null; this.thrust = 0;
+      // Killed in the air (flying, or mid-jump): the body falls to the ground.
+      if (!this.grounded) {
+        const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
+        this.vy -= GRAVITY * dt;
+        root.position.y = Math.max(floor, root.position.y + this.vy * dt);
+        if (root.position.y <= floor) { this.vy = 0; this.grounded = true; this._peakY = 0; }
+      }
+      return;
+    }
     if (this.move) {
       if (this._updateMove(dt)) {
         root.rotation.y = this.facing;
@@ -377,6 +398,24 @@ export class PlayerController {
       if (this.grounded || (this._fling.t -= dt) <= 0) this._fling = null;
       else { root.position.x += this._fling.x * dt; root.position.z += this._fling.z * dt; this.solids?.push(root.position); }
     }
+    // Jetpack: Jump held in the air thrusts up, burning fuel; landing a short burst before the ground is soft
+    // (a fall counts from where it last thrusted). On the ground the tank slowly fills again.
+    this._jetHeld = inp.jumpHeld ? this._jetHeld + dt : 0;
+    this.thrust = 0;
+    if (this.jetpack && !this.grounded && this._jetHeld >= JET.delay && this.fuel > 0 && !this.busy) {
+      const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
+      const high = root.position.y - floor > JET.ceiling;
+      this.vy = Math.min(this.vy + (GRAVITY + (high ? 0 : JET.lift)) * dt, (high ? 0 : JET.up) + GRAVITY * dt);
+      this.fuel = Math.max(0, this.fuel - JET.burn * dt);
+      this._peakY = root.position.y;
+      this.thrust = 1;
+    } else if (this.jetpack && !this.grounded && this._jetHeld >= JET.delay && !this.busy && this.vy < -JET.glide) {
+      this.vy = Math.min(this.vy + (GRAVITY + JET.lift) * dt, -JET.glide + GRAVITY * dt); // (gravity comes off below)
+      this._peakY = root.position.y;
+      this.thrust = 0.3; // sputtering
+    }
+    if (this.grounded) { this._restT += dt; if (this._restT > JET.rest) this.fuel = Math.min(1, this.fuel + JET.refill * dt); }
+    else this._restT = 0;
     if (!this.grounded) {
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
       this.vy -= GRAVITY * dt;
@@ -454,7 +493,7 @@ export class PlayerController {
     this._moving = moving; this._gait = gait; this._dir = dirName; // for startGrenade (a throw on the run)
     if (this.busy) return;
     const { clip, timeScale: scale } = locomotionClip({
-      grounded: this.grounded, vy: this.vy, current: c.currentName, moving, gait, dir: dirName, crouched: this.crouched,
+      grounded: this.grounded, vy: this.thrust ? 0 : this.vy, current: c.currentName, moving, gait, dir: dirName, crouched: this.crouched,
       aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n),
     });
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: scale });
@@ -614,6 +653,7 @@ export class PlayerController {
 
   revive() {
     this.dead = false;
+    this.fuel = 1; this.thrust = 0;
     this.busy = null;
     this.state = 'idle';
     this.c.play('idle', { fade: 0.3 });

@@ -474,6 +474,18 @@ body.touch #inv .slot .key { display: none; }
 #inv .slot.dry:not(.gun) { opacity: .45; }
 #inv .slot.gone { opacity: .3; pointer-events: none; }
 #inv .slot.gone .n { visibility: hidden; }
+/* The jetpack in the slot of the gun it replaced: its picture and a fuel bar along the bottom. */
+#inv .slot .jet-art, #inv .slot .jfuel { display: none; }
+#inv .slot.jet { opacity: 1; pointer-events: auto; --rar: #2fb5a9; }
+#inv .slot.jet .art, #inv .slot.jet .n, #inv .slot.jet .key { visibility: hidden; }
+#inv .slot.jet { border-color: transparent; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+#inv .slot.jet .jet-art { display: block; position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; object-fit: contain; transform: translate(-50%, -50%); filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); pointer-events: none; }
+/* The fuel: the slot's border, going round from the top middle; it shrinks back as the fuel is used. */
+#inv .slot.jet .jfuel { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+#inv .slot .jfuel path { fill: none; stroke-width: 2.5px; stroke-linecap: round; }
+#inv .slot .jfuel .track { stroke: rgba(255,255,255,.16); }
+#inv .slot .jfuel .fuel { stroke: #f2a33a; stroke-dasharray: 100 100; stroke-dashoffset: 0; filter: drop-shadow(0 0 2px rgba(242,163,58,.7)); transition: stroke-dashoffset .08s linear; }
+#inv .slot.jet.jlow .jfuel .fuel { stroke: #e53935; filter: drop-shadow(0 0 2px rgba(229,57,53,.8)); }
 #inv .slot.tapped { animation: slotTap .18s ease-out; }
 @keyframes slotTap { 50% { transform: translateY(-2px) scale(.92); } }
 #inv .slot.nade { cursor: default; }
@@ -636,8 +648,17 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 #pickBtn:active { background: rgba(60,70,84,.75); }
 #pickBtn .pk-ico { width: 38px; height: 38px; border-radius: 10px; background: rgba(255,255,255,.12); display: grid; place-items: center; }
 #pickBtn .pk-ico svg { width: 26px; height: 26px; display: none; }
-#pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor { display: block; }
+#pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor, #pickBtn .pk-ico[data-kind="jetpack"] .i-jetpack, #pickBtn .pk-ico[data-kind="gun"] .i-gun { display: block; }
 #pickBtn .pk-txt { display: flex; flex-direction: column; align-items: flex-start; }
 #pickBtn .pk-txt b { font-weight: 600; font-size: 14px; }
 #pickBtn .pk-txt small { font-size: 11px; opacity: .75; letter-spacing: .04em; text-transform: uppercase; }
 body.ads #pickBtn { display: none; }
+/* The jetpack's fuel: a tank-shaped gauge at the right edge, shown while one is worn. */
+#fuel { position: fixed; right: 14px; top: 34%; z-index: 6; display: none; flex-direction: column; align-items: center; gap: 5px; pointer-events: none; }
+#fuel.show { display: flex; }
+#fuel .fu-t { position: relative; width: 14px; height: 96px; border-radius: 8px; background: rgba(12,16,22,.55); border: 1.5px solid rgba(255,255,255,.55); overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+#fuel .fu-t i { position: absolute; inset: 2px; border-radius: 5px; background: linear-gradient(#ffd27a, #f2a33a 55%, #e0701f); transform-origin: 50% 100%; transition: transform .08s linear; }
+#fuel b { font: 600 10px/1 system-ui, sans-serif; letter-spacing: .12em; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.7); }
+#fuel.burn .fu-t { border-color: #ffd27a; box-shadow: 0 0 10px rgba(255,180,80,.6); }
+#fuel.low .fu-t i { background: linear-gradient(#ff8a7a, #e53935); animation: fuelLow .5s ease-in-out infinite alternate; }
+@keyframes fuelLow { to { opacity: .45; } }
