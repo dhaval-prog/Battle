@@ -1129,7 +1129,7 @@ function jetSmoke(pack, dt) {
         pos: at.clone().add(new THREE.Vector3(rand(-0.03, 0.03), -rand(0.25, 0.45) * on, rand(-0.03, 0.03))),
         vel: new THREE.Vector3(rand(-0.35, 0.35), -rand(2.2, 3.4) * on, rand(-0.35, 0.35)),
         drag: 2.4, gravity: -0.12, size: rand(0.14, 0.22), size1: rand(0.8, 1.3), grow: 0.45, life: rand(1.6, 2.4),
-        frame0: 4, frame1: 56, color: [0.97, 0.97, 0.97], color1: [1, 1, 1], alpha: 0.5 * on, fadeIn: 0.06, fadeOut: 0.65,
+        frame0: 4, frame1: 56, color: [1.75, 1.75, 1.78], color1: [1.9, 1.9, 1.92], alpha: 0.6 * on, // (over 1: the texture's own shading is grey) fadeIn: 0.06, fadeOut: 0.65,
         wind: 0.5, spin: rand(-0.8, 0.8),
       });
     }
@@ -1151,7 +1151,7 @@ function jetSmoke(pack, dt) {
         pos: at.clone().add(new THREE.Vector3(rand(-0.05, 0.05), -rand(0, 0.15), rand(-0.05, 0.05))),
         vel: new THREE.Vector3(rand(-0.6, 0.6), rand(-1.2, 0.1), rand(-0.6, 0.6)),
         drag: 1.8, gravity: -0.18, size: rand(0.2, 0.3), size1: rand(1.1, 1.7), grow: 0.35, life: rand(2.4, 3.4),
-        frame0: 2, frame1: 60, color: [0.93, 0.93, 0.93], color1: [1, 1, 1], alpha: rand(0.7, 0.85), fadeIn: 0.04, fadeOut: 0.7,
+        frame0: 2, frame1: 60, color: [1.7, 1.7, 1.72], color1: [1.9, 1.9, 1.92], alpha: rand(0.85, 0.95), fadeIn: 0.04, fadeOut: 0.7,
         wind: 0.7, spin: rand(-0.5, 0.5), delay: i * 0.025,
       });
     }
