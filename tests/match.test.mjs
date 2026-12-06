@@ -1,7 +1,7 @@
 // Battle royale match helpers (src/game/match.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickSpawns, roamGoal, ordinal } from '../src/game/match.js';
+import { pickSpawns, roamGoal, ordinal, chooseTarget } from '../src/game/match.js';
 
 const D = ['village', 'market', 'base', 'quarry', 'riverside', 'forest'];
 const spots = [];
@@ -32,4 +32,16 @@ test('roam goal: inside the circle, away from where it stands', () => {
 
 test('ordinals', () => {
   assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 103, 111].map(ordinal), ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '103rd', '111th']);
+});
+
+test('chooseTarget: attacker first, then the nearest in sight, then the nearest', () => {
+  const at = (x, z, alive = true) => ({ pos: { x, z }, alive });
+  const me = at(0, 0), a = at(10, 0), b = at(20, 0), c = at(5, 0, false), you = at(40, 0);
+  const all = [me, a, b, c, you];
+  assert.equal(chooseTarget(me, all), a); // nearest living (c is dead, me skipped)
+  assert.equal(chooseTarget(me, all, { sees: (x) => x === b }), b); // nearest in sight
+  assert.equal(chooseTarget(me, all, { sees: (x) => x === you }), a); // in sight but beyond the checks: the nearest
+  assert.equal(chooseTarget(me, all, { attacker: you, sees: (x) => x === a }), you);
+  assert.equal(chooseTarget(me, all, { attacker: c }), a); // a dead attacker is forgotten
+  assert.equal(chooseTarget(me, [me, c]), null);
 });

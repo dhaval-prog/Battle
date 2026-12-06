@@ -40,7 +40,7 @@ import { applyLayout } from './ui/layout.js';
 import { createMaps, bearingOf } from './ui/minimap.js';
 import { SafeZone } from './game/zone.js';
 import { LootField, rollLoot, ITEMS } from './game/loot.js';
-import { pickSpawns, roamGoal, ordinal } from './game/match.js';
+import { pickSpawns, roamGoal, ordinal, chooseTarget } from './game/match.js';
 import { makeZoneWall } from './game/zonewall.js';
 import { createHud } from './ui/hud.js';
 import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
@@ -159,10 +159,10 @@ if (HIGH) {
 //  3 (High only): ambient occlusion too.
 const SHADOW = HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024;
 const QUALITY = [
-  { shadow: 512, grass: 0.6, fog: 150, trees: { near: 18, far: 135, shadowReach: 12 } },
-  { shadow: Math.min(1024, SHADOW), grass: 0.8, fog: 190, trees: { near: 26, far: 170, shadowReach: 16 } },
-  { shadow: SHADOW, grass: 1, fog: 240, trees: { near: HIGH ? 45 : 34, far: 215, shadowReach: 22 }, bloom: true },
-  { shadow: SHADOW, grass: 1, fog: 260, trees: { near: 45, far: 235, shadowReach: 26 }, bloom: true, ao: true },
+  { shadow: 512, grass: 0.6, fog: 150, trees: { near: 18, far: 135, shadowReach: 12, impostor: 55 } },
+  { shadow: Math.min(1024, SHADOW), grass: 0.8, fog: 190, trees: { near: 26, far: 170, shadowReach: 16, impostor: 70 } },
+  { shadow: SHADOW, grass: 1, fog: 240, trees: { near: HIGH ? 45 : 34, far: 215, shadowReach: 22, impostor: 90 }, bloom: true },
+  { shadow: SHADOW, grass: 1, fog: 260, trees: { near: 45, far: 235, shadowReach: 26, impostor: 110 }, bloom: true, ao: true },
 ];
 // (Verdant Ridge is ten times the old forest: the haze reaches further so districts are seen from afar,
 // and recedes with the quality level on slow devices.)
@@ -436,7 +436,7 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
         .map((f) => afterCharacter(`/models/${f}.glb`)))
         .then((gs) => {
           const far = Object.fromEntries(FAR.map((n, i) => [n, gs[PINES.length + 1 + i].scene]));
-          lods.push(...plantTrees(scene, gs.slice(0, PINES.length).map((g) => g.scene), gs[PINES.length].scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM, far }));
+          lods.push(...plantTrees(scene, gs.slice(0, PINES.length).map((g) => g.scene), gs[PINES.length].scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM, far, impostor: { renderer, cell: HIGH && !isTouch ? [256, 512] : [128, 256] } }));
         })
         .catch((e) => console.warn('tall pines:', e)));
       // Bushes (world/bushes.js) where the forest's pine cards and young trees stood, and in a ring round the
@@ -1118,6 +1118,7 @@ function stepNav() {
 }
 const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THREE.Vector3();
 function enemyShot(e, from, dir) {
+  if (e.foe) { soldierShot(e, e.foe, from, dir); return; }
   const me = hero.root.position, dist = from.distanceTo(me);
   const moving = Math.hypot(ctl.input.moveX, ctl.input.moveY) > 0.15;
   const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (moving ? 0.7 : 1) * (ctl.prone ? 0.55 : ctl.crouched ? 0.8 : 1);
@@ -1135,6 +1136,27 @@ function enemyShot(e, from, dir) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
     at = null; // (no dust where it hit you)
   }
+  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false });
+  play('gun', { volume: 0.8, rate: rand(0.95, 1.03), pos: from, camera, wet: 0.35, echo: 0.55 });
+}
+
+// A soldier's shot at another soldier: the same odds as at you (by distance, and less if it moves,
+// crouches or lies down), stopped by whatever is in the way.
+const _sChest = new THREE.Vector3();
+function soldierShot(e, foe, from, dir) {
+  const dist = from.distanceTo(foe.chest(_sChest)), v = foe.asTarget;
+  const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (v.moving ? 0.7 : 1) * (v.prone ? 0.55 : v.crouched ? 0.8 : 1);
+  const hit = !foe.dead && Math.random() < chance;
+  _eDir.copy(dir);
+  if (!hit) {
+    _eSide.crossVectors(_eDir, UP_V).normalize();
+    _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
+  }
+  let t = solids.ray(from, _eDir, 300, 'shot');
+  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
+  t = Math.min(t, fieldHit(from, _eDir));
+  let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
+  if (hit && t > dist - 0.7) { foe.damage(rand(9, 13) * (Math.random() < 0.08 ? HEAD_MULT : 1), from.clone(), e); at = null; }
   gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false });
   play('gun', { volume: 0.8, rate: rand(0.95, 1.03), pos: from, camera, wet: 0.35, echo: 0.55 });
 }
@@ -1233,7 +1255,8 @@ function startMatch() {
 const aliveCount = () => enemies.filter((e) => !e.dead).length + (ctl?.dead ? 0 : 1);
 function matchKill(e) {
   if (!match || match.over) return;
-  if (e.lastFrom) { match.kills++; toast(`You took out a soldier in ${districtName(e.root.position)}. ${aliveCount()} left.`, 2600); }
+  if (e.lastBy) toast(`A soldier was taken out by another in ${districtName(e.root.position)}. ${aliveCount()} left.`, 2600);
+  else if (e.lastFrom) { match.kills++; toast(`You took out a soldier in ${districtName(e.root.position)}. ${aliveCount()} left.`, 2600); }
   else toast(`A soldier fell to the zone. ${aliveCount()} left.`, 2600);
   updateMatchHud();
   if (!ctl.dead && enemies.every((x) => x.dead)) matchOver(true);
@@ -2084,6 +2107,31 @@ function updateSteps(dt) {
 }
 
 const enemyView = { pos: null, alive: true, crouched: false, prone: false, moving: false };
+// In a match the soldiers fight each other as well as you: each one re-picks whom it goes for about twice
+// a second, staggered (game/match.js chooseTarget: whoever hit it last, else the nearest it can see, else
+// the nearest). foe: the soldier it goes for (null: you).
+const _youCand = { pos: null, alive: true };
+const _cands = [];
+function pickFoes(dt) {
+  _youCand.pos = hero.root.position; _youCand.alive = !ctl.dead;
+  _cands.length = 0;
+  _cands.push(_youCand);
+  for (const e of enemies) {
+    e._cand ??= { pos: e.root.position, alive: true, e };
+    e._cand.alive = !e.dead;
+    _cands.push(e._cand);
+  }
+  for (const e of enemies) {
+    if (e.dead) { e.foe = null; continue; }
+    if (e.foe?.dead) e.pickT = 0;
+    if ((e.pickT = (e.pickT ?? Math.random() * 0.5) - dt) > 0) continue;
+    e.pickT = 0.45 + Math.random() * 0.2;
+    const attacker = e.hitT < 3 && e.lastFrom ? (e.lastBy ? e.lastBy._cand : _youCand) : null;
+    const t = chooseTarget(e._cand, _cands, { attacker, sees: (c) => e.sees(c.pos) });
+    const foe = t?.e ?? null;
+    if (foe !== e.foe) { e.foe = foe; e.retarget(); }
+  }
+}
 const _mapDir = new THREE.Vector3();
 function tick(dt, render = true) {
   if (hero) {
@@ -2113,7 +2161,8 @@ function tick(dt, render = true) {
       const ip = ctl.input;
       enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead; enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
       enemyView.moving = Math.hypot(ip.moveX, ip.moveY) > 0.15;
-      for (const e of enemies) e.update(dt, enemyView, mode === 'play');
+      if (match && !match.over) pickFoes(dt);
+      for (const e of enemies) e.update(dt, e.foe ? e.foe.asTarget : enemyView, mode === 'play');
     }
     if (online) updateOnline(dt);
     if (navBuild) stepNav();

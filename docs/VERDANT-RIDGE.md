@@ -112,7 +112,7 @@ Everything solid is added to `Solids`, so the player, camera, bullets, grenades 
 
 ### 2.4 Remaining
 
-- Trees dominate the triangle count (see 2.3). The next step is an impostor (billboard) level for trees past about 90 m, which would also cover the forest's two pine models that have no far model.
+- Trees dominate the triangle count (see 2.3). Phase 5 adds impostors for the far ones.
 - Test on real phones with `?perf`: 10-player matches on mid-range devices are untested.
 - Nav memory: 16-bit heights and regions would save about 8 MB more on phones.
 - Buildings are procedural (1.5). Hand-made GLBs can replace any type with the same footprint.
@@ -138,6 +138,20 @@ Everything solid is added to `Solids`, so the player, camera, bullets, grenades 
 
 ### 4.1 Not yet (plan)
 
-- **Soldiers fighting each other.** Each soldier would get a target list (the player and other soldiers), pick the nearest one in sight, and route hits through the same `damage(from)`. The cost is line-of-sight checks: n² every 1/8 s, so they would be staggered.
 - **Online battle royale.** The Durable Object (`server/`) would own the seed, run `SafeZone` (pure, so the same file) and `rollLoot`, rule on pickups (first claim wins) and apply zone damage. Clients would only draw. The server also needs the map's collision for its hit checks (today it trusts wall distance from the shooter).
 - **A pre-match countdown and a jump or drop-in.**
+
+## 5. Phase 5: far trees and soldiers fighting each other
+
+### 5.1 Impostor trees (`src/world/impostor.js`, `src/world/instlod.js`)
+
+- Each tree kind (the three pines and the maple) is rendered once while loading into a strip of pictures: the tall pine full, thinned, sparse and dead; the maple green, gold and orange-red; pine-a and pine-b one each. The pictures are 256 × 512 on High desktop and 128 × 256 elsewhere, half-float linear colour with mip levels. Total GPU memory is about 3 MB on phones and about 13 MB on High.
+- The bake uses the game's own lights. The sun shines from the side, so each picture is half in sun. The camera-side fill light shines from the picture's camera, as it does in play. Colour is stored times coverage and divided back out in the shader, so edges and small mip levels don't darken.
+- Past the `impostor` distance (55 / 70 / 90 / 110 m by quality level) each tree is a quad. The quad stands at the tree's place, is scaled to the tree's own size, turns about its vertical axis to face the camera, is alpha-cut and fogged, and casts no shadow. Each tree uses the picture nearest its own leaf amount or tint. All trees of a kind are one draw call.
+- Check (isolated trees at 150 m, no fog, mean colour where the two renders differ): impostor vs model within about 5% on red and green. Blue is about 8 points lower, from the sky light seen at other angles. In the overview the switch is hard to see past 110 m. The canopy shape changes a little at the switch (no cross-fade).
+
+### 5.2 Soldiers fight each other (match only)
+
+- `chooseTarget` (`game/match.js`, tested): whoever hit it in the last 3 s while they stand, else the nearest of the two closest it can see, else the nearest (it hunts within 55 m, roams beyond). Each soldier re-picks every 0.45–0.65 s, staggered: at most two sight rays per soldier per pick.
+- A shot at a soldier uses the same odds as a shot at you (distance, moving, crouched, prone), and a wall or the ground stops it. Hits go through `damage(amount, from, by)`, so the victim turns on its attacker. The kill feed tells soldier-on-soldier kills apart, and only your kills count for you.
+- In free play the soldiers still all come for you.

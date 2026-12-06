@@ -70,6 +70,17 @@ export class Enemy {
 
   get root() { return this.c.root; }
   get dead() { return this.ctl.dead; }
+  // It, as another soldier's target (the same fields as the player's: see update()).
+  get asTarget() {
+    const v = (this._asT ??= { pos: null, alive: true, crouched: false, prone: false, moving: false });
+    v.pos = this.c.root.position; v.alive = !this.ctl.dead; v.crouched = this.ctl.crouched; v.prone = this.ctl.prone;
+    v.moving = Math.abs(this.ctl.input.moveX) + Math.abs(this.ctl.input.moveY) > 0.15;
+    return v;
+  }
+  // Can it see a body standing (feet) at pos?
+  sees(pos) { return this._sees(_t.set(pos.x, pos.y + 1.25, pos.z)); }
+  // A new target (in a match, soldiers fight each other): it starts from no sight of it.
+  retarget() { this.seen = 0; this._losT = 0; this.burst = 0; this.cover = null; this.inCover = false; }
 
   // Back at its house (or a new home), whole.
   spawn(home = this.o.home) {
@@ -102,6 +113,7 @@ export class Enemy {
     this.duckT = 0; // s ducked after a hit while peeking
     this.coverAgain = 0; // s before it looks for cover again
     this.hitT = 0; // s since it was last hit
+    this.lastFrom = null; this.lastBy = null;
   }
 
   // The player's shot along dir (normalised) from `from`, within max: { t, head } if it hits the body.
@@ -126,10 +138,12 @@ export class Enemy {
     return { t, head: !this.ctl.prone && y > y0 + h * 0.86 };
   }
 
-  // Took damage (from: where it came from). Returns true if that killed it.
-  damage(amount, from = null) {
+  // Took damage (from: where it came from; by: the soldier who did it, null for the player or the zone).
+  // Returns true if that killed it.
+  damage(amount, from = null, by = null) {
     if (this.dead) return false;
     this.lastFrom = from; // (null: not a shot or a blast; in a match, the zone)
+    this.lastBy = by;
     this.hp -= amount;
     this.hitT = 0;
     if (this.peekT > 0) this.duckT = COVER.duck;

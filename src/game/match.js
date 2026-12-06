@@ -50,3 +50,17 @@ export function roamGoal(spots, circle, from, { margin = 12, r = Math.random } =
 // Your place when you go down (1: the winner): the soldiers still standing, plus you.
 export const placeOf = (alive) => alive + 1;
 export const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+
+// Whom a soldier goes for (re-chosen a couple of times a second). me: { pos }; cands: [{ pos, alive }]
+// (the player and the other soldiers; `me` among them is skipped). attacker: the one who hit it last, if
+// recently: it turns on them while they stand. Else the nearest it can see (`sees` is a sight ray, so only
+// the nearest `checks` are tried), else simply the nearest (it hears them, or roams). null: nobody left.
+export function chooseTarget(me, cands, { attacker = null, sees = () => false, checks = 2 } = {}) {
+  const live = [];
+  for (const c of cands) if (c !== me && c.alive) live.push({ c, d: Math.hypot(c.pos.x - me.pos.x, c.pos.z - me.pos.z) });
+  if (!live.length) return null;
+  if (attacker && live.some((l) => l.c === attacker)) return attacker;
+  live.sort((a, b) => a.d - b.d);
+  for (let i = 0; i < Math.min(checks, live.length); i++) if (sees(live[i].c)) return live[i].c;
+  return live[0].c;
+}
