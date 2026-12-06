@@ -524,3 +524,65 @@ body.picking #actions .act.picking { opacity: 1; box-shadow: 0 0 0 4px rgba(255,
 #sense .dmg use, #sense .gun use { filter: drop-shadow(0 0 4px rgba(255,80,20,.9)) drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
 body.picking #sense { opacity: .3; }
 #hitDirs { display: none; }
+
+/* ==== Refined pass: thin lines, soft light, lighter type; no ink outlines (same colours) ==== */
+.dmgNum { font: 600 17px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-stroke: 0; letter-spacing: .01em; color: #a6ecff;
+  text-shadow: 0 1px 1.5px rgba(0,18,38,.85), 0 0 8px rgba(60,170,255,.5); animation: dmgNum3 .85s cubic-bezier(.2,.7,.3,1) forwards; }
+.dmgNum.head { color: #ffe27a; font-size: 19px; -webkit-text-stroke: 0; text-shadow: 0 1px 1.5px rgba(40,22,0,.85), 0 0 8px rgba(255,190,60,.5); }
+.dmgNum.kill { font-size: 20px; }
+@keyframes dmgNum3 { 0% { transform: translate(0, 4px) scale(.85); opacity: 0; } 12% { transform: translate(0, 0) scale(1.06); opacity: 1; } 28% { transform: translate(calc(var(--dx) * .3), -6px) scale(1); }
+  70% { transform: translate(calc(var(--dx) * .7), -16px); opacity: 1; } 100% { transform: translate(var(--dx), -22px); opacity: 0; } }
+.hitGlow { mix-blend-mode: screen; }
+.hitGlow .core { background: radial-gradient(circle, rgba(255,255,255,.95) 0 6%, rgba(200,236,255,.7) 16%, rgba(90,180,255,.28) 34%, rgba(40,120,255,0) 58%); }
+.hitGlow .ring { border: 1.2px solid rgba(170,230,255,.8); box-shadow: 0 0 6px rgba(70,170,255,.55); }
+.hitGlow.head .core { background: radial-gradient(circle, rgba(255,255,255,.95) 0 6%, rgba(255,240,200,.7) 16%, rgba(255,190,70,.28) 34%, rgba(255,160,0,0) 58%); }
+.hitGlow.head .ring { border: 1.2px solid rgba(255,225,150,.8); box-shadow: 0 0 6px rgba(255,180,60,.55); }
+.hitArc { --c: #9fe6ff; }
+.hitArc.head { --c: #ffe08a; } .hitArc.kill { --c: #ff9a8a; }
+.hitArc .main, .hitArc.head .main, .hitArc.kill .main { stroke-width: 2.4; filter: drop-shadow(0 0 3px var(--c)); }
+.hitArc .glow, .hitArc.head .glow, .hitArc.kill .glow { stroke-width: 7; opacity: .18; }
+
+#sense .dmg .arc { stroke: none; filter: drop-shadow(0 0 5px rgba(255,40,20,.65)); }
+#sense .gun .arc { stroke-width: 1.5; stroke: #ff6a4a; filter: drop-shadow(0 0 3px rgba(255,60,30,.8)); }
+#sense .gun .glow { stroke-width: 6; stroke: rgba(255,70,30,.14); }
+#sense .step .arc { opacity: .75; }
+#sense .step .smoke { fill: rgba(255,255,255,.6); }
+#sense use, #sense .dmg use, #sense .gun use { filter: drop-shadow(0 0 3px rgba(255,90,40,.55)); }
+#sense .step use { filter: drop-shadow(0 0 2px rgba(0,0,0,.35)); }
+
+#scopePick .sp-veil { background: radial-gradient(ellipse 70% 75% at var(--bx) var(--by), rgba(0,0,0,.1), rgba(0,0,0,.35) 55%, rgba(0,0,0,.7) 100%); }
+#scopePick .sp-tip { font: 500 12px/1 system-ui, sans-serif; letter-spacing: .02em; background: rgba(15,17,20,.45); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.12); }
+#scopePick .sp-opt { width: 62px; height: 62px; margin: -31px 0 0 -31px; background: rgba(20,23,28,.5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  border: 1px solid rgba(255,255,255,.28); box-shadow: 0 8px 24px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.1); }
+#scopePick .sp-opt svg { width: 24px; height: 24px; }
+#scopePick .sp-opt .rim { stroke-width: 1.3; }
+#scopePick .sp-opt .hair { stroke-width: 1.1; }
+#scopePick .sp-opt .hair.thin { stroke-width: .8; }
+#scopePick .sp-opt b { font: 600 13px/1 system-ui, sans-serif; margin-top: 1px; }
+#scopePick .sp-opt small { font: 500 7.5px/1 system-ui, sans-serif; letter-spacing: .08em; opacity: .6; }
+#scopePick .sp-opt.cur { border-color: rgba(242,227,58,.75); }
+#scopePick .sp-opt.cur::after { content: ''; top: auto; bottom: -9px; width: 4px; height: 4px; padding: 0; border-radius: 50%; background: #f2e33a; box-shadow: 0 0 6px #f2e33a; }
+#scopePick.open .sp-opt.hot { transform: scale(1.12); color: #fff; background: rgba(242,227,58,.16); border: 1.5px solid #f2e33a;
+  box-shadow: 0 0 0 4px rgba(242,227,58,.12), 0 0 18px rgba(242,227,58,.35), 0 8px 24px rgba(0,0,0,.35); }
+#scopePick .sp-opt.hot .dot { fill: #ff3b30; }
+body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14), 0 0 16px rgba(255,255,255,.25); }
+
+#inv { gap: 4px; }
+#inv .slot { width: 54px; height: 38px; border-radius: 6px; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  background: linear-gradient(0deg, color-mix(in srgb, var(--rar) 30%, transparent) 0%, transparent 55%), rgba(14,17,22,.5);
+  border: 1px solid rgba(255,255,255,.13); box-shadow: 0 2px 8px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.06), inset 0 -1.5px 0 var(--rar); }
+#inv .slot .art { fill: rgba(236,240,245,.82); filter: none; width: 42px; height: 16px; top: 42%; }
+#inv .slot.nade .art { width: 20px; height: 20px; filter: saturate(.8) brightness(1.05); opacity: .9; }
+#inv .slot.med .art { width: 22px; height: 17px; }
+#inv .slot.med .art .box { fill: rgba(236,240,245,.85); }
+#inv .slot.med .art .handle { stroke: rgba(236,240,245,.85); stroke-width: 1.3; }
+#inv .slot.med .art .cross { stroke-width: 2.2; }
+#inv .slot .n { font: 600 10px/1 system-ui, sans-serif; color: rgba(255,255,255,.88); text-shadow: 0 1px 1px rgba(0,0,0,.6); right: 5px; bottom: 4px; }
+#inv .slot.sel { height: 42px; transform: translateY(-1px); border-color: rgba(255,255,255,.6);
+  background: linear-gradient(0deg, color-mix(in srgb, var(--rar) 40%, transparent) 0%, transparent 60%), rgba(22,26,32,.58);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--rar) 35%, transparent), 0 2px 8px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.12), inset 0 -2px 0 var(--rar); }
+#inv .slot.sel .art { fill: #fff; }
+#sense .step .arc { fill: url(#snStep); }
+.hitArc .main, .hitArc.head .main, .hitArc.kill .main { stroke-width: 3; filter: drop-shadow(0 0 2px var(--c)) drop-shadow(0 0 6px var(--c)); }
+.hitArc .glow, .hitArc.head .glow, .hitArc.kill .glow { opacity: .3; }
+#sense .gun .arc { stroke-width: 1.3; stroke-linejoin: miter; }

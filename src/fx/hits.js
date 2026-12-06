@@ -114,7 +114,8 @@ export class HitFx {
     if (!s.arc) {
       s.arc = document.createElement('div');
       s.arc.className = 'hitArc';
-      s.arc.innerHTML = '<svg viewBox="-60 -30 120 40" aria-hidden="true"><path class="glow" d="M-48 4 Q0 -34 48 4"/><path class="main" d="M-48 4 Q0 -34 48 4" pathLength="100"/></svg>';
+      const id = 'ha' + Math.random().toString(36).slice(2, 8);
+      s.arc.innerHTML = `<svg viewBox="-60 -30 120 40" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" x2="1"><stop offset="0" style="stop-color:var(--c);stop-opacity:0"/><stop offset=".5" style="stop-color:var(--c)"/><stop offset="1" style="stop-color:var(--c);stop-opacity:0"/></linearGradient></defs><path class="glow" d="M-48 4 Q0 -34 48 4" style="stroke:url(#${id})"/><path class="main" d="M-48 4 Q0 -34 48 4" pathLength="100" style="stroke:url(#${id})"/></svg>`;
       this.layer.appendChild(s.arc);
     }
     return s.arc;
