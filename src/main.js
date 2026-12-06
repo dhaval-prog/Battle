@@ -75,6 +75,8 @@ const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
 // The player's body (Settings > Player): the cyborg (the default), the soldier, the Rock or the Twin. The
 // others play the soldier's animations (tools/pack-character.mjs) (the CPU soldiers stay the soldier).
+// The cyborg's shorts: blue (its own are black). The band is on its rest pose, in cm: waist to just above the knees.
+const CYBORG_PANTS = { color: 0x2456b8, y0: 49, y1: 104 };
 const BODY = ['cyborg', 'rock', 'twin'].includes(settings.character) ? settings.character : null;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75, Low 1. Medium starts at
@@ -389,7 +391,7 @@ Promise.all([
     return b;
   };
   hero = BODY
-    ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low', style: BODY === 'cyborg' ? 'outline' : 'cartoon' })
+    ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low', style: BODY === 'cyborg' ? 'outline' : 'cartoon', pants: BODY === 'cyborg' ? CYBORG_PANTS : null })
     : new Character(gltf, { gun, scope, scope4x, bandage, pistol, quality: FULL ? 'high' : 'low' });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
@@ -976,11 +978,13 @@ function enemyShot(e, from, dir) {
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
-  if (hit && t > dist - 0.7) {
+  const onMe = hit && t > dist - 0.7;
+  if (onMe) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
-    at = null; // (no dust where it hit you)
+    // (No dust where it hit you: a cartoon "POW!" on your chest, on the side it came from.)
+    at = _eHit.copy(hero.root.position).add(_eSide.set(rand(-0.12, 0.12), rand(1.1, 1.4), rand(-0.12, 0.12))).addScaledVector(_eDir, -0.2);
   }
-  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false });
+  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onMe ? 'me' : false });
   play('gun', { volume: 0.8, rate: rand(0.95, 1.03), pos: from, camera, wet: 0.35, echo: 0.55 });
 }
 
@@ -1531,7 +1535,7 @@ function fire(inp) {
   for (const e of enemies) { const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
   for (const r of remotes.values()) { const h = r.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
   if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
-  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: true, plasma: !!G.plasma });
+  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: true, plasma: !!G.plasma, body: !!eh });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
     const v = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
