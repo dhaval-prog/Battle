@@ -369,3 +369,36 @@ body.touch #playHud .help.touch-only { top: calc(26px + env(safe-area-inset-top)
 #onlineHud { position: fixed; z-index: 15; left: 50%; transform: translateX(-50%); top: calc(10px + env(safe-area-inset-top)); display: flex; gap: 6px; align-items: center; background: rgba(15,20,15,.6); color: #eee; border-radius: 10px; padding: 4px 6px 4px 10px; font: 500 12px system-ui, sans-serif; }
 #onlineHud button { min-height: 30px !important; padding: 0 10px !important; border-radius: 8px; font-size: 12px; }
 body.online .toast { top: calc(56px + env(safe-area-inset-top)); }
+
+/* Cartoon hit feedback (fx/hits.js): an enemy's health bar after a hit, damage numbers. */
+.ehp { position: fixed; left: 0; top: 0; width: 64px; height: 9px; border: 2px solid #141414; border-radius: 6px; background: rgba(20,20,20,.55); overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .15s; z-index: 4; }
+.ehp i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+.ehp i.lag { background: #fff; }
+.ehp i.cur { background: #4cd964; box-shadow: inset 0 -2px 0 rgba(0,0,0,.25); }
+.ehp.low i.cur { background: #ff3b30; }
+.dmgNum { position: fixed; pointer-events: none; z-index: 5; font: 900 20px/1 "Arial Black", Impact, system-ui, sans-serif; color: #fff; -webkit-text-stroke: 5px #141414; paint-order: stroke fill; translate: -50% -50%; animation: dmgNum .75s cubic-bezier(.2,.8,.3,1) forwards; }
+.dmgNum.head { color: #ffd60a; font-size: 26px; }
+@keyframes dmgNum { 0% { transform: translate(0, 0) scale(.4); opacity: 1; } 18% { transform: translate(calc(var(--dx) * .3), -26px) scale(1.25); } 40% { transform: translate(calc(var(--dx) * .6), -40px) scale(1); opacity: 1; } 100% { transform: translate(var(--dx), -30px) scale(.9); opacity: 0; } }
+
+/* Hit X, cartoon: thick white strokes with an ink edge; yellow with a ring for a head shot, red and bigger for a kill. */
+#hitMark.toon i { width: 4px; left: 13px; height: 10px; top: 0; border-radius: 2px; box-shadow: 0 0 0 1.5px #141414; transform-origin: 2px 15px; }
+#hitMark.toon.head i { background: #ffd60a; }
+#hitMark.toon.head::after { content: ''; position: absolute; inset: 1px; border-radius: 50%; border: 2.5px solid #ffd60a; box-shadow: 0 0 0 1.5px #141414, inset 0 0 0 1.5px #141414; }
+#hitMark.toon.kill i { background: #ff3b30; height: 13px; top: -3px; width: 5px; left: 12.5px; transform-origin: 2.5px 18px; }
+#hitMark.toon.kill.show { animation: hitKill .45s ease-out; }
+@keyframes hitKill { 0% { opacity: 1; transform: scale(1.8) rotate(-15deg); } 35% { opacity: 1; transform: scale(1) rotate(0); } 75% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Ammo round the crosshair: one tick per round in the magazine on the lower right quarter of a circle (from
+   straight below to straight right), lit while it's still in the gun. While reloading the same quarter
+   becomes a smooth line filling from the bottom. Its size follows the screen's width. */
+#ammoArc { position: fixed; left: 50%; top: 45%; --r: min(9.8vw, 19vh); width: calc(var(--r) * 200 / 92); height: calc(var(--r) * 200 / 92); transform: translate(-50%, -50%); pointer-events: none; overflow: visible; filter: drop-shadow(0 0 1.5px rgba(0,0,0,.55)); }
+#ammoArc .ticks line { stroke: #fff; stroke-linecap: butt; opacity: .22; }
+#ammoArc .ticks line.on { opacity: .95; }
+#ammoArc.low .ticks line.on { stroke: #ffd24a; }
+#ammoArc.empty .ticks line { stroke: #ff5a3c; opacity: .45; }
+#ammoArc path { fill: none; stroke-width: 2.6; stroke-linecap: round; opacity: 0; }
+#ammoArc .rl-track { stroke: rgba(255,255,255,.3); }
+#ammoArc .rl-fill { stroke: #fff; stroke-dasharray: 100 100; }
+#ammoArc.reloading .ticks { opacity: 0; }
+#ammoArc.reloading path { opacity: 1; }
+body.ads #ammoArc, body.freelook #ammoArc { opacity: 0; }

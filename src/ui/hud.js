@@ -12,6 +12,22 @@ export function createHud() {
   const lowHp = q('#lowHp'), hitDirs = q('#hitDirs');
   const healBar = q('#healBar'), hbFill = healBar.querySelector('.hb-fill');
   const ammoHud = q('#ammoHud');
+  const arc = q('#ammoArc'), arcTicks = arc?.querySelector('.ticks'), arcFill = arc?.querySelector('.rl-fill');
+  let arcN = 0, arcLit = -1;
+  // The ammo arc's ticks: one per round, from straight below (the first) round to straight right (the last).
+  const buildArc = (n) => {
+    arcN = n; arcLit = -1;
+    const NS = 'http://www.w3.org/2000/svg', step = (Math.PI / 2) / n;
+    arcTicks.textContent = '';
+    for (let i = 0; i < n; i++) {
+      const a = Math.PI / 2 - (i + 0.5) * step, c = Math.cos(a), sn = Math.sin(a);
+      const l = document.createElementNS(NS, 'line');
+      l.setAttribute('x1', (c * 86).toFixed(2)); l.setAttribute('y1', (sn * 86).toFixed(2));
+      l.setAttribute('x2', (c * 98).toFixed(2)); l.setAttribute('y2', (sn * 98).toFixed(2));
+      l.setAttribute('stroke-width', (92 * step * 0.55).toFixed(2));
+      arcTicks.appendChild(l);
+    }
+  };
   const btn = (a) => q(`#actions [data-act="${a}"]`);
   const reloadBtn = btn('reload'), grenBtn = btn('grenade'), healBtn = btn('heal');
   const grenCnt = grenBtn.querySelector('.cnt');
@@ -72,6 +88,15 @@ export function createHud() {
       text('[data-gcount]', String(v.grenades));
       text('[data-bcount]', String(v.bandages));
       ammoHud.classList.toggle('empty', v.mag === 0);
+      if (arc) {
+        const n = v.magSize ?? MAG;
+        if (n !== arcN) buildArc(n);
+        if (v.mag !== arcLit) { arcLit = v.mag; arcTicks.childNodes.forEach((l, i) => l.classList.toggle('on', i < v.mag)); }
+        arc.classList.toggle('low', v.mag > 0 && v.mag <= n * 0.3);
+        arc.classList.toggle('empty', v.mag === 0);
+        arc.classList.toggle('reloading', s.reloadP != null);
+        if (s.reloadP != null) arcFill.style.strokeDashoffset = String(100 - s.reloadP * 100);
+      }
       reloadBtn.classList.toggle('low', v.mag > 0 && v.mag <= (v.magSize ?? MAG) * 0.3);
       reloadBtn.classList.toggle('empty', v.mag === 0);
       reloadBtn.classList.toggle('used-up', v.reserve === 0 && s.reloadP == null);

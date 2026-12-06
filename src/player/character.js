@@ -5,10 +5,12 @@
 //  - legs stand less sideways when standing still
 //  - breathing, leaning into turns, bouncing hair, rifle recoil
 import * as THREE from 'three';
+import { tintPants } from './pants.js';
 import { cartoon } from './cartoon.js';
 import { dualQuatSkinning } from './dqskin.js';
 import { buildRifle } from './rifle.js';
-import { createMuzzleFlash } from '../fx/muzzle.js';
+import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
+import { GUN_STYLE } from '../fx/style.js';
 import { PRONE_TOSS } from './prone.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
@@ -120,7 +122,7 @@ export class Character {
   // opts.head: names of the meshes hidden in first person (inside the head);
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
   // opts.style: 'cartoon' (player/cartoon.js), 'outline' (the model's own look with the thin outline) or 'real'.
-  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, bandage = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon' } = {}) {
+  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, bandage = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null } = {}) {
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -222,6 +224,7 @@ export class Character {
       });
     }
     if (style === 'cartoon' || style === 'outline') cartoon(this.root, { cel: style === 'cartoon' });
+    if (pants) tintPants(this.root, pants); // (opts.pants: player/pants.js)
   }
 
   // Where the grenade leaves the right hand in the throw, relative to the
@@ -560,10 +563,12 @@ export class Character {
     this._updateClimb(dt);
     this._spreadTwist();
 
+    this._sinceFlash = (this._sinceFlash ?? 9) + dt;
     if (this.flashTime > 0) {
       this.flashTime -= dt;
+      this.flash.tick(dt);
       this.flash.group.visible = this.flashTime > 0;
-      this.flashLight.intensity = this.flash.group.visible ? this._flashI ?? 8 : 0;
+      this.flashLight.intensity = this.flashTime > FLASH_TIME * (GUN_STYLE.softLight ? 0.7 : 0.5) ? this._flashI ?? 8 : 0; // (the light only for the first frames)
     }
   }
 
@@ -859,9 +864,11 @@ export class Character {
   }
 
   muzzleFlash() {
-    this.flashTime = 0.045;
-    this.flash.fire({ wide: false });
-    this._flashI = 8;
+    const first = (this._sinceFlash ?? 9) > 0.25;
+    this._sinceFlash = 0;
+    this.flashTime = FLASH_TIME;
+    this.flash.fire({ wide: false, first });
+    this._flashI = GUN_STYLE.softLight ? 3 : 8; // (soft: a cartoon flash shouldn't light the shooter up)
     this.recoil = Math.min(1.4, this.recoil + 1);
   }
 
