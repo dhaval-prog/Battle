@@ -1,4 +1,5 @@
 // Rigs a static character mesh (no skeleton) with the soldier's Mixamo skeleton, so that
+// (another model: node tools/rig-twin.mjs <in.glb> <out.glb> tools/joints/<name>.json)
 // tools/pack-character.mjs can turn it into a playable body:
 //   node tools/rig-twin.mjs raw/char/twin.glb raw/char/twin-rigged.glb
 //   node tools/pack-character.mjs raw/char/twin-rigged.glb twin
@@ -19,14 +20,17 @@ import { weld, compactPrimitive, prune } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import * as THREE from 'three';
 
-const [src, out] = process.argv.slice(2);
-if (!src || !out) throw new Error('usage: node tools/rig-twin.mjs <in.glb> <out.glb>');
-const TRIS = 60000;
+const [src, out, jointsFile] = process.argv.slice(2);
+if (!src || !out) throw new Error('usage: node tools/rig-twin.mjs <in.glb> <out.glb> [joints.json]');
+const TRIS = +(process.env.TRIS || 60000);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 await MeshoptSimplifier.ready;
+// Another model: its joints from a JSON file ({ "Hips": [x, y, z], ..., "LeftArm": [...], "RightArm": [...] },
+// in the model's own space, y up, facing +Z, its left side +X). The Twin's are below.
+const JOINTS = jointsFile ? JSON.parse((await import('node:fs')).readFileSync(jointsFile, 'utf8')) : null;
 
 // The main joints in the model's own space (y up, feet at -0.951); the right side mirrors the left.
-const L = {
+let L = {
   Hips: [0, 0.125, -0.03], Spine: [0, 0.235, -0.035], Spine1: [0, 0.355, -0.04], Spine2: [0, 0.49, -0.04],
   Neck: [0, 0.645, -0.035], Head: [0, 0.725, -0.02], HeadTop_End: [0, 0.935, -0.01],
   LeftShoulder: [0.055, 0.62, -0.035], LeftArm: [0.17, 0.575, -0.05], LeftForeArm: [0.29, 0.305, -0.07],
@@ -35,6 +39,7 @@ const L = {
   LeftToeBase: [0.238, -0.935, 0.075], LeftToe_End: [0.245, -0.94, 0.165],
 };
 // Which joint aims each bone (and sets its length).
+if (JOINTS) L = JOINTS;
 const AIM = {
   Hips: 'Spine', Spine: 'Spine1', Spine1: 'Spine2', Spine2: 'Neck', Neck: 'Head', Head: 'HeadTop_End',
   Shoulder: 'Arm', Arm: 'ForeArm', ForeArm: 'Hand', Hand: 'HandMiddle1', UpLeg: 'Leg', Leg: 'Foot', Foot: 'ToeBase', ToeBase: 'Toe_End',
@@ -64,7 +69,8 @@ const nv = POS.length / 3;
 const target = {};
 for (const [k, p] of Object.entries(L)) {
   target[k] = new THREE.Vector3(p[0], p[1] - minY, p[2]);
-  if (k.startsWith('Left')) target['Right' + k.slice(4)] = new THREE.Vector3(-p[0], p[1] - minY, p[2]);
+  // (the right side mirrors the left unless the joints file gives it)
+  if (k.startsWith('Left') && !L['Right' + k.slice(4)]) target['Right' + k.slice(4)] = new THREE.Vector3(-p[0], p[1] - minY, p[2]);
 }
 
 // ---- the soldier: skeleton (bind pose, metres) and skinned body -----------------------------------

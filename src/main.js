@@ -71,9 +71,9 @@ localStorage.setItem(LOAD_KEY, String(Date.now()));
 const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
-// The player's body (Settings > Player). The Rock and the Twin play the soldier's animations
-// (tools/pack-character.mjs) (the CPU soldier stays the soldier).
-const BODY = ['rock', 'twin'].includes(settings.character) ? settings.character : null;
+// The player's body (Settings > Player): the cyborg (the default), the soldier, the Rock or the Twin. The
+// others play the soldier's animations (tools/pack-character.mjs) (the CPU soldiers stay the soldier).
+const BODY = ['cyborg', 'rock', 'twin'].includes(settings.character) ? settings.character : null;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75, Low 1. Medium starts at
 // 1.5; on every profile the PerformanceManager (below) moves it to hold the frame rate.
