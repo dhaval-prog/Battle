@@ -98,11 +98,22 @@ Everything solid is added to `Solids`, so the player, camera, bullets, grenades 
 
 - Map build while loading: 1.3–1.5 s. Plan heightfield: 145 ms.
 - Nav grid: 1132 × 1196 cells (0.5 m), 1.32M walkable. A full build takes 4.4 s of CPU, spread over frames (6 ms a frame in the menu, 2 ms in play). Bots run straight at their goals until it is ready. Memory is about 32 MB of typed arrays after the search-mark change (from about 40 MB).
-- Render counts: see 2.4.
+- Render counts, desktop High, one frame, after the ridge trees were moved to the pine that has a far model:
+
+  | View | Draw calls (with shadows) | Triangles (with shadows) | Main pass | Trees | Ridge buildings and props | Terrain |
+  |---|---|---|---|---|---|---|
+  | Village street | 125 | 2.47M | 1.61M | 0.87M | 87k | 39k |
+  | Market plaza | 236 | 3.24M | 1.98M | 0.97M | 120k | 64k |
+  | Military base | 137 | 1.47M | 1.05M | 0.31M | 54k | 52k |
+  | Forest road (spawn) | 260 | 5.03M | 2.92M | 1.86M | 117k | 63k |
+
+  The new map's own geometry is light: 50–120k triangles for buildings and props, and 40–64k for terrain in view. Trees are the main cost everywhere. In the forest that is mostly the forest's own pines, which were there before this work. Medium and Low use the lite tree models and shorter tree distances, and the PerformanceManager steps down from there. Frame rates can't be measured here (software rendering); `?perf` on a device shows them.
+- A match with 12 players crashed the software renderer in this headless test. 8 players ran through start, loot, zone damage, victory and back to the menu. On phones the sizes are 6, 8 and 10.
 
 ### 2.4 Remaining
 
-- Triangle load in the districts' views is high (see 2.3). The ~600 trees use the forest's 40–60k-triangle models near and their lighter model out to 215 m. The next step is an impostor (billboard) level for trees past about 90 m, and saplings using the far model.
+- Trees dominate the triangle count (see 2.3). The next step is an impostor (billboard) level for trees past about 90 m, which would also cover the forest's two pine models that have no far model.
+- Test on real phones with `?perf`: 10-player matches on mid-range devices are untested.
 - Nav memory: 16-bit heights and regions would save about 8 MB more on phones.
 - Buildings are procedural (1.5). Hand-made GLBs can replace any type with the same footprint.
 
