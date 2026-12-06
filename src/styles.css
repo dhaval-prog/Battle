@@ -387,3 +387,18 @@ body.online .toast { top: calc(56px + env(safe-area-inset-top)); }
 #hitMark.toon.kill i { background: #ff3b30; height: 13px; top: -3px; width: 5px; left: 12.5px; transform-origin: 2.5px 18px; }
 #hitMark.toon.kill.show { animation: hitKill .45s ease-out; }
 @keyframes hitKill { 0% { opacity: 1; transform: scale(1.8) rotate(-15deg); } 35% { opacity: 1; transform: scale(1) rotate(0); } 75% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Ammo round the crosshair: one tick per round in the magazine on the lower right quarter of a circle (from
+   straight below to straight right), lit while it's still in the gun. While reloading the same quarter
+   becomes a smooth line filling from the bottom. Its size follows the screen's width. */
+#ammoArc { position: fixed; left: 50%; top: 45%; --r: min(9.8vw, 19vh); width: calc(var(--r) * 200 / 92); height: calc(var(--r) * 200 / 92); transform: translate(-50%, -50%); pointer-events: none; overflow: visible; filter: drop-shadow(0 0 1.5px rgba(0,0,0,.55)); }
+#ammoArc .ticks line { stroke: #fff; stroke-linecap: butt; opacity: .22; }
+#ammoArc .ticks line.on { opacity: .95; }
+#ammoArc.low .ticks line.on { stroke: #ffd24a; }
+#ammoArc.empty .ticks line { stroke: #ff5a3c; opacity: .45; }
+#ammoArc path { fill: none; stroke-width: 2.6; stroke-linecap: round; opacity: 0; }
+#ammoArc .rl-track { stroke: rgba(255,255,255,.3); }
+#ammoArc .rl-fill { stroke: #fff; stroke-dasharray: 100 100; }
+#ammoArc.reloading .ticks { opacity: 0; }
+#ammoArc.reloading path { opacity: 1; }
+body.ads #ammoArc, body.freelook #ammoArc { opacity: 0; }

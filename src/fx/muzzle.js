@@ -1,12 +1,11 @@
-// Muzzle flash, cartoon style: a flat star seen from the front plus two crossed flame tongues seen from the
-// side, in yellow and orange with a black outline (4 painted variants each, one picked at random every
-// shot). It pops out bigger than its size and shrinks back to nothing within a few frames.
+// Muzzle flash, painted: a hot white core in a soft yellow glow with orange flame petals seen from the
+// front, and a fan of flame streaks seen from the side; no outline, soft at the edges, glowing (additive).
+// 4 painted variants each. It pops out bigger than its size and shrinks back to nothing within a few frames.
 import * as THREE from 'three';
 import { GUN_STYLE } from './style.js';
 
 const N = 4; // variants per atlas
 const S = 128; // pixels per variant
-const INK = '#141414';
 export const FLASH_TIME = 0.09; // s on screen per shot
 
 function atlas(paint) {
@@ -14,7 +13,6 @@ function atlas(paint) {
   c.width = S * N;
   c.height = S;
   const g = c.getContext('2d');
-  g.lineJoin = 'round';
   for (let i = 0; i < N; i++) {
     g.save();
     g.beginPath();
@@ -30,41 +28,53 @@ function atlas(paint) {
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 
-function starPath(g, cx, cy, n, r0, r1, rot) {
+// A tapered petal from (0,0) out along +x, filled with a hot-to-cool gradient.
+function petal(g, len, w, stops) {
+  const gr = g.createLinearGradient(0, 0, len, 0);
+  for (const [k, c] of stops) gr.addColorStop(k, c);
+  g.fillStyle = gr;
   g.beginPath();
-  for (let k = 0; k < n * 2; k++) {
-    const a = rot + (k / (n * 2)) * Math.PI * 2;
-    const r = (k % 2 ? r0 : r1) * (k % 2 ? 1 : rnd(0.8, 1.05));
-    const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
-    k ? g.lineTo(x, y) : g.moveTo(x, y);
-  }
+  g.moveTo(0, -w);
+  g.quadraticCurveTo(len * 0.5, -w * 0.9, len, 0);
+  g.quadraticCurveTo(len * 0.5, w * 0.9, 0, w);
   g.closePath();
+  g.fill();
 }
+const FLAME = [[0, 'rgba(255,255,230,1)'], [0.25, 'rgba(255,222,80,1)'], [0.65, 'rgba(255,146,30,0.8)'], [1, 'rgba(255,100,10,0)']];
 
-// Front: an orange star with a yellow star and a pale core inside it.
+// Front: a soft glow, 5-7 flame petals and a white-hot core.
 function paintFront(g, x0, i) {
-  const cx = x0 + S / 2, cy = S / 2, n = 6 + (i % 3), rot = rnd(0, Math.PI);
-  starPath(g, cx, cy, n, S * 0.2, S * 0.43, rot);
-  g.fillStyle = '#ff7a00'; g.fill(); g.lineWidth = 6; g.strokeStyle = INK; g.stroke();
-  starPath(g, cx, cy, n, S * 0.13, S * 0.29, rot + Math.PI / n);
-  g.fillStyle = '#ffd60a'; g.fill(); g.lineWidth = 3; g.stroke();
-  g.beginPath(); g.arc(cx, cy, S * 0.1, 0, Math.PI * 2); g.fillStyle = '#fff8d6'; g.fill();
+  const cx = x0 + S / 2, cy = S / 2, n = 5 + (i % 3), rot = rnd(0, Math.PI);
+  const glow = g.createRadialGradient(cx, cy, 0, cx, cy, S * 0.48);
+  glow.addColorStop(0, 'rgba(255,236,160,0.9)'); glow.addColorStop(0.4, 'rgba(255,190,80,0.45)'); glow.addColorStop(1, 'rgba(255,140,40,0)');
+  g.fillStyle = glow; g.fillRect(x0, 0, S, S);
+  g.filter = 'blur(1.5px)';
+  for (let k = 0; k < n; k++) {
+    g.save(); g.translate(cx, cy); g.rotate(rot + (k / n) * Math.PI * 2 + rnd(-0.25, 0.25));
+    petal(g, S * rnd(0.34, 0.47), S * rnd(0.07, 0.1), FLAME);
+    g.restore();
+  }
+  const core = g.createRadialGradient(cx, cy, 0, cx, cy, S * 0.17);
+  core.addColorStop(0, 'rgba(255,255,250,1)'); core.addColorStop(0.6, 'rgba(255,248,200,0.9)'); core.addColorStop(1, 'rgba(255,230,140,0)');
+  g.fillStyle = core; g.beginPath(); g.arc(cx, cy, S * 0.17, 0, Math.PI * 2); g.fill();
+  g.filter = 'none';
 }
 
-// Side: a flame tongue leaving the barrel (left edge), in three flat layers with an outline.
+// Side: a fan of flame streaks spreading out of the barrel (left edge), over a soft glow at its base.
 function paintSide(g, x0) {
   const cy = S / 2;
-  const tongue = (len, w) => {
-    g.beginPath();
-    g.moveTo(x0 + 4, cy - w * 0.5);
-    g.quadraticCurveTo(x0 + len * 0.45, cy - w * 1.15, x0 + len, cy + rnd(-4, 4));
-    g.quadraticCurveTo(x0 + len * 0.45, cy + w * 1.15, x0 + 4, cy + w * 0.5);
-    g.closePath();
-  };
-  const len = rnd(0.82, 0.96) * S, w = S * rnd(0.26, 0.32);
-  tongue(len, w); g.fillStyle = '#ff7a00'; g.fill(); g.lineWidth = 6; g.strokeStyle = INK; g.stroke();
-  tongue(len * 0.72, w * 0.62); g.fillStyle = '#ffd60a'; g.fill(); g.lineWidth = 3; g.stroke();
-  tongue(len * 0.38, w * 0.32); g.fillStyle = '#fff8d6'; g.fill();
+  const glow = g.createRadialGradient(x0 + S * 0.18, cy, 0, x0 + S * 0.18, cy, S * 0.4);
+  glow.addColorStop(0, 'rgba(255,236,160,0.85)'); glow.addColorStop(1, 'rgba(255,150,40,0)');
+  g.fillStyle = glow; g.fillRect(x0, 0, S, S);
+  g.filter = 'blur(1.2px)';
+  const n = 5 + Math.floor(rnd(0, 3));
+  for (let k = 0; k < n; k++) {
+    g.save(); g.translate(x0 + 3, cy); g.rotate(((k / (n - 1)) - 0.5) * 0.9 + rnd(-0.08, 0.08));
+    petal(g, S * rnd(0.6, 0.97), S * rnd(0.06, 0.09), FLAME);
+    g.restore();
+  }
+  g.save(); g.translate(x0 + 2, cy); petal(g, S * 0.5, S * 0.12, [[0, 'rgba(255,255,245,1)'], [0.6, 'rgba(255,240,170,0.8)'], [1, 'rgba(255,200,90,0)']]); g.restore();
+  g.filter = 'none';
 }
 
 let FRONT = null, SIDE = null;
@@ -76,14 +86,15 @@ export function createMuzzleFlash() {
   const mat = (tex) => {
     const map = tex.clone();
     map.repeat.set(1 / N, 1);
-    return new THREE.MeshBasicMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide, toneMapped: false, fog: false });
+    // (Normal blending, not added light: the yellow and orange keep their colour on a bright background.)
+    return new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false });
   };
   const group = new THREE.Group();
   const frontMat = mat(FRONT);
-  const front = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.22), frontMat);
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.26), frontMat);
   front.position.z = 0.01;
   const sideMat = mat(SIDE);
-  const sideGeo = new THREE.PlaneGeometry(0.36, 0.13).translate(0.18, 0, 0).rotateY(-Math.PI / 2);
+  const sideGeo = new THREE.PlaneGeometry(0.42, 0.26).translate(0.21, 0, 0).rotateY(-Math.PI / 2);
   const sideA = new THREE.Mesh(sideGeo, sideMat);
   const sideB = new THREE.Mesh(sideGeo, sideMat);
   sideB.rotation.z = Math.PI / 2;

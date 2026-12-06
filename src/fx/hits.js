@@ -40,8 +40,9 @@ function prepFlash(root) {
 }
 
 export class HitFx {
-  constructor(pops, layer = document.body) {
+  constructor(pops, layer = document.body, smoke = null) {
     this.pops = pops;
+    this.smoke = smoke; // (soft smoke, for a kill's cloud)
     this.layer = layer;
     this.on = new Map(); // target -> state
     this.stop = 0; // s of hit-stop left (main.js slows the game while > 0)
@@ -79,7 +80,7 @@ export class HitFx {
     if (kill && S.kill) {
       this.stop = STOP;
       const chest = target.c.root.position.clone().add(_v.set(0, 1, 0));
-      this.pops.puffs(chest, { n: 7, size: 0.55, speed: 2.2, up: 1.2, life: 0.8, spread: 0.4 });
+      (this.smoke ?? this.pops).puffs(chest, { n: 7, size: 0.5, speed: 2, up: 1, life: 1.3, spread: 0.4, alpha: 0.85, grow: 2.6 });
       this.stars.push({ at: target.c.root.position.clone(), t: 0, life: 2.4, target });
     }
   }
@@ -94,7 +95,7 @@ export class HitFx {
     el.style.top = `${(-_v.y * 0.5 + 0.5) * innerHeight - 10}px`;
     el.style.setProperty('--dx', `${(Math.random() < 0.5 ? -1 : 1) * (18 + Math.random() * 22)}px`);
     this.layer.appendChild(el);
-    setTimeout(() => el.remove(), 800);
+    el.addEventListener('animationend', () => el.remove());
   }
 
   _bar(s) {
@@ -118,13 +119,13 @@ export class HitFx {
       if (s.flinch < 1) {
         s.flinch = Math.min(1, s.flinch + dt / FLINCH);
         const k = s.flinch, e = Math.sin(k * Math.PI) * (1 - k * 0.6) * s.amp; // out and back with a little overshoot
-        const sq = 0.07 * e;
+        const sq = 0.1 * e;
         root.scale.set(s.base.x * (1 + sq * 0.5), s.base.y * (1 - sq), s.base.z * (1 + sq * 0.5));
         // Lean: the body tips away from the shot (in its own frame).
         const lx = s.dir.x, lz = s.dir.z, c = Math.cos(root.rotation.y), sn = Math.sin(root.rotation.y);
         const fx = c * lx - sn * lz, fz = sn * lx + c * lz;
-        root.rotation.x = fz * 0.12 * e;
-        root.rotation.z = -fx * 0.12 * e;
+        root.rotation.x = fz * 0.2 * e;
+        root.rotation.z = -fx * 0.2 * e;
         if (k >= 1) { root.scale.copy(s.base); root.rotation.x = root.rotation.z = 0; }
       }
       // Health bar over the head.

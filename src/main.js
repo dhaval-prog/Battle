@@ -286,7 +286,7 @@ function toast(text, ms = 7000) {
 const effects = new Effects(scene);
 effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
-const hitFx = new HitFx(gunFx.pops); // (how someone shows a hit: fx/hits.js)
+const hitFx = new HitFx(gunFx.pops, document.body, gunFx.smoke); // (how someone shows a hit: fx/hits.js)
 let grenades = null;
 let heldGrenade = null;
 
