@@ -638,6 +638,8 @@ export class Character {
     S.fall = damp(S.fall, p >= 1 ? 1 : 0, 5, dt);
     S.dive = damp(S.dive, p >= 1 ? p - 1 : 0, 3, dt);
     S.chute = damp(S.chute, p < 0 ? 1 : 0, 4, dt);
+    // With the drop's own clips (skydive.glb) they do it all: the body is turned and posed by them.
+    if (this.actions.skydive) { this.model.rotation.x = 0; this.model.position.set(0, 0, 0); return; }
     const tip = S.fall * (1.15 + 0.35 * S.dive);
     // Tipped about the hips (1 m up), so the body stays where it is.
     this.model.rotation.x = tip;

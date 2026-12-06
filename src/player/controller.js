@@ -26,6 +26,9 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, r
 // on its own; steer, the most added by pushing the stick; turn, how fast it turns towards the camera (rad/s).
 // The parachute opens by itself `auto` m above the ground (if it hasn't been opened before).
 export const SKY = { fall: 20, dive: 34, glide: 13, sink: 4.2, fly: 3, steer: 7, turn: 2.2, auto: 32 };
+// Parts of the drop's clips (public/models/skydive.glb) held to, played back and forth (s): the head-first
+// dive (its first moments level out of the spread), and hanging under the canopy (after it has opened).
+const SKY_WIN = { skydive_2: [0.8, 4], parachute: [3, 8.6] };
 const FIRE_INTERVAL = 0.1; // seconds between shots (~600 rpm)
 // Grenade throw timing in the toss animation (clip seconds): the right hand
 // reaches the belt at 0.45 s, the arm is drawn back at HOLD, lets go at RELEASE.
@@ -99,7 +102,7 @@ export class PlayerController {
     if (this.sky?.phase !== 'plane') return false;
     this.sky.phase = 'fall';
     this.sky.vel.copy(vel);
-    this.c.play('jump_loop', { fade: 0.3 });
+    this._skyClip(this.c.has('skydive') ? 'skydive' : 'jump_loop', 0.3);
     this.onSky?.('fall');
     return true;
   }
@@ -107,8 +110,15 @@ export class PlayerController {
   openChute() {
     if (this.sky?.phase !== 'fall') return false;
     this.sky.phase = 'chute';
+    // Reaching up for the lines, the jolt as it opens, then hanging there.
+    if (this.c.has('parachute')) { this._skyClip('parachute', 0.25, SKY_WIN.parachute); this.c.actions.parachute.time = 0.8; }
     this.onSky?.('chute');
     return true;
+  }
+
+  _skyClip(name, fade, win = null) {
+    this.c.play(name, { fade, restart: true });
+    this._skyWin = win;
   }
 
   _updateSky(dt, camYaw) {
@@ -129,6 +139,9 @@ export class PlayerController {
       ty = -(SKY.fall + (SKY.dive - SKY.fall) * dive);
       v.x += (tx - v.x) * k(1.2); v.z += (tz - v.z) * k(1.2); v.y += (ty - v.y) * k(1.5);
       c.skyPose = 1 + dive; // 1: spread out, 2: head down
+      // Flat and spread out (skydive); pushed forward, head first (skydive_2).
+      const want = dive > 0.5 && c.has('skydive_2') ? 'skydive_2' : c.has('skydive') ? 'skydive' : null;
+      if (want && c.currentName !== want) this._skyClip(want, 0.5, SKY_WIN[want]);
     } else {
       // Under the canopy it always flies forward a little, more pushing forward; it turns the way the camera looks.
       const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
@@ -136,6 +149,12 @@ export class PlayerController {
       ty = -SKY.sink * (1 + 0.25 * Math.max(0, inp.moveY));
       v.x += (tx - v.x) * k(1.6); v.z += (tz - v.z) * k(1.6); v.y += (ty - v.y) * k(2.5);
       c.skyPose = -1;
+    }
+    // A clip held to part of itself (SKY_WIN): it plays back and forth between the two times.
+    const w = this._skyWin, act = c.actions[c.currentName];
+    if (w && act) {
+      if (act.time > w[1] && act.timeScale > 0) act.timeScale = -act.timeScale;
+      else if (act.time < w[0] && act.timeScale < 0) act.timeScale = -act.timeScale;
     }
     // The body turns to face where the camera looks.
     const before = this.facing;

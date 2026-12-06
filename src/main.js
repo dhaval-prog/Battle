@@ -436,7 +436,9 @@ Promise.all([
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
   BODY ? loader.loadAsync(`/models/${BODY}${FULL ? '' : '-lite'}.glb`, setPct) : null,
   loader.loadAsync('/models/rifle2.glb').then((g) => g.animations).catch(() => []),
-]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2]) => {
+  // The drop from the plane: skydiving and hanging under the parachute (tools/convert.mjs drop).
+  loader.loadAsync('/models/skydive.glb').then((g) => g.animations).catch(() => []),
+]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips]) => {
   // The characters' meshes come with every triangle's corners stored apart (3 vertices a triangle, none
   // shared): join the ones that are the same in every way (position, normal, texture, bones, weights), so
   // each is skinned once a frame instead of up to six times. It looks exactly the same.
@@ -448,6 +450,7 @@ Promise.all([
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
+  gltf.animations.push(...skyClips);
   for (const c of rifle2) {
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
