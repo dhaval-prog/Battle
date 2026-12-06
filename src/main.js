@@ -6,7 +6,7 @@ import { ktx2Loader } from './textures.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createField } from './world/field.js';
 import { fieldMaterial, forestGroundMaterial } from './world/ground.js';
-import { HOUSES, SPAWN, BORDER, borderDistance, insideBorder } from './world/layout.js';
+import { HOUSES, SPAWN, TOWERS, BORDER, borderDistance, insideBorder } from './world/layout.js';
 import { Flag } from './world/flag.js';
 import { ringSpots, forestBushSpots, plantBushes } from './world/bushes.js';
 import { Grass } from './world/grass.js';
@@ -23,6 +23,7 @@ import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
+import { NavGrid, solidsSampler } from './ai/navgrid.js';
 import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
@@ -352,8 +353,10 @@ const mapModel = (url, open) => mapModels.get(url) ?? mapModels.set(url, loader.
   splitGlass(m);
   return m;
 })).get(url);
+// (What the soldiers' walkable grid waits for: every map model, and what's placed on the forest's ground.)
+const mapLoads = [], mapExtras = [];
 for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP) {
-  mapModel(url, open).then((src) => {
+  mapLoads.push(mapModel(url, open).then((src) => {
     const m = MAP.filter((e) => e[0] === url).length > 1 ? src.clone() : src;
     // A forest's ground gets the detailed ground (sharp textures, road, banks, shade, grass at its edges).
     const fg = /forest/.test(url) && m.getObjectByName('ground');
@@ -384,13 +387,13 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       // The broadleaf trees are the maple (MAPLE): its full model on High only.
       // Further away, the tall pine and the maple are drawn from lighter models (world/instlod.js).
       const FAR = ['tall-pine', 'maple'];
-      Promise.all([...[...PINES, MAPLE].map(({ name }) => `${name}${LITE_MAP || ((name === 'pine-b' || name === 'maple') && !HIGH) ? '-lite' : ''}`), ...FAR.map((n) => `${n}-far`)]
+      mapExtras.push(Promise.all([...[...PINES, MAPLE].map(({ name }) => `${name}${LITE_MAP || ((name === 'pine-b' || name === 'maple') && !HIGH) ? '-lite' : ''}`), ...FAR.map((n) => `${n}-far`)]
         .map((f) => afterCharacter(`/models/${f}.glb`)))
         .then((gs) => {
           const far = Object.fromEntries(FAR.map((n, i) => [n, gs[PINES.length + 1 + i].scene]));
           lods.push(...plantTrees(scene, gs.slice(0, PINES.length).map((g) => g.scene), gs[PINES.length].scene, pines, trunks, solids, onPad, { lite: LITE_MAP || MEDIUM, far }));
         })
-        .catch((e) => console.warn('tall pines:', e));
+        .catch((e) => console.warn('tall pines:', e)));
       // Bushes (world/bushes.js) where the forest's pine cards and young trees stood, and in a ring round the
       // forest where the pine trees were.
       const bushAt = [
@@ -408,14 +411,14 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
           density: LITE_MAP ? 0.7 : MEDIUM ? 1.3 : 1.8, reach: grassReach, blades: LITE_MAP ? 6 : MEDIUM ? 10 : 15,
         });
       }).catch((e) => console.warn('forest floor', e));
-      Promise.all(['radio', 'watch', 'water'].map((k) => afterCharacter(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
+      mapExtras.push(Promise.all(['radio', 'watch', 'water'].map((k) => afterCharacter(`/models/${k}-tower.glb`).then((g) => g.scene).catch((e) => { console.warn('tower', k, e); return null; })))
         .then(([radio, watch, water]) => { towers = placeTowers({ radio, watch, water }, scene, solids, spots); })
-        .catch((e) => console.warn('towers', e));
+        .catch((e) => console.warn('towers', e)));
       // Electric poles down the road and the guard rail round the edge stand on its ground (world/props.js).
       const ground = (px, pz) => solids.groundAt(px, pz, 30);
-      afterCharacter('/models/electric-pole.glb').then((p) => placePoles(p.scene, scene, solids, ground)).catch((e) => console.warn('poles', e));
+      mapExtras.push(afterCharacter('/models/electric-pole.glb').then((p) => placePoles(p.scene, scene, solids, ground)).catch((e) => console.warn('poles', e)));
       layPuddles(scene, (px, pz) => solids.groundAt(px, pz, 3.2), { lite: LITE_MAP, renderer }); // wet, puddled ground where the forest meets the pine trees
-      afterCharacter('/models/guardrail.glb').then((p) => placeGuardrail(p.scene, scene, solids, ground)).catch((e) => console.warn('guard rail', e));
+      mapExtras.push(afterCharacter('/models/guardrail.glb').then((p) => placeGuardrail(p.scene, scene, solids, ground)).catch((e) => console.warn('guard rail', e)));
     }
     m.updateMatrixWorld(true);
     if (flagColor !== null) addFlag(m, flagColor);
@@ -424,8 +427,10 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
       if (l.more) m.add(makeLadder(l.more)); // (not solid: nothing to bump into on the way up)
       solids.ladders.push(ladderEntry(m, l));
     }
-  }).catch((e) => console.warn('map model', url, e));
+  }).catch((e) => console.warn('map model', url, e)));
 }
+// (mapExtras is filled as each model arrives, so it's read once they all have.)
+Promise.allSettled(mapLoads).then(() => Promise.allSettled(mapExtras)).then(() => startNav());
 
 // A flag on the house's roof: on the highest point near its middle.
 function addFlag(house, color) {
@@ -492,10 +497,14 @@ Promise.all([
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
   }
-  // The CPU soldier's body: a copy of the soldier taken before the player's gear goes on, with its own
-  // materials.
-  const enemyBody = cloneSkinned(gltf.scene);
-  enemyBody.traverse((o) => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone(); });
+  // The CPU soldiers' bodies: copies of the soldier taken before the player's gear goes on (one kept
+  // aside, each soldier's copied from it with its own materials).
+  const enemyTemplate = cloneSkinned(gltf.scene);
+  const enemyBody = () => {
+    const b = cloneSkinned(enemyTemplate);
+    b.traverse((o) => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone(); });
+    return b;
+  };
   hero = BODY
     ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low' })
     : new Character(gltf, { gun, scope, scope4x, bandage, pistol, quality: FULL ? 'high' : 'low' });
@@ -514,16 +523,17 @@ Promise.all([
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); };
   ctl.onHealCancel = () => hero.cancelBandage();
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
-  // The CPU soldier (ai/enemy.js): starts at the red house, at the far end of the road, and comes for you.
-  enemy = new Enemy({ scene: enemyBody, animations: gltf.animations }, { gun }, {
-    solids, home: ENEMY_HOME, bounds: field.size / 2 - 2,
+  // The CPU soldiers (ai/enemy.js): the first starts at the red house, at the far end of the road, the
+  // others (Settings: Enemy soldiers) at the far side of the forest; they come for you.
+  makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
+    solids, home, bounds: field.size / 2 - 2, nav,
     onShot: enemyShot,
-    onDeath: () => toast(`Enemy down. Another one comes from the red house in a few seconds.`, 3500),
+    onDeath: () => toast(`Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
-  scene.add(enemy.root);
+  setEnemyCount(settings.bots);
   grenades.onExplode = (at) => {
     blast(at);
-    if (enemy && !enemy.dead) { const d = blastDamage(enemy.chest(_hitV).distanceTo(at)); if (d > 0) enemy.damage(d, at.clone()); }
+    for (const e of enemies) if (!e.dead) { const d = blastDamage(e.chest(_hitV).distanceTo(at)); if (d > 0) e.damage(d, at.clone()); }
   };
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
   // (With the rifle on the back it comes to the hands first; with no rifle the right hand just throws.)
@@ -1021,8 +1031,45 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
 
 // The CPU soldier fired from `from` along dir (straight at you): rolled for a hit, less likely the further
 // away you are, moving, crouched or lying down; a miss goes a little wide. Walls and trees stop it either way.
-let enemy = null;
-const ENEMY_HOME = { x: HOUSES[1].x + 1.75, z: HOUSES[1].z + 9.5, facing: 0 }; // in front of the red house's door, facing down the road
+const enemies = []; // those in the game (1 to 3, Settings)
+const enemyPool = []; // made so far (one taken out of the game is kept for later)
+let makeEnemy = null;
+// Where each starts (and comes back): in front of the red house's door, facing down the road; by the water
+// tower at the forest's west side; by the one at its north-west corner. All far from where you start.
+const ENEMY_HOMES = [
+  { x: HOUSES[1].x + 1.75, z: HOUSES[1].z + 9.5, facing: 0, name: 'the red house' },
+  { x: TOWERS[4].x + 4, z: TOWERS[4].z, facing: Math.PI / 2, name: 'the west of the forest' },
+  { x: TOWERS[3].x + 4, z: TOWERS[3].z + 3, facing: Math.PI / 4, name: 'the north of the forest' },
+];
+function setEnemyCount(n) {
+  n = Math.max(1, Math.min(ENEMY_HOMES.length, n | 0));
+  if (!makeEnemy) return;
+  while (enemies.length > n) scene.remove(enemies.pop().root);
+  while (enemies.length < n) {
+    const i = enemies.length, e = enemyPool[i] ?? (enemyPool[i] = makeEnemy(ENEMY_HOMES[i]));
+    e.o.nav = nav;
+    e.spawn();
+    enemies.push(e);
+    scene.add(e.root);
+  }
+}
+// Where the soldiers can walk (ai/navgrid.js): worked out once the map is in place, a little each frame
+// (NAV_BUDGET ms) so nothing stalls; until it's ready they run straight at you, as before.
+let nav = null, navBuild = null;
+const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
+function startNav() {
+  const b = solids.box, cell = 0.5, x0 = Math.floor(b.min.x) - 1, z0 = Math.floor(b.min.z) - 1;
+  nav = new NavGrid({ x0, z0, nx: Math.ceil((b.max.x - x0 + 1) / cell), nz: Math.ceil((b.max.z - z0 + 1) / cell), cell });
+  // (Spread from where you and the soldiers start: everywhere a soldier can walk to from there.)
+  const seeds = [SPAWN, ...ENEMY_HOMES].map(({ x, z }) => [x, z, solids.groundAt(x, z, 50)]);
+  navBuild = nav.build(solidsSampler(solids), { seeds, chunk: 10 });
+  for (const e of enemyPool) e.o.nav = nav;
+}
+function stepNav() {
+  const t0 = performance.now();
+  const ms = mode === 'play' ? NAV_BUDGET.play : NAV_BUDGET.menu;
+  while (performance.now() - t0 < ms) if (navBuild.next().done) { navBuild = null; break; }
+}
 const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THREE.Vector3();
 function enemyShot(e, from, dir) {
   const me = hero.root.position, dist = from.distanceTo(me);
@@ -1094,7 +1141,7 @@ function toggleHolster() {
 
 function respawn() {
   deathEl.classList.add('hidden');
-  enemy?.spawn(); // back to its house too
+  for (const e of enemies) e.spawn(); // back where they started too
   vitals.reset();
   gunInHands = null; // (the refilled ammo is the Thompson's: matched to the gun in the hands next frame)
   hud.reset();
@@ -1585,12 +1632,12 @@ function fire(inp) {
   let hit = null, t = solids.ray(muzzlePos, shotDir, 300, 'shot'); // walls first, then the ground
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
   if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
-  const eh = enemy?.hitTest(muzzlePos, shotDir, t);
-  if (eh) t = eh.t;
+  let eh = null, hitEnemy = null; // the nearest soldier the shot meets before anything else
+  for (const e of enemies) { const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
   if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
   gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: true, plasma: !!G.plasma });
   if (eh) {
-    enemy.damage(eh.head ? G.damage * 2.2 : G.damage, muzzlePos.clone());
+    hitEnemy.damage(eh.head ? G.damage * 2.2 : G.damage, muzzlePos.clone());
     hitMark();
   }
   if (G.punch) fovPunch = G.punch;
@@ -1676,12 +1723,13 @@ function tick(dt, render = true) {
       orbit.update();
     }
     hero.update(dt);
-    if (enemy) {
+    if (enemies.length) {
       const ip = ctl.input;
       enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead; enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
       enemyView.moving = Math.hypot(ip.moveX, ip.moveY) > 0.15;
-      enemy.update(dt, enemyView, mode === 'play');
+      for (const e of enemies) e.update(dt, enemyView, mode === 'play');
     }
+    if (navBuild) stepNav();
     if (mode === 'play') placeCamera();
     field.follow(hero.root.position);
     fill.target.position.copy(hero.root.position);
@@ -1706,6 +1754,7 @@ addEventListener('resize', () => {
 
 createSettingsMenu({
   onPeekMode: () => { peek = 0; },
+  onBots: (n) => setEnemyCount(n),
   onOpen: () => {
     document.exitPointerLock?.();
     if (ctl) resetInput();
@@ -1713,4 +1762,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemy; } };
+window.__game = { THREE, scene, camera, renderer, get forestFloor() { return forestFloor; }, get grass() { return grass; }, get towers() { return towers; }, flags, BORDER, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, get lods() { return lods; }, quality, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; } };

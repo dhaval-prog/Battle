@@ -1,18 +1,25 @@
 // The CPU soldier: the same soldier as the player, with a Thompson, who starts at the far (red)
 // house and comes to find you and kill you. It is moved by its own PlayerController (so it runs, climbs,
 // is stopped by walls and trees, falls and dies exactly as you do); this file is only its "player":
-//  - hunting: it always has a rough idea where you are (updated every few seconds), and runs there;
-//    stuck against something, it steps aside and tries a jump (over a low wall, up a ledge);
+//  - hunting: it always has a rough idea where you are (updated every few seconds), and runs there, the
+//    way round walls, houses and trees (a path on the walkable grid, ai/navgrid.js, once that is built;
+//    straight there until then); stuck against something anyway, it steps aside, tries a jump and finds
+//    the way again;
 //  - fighting: once it sees you (nothing solid or a tree in between, within SIGHT metres) it takes a
 //    moment to react, then aims and fires short bursts, moving a little side to side, closing in from
 //    far away and backing off when very close. Its shots are rolled for hits (less likely the further
-//    away you are, the more you move, crouched or lying down), and stop at walls;
+//    away you are, the more you move, crouched or lying down), and stop at walls. Its Thompson holds a
+//    drum (MAG rounds) and it reloads when it's empty;
+//  - cover: hurt badly, or with the drum running low, it runs to the nearest spot out of your sight
+//    (behind a wall, a house, a tree) and crouches there; it reloads, waits a moment, then comes out again.
+//    Behind something low it pops up over it to shoot and ducks back down when hit;
 //  - hit: it turns to where the shot came from. Killed, it falls, and comes back at its house after
 //    RESPAWN seconds.
 // The game (main.js) gives it what it needs: see options below.
 import * as THREE from 'three';
 import { Character } from '../player/character.js';
 import { PlayerController } from '../player/controller.js';
+import { GUN_AMMO } from '../player/vitals.js';
 
 export const ENEMY_HP = 100;
 const SIGHT = 70; // m: it can see you this far
@@ -20,13 +27,24 @@ const FIGHT = 40; // m: within this it stops to shoot
 const REACT = 0.6; // s from first seeing you to its first shot
 const RESPAWN = 14; // s dead before it comes back
 const RADIUS = 0.3; // its body, for shots
+const MAG = GUN_AMMO.tommy.mag; // rounds in its drum (as yours); it has as many drums as it needs
+const COVER = {
+  hurt: 55, // hp: below this, a hit sends it to cover
+  lowMag: 8, // rounds left: fighting with fewer, it goes to cover to reload
+  wait: [2.2, 3.6], // s crouched in cover (reloading meanwhile)
+  peek: [3, 5], // s behind low cover, popping up to shoot
+  duck: 1.2, // s it ducks when hit while peeking
+  again: 7, // s at least between one trip to cover and the next
+  maxR: 14, // m: how far it looks for cover
+};
+const PATH = { every: [2.5, 3.5], moved: 3, reach: 0.7 }; // s between new paths, m the goal moves before one, m at a point
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const rand = (a, b) => a + Math.random() * (b - a);
 const _e = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _m = new THREE.Vector3();
 
 export class Enemy {
   // gltf: { scene (a clone of the soldier, with its own materials), animations }; gear: { gun }.
-  // opts: { solids, home: { x, z, facing }, bounds,
+  // opts: { solids, home: { x, z, facing }, bounds, nav (ai/navgrid.js, shared by all the soldiers; used once ready),
   //         onShot(enemy, from, dir): its gun went off (the game rolls for the hit and does the effects),
   //         onDeath(enemy) }.
   constructor(gltf, gear, opts) {
@@ -36,6 +54,9 @@ export class Enemy {
     this.ctl = new PlayerController(this.c, { bounds: opts.bounds });
     this.ctl.solids = opts.solids;
     this.ctl.fireInterval = 0.12;
+    // Its ammo (what PlayerController reads and counts down): a full drum after each reload.
+    this.ammo = { mag: MAG, magSize: MAG, canReload: () => this.ammo.mag < MAG, finishReload: () => { this.ammo.mag = MAG; } };
+    this.ctl.vitals = this.ammo;
     this.hp = ENEMY_HP;
     this.yaw = 0; // where it looks (a character yaw)
     this.goal = new THREE.Vector3();
@@ -66,6 +87,16 @@ export class Enemy {
     this._last = p.clone();
     this._losT = 0; this._los = false;
     this.alerted = 0;
+    this.ctl.crouched = false;
+    this.ammo.mag = MAG;
+    this.path = null; this.wp = 0; this.pathT = 0; this.pathGoal = new THREE.Vector3(1e9, 0, 0);
+    this.cover = null; // { x, z, y, low } it's going to or in
+    this.inCover = false;
+    this.coverT = 0; // s left there (crouched), then...
+    this.peekT = 0; // ...s left popping up over low cover
+    this.duckT = 0; // s ducked after a hit while peeking
+    this.coverAgain = 0; // s before it looks for cover again
+    this.hitT = 0; // s since it was last hit
   }
 
   // The player's shot along dir (normalised) from `from`, within max: { t, head } if it hits the body.
@@ -94,6 +125,8 @@ export class Enemy {
   damage(amount, from = null) {
     if (this.dead) return false;
     this.hp -= amount;
+    this.hitT = 0;
+    if (this.peekT > 0) this.duckT = COVER.duck;
     if (from) {
       this.lastSeen.copy(from); this.know = 2.5; this.alerted = 2; // it turns to the shooter
     }
@@ -145,6 +178,51 @@ export class Enemy {
     this.c.update(dt);
   }
 
+  // Crouched or not (the crouch input is a toggle).
+  _crouch(want) { if (this.ctl.crouched !== want && !this.ctl.prone) this.ctl.input.crouch = true; }
+
+  // Turn towards and run to (x, z); slower round a sharp corner.
+  _runTo(dt, x, z, speed = 0.9) {
+    const p = this.c.root.position, want = Math.atan2(x - p.x, z - p.z), off = wrap(want - this.yaw);
+    this.yaw += off * Math.min(1, dt * 7);
+    this.ctl.input.moveY = Math.abs(off) > 1 ? speed * 0.45 : speed;
+  }
+
+  // On along the way to the goal: a new path when the goal has moved, every few seconds, or when told
+  // (stuck). Returns the point to run to now ({ x, z }), or null with no grid yet / no way (straight on).
+  _waypoint(dt, goal, fresh = false) {
+    const nav = this.o.nav, p = this.c.root.position;
+    if (!nav?.ready) return null;
+    this.pathT -= dt;
+    if ((fresh || this.pathT <= 0 || !this.path || Math.hypot(goal.x - this.pathGoal.x, goal.z - this.pathGoal.z) > PATH.moved) &&
+        !(performance.now() - (nav.lastPathAt ?? -1e9) < 4)) { // (one soldier's new path a frame: the others wait for the next)
+      nav.lastPathAt = performance.now();
+      this.path = nav.findPath(p.x, p.z, goal.x, goal.z, p.y, goal.y);
+      this.wp = 0; this.pathT = rand(...PATH.every); this.pathGoal.copy(goal);
+    }
+    const path = this.path;
+    if (!path) return null;
+    while (this.wp < path.length - 1 && Math.hypot(path[this.wp][0] - p.x, path[this.wp][1] - p.z) < PATH.reach) this.wp++;
+    const w = path[this.wp];
+    // At the path's end (the nearest walkable spot to a goal off the grid: up a tower, upstairs): straight on.
+    if (this.wp === path.length - 1 && Math.hypot(w[0] - p.x, w[1] - p.z) < PATH.reach) return null;
+    return { x: w[0], z: w[1] };
+  }
+
+  // Somewhere near out of sight of the player's eye `eye` (or null).
+  _findCover(eye) {
+    const nav = this.o.nav, p = this.c.root.position;
+    if (!nav?.ready) return null;
+    const solids = this.o.solids;
+    const hidden = (x, y, z) => {
+      _d.set(x - eye.x, y - eye.y, z - eye.z);
+      const dist = _d.length();
+      _d.divideScalar(dist);
+      return solids.ray(eye, _d, dist, 'see') < dist - 0.3;
+    };
+    return nav.findCover(p.x, p.z, eye.x, eye.z, hidden, { maxR: COVER.maxR, fy: p.y });
+  }
+
   _think(dt, player) {
     const ctl = this.ctl, inp = ctl.input, p = this.c.root.position;
     const tgt = (this._aimAt ??= new THREE.Vector3()).copy(player.pos);
@@ -162,38 +240,103 @@ export class Enemy {
       this.lastSeen.set(player.pos.x + rand(-6, 6), player.pos.y, player.pos.z + rand(-6, 6));
     }
     this.alerted = Math.max(0, this.alerted - dt);
+    this.hitT += dt; this.coverAgain -= dt;
+
+    // Cover: hurt badly or low on ammo in a fight, it looks for somewhere out of your sight.
+    if (!this.cover && this._los && dist < FIGHT && this.coverAgain <= 0 && !ctl.move &&
+        ((this.hitT < 0.5 && this.hp < COVER.hurt) || this.ammo.mag <= COVER.lowMag)) {
+      this.coverAgain = COVER.again; // (found or not: it doesn't look again straight away)
+      const eye = _e.copy(player.pos);
+      eye.y += player.prone ? 0.4 : player.crouched ? 1.05 : 1.55;
+      const c = this._findCover(eye);
+      if (c) { this.cover = c; this.coverT = rand(...COVER.wait); this.coverRun = 0; this.inCover = false; this.path = null; }
+    }
+    if (this.cover && this._takeCover(dt, player, tgt)) return;
 
     if (this._los && dist < FIGHT && !ctl.move) {
       // Fight: face you, aim, short bursts with pauses; a little side to side; closer if far, back if near.
-      this.yaw = Math.atan2(tgt.x - p.x, tgt.z - p.z);
-      this.c.aimDir = (this.c.aimDir || new THREE.Vector3()).copy(tgt).sub(this.c.rifle.getWorldPosition(_t)).normalize();
-      inp.aim = true;
+      this._crouch(false);
       this.strafeT -= dt;
       if (this.strafeT <= 0) { this.strafeT = rand(0.8, 2); this.strafe = Math.random() < 0.35 ? 0 : Math.sign(Math.random() - 0.5) * rand(0.35, 0.6); }
       inp.moveX = this.strafe;
       inp.moveY = dist > 24 ? 0.45 : dist < 7 ? -0.45 : 0;
-      if (this.seen > REACT) {
-        this.burst -= dt;
-        if (this.burst < -rand(0.45, 1.0)) this.burst = rand(0.3, 0.6);
-        inp.fire = this.burst > 0;
-      }
+      this._shoot(dt, tgt);
       return;
     }
     // Hunt: run to where it thinks you are (or turn to a shot that hit it).
     this.c.aimDir = null;
+    this._crouch(false);
     this.goal.copy(this._los ? player.pos : this.lastSeen);
     const gx = this.goal.x - p.x, gz = this.goal.z - p.z, gd = Math.hypot(gx, gz);
-    let want = Math.atan2(gx, gz);
-    if (this.alerted > 0 && !this._los) { this.yaw = want; inp.aim = true; return; }
-    if (gd < 2) { this.yaw = want; return; } // there, and you're not: look round
-    // Stuck (hardly moved for a second while running): step aside for a moment and try a jump.
+    if (this.alerted > 0 && !this._los) { this.yaw = Math.atan2(gx, gz); inp.aim = true; return; }
+    if (gd < 2) { this.yaw = Math.atan2(gx, gz); return; } // there, and you're not: look round
+    // Stuck (hardly moved for a second while running): step aside for a moment, try a jump, and find the
+    // way again.
+    let fresh = false;
     this.stuckT += dt;
     if (this.stuckT > 1) {
-      if (p.distanceTo(this._last) < 0.6 && !ctl.move) { this.dodge = Math.random() < 0.5 ? -1 : 1; this.dodgeT = rand(0.8, 1.6); inp.jump = true; }
+      if (p.distanceTo(this._last) < 0.6 && !ctl.move) { this.dodge = Math.random() < 0.5 ? -1 : 1; this.dodgeT = rand(0.8, 1.6); inp.jump = true; fresh = true; }
       this._last.copy(p); this.stuckT = 0;
     }
+    // The way there: along the path (once the grid is ready), else straight at it.
+    const w = this._waypoint(dt, this.goal, fresh);
+    let want = w ? Math.atan2(w.x - p.x, w.z - p.z) : Math.atan2(gx, gz);
     if (this.dodgeT > 0) { this.dodgeT -= dt; want += this.dodge * 1.2; }
-    this.yaw += wrap(want - this.yaw) * Math.min(1, dt * 6);
-    inp.moveY = 0.9; // run
+    const off = wrap(want - this.yaw);
+    this.yaw += off * Math.min(1, dt * (w ? 7 : 6));
+    inp.moveY = w && Math.abs(off) > 1 ? 0.4 : 0.9; // run (slowing for a sharp corner on the path)
+  }
+
+  // Aim at tgt and fire short bursts with pauses (once it has had you in sight a moment).
+  _shoot(dt, tgt) {
+    const p = this.c.root.position, inp = this.ctl.input;
+    this.yaw = Math.atan2(tgt.x - p.x, tgt.z - p.z);
+    this.c.aimDir = (this.c.aimDir || new THREE.Vector3()).copy(tgt).sub(this.c.rifle.getWorldPosition(_t)).normalize();
+    inp.aim = true;
+    if (this.seen > REACT) {
+      this.burst -= dt;
+      if (this.burst < -rand(0.45, 1.0)) this.burst = rand(0.3, 0.6);
+      inp.fire = this.burst > 0;
+    }
+  }
+
+  // Going to cover, crouched in it, or popping up over it. Returns false once it's done with it (or gives
+  // up getting there), and the usual fight / hunt goes on.
+  _takeCover(dt, player, tgt) {
+    const c = this.cover, ctl = this.ctl, inp = ctl.input, p = this.c.root.position;
+    if (!this.inCover) {
+      this.coverRun += dt;
+      if (this.coverRun > 8) { this.cover = null; return false; } // (can't get there)
+      const left = Math.hypot(c.x - p.x, c.z - p.z);
+      if (left > 0.3) { // (right onto the spot: half a metre aside can be in sight again)
+        this.c.aimDir = null;
+        this._crouch(false);
+        const w = this._waypoint(dt, _t.set(c.x, c.y, c.z)) || c;
+        this._runTo(dt, w.x, w.z, Math.max(0.3, Math.min(1, left / 2))); // (slowing onto it)
+        return true;
+      }
+      this.inCover = true;
+    }
+    // There: crouched, turned your way, reloading if the drum isn't full.
+    if (this.coverT > 0) {
+      this.coverT -= dt;
+      this.c.aimDir = null;
+      this.yaw = Math.atan2(player.pos.x - p.x, player.pos.z - p.z);
+      this._crouch(true);
+      if (this.ammo.mag < MAG && !ctl.reloading) inp.reload = true;
+      if (this.coverT <= 0) {
+        if (c.low) this.peekT = rand(...COVER.peek);
+        else { this.cover = null; return false; } // (out again: the fight or the hunt goes on)
+      }
+      return true;
+    }
+    // Behind something low: up over it to shoot, ducking for a moment when hit.
+    this.peekT -= dt;
+    if (this.peekT <= 0 || ctl.reloading) { this.cover = null; return false; }
+    if (this.duckT > 0) { this.duckT -= dt; this._crouch(true); return true; }
+    this._crouch(false);
+    if (this._los) this._shoot(dt, tgt);
+    else this.yaw = Math.atan2(player.pos.x - p.x, player.pos.z - p.z);
+    return true;
   }
 }

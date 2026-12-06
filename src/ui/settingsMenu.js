@@ -3,7 +3,7 @@
 import { settings, saveSettings, SCOPE_MATCH } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
-export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
+export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots } = {}) {
   const btn = document.getElementById('settingsBtn');
   const sheet = document.getElementById('settings');
   const opts = sheet.querySelectorAll('[data-graphics]');
@@ -70,6 +70,11 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode } = {}) {
   const showLook = () => { lsens.value = Math.round(settings.lookSens * 100); lsensVal.textContent = `${lsens.value}%`; };
   showLook();
   lsens.addEventListener('input', () => { settings.lookSens = lsens.value / 100; saveSettings(); showLook(); });
+  // Enemy soldiers: how many come for you (applied straight away).
+  const bots = sheet.querySelectorAll('[data-bots]');
+  const markBots = () => bots.forEach((o) => o.classList.toggle('active', Number(o.dataset.bots) === settings.bots));
+  markBots();
+  for (const o of bots) o.addEventListener('click', () => { settings.bots = Number(o.dataset.bots); saveSettings(); markBots(); onBots?.(settings.bots); });
   // Peek: tap on / tap off, or lean only while held.
   const peeks = sheet.querySelectorAll('[data-peek]');
   const markPeek = () => peeks.forEach((o) => o.classList.toggle('active', o.dataset.peek === settings.peekMode));
