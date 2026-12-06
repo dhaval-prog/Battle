@@ -591,5 +591,6 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 /* The hit / gunfire icon: a white outline with a soft red glow. */
 #sense .dmg use, #sense .gun use { filter: drop-shadow(0 0 1.5px rgba(255,60,30,.9)) drop-shadow(0 0 5px rgba(255,60,30,.55)); }
 /* Switch shoulder: a hand pointing to the side the camera looks over (mirrored for the left). */
-.act.shoulder .hand { width: 58%; height: 58%; }
+.act.shoulder, .act.shoulder.pressed { background: transparent; border: 0; box-shadow: none; overflow: visible; }
+.act.shoulder .hand { width: 150%; height: auto; flex: none; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); pointer-events: none; }
 .act.shoulder.left .hand { transform: scaleX(-1); }
