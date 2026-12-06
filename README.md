@@ -11,6 +11,16 @@ npm run dev
 
 Open http://localhost:5173. Viewer mode lets you orbit the soldier and switch animations; **Walk around** gives third-person WASD + mouse look.
 
+### Multiplayer server (Cloudflare Durable Objects)
+
+The room server is in `server/` (see `docs/OVERHAUL.md` section 11). To run it locally:
+
+```bash
+cd server && npm install && npm run dev
+```
+
+Then open http://localhost:5173/?server=ws://localhost:8787 and press **Play online**. Send the link with `?room=CODE` to someone else to play together. To deploy, run `npx wrangler login` and then `npm run deploy` in `server/`, then set `VITE_MP_SERVER=wss://<your worker address>` for the site's build.
+
 ## Controls
 
 - **Desktop:** WASD move · Shift sprint (only with the guns put away, or no gun in the hands) · Alt walk · C crouch · Z lie down (prone; Z or C gets up to a crouch, Space all the way) · Space jump · left mouse fire · right mouse aim · R reload (you can keep moving; crouched: crouch reload) · H bandage · Q / E peek left / right · V red dot / 4x scope · T switch shoulder · hold X look around · 1 Thompson, 2 pistol (the gun in the hands: put away / back into the hands; the other one: swap), 3 change to the other gun · hold G to aim a grenade, let go to throw, right mouse cancels · Esc pauses
@@ -80,7 +90,7 @@ The fire/smoke flipbooks in `public/fx/` are rendered by a small ray-marching sh
 3. Field: terrain, buildings, cover
 4. Bullets, health, damage, death
 5. CPU bots filling the 20 slots (done so far: up to 3 bots with paths and cover; the multiplayer plan is in `docs/OVERHAUL.md` section 9.5)
-6. Login + multiplayer (Vercel + realtime service)
+6. Login + multiplayer (step 1 done: rooms by code on Cloudflare Durable Objects, the server deciding hits and health; next: walls on the server, server bots, smaller messages)
 
 ## Credits
 

@@ -1,0 +1,84 @@
+// What the game client and the room server (server/, Cloudflare Durable Objects) agree on: the messages,
+// the numbers the server checks against, and the body hit test both sides use. Plain JavaScript with no
+// imports from three.js, so the server can use it as it is.
+//
+// Messages are JSON objects with a type `t`:
+//  client -> server
+//   { t: 'hello', name? }                          first thing after connecting
+//   { t: 'st', p: [x, y, z], f, pi, c, u, k, a, g, rtt }   your state, SEND_HZ times a second:
+//        f facing (radians), pi aim pitch, c the legs' clip, u the upper body's clip (or null),
+//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | null), rtt your ping in ms
+//   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head }   you fired: where from,
+//        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone)
+//   { t: 'boom', at: [x, y, z] }                   your grenade went off there
+//   { t: 'self', dmg, why }                        you hurt yourself (a fall)
+//   { t: 'heal' }                                  you finished putting on a bandage
+//   { t: 'respawn' }                               you want to come back (after dying)
+//   { t: 'ping', c }                               (answered with pong straight away)
+//  server -> client
+//   { t: 'welcome', id, name, spawn: [x, z], room, players: [[id, name], ...] }
+//   { t: 'full' }                                  the room has MAX_PLAYERS already
+//   { t: 'join', id, name } / { t: 'leave', id }
+//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive], ...] }   SNAP_HZ times a second
+//   { t: 'shot', id, from, dir, end, gun }         someone else fired (for the flash, the tracer, the sound)
+//   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
+//   { t: 'kill', target, by, head }
+//   { t: 'boom', id, at }                          someone's grenade (for the blast)
+//   { t: 'spawn', id, spawn: [x, z] }              back in the game there, with full health
+//   { t: 'hp', hp }                                your health now (after a bandage)
+//   { t: 'fix', p: [x, y, z] }                     your position wasn't accepted: you're put back here
+//   { t: 'pong', c }
+
+export const MAX_PLAYERS = 20;
+export const SEND_HZ = 20; // client state messages a second
+export const SNAP_HZ = 20; // server snapshots a second
+export const INTERP_MS = 100; // other players are shown this far in the past, eased between snapshots
+export const MAX_REWIND_MS = 250; // the server looks back at most this far to check a hit (lag compensation)
+export const RESPAWN_MS = 3000; // dead at least this long before coming back
+export const MAX_HP = 100;
+export const HEAD_MULT = 2.2;
+// Bandages: each heals HEAL.hp, at most HEAL.count a life, one at a time (they take 4 s to put on).
+export const HEAL = { hp: 15, count: 5, gap: 3500 };
+// The guns: damage per hit and the shortest time between shots (s), as in the game (main.js GUNS).
+export const GUN = {
+  tommy: { damage: 22, interval: 0.085 },
+  pistol: { damage: 28, interval: 0.18 },
+};
+// Postures.
+export const POSTURE = { stand: 0, crouch: 1, prone: 2 };
+// The body for shots: an upright cylinder (prone: wider and low).
+export const BODY = { radius: 0.3, proneRadius: 0.45, height: [1.78, 1.25, 0.5], head: 0.86 };
+// Movement checks: no faster than this across the ground (sprint is 6.2 m/s; the rest is slack for
+// network jitter), and a jump or fall may move this much more in one message.
+export const MOVE = { speed: 8.5, slack: 1.5 };
+// Where players start and come back (x, z): in front of the houses and round the forest, spread out.
+export const SPAWNS = [
+  [2.5, -9.5], [12.3, -100.2], [-49.5, -63.4], [-20.9, -93.8], [20, -60], [-30, -20], [-5, -45],
+  [-45, -40], [25, -95], [-12, -75], [8, -30], [-35, -85],
+];
+
+const sq = (x) => x * x;
+
+// Does the shot from `from` along `dir` (unit length) within `max` metres hit a body standing at `pos`
+// (its feet) in posture k? { t, head } or null. `pad` widens the body (the server's tolerance).
+export function bodyHit(pos, k, from, dir, max, pad = 0) {
+  const prone = k === POSTURE.prone, h = BODY.height[k] ?? BODY.height[0];
+  const ox = from[0] - pos[0], oz = from[2] - pos[2], a = sq(dir[0]) + sq(dir[2]);
+  if (a < 1e-8) return null;
+  const r = (prone ? BODY.proneRadius : BODY.radius) + pad;
+  const b = 2 * (ox * dir[0] + oz * dir[2]), c = ox * ox + oz * oz - r * r, disc = b * b - 4 * a * c;
+  if (disc < 0) return null;
+  let t0 = (-b - Math.sqrt(disc)) / (2 * a), t1 = (-b + Math.sqrt(disc)) / (2 * a);
+  const y0 = pos[1] - pad, y1 = pos[1] + h + pad;
+  if (Math.abs(dir[1]) > 1e-6) {
+    let a0 = (y0 - from[1]) / dir[1], a1 = (y1 - from[1]) / dir[1];
+    if (a0 > a1) [a0, a1] = [a1, a0];
+    t0 = Math.max(t0, a0); t1 = Math.min(t1, a1);
+  } else if (from[1] < y0 || from[1] > y1) return null;
+  if (t0 > t1 || t1 < 0 || t0 > max) return null;
+  const t = Math.max(0, t0), y = from[1] + dir[1] * t;
+  return { t, head: !prone && y > pos[1] + h * BODY.head };
+}
+
+// Is v three finite numbers ([x, y, z])? (A malformed message is dropped, not trusted.)
+export const isVec = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
