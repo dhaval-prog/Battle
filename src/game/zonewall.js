@@ -23,8 +23,8 @@ export function makeZoneWall() {
         float bands = 0.5 + 0.5 * sin(vW.y * 0.9 - uTime * 2.2);
         float top = 1.0 - smoothstep(0.55, 1.0, vY);
         float near = 1.0 - smoothstep(25.0, 160.0, distance(vW.xz, uEye.xz));
-        float a = (0.14 + 0.18 * bands) * top * (0.35 + 0.65 * near);
-        gl_FragColor = vec4(mix(vec3(0.25, 0.5, 1.0), vec3(0.75, 0.88, 1.0), bands * 0.5), a);
+        float a = (0.24 + 0.24 * bands) * top * (0.4 + 0.6 * near);
+        gl_FragColor = vec4(mix(vec3(0.12, 0.36, 1.0), vec3(0.55, 0.78, 1.0), bands * 0.6), a);
       }`,
   });
   const mesh = new THREE.Mesh(geo, mat);
