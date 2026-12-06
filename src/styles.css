@@ -402,3 +402,125 @@ body.online .toast { top: calc(56px + env(safe-area-inset-top)); }
 #ammoArc.reloading .ticks { opacity: 0; }
 #ammoArc.reloading path { opacity: 1; }
 body.ads #ammoArc, body.freelook #ammoArc { opacity: 0; }
+
+/* ---- Hits on others: a blue number, a flare of light, a blue arc over the head ---- */
+.dmgNum { font: 900 22px/1 "Arial Black", Impact, system-ui, sans-serif; color: #8eeaff; -webkit-text-stroke: 5px #0b2340; letter-spacing: .02em;
+  text-shadow: 0 0 10px rgba(80,200,255,.55); animation: dmgNum2 .8s cubic-bezier(.2,.8,.3,1) forwards; }
+.dmgNum.head { color: #ffe14a; -webkit-text-stroke-color: #3a2400; text-shadow: 0 0 10px rgba(255,210,60,.6); font-size: 27px; }
+.dmgNum.kill { font-size: 30px; }
+@keyframes dmgNum2 { 0% { transform: translate(0, 6px) scale(.3); opacity: 0; } 14% { transform: translate(0, -4px) scale(1.3); opacity: 1; } 30% { transform: translate(calc(var(--dx) * .3), -10px) scale(1); }
+  70% { transform: translate(calc(var(--dx) * .7), -20px) scale(1); opacity: 1; } 100% { transform: translate(var(--dx), -28px) scale(.92); opacity: 0; } }
+.hitGlow { position: fixed; pointer-events: none; z-index: 4; translate: -50% -50%; animation: hgFade .32s ease-out forwards; mix-blend-mode: screen; }
+.hitGlow i { position: absolute; inset: 0; border-radius: 50%; }
+.hitGlow .core { background: radial-gradient(circle, #fff 0 18%, rgba(205,240,255,.95) 30%, rgba(90,190,255,.55) 52%, rgba(40,120,255,0) 72%); animation: hgCore .32s ease-out forwards; }
+.hitGlow .ring { border: 3px solid rgba(150,225,255,.95); box-shadow: 0 0 10px 2px rgba(70,180,255,.8), inset 0 0 8px rgba(70,180,255,.7); animation: hgRing .32s cubic-bezier(.15,.7,.3,1) forwards; }
+.hitGlow.head .core { background: radial-gradient(circle, #fff 0 18%, rgba(255,246,200,.95) 30%, rgba(255,200,70,.55) 52%, rgba(255,160,0,0) 72%); }
+.hitGlow.head .ring { border-color: rgba(255,230,140,.95); box-shadow: 0 0 10px 2px rgba(255,190,60,.8), inset 0 0 8px rgba(255,190,60,.7); }
+@keyframes hgCore { 0% { transform: scale(.35); } 25% { transform: scale(1.1); } 100% { transform: scale(.6); } }
+@keyframes hgRing { 0% { transform: scale(.25); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
+@keyframes hgFade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+.hitArc { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 4; opacity: 0; transform-origin: 50% 70%; --sweep: 100; }
+.hitArc svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hitArc path { fill: none; stroke-linecap: round; }
+.hitArc .main { stroke: #9fe6ff; stroke-width: 7; stroke-dasharray: 100 100; stroke-dashoffset: var(--sweep); filter: drop-shadow(0 0 3px #2c9bff) drop-shadow(0 0 7px rgba(40,140,255,.9)); }
+.hitArc .glow { stroke: rgba(40,140,255,.35); stroke-width: 16; }
+.hitArc.head .main { stroke: #ffe58a; filter: drop-shadow(0 0 3px #ffb21c) drop-shadow(0 0 7px rgba(255,170,20,.9)); }
+.hitArc.head .glow { stroke: rgba(255,170,20,.3); }
+.hitArc.kill .main { stroke: #ff9a8a; filter: drop-shadow(0 0 3px #ff3b30) drop-shadow(0 0 7px rgba(255,59,48,.9)); }
+.hitArc.kill .glow { stroke: rgba(255,59,48,.3); }
+
+/* ---- Left fire = scope + shoot: a small sight ring on the bullet ---- */
+.act.fire-l .scope-tag { position: absolute; right: 4%; top: 4%; width: 34%; height: 34%; fill: none; stroke: #f2e33a; stroke-width: 2.4; stroke-linecap: round;
+  background: rgba(8,8,8,.85); border-radius: 50%; padding: 2px; box-shadow: 0 0 0 1.5px rgba(242,227,58,.9); pointer-events: none; }
+.act.fire-l .scope-tag .dot { fill: #f2e33a; stroke: none; }
+
+/* ---- Crouch: hold to lie down (a ring fills while it waits); lying down shows the prone picture ---- */
+.act.crouch .prone-ico { display: none; width: 66%; height: 66%; }
+.act.crouch.prone .crouch-img { display: none; }
+.act.crouch.prone .prone-ico { display: block; }
+.act.crouch .ring { opacity: 0; transition: opacity .1s; }
+.act.crouch .ring circle { stroke: #fff; transition: none; }
+.act.crouch.holding .ring { opacity: 1; }
+.act.crouch.holding .ring circle { stroke-dashoffset: 0; transition: stroke-dashoffset .45s linear; }
+
+/* ---- Inventory: guns, grenades and first aid in a row over the health bar ---- */
+#inv { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 5px; align-items: flex-end; pointer-events: none; z-index: 3; }
+#inv .slot { pointer-events: auto; position: relative; width: 56px; height: 40px; min-height: 0 !important; padding: 0 !important; border-radius: 7px; overflow: hidden; cursor: pointer;
+  --rar: #8d97a3; --rar2: #4a525c;
+  background: linear-gradient(180deg, rgba(18,22,28,.72) 0%, rgba(18,22,28,.6) 45%, color-mix(in srgb, var(--rar) 55%, transparent) 100%);
+  border: 1.5px solid rgba(255,255,255,.22); box-shadow: 0 2px 6px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.12), inset 0 -3px 0 var(--rar);
+  transition: transform .12s, border-color .12s, box-shadow .12s, height .12s, opacity .2s; color: #fff; }
+#inv .slot[data-rar="epic"] { --rar: #a855f7; }
+#inv .slot[data-rar="rare"] { --rar: #3b9bff; }
+#inv .slot[data-rar="uncommon"] { --rar: #44c95a; }
+#inv .slot[data-rar="common"] { --rar: #e9505a; }
+#inv .slot .art { position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%); width: 46px; height: 18px; fill: #eef2f6; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); pointer-events: none; }
+#inv .slot .art .mag, #inv .slot .art .guard { fill: #b9c2cc; }
+#inv .slot .art .guard { fill: none; stroke: #eef2f6; stroke-width: 1.6; }
+#inv .slot.nade .art { width: 24px; height: 24px; top: 42%; object-fit: contain; filter: drop-shadow(0 0 .5px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
+#inv .slot.med .art { width: 26px; height: 20px; }
+#inv .slot.med .art .box { fill: #f2f4f6; }
+#inv .slot.med .art .handle { fill: none; stroke: #f2f4f6; stroke-width: 1.8; }
+#inv .slot.med .art .cross { fill: none; stroke: #e9505a; stroke-width: 3.2; stroke-linecap: round; }
+#inv .slot .n { position: absolute; right: 4px; bottom: 3px; font: 800 11px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000, 0 0 2px #000; }
+#inv .slot .key { position: absolute; left: 4px; top: 3px; font: 800 8px/1 system-ui, sans-serif; opacity: .6; }
+body.touch #inv .slot .key { display: none; }
+#inv .slot .fill { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: #7dff8a; transform-origin: left; transform: scaleX(0); }
+#inv .slot.sel { height: 46px; border-color: #fff; transform: translateY(-2px);
+  box-shadow: 0 0 0 1.5px rgba(255,255,255,.35), 0 0 12px color-mix(in srgb, var(--rar) 80%, transparent), inset 0 1px 0 rgba(255,255,255,.2), inset 0 -3px 0 var(--rar); }
+#inv .slot.sel .art { fill: #fff; }
+#inv .slot.low .n { color: #ffd24a; }
+#inv .slot.dry .n { color: #ff5a3c; }
+#inv .slot.dry:not(.gun) { opacity: .45; }
+#inv .slot.gone { opacity: .3; pointer-events: none; }
+#inv .slot.gone .n { visibility: hidden; }
+#inv .slot.tapped { animation: slotTap .18s ease-out; }
+@keyframes slotTap { 50% { transform: translateY(-2px) scale(.92); } }
+#inv .slot.nade { cursor: default; }
+/* The health bar steps down to make room. */
+.vitals { bottom: calc(5px + env(safe-area-inset-bottom)); }
+body.ads #inv { opacity: .55; }
+
+/* ---- Sight picker (long press on Aim or Sight): the view blurs, two sights above the button ---- */
+body.picking #actions { z-index: 31; }
+body.picking #actions .act:not(.picking) { opacity: 0 !important; pointer-events: none; }
+body.picking #actions .act.picking { opacity: 1; box-shadow: 0 0 0 4px rgba(255,255,255,.25), 0 0 22px rgba(255,255,255,.5); }
+#scopePick { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+#scopePick .sp-veil { position: absolute; inset: 0; opacity: 0; transition: opacity .16s ease-out;
+  -webkit-backdrop-filter: blur(7px) saturate(.8); backdrop-filter: blur(7px) saturate(.8);
+  background: radial-gradient(ellipse 70% 75% at var(--bx) var(--by), rgba(0,0,0,.18), rgba(0,0,0,.42) 55%, rgba(0,0,0,.78) 100%); }
+#scopePick.open .sp-veil { opacity: 1; }
+#scopePick .sp-tip { position: absolute; left: 50%; top: calc(18px + env(safe-area-inset-top)); transform: translate(-50%, -6px); font: 700 13px/1 system-ui, sans-serif; letter-spacing: .04em; color: rgba(255,255,255,.85);
+  background: rgba(0,0,0,.35); padding: 8px 14px; border-radius: 16px; opacity: 0; transition: opacity .2s .1s, transform .2s .1s; }
+#scopePick.open .sp-tip { opacity: 1; transform: translate(-50%, 0); }
+#scopePick .sp-opt { position: absolute; width: 68px; height: 68px; margin: -34px 0 0 -34px; border-radius: 50%; display: grid; place-items: center; align-content: center;
+  background: radial-gradient(circle at 50% 35%, rgba(60,66,74,.92), rgba(16,19,24,.92)); border: 2.5px solid rgba(255,255,255,.55); color: #fff;
+  box-shadow: 0 6px 18px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.18);
+  transform: scale(.3); opacity: 0; transition: transform .2s cubic-bezier(.2,1.4,.4,1), opacity .14s, border-color .1s, background .1s; }
+#scopePick.open .sp-opt { opacity: 1; transform: scale(1); }
+#scopePick.open .sp-opt[data-pick="4x"] { transition-delay: .04s; }
+#scopePick .sp-opt svg { width: 28px; height: 28px; margin-bottom: -2px; }
+#scopePick .sp-opt .rim { fill: none; stroke: currentColor; stroke-width: 2.2; }
+#scopePick .sp-opt .dot { fill: #ff3b30; filter: drop-shadow(0 0 2px #ff3b30); }
+#scopePick .sp-opt .hair { stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+#scopePick .sp-opt .hair.thin { stroke-width: 1.2; }
+#scopePick .sp-opt b { font: 900 14px/1 system-ui, sans-serif; }
+#scopePick .sp-opt small { font: 700 8px/1 system-ui, sans-serif; opacity: .7; letter-spacing: .06em; text-transform: uppercase; margin-top: 2px; }
+#scopePick .sp-opt.cur { border-color: #f2e33a; }
+#scopePick .sp-opt.cur::after { content: 'ON'; position: absolute; top: -8px; left: 50%; transform: translateX(-50%); font: 900 8px/1 system-ui, sans-serif; letter-spacing: .08em; padding: 3px 5px; border-radius: 6px; background: #f2e33a; color: #1b1b12; }
+#scopePick.open .sp-opt.hot { transform: scale(1.22); border-color: #fff; background: radial-gradient(circle at 50% 35%, #fff5b8, #f2c53a); color: #1b1b12;
+  box-shadow: 0 0 0 5px rgba(242,227,58,.35), 0 0 26px rgba(242,227,58,.8); }
+#scopePick .sp-opt.hot .dot { fill: #d11; }
+
+/* ---- Where things are happening: hits on you, gunfire you hear, footsteps close by (ui/sense.js) ---- */
+#sense { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; overflow: visible; }
+#sense .sn { will-change: opacity; }
+#sense .dmg .arc { filter: drop-shadow(0 0 4px rgba(255,30,10,.9)) drop-shadow(0 0 10px rgba(255,40,10,.55)); stroke: rgba(70,0,0,.55); stroke-width: 1; }
+#sense .gun .arc { fill: none; stroke: #ff5636; stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; filter: drop-shadow(0 0 3px #ff2a12) drop-shadow(0 0 7px rgba(255,60,20,.8)); }
+#sense .gun .glow { fill: none; stroke: rgba(255,70,30,.28); stroke-width: 10; stroke-linecap: round; }
+#sense .step .arc { fill: rgba(255,255,255,.6); }
+#sense .step .smoke { fill: rgba(255,255,255,.85); transform: scale(1.03); }
+#sense use { filter: drop-shadow(0 1px 2px rgba(0,0,0,.55)); }
+#sense .dmg use, #sense .gun use { filter: drop-shadow(0 0 4px rgba(255,80,20,.9)) drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+body.picking #sense { opacity: .3; }
+#hitDirs { display: none; }

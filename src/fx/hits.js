@@ -1,7 +1,8 @@
 // How a character shows it was hit, cartoon style, without words: its body flashes white (warm yellow for a
 // head shot), it squashes and leans away from the shot and springs back, a bar over its head shows what's
 // left (what the hit took stays white for a moment, then drains), and a kill pops it in a cloud with dizzy
-// stars and freezes the game for a split second. Optional: the damage popping up as a number.
+// stars and freezes the game for a split second. The damage pops up as a blue number, a burst of light
+// flares where the bullet went in, and a blue arc sweeps over the head.
 // The switches are in fx/style.js.
 import * as THREE from 'three';
 import { HIT_STYLE } from './style.js';
@@ -13,8 +14,9 @@ const FLINCH = 0.18; // s
 const BAR_SHOW = 2.2; // s the bar stays after a hit
 const LAG_DELAY = 0.35; // s before the white part drains
 const STOP = 0.045; // s the game freezes on a kill
+const ARC_TIME = 0.55; // s the blue arc over the head stays
 const WHITE = new THREE.Color(1, 1, 1), GOLD = new THREE.Color(1, 0.86, 0.3);
-const _v = new THREE.Vector3(), _w = new THREE.Vector3();
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Vector3();
 
 // The flash: every material of the body gets a colour it is mixed towards (amount in w).
 function prepFlash(root) {
@@ -76,7 +78,9 @@ export class HitFx {
       s.show = BAR_SHOW;
       s.shake = 0.15;
     }
-    if (S.numbers && camera) this._number(at, Math.round(amount), head, camera);
+    if (S.numbers && camera) this._number(at, Math.round(amount), head, camera, kill);
+    if (S.glow && camera) this._glow(at, head, camera);
+    if (S.arc && camera) { s.arcT = 0; s.arcHead = head; s.arcKill = kill; }
     if (kill && S.kill) {
       this.stop = STOP;
       const chest = target.c.root.position.clone().add(_v.set(0, 1, 0));
@@ -85,15 +89,51 @@ export class HitFx {
     }
   }
 
-  _number(at, n, head, camera) {
+  // How many pixels a metre is at `p` (for marks drawn over the scene that should keep its size).
+  _ppm(p, camera) {
+    const d = Math.max(0.5, -_c.copy(p).applyMatrix4(camera.matrixWorldInverse).z);
+    return innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * d);
+  }
+
+  // A flare of light where the bullet went in: a white core and a blue ring opening out.
+  _glow(at, head, camera) {
+    _v.copy(at).project(camera);
+    if (_v.z > 1) return;
+    const px = THREE.MathUtils.clamp(this._ppm(at, camera) * 0.55, 26, 120);
+    const el = document.createElement('div');
+    el.className = 'hitGlow' + (head ? ' head' : '');
+    el.style.left = `${(_v.x * 0.5 + 0.5) * innerWidth}px`;
+    el.style.top = `${(-_v.y * 0.5 + 0.5) * innerHeight}px`;
+    el.style.width = el.style.height = `${px}px`;
+    el.innerHTML = '<i class="core"></i><i class="ring"></i>';
+    this.layer.appendChild(el);
+    el.addEventListener('animationend', (e) => { if (e.target === el) el.remove(); });
+  }
+
+  _arc(s) {
+    if (!s.arc) {
+      s.arc = document.createElement('div');
+      s.arc.className = 'hitArc';
+      s.arc.innerHTML = '<svg viewBox="-60 -30 120 40" aria-hidden="true"><path class="glow" d="M-48 4 Q0 -34 48 4"/><path class="main" d="M-48 4 Q0 -34 48 4" pathLength="100"/></svg>';
+      this.layer.appendChild(s.arc);
+    }
+    return s.arc;
+  }
+
+  _number(at, n, head, camera, kill) {
     _v.copy(at).project(camera);
     if (_v.z > 1) return;
     const el = document.createElement('div');
-    el.className = 'dmgNum' + (head ? ' head' : '');
+    el.className = 'dmgNum' + (head ? ' head' : '') + (kill ? ' kill' : '');
     el.textContent = n;
-    el.style.left = `${(_v.x * 0.5 + 0.5) * innerWidth + (Math.random() - 0.5) * 24}px`;
-    el.style.top = `${(-_v.y * 0.5 + 0.5) * innerHeight - 10}px`;
-    el.style.setProperty('--dx', `${(Math.random() < 0.5 ? -1 : 1) * (18 + Math.random() * 22)}px`);
+    // (up and to the right of the hit, as if knocked off it, a little apart each time)
+    // Hits close together climb in a short stair instead of landing on one another.
+    const now = performance.now();
+    this._numK = now - (this._numT ?? 0) < 450 ? ((this._numK ?? 0) + 1) % 4 : 0;
+    this._numT = now;
+    el.style.left = `${(_v.x * 0.5 + 0.5) * innerWidth + 30 + this._numK * 10 + Math.random() * 8}px`;
+    el.style.top = `${(-_v.y * 0.5 + 0.5) * innerHeight - 4 - this._numK * 20 - Math.random() * 6}px`;
+    el.style.setProperty('--dx', `${8 + Math.random() * 18}px`);
     this.layer.appendChild(el);
     el.addEventListener('animationend', () => el.remove());
   }
@@ -127,6 +167,23 @@ export class HitFx {
         root.rotation.x = fz * 0.2 * e;
         root.rotation.z = -fx * 0.2 * e;
         if (k >= 1) { root.scale.copy(s.base); root.rotation.x = root.rotation.z = 0; }
+      }
+      // The blue arc over the head: sweeps across, holds, fades (sized to the distance).
+      if (s.arcT !== undefined && s.arcT < ARC_TIME) {
+        s.arcT += dt;
+        const el = this._arc(s);
+        _w.copy(root.position).add(_v.set(0, 2.2, 0));
+        const w = THREE.MathUtils.clamp(this._ppm(_w, camera) * 1.0, 46, 170);
+        _w.project(camera);
+        const k = s.arcT / ARC_TIME, gone = k >= 1 || _w.z > 1;
+        el.style.opacity = gone ? '0' : String(Math.min(1, (1 - k) / 0.35));
+        if (!gone) {
+          el.style.width = `${w}px`;
+          el.style.transform = `translate(${(_w.x * 0.5 + 0.5) * innerWidth - w / 2}px, ${(-_w.y * 0.5 + 0.5) * innerHeight - w / 3}px) scale(${1 + 0.18 * Math.max(0, 1 - k * 5)})`;
+          el.style.setProperty('--sweep', String(Math.max(0, 100 - k * 100 * 6)));
+          el.classList.toggle('head', !!s.arcHead);
+          el.classList.toggle('kill', !!s.arcKill);
+        }
       }
       // Health bar over the head.
       if (s.show > 0 || s.bar) {
