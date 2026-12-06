@@ -38,10 +38,28 @@ export function makeJetpack() {
   const ring = new THREE.CylinderGeometry(tankR * 1.04, tankR * 1.04, 0.03, 20);
   const nozzleGeo = new THREE.CylinderGeometry(0.045, 0.07, 0.09, 18, 1, true);
   const throatGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.04, 18);
-  const flameGeo = new THREE.ConeGeometry(0.06, 0.42, 14, 1, true);
-  flameGeo.translate(0, -0.21, 0); // its base at the nozzle
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-  const coreMat = new THREE.MeshBasicMaterial({ color: 0xbfefff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+  // The flame: wide at the nozzle and coming to a point below it (the cone turned over), pale yellow at the
+  // nozzle fading through orange to nothing at the tip; a brighter, shorter core inside, and a glow at the nozzle.
+  const flameGeo = new THREE.ConeGeometry(0.058, 0.5, 16, 1, true);
+  flameGeo.rotateX(Math.PI); // (its point down)
+  flameGeo.translate(0, -0.25, 0); // (its wide end at the nozzle)
+  const fade = (stops) => {
+    const c = document.createElement('canvas'); c.width = 4; c.height = 128;
+    const x = c.getContext('2d'), gr = x.createLinearGradient(0, 0, 0, 128);
+    for (const [at, col] of stops) gr.addColorStop(at, col);
+    x.fillStyle = gr; x.fillRect(0, 0, 4, 128);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  };
+  // (on the turned cone, v = 1 at the nozzle and 0 at the tip: the canvas's top is v = 1)
+  const flameMat = new THREE.MeshBasicMaterial({ map: fade([[0, 'rgba(255,250,215,1)'], [0.25, 'rgba(255,200,90,.95)'], [0.6, 'rgba(255,120,30,.6)'], [1, 'rgba(255,70,10,0)']]), transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const coreMat = new THREE.MeshBasicMaterial({ map: fade([[0, 'rgba(255,255,255,1)'], [0.4, 'rgba(200,240,255,.9)'], [1, 'rgba(120,200,255,0)']]), transparent: true, depthWrite: false, toneMapped: false });
+  const glowMat = new THREE.SpriteMaterial({ map: (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,220,140,.9)'); gr.addColorStop(0.4, 'rgba(255,150,50,.35)'); gr.addColorStop(1, 'rgba(255,120,30,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
   for (const s of [-1, 1]) {
     const x = s * tx;
     add(capsule, tank, x, 0.02, tz);
@@ -59,8 +77,14 @@ export function makeJetpack() {
     flame.position.set(0, -0.045, 0);
     flame.add(new THREE.Mesh(flameGeo, flameMat));
     const core = new THREE.Mesh(flameGeo, coreMat);
-    core.scale.set(0.5, 0.6, 0.5);
+    core.scale.set(0.55, 0.45, 0.55);
+    core.renderOrder = 1;
     flame.add(core);
+    const glowS = new THREE.Sprite(glowMat);
+    glowS.scale.setScalar(0.3);
+    glowS.position.y = -0.04;
+    glowS.userData.glow = true;
+    flame.add(glowS);
     flame.visible = false;
     nozzle.add(flame);
   }
@@ -100,12 +124,16 @@ export function attachJetpack(charId, model3d, model) {
   return pack;
 }
 
-// The flames of a worn pack: thrust 0 (off) to 1, flickering.
+// The flames of a worn pack: thrust 0 (off) to 1, flickering, always pointing straight down (however the
+// wearer leans).
+const _q = new THREE.Quaternion();
 export function setFlames(pack, thrust, time) {
   for (const [k, f] of (pack?.userData.flames ?? []).entries()) {
     f.visible = thrust > 0.02;
     if (!f.visible) continue;
+    f.parent.getWorldQuaternion(_q);
+    f.quaternion.copy(_q.invert());
     const flick = 0.85 + 0.15 * Math.sin(time * 61 + k * 2.1) + 0.08 * Math.sin(time * 137 + k);
-    f.scale.set(0.8 + 0.2 * thrust, (0.45 + 0.75 * thrust) * flick, 0.8 + 0.2 * thrust);
+    f.scale.set(0.75 + 0.25 * thrust, (0.35 + 0.8 * thrust) * flick, 0.75 + 0.25 * thrust);
   }
 }
