@@ -1104,8 +1104,8 @@ function jetSmoke(pack, dt) {
       effects.smoke.spawn({
         pos: at.clone().add(new THREE.Vector3(rand(-0.03, 0.03), -rand(0.25, 0.45) * on, rand(-0.03, 0.03))),
         vel: new THREE.Vector3(rand(-0.35, 0.35), -rand(2.2, 3.4) * on, rand(-0.35, 0.35)),
-        drag: 2.4, gravity: -0.12, size: rand(0.12, 0.2), size1: rand(0.7, 1.1), grow: 0.45, life: rand(1.4, 2.2),
-        frame0: 4, frame1: 56, color: [0.72, 0.71, 0.69], color1: [0.84, 0.84, 0.83], alpha: 0.22 * on, fadeIn: 0.06, fadeOut: 0.65,
+        drag: 2.4, gravity: -0.12, size: rand(0.14, 0.22), size1: rand(0.8, 1.3), grow: 0.45, life: rand(1.6, 2.4),
+        frame0: 4, frame1: 56, color: [0.5, 0.49, 0.48], color1: [0.7, 0.7, 0.69], alpha: 0.42 * on, fadeIn: 0.06, fadeOut: 0.65,
         wind: 0.5, spin: rand(-0.8, 0.8),
       });
     }
@@ -1122,12 +1122,12 @@ function jetSmoke(pack, dt) {
     }
   } else jet.acc = 0;
   if (jet.was > 0 && on === 0) { // the flame went out: a last, darker puff from each nozzle
-    for (const at of noz) for (let i = 0; i < 7; i++) {
+    for (const at of noz) for (let i = 0; i < 9; i++) {
       effects.smoke.spawn({
         pos: at.clone().add(new THREE.Vector3(rand(-0.05, 0.05), -rand(0, 0.15), rand(-0.05, 0.05))),
         vel: new THREE.Vector3(rand(-0.6, 0.6), rand(-1.2, 0.1), rand(-0.6, 0.6)),
-        drag: 1.8, gravity: -0.18, size: rand(0.16, 0.26), size1: rand(0.9, 1.4), grow: 0.35, life: rand(2.2, 3.2),
-        frame0: 2, frame1: 60, color: [0.42, 0.41, 0.4], color1: [0.66, 0.66, 0.65], alpha: rand(0.32, 0.42), fadeIn: 0.04, fadeOut: 0.7,
+        drag: 1.8, gravity: -0.18, size: rand(0.2, 0.3), size1: rand(1.1, 1.7), grow: 0.35, life: rand(2.4, 3.4),
+        frame0: 2, frame1: 60, color: [0.26, 0.25, 0.25], color1: [0.55, 0.55, 0.54], alpha: rand(0.55, 0.7), fadeIn: 0.04, fadeOut: 0.7,
         wind: 0.7, spin: rand(-0.5, 0.5), delay: i * 0.025,
       });
     }
