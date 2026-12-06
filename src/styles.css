@@ -478,7 +478,7 @@ body.touch #inv .slot .key { display: none; }
 #inv .slot .jet-art, #inv .slot .jfuel { display: none; }
 #inv .slot.jet { opacity: 1; pointer-events: auto; --rar: #2fb5a9; }
 #inv .slot.jet .art, #inv .slot.jet .n, #inv .slot.jet .key { visibility: hidden; }
-#inv .slot.jet .jet-art { display: block; position: absolute; left: 50%; top: 45%; width: 32px; height: 32px; transform: translate(-50%, -50%); filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); pointer-events: none; }
+#inv .slot.jet .jet-art { display: block; position: absolute; left: 50%; top: 48%; width: 36px; height: 36px; object-fit: contain; transform: translate(-50%, -50%); filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); pointer-events: none; }
 #inv .slot.jet .jfuel { display: block; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: #f2a33a; transform-origin: left; }
 #inv .slot.jet.jlow .jfuel { background: #e53935; }
 #inv .slot.tapped { animation: slotTap .18s ease-out; }
