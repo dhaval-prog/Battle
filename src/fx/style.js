@@ -1,0 +1,20 @@
+// Which of the cartoon hit and gunfire touches are on (each can be switched on its own: __game.fxStyle in the
+// console, or the screenshots that compare them).
+export const HIT_STYLE = {
+  flash: true, // the body flashes white for a moment when hit (warm yellow for a head shot)
+  flinch: true, // it squashes and leans away from the shot, then springs back
+  spark: true, // a spray of spikes out of the far side, the way the bullet went (in place of the star and ring)
+  words: false, // a "POW!" / "BAM!" / "ZAP!" bubble on each hit
+  healthBar: true, // a bar over its head after a hit; what the hit took drains away a moment later
+  numbers: false, // the damage, popping up and arcing away
+  kill: true, // a kill: the body pops in a cloud with dizzy stars, and the game freezes for a split second
+  marker: true, // the hit X at the crosshair: bolder, yellow with a ring for a head shot, red and bigger for a kill
+};
+export const GUN_STYLE = {
+  lightSmoke: true, // one small puff per shot, drifting back past you instead of hanging between you and the target
+  softLight: true, // a weaker, shorter muzzle light (no glare on the shooter)
+  toonCasings: true, // bigger casings with a black outline
+  tracerEvery: 3, // every nth bullet draws the full fat streak; the others a short one (1: all full)
+  flashCycle: true, // the flash shapes in turn rather than at random, with a stretched first flash of a burst
+  dirtChips: true, // ground hits throw chips of dirt and a ring of dust instead of a cloud
+};

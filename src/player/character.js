@@ -10,6 +10,7 @@ import { cartoon } from './cartoon.js';
 import { dualQuatSkinning } from './dqskin.js';
 import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
+import { GUN_STYLE } from '../fx/style.js';
 import { PRONE_TOSS } from './prone.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
@@ -562,11 +563,12 @@ export class Character {
     this._updateClimb(dt);
     this._spreadTwist();
 
+    this._sinceFlash = (this._sinceFlash ?? 9) + dt;
     if (this.flashTime > 0) {
       this.flashTime -= dt;
       this.flash.tick(dt);
       this.flash.group.visible = this.flashTime > 0;
-      this.flashLight.intensity = this.flashTime > FLASH_TIME * 0.5 ? this._flashI ?? 8 : 0; // (the light only for the first frames)
+      this.flashLight.intensity = this.flashTime > FLASH_TIME * (GUN_STYLE.softLight ? 0.7 : 0.5) ? this._flashI ?? 8 : 0; // (the light only for the first frames)
     }
   }
 
@@ -862,9 +864,11 @@ export class Character {
   }
 
   muzzleFlash() {
+    const first = (this._sinceFlash ?? 9) > 0.25;
+    this._sinceFlash = 0;
     this.flashTime = FLASH_TIME;
-    this.flash.fire({ wide: false });
-    this._flashI = 8;
+    this.flash.fire({ wide: false, first });
+    this._flashI = GUN_STYLE.softLight ? 3 : 8; // (soft: a cartoon flash shouldn't light the shooter up)
     this.recoil = Math.min(1.4, this.recoil + 1);
   }
 

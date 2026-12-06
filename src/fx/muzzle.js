@@ -2,6 +2,7 @@
 // side, in yellow and orange with a black outline (4 painted variants each, one picked at random every
 // shot). It pops out bigger than its size and shrinks back to nothing within a few frames.
 import * as THREE from 'three';
+import { GUN_STYLE } from './style.js';
 
 const N = 4; // variants per atlas
 const S = 128; // pixels per variant
@@ -89,7 +90,7 @@ export function createMuzzleFlash() {
   group.add(front, sideA, sideB);
   for (const m of group.children) m.userData.noAO = true;
   group.visible = false;
-  let age = 1, base = 1, deep = 1;
+  let age = 1, base = 1, deep = 1, turn = 0;
   const pose = () => {
     const k = Math.min(1, age / FLASH_TIME);
     // Pop: up to 1.25 of its size in the first third, then shrink away.
@@ -99,12 +100,22 @@ export function createMuzzleFlash() {
   return {
     group,
     // wide: a shotgun's blast, a short round ball of fire about twice as wide as a rifle's.
-    fire({ wide = false } = {}) {
-      frontMat.map.offset.x = Math.floor(Math.random() * N) / N;
-      sideMat.map.offset.x = Math.floor(Math.random() * N) / N;
-      group.rotation.z = Math.random() * Math.PI * 2;
-      base = rnd(0.85, 1.15) * (wide ? 2.1 : 1);
-      deep = rnd(0.8, 1.2) * (wide ? 0.75 : 1);
+    // first: the first shot of a burst (with GUN_STYLE.flashCycle: a longer, stretched "smear" flash).
+    fire({ wide = false, first = false } = {}) {
+      if (GUN_STYLE.flashCycle) {
+        // The drawings in turn, the way a hand-drawn loop of gunfire runs, turned a fixed step each shot.
+        turn = (turn + 1) % 3;
+        frontMat.map.offset.x = sideMat.map.offset.x = turn / N;
+        group.rotation.z = turn * 2.1;
+        base = (first ? 1.15 : 1) * (wide ? 2.1 : 1);
+        deep = (first ? 1.8 : 1) * (wide ? 0.75 : 1);
+      } else {
+        frontMat.map.offset.x = Math.floor(Math.random() * N) / N;
+        sideMat.map.offset.x = Math.floor(Math.random() * N) / N;
+        group.rotation.z = Math.random() * Math.PI * 2;
+        base = rnd(0.85, 1.15) * (wide ? 2.1 : 1);
+        deep = rnd(0.8, 1.2) * (wide ? 0.75 : 1);
+      }
       age = 0;
       pose();
       group.visible = true;

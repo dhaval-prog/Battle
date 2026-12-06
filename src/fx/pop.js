@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 const COLS = 4, ROWS = 3, S = 256; // atlas: 4 x 3 tiles of 256 px
-export const TILE = { PUFF: 0, PUFF2: 1, STAR: 2, POW: 3, BAM: 4, ZAP: 5, TWINKLE: 6, RING: 7, BALL: 8 };
+export const TILE = { PUFF: 0, PUFF2: 1, STAR: 2, POW: 3, BAM: 4, ZAP: 5, TWINKLE: 6, RING: 7, BALL: 8, SPARK: 9, CHIP: 10, DIZZY: 11 };
 const INK = '#141414';
 
 function paint() {
@@ -64,6 +64,30 @@ function paint() {
     g.beginPath(); g.arc(0, 0, 100, 0, Math.PI * 2); g.fillStyle = INK; g.fill();
     g.beginPath(); g.arc(0, 0, 76, 0, Math.PI * 2); g.fillStyle = '#ffffff'; g.fill();
     g.beginPath(); g.arc(-26, -26, 22, 0, Math.PI * 2); g.fillStyle = '#ffffff'; g.fill();
+  });
+  // A spray of spikes fanning out to the right (+x): a bullet going through, turned to the way it flew.
+  at(TILE.SPARK, () => {
+    const spikes = [[-0.5, 0.95], [-0.22, 1], [0, 0.8], [0.25, 1], [0.52, 0.85]];
+    for (const pass of [0, 1]) for (const [a, l] of spikes) {
+      g.save(); g.rotate(a);
+      g.beginPath(); g.moveTo(-6, -15); g.lineTo(l * 118, 0); g.lineTo(-6, 15); g.closePath();
+      if (pass === 0) { g.lineWidth = 16; g.strokeStyle = INK; g.stroke(); } else { g.fillStyle = '#ffe14d'; g.fill(); }
+      g.restore();
+    }
+    g.beginPath(); g.arc(-4, 0, 28, 0, Math.PI * 2); g.fillStyle = INK; g.fill();
+    g.beginPath(); g.arc(-4, 0, 18, 0, Math.PI * 2); g.fillStyle = '#fffbe0'; g.fill();
+  });
+  // A chip of dirt: a chunky outlined pebble (tinted).
+  at(TILE.CHIP, () => {
+    g.beginPath(); const pts = [[-70, -30], [-20, -78], [55, -52], [80, 10], [30, 70], [-48, 58]];
+    pts.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath();
+    g.fillStyle = '#ffffff'; g.fill(); g.lineWidth = 20; g.strokeStyle = INK; g.stroke();
+  });
+  // A dizzy star: five points, yellow, outlined.
+  at(TILE.DIZZY, () => {
+    g.beginPath();
+    for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + (k / 10) * Math.PI * 2, r = k % 2 ? 44 : 104; k ? g.lineTo(Math.cos(a) * r, Math.sin(a) * r) : g.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+    g.closePath(); g.fillStyle = '#ffd60a'; g.fill(); g.lineWidth = 16; g.strokeStyle = INK; g.stroke();
   });
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -140,11 +164,13 @@ export class Pops {
   }
 
   // A burst of puffs flying out from a point and popping away (smoke, dust).
-  puffs(pos, { n = 4, size = 0.25, speed = 1.5, up = 0.6, life = 0.55, color = [1, 1, 1], spread = 0.08 } = {}) {
+  // drift: a velocity added to each (smoke blown back past the shooter).
+  puffs(pos, { n = 4, size = 0.25, speed = 1.5, up = 0.6, life = 0.55, color = [1, 1, 1], spread = 0.08, drift = null } = {}) {
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + Math.random() * 0.8;
       const v = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(speed * (0.6 + Math.random() * 0.6));
       v.y = up * (0.5 + Math.random());
+      if (drift) v.add(drift);
       this.spawn({
         pos: pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * spread, (Math.random() - 0.5) * spread, (Math.random() - 0.5) * spread)),
         vel: v, drag: 5, gravity: 0.4, life: life * (0.8 + Math.random() * 0.4), size: size * (0.75 + Math.random() * 0.5),
@@ -154,8 +180,8 @@ export class Pops {
   }
 
   // A sprite for this frame only (a bullet's head): drawn at the next update, then gone.
-  once(pos, size, tile, color = [1, 1, 1]) {
-    (this._once ??= []).push({ pos: pos.clone(), size, tile, color });
+  once(pos, size, tile, color = [1, 1, 1], rot = 0) {
+    (this._once ??= []).push({ pos: pos.clone(), size, tile, color, rot });
   }
 
   update(dt, camera) {
@@ -184,7 +210,7 @@ export class Pops {
     for (const o of this._once ?? []) {
       if (n >= this.max) break;
       P[n * 3] = o.pos.x; P[n * 3 + 1] = o.pos.y; P[n * 3 + 2] = o.pos.z;
-      SRT[n * 3] = o.size; SRT[n * 3 + 1] = 0; SRT[n * 3 + 2] = o.tile;
+      SRT[n * 3] = o.size; SRT[n * 3 + 1] = o.rot; SRT[n * 3 + 2] = o.tile;
       C[n * 3] = o.color[0]; C[n * 3 + 1] = o.color[1]; C[n * 3 + 2] = o.color[2];
       n++;
     }

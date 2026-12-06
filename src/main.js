@@ -44,6 +44,8 @@ import { play } from './fx/audio.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
+import { HitFx } from './fx/hits.js';
+import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
 
 const canvas = document.getElementById('game');
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -284,6 +286,7 @@ function toast(text, ms = 7000) {
 const effects = new Effects(scene);
 effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
+const hitFx = new HitFx(gunFx.pops); // (how someone shows a hit: fx/hits.js)
 let grenades = null;
 let heldGrenade = null;
 
@@ -1221,8 +1224,12 @@ function rayTarget(out, from, dir) {
   if (dir.y < -1e-3) d = Math.min(d, -from.y / dir.y);
   return out.copy(from).addScaledVector(dir, d);
 }
-// A short X on the aim point when a shot hits someone (a bigger X for more hits at once).
-function hitMark(pellets = 1) {
+// A short X on the aim point when a shot hits someone (a bigger X for more hits at once). Cartoon
+// (HIT_STYLE.marker): bolder, yellow with a ring for a head shot, red and bigger for a kill.
+function hitMark(pellets = 1, { head = false, kill = false } = {}) {
+  hitMarkEl.classList.toggle('toon', HIT_STYLE.marker);
+  hitMarkEl.classList.toggle('head', head && !kill);
+  hitMarkEl.classList.toggle('kill', kill);
   hitMarkEl.style.setProperty('--hm', String(1 + Math.min(8, pellets - 1) * 0.12));
   hitMarkEl.style.scale = String(1 + Math.min(8, pellets - 1) * 0.06);
   const r = ads > 0.5 ? null : crossEl.getBoundingClientRect();
@@ -1535,14 +1542,20 @@ function fire(inp) {
   for (const e of enemies) { const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
   for (const r of remotes.values()) { const h = r.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
   if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
-  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: true, plasma: !!G.plasma, body: !!eh });
+  // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
+  let onLand = null;
+  if (!online && eh) {
+    const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
+    const kill = who.damage(amount, muzzlePos.clone());
+    const at = hit.clone(), dir = shotDir.clone();
+    onLand = () => hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
+    hitMark(1, { head, kill });
+  }
+  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: true, plasma: !!G.plasma, body: !!eh, onLand });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
     const v = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
     online.send({ t: 'shot', from: v(muzzlePos), dir: v(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head });
-  } else if (eh) {
-    hitEnemy.damage(eh.head ? G.damage * HEAD_MULT : G.damage, muzzlePos.clone());
-    hitMark();
   }
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
@@ -1625,7 +1638,14 @@ function netMessage(m) {
     case 'join': if (m.id !== me) toast(`${m.name} joined`, 2000); break;
     case 'leave': { const r = remotes.get(m.id); if (r) { r.dispose(scene); remotes.delete(m.id); } break; }
     case 'hit':
-      if (m.by === me && m.target !== me) hitMark();
+      if (m.by === me && m.target !== me) {
+        hitMark(1, { head: !!m.head, kill: m.hp === 0 });
+        const r = remotes.get(m.target);
+        if (r?.c && typeof m.hp === 'number') {
+          const at = r.c.root.position.clone().setY(r.c.root.position.y + (m.head ? 1.65 : 1.15)), dir = at.clone().sub(camera.position).normalize();
+          hitFx.hit(r, { at, dir, head: !!m.head, amount: m.dmg ?? 0, hpBefore: m.hp + (m.dmg ?? 0), kill: m.hp === 0, camera });
+        }
+      }
       if (m.target === me) {
         const from = m.from ? new THREE.Vector3(...m.from) : null;
         const lose = Math.max(0, vitals.hp - m.hp);
@@ -1812,6 +1832,9 @@ function updateSteps(dt) {
 
 const enemyView = { pos: null, alive: true, crouched: false, prone: false, moving: false };
 function tick(dt, render = true) {
+  // A kill freezes the game for a split second (hit-stop); the hit effects themselves keep going.
+  hitFx.update(dt, camera);
+  if (hitFx.stop > 0) dt *= 0.05;
   if (hero) {
     updateFocus(dt);
     if (mode !== 'play' || !ctl.input.fire) burstShots = 0;
@@ -1870,4 +1893,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { THREE, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { THREE, hitFx, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
