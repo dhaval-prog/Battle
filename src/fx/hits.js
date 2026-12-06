@@ -79,7 +79,8 @@ export class HitFx {
       s.shake = 0.15;
     }
     if (S.numbers && camera) this._number(at, Math.round(amount), head, camera, kill);
-    if (S.glow && camera) this._glow(at, head, camera);
+    if (S.boom && camera) this._boom(at, camera);
+    else if (S.glow && camera) this._glow(at, head, camera);
     if (S.arc && camera) { s.arcT = 0; s.arcHead = head; s.arcKill = kill; }
     if (kill && S.kill) {
       this.stop = STOP;
@@ -108,6 +109,22 @@ export class HitFx {
     el.innerHTML = '<i class="core"></i><i class="ring"></i>';
     this.layer.appendChild(el);
     el.addEventListener('animationend', (e) => { if (e.target === el) el.remove(); });
+  }
+
+  // The player's explosion picture, played where the bullet went in: a flash, a puff of fire, then smoke
+  // that breaks up (nine frames in /icons/hit-boom.png).
+  _boom(at, camera) {
+    _v.copy(at).project(camera);
+    if (_v.z > 1) return;
+    const px = THREE.MathUtils.clamp(this._ppm(at, camera) * 1.3, 56, 220);
+    const el = document.createElement('div');
+    el.className = 'hitBoom';
+    el.style.left = `${(_v.x * 0.5 + 0.5) * innerWidth}px`;
+    el.style.top = `${(-_v.y * 0.5 + 0.5) * innerHeight}px`;
+    el.style.width = el.style.height = `${px}px`;
+    el.style.rotate = `${Math.round((Math.random() - 0.5) * 50)}deg`; // (not the same twice)
+    this.layer.appendChild(el);
+    el.addEventListener('animationend', (e) => { if (e.animationName === 'hbFade') el.remove(); });
   }
 
   _arc(s) {

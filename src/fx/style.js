@@ -9,6 +9,7 @@ export const HIT_STYLE = {
   numbers: true, // the damage, popping up and arcing away
   kill: true, // a kill: the body pops in a cloud with dizzy stars, and the game freezes for a split second
   marker: false, // the hit X at the crosshair: bolder, yellow with a ring for a head shot, red and bigger for a kill
+  boom: true, // the explosion picture plays where the bullet went in: a flash, a puff of fire, smoke (in place of the glow)
   glow: true, // a burst of light where the bullet went in: white core, blue ring opening out
   arc: true, // a blue arc sweeping over the head on every hit (gold for a head shot, red for a kill)
 };

@@ -595,3 +595,9 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 .act.shoulder .hand { width: 100%; height: auto; flex: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); pointer-events: none; -webkit-user-drag: none; grid-area: 1 / 1; }
 .act.shoulder .hand-l, .act.shoulder.left .hand-r { display: none; }
 .act.shoulder.left .hand-l { display: block; }
+
+/* Hit on an opponent: the explosion picture (nine frames in a row) plays where the bullet went in. */
+.hitBoom { position: fixed; pointer-events: none; z-index: 4; translate: -50% -50%; background: url(/icons/hit-boom.png) 0 0 / 900% 100% no-repeat;
+  animation: hbPlay .5s steps(9, jump-none) forwards, hbFade .5s linear forwards; }
+@keyframes hbPlay { from { background-position-x: 0%; } to { background-position-x: 100%; } }
+@keyframes hbFade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
