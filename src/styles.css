@@ -672,3 +672,5 @@ body:not(.has-jet) .act.jet { display: none !important; }
 .act.jet .ring .fuel { stroke: #f2a33a; stroke-dashoffset: 0; transition: stroke-dashoffset .08s linear; }
 .act.jet.low .ring .fuel { stroke: #e53935; }
 .act.jet.burn { box-shadow: 0 0 14px rgba(255,170,60,.75), 0 2px 8px rgba(0,0,0,.45); }
+/* Held long enough to flick up (main.js FLICK): the slot lifts, ready to drop what's in it. */
+#inv .slot.lift { transform: translateY(-6px) scale(1.06); box-shadow: 0 0 0 2px #fff, 0 6px 14px rgba(0, 0, 0, 0.35); transition: transform 0.12s ease-out; }

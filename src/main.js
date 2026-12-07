@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ktx2Loader } from './textures.js';
-import { createGearDrops, loadGear, GEAR } from './world/gearDrops.js';
+import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
@@ -550,12 +550,7 @@ Promise.all([
     scene, loader, hero, charId: BODY ?? 'soldier', button: document.getElementById('pickBtn'),
     groundAt: (x, z) => solids.groundAt(x, z, 5),
     swap: jetSwap,
-    places: GEAR.map((g, i) => {
-      if (g.kind === 'jetpack') return [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]; // just ahead
-      const helm = g.kind === 'helmet', n = GEAR.filter((x) => x.kind === g.kind).length, k = GEAR.filter((x, j) => j < i && x.kind === g.kind).length;
-      const a = SPAWN.facing + Math.PI + (k / n) * Math.PI * 2 + (helm ? 0 : 0.5), r = helm ? 5 : 8.5;
-      return [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r];
-    }),
+    places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]), // (the jetpack: just ahead)
   });
   if (ROOM_AT_START) (deployed ?? Promise.resolve()).then(() => startOnline(ROOM_AT_START));
   grenades.onExplode = (at) => {
@@ -1046,18 +1041,58 @@ function pickRelease(act, btn, cancelled) {
 function pickSlide(btn, y) { if (!picker.btn && btn.dataset.act === 'aim' && aimHold() && picker.y0 - y > 40) openPicker(btn); }
 // Inventory slots over the health bar: a gun's slot takes that gun into the hands (or puts it away);
 // the first-aid slot starts (or stops) bandaging. The grenade slot only counts: grenades are held to throw.
+// Hold a slot and flick it up: what's in it goes down on the ground at your feet (a gun, the jetpack in a
+// gun's slot, or all your grenades or bandages), so you can pick up another. (So a slot's tap happens when the
+// finger comes up from a short press: a long one is for the flick.)
+const FLICK = { hold: 0.3, up: 30 }; // s held before a flick counts; px up
 for (const el of document.querySelectorAll('#inv .slot')) {
+  const k = el.dataset.slot;
   const go = () => {
     if (!ctl || ctl.dead || paused || mode !== 'play') return;
-    const k = el.dataset.slot;
     lastButtonTouch = performance.now();
     if (k === 'heal') toggleHeal();
     else if (k !== 'grenade' && !gunTap(k)) return;
     el.classList.remove('tapped'); void el.offsetWidth; el.classList.add('tapped');
     buzz(10);
   };
-  el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); go(); }, { passive: false });
-  el.addEventListener('mousedown', (e) => { e.stopPropagation(); go(); });
+  const f = { on: false, y0: 0, t0: 0, done: false, id: null };
+  const down = (y, id = null) => { Object.assign(f, { on: true, y0: y, t0: performance.now(), done: false, id }); };
+  const move = (y) => {
+    if (!f.on || f.done) return;
+    const held = (performance.now() - f.t0) / 1000;
+    el.classList.toggle('lift', held > FLICK.hold);
+    if (held > FLICK.hold && f.y0 - y > FLICK.up) { f.done = true; el.classList.remove('lift'); dropSlot(k); }
+  };
+  const up = () => { if (!f.on) return; f.on = false; el.classList.remove('lift'); if (!f.done && performance.now() - f.t0 < FLICK.hold * 1000) go(); };
+  el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); const t = e.changedTouches[0]; down(t.clientY, t.identifier); }, { passive: false });
+  el.addEventListener('touchmove', (e) => { for (const t of e.changedTouches) if (t.identifier === f.id) { e.preventDefault(); move(t.clientY); } }, { passive: false });
+  el.addEventListener('touchend', (e) => { for (const t of e.changedTouches) if (t.identifier === f.id) up(); });
+  el.addEventListener('touchcancel', () => up());
+  el.addEventListener('mousedown', (e) => { e.stopPropagation(); down(e.clientY); });
+  addEventListener('mousemove', (e) => move(e.clientY));
+  addEventListener('mouseup', () => up());
+}
+// Puts what's in inventory slot k down at your feet (see FLICK). False if there's nothing to put down.
+function dropSlot(k) {
+  if (!ctl || ctl.dead || paused || mode !== 'play' || !gearDrops || ctl.busy || ctl.reloading || gren.active) return false;
+  if (k === 'grenade' || k === 'heal') {
+    const give = k === 'grenade' ? 'grenades' : 'bandages', n = vitals[give];
+    if (!n) return false;
+    if (k === 'heal' && ctl.healing) toggleHeal();
+    vitals[give] = 0;
+    gearDrops.drop(give, n);
+  } else if (jetSlot === k && gearDrops.worn.jetpack) {
+    gearDrops.takeOff('jetpack');
+    jetSlot = null;
+  } else {
+    if (hero.gunPlace(k) === 'ground') return false;
+    ctl.input.aim = ctl.input.fire = false;
+    if (!hero.dropGun(k)) return false;
+    gearDrops.drop(k);
+  }
+  play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
+  buzz(20);
+  return true;
 }
 // The X can also be tapped (or clicked) directly.
 cancelBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); grenadeUp(true); }, { passive: false });
@@ -1435,7 +1470,8 @@ function placeSkyBtn() {
 }
 // A new match starts with nothing: both guns, grenades and bandages lie on the ground round the middle of the
 // map (LOOT, a few metres apart, each spot turned at random), and what was worn is back where it started.
-const LOOT = [['tommy', 4], ['pistol', 7], ['grenades', 3.5], ['grenades', 6], ['grenades', 9], ['bandages', 5], ['bandages', 8], ['bandages', 10]].map(([id, r]) => [id, r * ROOM_K]);
+// Five of each lot: 5 Thompsons, 5 pistols, 15 lots of grenades and 15 of bandages, all over the tile floor.
+const LOOT = Array.from({ length: 5 }, () => ['tommy', 'pistol', 'grenades', 'grenades', 'grenades', 'bandages', 'bandages', 'bandages']).flat();
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
   for (const g of ['tommy', 'pistol']) hero.dropGun(g);
@@ -1446,9 +1482,20 @@ function emptyHanded() {
   gunInHands = null;
   hud.reset();
   gearDrops?.reset();
-  const turn = Math.random() * Math.PI * 2;
-  const inRoom = (v) => THREE.MathUtils.clamp(v, -ROOM_BOUNDS + 0.6, ROOM_BOUNDS - 0.6); // (none past the walls)
-  gearDrops?.scatter(LOOT.map(([id, r], i) => { const a = turn + i * 2.4; return [id, inRoom(SPAWN.x + Math.sin(a) * r), inRoom(SPAWN.z + Math.cos(a) * r)]; }));
+  gearDrops?.scatter(lootSpots(LOOT));
+}
+// A spot on the floor for each item: at random, at least 2 m from any other and from where the jetpack lies.
+function lootSpots(ids) {
+  const out = [], lim = ROOM_BOUNDS - 1, jet = [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5];
+  for (const id of ids) {
+    let x = 0, z = 0;
+    for (let k = 0; k < 40; k++) {
+      x = rand(-lim, lim); z = rand(-lim, lim);
+      if (Math.hypot(x - jet[0], z - jet[1]) > 2 && out.every(([, a, b]) => Math.hypot(x - a, z - b) > 2)) break;
+    }
+    out.push([id, x, z]);
+  }
+  return out;
 }
 const skyDropOn = () => !online && settings.skyDrop !== false;
 // A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
@@ -2422,4 +2469,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get gearDrops() { return gearDrops; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { get gearDrops() { return gearDrops; }, dropSlot, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

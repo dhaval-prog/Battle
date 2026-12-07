@@ -582,15 +582,12 @@ export class PlayerController {
     const empty = this.vitals && this.vitals.mag <= 0;
     // Magazine empty: pulling the trigger reloads instead.
     const armed = this.c.armed !== false; // not with the rifle on the back
-    // The pistol is semi-automatic: one shot for each pull of the trigger (the Thompson fires while held).
-    const semi = c.rifle?.userData.gun === 'pistol';
-    const pressed = inp.fire && !this._prevFire;
+    // Both guns fire while the trigger is held (the pistol at its own, slower rate: fireInterval).
+    const semi = c.rifle?.userData.gun === 'pistol'; // (only for its prone firing clip)
     this._prevFire = inp.fire;
     if (inp.fire && empty && armed && !this.reloading && !this.busy && !this.healing && this.vitals.canReload()) inp.reload = true;
-    if (!inp.fire) this._semiDone = false;
-    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint' && !(this.prone && moving) && !(semi && this._semiDone && !pressed);
+    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint' && !(this.prone && moving);
     if (shooting && this.fireTimer <= 0) {
-      this._semiDone = semi;
       this.fireTimer = this.fireInterval ?? FIRE_INTERVAL;
       this._lastShot = 0;
       if (this.vitals) this.vitals.mag--;

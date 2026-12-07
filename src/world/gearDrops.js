@@ -15,6 +15,9 @@ export const GEAR = [
   { id: 'jetpack', kind: 'jetpack', name: 'Jetpack' }, // (world/jetpack.js: made in code, not a model file)
 ];
 export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));
+// What's put on the ground for a match (the helmets and armour are out of the game for now: still worn by
+// anyone online who has one on, but none lie about).
+export const ON_GROUND = GEAR.filter((g) => g.kind === 'jetpack');
 // The guns can lie on the ground too (the one in the hands is put down to make room for the jetpack).
 export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Pistol', size: 0.36 } };
 // Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
@@ -88,7 +91,7 @@ export function createWearer(character, charId) {
 }
 
 // scene, loader (GLTFLoader with KTX2), groundAt(x, z), hero (player/character.js), charId (its body),
-// places: [[x, z], ...] (one per item, in GEAR's order), button: the Pick up button. swap(def): asked before
+// places: [[x, z], ...] (one per item, in ON_GROUND's order), button: the Pick up button. swap(def): asked before
 // an item is picked up; false keeps it on the ground (the jetpack and the guns trade places in the hands' slot).
 export function createGearDrops({ scene, loader, groundAt, hero, charId, places, button, swap = () => true }) {
   const items = []; // { def, gear (its model), ground (its copy on the ground) or null when worn, at }
@@ -118,7 +121,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     putDown(it, p.x + Math.cos(a) * 0.7, p.z + Math.sin(a) * 0.7);
   };
 
-  GEAR.forEach((def, i) => {
+  ON_GROUND.forEach((def, i) => {
     loadGear(loader, def.id).then((gear) => {
       const it = { def, gear, ground: null, at: null };
       items.push(it);
@@ -128,7 +131,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
 
   function wear(it) {
     if (swap(it.def) === false) return;
-    if (it.def.kind === 'gun') { scene.remove(it.ground); it.ground = null; return; } // (back in the hands' slot: swap() did that)
+    if (it.def.kind === 'gun') { scene.remove(it.ground); it.ground = null; items.splice(items.indexOf(it), 1); return; } // (back in the hands' slot: swap() did that)
     if (it.def.kind === 'supply') { scene.remove(it.ground); it.ground = null; items.splice(items.indexOf(it), 1); return; } // (added by swap())
     const off = wearer.wear(it.def.id, it.gear);
     if (off === undefined) return;
@@ -138,10 +141,16 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     const old = off && items.find((x) => x.def.id === off);
     if (old) atFeet(old);
   }
-  // Item id (a gun, or something worn) put down at the player's feet; loaded first if it never was.
-  function drop(id) {
-    const def = DEF(id);
+  // Item id (a gun, supplies, or something worn) put down at the player's feet; loaded first if it never was.
+  // A gun or supplies is a new one on the ground each time (there can be many of each); n: how many supplies.
+  function drop(id, n = 0) {
+    let def = DEF(id);
     if (!def) return;
+    if (def.kind === 'gun' || def.kind === 'supply') {
+      if (n && def.kind === 'supply') def = { ...def, n };
+      loadGear(loader, id).then((gear) => { const it = { def, gear, ground: null, at: null }; items.push(it); atFeet(it); }).catch((e) => console.warn('drop', id, e));
+      return;
+    }
     let it = items.find((x) => x.def.id === id);
     if (it?.ground) return;
     if (it) { atFeet(it); return; }
@@ -168,22 +177,19 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     reset() {
       for (const kind of Object.keys(wearer.worn)) wearer.take(kind);
       for (const it of items.slice()) {
-        if (it.def.kind === 'supply') { if (it.ground) scene.remove(it.ground); items.splice(items.indexOf(it), 1); continue; }
-        const i = GEAR.indexOf(it.def);
-        if (i < 0) continue; // (guns: scatter() puts them down)
+        if (it.def.kind === 'supply' || it.def.kind === 'gun') { if (it.ground) scene.remove(it.ground); items.splice(items.indexOf(it), 1); continue; }
+        const i = ON_GROUND.indexOf(it.def);
+        if (i < 0) { if (it.ground) scene.remove(it.ground); it.ground = null; continue; }
         if (it.ground) scene.remove(it.ground);
         putDown(it, places[i][0], places[i][1]);
       }
     },
-    // Puts items down where given: [[id, x, z], ...] (a gun moves there from wherever it lay; each supply is a new one).
+    // Puts items down where given: [[id, x, z], ...] (each gun or supply a new one).
     scatter(list) {
       for (const [id, x, z] of list) {
         const def = DEF(id);
         if (!def) continue;
-        const old = def.kind !== 'supply' && items.find((it) => it.def.id === id);
-        if (old) { if (old.ground) scene.remove(old.ground); putDown(old, x, z); continue; }
         loadGear(loader, id).then((gear) => {
-          if (def.kind !== 'supply' && items.some((it) => it.def.id === id)) return;
           const it = { def, gear, ground: null, at: null };
           items.push(it);
           putDown(it, x, z);
