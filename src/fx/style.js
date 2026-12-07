@@ -17,6 +17,7 @@ export const GUN_STYLE = {
   lightSmoke: false, // one small puff per shot, drifting back past you instead of hanging between you and the target
   softLight: false, // a weaker, shorter muzzle light (no glare on the shooter)
   toonCasings: false, // bigger casings with a black outline
+  tracers: false, // draw the bullets in flight (the yellow streaks; the plasma bolt): off, only the flash and the hit show
   tracerEvery: 1, // every nth bullet draws the full fat streak; the others a short one (1: all full)
   flashCycle: false, // the flash shapes in turn rather than at random, with a stretched first flash of a burst
   dirtChips: false, // ground hits throw chips of dirt and a ring of dust instead of a cloud

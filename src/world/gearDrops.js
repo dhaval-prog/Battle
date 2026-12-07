@@ -173,6 +173,9 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     drop,
     // Takes off what's worn of that kind and puts it down at the player's feet.
     takeOff(kind) { const id = wearer.take(kind); if (id) drop(id); return id; },
+    // Takes off what's worn of that kind and doesn't put it down anywhere (used up: the jetpack's tank empty).
+    // (A new match puts it back where it started: reset.)
+    discard(kind) { return wearer.take(kind); },
     // A new match: everything worn is taken off and back where it started, the supplies cleared away.
     reset() {
       for (const kind of Object.keys(wearer.worn)) wearer.take(kind);

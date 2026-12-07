@@ -17,11 +17,11 @@ const GRAVITY = 18;
 const JUMP_SPEED = 6;
 // The jetpack (world/jetpack.js), when worn: holding Jump in the air thrusts up, while there's fuel. lift: the
 // upward pull over gravity (m/s²); up: the fastest climb (m/s); delay: how long Jump is held before it thrusts
-// (so a tap is still an ordinary jump); burn: a full tank lasts 1 / burn s; refill: on the ground, after
-// `rest` s, a full tank takes 1 / refill s; ceiling: the highest it lifts above the ground under it (m); glide:
-// with the tank empty, Jump held still slows a fall to this (m/s), so running dry up high isn't the end.
+// (so a tap is still an ordinary jump); burn: a full tank lasts 1 / burn s, and it never fills again (empty, the
+// pack is spent: main.js takes it off); ceiling: the highest it lifts above the ground under it (m); glide: with
+// the tank empty, Jump held still slows a fall to this (m/s). (Coming down from a jetpack flight never hurts.)
 // fly: with it on, how fast the stick moves you through the air, any way (m/s).
-export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, rest: 0.8, ceiling: 45, glide: 4, fly: 6.5 };
+export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, ceiling: 45, glide: 4, fly: 6.5 };
 // The drop from the plane (world/skydrop.js), face down all the way. fall: the speed down (m/s); glide: how fast
 // it slides forward pushing the stick a little; dive: the stick pushed right up, head first: down at up to `dive`
 // m/s and forward at up to `diveGlide`. Left / right turns (bank: -1..1, eased in at `bankIn` /s; it turns at up
@@ -86,7 +86,6 @@ export class PlayerController {
     this.fuel = 1; // its fuel, 0-1
     this.thrust = 0; // thrusting now, 0-1 (the flames)
     this._jetHeld = 0; // how long Jump has been held
-    this._restT = 0; // how long it has been on the ground (the tank refills after a moment)
     this.fireTimer = 0;
     this.facing = 0; // yaw of the character
     this.state = '';
@@ -608,8 +607,7 @@ export class PlayerController {
       this._peakY = root.position.y;
       this.thrust = 0.3; // sputtering
     }
-    if (this.grounded) { this._restT += dt; if (this._restT > JET.rest) this.fuel = Math.min(1, this.fuel + JET.refill * dt); }
-    else this._restT = 0;
+    // (no refuelling: once the tank is empty the pack is spent, and main.js takes it off)
     if (!this.grounded) {
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
       this.vy -= GRAVITY * dt;

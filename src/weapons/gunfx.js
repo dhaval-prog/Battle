@@ -111,6 +111,7 @@ export class GunFx {
     this.tracerMesh = new THREE.Mesh(tg, tm);
     this.tracerMesh.frustumCulled = false;
     this.tracerMesh.renderOrder = 4;
+    this.tracerMesh.visible = GUN_STYLE.tracers !== false; // (the rounds still fly unseen: their hits land on time)
     scene.add(this.tracerMesh);
     this.tracers = [];
     this.pops = new Pops(scene);
