@@ -346,6 +346,7 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 body.freelook #crosshair { opacity: 0; }
 .toast { position: fixed; z-index: 40; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); max-width: min(90vw, 520px); padding: 10px 16px; border-radius: 10px; background: rgba(15,20,15,.88); color: #fff; font: 500 13px/1.35 system-ui, sans-serif; text-align: center; transition: opacity .5s; pointer-events: none; }
 .toast.out { opacity: 0; }
+body:has(#charSelect) .toast { z-index: 120; }
 
 
 /* Where the player stands, at the top centre (tap to copy). */

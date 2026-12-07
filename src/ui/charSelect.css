@@ -163,3 +163,38 @@ body:has(#charSelect) #settings { z-index: 110; }
 #charSelect .cs-mob .cs-mfoot:has(.cs-online:not([hidden])) { display: flex; gap: 10px; }
 #charSelect .cs-mob .cs-online { flex: 0 0 42%; height: 54px; text-align: center; font-size: 18px !important; }
 #charSelect .cs-mob .cs-mfoot .cs-cta { flex: 1; }
+/* The online lobby (Play online): a status line, then Scan QR · QR code · Invite · Leave in one row. */
+#charSelect.cs-inlobby .cs-cta, #charSelect.cs-inlobby .cs-online { display: none !important; }
+.cs-lobby[hidden] { display: none !important; }
+.cs-lstat { font: italic 800 17px/1.2 'Saira Condensed', sans-serif; letter-spacing: .04em; color: var(--txt); text-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.cs-lrow { display: flex; align-items: center; gap: 10px; }
+#charSelect .cs-lb { display: flex; align-items: center; justify-content: center; gap: 6px; height: 46px; padding: 0 16px; cursor: pointer;
+  background: #fff !important; color: var(--btn) !important; border: 0 !important; border-radius: 0 !important;
+  font: italic 900 18px/1 'Saira Condensed', sans-serif !important; letter-spacing: .04em; box-shadow: 4px 4px 0 rgba(0,0,0,.3); }
+#charSelect .cs-lb svg { width: 20px; height: 20px; flex: none; }
+#charSelect .cs-lb.cs-leave { background: rgba(0,0,0,.28) !important; color: #fff !important; box-shadow: inset 0 0 0 2px rgba(255,255,255,.85); }
+#charSelect .cs-lb:active { transform: translateY(2px); }
+#charSelect .cs-qr { flex: none; width: 78px; height: 78px; padding: 0 !important; border: 0 !important; border-radius: 6px !important; background: #fff !important; cursor: zoom-in;
+  box-shadow: 4px 4px 0 rgba(0,0,0,.3); overflow: hidden; }
+.cs-qr svg { display: block; width: 100%; height: 100%; }
+.cs-qr i { display: block; width: 100%; height: 100%; background: repeating-linear-gradient(45deg,#eee 0 6px,#ddd 6px 12px); animation: csWait 1s linear infinite; }
+@keyframes csWait { to { background-position: 17px 0; } }
+#charSelect .cs-desk .cs-lobby { position: absolute; right: 28px; top: 462px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+#charSelect .cs-desk .cs-qr { width: 66px; height: 66px; }
+#charSelect .cs-desk .cs-lb { height: 44px; }
+#charSelect .cs-desk .cs-lb { transform: skewX(-8deg); }
+#charSelect .cs-mob .cs-lobby { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+#charSelect .cs-mob .cs-lstat { font-size: 15px; text-align: center; }
+#charSelect .cs-mob .cs-lrow { gap: 7px; }
+#charSelect .cs-mob .cs-lb { flex: 1; height: 54px; padding: 0 4px; font-size: 15px !important; flex-direction: column; gap: 2px; }
+#charSelect .cs-mob .cs-qr { width: 64px; height: 64px; }
+.cs-qrbig { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: rgba(10,6,30,.72); cursor: zoom-out; animation: csIn .25s ease both; }
+.cs-qrbig > div { background: #fff; padding: 18px 18px 10px; border-radius: 14px; text-align: center; color: #222; font: 700 15px system-ui, sans-serif; }
+.cs-qrbig svg { display: block; width: min(70vw, 60vh); height: min(70vw, 60vh); }
+.cs-qrbig p { margin: 8px 0 0; }
+/* The QR scanner (ui/qr.js scanQR): the camera, full screen, over everything. */
+#qrScan { position: fixed; inset: 0; z-index: 200; background: #000; display: grid; place-items: center; }
+#qrScan video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#qrScan .qs-frame { position: relative; width: min(70vw, 60vh); aspect-ratio: 1; border-radius: 18px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); outline: 3px solid #fff; }
+#qrScan .qs-note { position: absolute; left: 0; right: 0; top: calc(24px + env(safe-area-inset-top)); margin: 0; text-align: center; color: #fff; font: 600 16px system-ui, sans-serif; text-shadow: 0 1px 4px #000; }
+#qrScan .qs-close { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(30px + env(safe-area-inset-bottom)); min-width: 160px; height: 48px; border-radius: 24px; border: 0; background: #fff; color: #222; font: 700 16px system-ui, sans-serif; }

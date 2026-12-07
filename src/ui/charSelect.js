@@ -1,7 +1,11 @@
 import './charSelect.css';
+import { qrSvg } from './qr.js';
 // Character select ("1A Arena Poster"): shown when the app opens. Pick a body, equip it, deploy.
-// showCharacterSelect({ equipped, base, onDeploy(key), onOnline(key), onSettings() }) builds the screen in document.body and removes it
-// when Deploy is pressed (unless onDeploy returns false: then it stays, showing Loading…). Two layouts:
+// showCharacterSelect({ equipped, base, onDeploy(key), onOnline(key), onScan(), onInvite(), onLeave(), onSettings() }) builds the
+// screen in document.body and removes it when Deploy is pressed (unless onDeploy returns false: then it stays, showing Loading…).
+// Play online turns the screen into the online lobby: the buttons give way to one row (Scan QR · the room's QR code · Invite ·
+// Leave) under a status line. The game drives it with el.lobby({ link, text }) (or el.lobby(null): back to the buttons) and
+// closes it with el.close(). Tapping the QR code shows it big, for a friend's phone to scan. Two layouts:
 // desktop (landscape, a 1280×720 stage) and mobile (portrait, 390×844); each stage is scaled to fit the window.
 // The pictures are in public/charsel/: <key>.webp (the big one), thumb-<key>.webp (the card) or, for a
 // character with pop: true, card-<key>.webp (wider art that reaches out past the card's edges).
@@ -33,6 +37,13 @@ const LOADOUT = [
   { name: 'Grenade', art: '<img src="/icons/grenade.png" alt="">' },
 ];
 const LOCK = '<i class="cs-lock"></i>';
+const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>';
+// The online lobby: a status line over one row of Scan QR, the room's QR code, Invite and Leave.
+const LOBBY = `<div class="cs-lobby" hidden><div class="cs-lstat"></div><div class="cs-lrow">
+  <button type="button" class="cs-lb" data-l="scan">${SCAN}<span>Scan QR</span></button>
+  <button type="button" class="cs-qr" data-l="qr" aria-label="Room QR code (tap to enlarge)"></button>
+  <button type="button" class="cs-lb" data-l="invite"><span>Invite</span></button>
+  <button type="button" class="cs-lb cs-leave" data-l="leave"><span>Leave</span></button></div></div>`;
 // Nini's floating milk bottles and bubbles: [left, top, scale, base tilt (deg), seconds, delay] and [left, top, size, seconds, delay]
 // (in each stage's own pixels).
 const BABY = {
@@ -45,7 +56,7 @@ const baby = (base, k) => `<div class="cs-baby">${BABY[k].bottles.map(([x, y, sc
   `<i class="cs-bottle" style="left:${x}px;top:${y}px;transform:scale(${sc}) rotate(${a}deg)"><img src="${base}fx-milk-bottle.webp" alt="" draggable="false" style="animation-duration:${d}s;animation-delay:${dl}s"></i>`).join('')
   }${BABY[k].bubbles.map(([x, y, z, d, dl]) => `<i class="cs-bubble" style="left:${x}px;top:${y}px;width:${z}px;height:${z}px;background-image:url(${base}fx-bubble.webp);animation-duration:${d}s;animation-delay:${dl}s"></i>`).join('')}</div>`;
 
-export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', onDeploy, onOnline, onSettings } = {}) {
+export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', onDeploy, onOnline, onScan, onInvite, onLeave, onSettings } = {}) {
   let view = Math.max(0, CHARACTERS.findIndex((c) => c.key === equipped));
   let eq = CHARACTERS[view].key;
   const el = document.createElement('div');
@@ -71,6 +82,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
       </div>
       <button class="cs-cta" type="button"></button>
       ${onOnline ? '<button class="cs-online" type="button">Play online ›</button>' : ''}
+      ${LOBBY}
       <div class="cs-roster"></div>
     </div>
     <div class="cs-stage cs-mob">
@@ -86,7 +98,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
         <div class="cs-chips">${loadout.map((w) => `<span>${w.name}</span>`).join('')}</div>
       </div>
       <div class="cs-roster"></div>
-      <div class="cs-mfoot">${onOnline ? '<button class="cs-online" type="button">Play online</button>' : ''}<button class="cs-cta" type="button"></button></div>
+      <div class="cs-mfoot">${onOnline ? '<button class="cs-online" type="button">Play online</button>' : ''}<button class="cs-cta" type="button"></button>${LOBBY}</div>
     </div>`;
   document.body.appendChild(el);
 
@@ -106,16 +118,43 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
     const c = CHARACTERS[view];
     if (eq !== c.key) { eq = c.key; render(); return; }
     if (onDeploy?.(eq) === false) { el.querySelectorAll('.cs-cta').forEach((n) => { n.textContent = 'Loading…'; n.disabled = true; }); return; }
-    el.classList.add('cs-out');
-    setTimeout(() => el.remove(), 450);
+    el.close();
   }));
-  // Play online (shown with the character equipped): into a new online room, with a link to send.
+  // Play online (shown with the character equipped): this screen becomes the lobby of a new online room.
   el.querySelectorAll('.cs-online').forEach((b) => b.addEventListener('click', () => {
     if (eq !== CHARACTERS[view].key) return;
+    el.lobby({ link: '', text: 'Connecting…' });
     onOnline?.(eq);
+  }));
+  let link = '';
+  const zoom = () => {
+    if (!link) return;
+    const z = document.createElement('div');
+    z.className = 'cs-qrbig';
+    z.innerHTML = `<div>${qrSvg(link)}<p>Scan to join this room</p></div>`;
+    z.addEventListener('click', () => z.remove());
+    el.appendChild(z);
+  };
+  el.querySelectorAll('[data-l]').forEach((b) => b.addEventListener('click', () => {
+    const k = b.dataset.l;
+    if (k === 'scan') onScan?.(); else if (k === 'invite') onInvite?.(); else if (k === 'leave') onLeave?.(); else zoom();
+  }));
+  // The lobby: { link, text } shows it (the QR code of link, text above the row); null puts the buttons back.
+  el.lobby = (st) => {
+    el.classList.toggle('cs-inlobby', !!st);
+    el.querySelectorAll('.cs-lobby').forEach((n) => { n.hidden = !st; });
+    if (!st) { link = ''; el.querySelector('.cs-qrbig')?.remove(); render(); return; }
+    el.querySelectorAll('.cs-lstat').forEach((n) => { if (n.textContent !== st.text) n.textContent = st.text; });
+    if (st.link !== link) {
+      link = st.link;
+      el.querySelectorAll('.cs-qr').forEach((n) => { n.innerHTML = link ? qrSvg(link) : '<i></i>'; n.disabled = !link; });
+    }
+  };
+  el.close = () => {
+    if (el.classList.contains('cs-out')) return;
     el.classList.add('cs-out');
     setTimeout(() => el.remove(), 450);
-  }));
+  };
   // Swipe / arrow keys to change character.
   let sx = null;
   el.addEventListener('pointerdown', (e) => { sx = e.clientX; });
@@ -123,7 +162,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
   const key = (e) => {
     if (!el.isConnected) return removeEventListener('keydown', key);
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { view = (view + (e.key === 'ArrowRight' ? 1 : -1) + CHARACTERS.length) % CHARACTERS.length; render(); }
-    if (e.key === 'Enter') el.querySelector('.cs-stage:not([hidden]) .cs-cta')?.click();
+    if (e.key === 'Enter' && !el.classList.contains('cs-inlobby')) el.querySelector('.cs-stage:not([hidden]) .cs-cta')?.click();
   };
   addEventListener('keydown', key);
 
@@ -150,7 +189,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
     el.querySelectorAll('.cs-look').forEach((n) => { n.textContent = c.look; });
     el.querySelectorAll('.cs-xp i').forEach((n) => { n.style.width = on ? '34%' : '12%'; });
     el.querySelectorAll('.cs-cta').forEach((n) => { n.innerHTML = on ? 'Deploy ›' : `Equip ${c.name}`; n.classList.toggle('pulse', !on); });
-    el.querySelectorAll('.cs-online').forEach((n) => { n.hidden = !on; });
+    el.querySelectorAll('.cs-online').forEach((n) => { n.hidden = !on || el.classList.contains('cs-inlobby'); });
   }
 
   function fit() {

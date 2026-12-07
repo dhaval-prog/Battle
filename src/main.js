@@ -37,7 +37,8 @@ import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
-import { GUN, HEAD_MULT, POSTURE } from './net/protocol.js';
+import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS } from './net/protocol.js';
+import { scanQR, roomFrom } from './ui/qr.js';
 import { MP_SERVER } from './net/config.js';
 import { showCharacterSelect } from './ui/charSelect.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
@@ -229,22 +230,41 @@ const BENCH_ON = new URLSearchParams(location.search).has('bench');
 // Deploy starts play (once loaded). Equipping another body saves it and reloads (its model loads at
 // start, as with Settings > Player); DEPLOY_KEY then skips the screen once and goes straight in.
 const DEPLOY_KEY = 'battle.deploy';
-let wantOnline = false;
 const quickDeploy = sessionStorage.getItem(DEPLOY_KEY) === '1';
 sessionStorage.removeItem(DEPLOY_KEY);
-const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise((resolve) => showCharacterSelect({
-  equipped: settings.character,
-  onSettings: () => document.getElementById('settingsBtn').click(),
-  onOnline() { wantOnline = true; resolve(); }, // (Play online: a new online room once loaded)
-  onDeploy(key) {
-    if (key === settings.character) { resolve(); return; }
-    settings.character = key;
-    saveSettings();
-    sessionStorage.setItem(DEPLOY_KEY, '1');
-    setTimeout(() => location.reload(), 150);
-    return false;
-  },
-}));
+// ?room=CODE in the address (an invite link) joins that room: in the lobby on the character screen.
+const ROOM_AT_START = (new URLSearchParams(location.search).get('room') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 16).toUpperCase() || null;
+let charSel = null, resolveDeploy = null, pendingRoom = ROOM_AT_START;
+const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise((resolve) => {
+  resolveDeploy = resolve;
+  if (openCharSelect() && ROOM_AT_START) charSel.lobby({ link: '', text: 'Connecting…' });
+});
+// Into play from the character screen (Deploy, or the lobby's countdown).
+function goPlay() {
+  resolveDeploy?.();
+  if (hero && mode !== 'play') setMode('play');
+}
+function openCharSelect() {
+  if (charSel?.isConnected && !charSel.classList.contains('cs-out')) return charSel;
+  charSel = showCharacterSelect({
+    equipped: settings.character,
+    onSettings: () => document.getElementById('settingsBtn').click(),
+    onOnline: () => goOnline(newRoomCode()),
+    onScan: scanRoom,
+    onInvite: inviteRoom,
+    onLeave: leaveOnline,
+    onDeploy(key) {
+      if (key === settings.character) { goPlay(); return; }
+      settings.character = key;
+      saveSettings();
+      sessionStorage.setItem(DEPLOY_KEY, '1');
+      setTimeout(() => location.reload(), 150);
+      return false;
+    },
+  });
+  return charSel;
+}
+const inLobby = () => !!(charSel?.isConnected && charSel.classList.contains('cs-inlobby') && !charSel.classList.contains('cs-out'));
 // When loading reached each stage (s since the page was opened), for the device test's report.
 const loadMarks = { playable: null, world: null, nav: null };
 const overlay = BENCH_ON || new URLSearchParams(location.search).has('perf') || localStorage.getItem('perfOverlay') === '1'
@@ -871,7 +891,7 @@ Promise.all([
     swap: jetSwap,
     places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]), // (the jetpack: just ahead)
   });
-  (deployed ?? Promise.resolve()).then(() => { const code = ROOM_AT_START ?? (wantOnline ? newRoomCode() : null); if (code) startOnline(code); });
+  if (pendingRoom) { const code = pendingRoom; pendingRoom = null; startOnline(code); } // (an invite link, or Play online pressed while loading)
   grenades.onExplode = (at) => {
     if (online) online.send({ t: 'boom', at: [at.x, at.y, at.z].map((n) => Math.round(n * 100) / 100) }); // (the server works out who it hurts)
     blast(at);
@@ -965,7 +985,7 @@ function setMode(m) {
     hero.play(ctl.prone ? 'prone_idle' : 'idle');
     if (!online && settings.skyDrop !== false && !ctl.dead) startDrop();
     if (isTouch) { goFullscreen(); touch.idle(); }
-    else canvas.requestPointerLock?.();
+    else canvas.requestPointerLock?.()?.catch?.(() => {}); // (from the lobby's countdown, not a click: refused, and the first click locks)
   } else {
     document.exitPointerLock?.();
     keys.clear();
@@ -1018,10 +1038,10 @@ function setPaused(on) {
   clock.getDelta(); // don't jump ahead by the time spent paused
 }
 document.getElementById('pauseBtn').addEventListener('click', () => { if (mode === 'play') setPaused(true); });
-// Play online from the pause menu: into a new online room (Leave, at the top, comes back).
+// Play online from the pause menu: the character screen, as the lobby of a new online room.
 document.getElementById('pauseOnline').addEventListener('click', () => {
   setPaused(false);
-  startOnline(newRoomCode());
+  goOnline(newRoomCode());
 });
 document.getElementById('resumeBtn').addEventListener('click', () => {
   setPaused(false);
@@ -2657,10 +2677,10 @@ function fire(inp) {
 }
 
 // ---- online play (net/: a room on the multiplayer server, server/) ------------------------------------------
-// ?room=CODE in the address joins that room once the game has loaded; Play online makes a new one.
+// ?room=CODE in the address joins that room once the game has loaded; Play online makes a new one. Both wait in the
+// lobby on the character screen (charSel.lobby): once a second player is in, a 3 s countdown and everyone drops in.
 let online = null, makeRemote = null, healedAt = -1e9;
 const remotes = new Map(); // id -> RemotePlayer
-const ROOM_AT_START = (new URLSearchParams(location.search).get('room') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 16).toUpperCase() || null;
 const SERVER = (new URLSearchParams(location.search).get('server') || MP_SERVER || '').replace(/\/$/, '');
 const onlineEl = document.getElementById('onlineHud');
 const onlineInfo = onlineEl.querySelector('.info');
@@ -2675,9 +2695,61 @@ function startOnline(code) {
   history.replaceState(null, '', u);
   onlineEl.classList.remove('hidden');
   document.body.classList.add('online');
-  setMode('play');
+  lobbyT = lobbyEnd = null; lobbyAlone = false;
+  if (inLobby()) charSel.lobby({ link: roomLink(), text: 'Connecting…' });
+  else setMode('play');
+}
+// Play online, Scan QR, an invite link: the character screen as the room's lobby, then into the room.
+function goOnline(code) {
+  const cs = openCharSelect();
+  if (!SERVER) { cs.lobby({ link: '', text: 'Online play isn’t switched on yet: no multiplayer server.' }); return; }
+  cs.lobby({ link: '', text: 'Connecting…' });
+  if (mode === 'play') setMode('viewer'); // (from the pause menu: the screen covers the game)
+  if (!hero) { pendingRoom = code; return; } // (still loading: joins once loaded)
+  startOnline(code);
+}
+const roomLink = () => {
+  const u = new URL(location.origin + location.pathname);
+  if (online) u.searchParams.set('room', online.room);
+  return u.href;
+};
+function scanRoom() {
+  scanQR().then((text) => {
+    const code = text && roomFrom(text);
+    if (!code || code === online?.room) return;
+    leaveOnline();
+    goOnline(code);
+  });
+}
+function inviteRoom() {
+  if (!online) return;
+  const link = roomLink();
+  const done = () => toast('Link copied: send it to friends to play in this room.', 3000);
+  if (navigator.share && isTouch) navigator.share({ title: 'D Battle Ground', text: `Join my room ${online.room}`, url: link }).catch(() => {});
+  else navigator.clipboard?.writeText(link).then(done, () => toast(link, 6000));
+}
+// The lobby's countdown (s left; null: not counting) and whether you waited there alone first (then 3 s; joining
+// a room that already has players, 1 s).
+let lobbyT = null, lobbyEnd = null, lobbyAlone = false;
+function updateLobby() {
+  const n = online.connected ? online.names.size : 0;
+  if (n === 1) lobbyAlone = true;
+  // (Counted in real time, not frame time: frame steps are capped, so a slow device would count slowly.)
+  const now = performance.now() / 1000;
+  if (n >= 2) lobbyT = lobbyEnd === null ? (lobbyEnd = now + (lobbyAlone ? 3 : 1)) - now : lobbyEnd - now; else lobbyT = lobbyEnd = null;
+  const text = !online.connected ? onlineStatus
+    : lobbyT !== null ? `Room ${online.room} · ${n} players · ${lobbyAlone ? 'Match starts in' : 'Joining the match in'} ${Math.max(1, Math.ceil(lobbyT))}…`
+    : `Room ${online.room} · Waiting for players… ${n}/${MAX_PLAYERS}`;
+  charSel.lobby({ link: roomLink(), text });
+  if (lobbyT !== null && lobbyT <= 0) {
+    lobbyT = lobbyEnd = null;
+    charSel.close();
+    goPlay();
+  }
 }
 function leaveOnline() {
+  pendingRoom = null; lobbyT = lobbyEnd = null;
+  if (inLobby()) charSel.lobby(null);
   if (!online) return;
   mapChecked = false;
   online.close();
@@ -2720,7 +2792,7 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; checkMap(); placeAt(m.spawn); toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': online.serverMap = m.map ?? null; checkMap(); placeAt(m.spawn); if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'full': toast('That room is full (20 players). Try another.', 5000); leaveOnline(); break;
     case 'lost': toast('Lost the connection to the server.', 5000); leaveOnline(); break;
     case 'join': if (m.id !== me) toast(`${m.name} joined`, 2000); break;
@@ -2790,14 +2862,10 @@ function updateOnline(dt) {
     infoT = 0.5;
     onlineInfo.textContent = online.connected ? `Room ${online.room} · ${remotes.size + 1} player${remotes.size ? 's' : ''} · ${Math.round(online.rtt)} ms` : onlineStatus;
   }
+  if (inLobby()) updateLobby();
 }
-document.getElementById('onlineBtn').addEventListener('click', () => startOnline(newRoomCode()));
-onlineEl.querySelector('[data-o="invite"]').addEventListener('click', () => {
-  const link = location.href;
-  const done = () => toast('Link copied: send it to friends to play in this room.', 3000);
-  if (navigator.share && isTouch) navigator.share({ title: 'D Battle Ground', text: `Join my room ${online?.room}`, url: link }).catch(() => {});
-  else navigator.clipboard?.writeText(link).then(done, () => toast(link, 6000));
-});
+document.getElementById('onlineBtn').addEventListener('click', () => goOnline(newRoomCode()));
+onlineEl.querySelector('[data-o="invite"]').addEventListener('click', inviteRoom);
 onlineEl.querySelector('[data-o="leave"]').addEventListener('click', leaveOnline);
 
 // ---- the device test (?bench; perf/bench.js) --------------------------------------------------------------
