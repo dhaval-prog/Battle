@@ -20,6 +20,8 @@ const DEFAULTS = {
   crouch: { r: 162, b: 27, d: 62 }, // tap: crouch / stand; hold: lie down (prone)
   jump: { r: 146, b: 123, d: 62 },
   dodge: { r: 228, b: 82, d: 56 }, // press and flick up: roll; flick down: slide (the way the stick points)
+  roll: { r: 236, b: 112, d: 50 }, // (Settings: two buttons instead of the one above) tap: roll
+  slide: { r: 236, b: 54, d: 50 }, // tap: slide
   jet: { r: 150, b: 205, d: 62 }, // only while a jetpack is worn: hold to fly
   reload: { r: 242, b: -5, d: 36 },
   grenade: { r: 222, b: 160, d: 52, h: true }, // hold to aim, let go to throw
@@ -32,7 +34,7 @@ const DEFAULTS = {
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
   swap: { r: 300, b: 135, d: 48, h: true }, // change gun (Thompson / pistol)
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll / slide', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll / slide', roll: 'Roll', slide: 'Slide', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {
@@ -68,11 +70,13 @@ function insets() {
 }
 
 // Centre (px), size multiplier, opacity and hidden flag of a button in a layout.
+// The roll / slide buttons: one (flick it) or two (Settings → Roll and slide buttons); the others are off.
+export const actOff = (act) => (settings.dodgeSplit ? act === 'dodge' : act === 'roll' || act === 'slide');
 function place(act, layout) {
   const d = DEFAULTS[act];
   const c = layout?.[act];
   const W = innerWidth, H = innerHeight;
-  const extra = { s: c?.s ?? 1, o: c?.o ?? 1, h: !!(c?.h ?? d.h), d: d.d };
+  const extra = { s: c?.s ?? 1, o: c?.o ?? 1, h: actOff(act) || !!(c?.h ?? d.h), d: d.d };
   if (c && typeof c.x === 'number') return { x: c.x * W, y: c.y * H, ...extra };
   // (at least the margins of a phone with a notch, so the buttons keep the same spacing on every phone)
   const n = insets(), i = { t: n.t, l: Math.max(n.l, 44), r: Math.max(n.r, 44), b: Math.max(n.b, 18) };
@@ -130,6 +134,7 @@ export function openLayoutEditor({ onClose } = {}) {
   const els = {};
   for (const src of document.querySelectorAll('#actions [data-act]')) {
     const act = src.dataset.act;
+    if (actOff(act)) continue; // (the roll / slide buttons not in use)
     const el = src.cloneNode(true);
     el.classList.remove('on', 'hidden', 'pressed', 'busy', 'cooking', 'used-up');
     el.removeAttribute('id');
