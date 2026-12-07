@@ -50,11 +50,16 @@ const DROP = /fur_shell|^tv_unit_(screw|smudge|chip)|^tv_unit_drawer(_cavity|_ha
 // The TV's screen is the one exception: a pane of glass in front of the panel's box (it breaks).
 // How much further the left sofa stands from the back one (room metres; see MOVE).
 const LANE = 0.1;
+// The back sofa's seat made deeper (room metres): its front half brought forward by DEEP, the part between the
+// back cushions and the front (z from `from` to `to`) stretched to fit; the back and its cushions stay.
+const DEEP = { by: 0.12, from: -1.68, to: -1.4 };
+const deepZ = (z) => z + DEEP.by * Math.min(1, Math.max(0, (z - DEEP.from) / (DEEP.to - DEEP.from)));
+const SEAT_FRONT = deepZ(-1.276); // the sofa's front (it was -1.276)
 // The stairwell in the back sofa, at the far end of the lane (room metres): between x0 and x1, from the
 // sofa's front back to `back`; a torn hole in the front up to `lintel` (a strip of the seat's front edge left
 // over it, back to lintelBack), `steps` wooden steps up from the floor to the seat (`top`), out through a torn
 // hole in the seat. `fine`: how small the sofa's faces are cut round it, so the torn edges can be ragged.
-const STAIR = { x0: -2.15, x1: -1.87, front: -1.276, back: -1.70, top: 0.425, lintel: 0.33, lintelBack: -1.34, steps: 10, fine: 0.03, wood: 0.07 };
+const STAIR = { x0: -2.15, x1: -1.87, front: SEAT_FRONT, back: -1.70, top: 0.425, lintel: 0.362, lintelBack: deepZ(-1.34), steps: 10, fine: 0.03, wood: 0.07 };
 const stepFront = (i) => STAIR.front - i * (STAIR.front - STAIR.back) / STAIR.steps; // step i's front edge
 // Pieces moved from where the export has them (room metres, world x y z): the sofa along the left wall
 // LANE further from the back one, so the slot between them is a lane about 1.35 m wide in the game.
@@ -66,20 +71,21 @@ const stepFront = (i) => STAIR.front - i * (STAIR.front - STAIR.back) / STAIR.st
 // The torn edge (room metres): how deep the foam shows, what part of the edge gets threads, their length, width and droop.
 const TEAR = { foam: 0.01, threads: 0.22, len: [0.005, 0.016], width: 0.0013, droop: 0.5 };
 const LEAN = { name: 'sofa_back_pillow_0', angle: 21, rear: -1.5, seat: 0.426, x: -0.1 };
-const MOVE = [[/^sofa_left/, [0, 0, LANE]]];
+const MOVE = [[/^sofa_left/, [0, 0, LANE + DEEP.by]]];
+const L = LANE + DEEP.by; // (how far the left sofa moved)
 const COLLIDE = [
   // The sofa along the back wall: base, seat, back (frame and cushions), arms, the cushion on the seat.
   // (base and seat: either side of the stairwell, and behind it; its lintel and steps: below)
-  [-2.381, 0, -2.112, STAIR.x0, 0.271, -1.276], [STAIR.x1, 0, -2.112, 0.2, 0.271, -1.276], [STAIR.x0, 0, -2.112, STAIR.x1, 0.271, STAIR.back],
-  [-2.198, 0.259, -1.951, STAIR.x0, 0.425, -1.28], [STAIR.x1, 0.259, -1.951, 0.018, 0.425, -1.28], [STAIR.x0, 0.259, -1.951, STAIR.x1, 0.425, STAIR.back],
+  // (the base and the seat on it as one box each side: no ledge inside at the base's top to stand on)
+  [-2.381, 0, -2.112, STAIR.x0, 0.425, SEAT_FRONT], [STAIR.x1, 0, -2.112, 0.2, 0.425, SEAT_FRONT], [STAIR.x0, 0, -2.112, STAIR.x1, 0.425, STAIR.back],
   [STAIR.x0, STAIR.lintel, STAIR.lintelBack, STAIR.x1, STAIR.top, STAIR.front],
   ...Array.from({ length: STAIR.steps }, (_, i) => [STAIR.x0, 0, STAIR.back, STAIR.x1, STAIR.top * (i + 1) / STAIR.steps, stepFront(i)]),
   [-2.201, 0.256, -2.123, 0.023, 0.864, -1.71],
-  [-2.396, 0, -2.14, -2.185, 0.6, -1.254], [0.004, 0, -2.137, 0.216, 0.597, -1.253],
+  [-2.396, 0, -2.14, -2.185, 0.6, deepZ(-1.254)], [0.004, 0, -2.137, 0.216, 0.597, deepZ(-1.253)],
   // (the pillow on it: a wedge worked out from where LEAN puts it, below)
   // The sofa along the left wall.
-  [-2.353, 0, -1.192 + LANE, -1.418, 0.273, 1.691 + LANE], [-2.193, 0.259, -1.006 + LANE, -1.419, 0.428, 1.505 + LANE], [-2.361, 0.259, -1.013 + LANE, -1.945, 0.866, 1.512 + LANE],
-  [-2.38, 0, 1.495 + LANE, -1.39, 0.597, 1.707 + LANE], [-2.379, 0, -1.206 + LANE, -1.391, 0.597, -0.994 + LANE], [-1.98, 0.428, 0.64 + LANE, -1.68, 0.859, 1.562 + LANE],
+  [-2.353, 0, -1.192 + L, -1.418, 0.273, 1.691 + L], [-2.193, 0.259, -1.006 + L, -1.419, 0.428, 1.505 + L], [-2.361, 0.259, -1.013 + L, -1.945, 0.866, 1.512 + L],
+  [-2.38, 0, 1.495 + L, -1.39, 0.597, 1.707 + L], [-2.379, 0, -1.206 + L, -1.391, 0.597, -0.994 + L], [-1.98, 0.428, 0.64 + L, -1.68, 0.859, 1.562 + L],
   // The TV unit: plinth, bottom, shelf, top, back, the five dividers, the two drawers still shut (0 and 2).
   [2.01, 0, -1.21, 2.37, 0.05, 0.51], [1.96, 0.05, -1.25, 2.38, 0.075, 0.55], [1.96, 0.287, -1.225, 2.368, 0.313, 0.525],
   [1.947, 0.47, -1.26, 2.383, 0.5, 0.56], [2.368, 0.055, -1.245, 2.38, 0.495, 0.545],
@@ -148,6 +154,14 @@ for (const n of furnitureNodes) {
         pos.push(m4(wm, ...P.getElement(i, t)));
         nrm.push(N ? n4(wm, ...N.getElement(i, t)) : [0, 1, 0]);
         uv.push(T ? T.getElement(i, t).slice(0, 2) : [0, 0]);
+      }
+      if (group === 'sofa_back' && name !== LEAN.name) { // (the seat made deeper: DEEP; normals follow the stretch)
+        const k = DEEP.by / (DEEP.to - DEEP.from);
+        for (let i = 0; i < pos.length; i++) {
+          const z = pos[i][2];
+          if (z > DEEP.from && z < DEEP.to) { const n = nrm[i], m = [n[0], n[1], n[2] / (1 + k)], l = Math.hypot(...m) || 1; nrm[i] = m.map((a) => a / l); }
+          pos[i][2] = deepZ(z);
+        }
       }
       if (name === LEAN.name) leanPillow(pos, nrm, leanAll ??= n.getMesh().listPrimitives().flatMap((q) => { const A = q.getAttribute('POSITION'), u = []; return Array.from({ length: A.getCount() }, (_, i) => m4(wm, ...A.getElement(i, u))); }));
       const idx = I ? Array.from(I.getArray()) : pos.map((_, i) => i);

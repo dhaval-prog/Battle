@@ -390,8 +390,8 @@ const roomCeiling = [];
 // the platform, the platform's height (seat or top) and how far in from its edge you're let off. One up onto
 // each sofa's seat and one up onto the TV unit (to the gap behind the TV). The player's only (ctl.ascenders).
 const ASCENDERS = [
-  { foot: [-0.9, -1.2], dir: [0, -1], deck: 0.425, edge: 0.076, exit: 0.3 }, // the sofa along the back wall
-  { foot: [-1.343, 0.35], dir: [-1, 0], deck: 0.428, edge: 0.076, exit: 0.3 }, // the sofa along the left wall
+  { foot: [-0.9, -1.08], dir: [0, -1], deck: 0.425, edge: 0.076, exit: 0.3 }, // the sofa along the back wall
+  { foot: [-1.343, 0.47], dir: [-1, 0], deck: 0.428, edge: 0.076, exit: 0.3 }, // the sofa along the left wall
   { foot: [1.872, -1.17], dir: [1, 0], deck: 0.5, edge: 0.075, exit: 0.2 }, // the TV unit, past the TV's end
 ];
 const ascenders = [];
