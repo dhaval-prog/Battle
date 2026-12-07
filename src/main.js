@@ -746,6 +746,8 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
+  if (!keys.has(e.code) && e.code === 'KeyN') ctl.input.dodge = 'roll'; // roll / slide the way you're moving
+  if (!keys.has(e.code) && e.code === 'KeyB') ctl.input.dodge = 'slide';
   if (!keys.has(e.code) && e.code === 'KeyV') swapSight();
   if (!keys.has(e.code) && e.code === 'KeyT') switchShoulder();
   if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
@@ -843,10 +845,11 @@ const buzz = (ms) => { if (settings.vibrate && isTouch) navigator.vibrate?.(ms);
 const actionsEl = document.getElementById('actions');
 const swapLbl = document.querySelector('[data-swapto]');
 let lastButtonTouch = 0; // buttons fade a little when they haven't been touched for a while
+const DODGE_FLICK = 26; // px: how far the finger flicks up or down on the roll / slide button
 const buttonRelease = []; // each button's: forget the finger holding it (resetInput)
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
-  let id = null, lx = 0, ly = 0;
+  let id = null, lx = 0, ly = 0, dodgeY = null; // dodge: where the finger went down (null once it has flicked)
   const turn = fingerLook();
   buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') jumpTouch = false; if (act === 'jet') jetTouch = false; });
   btn.addEventListener('touchstart', (e) => {
@@ -868,6 +871,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'aim') { pickPress(act, btn, t); if (aimHold()) ctl.input.aim = true; }
     else if (act === 'sight') pickPress(act, btn, t);
     else if (act === 'crouch') crouchDown(btn);
+    else if (act === 'dodge') dodgeY = t.clientY; // flick up: roll; flick down: slide (touchmove)
     // Grenade: press and hold: the pin comes out and, after a moment, the red arc shows. Drag the
     // same finger to aim, let go to throw; let go on the X (or after only a short tap) to put it away.
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
@@ -888,6 +892,12 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       // grenade always does: that is how it is aimed.
       const aimingNade = act === 'grenade' && gren.down;
       if (act === 'aim') pickSlide(btn, t.clientY);
+      if (act === 'dodge' && dodgeY !== null && Math.abs(t.clientY - dodgeY) > DODGE_FLICK) {
+        ctl.input.dodge = t.clientY < dodgeY ? 'roll' : 'slide';
+        btn.classList.add(t.clientY < dodgeY ? 'up' : 'down');
+        dodgeY = null;
+        buzz(18);
+      }
       if (picker.btn === btn) { pickMove(t.clientX, t.clientY); lx = t.clientX; ly = t.clientY; continue; }
       if (mode === 'play' && (settings.buttonLook || aimingNade)) turn.move(t.clientX - lx, t.clientY - ly, e.timeStamp);
       if (aimingNade) cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
@@ -900,7 +910,8 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     for (const c of e.changedTouches) if (c.identifier === id) t = c;
     if (!t) return;
     id = null;
-    btn.classList.remove('pressed');
+    btn.classList.remove('pressed', 'up', 'down');
+    dodgeY = null;
     if (!ctl) return;
     lastButtonTouch = performance.now();
     if (act === 'fire') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0 && !scopeFire.pending; btn.classList.remove('on'); }

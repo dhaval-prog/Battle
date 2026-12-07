@@ -19,6 +19,7 @@ const DEFAULTS = {
   aim: { r: 2, b: 139, d: 76 }, // hold: pick the sight (1x / 4x)
   crouch: { r: 162, b: 27, d: 62 }, // tap: crouch / stand; hold: lie down (prone)
   jump: { r: 146, b: 123, d: 62 },
+  dodge: { r: 228, b: 82, d: 56 }, // press and flick up: roll; flick down: slide (the way the stick points)
   jet: { r: 150, b: 205, d: 62 }, // only while a jetpack is worn: hold to fly
   reload: { r: 242, b: -5, d: 36 },
   grenade: { r: 222, b: 160, d: 52, h: true }, // hold to aim, let go to throw
@@ -31,7 +32,7 @@ const DEFAULTS = {
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
   swap: { r: 300, b: 135, d: 48, h: true }, // change gun (Thompson / pistol)
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll / slide', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {

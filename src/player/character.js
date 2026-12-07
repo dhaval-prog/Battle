@@ -187,6 +187,7 @@ export class Character {
 
     // ---- procedural state (set by the controller / game each frame) ----
     this.aimDir = null; // world direction to the crosshair target, or null
+    this.slidePose = 0; // the slide's pose 0..1 (_slideLate, set by the controller)
     this.aimTarget = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // wanted weights 0..1
     this.aimW = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // smoothed
     this.stanceTarget = 0; // extra yaw of the legs (radians)
@@ -574,6 +575,7 @@ export class Character {
     this._updateClimb(dt);
     this._spreadTwist();
     this._skyLate();
+    this._slideLate();
 
     this._sinceFlash = (this._sinceFlash ?? 9) + dt;
     if (this.flashTime > 0) {
@@ -691,6 +693,34 @@ export class Character {
     this._skyArms(S.fall, S.dive);
     if (Math.abs(S.bank) > 0.02) this._skyTurn(S.bank * S.fall);
     this._buffet(S.fall * (0.35 + 0.65 * S.dive));
+  }
+
+  // The slide (slidePose 0..1, from the controller): feet first along the ground, the hips down low, the back
+  // leaned well back, the leading leg out straight ahead, the other folded under it, the free hand trailing on
+  // the floor behind and the gun hand held up in front. Over whatever the clip has (crouching), last in the frame.
+  _slideLate() {
+    const w = this.slidePose;
+    if (!(w > 0.01)) return;
+    const B = this.bones, [lead, tuck] = this._legs;
+    this.model.updateMatrixWorld(true);
+    // Hips down to about 0.3 m over the ground.
+    const s = this.root.scale.y || 1, hy = (B.Hips.getWorldPosition(_b1).y - this.root.position.y) / s;
+    this.model.position.y += (0.3 / s - hy) * w;
+    this.model.updateMatrixWorld(true);
+    if (B.Spine && B.Neck) this._pointBone(B.Spine, B.Neck, _v1.set(0, 0.62, -0.78), w);
+    if (B.Head) this._pointBone(B.Neck ?? B.Head, B.Head, _v1.set(0, 0.8, 0.6), w);
+    if (lead) {
+      this._pointBone(lead.up, lead.knee, _v1.set(0.1, -0.25, 1), w);
+      this._pointBone(lead.knee, lead.foot, _v1.set(0.05, -0.3, 1), w);
+    }
+    if (tuck) {
+      this._pointBone(tuck.up, tuck.knee, _v1.set(-0.22, -0.45, 0.85), w);
+      this._pointBone(tuck.knee, tuck.foot, _v1.set(-0.12, -0.08, -1), w);
+    }
+    this._pointBone(B.LeftArm, B.LeftForeArm, _v1.set(0.55, -0.6, -0.55), w);
+    this._pointBone(B.LeftForeArm, B.LeftHand, _v1.set(0.2, -0.9, -0.3), w);
+    this._pointBone(B.RightArm, B.RightForeArm, _v1.set(-0.35, -0.05, 0.95), w * 0.7);
+    this._pointBone(B.RightForeArm, B.RightHand, _v1.set(-0.1, 0.35, 0.95), w * 0.7);
   }
 
   // Skydiving arms (the "box" position), over whatever the clip has, also head first: both arms out to the
