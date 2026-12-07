@@ -400,6 +400,74 @@ const ascenders = [];
 // keep clear of them (roomFree), so nothing ends up inside a sofa.
 const FURNITURE = /^(sofa_back|sofa_left|tv_)/;
 const furniture = [];
+// Furniture between the camera and the player fades (screen-door: every pixel of a 4x4 pattern above the fade
+// is dropped) rather than pushing the camera in: the camera keeps its place, so the view doesn't jump about
+// round the sofas, and you see yourself through them. Each piece (FURNITURE) has its own copies of its
+// materials with the pattern in (compiled while loading), put on while it's faded. FADE.to: how much of it
+// still shows; FADE.in / out: how fast (1/s); nearer the camera than FADE.near none of it, up to FADE.to at FADE.far.
+const FADE = { to: 0.3, in: 10, out: 5, near: 1.2, far: 3 }; // (near/far, m from the camera: gone to faded)
+const fades = []; // { box, meshes, plain, faded, u: { value }, k }
+function makeFades(model, boxes) {
+  const byKey = new Map();
+  model.traverse((o) => {
+    const k = o.isMesh && o.name.match(FURNITURE)?.[1];
+    if (k) (byKey.get(k) ?? byKey.set(k, []).get(k)).push(o);
+  });
+  for (const [k, meshes] of byKey) {
+    const u = { value: 1 }, made = new Map();
+    const faded = meshes.map((o) => made.get(o.material) ?? made.set(o.material, fadeMaterial(o.material, u)).get(o.material));
+    fades.push({ key: k, box: boxes.get(k).clone().expandByScalar(0.05), meshes, plain: meshes.map((o) => o.material), faded, u, k: 1, on: false });
+  }
+  // (compiled now, not on the first fade: a stall mid-game otherwise)
+  for (const f of fades) f.meshes.forEach((o, i) => { o.material = f.faded[i]; });
+  try { renderer.compile(scene, camera); } catch (e) { console.warn('fade compile', e); }
+  for (const f of fades) f.meshes.forEach((o, i) => { o.material = f.plain[i]; });
+}
+function fadeMaterial(src, u) {
+  const m = src.clone();
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uFade = u;
+    sh.fragmentShader = 'uniform float uFade;\n' + sh.fragmentShader.replace('void main() {', `void main() {
+  {
+    vec2 q = mod(floor(gl_FragCoord.xy), 4.0), a = mod(q, 2.0), b = floor(q / 2.0);
+    float t = (4.0 * mod(2.0 * a.x + 3.0 * a.y, 4.0) + mod(2.0 * b.x + 3.0 * b.y, 4.0) + 0.5) / 16.0;
+    // (right at the camera it's gone altogether: a see-through pattern filling the whole view is no help)
+    if (t > uFade * smoothstep(${FADE.near.toFixed(2)}, ${FADE.far.toFixed(2)}, length(vViewPosition))) discard;
+  }`);
+  };
+  m.customProgramCacheKey = () => 'fade';
+  return m;
+}
+// Which pieces are between the camera and the player this frame (rays from the head and the chest to the
+// camera; each face they meet belongs to the piece whose box it's in), eased to faded or back.
+const _fa = new THREE.Vector3(), _fb = new THREE.Vector3(), _fd = new THREE.Vector3();
+function updateFades(cam, head, chest, dt, on) {
+  for (const f of fades) f.hit = false;
+  if (on) for (const from of [head, chest]) {
+    _fd.subVectors(cam, from);
+    const len = _fd.length();
+    if (len < 0.05) continue;
+    _fd.divideScalar(len);
+    _fa.copy(from);
+    for (let n = 0, gone = 0; n < 4; n++) {
+      const t = solids.ray(_fa, _fd, len - gone + 0.3, 'cam');
+      if (t === Infinity) break;
+      _fb.copy(_fa).addScaledVector(_fd, t);
+      const f = fades.find((g) => g.box.containsPoint(_fb));
+      if (!f) break; // (a wall: nothing to fade, and the camera's kept out of those)
+      f.hit = true;
+      gone += t + 0.02; _fa.copy(_fb).addScaledVector(_fd, 0.02);
+    }
+  }
+  for (const f of fades) {
+    const want = f.hit ? FADE.to : 1;
+    f.k += (want - f.k) * (1 - Math.exp(-(want < f.k ? FADE.in : FADE.out) * dt));
+    if (f.k > 0.995 && !f.hit) f.k = 1;
+    const on = f.k < 1;
+    if (on !== f.on) { f.on = on; f.meshes.forEach((o, i) => { o.material = on ? f.faded[i] : f.plain[i]; }); }
+    f.u.value = f.k;
+  }
+}
 const roomFree = (x, z, pad = 1.2) => furniture.every((b) => x < b.min.x - pad || x > b.max.x + pad || z < b.min.z - pad || z > b.max.z + pad);
 // A spot from gen() (-> [x, z]) clear of the furniture (the last one tried if none is).
 function freeSpot(gen, pad) { let p = gen(); for (let k = 0; k < 40 && !roomFree(p[0], p[1], pad); k++) p = gen(); return p; }
@@ -510,9 +578,9 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
     o.receiveShadow = true;
     if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
     // The furniture's collision: plain boxes (tools/pack-room.mjs COLLIDE), solid but never drawn.
-    if (o.name === 'collide_furniture') { o.visible = false; o.receiveShadow = false; }
+    if (o.name === 'collide_furniture') { o.visible = false; o.receiveShadow = false; o.userData.furniture = true; }
     // The TV's screen: a pane of glass in front of the panel's box (shots break it: TV_BREAK).
-    if (o.name === 'tv_set_tv_screen') { o.userData.glass = true; o.userData.tvScreen = true; }
+    if (o.name === 'tv_set_tv_screen') { o.userData.glass = true; o.userData.tvScreen = true; o.userData.furniture = true; }
     if (/^ceiling/.test(o.name)) roomCeiling.push(o);
   });
   m.updateMatrixWorld(true);
@@ -522,6 +590,7 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
     if (k) (boxes.get(k) ?? boxes.set(k, new THREE.Box3()).get(k)).expandByObject(o);
   });
   furniture.push(...boxes.values());
+  makeFades(m, boxes);
   for (const d of ASCENDERS) {
     const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
     const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
@@ -1886,6 +1955,7 @@ function cutOut(model, box) {
 const _camDir = new THREE.Vector3(), _camSide = new THREE.Vector3(), _camFrom = new THREE.Vector3();
 const camRoom = {};
 let camDt = 1 / 60;
+const CAM_MODE = 'camwall'; // (the room's walls push the camera in; furniture fades: updateFades)
 const CAM_IN = 14, CAM_SNAP = 1.4; // coming in: how fast (1/s), and how far a jump in comes at once (m)
 const CAM_PROBES = [[-0.22, 0], [0.22, 0], [0, 0.16], [0, -0.16]], _camHits = new Float64Array(4), _camUp = new THREE.Vector3();
 function keepCamOut(from, cam, key = 'aim') {
@@ -1902,7 +1972,7 @@ function keepCamOut(from, cam, key = 'aim') {
   for (let i = 0; i < 4; i++) {
     const [sx, sy] = CAM_PROBES[i];
     _camFrom.copy(from).addScaledVector(_camSide, sx).addScaledVector(_camUp, sy);
-    _camHits[i] = solids.ray(_camFrom, _camDir, len + 0.25, 'cam');
+    _camHits[i] = solids.ray(_camFrom, _camDir, len + 0.25, CAM_MODE);
   }
   const want = Math.min(len, Math.max(0.1, Math.min(..._camHits) - 0.25));
   const prev = camRoom[key] ?? want;
@@ -1921,7 +1991,7 @@ function keepCamOut(from, cam, key = 'aim') {
 const CAM_ROOM = 0.18, _camPush = new THREE.Vector3(), _camTry = new THREE.Vector3();
 function pushOffWalls(cam, from) {
   _camPush.set(0, 0, 0);
-  if (!solids.roomFor(cam, CAM_ROOM, _camPush)) return;
+  if (!solids.roomFor(cam, CAM_ROOM, _camPush, CAM_MODE === 'camwall')) return;
   // (Faces on more than one side add up: no more than the room itself.)
   if (_camPush.lengthSq() > CAM_ROOM * CAM_ROOM) _camPush.setLength(CAM_ROOM);
   _camTry.copy(cam).add(_camPush);
@@ -1929,7 +1999,7 @@ function pushOffWalls(cam, from) {
   _camDir.subVectors(_camTry, from);
   const len = _camDir.length();
   if (len < 1e-4) return;
-  if (solids.ray(from, _camDir.divideScalar(len), len + 0.05, 'cam') > len + 0.04) cam.copy(_camTry);
+  if (solids.ray(from, _camDir.divideScalar(len), len + 0.05, CAM_MODE) > len + 0.04) cam.copy(_camTry);
 }
 function rayTarget(out, from, dir) {
   let d = Math.min(250, solids.ray(from, dir, 250, 'see'));
@@ -2042,6 +2112,7 @@ function placeCamera() {
     rayFrom.add(clearView(rayFrom, S.back ? 1 : 0));
     camera.position.lerpVectors(thirdPos, rayFrom, ads);
     camera.lookAt(rayFrom.copy(camera.position).add(viewDir));
+    if (lowTilt > 1e-4) camera.rotateX(lowTilt * (1 - ads)); // (under a low ceiling: eased off into the sight)
     camera.rotateZ(-hero.peek * 0.22 * ads); // peeking tilts the view too
   }
   camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads);
@@ -2096,6 +2167,11 @@ const AIM_POSE = { near: 6, ease: 25 }, _poseAt = new THREE.Vector3(), _poseDir 
 const aimFrom = new THREE.Vector3();
 let sideOffset = 0;
 let camUp = 0; // how far above the head the camera's pivot is (eased)
+// Under a low ceiling: the camera at least `room` m under it, no lower than `min` m over the feet, going down
+// at `down` and back at `up` (1/s); the view tilts up by `tilt` of the angle that keeps the head where it was.
+const LOW_CAM = { room: 0.35, min: 0.7, down: 8, up: 3, tilt: 0.9 };
+let lowCam = 0, lowTilt = 0;
+const _lookAt = new THREE.Vector3(), _chest = new THREE.Vector3();
 // Camera angles (Settings > Camera): how far behind the player (m), how far to the right of them (m), how
 // far above the head the camera looks from (m, eased out while aiming), and how much closer aiming brings it.
 // pubg: the classic battle-royale third person: well back and above, the player low and left of the
@@ -2248,6 +2324,17 @@ function updatePlay(dt) {
   pivot.addScaledVector(right, sideOffset + hero.peek * 0.45); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
+  // Under a low ceiling (the stairwell, under the leaning pillow, a drawer): the camera goes down under it
+  // rather than coming in (which cut the head off at the top of the view), and the view tilts up to keep the
+  // head in it (LOW_CAM). From a height a little under the camera, so a step behind doesn't count.
+  if (!sp) {
+    const from = Math.max(focus.y + 0.3, Math.min(orbitCentre.y, aimFromCam.y) - 0.9);
+    const roof = Math.min(solids.ceilingAt(orbitCentre.x, orbitCentre.z, from), solids.ceilingAt(aimFromCam.x, aimFromCam.z, from));
+    const lowWant = THREE.MathUtils.clamp(aimFromCam.y + LOW_CAM.room - roof, 0, Math.max(0, aimFromCam.y - focus.y - LOW_CAM.min));
+    lowCam += (lowWant - lowCam) * (1 - Math.exp(-(lowWant > lowCam ? LOW_CAM.down : LOW_CAM.up) * dt));
+  } else lowCam = 0;
+  aimFromCam.y -= lowCam;
+  lowTilt = Math.atan2(lowCam, Math.max(0.5, dist)) * LOW_CAM.tilt;
   const want = aimFromCam.distanceTo(orbitCentre);
   keepCamOut(orbitCentre, aimFromCam);
   // (How squeezed: by how far in from where it would be the walls put it, below SQUEEZE.from m.)
@@ -2264,15 +2351,25 @@ function updatePlay(dt) {
     camera.position.copy(pivot).addScaledVector(camDir, -(dist + 1.1 * freeK));
     camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.3, CAM_TOP);
     keepCamOut(orbitCentre, camera.position, 'free');
-    camera.lookAt(pivot.addScaledVector(camDir, 10));
+    camera.lookAt(_lookAt.copy(camera.position).add(camDir));
   } else {
+    // (Straight along the aim, whatever the walls did to the camera's distance: looking at a point ahead of the
+    // pivot, a camera pushed in, and so sideways too, turned the view as it moved.)
     camera.position.copy(aimFromCam);
-    camera.lookAt(pivot.addScaledVector(lookDir, 10));
+    camera.lookAt(_lookAt.copy(camera.position).add(lookDir));
   }
+  if (lowTilt > 1e-4) camera.rotateX(lowTilt);
+  updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5);
   thirdPos.copy(camera.position);
   // Where the crosshair points: the ground, or far away into the sky (seen
   // from the eye behind the sight when aiming through it).
-  rayTarget(aimPoint, rayFrom.lerpVectors(aimFromCam, lastEye, ads), aimRay.copy(lookDir));
+  aimRay.copy(lookDir);
+  if (lowTilt > 1e-4) aimRay.applyAxisAngle(right, lowTilt * (1 - ads)); // (the crosshair is where the view looks)
+  rayFrom.lerpVectors(aimFromCam, lastEye, ads);
+  // (From level with the player, not the camera: furniture between them fades and is no longer a wall the
+  // camera stays in front of, so the crosshair's ray mustn't stop at it.)
+  rayFrom.addScaledVector(aimRay, Math.max(0, _lookAt.subVectors(headAt, rayFrom).dot(aimRay)) * (1 - ads));
+  rayTarget(aimPoint, rayFrom, aimRay);
   // The body aims along the crosshair's line at a point at least AIM_POSE.near away: with the crosshair on
   // something right in front (a sofa cushion a metre off), aiming at the hit itself bent the body back and up,
   // and as the crosshair slid on and off its edge the aim jumped between it and the far wall, so the body
