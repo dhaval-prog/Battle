@@ -19,6 +19,7 @@ export class Solids {
   constructor() {
     this.pos = []; // 9 floats per triangle
     this.kind = []; // 0 wall, 1 floor (faces up or down)
+    this.furn = []; // 1: the furniture's (userData.furniture): the camera sees through it ('camwall'; main.js fades it)
     this.see = []; // 0 solid, 1 see-through grille (bullets and the view pass), 2 + n glass pane n
     this.panes = []; // { mesh, broken, box } glass that breaks
     this.top = []; // highest point of each triangle
@@ -53,7 +54,7 @@ export class Solids {
         _a.fromBufferAttribute(P, ia).applyMatrix4(m.matrixWorld);
         _b.fromBufferAttribute(P, ib).applyMatrix4(m.matrixWorld);
         _c.fromBufferAttribute(P, ic).applyMatrix4(m.matrixWorld);
-        this._addTri(_a, _b, _c, see);
+        this._addTri(_a, _b, _c, see, m.userData.furniture ? 1 : 0);
       }
       this.ranges.set(m, [first, this.kind.length]);
     });
@@ -72,7 +73,7 @@ export class Solids {
     this._stamp = new Uint32Array(this.kind.length);
   }
 
-  _addTri(a, b, c, see) {
+  _addTri(a, b, c, see, furn = 0) {
     _e1.subVectors(b, a); _e2.subVectors(c, a); _h.crossVectors(_e1, _e2);
     const area = _h.length();
     if (area < 1e-6) return;
@@ -80,6 +81,7 @@ export class Solids {
     this.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
     this.kind.push(Math.abs(_h.y / area) > 0.6 ? 1 : 0);
     this.see.push(see);
+    this.furn.push(furn);
     this.top.push(Math.max(a.y, b.y, c.y));
     this.bot.push(Math.min(a.y, b.y, c.y));
     this.box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
@@ -207,11 +209,11 @@ export class Solids {
   // The camera's room: adds to `out` how far to move the point p so that no face (as the camera sees them: not
   // grilles or broken glass) is nearer than r. One pass over the faces round p (cheaper than rays each way).
   // Returns true if any face was that near.
-  roomFor(p, r, out) {
+  roomFor(p, r, out, walls = false) {
     if (!this.kind.length || p.x < this.box.min.x - r || p.x > this.box.max.x + r || p.z < this.box.min.z - r || p.z > this.box.max.z + r) return false;
     let near = false;
     this._near(p.x, p.z, r, (id) => {
-      if (this.see[id] === 1 || this.bot[id] > p.y + r || this.top[id] < p.y - r || this._gone(id)) return;
+      if (this.see[id] === 1 || (walls && this.furn[id]) || this.bot[id] > p.y + r || this.top[id] < p.y - r || this._gone(id)) return;
       this._load(id, _a, _b, _c);
       _tri.set(_a, _b, _c).closestPointToPoint(p, _q);
       const dx = p.x - _q.x, dy = p.y - _q.y, dz = p.z - _q.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -237,7 +239,8 @@ export class Solids {
   // (lastNormal and lastId then tell which face it hit). Broken glass never stops it. mode:
   //   'solid' everything else does; 'see' (the view) and 'shot' go through grilles and glass, and
   //   a shot lists the panes it went through before what stopped it in this.panesHit; 'cam' (the
-  //   camera) goes through grilles but not through glass that's still whole; 'body' (a body moving, for the
+  //   camera) goes through grilles but not through glass that's still whole; 'camwall', the same but through the
+  //   furniture too (the camera stays out of the room's walls only: furniture in the way fades instead); 'body' (a body moving, for the
   //   multiplayer server) meets only walls: not floors, and not glass (which may have been broken); 'wall' (the
   //   server: a gun poking out past its shooter) meets only solid walls: not floors, grilles or glass.
   ray(from, dir, max = 300, mode = 'solid') {
@@ -276,7 +279,8 @@ export class Solids {
         this._load(id, _a, _b, _c);
         const sv = this.see[id];
         if ((mode === 'body' || mode === 'wall') && (this.kind[id] || sv >= (mode === 'wall' ? 1 : 2))) continue;
-        if (sv && (mode === 'see' || mode === 'shot' || (mode === 'cam' && sv === 1) || this._gone(id))) {
+        if (mode === 'camwall' && this.furn[id]) continue;
+        if (sv && (mode === 'see' || mode === 'shot' || ((mode === 'cam' || mode === 'camwall') && sv === 1) || this._gone(id))) {
           if (mode === 'shot' && sv >= 2 && !this._gone(id)) {
             const d = rayTri(from, dir, _a, _b, _c);
             if (d !== null && d <= max) this.panesHit.push({ pane: this.panes[sv - 2], t: d });
