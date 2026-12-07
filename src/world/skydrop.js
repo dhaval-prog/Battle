@@ -6,7 +6,8 @@ import * as THREE from 'three';
 
 // Inside the room, under its ceiling: alt: the plane's height (m); speed: its speed (m/s); side: how far to
 // the side of the middle it may pass (m); plane: its length (m). Its run goes from one wall to the opposite
-// one (start's `half`: how far the walls are from the middle), where it's gone.
+// one (start's `half`: how far the walls are from the middle; `back`: from the middle to the back wall, less
+// where something hangs down there), where it's gone. start's `alt` (if given) sets its height.
 export const DROP = { alt: 10, speed: 4, side: 4, plane: 4.5 };
 
 const _at = new THREE.Vector3(), _back = new THREE.Vector3(), _j = new THREE.Vector3();
@@ -123,16 +124,16 @@ export class SkyDrop {
   }
 
   // A new run: straight across near the middle (cx, cz), from a random side.
-  start(cx = 0, cz = 0, half = 11.5) {
+  start(cx = 0, cz = 0, half = 11.5, { back = half, alt = DROP.alt } = {}) {
     const a = Math.random() * Math.PI * 2;
     this.dir.set(Math.sin(a), 0, Math.cos(a));
     const off = (Math.random() - 0.5) * 2 * DROP.side; // passes a little to the side of the middle
     // From its tail at one wall to its nose at the other: how far the walls are ahead and behind along the line.
     const px = Math.cos(a) * off, pz = -Math.sin(a) * off, d = this.dir;
-    const wall = (sx, sz) => Math.min(Math.abs(d.x) > 1e-3 ? (half - px * sx) / Math.abs(d.x) : Infinity, Math.abs(d.z) > 1e-3 ? (half - pz * sz) / Math.abs(d.z) : Infinity);
+    const wall = (sx, sz) => Math.min(Math.abs(d.x) > 1e-3 ? (half - px * sx) / Math.abs(d.x) : Infinity, Math.abs(d.z) > 1e-3 ? ((sz < 0 ? back : half) - pz * sz) / Math.abs(d.z) : Infinity);
     const ahead = wall(Math.sign(d.x), Math.sign(d.z)), behind = wall(-Math.sign(d.x), -Math.sign(d.z));
     this.run = Math.max(2, ahead + behind - DROP.plane);
-    this.from.set(cx + px, DROP.alt, cz + pz).addScaledVector(d, DROP.plane / 2 - behind);
+    this.from.set(cx + px, alt, cz + pz).addScaledVector(d, DROP.plane / 2 - behind);
     this.t = 0;
     this.flying = true;
     this.plane.visible = true;
