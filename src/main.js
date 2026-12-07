@@ -372,6 +372,7 @@ const MAP = [];
 const ROOM = { url: '/models/room.glb', scale: 1.75 / 0.35, half: 2.4, ceiling: 2.8 };
 const ROOM_BOUNDS = ROOM.half * ROOM.scale - 0.35, ROOM_TOP = ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
+const CAM_TOP = ROOM_TOP - 0.4; // (the camera, in play)
 const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)/; // seen only: nothing stops at them
 const roomCeiling = [];
 // Where you start (the soldiers start round it: ENEMY_HOMES).
@@ -1411,16 +1412,16 @@ function emptyHanded() {
 function startDrop() {
   emptyHanded();
   ctl.boardPlane();
-  skyDrop.start(SPAWN.x, SPAWN.z);
+  skyDrop.start(0, 0, ROOM_BOUNDS + 0.3);
   skyDrop.seat(hero.root.position);
   // The CPU soldiers ride along with nothing, each jumping at its own moment and heading for its own spot
   // round the middle (ai/enemy.js board).
   for (const e of enemies) {
     const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 6;
-    e.board(2 + Math.random() * skyDrop.length * 0.7, SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r);
+    e.board(0.6 + Math.random() * skyDrop.length * 0.8, SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r);
   }
   hero.root.visible = false;
-  skyCam = 24;
+  skyCam = 7;
   placeSkyBtn(); // (before the game's buttons are hidden for the drop)
   document.body.classList.add('sky');
   showDrop();
@@ -1873,7 +1874,7 @@ function updatePlay(dt) {
   // In the drop the camera stands well back: round the plane, behind the falling body (a little closer diving).
   const sp = ctl.sky?.phase;
   const diveK = sp === 'fall' ? ctl.sky.dive : 0;
-  skyCam += ((sp === 'plane' ? 24 : sp === 'fall' ? 3.4 - diveK * 0.9 : sp === 'roll' ? 2.2 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
+  skyCam += ((sp === 'plane' ? 7 : sp === 'fall' ? 3.4 - diveK * 0.9 : sp === 'roll' ? 2.2 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
   const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
@@ -1883,7 +1884,7 @@ function updatePlay(dt) {
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
   pivot.copy(focus).y += 1.68 - stanceDrop + camUp;
-  if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 3;
+  if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 0.8;
   // (From where the body is now, after this frame's move: falling 20-30 m/s, last frame's would leave it behind.)
   else if (sp === 'fall') pivot.copy(hero.root.position).y += 1.1; // (the body in the middle)
   // Lying down, the camera looks over the head and shoulders rather than down the length of the body.
@@ -1894,7 +1895,7 @@ function updatePlay(dt) {
   sideOffset += ((CAM.side + aim * 0.3) * shoulder.update(dt) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * 0.45); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
-  aimFromCam.y = Math.max(aimFromCam.y, 0.3);
+  aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
   keepCamOut(orbitCentre, aimFromCam);
   // Free look: orbit round the player (centred, a little further out); eases back when it ends.
   freeK += ((freeLook ? 1 : 0) - freeK) * (1 - Math.exp(-8 * dt));
@@ -1904,7 +1905,7 @@ function updatePlay(dt) {
     camDir.set(-Math.sin(cy) * Math.cos(cp), -Math.sin(cp), -Math.cos(cy) * Math.cos(cp));
     pivot.lerp(orbitCentre, freeK);
     camera.position.copy(pivot).addScaledVector(camDir, -(dist + 1.1 * freeK));
-    camera.position.y = Math.max(camera.position.y, 0.3);
+    camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.3, CAM_TOP);
     keepCamOut(orbitCentre, camera.position, 'free');
     camera.lookAt(pivot.addScaledVector(camDir, 10));
   } else {
@@ -2315,8 +2316,8 @@ function tick(dt, render = true) {
     grenades?.update(dt, camera);
     for (const f of flags) f.update(dt);
     skyDrop.update(dt, effects);
-    // The room's ceiling: away while anyone is in the sky (and in the menu's view from above).
-    const ceil = mode === 'play' && !ctl?.sky && !enemies.some((e) => e.ctl.sky);
+    // The room's ceiling (not in the menu's view from above).
+    const ceil = mode === 'play';
     if (roomCeiling[0] && roomCeiling[0].visible !== ceil) for (const m of roomCeiling) m.visible = ceil;
     if (ctl) { const s = mode === 'play' ? ctl.sky : null, p = hero.root.position; _skyAt.set(p.x, p.y + 1, p.z); skyFx.update(dt, _skyAt, s?.vel ?? _skyV.set(0, -1, 0), s?.phase === 'fall' ? 0.35 + 0.65 * s.dive : 0, solids.groundAt(p.x, p.z, p.y)); }
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
