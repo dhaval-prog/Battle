@@ -19,7 +19,7 @@ The room server is in `server/` (see `docs/OVERHAUL.md` section 11). To run it l
 cd server && npm install && npm run dev
 ```
 
-(Run `npm install` in the repository's root first too: the server uses the game's own collision code.) Then open http://localhost:5173/?server=ws://localhost:8787 and press **Play online**. Send the link with `?room=CODE` to someone else to play together. To deploy, run `npx wrangler login` and then `npm run deploy` in `server/`, then set `VITE_MP_SERVER=wss://<your worker address>` for the site's build.
+(Run `npm install` in the repository's root first too: the server uses the game's own collision code.) Then open http://localhost:5173/?server=ws://localhost:8787 and press **Play online** (on the character screen, beside Deploy; or in the pause menu during a match). Send the link with `?room=CODE` to someone else to play together. To deploy, run `npx wrangler login` and then `npm run deploy` in `server/`, then set `VITE_MP_SERVER=wss://<your worker address>` for the site's build.
 
 The server checks walls and floors with its own copy of the map's collision (`server/map/collision.bin`). After changing the map, make it again with the game running (`npm run dev`), then deploy the server:
 

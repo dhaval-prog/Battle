@@ -154,3 +154,12 @@ body:has(#charSelect) #settings { z-index: 110; }
 .cs-bottle { position: absolute; width: 44px; height: 106px; transform-origin: center; }
 .cs-bottle img { display: block; width: 100%; height: 100%; animation: csBottle ease-in-out infinite; filter: drop-shadow(0 10px 10px rgba(150,40,90,.28)); }
 .cs-bubble { position: absolute; border-radius: 50%; background-size: cover; animation: csBubble ease-in infinite; }
+
+/* Play online: a second, quieter button beside Deploy (to its left). */
+.cs-online { background: rgba(0,0,0,.28) !important; color: #fff !important; border: 2px solid rgba(255,255,255,.85) !important; font: italic 800 18px/1.4 'Saira Condensed', sans-serif !important; letter-spacing: .04em; cursor: pointer; }
+.cs-online[hidden] { display: none !important; }
+#charSelect .cs-desk .cs-online { position: absolute; right: 182px; top: 497px; padding: 4px 24px; transform: skewX(-8deg); }
+.cs-desk .cs-online:hover { transform: skewX(-8deg) translateY(-2px); background: rgba(0,0,0,.4) !important; }
+#charSelect .cs-mob .cs-mfoot:has(.cs-online:not([hidden])) { display: flex; gap: 10px; }
+#charSelect .cs-mob .cs-online { flex: 0 0 42%; height: 54px; text-align: center; font-size: 18px !important; }
+#charSelect .cs-mob .cs-mfoot .cs-cta { flex: 1; }

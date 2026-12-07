@@ -1,6 +1,6 @@
 import './charSelect.css';
 // Character select ("1A Arena Poster"): shown when the app opens. Pick a body, equip it, deploy.
-// showCharacterSelect({ equipped, base, onDeploy(key), onSettings() }) builds the screen in document.body and removes it
+// showCharacterSelect({ equipped, base, onDeploy(key), onOnline(key), onSettings() }) builds the screen in document.body and removes it
 // when Deploy is pressed (unless onDeploy returns false: then it stays, showing Loading…). Two layouts:
 // desktop (landscape, a 1280×720 stage) and mobile (portrait, 390×844); each stage is scaled to fit the window.
 // The pictures are in public/charsel/: <key>.webp (the big one), thumb-<key>.webp (the card) or, for a
@@ -45,7 +45,7 @@ const baby = (base, k) => `<div class="cs-baby">${BABY[k].bottles.map(([x, y, sc
   `<i class="cs-bottle" style="left:${x}px;top:${y}px;transform:scale(${sc}) rotate(${a}deg)"><img src="${base}fx-milk-bottle.webp" alt="" draggable="false" style="animation-duration:${d}s;animation-delay:${dl}s"></i>`).join('')
   }${BABY[k].bubbles.map(([x, y, z, d, dl]) => `<i class="cs-bubble" style="left:${x}px;top:${y}px;width:${z}px;height:${z}px;background-image:url(${base}fx-bubble.webp);animation-duration:${d}s;animation-delay:${dl}s"></i>`).join('')}</div>`;
 
-export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', onDeploy, onSettings } = {}) {
+export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', onDeploy, onOnline, onSettings } = {}) {
   let view = Math.max(0, CHARACTERS.findIndex((c) => c.key === equipped));
   let eq = CHARACTERS[view].key;
   const el = document.createElement('div');
@@ -70,6 +70,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
         <div class="cs-lo">${loadout.map((w) => `<div><div class="cs-hex${w.wide ? ' wide' : ''}">${w.art}</div><span>${w.name}</span></div>`).join('')}</div>
       </div>
       <button class="cs-cta" type="button"></button>
+      ${onOnline ? '<button class="cs-online" type="button">Play online ›</button>' : ''}
       <div class="cs-roster"></div>
     </div>
     <div class="cs-stage cs-mob">
@@ -85,7 +86,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
         <div class="cs-chips">${loadout.map((w) => `<span>${w.name}</span>`).join('')}</div>
       </div>
       <div class="cs-roster"></div>
-      <div class="cs-mfoot"><button class="cs-cta" type="button"></button></div>
+      <div class="cs-mfoot">${onOnline ? '<button class="cs-online" type="button">Play online</button>' : ''}<button class="cs-cta" type="button"></button></div>
     </div>`;
   document.body.appendChild(el);
 
@@ -105,6 +106,13 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
     const c = CHARACTERS[view];
     if (eq !== c.key) { eq = c.key; render(); return; }
     if (onDeploy?.(eq) === false) { el.querySelectorAll('.cs-cta').forEach((n) => { n.textContent = 'Loading…'; n.disabled = true; }); return; }
+    el.classList.add('cs-out');
+    setTimeout(() => el.remove(), 450);
+  }));
+  // Play online (shown with the character equipped): into a new online room, with a link to send.
+  el.querySelectorAll('.cs-online').forEach((b) => b.addEventListener('click', () => {
+    if (eq !== CHARACTERS[view].key) return;
+    onOnline?.(eq);
     el.classList.add('cs-out');
     setTimeout(() => el.remove(), 450);
   }));
@@ -142,6 +150,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
     el.querySelectorAll('.cs-look').forEach((n) => { n.textContent = c.look; });
     el.querySelectorAll('.cs-xp i').forEach((n) => { n.style.width = on ? '34%' : '12%'; });
     el.querySelectorAll('.cs-cta').forEach((n) => { n.innerHTML = on ? 'Deploy ›' : `Equip ${c.name}`; n.classList.toggle('pulse', !on); });
+    el.querySelectorAll('.cs-online').forEach((n) => { n.hidden = !on; });
   }
 
   function fit() {
