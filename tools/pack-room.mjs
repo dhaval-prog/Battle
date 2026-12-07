@@ -48,20 +48,31 @@ const DROP = /fur_shell|^tv_unit_(screw|smudge|chip)|^tv_unit_drawer(_cavity|_ha
 // What stops players and shots at the furniture: plain boxes (room metres: x0 y0 z0 x1 y1 z1), not the detailed
 // meshes. One invisible mesh, collide_furniture (main.js hides it; the furniture's own meshes are only seen).
 // The TV's screen is the one exception: a pane of glass in front of the panel's box (it breaks).
-// Pieces moved from where the export has them (room metres, world x y z): the pillow on the back sofa stood
-// forward off the back cushions it leaned on, and along from the arm, leaving a way through behind
+// How much further the left sofa stands from the back one (room metres; see MOVE).
+const LANE = 0.1;
+// The stairwell in the back sofa, at the far end of the lane (room metres): between x0 and x1, from the
+// sofa's front back to `back`; a torn hole in the front up to `lintel` (a strip of the seat's front edge left
+// over it, back to lintelBack), `steps` wooden steps up from the floor to the seat (`top`), out through a torn
+// hole in the seat. `fine`: how small the sofa's faces are cut round it, so the torn edges can be ragged.
+const STAIR = { x0: -2.15, x1: -1.87, front: -1.276, back: -1.70, top: 0.425, lintel: 0.33, lintelBack: -1.34, steps: 10, fine: 0.03, wood: 0.07 };
+const stepFront = (i) => STAIR.front - i * (STAIR.front - STAIR.back) / STAIR.steps; // step i's front edge
+// Pieces moved from where the export has them (room metres, world x y z): the sofa along the left wall
+// LANE further from the back one, so the slot between them is a lane about 1.35 m wide in the game; the
+// pillow on the back sofa stood forward off the back cushions it leaned on, and along from the arm, leaving a way through behind
 // it along the seat (about 0.8 m wide in the game), in at one end and out at the other.
-const MOVE = { sofa_back_pillow_0: [-0.1, 0, 0.15] };
+const MOVE = [[/^sofa_back_pillow_0$/, [-0.1, 0, 0.15]], [/^sofa_left/, [0, 0, LANE]]];
 const COLLIDE = [
   // The sofa along the back wall: base, seat, back (frame and cushions), arms, the cushion on the seat.
-  [-2.381, 0, -2.112, 0.2, 0.271, -1.276], [-2.198, 0.259, -1.951, 0.018, 0.425, -1.28], [-2.201, 0.256, -2.123, 0.023, 0.864, -1.71],
+  // (base and seat: either side of the stairwell, and behind it; its lintel and steps: below)
+  [-2.381, 0, -2.112, STAIR.x0, 0.271, -1.276], [STAIR.x1, 0, -2.112, 0.2, 0.271, -1.276], [STAIR.x0, 0, -2.112, STAIR.x1, 0.271, STAIR.back],
+  [-2.198, 0.259, -1.951, STAIR.x0, 0.425, -1.28], [STAIR.x1, 0.259, -1.951, 0.018, 0.425, -1.28], [STAIR.x0, 0.259, -1.951, STAIR.x1, 0.425, STAIR.back],
+  [STAIR.x0, STAIR.lintel, STAIR.lintelBack, STAIR.x1, STAIR.top, STAIR.front],
+  ...Array.from({ length: STAIR.steps }, (_, i) => [STAIR.x0, 0, STAIR.back, STAIR.x1, STAIR.top * (i + 1) / STAIR.steps, stepFront(i)]),
+  [-2.201, 0.256, -2.123, 0.023, 0.864, -1.71],
   [-2.396, 0, -2.14, -2.185, 0.6, -1.254], [0.004, 0, -2.137, 0.216, 0.597, -1.253], [-0.466 - 0.1, 0.425, -1.757 + 0.15, -0.012 - 0.1, 0.837, -1.453 + 0.15],
   // The sofa along the left wall.
-  [-2.353, 0, -1.192, -1.418, 0.273, 1.691], [-2.193, 0.259, -1.006, -1.419, 0.428, 1.505], [-2.361, 0.259, -1.013, -1.945, 0.866, 1.512],
-  [-2.38, 0, 1.495, -1.39, 0.597, 1.707], [-2.379, 0, -1.206, -1.391, 0.597, -0.994], [-1.98, 0.428, 0.64, -1.68, 0.859, 1.562],
-  // (The slot between the two sofas, the back one's front and the left one's end arm: filled to the seat, so a
-  // jump from one to the other doesn't drop into a crevice 4 m deep.)
-  [-2.38, 0, -1.285, -1.39, 0.425, -1.2],
+  [-2.353, 0, -1.192 + LANE, -1.418, 0.273, 1.691 + LANE], [-2.193, 0.259, -1.006 + LANE, -1.419, 0.428, 1.505 + LANE], [-2.361, 0.259, -1.013 + LANE, -1.945, 0.866, 1.512 + LANE],
+  [-2.38, 0, 1.495 + LANE, -1.39, 0.597, 1.707 + LANE], [-2.379, 0, -1.206 + LANE, -1.391, 0.597, -0.994 + LANE], [-1.98, 0.428, 0.64 + LANE, -1.68, 0.859, 1.562 + LANE],
   // The TV unit: plinth, bottom, shelf, top, back, the five dividers, the two drawers still shut (0 and 2).
   [2.01, 0, -1.21, 2.37, 0.05, 0.51], [1.96, 0.05, -1.25, 2.38, 0.075, 0.55], [1.96, 0.287, -1.225, 2.368, 0.313, 0.525],
   [1.947, 0.47, -1.26, 2.383, 0.5, 0.56], [2.368, 0.055, -1.245, 2.38, 0.495, 0.545],
@@ -94,7 +105,8 @@ for (const n of furnitureNodes) {
   const name = n.getName(), group = groupOf(name);
   if (!DROP.test(name)) {
     const wm = [...n.getWorldMatrix()];
-    if (MOVE[name]) for (let k = 0; k < 3; k++) wm[12 + k] += MOVE[name][k];
+    const mv = MOVE.find(([re]) => re.test(name))?.[1];
+    if (mv) for (let k = 0; k < 3; k++) wm[12 + k] += mv[k];
     for (const p of n.getMesh().listPrimitives()) {
       const mat = p.getMaterial()?.getName();
       if (!mat || mat === 'hidden') continue;
@@ -114,15 +126,53 @@ for (const n of furnitureNodes) {
 }
 for (const n of furnitureNodes) n.dispose();
 
+// The stairwell's inside (STAIR): wooden walls either side, the lintel's underside and back, and the steps
+// (treads and risers), planar texture coordinates (4 repeats a metre).
+{
+  const { x0, x1, front, back, top, lintel, lintelBack, steps } = STAIR;
+  const walls = { group: 'sofa_back', mat: 'tv_unit_wood_side', detail: false, pos: [], nrm: [], uv: [], idx: [] };
+  const treads = { group: 'sofa_back', mat: 'tv_unit_wood_top', detail: false, pos: [], nrm: [], uv: [], idx: [] };
+  // A quad from its corners (in order round it) facing n.
+  const quad = (part, a, b, c, d, n) => {
+    const o = part.pos.length, ax = Math.abs(n[0]) > 0.5 ? [2, 1] : Math.abs(n[1]) > 0.5 ? [0, 2] : [0, 1];
+    for (const v of [a, b, c, d]) { part.pos.push(v); part.nrm.push(n); part.uv.push([v[ax[0]] * 4, v[ax[1]] * 4]); }
+    // (wound to face n)
+    const e1 = b.map((v, i) => v - a[i]), e2 = c.map((v, i) => v - a[i]);
+    const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] >= 0) part.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+    else part.idx.push(o, o + 2, o + 1, o, o + 3, o + 2);
+  };
+  quad(walls, [x0, 0, back], [x0, 0, front], [x0, top, front], [x0, top, back], [1, 0, 0]);
+  quad(walls, [x1, 0, back], [x1, 0, front], [x1, top, front], [x1, top, back], [-1, 0, 0]);
+  quad(walls, [x0, lintel, lintelBack], [x1, lintel, lintelBack], [x1, lintel, front], [x0, lintel, front], [0, -1, 0]);
+  quad(walls, [x0, lintel, lintelBack], [x1, lintel, lintelBack], [x1, top, lintelBack], [x0, top, lintelBack], [0, 0, -1]);
+  for (let i = 0; i < steps; i++) {
+    const y0 = top * i / steps, y1 = top * (i + 1) / steps, z0 = stepFront(i), z1 = i + 1 < steps ? stepFront(i + 1) : back;
+    quad(treads, [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, 1]); // riser
+    quad(treads, [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0]); // tread
+  }
+  parts.push(walls, treads);
+}
+// Inside the torn holes (front and seat), a little in from the stairwell's sides so the cut fabric's ragged
+// edge hangs over them: ragged by a mix of waves of the position (0 to about 0.035 m in).
+const rag = (a, b) => 0.006 + 0.012 * (1 + Math.sin(a * 97 + b * 31)) / 2 + 0.017 * (1 + Math.sin(a * 41 - b * 73 + 1.3)) / 2;
+const inStairHole = ([x, y, z]) => {
+  const { x0, x1, back, lintel, lintelBack } = STAIR;
+  if (x < x0 + rag(y, z) || x > x1 - rag(y + 3, z) || z < back + rag(x, y + 5) || y > 0.6) return false;
+  if (z > lintelBack - rag(x + 7, 0) * 0.5 && y > lintel - rag(x, 9)) return false; // the strip over the front hole
+  return true;
+};
+const nearStair = ([x, y, z]) => x > STAIR.x0 - 0.03 && x < STAIR.x1 + 0.03 && z > STAIR.back - 0.03 && z < STAIR.front + 0.05 && y < 0.5;
+
 // --- 2. Cut big faces (conforming: an edge is split wherever it's long, the same on both its triangles).
 function split(part, L) {
-  for (let pass = 0; pass < 6; pass++) {
+  for (let pass = 0; pass < 9; pass++) {
     const { pos, nrm, uv } = part, mid = new Map();
     const len = (a, b) => Math.hypot(pos[a][0] - pos[b][0], pos[a][1] - pos[b][1], pos[a][2] - pos[b][2]);
     const key = (a, b) => (a < b ? a * 4194304 + b : b * 4194304 + a);
     const midOf = (a, b) => {
       const k = key(a, b);
-      if (len(a, b) <= L) return -1;
+      if (len(a, b) <= (typeof L === 'function' ? L(pos[a].map((v, i) => (v + pos[b][i]) / 2)) : L)) return -1;
       let m = mid.get(k);
       if (m === undefined) {
         m = pos.length;
@@ -152,7 +202,19 @@ function split(part, L) {
     if (!any) break;
   }
 }
-for (const p of parts) if (!p.detail) split(p, SPLIT[p.group]);
+for (const p of parts) if (!p.detail) split(p, p.group !== 'sofa_back' ? SPLIT[p.group] : /^tv_unit/.test(p.mat) ? STAIR.wood : (m) => (nearStair(m) ? STAIR.fine : SPLIT.sofa_back));
+// The torn holes: the back sofa's fabric faces inside them go.
+let cutFaces = 0;
+for (const p of parts) if (p.group === 'sofa_back' && p.mat === 'sofa_fabric') {
+  const keep = [];
+  for (let i = 0; i < p.idx.length; i += 3) {
+    const [a, b, c] = [p.idx[i], p.idx[i + 1], p.idx[i + 2]].map((k) => p.pos[k]);
+    if (!inStairHole([0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3))) keep.push(p.idx[i], p.idx[i + 1], p.idx[i + 2]);
+  }
+  cutFaces += (p.idx.length - keep.length) / 3;
+  p.idx = keep;
+}
+console.log('stairwell: cut', cutFaces, 'faces of fabric');
 
 // --- 3. Ambient occlusion into the vertex colours: rays against the furniture, the walls and the floor.
 const occ = []; // 9 floats a triangle
