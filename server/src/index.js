@@ -46,7 +46,7 @@ export class RoomObject {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     server.accept();
-    const joined = this.room.join(url.searchParams.get('name') || '');
+    const joined = this.room.join(url.searchParams.get('name') || '', url.searchParams.get('body') || '', url.searchParams.get('mode') || '');
     if (!joined) {
       server.send(JSON.stringify({ t: 'full' }));
       server.close(1013, 'room full');
@@ -57,7 +57,7 @@ export class RoomObject {
     this.sockets.set(id, server);
     // (map: the fingerprint of the server's map, for the game to compare with its own.)
     this.send(server, { ...welcome, room: url.pathname.split('/').pop().toUpperCase(), map: theMap().hash });
-    this.broadcast({ t: 'join', id, name: player.name }, id);
+    this.broadcast({ t: 'join', id, name: player.name, body: player.body, match: this.room.matchInfo() }, id);
     server.addEventListener('message', (e) => {
       if (typeof e.data !== 'string' || e.data.length > MAX_MSG) return;
       let msg;
@@ -69,13 +69,18 @@ export class RoomObject {
     const gone = () => {
       if (!this.sockets.has(id)) return;
       this.sockets.delete(id);
-      this.room.leave(id);
+      const over = this.room.leave(id);
       this.broadcast({ t: 'leave', id });
+      if (over) this.broadcast(over);
       if (!this.sockets.size) { clearInterval(this.timer); this.timer = null; }
     };
     server.addEventListener('close', gone);
     server.addEventListener('error', gone);
-    if (!this.timer) this.timer = setInterval(() => this.broadcast(this.room.snapshot()), 1000 / SNAP_HZ);
+    if (!this.timer) this.timer = setInterval(() => {
+      this.broadcast(this.room.snapshot());
+      const over = this.room.checkMatch();
+      if (over) this.broadcast(over);
+    }, 1000 / SNAP_HZ);
     return new Response(null, { status: 101, webSocket: client });
   }
 

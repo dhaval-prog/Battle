@@ -1,10 +1,10 @@
 import './charSelect.css';
 import { qrSvg } from './qr.js';
-// Character select ("1A Arena Poster"): shown when the app opens. Pick a body, equip it, deploy.
-// showCharacterSelect({ equipped, base, onDeploy(key), onOnline(key), onScan(), onInvite(), onLeave(), onSettings() }) builds the
+// Character select ("1A Arena Poster"): shown when the app opens. Pick a body, then Deploy (against the CPU) or Play online.
+// showCharacterSelect({ equipped, base, onDeploy(key), onOnline(key), onSwitch(key), onScan(), onInvite(), onLeave(), onSettings() }) builds the
 // screen in document.body and removes it when Deploy is pressed (unless onDeploy returns false: then it stays, showing Loading…).
 // Play online turns the screen into the online lobby: the buttons give way to one row (Scan QR · the room's QR code · Invite ·
-// Leave) under a status line. The game drives it with el.lobby({ link, text }) (or el.lobby(null): back to the buttons) and
+// Leave) under a status line; picking another card there calls onSwitch(key) (the game changes body, keeping the room). The game drives it with el.lobby({ link, text }) (or el.lobby(null): back to the buttons) and
 // closes it with el.close(). Tapping the QR code shows it big, for a friend's phone to scan. Two layouts:
 // desktop (landscape, a 1280×720 stage) and mobile (portrait, 390×844); each stage is scaled to fit the window.
 // The pictures are in public/charsel/: <key>.webp (the big one), thumb-<key>.webp (the card) or, for a
@@ -38,8 +38,18 @@ const LOADOUT = [
 ];
 const LOCK = '<i class="cs-lock"></i>';
 const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>';
-// The online lobby: a status line over one row of Scan QR, the room's QR code, Invite and Leave.
-const LOBBY = `<div class="cs-lobby" hidden><div class="cs-lstat"></div><div class="cs-lrow">
+// Match types (the lobby's Match Type menu): only Time based can be played yet; the rest show locked.
+export const MATCH_TYPES = [
+  { key: 'time', name: 'Time based', sub: '6 min · most kills wins' },
+  { key: '2v2', name: '2v2', lock: true }, { key: '4v4', name: '4v4', lock: true },
+  { key: 'br10', name: '10 Battle Royale', lock: true }, { key: 'br15', name: '15 Battle Royale', lock: true },
+];
+const typeName = (k) => { const m = MATCH_TYPES.find((x) => x.key === k) ?? MATCH_TYPES[0]; return m.sub ? `${m.name} · ${m.sub.split(' · ')[0]}` : m.name; };
+// The online lobby: a status line and Match Type over one row of Scan QR, the room's QR code, Invite and Leave.
+const LOBBY = `<div class="cs-lobby" hidden><div class="cs-lhead"><div class="cs-lstat"></div>
+  <div class="cs-mode"><button type="button" class="cs-modeb" data-l="mode"><span>Match type</span><b></b><i>▾</i></button>
+  <div class="cs-menu" hidden>${MATCH_TYPES.map((m) => `<button type="button" data-mode="${m.key}"${m.lock ? ' disabled' : ''}><b>${m.name}</b><small>${m.lock ? '🔒 Locked · coming soon' : m.sub}</small></button>`).join('')}</div></div></div>
+  <div class="cs-lrow">
   <button type="button" class="cs-lb" data-l="scan">${SCAN}<span>Scan QR</span></button>
   <button type="button" class="cs-qr" data-l="qr" aria-label="Room QR code (tap to enlarge)"></button>
   <button type="button" class="cs-lb" data-l="invite"><span>Invite</span></button>
@@ -56,9 +66,9 @@ const baby = (base, k) => `<div class="cs-baby">${BABY[k].bottles.map(([x, y, sc
   `<i class="cs-bottle" style="left:${x}px;top:${y}px;transform:scale(${sc}) rotate(${a}deg)"><img src="${base}fx-milk-bottle.webp" alt="" draggable="false" style="animation-duration:${d}s;animation-delay:${dl}s"></i>`).join('')
   }${BABY[k].bubbles.map(([x, y, z, d, dl]) => `<i class="cs-bubble" style="left:${x}px;top:${y}px;width:${z}px;height:${z}px;background-image:url(${base}fx-bubble.webp);animation-duration:${d}s;animation-delay:${dl}s"></i>`).join('')}</div>`;
 
-export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', onDeploy, onOnline, onScan, onInvite, onLeave, onSettings } = {}) {
+export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', mode = 'time', onDeploy, onOnline, onSwitch, onMode, onScan, onInvite, onLeave, onSettings } = {}) {
   let view = Math.max(0, CHARACTERS.findIndex((c) => c.key === equipped));
-  let eq = CHARACTERS[view].key;
+  const eq = CHARACTERS[view].key; // (the body loaded now)
   const el = document.createElement('div');
   el.id = 'charSelect';
   const shards = (n) => Array.from({ length: n }, () => '<i class="cs-shard"></i>').join('');
@@ -112,19 +122,21 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
         ? '<div class="cs-card cs-locked"><span>SOON</span></div>'
         : `<div class="cs-card cs-locked">${LOCK}<span>COMING SOON</span><small>Slot ${pad(CHARACTERS.length + k + 1)}</small></div>`).join('');
   });
-  el.querySelectorAll('.cs-card[data-i]').forEach((b) => b.addEventListener('click', () => { view = +b.dataset.i; render(); }));
+  el.querySelectorAll('.cs-card[data-i]').forEach((b) => b.addEventListener('click', () => {
+    const was = view;
+    view = +b.dataset.i;
+    render();
+    if (view !== was && el.classList.contains('cs-inlobby')) onSwitch?.(CHARACTERS[view].key);
+  }));
   el.querySelectorAll('.cs-gear').forEach((b) => b.addEventListener('click', () => onSettings?.()));
   el.querySelectorAll('.cs-cta').forEach((b) => b.addEventListener('click', () => {
-    const c = CHARACTERS[view];
-    if (eq !== c.key) { eq = c.key; render(); return; }
-    if (onDeploy?.(eq) === false) { el.querySelectorAll('.cs-cta').forEach((n) => { n.textContent = 'Loading…'; n.disabled = true; }); return; }
+    if (onDeploy?.(CHARACTERS[view].key) === false) { el.querySelectorAll('.cs-cta').forEach((n) => { n.textContent = 'Loading…'; n.disabled = true; }); return; }
     el.close();
   }));
   // Play online (shown with the character equipped): this screen becomes the lobby of a new online room.
   el.querySelectorAll('.cs-online').forEach((b) => b.addEventListener('click', () => {
-    if (eq !== CHARACTERS[view].key) return;
     el.lobby({ link: '', text: 'Connecting…' });
-    onOnline?.(eq);
+    onOnline?.(CHARACTERS[view].key);
   }));
   let link = '';
   const zoom = () => {
@@ -137,13 +149,30 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
   };
   el.querySelectorAll('[data-l]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.l;
+    if (k === 'mode') { const m = b.nextElementSibling, show = m.hidden; menus(false); m.hidden = !show; return; }
     if (k === 'scan') onScan?.(); else if (k === 'invite') onInvite?.(); else if (k === 'leave') onLeave?.(); else zoom();
   }));
+  // Match Type: the menu (one open at a time; a tap anywhere else closes it) and the type picked.
+  const menus = (show) => el.querySelectorAll('.cs-menu').forEach((m) => { m.hidden = !show; });
+  const setMode = (k) => {
+    mode = k;
+    el.querySelectorAll('.cs-modeb b').forEach((n) => { n.textContent = typeName(k); });
+    el.querySelectorAll('[data-mode]').forEach((n) => n.classList.toggle('on', n.dataset.mode === k));
+  };
+  setMode(mode);
+  el.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+    if (b.disabled) return;
+    setMode(b.dataset.mode);
+    menus(false);
+    onMode?.(mode);
+  }));
+  el.addEventListener('click', (e) => { if (!e.target.closest('.cs-mode')) menus(false); });
+  el.setMode = setMode;
   // The lobby: { link, text } shows it (the QR code of link, text above the row); null puts the buttons back.
   el.lobby = (st) => {
     el.classList.toggle('cs-inlobby', !!st);
     el.querySelectorAll('.cs-lobby').forEach((n) => { n.hidden = !st; });
-    if (!st) { link = ''; el.querySelector('.cs-qrbig')?.remove(); render(); return; }
+    if (!st) { link = ''; menus(false); el.querySelector('.cs-qrbig')?.remove(); render(); return; }
     el.querySelectorAll('.cs-lstat').forEach((n) => { if (n.textContent !== st.text) n.textContent = st.text; });
     if (st.link !== link) {
       link = st.link;
@@ -167,7 +196,7 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
   addEventListener('keydown', key);
 
   function render() {
-    const c = CHARACTERS[view], t = c.th, on = eq === c.key;
+    const c = CHARACTERS[view], t = c.th;
     const s = el.style;
     s.setProperty('--txt', t.txt ?? '#fff'); s.setProperty('--desc', t.txt ?? '#f1efff');
     el.classList.toggle('cs-light', !!t.txt);
@@ -181,15 +210,15 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
       else if (n.classList.contains('cs-card')) {
         n.classList.toggle('sel', act);
         n.style.background = act ? t.on : t.off;
-        n.querySelector('.cs-mark').textContent = CHARACTERS[j].key === eq ? '✓' : '';
+        n.querySelector('.cs-mark').textContent = act ? '✓' : '';
       }
     });
-    el.querySelectorAll('.cs-tag').forEach((n) => { n.textContent = on ? 'Equipped ✓' : `Equipped: ${CHARACTERS.find((x) => x.key === eq).name}`; n.classList.toggle('off', !on); });
+    el.querySelectorAll('.cs-tag').forEach((n) => { n.textContent = 'Selected ✓'; });
     el.querySelectorAll('.cs-desc').forEach((n) => { n.textContent = c.desc; });
     el.querySelectorAll('.cs-look').forEach((n) => { n.textContent = c.look; });
-    el.querySelectorAll('.cs-xp i').forEach((n) => { n.style.width = on ? '34%' : '12%'; });
-    el.querySelectorAll('.cs-cta').forEach((n) => { n.innerHTML = on ? 'Deploy ›' : `Equip ${c.name}`; n.classList.toggle('pulse', !on); });
-    el.querySelectorAll('.cs-online').forEach((n) => { n.hidden = !on || el.classList.contains('cs-inlobby'); });
+    el.querySelectorAll('.cs-xp i').forEach((n) => { n.style.width = '34%'; });
+    el.querySelectorAll('.cs-cta').forEach((n) => { n.innerHTML = 'Deploy ›'; });
+    el.querySelectorAll('.cs-online').forEach((n) => { n.hidden = el.classList.contains('cs-inlobby'); });
   }
 
   function fit() {

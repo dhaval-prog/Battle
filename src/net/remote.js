@@ -1,4 +1,4 @@
-// Another player in an online room: a soldier like the CPU ones (a copy of the soldier, with a Thompson),
+// Another player in an online room: in the body they picked (a copy of that character, with a Thompson),
 // moved to where the server says that player was INTERP_MS ago (net/online.js stateAt), turned the way they
 // face, playing the clip their own game plays for their legs (at the speed that matches the pace), their
 // upper-body clip (reload, grenade, hit), aiming where they aim, and falling when they die. Their name floats
@@ -27,10 +27,11 @@ function nameTag(text) {
 }
 
 export class RemotePlayer {
-  // gltf: { scene (its own copy of the soldier), animations }; gear: { gun, load(id) → promise of a gear model }.
+  // gltf: { scene (its own copy of their character), animations }; gear: { gun, look (Character options), body (its id),
+  // load(id) → promise of a gear model }.
   constructor(gltf, gear, id, name) {
     this.id = id;
-    this.c = new Character(gltf, { gun: gear.gun, quality: 'low' });
+    this.c = new Character(gltf, { gun: gear.gun, quality: 'low', ...gear.look });
     this.c.root.name = 'remote player';
     this.tag = nameTag(name);
     this.c.root.add(this.tag);
@@ -38,9 +39,9 @@ export class RemotePlayer {
     this.state = null;
     this.clip = null; this.upper = null;
     this.alive = true;
-    // What they wear, fitted to this (soldier) body when it changes; the models load once and are shared.
+    // What they wear, fitted to their body when it changes; the models load once and are shared.
     this.load = gear.load;
-    this.wearer = createWearer(this.c, 'soldier');
+    this.wearer = createWearer(this.c, gear.body ?? 'cyborg');
     this.want = { helmet: null, armor: null };
     this.c.play('idle');
   }

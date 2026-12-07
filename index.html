@@ -25,8 +25,12 @@
       <button id="playBtn" class="primary">▶ Walk around</button>
       <button id="onlineBtn">Play online</button>
     </div>
-    <div id="onlineHud" class="hidden"><span class="info"></span><button data-o="invite">Invite</button><button data-o="leave">Leave</button></div>
     <div id="playHud" class="hidden">
+      <div id="matchHud" class="hidden">
+        <span title="Time left"><svg viewBox="0 0 24 24" class="mh-clock" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="#3aa7ff"/><path d="M12 6.5V12l3.6 2.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg><b data-m="time">6:00</b></span>
+        <span title="Players in the room"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="4.5" fill="#fff"/><path d="M3.5 21c.6-5 4.2-7.5 8.5-7.5s7.9 2.5 8.5 7.5z" fill="#fff"/></svg><b data-m="players">1</b></span>
+        <span title="Your kills"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/></svg><b data-m="kills">0</b></span>
+      </div>
       <div id="coords" title="Where you stand: X, height Y, Z (metres) and the way you face (0° = +Z, 90° = +X). Tap to copy."></div>
       <!-- First, so the buttons and HUD stay on top of the sight picture. -->
       <div id="sightBlur" aria-hidden="true"></div>
@@ -109,6 +113,10 @@
     <div id="settings" class="hidden">
       <div class="sheet">
         <div class="sheet-head"><span>Settings</span><button id="settingsClose" aria-label="Close">✕</button></div>
+        <div class="label">Name</div>
+        <input id="nameInput" type="text" maxlength="16" autocomplete="off" spellcheck="false" />
+        <div class="note">Shown to the other players online (letters, numbers, spaces, _ . -).</div>
+        <div id="onlineHud" class="hidden"><div class="label">Online</div><div class="on-row"><span class="info"></span><button data-o="invite">Invite</button><button data-o="leave">Leave</button></div></div>
         <div class="label">Graphics</div>
         <div class="seg">
           <button data-graphics="high">High<small>Soft shading in creases, glow, the most detail; for computers and fast phones</small></button>
@@ -119,13 +127,6 @@
         <div class="label">Resolution</div>
         <div class="seg" id="resSeg"></div>
         <div class="note" id="resNote">How many pixels the game draws. Higher is sharper and harder work for the device; a fixed resolution stays put (shadows and effects still step down if frames slow).</div>
-        <div class="label">Player</div>
-        <div class="seg">
-          <button data-character="cyborg">Cyborg<small>Tattoos, robot arm and leg</small></button>
-          <button data-character="sayan">Sayan<small>Torn orange gi, white sash</small></button>
-          <button data-character="nini">Nini<small>Mech suit, pigtails, pacifier</small></button>
-        </div>
-        <div class="note" id="charNote">The game reloads to apply the change.</div>
         <div class="label">Enemy soldiers</div>
         <div class="seg">
           <button data-bots="0">None<small>No CPU soldiers: the room to yourself, to look round or practise</small></button>

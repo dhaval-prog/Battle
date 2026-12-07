@@ -370,9 +370,11 @@ body.touch #playHud .help.touch-only { top: calc(26px + env(safe-area-inset-top)
 #bench button.primary { background: #d9c98f; color: #1f2620; }
 
 /* Online: the room, players and ping, with Invite and Leave (top middle). */
-#onlineHud { position: fixed; z-index: 15; left: 50%; transform: translateX(-50%); top: calc(10px + env(safe-area-inset-top)); display: flex; gap: 6px; align-items: center; background: rgba(15,20,15,.6); color: #eee; border-radius: 10px; padding: 4px 6px 4px 10px; font: 500 12px system-ui, sans-serif; }
-#onlineHud button { min-height: 30px !important; padding: 0 10px !important; border-radius: 8px; font-size: 12px; }
-body.online .toast { top: calc(56px + env(safe-area-inset-top)); }
+/* Online (in Settings, while in a room): the room, players and ping, Invite and Leave. */
+#onlineHud { display: flex; flex-direction: column; gap: 8px; }
+#onlineHud .on-row { display: flex; gap: 8px; align-items: center; }
+#onlineHud .info { flex: 1; font-size: 13px; }
+#onlineHud button { padding: 8px 14px; font-weight: 700; }
 
 /* Cartoon hit feedback (fx/hits.js): an enemy's health bar after a hit, damage numbers. */
 .ehp { position: fixed; left: 0; top: 0; width: 64px; height: 9px; border: 2px solid #141414; border-radius: 6px; background: rgba(20,20,20,.55); overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .15s; z-index: 4; }
@@ -681,3 +683,26 @@ body:not(.has-jet) .act.jet { display: none !important; }
 .act.jet.burn { box-shadow: 0 0 14px rgba(255,170,60,.75), 0 2px 8px rgba(0,0,0,.45); }
 /* Held long enough to flick up (main.js FLICK): the slot lifts, ready to drop what's in it. */
 #inv .slot.lift { transform: translateY(-6px) scale(1.06); box-shadow: 0 0 0 2px #fff, 0 6px 14px rgba(0, 0, 0, 0.35); transition: transform 0.12s ease-out; }
+/* Online match: time left, players in the room, your kills (top middle, under the position readout). */
+#matchHud { position: fixed; z-index: 15; left: 50%; transform: translateX(-50%); top: calc(24px + env(safe-area-inset-top)); display: flex; gap: 14px; align-items: center;
+  padding: 5px 14px; border-radius: 10px; background: rgba(10,14,24,.55); color: #fff; font: 700 17px/1 system-ui, sans-serif; text-shadow: 0 1px 2px rgba(0,0,0,.5); pointer-events: none; }
+#matchHud span { display: flex; align-items: center; gap: 6px; }
+#matchHud svg { width: 22px; height: 22px; flex: none; }
+#matchHud b { font-variant-numeric: tabular-nums; min-width: 1ch; }
+#matchHud.low b[data-m="time"] { color: #ff6b5a; }
+/* Settings: your name. */
+#nameInput { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.3); color: #fff; font: 600 15px system-ui, sans-serif; }
+/* The end of an online match (ui/results.js). */
+#results { position: fixed; inset: 0; z-index: 150; display: grid; place-items: center; background: rgba(8,10,20,.72); padding: 16px; }
+#results .rs-card { width: min(420px, 100%); max-height: 100%; overflow-y: auto; background: #1d2333; color: #eee; border-radius: 16px; padding: 18px 18px 16px; box-shadow: 0 12px 48px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 10px; font: 500 14px system-ui, sans-serif; }
+#results h2 { margin: 0; text-align: center; font: italic 900 28px/1.1 'Saira Condensed', system-ui, sans-serif; letter-spacing: .04em; text-transform: uppercase; color: #ffd76e; }
+#results .rs-note { margin: 0; text-align: center; opacity: .75; }
+#results table { width: 100%; border-collapse: collapse; }
+#results th { text-align: left; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; opacity: .6; padding: 6px 8px; }
+#results td { padding: 9px 8px; border-top: 1px solid rgba(255,255,255,.08); }
+#results th:last-child, #results td:last-child { text-align: right; }
+#results th:first-child, #results td:first-child { width: 2.2em; opacity: .7; }
+#results tr.me td { background: rgba(58,167,255,.16); }
+#results tr.win td:nth-child(2) { color: #ffd76e; font-weight: 800; }
+#results .rs-home { align-self: center; display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 10px 26px; border-radius: 12px; border: 0; background: #fff; color: #1d2333; font: 800 16px system-ui, sans-serif; cursor: pointer; }
+#results .rs-home svg { width: 22px; height: 22px; }

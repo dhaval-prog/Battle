@@ -1,6 +1,6 @@
 // Gear button (top right) + settings sheet. Changing graphics reloads the
 // page so the right model and renderer setup are used from the start.
-import { settings, saveSettings, SCOPE_MATCH } from '../settings.js';
+import { settings, saveSettings, SCOPE_MATCH, cleanName } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
 export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolution } = {}) {
@@ -13,6 +13,14 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
   for (const o of opts) if (o.dataset.graphics === recommended) o.querySelector('small')?.insertAdjacentHTML('afterbegin', '<b class="rec">Recommended for this device</b>');
   mark();
 
+  // Your name online: saved as you type (cleaned the way the server cleans it); empty puts the old one back.
+  const nameIn = sheet.querySelector('#nameInput');
+  nameIn.value = settings.name;
+  nameIn.addEventListener('input', () => { const n = cleanName(nameIn.value); if (n) { settings.name = n; saveSettings(); } });
+  nameIn.addEventListener('change', () => { nameIn.value = settings.name; });
+  nameIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') nameIn.blur(); }); // (typing isn't playing)
+  nameIn.addEventListener('keyup', (e) => e.stopPropagation());
+
   const open = (show) => {
     sheet.classList.toggle('hidden', !show);
     if (show) onOpen?.();
@@ -23,20 +31,6 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
   document.getElementById('pauseSettings')?.addEventListener('click', () => open(true));
   sheet.querySelector('#settingsClose').addEventListener('click', () => open(false));
   sheet.addEventListener('click', (e) => { if (e.target === sheet) open(false); });
-
-  // Player (character): loads a different model, so the game reloads, like Graphics.
-  const chars = sheet.querySelectorAll('[data-character]');
-  chars.forEach((o) => {
-    o.classList.toggle('active', o.dataset.character === settings.character);
-    o.addEventListener('click', () => {
-      if (o.dataset.character === settings.character) return;
-      settings.character = o.dataset.character;
-      saveSettings();
-      chars.forEach((c) => c.classList.toggle('active', c === o));
-      document.getElementById('charNote').textContent = 'Applying…';
-      setTimeout(() => location.reload(), 150);
-    });
-  });
 
   // Resolution: Auto, or one of the sizes this screen can show (resolution.options(): [{ value, name, size }]);
   // applies straight away (resolution.apply()). The list is made again when the screen turns or resizes.

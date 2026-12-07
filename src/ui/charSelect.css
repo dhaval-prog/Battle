@@ -198,3 +198,22 @@ body:has(#charSelect) #settings { z-index: 110; }
 #qrScan .qs-frame { position: relative; width: min(70vw, 60vh); aspect-ratio: 1; border-radius: 18px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); outline: 3px solid #fff; }
 #qrScan .qs-note { position: absolute; left: 0; right: 0; top: calc(24px + env(safe-area-inset-top)); margin: 0; text-align: center; color: #fff; font: 600 16px system-ui, sans-serif; text-shadow: 0 1px 4px #000; }
 #qrScan .qs-close { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(30px + env(safe-area-inset-bottom)); min-width: 160px; height: 48px; border-radius: 24px; border: 0; background: #fff; color: #222; font: 700 16px system-ui, sans-serif; }
+/* Match Type (in the lobby): a button with the type picked, and its menu opening upwards (locked ones greyed). */
+.cs-lhead { display: flex; align-items: center; gap: 10px; }
+.cs-mode { position: relative; }
+#charSelect .cs-modeb { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; cursor: pointer; border: 0 !important; border-radius: 0 !important;
+  background: rgba(0,0,0,.3) !important; color: #fff !important; box-shadow: inset 0 0 0 2px rgba(255,255,255,.75); font: italic 800 14px/1 'Saira Condensed', sans-serif !important; letter-spacing: .04em; white-space: nowrap; }
+.cs-modeb span { opacity: .75; text-transform: uppercase; font-size: 12px; }
+.cs-modeb i { font-style: normal; font-size: 11px; }
+.cs-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 4; width: 230px; display: flex; flex-direction: column; background: #fff; box-shadow: 6px 6px 0 rgba(0,0,0,.3); padding: 4px; }
+.cs-menu[hidden] { display: none; }
+#charSelect .cs-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border: 0 !important; border-radius: 0 !important; background: none !important; color: #1c1640 !important; text-align: left; cursor: pointer; }
+#charSelect .cs-menu button b { font: italic 900 17px/1.1 'Saira Condensed', sans-serif; }
+#charSelect .cs-menu button small { font: 600 12px/1.2 system-ui, sans-serif; opacity: .7; }
+#charSelect .cs-menu button.on { background: rgba(90,73,216,.14) !important; }
+#charSelect .cs-menu button.on b::after { content: ' ✓'; }
+#charSelect .cs-menu button:disabled { opacity: .45; cursor: not-allowed; }
+#charSelect .cs-mob .cs-lhead { flex-direction: column; gap: 6px; }
+#charSelect .cs-mob .cs-mode { align-self: stretch; }
+#charSelect .cs-mob .cs-modeb { width: 100%; justify-content: center; height: 34px; }
+#charSelect .cs-mob .cs-menu { left: 0; right: 0; width: auto; }
