@@ -581,7 +581,12 @@ export class Character {
       this.flash.tick(dt);
       this.flash.group.visible = this.flashTime > 0;
       this.flashLight.intensity = this.flashTime > FLASH_TIME * (GUN_STYLE.softLight ? 0.7 : 0.5) ? this._flashI ?? 8 : 0; // (the light only for the first frames)
+      if (this.flashLight.intensity > 0) this.muzzle.localToWorld(this.flashLight.position.set(0, 0, 0.05));
     }
+    // The flash's light lives in the scene, not on the gun: a gun hidden (holstered, put away, in the plane) would
+    // take its light with it, and a light coming or going has every material compiled again (a long stall).
+    const host = this.root.parent;
+    if (host && this.flashLight.parent !== host) host.add(this.flashLight);
   }
 
   // Current barrel direction (world): the bore runs along the rifle's +Z.
@@ -1319,7 +1324,7 @@ export class Character {
   _useGun() {
     const r = this.rifle;
     this.muzzle = r.getObjectByName('muzzle');
-    if (this.flash) this.muzzle.add(this.flash.group, this.flashLight);
+    if (this.flash) this.muzzle.add(this.flash.group);
     if (this._leftGrip) this._leftGrip.point = r.userData.gripL ?? this._leftGrip.point;
   }
   dropGun(name) {
@@ -1623,8 +1628,7 @@ export class Character {
     // Muzzle flash (hidden until firing).
     this.flash = createMuzzleFlash();
     this.flashLight = new THREE.PointLight(0xffb060, 0, 6, 1.5);
-    this.muzzle.add(this.flash.group, this.flashLight);
-    this.flashLight.position.z = 0.05;
+    this.muzzle.add(this.flash.group); // (the light goes into the scene: update)
     this.flashTime = 0;
   }
 }
