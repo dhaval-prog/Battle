@@ -899,7 +899,9 @@ for (const btn of document.querySelectorAll('[data-act]')) {
         buzz(18);
       }
       if (picker.btn === btn) { pickMove(t.clientX, t.clientY); lx = t.clientX; ly = t.clientY; continue; }
-      if (mode === 'play' && (settings.buttonLook || aimingNade)) turn.move(t.clientX - lx, t.clientY - ly, e.timeStamp);
+      // (not the roll / slide or crouch buttons: dragging those up and down is part of pressing them)
+      const noLook = act === 'dodge' || act === 'crouch';
+      if (mode === 'play' && ((settings.buttonLook && !noLook) || aimingNade)) turn.move(t.clientX - lx, t.clientY - ly, e.timeStamp);
       if (aimingNade) cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
       lx = t.clientX; ly = t.clientY;
     }
