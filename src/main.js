@@ -358,6 +358,23 @@ function toast(text, ms = 7000) {
 const effects = new Effects(scene);
 effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
+// What a bullet hit, for its hit (fx/impacts.js): the face's normal (towards the shooter) and the surface:
+// the sofas' fabric, the TV unit's wood, the floor or a wall.
+const _sfFrom = new THREE.Vector3();
+gunFx.surfaceAt = (p, dir) => {
+  if (!dir) return null;
+  const t = solids.ray(_sfFrom.copy(p).addScaledVector(dir, -0.25), dir, 0.5, 'shot');
+  if (t === Infinity) return { normal: new THREE.Vector3(0, 1, 0), kind: 'floor' };
+  const normal = solids.lastNormal.clone();
+  if (normal.dot(dir) > 0) normal.negate();
+  let kind = normal.y > 0.7 && p.y < 0.2 ? 'floor' : 'wall';
+  if (solids.furn[solids.lastId]) {
+    const f = fades.find((g) => g.box.containsPoint(p));
+    kind = f && /^sofa/.test(f.key) ? 'fabric' : 'wood';
+  }
+  return { normal, kind };
+};
+gunFx.floorAt = (x, z, y) => solids.groundAt(x, z, y);
 const hitFx = new HitFx(gunFx.pops, document.body, gunFx.smoke); // (how someone shows a hit: fx/hits.js)
 const sense = createSense(camera); // (hits on you, gunfire and footsteps round you: ui/sense.js)
 let grenades = null;

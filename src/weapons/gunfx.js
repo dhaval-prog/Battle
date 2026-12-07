@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { play } from '../fx/audio.js';
 import { Pops, TILE } from '../fx/pop.js';
+import { Impacts } from '../fx/impacts.js';
 import { GUN_STYLE, HIT_STYLE } from '../fx/style.js';
 
 const MAX_CASINGS = 60;
@@ -116,6 +117,11 @@ export class GunFx {
     this.tracers = [];
     this.pops = new Pops(scene);
     this.smoke = new Pops(scene, 300, { soft: true }); // (soft, painted smoke and dust)
+    // Real hits on things (fx/impacts.js, GUN_STYLE.realHits): surfaceAt(p, dir) -> { normal, kind } tells what
+    // was hit (main.js sets it); floorAt(x, z, y) where the bits land.
+    this.impacts = new Impacts(scene, this.smoke);
+    this.surfaceAt = null;
+    this.floorAt = null;
 
     this.shots = 0; // bullets fired (every GUN_STYLE.tracerEvery-th one is a full streak)
     this.burst = 0; // shots in the current burst
@@ -169,7 +175,8 @@ export class GunFx {
   }
 
   // A pellet: a small dust puff and a twinkle, a small hole; only one of a shot's pellets is heard.
-  _pelletImpact(p, camera, loud) {
+  _pelletImpact(p, camera, loud, dir) {
+    if (GUN_STYLE.realHits) { this._realHit(p, dir, true); if (loud) play('hit', { volume: 0.55, rate: 0.85, pos: p, camera, wet: 0.2, echo: 0.1 }); return; }
     const at = new THREE.Vector3(p.x, p.y + 0.06, p.z);
     this.smoke.puffs(at, { n: 2, size: 0.14, speed: 0.8, up: 0.7, life: 0.9, color: DUST, spread: 0.05, alpha: 0.7, grow: 2.6 });
     this.pops.spawn({ pos: at, size: 0.16, life: 0.18, tile: TILE.TWINKLE, rot: rand(0, 1), pop: 0.35, hold: 0.4 });
@@ -178,7 +185,8 @@ export class GunFx {
   }
 
   // A bullet into the ground (or a wall): a ring of dust puffs popping out, a small star and a hole.
-  _impact(p, camera) {
+  _impact(p, camera, dir) {
+    if (GUN_STYLE.realHits) { this._realHit(p, dir, false); play('hit', { volume: 0.5, pos: p, camera, wet: 0.2, echo: 0.1 }); return; }
     const at = new THREE.Vector3(p.x, p.y + 0.1, p.z);
     if (GUN_STYLE.dirtChips) { // chips of dirt arcing out, one quick puff and a ring of dust
       for (let i = 0; i < 5; i++) {
@@ -195,6 +203,11 @@ export class GunFx {
     this.pops.spawn({ pos: at, size: 0.5, life: 0.22, tile: TILE.STAR, rot: rand(0, 6), pop: 0.3, hold: 0.45 });
     if (p.y < 0.05) this.fx.holes.add(p, rand(0.08, 0.13));
     play('hit', { volume: 0.5, pos: p, camera, wet: 0.2, echo: 0.1 });
+  }
+
+  _realHit(p, dir, small) {
+    const s = this.surfaceAt?.(p, dir) ?? { normal: new THREE.Vector3(0, 1, 0), kind: 'floor' };
+    this.impacts.hit(p, s.normal, s.kind, dir, small);
   }
 
   // A bullet into someone: a star bursting out with a ring and a "POW!" (or "BAM!", the plasma's "ZAP!")
@@ -305,7 +318,7 @@ export class GunFx {
       if (!t.landed && t.traveled >= t.dist) {
         t.landed = true;
         t.onLand?.();
-        if (t.hit) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud) : this._impact(t.hit, camera);
+        if (t.hit) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir);
       }
       // The streak slides into the impact point, then is gone.
       if (t.traveled - (t.pellet ? 0 : t.short ? SHORT_LEN : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);
@@ -331,6 +344,7 @@ export class GunFx {
     pos.needsUpdate = col.needsUpdate = true;
     this.tracerGeo.setDrawRange(0, n * 6);
     this.pops.update(dt, camera);
+    this.impacts.update(dt, this.floorAt);
     this.smoke.update(dt, camera);
   }
 }

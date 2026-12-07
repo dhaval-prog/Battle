@@ -20,5 +20,6 @@ export const GUN_STYLE = {
   tracers: false, // draw the bullets in flight (the yellow streaks; the plasma bolt): off, only the flash and the hit show
   tracerEvery: 1, // every nth bullet draws the full fat streak; the others a short one (1: all full)
   flashCycle: false, // the flash shapes in turn rather than at random, with a stretched first flash of a burst
+  realHits: true, // hits on things done for real (fx/impacts.js: a flash, a jet of dust, bits, a hole) in place of the cartoon star and puffs
   dirtChips: false, // ground hits throw chips of dirt and a ring of dust instead of a cloud
 };
