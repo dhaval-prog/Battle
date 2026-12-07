@@ -123,8 +123,13 @@ export class Enemy {
 
   _landed() {
     // A Thompson lies a few metres away, the way it was going.
-    const p = this.c.root.position, a = this.ctl.facing + rand(-0.8, 0.8), d = rand(5, 9);
-    const x = THREE.MathUtils.clamp(p.x + Math.sin(a) * d, -this.o.bounds, this.o.bounds), z = THREE.MathUtils.clamp(p.z + Math.cos(a) * d, -this.o.bounds, this.o.bounds);
+    // (Not inside the furniture: o.free(x, z), if given; another way round if it is.)
+    const p = this.c.root.position, at = () => {
+      const a = this.ctl.facing + rand(-0.8, 0.8) + (k > 8 ? rand(-Math.PI, Math.PI) : 0), d = rand(5, 9);
+      return [THREE.MathUtils.clamp(p.x + Math.sin(a) * d, -this.o.bounds, this.o.bounds), THREE.MathUtils.clamp(p.z + Math.cos(a) * d, -this.o.bounds, this.o.bounds)];
+    };
+    let k = 0, [x, z] = at();
+    while (this.o.free && !this.o.free(x, z) && ++k < 30) [x, z] = at();
     const m = this.o.gunModel?.clone() ?? null;
     if (m) {
       m.position.set(x, this.o.solids.groundAt(x, z, p.y + 2) + 0.06, z);

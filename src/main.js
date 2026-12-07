@@ -380,8 +380,18 @@ const CAM_TOP = ROOM_TOP - 0.4; // (the camera, in play)
 // short of the beam along the top of the back wall (its underside lower than the plane's top).
 const PLANE_RUN = { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4 };
 const ROOM_SKY = 0.35; // the drop's fall at this speed (SKY in player/controller.js): about 2 s from the plane, so it's seen
-const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)/; // seen only: nothing stops at them
+// Seen only: nothing stops at them (with the sofas' fur, the TV's small parts and the remote: the sofa parts,
+// the TV unit and the TV itself are solid).
+const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)|fur_shell|^tv_(unit_(screw|smudge|chip|contact|grommet|cable_hole|drawer_handle)|vent|port|led|cable)|^remote/;
 const roomCeiling = [];
+// The furniture standing on the room's floor (the two sofas, the TV unit with the TV): one box each on the
+// floor, in game metres, from the model once it's loaded. Loot, the soldiers' homes and where they come down
+// keep clear of them (roomFree), so nothing ends up inside a sofa.
+const FURNITURE = /^(sofa_back|sofa_left|tv_)/;
+const furniture = [];
+const roomFree = (x, z, pad = 1.2) => furniture.every((b) => x < b.min.x - pad || x > b.max.x + pad || z < b.min.z - pad || z > b.max.z + pad);
+// A spot from gen() (-> [x, z]) clear of the furniture (the last one tried if none is).
+function freeSpot(gen, pad) { let p = gen(); for (let k = 0; k < 40 && !roomFree(p[0], p[1], pad); k++) p = gen(); return p; }
 // Where you start (the soldiers start round it: ENEMY_HOMES).
 const SPAWN = { x: 0, z: 4 * ROOM_K, facing: Math.PI };
 const flags = []; // waving, on roofs
@@ -443,6 +453,13 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
     if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
     if (/^ceiling/.test(o.name)) roomCeiling.push(o);
   });
+  m.updateMatrixWorld(true);
+  const boxes = new Map();
+  m.traverse((o) => {
+    const k = o.isMesh && o.name.match(FURNITURE)?.[1];
+    if (k) (boxes.get(k) ?? boxes.set(k, new THREE.Box3()).get(k)).expandByObject(o);
+  });
+  furniture.push(...boxes.values());
   scene.add(m);
   solids.add(m);
 }).catch((e) => console.warn('room', e)));
@@ -539,7 +556,7 @@ Promise.all([
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
   makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
-    solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, nav, scene, skyDrop, gunModel: gun,
+    solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     onShot: enemyShot,
     respawn: enemyDropIn,
     onDeath: () => toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
@@ -1367,8 +1384,8 @@ const enemyPool = []; // made so far (one taken out of the game is kept for late
 let makeEnemy = null;
 // Where each starts (and comes back): across the room ahead of where you start, facing you.
 const ENEMY_HOMES = [
-  { x: 0, z: -8 * ROOM_K, facing: 0, name: 'straight ahead' },
-  { x: -8 * ROOM_K, z: -6 * ROOM_K, facing: Math.atan2(8, 10), name: 'the left' },
+  { x: 0, z: -5 * ROOM_K, facing: 0, name: 'straight ahead' }, // (in front of the sofa along the back wall)
+  { x: -5.5 * ROOM_K, z: -4 * ROOM_K, facing: Math.atan2(8, 10), name: 'the left' }, // (in front of the sofas' corner)
   { x: 8 * ROOM_K, z: -6 * ROOM_K, facing: Math.atan2(-8, 10), name: 'the right' },
 ];
 function setEnemyCount(n) {
@@ -1567,7 +1584,7 @@ function lootSpots(ids) {
     let x = 0, z = 0;
     for (let k = 0; k < 40; k++) {
       x = rand(-lim, lim); z = rand(-lim, lim);
-      if (Math.hypot(x - jet[0], z - jet[1]) > 2 && out.every(([, a, b]) => Math.hypot(x - a, z - b) > 2)) break;
+      if (roomFree(x, z) && Math.hypot(x - jet[0], z - jet[1]) > 2 && out.every(([, a, b]) => Math.hypot(x - a, z - b) > 2)) break;
     }
     out.push([id, x, z]);
   }
@@ -1576,12 +1593,13 @@ function lootSpots(ids) {
 const skyDropOn = () => !online && settings.skyDrop !== false;
 // A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
 // run, unless it's already flying) and it jumps out a moment later, skydives, lands in a roll and runs for a gun.
+// Where a CPU soldier comes down: round the middle, clear of the furniture (with room for the gun it lands near).
+const landingSpot = () => freeSpot(() => { const a = Math.random() * Math.PI * 2, r = (3 + Math.random() * 6) * ROOM_K; return [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r]; }, 3);
 function enemyDropIn(e) {
   if (!skyDropOn() || ctl?.sky) { e.spawn(); return; } // (no drop; or you're in it yourself: back at its house)
   if (!skyDrop.flying || skyDrop.done) skyDrop.start(0, 0, ROOM_BOUNDS + 0.3, PLANE_RUN);
   const left = Math.max(0, skyDrop.length - skyDrop.t);
-  const a = Math.random() * Math.PI * 2, r = (3 + Math.random() * 6) * ROOM_K;
-  e.board(skyDrop.t + Math.min(left, 1 + Math.random() * Math.max(0, left - 1)), SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r);
+  e.board(skyDrop.t + Math.min(left, 1 + Math.random() * Math.max(0, left - 1)), ...landingSpot());
 }
 function startDrop() {
   emptyHanded();
@@ -1591,8 +1609,7 @@ function startDrop() {
   // The CPU soldiers ride along with nothing, each jumping at its own moment and heading for its own spot
   // round the middle (ai/enemy.js board).
   for (const e of enemies) {
-    const a = Math.random() * Math.PI * 2, r = (3 + Math.random() * 6) * ROOM_K;
-    e.board(0.6 + Math.random() * skyDrop.length * 0.8, SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r);
+    e.board(0.6 + Math.random() * skyDrop.length * 0.8, ...landingSpot());
   }
   hero.root.visible = false;
   skyCam = 7;
@@ -2609,4 +2626,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { get furniture() { return furniture; }, roomFree, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
