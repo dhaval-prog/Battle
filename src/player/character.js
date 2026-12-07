@@ -26,6 +26,8 @@ const SPINE_SHARE = [['Spine', 0.25], ['Spine1', 0.35], ['Spine2', 0.4]];
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
+// Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
+const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll']);
 const _m1 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const _lg = { axis: new THREE.Vector3(), k: new THREE.Vector3(), t: new THREE.Vector3(), w: new THREE.Vector3() };
@@ -1419,8 +1421,12 @@ export class Character {
       this._poseRifle(this._slingPose(sc), this._slingPose(sc), 0);
       if (this._swayQ) { this.rifle.quaternion.premultiply(this._swayQ); this.rifle.updateMatrixWorld(true); }
     }
-    // Empty hands: arms down by the sides (not while throwing a grenade).
-    if (this.handsBusy) return;
+    // Empty hands: arms down by the sides (not while throwing a grenade), over the clips made for a rifle. The
+    // clips made with free arms (FREE_ARMS: running empty-handed, skydiving, the landing roll) move them
+    // themselves: eased off over those (and back on after).
+    this._freeArms = damp(this._freeArms ?? 0, FREE_ARMS.has(this.currentName) ? 1 : 0, 8, dt);
+    k *= 1 - this._freeArms;
+    if (this.handsBusy || k < 0.005) return;
     const P = (v, out) => spine.localToWorld(out.copy(v).divideScalar(sc));
     const Dir = (v, out) => out.copy(v).transformDirection(spine.matrixWorld);
     this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, P(BAND.leftRest, _b2), Dir(BAND.leftRestPole, _b3).normalize(), k);
