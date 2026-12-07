@@ -56,6 +56,9 @@ const LADDER_SPEED = 1.3; // m/s up or down a ladder
 // platform and back over its edge onto the cable take `off` and `onto` s.
 const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5 };
 const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can't stand up)
+// Walking into a wall: below `stand` of the move let through (eased at `ease`), the legs stand still; below
+// `walk`, a run slows to a walk.
+const BLOCKED = { stand: 0.15, walk: 0.5, ease: 10 };
 const STEP_UP = 0.55; // as world/solids.js
 const ease = (x) => x * x * (3 - 2 * x);
 const smooth01 = (x) => ease(Math.min(1, Math.max(0, x)));
@@ -82,6 +85,7 @@ export class PlayerController {
     this._proneIdle = 0; // seconds lying still (a look round now and then)
     this.vy = 0;
     this.grounded = true;
+    this._free = 1; // (how much of the last move walls let through: see BLOCKED)
     this.busy = null; // name of a one-shot (grenade, landing, death) blocking locomotion
     this.reloading = null; // reload clip playing on the upper body (the legs keep moving)
     this.dead = false;
@@ -657,6 +661,7 @@ export class PlayerController {
       }
     }
     if (!moving) this._dirIdx = null;
+    if (!moving) this._free = 1;
     root.rotation.y = this.facing;
     const turnRate = dt > 0 ? Math.atan2(Math.sin(this.facing - prevFacing), Math.cos(this.facing - prevFacing)) / dt : 0;
 
@@ -681,9 +686,13 @@ export class PlayerController {
       const aimSide = gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && this.c.has('strafe_aim_' + dirName);
       let speed = runToss ? RUN_TOSS.speed : (aimSide ? AIM_STRAFE.speed : SPEED[gait]) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
       if (!this.grounded && this.jetpack) speed = Math.max(speed, JET.fly * Math.min(1, amount / 0.9)); // (flying: the stick steers, any way)
+      const x0 = root.position.x, z0 = root.position.z;
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
       this.solids?.push(root.position, this.crouched);
+      // How much of the move a wall let through (eased): pushing into it, the legs don't run on the spot.
+      const free = speed * dt > 1e-5 ? Math.hypot(root.position.x - x0, root.position.z - z0) / (speed * dt) : 1;
+      this._free += (Math.min(1, free) - this._free) * (1 - Math.exp(-BLOCKED.ease * dt));
       // Forward and forward-left / forward-right: the forward clip with the hips turned that way.
       const a = Math.atan2(Math.sin(ang), Math.cos(ang));
       if (dirName.startsWith('forward')) { twist = THREE.MathUtils.clamp(-a, -TWIST_MAX, TWIST_MAX); dirName = 'forward'; }
@@ -800,8 +809,11 @@ export class PlayerController {
     // ---- animation ---------------------------------------------------------------------
     this._moving = moving; this._gait = gait; this._dir = dirName; // for startGrenade (a throw on the run)
     if (this.busy) return;
+    // (Against a wall: standing, pushing straight into it; walking, sliding slowly along it.)
+    const animMoving = moving && (!this.grounded || this._free > BLOCKED.stand);
+    const animGait = this.grounded && this._free < BLOCKED.walk && (gait === 'run' || gait === 'sprint') ? 'walk' : gait;
     const { clip, timeScale: scale } = locomotionClip({
-      grounded: this.grounded, vy: this.thrust ? 0 : this.vy, current: c.currentName, moving, gait, dir: dirName, crouched: this.crouched,
+      grounded: this.grounded, vy: this.thrust ? 0 : this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched,
       aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden),
     });
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: scale });

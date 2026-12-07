@@ -391,7 +391,7 @@ const roomCeiling = [];
 // each sofa's seat and one up onto the TV unit (to the gap behind the TV). The player's only (ctl.ascenders).
 const ASCENDERS = [
   { foot: [-0.9, -1.2], dir: [0, -1], deck: 0.425, edge: 0.076, exit: 0.3 }, // the sofa along the back wall
-  { foot: [-1.343, 0.25], dir: [-1, 0], deck: 0.428, edge: 0.076, exit: 0.3 }, // the sofa along the left wall
+  { foot: [-1.343, 0.35], dir: [-1, 0], deck: 0.428, edge: 0.076, exit: 0.3 }, // the sofa along the left wall
   { foot: [1.872, -1.17], dir: [1, 0], deck: 0.5, edge: 0.075, exit: 0.2 }, // the TV unit, past the TV's end
 ];
 const ascenders = [];
@@ -1957,6 +1957,11 @@ function hitMark(pellets = 1, { head = false, kill = false } = {}) {
 
 // Runs after the character has moved (so the camera sits exactly behind the sight this frame).
 let camHugsHead = false;
+// The camera squeezed by walls (0..1, eased): from `from` m from the head in, fully at `full`; `up`: how far
+// it rises (m) at full squeeze.
+const SQUEEZE = { from: 1.3, full: 0.6, up: 0.45 };
+let squeeze = 0;
+const headAt = new THREE.Vector3(); // the camera's pivot by the head, before a squeeze lifts it
 // Aiming over the shoulder, the eye sits behind the sight; a broad body (and walking or running while aiming,
 // which brings the shoulder up) can put the shoulder, the upper arm or the head across the middle of the view.
 // So, aiming, about 600 points of the skin there (the right shoulder and upper arm, the upper back, the neck and
@@ -2017,7 +2022,7 @@ function placeCamera() {
   const vs = viewSight(), S = SIGHTS[vs];
   // (Also when a wall has pushed the camera up against the head: rather than a view of the inside of the head.
   // A little apart to come back, so it doesn't flicker at the edge.)
-  const near = thirdPos.distanceTo(orbitCentre);
+  const near = thirdPos.distanceTo(headAt); // (from the head itself: squeezed, the camera rises over it)
   camHugsHead = ads < 0.3 && near < (camHugsHead ? TOO_CLOSE + 0.1 : TOO_CLOSE);
   hero.setFirstPerson((ads > 0.55 && !S.back) || camHugsHead); // the red-dot view sits behind the head
   // Looking down the 4x scope: the scope picture replaces the rifle.
@@ -2087,6 +2092,7 @@ const pivot = new THREE.Vector3();
 const aimRay = new THREE.Vector3();
 const orbitCentre = new THREE.Vector3(), aimFromCam = new THREE.Vector3(), camDir = new THREE.Vector3();
 const aimPoint = new THREE.Vector3();
+const AIM_POSE = { near: 6, ease: 25 }, _poseAt = new THREE.Vector3(), _poseDir = new THREE.Vector3(); // (the body's aim: see below)
 const aimFrom = new THREE.Vector3();
 let sideOffset = 0;
 let camUp = 0; // how far above the head the camera's pivot is (eased)
@@ -2231,14 +2237,23 @@ function updatePlay(dt) {
   else if (sp === 'fall') pivot.copy(hero.root.position).y += 1.1; // (the body in the middle)
   // Lying down, the camera looks over the head and shoulders rather than down the length of the body.
   if (proneK > 0) pivot.addScaledVector(_fwdFlat.set(lookDir.x, 0, lookDir.z).normalize(), 0.45 * proneK);
+  // Squeezed (a narrow lane, between walls): the camera comes in behind the head and up a little (no higher
+  // than a ceiling allows), rather than pressing in over the shoulder until the head has to be hidden.
+  headAt.copy(pivot);
+  if (squeeze > 1e-3 && !sp) pivot.y += Math.max(0, Math.min(squeeze * SQUEEZE.up, solids.ceilingAt(pivot.x, pivot.z, pivot.y) - pivot.y - 0.25));
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += ((CAM.side + aim * 0.3) * shoulder.update(dt) - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * 0.3) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * 0.45); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
+  const want = aimFromCam.distanceTo(orbitCentre);
   keepCamOut(orbitCentre, aimFromCam);
+  // (How squeezed: by how far in from where it would be the walls put it, below SQUEEZE.from m.)
+  const got = aimFromCam.distanceTo(orbitCentre);
+  const sq = got < want - 0.05 ? THREE.MathUtils.clamp((SQUEEZE.from - got) / (SQUEEZE.from - SQUEEZE.full), 0, 1) : 0;
+  squeeze += (sq - squeeze) * (1 - Math.exp(-(sq > squeeze ? 8 : 2) * dt));
   // Free look: orbit round the player (centred, a little further out); eases back when it ends.
   freeK += ((freeLook ? 1 : 0) - freeK) * (1 - Math.exp(-8 * dt));
   if (!freeLook) { const e = 1 - Math.exp(-7 * dt); freeYaw -= freeYaw * e; freePitch -= freePitch * e; }
@@ -2258,7 +2273,14 @@ function updatePlay(dt) {
   // Where the crosshair points: the ground, or far away into the sky (seen
   // from the eye behind the sight when aiming through it).
   rayTarget(aimPoint, rayFrom.lerpVectors(aimFromCam, lastEye, ads), aimRay.copy(lookDir));
-  hero.aimDir = (hero.aimDir || new THREE.Vector3()).copy(aimPoint).sub(hero.rifle.getWorldPosition(aimFrom)).normalize();
+  // The body aims along the crosshair's line at a point at least AIM_POSE.near away: with the crosshair on
+  // something right in front (a sofa cushion a metre off), aiming at the hit itself bent the body back and up,
+  // and as the crosshair slid on and off its edge the aim jumped between it and the far wall, so the body
+  // shook. Eased a little too. (The shot itself still goes to aimPoint.)
+  const poseAt = rayFrom.distanceTo(aimPoint) < AIM_POSE.near ? _poseAt.copy(rayFrom).addScaledVector(aimRay, AIM_POSE.near) : aimPoint;
+  _poseDir.copy(poseAt).sub(hero.rifle.getWorldPosition(aimFrom)).normalize();
+  if (!hero.aimDir) hero.aimDir = _poseDir.clone();
+  else hero.aimDir.lerp(_poseDir, 1 - Math.exp(-AIM_POSE.ease * dt)).normalize();
   if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
   updateGrenadeAim(dt);
   const up = hero.upper;
