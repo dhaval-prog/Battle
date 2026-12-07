@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Room } from '../src/room.js';
-import { MAX_PLAYERS, GUN, HEAD_MULT, POSTURE, bodyHit } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, GUN, HEAD_MULT, POSTURE, MODES, MATCH_LOBBY_MS, bodyHit } from '../../src/net/protocol.js';
 
 // A room on a clock we move by hand.
 function room() {
@@ -220,4 +220,32 @@ test('room: what a player wears is checked and shared in the snapshot', () => {
   r.tick(50);
   r.receive(p.id, st(s0, { hm: 'helmet8' }));
   assert.deepEqual(r.snapshot().pl[0].slice(13), ['helmet8', null]);
+});
+
+test('match: starts with the second player, counts kills, ends on time or when one is left', () => {
+  const r = room();
+  const a = r.join('Ann', 'cyborg', 'time').player;
+  assert.equal(r.match ?? null, null);
+  assert.equal(r.join('Bo').welcome.match.mode, 'time');
+  const b = [...r.players.values()][1];
+  assert.equal(r.matchInfo().in, MATCH_LOBBY_MS);
+  assert.equal(r.matchInfo().left, MATCH_LOBBY_MS + MODES.time.ms);
+  // A kills B twice.
+  r._damage(b, 1000, a, {}, { all: [], reply: [] });
+  b.alive = true; b.hp = 100;
+  r._damage(b, 1000, a, {}, { all: [], reply: [] });
+  r._damage(a, 1000, a, {}, { all: [], reply: [] }); // (yourself: no kill)
+  assert.equal(a.kills, 2); assert.equal(b.kills, 0);
+  const c = r.join('Cy').player;
+  assert.deepEqual(r.board().map(([, n, k]) => [n, k]), [['Ann', 2], ['Bo', 0], ['Cy', 0]]);
+  assert.equal(r.checkMatch(), null);
+  r.tick(MATCH_LOBBY_MS + MODES.time.ms);
+  const over = r.checkMatch();
+  assert.equal(over.why, 'time'); assert.equal(over.board[0][1], 'Ann');
+  assert.equal(r.checkMatch(), null);
+  // A new match once two are in again; then one leaves: the last one's match is over.
+  r.leave(c.id); r.leave(b.id);
+  r.join('Di');
+  assert.ok(r.match);
+  assert.equal(r.leave(a.id).why, 'alone');
 });

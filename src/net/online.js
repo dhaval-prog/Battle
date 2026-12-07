@@ -53,12 +53,15 @@ export function stateAt(snaps, id, t) {
 }
 
 export class Online {
-  // server: 'wss://...' (no trailing slash); room: code; name; body (the character played); onMessage(msg); onStatus(text).
-  constructor({ server, room, name = '', body = '', onMessage, onStatus }) {
-    Object.assign(this, { server, room: room.toUpperCase(), name, body, onMessage, onStatus });
+  // server: 'wss://...' (no trailing slash); room: code; name; body (the character played); mode (the match type
+  // asked for: the room keeps its first player's); onMessage(msg); onStatus(text).
+  constructor({ server, room, name = '', body = '', mode = 'time', onMessage, onStatus }) {
+    Object.assign(this, { server, room: room.toUpperCase(), name, body, mode, onMessage, onStatus });
     this.id = null;
     this.names = new Map(); // id -> name
     this.bodies = new Map(); // id -> the character they play (none from an older server)
+    this.kills = new Map(); // id -> kills this match
+    this.match = null; // { mode, start, end } (performance.now() ms) once a second player is in; null before (or an older server)
     this.snaps = []; // { ts, byId: Map(id -> row) }
     this.offset = null; // local time - server time (smallest seen: the least delayed snapshot)
     this.rtt = 0;
@@ -75,6 +78,7 @@ export class Online {
     const q = new URLSearchParams();
     if (this.name) q.set('name', this.name);
     if (this.body) q.set('body', this.body);
+    if (this.mode) q.set('mode', this.mode);
     const url = `${this.server}/room/${this.room}${q.size ? `?${q}` : ''}`;
     this.onStatus?.('Connecting…');
     const ws = (this.ws = new WebSocket(url));
@@ -103,6 +107,21 @@ export class Online {
     this.ws.send(s);
   }
 
+  // (end: on this page's clock from when the message was read; sEnd: on the server's, turned into this page's with
+  // the clock offset once snapshots have come, so a message read late, the page busy, doesn't shift it.)
+  _match(m, now) { this.match = m ? { mode: m.mode, start: now + m.in, end: now + m.left, sEnd: m.end ?? null } : null; }
+  // Time left in the match (ms; null: not started).
+  get timeLeft() {
+    const m = this.match;
+    if (!m) return null;
+    const end = m.sEnd !== null && this.offset !== null ? m.sEnd + this.offset : m.end;
+    return Math.max(0, end - performance.now());
+  }
+  // Everyone in the room, most kills first: [{ id, name, kills, me }].
+  board() {
+    return [...this.names].map(([id, name]) => ({ id, name, kills: this.kills.get(id) ?? 0, me: id === this.id })).sort((a, b) => b.kills - a.kills);
+  }
+
   _receive(m) {
     const now = performance.now();
     switch (m.t) {
@@ -110,10 +129,17 @@ export class Online {
         this.id = m.id; this.tries = 0; this.snaps = []; this.offset = null;
         this.names = new Map(m.players.map(([id, n]) => [id, n]));
         this.bodies = new Map(m.players.map(([id, , b]) => [id, b ?? null]));
+        this.kills = new Map(m.players.map(([id, , , k]) => [id, k ?? 0]));
+        this._match(m.match, now);
         break;
       case 'full': this.full = true; break;
-      case 'join': this.names.set(m.id, m.name); this.bodies.set(m.id, m.body ?? null); break;
-      case 'leave': this.names.delete(m.id); this.bodies.delete(m.id); break;
+      case 'join':
+        this.names.set(m.id, m.name); this.bodies.set(m.id, m.body ?? null); this.kills.set(m.id, 0);
+        if (m.match && !this.match) { this._match(m.match, now); for (const id of this.kills.keys()) this.kills.set(id, 0); } // (a new match: from 0)
+        break;
+      case 'leave': this.names.delete(m.id); this.bodies.delete(m.id); this.kills.delete(m.id); break;
+      case 'kill': if (m.by !== null && m.by !== m.target) this.kills.set(m.by, (this.kills.get(m.by) ?? 0) + 1); break;
+      case 'over': this.match = null; break;
       case 'snap': {
         const off = now - m.ts;
         // (The clock offset follows the fastest-arriving snapshots: down at once, up by 0.5 ms a snapshot if

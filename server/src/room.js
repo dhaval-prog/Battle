@@ -17,7 +17,7 @@
 //    a move may not pass through a wall too high to climb, or leave the ground for longer, or higher, than
 //    a jump, a climb or a fall can (ladders aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
-import { MAX_PLAYERS, BODIES, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, BODIES, MODES, MATCH_LOBBY_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
@@ -46,7 +46,7 @@ export class Room {
   }
 
   // A new player: { player, welcome } or null if the room is full.
-  join(name = '', body = '') {
+  join(name = '', body = '', mode = '') {
     if (this.players.size >= MAX_PLAYERS) return null;
     const used = new Set([...this.players.values()].map((p) => p.num));
     let num = 1;
@@ -55,7 +55,7 @@ export class Room {
     const clean = String(name).replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 16);
     const [x, z] = this.spawnPoint();
     const p = {
-      id, num, name: clean || `Player ${num}`, body: BODIES.includes(body) ? body : BODIES[0],
+      id, num, name: clean || `Player ${num}`, body: BODIES.includes(body) ? body : BODIES[0], kills: 0,
       pos: [x, 0, z], f: 0, pi: 0, c: 'idle', u: null, k: POSTURE.stand, a: 0, g: 'tommy', hm: null, ar: null,
       hp: MAX_HP, alive: true, diedAt: 0, rtt: 100,
       last: this.now(), // when its position was last accepted
@@ -64,10 +64,44 @@ export class Room {
       air: 0, groundY: 0, lastGround: [x, 0, z], // (with the map: time off the ground, the floor last stood on)
     };
     this.players.set(id, p);
-    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], players: [...this.players.values()].map((q) => [q.id, q.name, q.body]) } };
+    // The match: the room's type is its first player's; it starts once a second player is in (kills from 0).
+    if (!this.mode) this.mode = MODES[mode] ? mode : 'time';
+    if (!this.match && this.players.size >= 2) {
+      const now = this.now();
+      this.match = { mode: this.mode, start: now + MATCH_LOBBY_MS, end: now + MATCH_LOBBY_MS + MODES[this.mode].ms };
+      for (const q of this.players.values()) q.kills = 0;
+    }
+    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills]) } };
   }
 
-  leave(id) { this.players.delete(id); }
+  // The match as the players are told it: { mode, in, left } (ms from now) and its start and end on the server's
+  // clock (the snapshots' ts), or null.
+  matchInfo() {
+    const m = this.match, now = this.now();
+    return m && { mode: m.mode, in: Math.max(0, m.start - now), left: Math.max(0, m.end - now), start: m.start, end: m.end };
+  }
+
+  // Everyone, most kills first: [[id, name, kills], ...].
+  board() {
+    return [...this.players.values()].sort((a, b) => b.kills - a.kills).map((q) => [q.id, q.name, q.kills]);
+  }
+
+  _over(why) {
+    this.match = null;
+    return { t: 'over', why, board: this.board() };
+  }
+
+  // A player gone: the 'over' message if that leaves one player in a match, else null.
+  leave(id) {
+    this.players.delete(id);
+    if (!this.players.size) { this.match = null; this.mode = null; return null; }
+    return this.match && this.players.size === 1 ? this._over('alone') : null;
+  }
+
+  // Each server tick: the 'over' message when the match's time is up, else null.
+  checkMatch() {
+    return this.match && this.now() >= this.match.end ? this._over('time') : null;
+  }
 
   // A spawn point away from the other players (the furthest of a few tried).
   spawnPoint() {
@@ -238,6 +272,7 @@ export class Room {
     if (q.hp <= 0) {
       q.alive = false;
       q.diedAt = this.now();
+      if (by && by !== q) by.kills++;
       const kill = { t: 'kill', target: q.id, by: by?.id ?? null, head, why };
       out.all.push(kill); out.reply.push(kill);
     }

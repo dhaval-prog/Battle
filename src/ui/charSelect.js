@@ -38,8 +38,18 @@ const LOADOUT = [
 ];
 const LOCK = '<i class="cs-lock"></i>';
 const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>';
-// The online lobby: a status line over one row of Scan QR, the room's QR code, Invite and Leave.
-const LOBBY = `<div class="cs-lobby" hidden><div class="cs-lstat"></div><div class="cs-lrow">
+// Match types (the lobby's Match Type menu): only Time based can be played yet; the rest show locked.
+export const MATCH_TYPES = [
+  { key: 'time', name: 'Time based', sub: '6 min · most kills wins' },
+  { key: '2v2', name: '2v2', lock: true }, { key: '4v4', name: '4v4', lock: true },
+  { key: 'br10', name: '10 Battle Royale', lock: true }, { key: 'br15', name: '15 Battle Royale', lock: true },
+];
+const typeName = (k) => { const m = MATCH_TYPES.find((x) => x.key === k) ?? MATCH_TYPES[0]; return m.sub ? `${m.name} · ${m.sub.split(' · ')[0]}` : m.name; };
+// The online lobby: a status line and Match Type over one row of Scan QR, the room's QR code, Invite and Leave.
+const LOBBY = `<div class="cs-lobby" hidden><div class="cs-lhead"><div class="cs-lstat"></div>
+  <div class="cs-mode"><button type="button" class="cs-modeb" data-l="mode"><span>Match type</span><b></b><i>▾</i></button>
+  <div class="cs-menu" hidden>${MATCH_TYPES.map((m) => `<button type="button" data-mode="${m.key}"${m.lock ? ' disabled' : ''}><b>${m.name}</b><small>${m.lock ? '🔒 Locked · coming soon' : m.sub}</small></button>`).join('')}</div></div></div>
+  <div class="cs-lrow">
   <button type="button" class="cs-lb" data-l="scan">${SCAN}<span>Scan QR</span></button>
   <button type="button" class="cs-qr" data-l="qr" aria-label="Room QR code (tap to enlarge)"></button>
   <button type="button" class="cs-lb" data-l="invite"><span>Invite</span></button>
@@ -56,7 +66,7 @@ const baby = (base, k) => `<div class="cs-baby">${BABY[k].bottles.map(([x, y, sc
   `<i class="cs-bottle" style="left:${x}px;top:${y}px;transform:scale(${sc}) rotate(${a}deg)"><img src="${base}fx-milk-bottle.webp" alt="" draggable="false" style="animation-duration:${d}s;animation-delay:${dl}s"></i>`).join('')
   }${BABY[k].bubbles.map(([x, y, z, d, dl]) => `<i class="cs-bubble" style="left:${x}px;top:${y}px;width:${z}px;height:${z}px;background-image:url(${base}fx-bubble.webp);animation-duration:${d}s;animation-delay:${dl}s"></i>`).join('')}</div>`;
 
-export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', onDeploy, onOnline, onSwitch, onScan, onInvite, onLeave, onSettings } = {}) {
+export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', mode = 'time', onDeploy, onOnline, onSwitch, onMode, onScan, onInvite, onLeave, onSettings } = {}) {
   let view = Math.max(0, CHARACTERS.findIndex((c) => c.key === equipped));
   const eq = CHARACTERS[view].key; // (the body loaded now)
   const el = document.createElement('div');
@@ -139,13 +149,30 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', o
   };
   el.querySelectorAll('[data-l]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.l;
+    if (k === 'mode') { const m = b.nextElementSibling, show = m.hidden; menus(false); m.hidden = !show; return; }
     if (k === 'scan') onScan?.(); else if (k === 'invite') onInvite?.(); else if (k === 'leave') onLeave?.(); else zoom();
   }));
+  // Match Type: the menu (one open at a time; a tap anywhere else closes it) and the type picked.
+  const menus = (show) => el.querySelectorAll('.cs-menu').forEach((m) => { m.hidden = !show; });
+  const setMode = (k) => {
+    mode = k;
+    el.querySelectorAll('.cs-modeb b').forEach((n) => { n.textContent = typeName(k); });
+    el.querySelectorAll('[data-mode]').forEach((n) => n.classList.toggle('on', n.dataset.mode === k));
+  };
+  setMode(mode);
+  el.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+    if (b.disabled) return;
+    setMode(b.dataset.mode);
+    menus(false);
+    onMode?.(mode);
+  }));
+  el.addEventListener('click', (e) => { if (!e.target.closest('.cs-mode')) menus(false); });
+  el.setMode = setMode;
   // The lobby: { link, text } shows it (the QR code of link, text above the row); null puts the buttons back.
   el.lobby = (st) => {
     el.classList.toggle('cs-inlobby', !!st);
     el.querySelectorAll('.cs-lobby').forEach((n) => { n.hidden = !st; });
-    if (!st) { link = ''; el.querySelector('.cs-qrbig')?.remove(); render(); return; }
+    if (!st) { link = ''; menus(false); el.querySelector('.cs-qrbig')?.remove(); render(); return; }
     el.querySelectorAll('.cs-lstat').forEach((n) => { if (n.textContent !== st.text) n.textContent = st.text; });
     if (st.link !== link) {
       link = st.link;

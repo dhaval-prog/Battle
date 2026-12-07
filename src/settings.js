@@ -13,7 +13,7 @@ const KEY = 'battle.settings';
 // character: the player's body, 'cyborg' | 'sayan' | 'nini'; lookSens: turning speed (1 = as before);
 // lookAccel: on phones, quick flicks turn further than slow drags (ui/touchmath.js); scopeSens: turning speed
 // looking down the 4x scope (share of the normal speed; null = matched to the zoom, see SCOPE_MATCH).
-// bots: how many CPU soldiers come for you (0, none, to 3).
+// bots: how many CPU soldiers come for you (0, none, to 3). name: your name online.
 // The 4x scope's sensitivity until the player sets their own (scopeSens: null): the aim sensitivity times this.
 export const SCOPE_MATCH = 0.45;
 const defaults = { graphics: 'high', resolution: 'auto', camera: 'pubg', buttonLook: true, dodgeSplit: false, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
@@ -29,6 +29,9 @@ if (!Array.isArray(settings.layouts) || settings.layouts.length !== 3) settings.
 settings.slot = Math.min(2, Math.max(0, settings.slot | 0));
 // The cyborg is the new default body: everyone starts as it once (the character screen changes it).
 if (!settings.char2) { settings.character = 'cyborg'; settings.char2 = true; }
+// Your name online (Settings > Name): to begin with a random 4-digit number and _User, e.g. 4821_User.
+export const cleanName = (s) => String(s ?? '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 16);
+if (!cleanName(settings.name)) { settings.name = `${1000 + Math.floor(Math.random() * 9000)}_User`; saveSettings(); }
 // The classic (PUBG-style) camera is new: everyone starts on it once.
 if (!settings.cam2) { settings.camera = 'pubg'; settings.cam2 = true; }
 // The old "Left fire button: Off" switch is now "hidden" in each layout.

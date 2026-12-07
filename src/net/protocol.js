@@ -18,7 +18,10 @@
 //  server -> client
 //   { t: 'welcome', id, name, spawn: [x, z], room, players: [[id, name, body], ...] }
 //   { t: 'full' }                                  the room has MAX_PLAYERS already
-//   { t: 'join', id, name, body } / { t: 'leave', id }
+//   { t: 'join', id, name, body, match } / { t: 'leave', id }
+//   welcome and join carry match: { mode, in (ms to its start), left (ms to its end), start, end (server clock) } or null;
+//   welcome's players are [id, name, body, kills]
+//   { t: 'over', why: 'time' | 'alone', board: [[id, name, kills], ...] }   the match ended (most kills first)
 //   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive], ...] }   SNAP_HZ times a second
 //   { t: 'shot', id, from, dir, end, gun }         someone else fired (for the flash, the tracer, the sound)
 //   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
@@ -32,6 +35,11 @@
 export const MAX_PLAYERS = 20;
 // The bodies a player can play as (the character screen); each player's goes with their join, so the others see it.
 export const BODIES = ['cyborg', 'sayan', 'nini'];
+// Match types (the lobby's Match Type; the room takes its first player's). Only 'time' is playable yet: a match
+// of `ms` that starts `lobby` ms after a second player is in (the lobby's countdown); whoever has the most kills
+// wins. It also ends when only one player is left.
+export const MODES = { time: { ms: 6 * 60 * 1000 }, '2v2': null, '4v4': null, br10: null, br15: null };
+export const MATCH_LOBBY_MS = 3000;
 export const SEND_HZ = 20; // client state messages a second
 export const SNAP_HZ = 20; // server snapshots a second
 export const INTERP_MS = 100; // other players are shown this far in the past, eased between snapshots

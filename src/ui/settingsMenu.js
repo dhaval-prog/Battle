@@ -1,6 +1,6 @@
 // Gear button (top right) + settings sheet. Changing graphics reloads the
 // page so the right model and renderer setup are used from the start.
-import { settings, saveSettings, SCOPE_MATCH } from '../settings.js';
+import { settings, saveSettings, SCOPE_MATCH, cleanName } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
 export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolution } = {}) {
@@ -12,6 +12,14 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
   const recommended = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window ? 'medium' : 'high';
   for (const o of opts) if (o.dataset.graphics === recommended) o.querySelector('small')?.insertAdjacentHTML('afterbegin', '<b class="rec">Recommended for this device</b>');
   mark();
+
+  // Your name online: saved as you type (cleaned the way the server cleans it); empty puts the old one back.
+  const nameIn = sheet.querySelector('#nameInput');
+  nameIn.value = settings.name;
+  nameIn.addEventListener('input', () => { const n = cleanName(nameIn.value); if (n) { settings.name = n; saveSettings(); } });
+  nameIn.addEventListener('change', () => { nameIn.value = settings.name; });
+  nameIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') nameIn.blur(); }); // (typing isn't playing)
+  nameIn.addEventListener('keyup', (e) => e.stopPropagation());
 
   const open = (show) => {
     sheet.classList.toggle('hidden', !show);

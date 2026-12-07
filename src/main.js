@@ -37,8 +37,9 @@ import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
-import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES } from './net/protocol.js';
+import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
+import { showResults } from './ui/results.js';
 import { MP_SERVER } from './net/config.js';
 import { showCharacterSelect } from './ui/charSelect.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
@@ -248,6 +249,7 @@ const onlineNext = sessionStorage.getItem(ONLINE_KEY) === '1';
 sessionStorage.removeItem(ONLINE_KEY);
 // ?room=CODE in the address (an invite link) joins that room: in the lobby on the character screen.
 const ROOM_AT_START = (new URLSearchParams(location.search).get('room') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 16).toUpperCase() || null;
+let matchMode = 'time'; // (the lobby's Match Type)
 let charSel = null, resolveDeploy = null, pendingRoom = ROOM_AT_START ?? (onlineNext ? newRoomCode() : null);
 const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise((resolve) => {
   resolveDeploy = resolve;
@@ -262,6 +264,8 @@ function openCharSelect() {
   if (charSel?.isConnected && !charSel.classList.contains('cs-out')) return charSel;
   charSel = showCharacterSelect({
     equipped: settings.character,
+    mode: matchMode,
+    onMode: (k) => { matchMode = k; },
     onSettings: () => document.getElementById('settingsBtn').click(),
     onOnline(key) {
       if (key === settings.character) { goOnline(newRoomCode()); return; }
@@ -2717,7 +2721,7 @@ function startOnline(code) {
   if (online || !hero) return;
   if (!SERVER) { toast('Online play isn’t switched on yet: the multiplayer server isn’t set up.', 5000); return; }
   if (ctl?.sky) endDrop(true); // (going online from the drop: online, the server puts you down)
-  online = new Online({ server: SERVER, room: code, name: settings.name || '', body: BODY, onMessage: netMessage, onStatus: (s) => { onlineStatus = s; } });
+  online = new Online({ server: SERVER, room: code, name: settings.name || '', body: BODY, mode: matchMode, onMessage: netMessage, onStatus: (s) => { onlineStatus = s; } });
   setEnemyCount(0);
   const u = new URL(location.href);
   u.searchParams.set('room', online.room);
@@ -2786,12 +2790,52 @@ function leaveOnline() {
   for (const r of remotes.values()) r.dispose(scene);
   remotes.clear();
   onlineEl.classList.add('hidden');
+  matchEl.classList.add('hidden');
   document.body.classList.remove('online');
   const u = new URL(location.href);
   u.searchParams.delete('room');
   history.replaceState(null, '', u);
-  setEnemyCount(settings.bots);
+  if (!matchDone) setEnemyCount(settings.bots);
   if (ctl.dead) respawn();
+}
+// ---- the match (online): time left, players in the room and your kills on screen; the results at the end ----
+const matchEl = document.getElementById('matchHud');
+const matchOut = Object.fromEntries([...matchEl.querySelectorAll('[data-m]')].map((n) => [n.dataset.m, n]));
+let matchDone = false; // the results are up (Home goes back to the home page)
+const clockText = (ms) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function updateMatchHud() {
+  const show = !!online && mode === 'play' && !matchDone;
+  matchEl.classList.toggle('hidden', !show);
+  if (!show) return;
+  const left = online.timeLeft;
+  matchOut.time.textContent = clockText(left ?? MODES.time.ms);
+  matchEl.classList.toggle('low', left !== null && left < 30000);
+  matchOut.players.textContent = online.connected ? online.names.size : '–';
+  matchOut.kills.textContent = online.kills.get(online.id) ?? 0;
+}
+// Home: back to the home page (the character screen), out of the room.
+function goHome() {
+  const u = new URL(location.origin + location.pathname), sv = new URLSearchParams(location.search).get('server');
+  if (sv) u.searchParams.set('server', sv); // (a test server stays)
+  location.href = u.href;
+}
+// The match is over for you (time up, the last one left, or you left): out of the room, and the table.
+function endMatch({ title, note = '', rows }) {
+  if (matchDone) return;
+  matchDone = true;
+  matchEl.classList.add('hidden');
+  document.getElementById('settings').classList.add('hidden');
+  leaveOnline();
+  setMode('viewer');
+  document.getElementById('panel').classList.add('hidden');
+  showResults({ title, note, rows, onHome: goHome });
+}
+const winnerNote = (rows) => (rows[0]?.kills > 0 ? `${rows[0].name} wins with ${rows[0].kills} kill${rows[0].kills > 1 ? 's' : ''}` : 'Nobody scored a kill');
+// Leave (Settings, in a match): the table as it stands, then Home.
+function leaveMatch() {
+  if (inLobby() || !online) { leaveOnline(); return; }
+  const rows = online.board();
+  endMatch({ title: 'You left the match', note: winnerNote(rows), rows });
 }
 let onlineStatus = 'Connecting…', infoT = 0;
 const nameOf = (id) => (id === online?.id ? 'You' : online?.names.get(id) ?? 'Someone');
@@ -2821,7 +2865,13 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; checkMap(); placeAt(m.spawn); if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': online.serverMap = m.map ?? null; checkMap(); placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'over': {
+      if (inLobby()) break; // (someone left during the lobby's countdown: keep waiting for players)
+      const rows = m.board.map(([id, name, kills]) => ({ name, kills, me: id === me }));
+      endMatch(m.why === 'alone' ? { title: 'Match over', note: `Everyone else left · ${winnerNote(rows)}`, rows } : { title: 'Time’s up!', note: winnerNote(rows), rows });
+      break;
+    }
     case 'full': toast('That room is full (20 players). Try another.', 5000); leaveOnline(); break;
     case 'lost': toast('Lost the connection to the server.', 5000); leaveOnline(); break;
     case 'join': if (m.id !== me) toast(`${m.name} joined`, 2000); break;
@@ -2894,12 +2944,13 @@ function updateOnline(dt) {
   if (infoT <= 0) {
     infoT = 0.5;
     onlineInfo.textContent = online.connected ? `Room ${online.room} · ${remotes.size + 1} player${remotes.size ? 's' : ''} · ${Math.round(online.rtt)} ms` : onlineStatus;
+    updateMatchHud();
   }
   if (inLobby()) updateLobby();
 }
 document.getElementById('onlineBtn').addEventListener('click', () => goOnline(newRoomCode()));
 onlineEl.querySelector('[data-o="invite"]').addEventListener('click', inviteRoom);
-onlineEl.querySelector('[data-o="leave"]').addEventListener('click', leaveOnline);
+onlineEl.querySelector('[data-o="leave"]').addEventListener('click', leaveMatch);
 
 // ---- the device test (?bench; perf/bench.js) --------------------------------------------------------------
 let bench = null;
