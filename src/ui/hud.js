@@ -139,17 +139,19 @@ export function createHud() {
 
       // Inventory: the gun in the hands is picked out; a gun's count is all its rounds (magazine and carried).
       if (inv && s.inv) {
-        for (const g of ['tommy', 'pistol']) {
-          const el = slots[g];
-          const a = g === v.gun ? v : v.stash?.[g] ?? GUN_AMMO[g];
-          text(`[data-ammo="${g}"]`, String(a.mag + a.reserve));
-          el.classList.toggle('sel', s.inv.hand === g);
-          el.classList.toggle('gone', !s.inv.has(g) && s.inv.jet !== g);
-          // The jetpack in this gun's slot (the gun put down for it): its picture and fuel.
-          el.classList.toggle('jet', s.inv.jet === g);
-          if (s.inv.jet === g) { el.querySelector('.jfuel .fuel').style.strokeDashoffset = (100 - s.inv.fuel * 100).toFixed(1); el.classList.toggle('jlow', s.inv.fuel < 0.25); }
-          el.classList.toggle('dry', a.mag + a.reserve === 0);
-          if (g === v.gun) el.classList.toggle('low', v.mag > 0 && v.mag <= v.magSize * 0.3);
+        // The two weapon slots: either gun (or the jetpack) in each.
+        for (let i = 0; i < 2; i++) {
+          const el = slots[i], g = s.inv.slots[i], gun = g === 'tommy' || g === 'pistol', jet = g === 'jet';
+          if (el.dataset.gun !== (gun ? g : '')) { el.dataset.gun = gun ? g : ''; el.dataset.rar = g === 'tommy' ? 'epic' : g === 'pistol' ? 'rare' : jet ? 'common' : 'common'; }
+          const a = gun ? v.ammo('s' + i, g) : null;
+          text(`[data-ammo="${i}"]`, a ? String(a.mag + a.reserve) : '');
+          el.classList.toggle('sel', gun && s.inv.hand === i);
+          el.classList.toggle('gone', !g);
+          // The jetpack in this slot: its picture and fuel.
+          el.classList.toggle('jet', jet);
+          if (jet) { el.querySelector('.jfuel .fuel').style.strokeDashoffset = (100 - s.inv.fuel * 100).toFixed(1); el.classList.toggle('jlow', s.inv.fuel < 0.25); }
+          el.classList.toggle('dry', !!a && a.mag + a.reserve === 0);
+          el.classList.toggle('low', !!a && 's' + i === v.key && v.mag > 0 && v.mag <= v.magSize * 0.3);
         }
         slots.grenade.classList.toggle('dry', v.grenades === 0);
         slots.grenade.classList.toggle('sel', s.cook != null);

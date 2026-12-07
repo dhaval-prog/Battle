@@ -751,8 +751,8 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && e.code === 'KeyV') swapSight();
   if (!keys.has(e.code) && e.code === 'KeyT') switchShoulder();
   if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
-  if (!keys.has(e.code) && e.code === 'Digit1') gunTap('tommy');
-  if (!keys.has(e.code) && e.code === 'Digit2') gunTap('pistol');
+  if (!keys.has(e.code) && e.code === 'Digit1') slotTap(0);
+  if (!keys.has(e.code) && e.code === 'Digit2') slotTap(1);
   if (!keys.has(e.code) && e.code === 'Digit3') changeGun(); // the other gun
   if (PEEK_KEYS[e.code] && !keys.has(e.code)) {
     const d = PEEK_KEYS[e.code];
@@ -1064,7 +1064,7 @@ for (const el of document.querySelectorAll('#inv .slot')) {
     if (!ctl || ctl.dead || paused || mode !== 'play') return;
     lastButtonTouch = performance.now();
     if (k === 'heal') toggleHeal();
-    else if (k !== 'grenade' && !gunTap(k)) return;
+    else if (k !== 'grenade' && !slotTap(+k)) return;
     el.classList.remove('tapped'); void el.offsetWidth; el.classList.add('tapped');
     buzz(10);
   };
@@ -1074,7 +1074,7 @@ for (const el of document.querySelectorAll('#inv .slot')) {
     if (!f.on || f.done) return;
     const held = (performance.now() - f.t0) / 1000;
     el.classList.toggle('lift', held > FLICK.hold);
-    if (held > FLICK.hold && f.y0 - y > FLICK.up) { f.done = true; el.classList.remove('lift'); dropSlot(k); }
+    if (held > FLICK.hold && f.y0 - y > FLICK.up) { f.done = true; el.classList.remove('lift'); dropSlot(k === 'grenade' || k === 'heal' ? k : +k); }
   };
   const up = () => { if (!f.on) return; f.on = false; el.classList.remove('lift'); if (!f.done && performance.now() - f.t0 < FLICK.hold * 1000) go(); };
   el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); const t = e.changedTouches[0]; down(t.clientY, t.identifier); }, { passive: false });
@@ -1094,14 +1094,24 @@ function dropSlot(k) {
     if (k === 'heal' && ctl.healing) toggleHeal();
     vitals[give] = 0;
     gearDrops.drop(give, n);
-  } else if (jetSlot === k && gearDrops.worn.jetpack) {
-    gearDrops.takeOff('jetpack');
-    jetSlot = null;
+  } else if (inv.s[k] === 'jet') {
+    if (gearDrops.worn.jetpack) gearDrops.takeOff('jetpack');
+    inv.s[k] = null;
   } else {
-    if (hero.gunPlace(k) === 'ground') return false;
+    const g = inv.s[k];
+    if (!isGun(g)) return false;
     ctl.input.aim = ctl.input.fire = false;
-    if (!hero.dropGun(k)) return false;
-    gearDrops.drop(k);
+    if (k === inv.a) {
+      if (!hero.dropGun(g)) return false;
+      inv.a = null;
+      inv.s[k] = null;
+      const o = inv.s.findIndex(isGun);
+      if (o >= 0) gunIn(o); // (the other gun into the hands)
+    } else {
+      inv.s[k] = null;
+      invSync();
+    }
+    gearDrops.drop(g);
   }
   play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
   buzz(20);
@@ -1207,30 +1217,41 @@ const vitals = new Vitals();
 const hud = createHud();
 let gearDrops = null; // helmets and armour on the ground (world/gearDrops.js)
 let jetFx = 0; // the jetpack's flames, easing after the thrust (0-1)
-// The jetpack takes an inventory slot: picking it up puts the gun in the hands down on the ground, and the
-// jetpack sits in that gun's slot (jetSlot: its name). Picking the gun up again gives it back to its slot and
-// puts the jetpack down in its place. (Not while busy: reloading, bandaging, throwing, putting a gun away.)
-let jetSlot = null;
+// Picking up. A gun goes into an empty weapon slot (into the hands if they're empty); with both slots full it
+// takes the place of the gun in the hands, which goes down on the ground. The jetpack takes a weapon slot the
+// same way, so with it on you can still carry (and fire) a gun from the other slot, flying too.
+// (Not while busy: reloading, bandaging, throwing, putting a gun away.)
 function jetSwap(def) {
   // Grenades and bandages: added to what you carry.
   if (def.kind === 'supply') { vitals[def.give] += def.n; play('click', { volume: 0.4, rate: 1.1, wet: 0.05, echo: 0 }); buzz(15); return true; }
   if (def.kind !== 'jetpack' && def.kind !== 'gun') return true;
-  if (!ctl || ctl.dead || ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
-  if (def.kind === 'jetpack') {
-    const g = hero.rifle.userData.gun; // the hands' slot (empty if that gun is already on the ground)
-    if (!hero.rifleGone) {
-      ctl.input.aim = ctl.input.fire = false;
-      if (!hero.dropGun(g)) return false;
-      gearDrops.drop(g);
-      play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
+  if (busyHands()) return false;
+  const item = def.kind === 'jetpack' ? 'jet' : def.id;
+  let i = inv.s.indexOf(null);
+  if (i < 0) {
+    // Both slots full: the gun in the hands makes room (or, with none in them, the gun slot).
+    i = inv.a ?? inv.s.findIndex(isGun);
+    if (i < 0) return false;
+    const old = inv.s[i];
+    if (i === inv.a && old === item) { gearDrops.drop(old); vitals.fresh('s' + i, item); play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 }); return true; }
+    ctl.input.aim = ctl.input.fire = false;
+    if (i === inv.a) {
+      if (!hero.dropGun(old)) return false;
+      inv.a = null;
     }
-    jetSlot = g;
+    inv.s[i] = null;
+    gearDrops.drop(old);
+    invSync();
+    play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
+  }
+  inv.s[i] = item;
+  if (item === 'jet') {
+    if (inv.a === null) { const o = inv.s.findIndex(isGun); if (o >= 0) gunIn(o); } // (the other slot's gun into the hands)
     return true;
   }
-  if (!hero.returnGun(def.id)) return false; // (the gun back where it was: in the hands, or put away)
-  // Hands empty and it went on the back (the start of a match): into the hands with it.
-  if (hero.rifleGone && hero.backGun?.userData.gun === def.id && !(gearDrops.worn.jetpack && jetSlot === hero.rifle.userData.gun)) hero.swapGuns();
-  if (def.id === jetSlot) { if (gearDrops.worn.jetpack) gearDrops.takeOff('jetpack'); jetSlot = null; }
+  vitals.fresh('s' + i, item);
+  if (inv.a === null) gunIn(i);
+  else invSync();
   play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 });
   return true;
 }
@@ -1437,30 +1458,65 @@ function toggleHeal() {
 // ---- the guns: one in the hands, the other put away (Change gun, or 1 / 2 / 3) --------------------
 // Nothing in the hands, but a gun to take: Fire takes it out.
 const handsEmpty = () => (hero.holstered && !hero.rifleGone) || (hero.rifleGone && hero.hasBackGun);
-// A gun by name: the one of the hands is put away or comes out; the other one is swapped in (the
-// one in the hands is put away).
-function gunTap(name) {
+// The two weapon slots (inv.s): each holds nothing (null), a gun ('tommy' / 'pistol', two of the same too) or
+// the jetpack ('jet'). inv.a: the slot whose gun is the hands' gun (drawn, or slung on the back with the hands
+// empty); null with no gun at all. The body has one model of each gun: hero.rifle the hands' one, hero.backGun
+// the other, carried (and hidden: put away) when the other slot holds the other kind of gun. A second gun of the
+// same kind needs no model of its own (it's put away): changing to it only changes the rounds (vitals, per slot).
+const inv = { s: ['tommy', 'pistol'], a: 0 };
+const isGun = (x) => x === 'tommy' || x === 'pistol';
+const busyHands = () => !ctl || ctl.dead || ctl.busy || ctl.reloading || ctl.healing || gren.active;
+// The body's second gun carried or not, to match the slots.
+function invSync() {
+  const a = inv.a, o = a === null ? null : 1 - a;
+  hero.setBackCarried(a !== null && isGun(inv.s[o]) && inv.s[o] !== inv.s[a]);
+}
+// With the hands' slot empty, the gun of slot i into the hands (from the back, or straight in).
+function gunIn(i) {
+  const g = inv.s[i];
+  if (!isGun(g) || inv.a !== null) return false;
+  if (hero.rifle.userData.gun === g) { if (!hero.setRifleCarried(true)) return false; }
+  else { hero.setBackCarried(true); if (!hero.swapGuns()) { hero.setBackCarried(false); return false; } }
+  inv.a = i;
+  invSync();
+  syncGun();
+  return true;
+}
+// Weapon slot i tapped (or 1 / 2): its gun into the hands (the one in them is put away), or, already the
+// hands' gun, put away / taken out.
+function slotTap(i) {
   if (!ctl || ctl.dead || mode !== 'play') return false;
-  const at = hero.gunPlace(name);
-  if (at === 'hand') return toggleHolster();
-  if (at !== 'back') return false; // ('back': the second gun, put away)
-  if (ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
+  const g = inv.s[i];
+  if (!isGun(g)) return false;
+  if (inv.a === i) return toggleHolster();
+  if (inv.a === null) return gunIn(i);
+  if (busyHands()) return false;
   ctl.input.aim = false;
   ctl.input.fire = false;
-  if (!hero.swapGuns()) return false;
+  if (g !== inv.s[inv.a]) {
+    if (!hero.hasBackGun) invSync();
+    if (!hero.swapGuns()) return false;
+  } else if (hero.holstered) hero.holster(false); // (the same kind of gun: only its rounds change)
+  inv.a = i;
+  invSync();
   syncGun();
   play('click', { volume: 0.4, rate: 0.75, wet: 0.05, echo: 0 });
   buzz(12);
   return true;
 }
-// The Change gun button (and 3): the other gun into the hands.
+// A gun by name (tests, tools): the slot holding it (the hands' one first).
+function gunTap(name) {
+  const i = inv.a !== null && inv.s[inv.a] === name ? inv.a : inv.s.indexOf(name);
+  return i >= 0 && slotTap(i);
+}
+// The Change gun button (and 3): the other slot's gun into the hands.
 function changeGun() {
-  const other = hero?.backGun?.userData.gun;
-  return other && hero.hasBackGun ? gunTap(other) : toggleHolster();
+  const o = inv.a === null ? null : 1 - inv.a;
+  return o !== null && isGun(inv.s[o]) ? slotTap(o) : toggleHolster();
 }
 function toggleHolster() {
   if (!ctl || ctl.dead || mode !== 'play') return false;
-  if (hero.rifleGone) return hero.hasBackGun ? gunTap(hero.backGun.userData.gun) : false;
+  if (hero.rifleGone) { const i = inv.s.findIndex(isGun); return i >= 0 && gunIn(i); }
   if (hero.armed) {
     if (ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
     ctl.input.aim = false;
@@ -1474,6 +1530,8 @@ function toggleHolster() {
 
 // ---- the drop at the start of a match (world/skydrop.js, controller sky) ---------------------------------
 let skyCam = 0; // how much further back the camera is in the drop (eased)
+let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
+const DODGE_CAM = { back: 1.5, up: -0.75 }; // m (down: the body is low, so the view looks lower to keep it in the middle)
 const skyBtn = document.getElementById('skyBtn');
 const skyAltEl = document.getElementById('skyAlt'), skyAlt = skyAltEl.querySelector('b');
 // The Jump-out button goes where the Jump button is (on a phone; on a desktop bottom right).
@@ -1489,7 +1547,8 @@ function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
   for (const g of ['tommy', 'pistol']) hero.dropGun(g);
   hero.rifleHand = 'holster';
-  jetSlot = null;
+  inv.s = [null, null]; inv.a = null;
+  hero.setBackCarried(false);
   vitals.reset();
   vitals.grenades = vitals.bandages = 0;
   gunInHands = null;
@@ -1986,7 +2045,9 @@ function updatePlay(dt) {
   const sp = ctl.sky?.phase;
   const diveK = sp === 'fall' ? ctl.sky.dive : 0;
   skyCam += ((sp === 'plane' ? 7 : sp === 'fall' ? 3.4 - diveK * 0.9 : sp === 'roll' ? 2.2 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam; // lying down: a little further back, to see over the body
+  // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
+  dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -1994,7 +2055,7 @@ function updatePlay(dt) {
   // Lower crouched, and close to the ground lying down (eased, so getting down and up is smooth).
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
-  pivot.copy(focus).y += 1.68 - stanceDrop + camUp;
+  pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up;
   if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 0.8;
   // (From where the body is now, after this frame's move: falling 20-30 m/s, last frame's would leave it behind.)
   else if (sp === 'fall') pivot.copy(hero.root.position).y += 1.1; // (the body in the middle)
@@ -2048,6 +2109,8 @@ function updatePlay(dt) {
     jetBtn.classList.toggle('low', ctl.fuel < 0.25);
     jetBtn.classList.toggle('burn', jetFx > 0.1);
   } else jetTouch = false;
+  // (the jetpack taken off some other way: its slot is free)
+  if (!gearDrops?.worn.jetpack) { const j = inv.s.indexOf('jet'); if (j >= 0) inv.s[j] = null; }
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
@@ -2058,7 +2121,7 @@ function updatePlay(dt) {
     proneOn: ctl.prone,
     peek,
     healAdd: HEAL_HP,
-    inv: { hand: hero.holstered || hero.rifleGone ? null : hero.rifle.userData.gun, has: (g) => hero.gunPlace(g) !== 'ground', jet: gearDrops?.worn.jetpack ? jetSlot : null, fuel: ctl.fuel },
+    inv: { hand: hero.holstered || hero.rifleGone ? null : inv.a, slots: inv.s, fuel: ctl.fuel },
   });
   actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);
 }
@@ -2077,12 +2140,12 @@ const GUNS = {
 };
 const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.tommy;
 // Keep the ammo, fire rate and sight in step with the gun in the hands.
-let gunInHands = null; // (null: set on the first frame)
+let gunInHands = null, gunKey = null; // (null: set on the first frame)
 function syncGun() {
-  const g = GUNS[hero.rifle.userData.gun] ? hero.rifle.userData.gun : 'tommy';
-  if (g === gunInHands) return;
-  gunInHands = g;
-  vitals.useGun(g);
+  const g = GUNS[hero.rifle.userData.gun] ? hero.rifle.userData.gun : 'tommy', key = 's' + (inv.a ?? 0);
+  if (g === gunInHands && key === gunKey) return;
+  gunInHands = g; gunKey = key;
+  vitals.useGun(g, key);
   ctl.fireInterval = GUNS[g].interval;
 }
 // How far a shot is thrown off the aim (radians): more on the move and in a long burst, less aimed,
@@ -2482,4 +2545,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get gearDrops() { return gearDrops; }, dropSlot, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { get gearDrops() { return gearDrops; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

@@ -1319,6 +1319,8 @@ export class Character {
     this._poseBackGun();
   }
   get hasBackGun() { return !!this._backHas; }
+  // The second gun carried (put away) or not (the inventory decides: main.js).
+  setBackCarried(on) { on = !!on && !!this.backGun?.children.length; if (on === !!this._backHas) return; this._backHas = on; this._poseBackGun(); }
 
   // ---- two guns: one in the hands (or put away with the hands empty), the other put away ----
   // `this.rifle` is the gun of the hands slot, `this.backGun` the other one;
