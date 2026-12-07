@@ -48,10 +48,14 @@ const DROP = /fur_shell|^tv_unit_(screw|smudge|chip)|^tv_unit_drawer(_cavity|_ha
 // What stops players and shots at the furniture: plain boxes (room metres: x0 y0 z0 x1 y1 z1), not the detailed
 // meshes. One invisible mesh, collide_furniture (main.js hides it; the furniture's own meshes are only seen).
 // The TV's screen is the one exception: a pane of glass in front of the panel's box (it breaks).
+// Pieces moved from where the export has them (room metres, world x y z): the pillow on the back sofa stood
+// forward off the back cushions it leaned on, and along from the arm, leaving a way through behind
+// it along the seat (about 0.8 m wide in the game), in at one end and out at the other.
+const MOVE = { sofa_back_pillow_0: [-0.1, 0, 0.15] };
 const COLLIDE = [
   // The sofa along the back wall: base, seat, back (frame and cushions), arms, the cushion on the seat.
   [-2.381, 0, -2.112, 0.2, 0.271, -1.276], [-2.198, 0.259, -1.951, 0.018, 0.425, -1.28], [-2.201, 0.256, -2.123, 0.023, 0.864, -1.71],
-  [-2.396, 0, -2.14, -2.185, 0.6, -1.254], [0.004, 0, -2.137, 0.216, 0.597, -1.253], [-0.466, 0.425, -1.757, -0.012, 0.837, -1.453],
+  [-2.396, 0, -2.14, -2.185, 0.6, -1.254], [0.004, 0, -2.137, 0.216, 0.597, -1.253], [-0.466 - 0.1, 0.425, -1.757 + 0.15, -0.012 - 0.1, 0.837, -1.453 + 0.15],
   // The sofa along the left wall.
   [-2.353, 0, -1.192, -1.418, 0.273, 1.691], [-2.193, 0.259, -1.006, -1.419, 0.428, 1.505], [-2.361, 0.259, -1.013, -1.945, 0.866, 1.512],
   [-2.38, 0, 1.495, -1.39, 0.597, 1.707], [-2.379, 0, -1.206, -1.391, 0.597, -0.994], [-1.98, 0.428, 0.64, -1.68, 0.859, 1.562],
@@ -89,7 +93,8 @@ const furnitureNodes = root.listNodes().filter((n) => n.getMesh() && groupOf(n.g
 for (const n of furnitureNodes) {
   const name = n.getName(), group = groupOf(name);
   if (!DROP.test(name)) {
-    const wm = n.getWorldMatrix();
+    const wm = [...n.getWorldMatrix()];
+    if (MOVE[name]) for (let k = 0; k < 3; k++) wm[12 + k] += MOVE[name][k];
     for (const p of n.getMesh().listPrimitives()) {
       const mat = p.getMaterial()?.getName();
       if (!mat || mat === 'hidden') continue;

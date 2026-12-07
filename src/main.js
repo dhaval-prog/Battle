@@ -2087,6 +2087,7 @@ const pivot = new THREE.Vector3();
 const aimRay = new THREE.Vector3();
 const orbitCentre = new THREE.Vector3(), aimFromCam = new THREE.Vector3(), camDir = new THREE.Vector3();
 const aimPoint = new THREE.Vector3();
+const AIM_POSE = { near: 6, ease: 25 }, _poseAt = new THREE.Vector3(), _poseDir = new THREE.Vector3(); // (the body's aim: see below)
 const aimFrom = new THREE.Vector3();
 let sideOffset = 0;
 let camUp = 0; // how far above the head the camera's pivot is (eased)
@@ -2258,7 +2259,14 @@ function updatePlay(dt) {
   // Where the crosshair points: the ground, or far away into the sky (seen
   // from the eye behind the sight when aiming through it).
   rayTarget(aimPoint, rayFrom.lerpVectors(aimFromCam, lastEye, ads), aimRay.copy(lookDir));
-  hero.aimDir = (hero.aimDir || new THREE.Vector3()).copy(aimPoint).sub(hero.rifle.getWorldPosition(aimFrom)).normalize();
+  // The body aims along the crosshair's line at a point at least AIM_POSE.near away: with the crosshair on
+  // something right in front (a sofa cushion a metre off), aiming at the hit itself bent the body back and up,
+  // and as the crosshair slid on and off its edge the aim jumped between it and the far wall, so the body
+  // shook. Eased a little too. (The shot itself still goes to aimPoint.)
+  const poseAt = rayFrom.distanceTo(aimPoint) < AIM_POSE.near ? _poseAt.copy(rayFrom).addScaledVector(aimRay, AIM_POSE.near) : aimPoint;
+  _poseDir.copy(poseAt).sub(hero.rifle.getWorldPosition(aimFrom)).normalize();
+  if (!hero.aimDir) hero.aimDir = _poseDir.clone();
+  else hero.aimDir.lerp(_poseDir, 1 - Math.exp(-AIM_POSE.ease * dt)).normalize();
   if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
   updateGrenadeAim(dt);
   const up = hero.upper;
