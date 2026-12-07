@@ -74,7 +74,7 @@ body:has(#charSelect) #settings { z-index: 110; }
 .cs-cta { background: #fff !important; color: var(--btn) !important; font: italic 900 24px/1.4 'Saira Condensed', sans-serif !important; letter-spacing: .04em;
   box-shadow: 6px 6px 0 rgba(0,0,0,.35); transition: transform .15s, color .6s; white-space: nowrap; }
 .cs-cta.pulse { animation: csPulse 1.8s ease-in-out infinite; }
-#charSelect .cs-desk .cs-cta { position: absolute; right: 28px; top: 492px; padding: 4px 34px; text-align: center; transform: skewX(-8deg); }
+#charSelect .cs-desk .cs-cta { position: absolute; right: 28px; top: 458px; padding: 4px 34px; text-align: center; transform: skewX(-8deg); }
 .cs-desk .cs-cta:hover { transform: skewX(-8deg) translateY(-3px); }
 .cs-desk .cs-cta:active { transform: skewX(-8deg) translateY(2px); }
 
@@ -158,11 +158,11 @@ body:has(#charSelect) #settings { z-index: 110; }
 /* Play online: a second, quieter button beside Deploy (to its left). */
 .cs-online { background: rgba(0,0,0,.28) !important; color: #fff !important; border: 2px solid rgba(255,255,255,.85) !important; font: italic 800 18px/1.4 'Saira Condensed', sans-serif !important; letter-spacing: .04em; cursor: pointer; }
 .cs-online[hidden] { display: none !important; }
-#charSelect .cs-desk .cs-online { position: absolute; right: 182px; top: 497px; padding: 4px 24px; transform: skewX(-8deg); }
+#charSelect .cs-desk .cs-online { position: absolute; right: 182px; top: 463px; padding: 4px 24px; transform: skewX(-8deg); }
 .cs-desk .cs-online:hover { transform: skewX(-8deg) translateY(-2px); background: rgba(0,0,0,.4) !important; }
 #charSelect .cs-mob .cs-mfoot:has(.cs-online:not([hidden])) { display: flex; gap: 10px; }
-#charSelect .cs-mob .cs-online { flex: 0 0 42%; height: 54px; text-align: center; font-size: 18px !important; }
-#charSelect .cs-mob .cs-mfoot .cs-cta { flex: 1; }
+#charSelect .cs-mob .cs-online { flex: 1 1 0; min-width: 0; height: 54px; padding: 0 4px; text-align: center; font-size: 16px !important; }
+#charSelect .cs-mob .cs-mfoot .cs-cta { flex: 1.15 1 0; min-width: 0; }
 /* The online lobby (Play online): a status line, then Scan QR · QR code · Invite · Leave in one row. */
 #charSelect.cs-inlobby .cs-cta, #charSelect.cs-inlobby .cs-online { display: none !important; }
 .cs-lobby[hidden] { display: none !important; }
@@ -179,7 +179,7 @@ body:has(#charSelect) #settings { z-index: 110; }
 .cs-qr svg { display: block; width: 100%; height: 100%; }
 .cs-qr i { display: block; width: 100%; height: 100%; background: repeating-linear-gradient(45deg,#eee 0 6px,#ddd 6px 12px); animation: csWait 1s linear infinite; }
 @keyframes csWait { to { background-position: 17px 0; } }
-#charSelect .cs-desk .cs-lobby { position: absolute; right: 28px; top: 462px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+#charSelect .cs-desk .cs-lobby { position: absolute; right: 28px; top: 428px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 #charSelect .cs-desk .cs-qr { width: 66px; height: 66px; }
 #charSelect .cs-desk .cs-lb { height: 44px; }
 #charSelect .cs-desk .cs-lb { transform: skewX(-8deg); }
@@ -217,3 +217,20 @@ body:has(#charSelect) #settings { z-index: 110; }
 #charSelect .cs-mob .cs-mode { align-self: stretch; }
 #charSelect .cs-mob .cs-modeb { width: 100%; justify-content: center; height: 34px; }
 #charSelect .cs-mob .cs-menu { left: 0; right: 0; width: auto; }
+/* Join room (beside Play online): left of it on desktop. Its box: Scan QR, or the room code and Join. */
+#charSelect .cs-desk .cs-online.cs-join { right: 352px; }
+#charSelect .cs-mob .cs-mfoot:has(.cs-online:not([hidden])) { gap: 8px; }
+.cs-joinbox { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; background: rgba(10,6,30,.6); animation: csIn .2s ease both; }
+.cs-jcard { width: min(340px, 86vw); background: #fff; color: #1c1640; padding: 18px; display: flex; flex-direction: column; gap: 10px; box-shadow: 8px 8px 0 rgba(0,0,0,.3); }
+.cs-jcard h3 { margin: 0; font: italic 900 26px/1 'Saira Condensed', sans-serif; letter-spacing: .03em; text-transform: uppercase; }
+#charSelect .cs-jcard .cs-lb { background: #1c1640 !important; color: #fff !important; height: 46px; box-shadow: none; }
+.cs-jor { text-align: center; font: 600 13px system-ui, sans-serif; opacity: .6; }
+.cs-jrow { display: flex; gap: 8px; }
+.cs-jrow input { flex: 1; min-width: 0; height: 46px; box-sizing: border-box; padding: 0 12px; border: 2px solid #1c1640; font: 800 20px/1 ui-monospace, Menlo, monospace; letter-spacing: .12em; color: #1c1640; background: #f4f2ff; text-transform: uppercase; }
+#charSelect .cs-jrow .cs-lb { flex: none; padding: 0 18px; }
+.cs-jerr { margin: 0; min-height: 1em; color: #c62a4a; font: 600 12px system-ui, sans-serif; }
+#charSelect .cs-jx { align-self: center; background: none !important; border: 0 !important; color: #1c1640 !important; font: 700 14px system-ui, sans-serif; text-decoration: underline; cursor: pointer; }
+/* Ready (the room's owner, in the lobby): bright; greyed until enough players are in. */
+#charSelect .cs-lb.cs-ready { background: #ffd34d !important; color: #2a1a00 !important; }
+#charSelect .cs-lb.cs-ready:disabled { opacity: .45; cursor: default; }
+#charSelect .cs-lb.cs-ready[hidden] { display: none; }

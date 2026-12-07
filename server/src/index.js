@@ -57,7 +57,7 @@ export class RoomObject {
     this.sockets.set(id, server);
     // (map: the fingerprint of the server's map, for the game to compare with its own.)
     this.send(server, { ...welcome, room: url.pathname.split('/').pop().toUpperCase(), map: theMap().hash });
-    this.broadcast({ t: 'join', id, name: player.name, body: player.body, match: this.room.matchInfo() }, id);
+    this.broadcast({ t: 'join', id, name: player.name, body: player.body }, id);
     server.addEventListener('message', (e) => {
       if (typeof e.data !== 'string' || e.data.length > MAX_MSG) return;
       let msg;
@@ -69,9 +69,9 @@ export class RoomObject {
     const gone = () => {
       if (!this.sockets.has(id)) return;
       this.sockets.delete(id);
-      const over = this.room.leave(id);
+      const after = this.room.leave(id);
       this.broadcast({ t: 'leave', id });
-      if (over) this.broadcast(over);
+      for (const m of after) this.broadcast(m);
       if (!this.sockets.size) { clearInterval(this.timer); this.timer = null; }
     };
     server.addEventListener('close', gone);

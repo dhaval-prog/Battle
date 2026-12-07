@@ -48,7 +48,7 @@ export function stateAt(snaps, id, t) {
   return {
     x: P ? P[1] : A[1] + (B[1] - A[1]) * u, y: P ? P[2] : A[2] + (B[2] - A[2]) * u, z: P ? P[3] : A[3] + (B[3] - A[3]) * u,
     f: lerpAngle(A[4], B[4], u), pi: A[5] + (B[5] - A[5]) * u,
-    c: N[6], u: N[7], k: N[8], a: N[9], g: N[10], hp: N[11], alive: !!N[12], hm: N[13] ?? null, ar: N[14] ?? null,
+    c: N[6], u: N[7], k: N[8], a: N[9], g: N[10], hp: N[11], alive: !!N[12], hm: N[13] ?? null, ar: N[14] ?? null, sky: N[15] ?? 0,
   };
 }
 
@@ -61,7 +61,8 @@ export class Online {
     this.names = new Map(); // id -> name
     this.bodies = new Map(); // id -> the character they play (none from an older server)
     this.kills = new Map(); // id -> kills this match
-    this.match = null; // { mode, start, end } (performance.now() ms) once a second player is in; null before (or an older server)
+    this.match = null; // { mode, start, end } (performance.now() ms) once the owner's Ready started it; null before
+    this.owner = null; // the id of the room's owner (who made it: their Ready starts the match)
     this.snaps = []; // { ts, byId: Map(id -> row) }
     this.offset = null; // local time - server time (smallest seen: the least delayed snapshot)
     this.rtt = 0;
@@ -117,6 +118,7 @@ export class Online {
     const end = m.sEnd !== null && this.offset !== null ? m.sEnd + this.offset : m.end;
     return Math.max(0, end - performance.now());
   }
+  get isOwner() { return this.id !== null && this.owner === this.id; }
   // Everyone in the room, most kills first: [{ id, name, kills, me }].
   board() {
     return [...this.names].map(([id, name]) => ({ id, name, kills: this.kills.get(id) ?? 0, me: id === this.id })).sort((a, b) => b.kills - a.kills);
@@ -131,12 +133,14 @@ export class Online {
         this.bodies = new Map(m.players.map(([id, , b]) => [id, b ?? null]));
         this.kills = new Map(m.players.map(([id, , , k]) => [id, k ?? 0]));
         this._match(m.match, now);
+        this.owner = m.owner ?? null;
         break;
       case 'full': this.full = true; break;
       case 'join':
         this.names.set(m.id, m.name); this.bodies.set(m.id, m.body ?? null); this.kills.set(m.id, 0);
-        if (m.match && !this.match) { this._match(m.match, now); for (const id of this.kills.keys()) this.kills.set(id, 0); } // (a new match: from 0)
         break;
+      case 'go': this._match(m.match, now); for (const id of this.kills.keys()) this.kills.set(id, 0); break; // (a new match: from 0)
+      case 'owner': this.owner = m.id; break;
       case 'leave': this.names.delete(m.id); this.bodies.delete(m.id); this.kills.delete(m.id); break;
       case 'kill': if (m.by !== null && m.by !== m.target) this.kills.set(m.by, (this.kills.get(m.by) ?? 0) + 1); break;
       case 'over': this.match = null; break;

@@ -683,13 +683,19 @@ body:not(.has-jet) .act.jet { display: none !important; }
 .act.jet.burn { box-shadow: 0 0 14px rgba(255,170,60,.75), 0 2px 8px rgba(0,0,0,.45); }
 /* Held long enough to flick up (main.js FLICK): the slot lifts, ready to drop what's in it. */
 #inv .slot.lift { transform: translateY(-6px) scale(1.06); box-shadow: 0 0 0 2px #fff, 0 6px 14px rgba(0, 0, 0, 0.35); transition: transform 0.12s ease-out; }
-/* Online match: time left, players in the room, your kills (top middle, under the position readout). */
-#matchHud { position: fixed; z-index: 15; left: 50%; transform: translateX(-50%); top: calc(24px + env(safe-area-inset-top)); display: flex; gap: 14px; align-items: center;
-  padding: 5px 14px; border-radius: 10px; background: rgba(10,14,24,.55); color: #fff; font: 700 17px/1 system-ui, sans-serif; text-shadow: 0 1px 2px rgba(0,0,0,.5); pointer-events: none; }
-#matchHud span { display: flex; align-items: center; gap: 6px; }
-#matchHud svg { width: 22px; height: 22px; flex: none; }
-#matchHud b { font-variant-numeric: tabular-nums; min-width: 1ch; }
-#matchHud.low b[data-m="time"] { color: #ff6b5a; }
+/* Online match: time left, players in the room, your kills. Placed by the button layout (ui/layout.js 'match': by
+   default top left, beside the pause button; moved, sized and hidden in the layout editor like a button). */
+.matchhud { position: fixed; z-index: 15; left: 160px; top: 32px; transform: translate(-50%, -50%) scale(var(--s, 1)); opacity: var(--o, 1); display: flex; gap: 10px; align-items: center;
+  padding: 4px 10px; border-radius: 9px; background: rgba(10,14,24,.55); color: #fff; font: 700 13px/1 system-ui, sans-serif; text-shadow: 0 1px 2px rgba(0,0,0,.5); pointer-events: none; white-space: nowrap; }
+.matchhud span { display: flex; align-items: center; gap: 4px; }
+.matchhud svg { width: 16px; height: 16px; flex: none; }
+.matchhud b { font-variant-numeric: tabular-nums; min-width: 1ch; }
+.matchhud.low b[data-m="time"] { color: #ff6b5a; }
+.matchhud.hidden-btn { display: none; }
+#layoutEditor .stage .matchhud { pointer-events: auto; cursor: grab; z-index: 1; }
+#layoutEditor .stage .matchhud b { min-width: 1ch; font-weight: inherit; }
+#layoutEditor .stage .matchhud.hidden-btn { display: flex; opacity: .25; outline: 2px dashed rgba(255,255,255,.7); }
+#layoutEditor .stage .matchhud.selected { outline: 2px solid #ffd76e; outline-offset: 2px; }
 /* Settings: your name. */
 #nameInput { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.3); color: #fff; font: 600 15px system-ui, sans-serif; }
 /* The end of an online match (ui/results.js). */

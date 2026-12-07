@@ -17,7 +17,7 @@
 //    a move may not pass through a wall too high to climb, or leave the ground for longer, or higher, than
 //    a jump, a climb or a fall can (ladders aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
-import { MAX_PLAYERS, BODIES, MODES, MATCH_LOBBY_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
@@ -62,23 +62,22 @@ export class Room {
       placed: false, // its first position after a spawn is taken as it is (the ground's height is the client's)
       history: [], shots: [], grenades: GRENADES, bandages: HEAL.count, healedAt: -1e9,
       air: 0, groundY: 0, lastGround: [x, 0, z], // (with the map: time off the ground, the floor last stood on)
+      drop: 0, sky: 0, landing: false, skyMin: null, // (until when it may come in by plane; 1 in the plane, 2 falling from it)
     };
     this.players.set(id, p);
-    // The match: the room's type is its first player's; it starts once a second player is in (kills from 0).
+    // The room's type and owner are its first player's (the owner's Ready starts the match); joining a match that's
+    // on, you come in by plane.
     if (!this.mode) this.mode = MODES[mode] ? mode : 'time';
-    if (!this.match && this.players.size >= 2) {
-      const now = this.now();
-      this.match = { mode: this.mode, start: now + MATCH_LOBBY_MS, end: now + MATCH_LOBBY_MS + MODES[this.mode].ms };
-      for (const q of this.players.values()) q.kills = 0;
-    }
-    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills]) } };
+    if (this.owner == null) this.owner = id;
+    if (this.match) p.drop = this.now() + DROP_MS;
+    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills]) } };
   }
 
   // The match as the players are told it: { mode, in, left } (ms from now) and its start and end on the server's
   // clock (the snapshots' ts), or null.
   matchInfo() {
     const m = this.match, now = this.now();
-    return m && { mode: m.mode, in: Math.max(0, m.start - now), left: Math.max(0, m.end - now), start: m.start, end: m.end };
+    return !m ? null : { mode: m.mode, in: Math.max(0, m.start - now), left: Math.max(0, m.end - now), start: m.start, end: m.end };
   }
 
   // Everyone, most kills first: [[id, name, kills], ...].
@@ -91,11 +90,24 @@ export class Room {
     return { t: 'over', why, board: this.board() };
   }
 
-  // A player gone: the 'over' message if that leaves one player in a match, else null.
+  // Ready, from the room's owner: the match starts (kills from 0), everyone in by plane.
+  _start(p, out) {
+    if (p.id !== this.owner || this.match || this.players.size < MIN_START) return;
+    const now = this.now();
+    this.match = { mode: this.mode, start: now, end: now + MODES[this.mode].ms };
+    for (const q of this.players.values()) { q.kills = 0; q.drop = now + DROP_MS; }
+    const go = { t: 'go', match: this.matchInfo() };
+    out.all.push(go); out.reply.push(go);
+  }
+
+  // A player gone: the messages for those left (a new owner; 'over' if one player is left in a match).
   leave(id) {
     this.players.delete(id);
-    if (!this.players.size) { this.match = null; this.mode = null; return null; }
-    return this.match && this.players.size === 1 ? this._over('alone') : null;
+    if (!this.players.size) { this.match = null; this.mode = null; this.owner = null; return []; }
+    const out = [];
+    if (id === this.owner) { this.owner = this.players.keys().next().value; out.push({ t: 'owner', id: this.owner }); }
+    if (this.match && this.players.size === 1) out.push(this._over('alone'));
+    return out;
   }
 
   // Each server tick: the 'over' message when the match's time is up, else null.
@@ -127,6 +139,7 @@ export class Room {
       case 'heal': this._heal(p, out); break;
       case 'respawn': this._respawn(p, out); break;
       case 'ping': out.reply.push({ t: 'pong', c: msg.c }); break;
+      case 'start': this._start(p, out); break;
       default: break;
     }
     return out;
@@ -135,7 +148,24 @@ export class Room {
   _state(p, m, out) {
     if (!isVec(m.p)) return;
     const now = this.now();
-    if (p.alive) {
+    // Coming in by plane: in the plane (sky 1) only within the drop's time; falling from it (sky 2) until down, however
+    // long that takes on a slow device, but only ever down (no higher than the lowest it's been, give or take).
+    const inPlane = m.sky === 1 && p.drop > now;
+    const falling = m.sky === 2 && (p.drop > now || p.landing) && (p.skyMin === null || m.p[1] <= p.skyMin + 0.5);
+    if (p.alive && (inPlane || falling)) {
+      // Anywhere in the air, as fast as the plane and the fall go; walls aren't checked.
+      if (p.placed && Math.hypot(m.p[0] - p.pos[0], m.p[2] - p.pos[2]) > 30 * Math.max(0.05, Math.min((now - p.last) / 1000, 1)) + 3) {
+        out.reply.push({ t: 'fix', p: p.pos.map(r2) }); return;
+      }
+      p.skyMin = inPlane ? null : Math.min(p.skyMin ?? Infinity, Number(m.p[1]));
+      p.sky = m.sky; p.placed = true; p.landing = true;
+      p.pos = m.p.map(Number); p.last = now;
+    } else if (p.alive && p.landing && m.sky) {
+      out.reply.push({ t: 'fix', p: p.pos.map(r2) }); // (in the air from the drop, but not as it allows: back)
+      return;
+    } else if (p.alive) {
+      p.sky = 0;
+      if (p.landing) { p.landing = false; p.skyMin = null; p.placed = false; p.pos = m.p.map(Number); } // (down: the next checks start here)
       if (p.placed) {
         const dt = Math.max(0.001, (now - p.last) / 1000);
         const flat = Math.hypot(m.p[0] - p.pos[0], m.p[2] - p.pos[2]);
@@ -235,7 +265,7 @@ export class Room {
     if (reach < 0) return;
     if (m.hit === null || m.hit === undefined) return;
     const q = this.players.get(m.hit);
-    if (!q || !q.alive || q === p) return;
+    if (!q || !q.alive || q === p || q.sky === 1) return; // (nobody can be shot in the plane)
     // Where the target was on the shooter's screen: its ping and the delay others are shown behind.
     const back = Math.min(MAX_REWIND_MS, p.rtt / 2 + INTERP_MS);
     const at = this.posAt(q, now - back);
@@ -251,7 +281,7 @@ export class Room {
     p.grenades--;
     out.all.push({ t: 'boom', id: p.id, at: m.at.map(r2) });
     for (const q of this.players.values()) {
-      if (!q.alive) continue;
+      if (!q.alive || q.sky === 1) continue;
       const chest = [q.pos[0], q.pos[1] + (q.k === POSTURE.prone ? 0.3 : q.k === POSTURE.crouch ? 0.7 : 1.1), q.pos[2]];
       const d = blastDamage(Math.hypot(chest[0] - m.at[0], chest[1] - m.at[1], chest[2] - m.at[2]));
       if (d > 0) this._damage(q, d, p, { from: m.at, why: 'grenade' }, out);
@@ -289,7 +319,7 @@ export class Room {
   _respawn(p, out) {
     if (p.alive || this.now() - p.diedAt < RESPAWN_MS) return;
     const [x, z] = this.spawnPoint();
-    Object.assign(p, { pos: [x, 0, z], hp: MAX_HP, alive: true, placed: false, history: [], shots: [], grenades: GRENADES, bandages: HEAL.count, healedAt: -1e9, last: this.now(), air: 0, lastGround: [x, 0, z] });
+    Object.assign(p, { drop: this.now() + DROP_MS, pos: [x, 0, z], hp: MAX_HP, alive: true, placed: false, history: [], shots: [], grenades: GRENADES, bandages: HEAL.count, healedAt: -1e9, last: this.now(), air: 0, lastGround: [x, 0, z] });
     const msg = { t: 'spawn', id: p.id, spawn: [x, z] };
     out.reply.push(msg);
     out.all.push(msg);
@@ -298,7 +328,7 @@ export class Room {
   // Everyone's state, for the snapshot sent to all.
   snapshot() {
     const pl = [];
-    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null]);
+    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky]);
     return { t: 'snap', ts: this.now(), pl };
   }
 }

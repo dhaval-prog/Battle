@@ -70,6 +70,7 @@ export class RemotePlayer {
       const r = this.c.root;
       r.position.set(s.x, s.y, s.z);
       r.rotation.y = s.f;
+      r.visible = s.sky !== 1; // (in the plane: not seen)
       if (!s.alive) {
         if (this.alive) { this.alive = false; this.c.play('death_from_the_front', { once: true, fade: 0.2 }); this.clip = null; }
       } else {

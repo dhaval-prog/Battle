@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Room } from '../src/room.js';
-import { MAX_PLAYERS, GUN, HEAD_MULT, POSTURE, MODES, MATCH_LOBBY_MS, bodyHit } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, GUN, HEAD_MULT, POSTURE, MODES, bodyHit } from '../../src/net/protocol.js';
 
 // A room on a clock we move by hand.
 function room() {
@@ -213,39 +213,57 @@ test('room: what a player wears is checked and shared in the snapshot', () => {
   const r = room(), { player: p } = r.join();
   const s0 = [p.pos[0] + 1, 0, p.pos[2]];
   r.receive(p.id, st(s0, { hm: 'helmet6', ar: 'armor6' }));
-  assert.deepEqual(r.snapshot().pl[0].slice(13), ['helmet6', 'armor6']);
+  assert.deepEqual(r.snapshot().pl[0].slice(13, 15), ['helmet6', 'armor6']);
   r.tick(50);
   r.receive(p.id, st(s0, { hm: 'helmet3', ar: 'armor1' }));
-  assert.deepEqual(r.snapshot().pl[0].slice(13), [null, null]);
+  assert.deepEqual(r.snapshot().pl[0].slice(13, 15), [null, null]);
   r.tick(50);
   r.receive(p.id, st(s0, { hm: 'helmet8' }));
-  assert.deepEqual(r.snapshot().pl[0].slice(13), ['helmet8', null]);
+  assert.deepEqual(r.snapshot().pl[0].slice(13, 15), ['helmet8', null]);
 });
 
-test('match: starts with the second player, counts kills, ends on time or when one is left', () => {
+test('match: the owner Ready starts it (2+ players), kills count, it ends on time or when one is left', () => {
   const r = room();
   const a = r.join('Ann', 'cyborg', 'time').player;
-  assert.equal(r.match ?? null, null);
-  assert.equal(r.join('Bo').welcome.match.mode, 'time');
-  const b = [...r.players.values()][1];
-  assert.equal(r.matchInfo().in, MATCH_LOBBY_MS);
-  assert.equal(r.matchInfo().left, MATCH_LOBBY_MS + MODES.time.ms);
+  const w = r.join('Bo').welcome, b = [...r.players.values()][1];
+  assert.equal(w.owner, a.id);
+  assert.equal(w.match, null); // (not until Ready)
+  let out = r.receive(b.id, { t: 'start' });
+  assert.equal(r.match ?? null, null); // (only the owner)
+  out = r.receive(a.id, { t: 'start' });
+  assert.ok(out.all.some((m) => m.t === 'go') && out.reply.some((m) => m.t === 'go'));
+  assert.equal(r.matchInfo().left, MODES.time.ms);
+  // Everyone may come in by plane now: high up, through walls, fast.
+  r.tick(100);
+  assert.equal(r.receive(b.id, { t: 'st', p: [10, 20, 10], sky: 1 }).reply.length, 0);
+  assert.equal(b.sky, 1);
+  r.tick(100);
+  r.receive(b.id, { t: 'st', p: [10.5, 19, 10], sky: 2 });
+  assert.deepEqual(b.pos, [10.5, 19, 10]);
+  // A slow fall goes on after the drop's time, but only down.
+  r.tick(40000);
+  r.receive(b.id, { t: 'st', p: [10.6, 12, 10], sky: 2 });
+  assert.equal(b.pos[1], 12);
+  assert.equal(r.receive(b.id, { t: 'st', p: [10.6, 15, 10], sky: 2 }).reply[0]?.t, 'fix'); // (up: no)
+  r.receive(b.id, { t: 'st', p: [10.6, 0, 10] }); // down
+  assert.equal(b.sky, 0); assert.equal(b.landing, false);
   // A kills B twice.
   r._damage(b, 1000, a, {}, { all: [], reply: [] });
   b.alive = true; b.hp = 100;
   r._damage(b, 1000, a, {}, { all: [], reply: [] });
   r._damage(a, 1000, a, {}, { all: [], reply: [] }); // (yourself: no kill)
   assert.equal(a.kills, 2); assert.equal(b.kills, 0);
-  const c = r.join('Cy').player;
+  const c = r.join('Cy');
+  assert.ok(c.player.drop > r.now()); // (joining a match: by plane)
   assert.deepEqual(r.board().map(([, n, k]) => [n, k]), [['Ann', 2], ['Bo', 0], ['Cy', 0]]);
   assert.equal(r.checkMatch(), null);
-  r.tick(MATCH_LOBBY_MS + MODES.time.ms);
+  r.tick(MODES.time.ms);
   const over = r.checkMatch();
   assert.equal(over.why, 'time'); assert.equal(over.board[0][1], 'Ann');
   assert.equal(r.checkMatch(), null);
-  // A new match once two are in again; then one leaves: the last one's match is over.
-  r.leave(c.id); r.leave(b.id);
-  r.join('Di');
+  // The owner leaves: the next one owns the room; a new match, then one is left: over.
+  assert.deepEqual(r.leave(a.id), [{ t: 'owner', id: b.id }]);
+  r.receive(b.id, { t: 'start' });
   assert.ok(r.match);
-  assert.equal(r.leave(a.id).why, 'alone');
+  assert.equal(r.leave(c.player.id).find((m) => m.t === 'over').why, 'alone');
 });
