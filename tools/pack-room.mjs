@@ -57,10 +57,16 @@ const LANE = 0.1;
 const STAIR = { x0: -2.15, x1: -1.87, front: -1.276, back: -1.70, top: 0.425, lintel: 0.33, lintelBack: -1.34, steps: 10, fine: 0.03, wood: 0.07 };
 const stepFront = (i) => STAIR.front - i * (STAIR.front - STAIR.back) / STAIR.steps; // step i's front edge
 // Pieces moved from where the export has them (room metres, world x y z): the sofa along the left wall
-// LANE further from the back one, so the slot between them is a lane about 1.35 m wide in the game; the
-// pillow on the back sofa stood forward off the back cushions it leaned on, and along from the arm, leaving a way through behind
-// it along the seat (about 0.8 m wide in the game), in at one end and out at the other.
-const MOVE = [[/^sofa_back_pillow_0$/, [-0.1, 0, 0.15]], [/^sofa_left/, [0, 0, LANE]]];
+// LANE further from the back one, so the slot between them is a lane about 1.35 m wide in the game.
+// The pillow on the back sofa still leans back on the back cushions, but further (`angle`, more than the
+// export's), its foot forward on the seat (its back's bottom edge at `rear`) and along from the arm (`x`): a
+// lean-to with a way through under it along the seat, in at one end and out at the other (about 1.7 m wide at
+// the seat in the game, narrowing up to where its top rests on the cushions). Its collision is a wedge the
+// shape of it (worked out from it once placed).
+// The torn edge (room metres): how deep the foam shows, what part of the edge gets threads, their length, width and droop.
+const TEAR = { foam: 0.01, threads: 0.22, len: [0.005, 0.016], width: 0.0013, droop: 0.5 };
+const LEAN = { name: 'sofa_back_pillow_0', angle: 21, rear: -1.5, seat: 0.426, x: -0.1 };
+const MOVE = [[/^sofa_left/, [0, 0, LANE]]];
 const COLLIDE = [
   // The sofa along the back wall: base, seat, back (frame and cushions), arms, the cushion on the seat.
   // (base and seat: either side of the stairwell, and behind it; its lintel and steps: below)
@@ -69,7 +75,8 @@ const COLLIDE = [
   [STAIR.x0, STAIR.lintel, STAIR.lintelBack, STAIR.x1, STAIR.top, STAIR.front],
   ...Array.from({ length: STAIR.steps }, (_, i) => [STAIR.x0, 0, STAIR.back, STAIR.x1, STAIR.top * (i + 1) / STAIR.steps, stepFront(i)]),
   [-2.201, 0.256, -2.123, 0.023, 0.864, -1.71],
-  [-2.396, 0, -2.14, -2.185, 0.6, -1.254], [0.004, 0, -2.137, 0.216, 0.597, -1.253], [-0.466 - 0.1, 0.425, -1.757 + 0.15, -0.012 - 0.1, 0.837, -1.453 + 0.15],
+  [-2.396, 0, -2.14, -2.185, 0.6, -1.254], [0.004, 0, -2.137, 0.216, 0.597, -1.253],
+  // (the pillow on it: a wedge worked out from where LEAN puts it, below)
   // The sofa along the left wall.
   [-2.353, 0, -1.192 + LANE, -1.418, 0.273, 1.691 + LANE], [-2.193, 0.259, -1.006 + LANE, -1.419, 0.428, 1.505 + LANE], [-2.361, 0.259, -1.013 + LANE, -1.945, 0.866, 1.512 + LANE],
   [-2.38, 0, 1.495 + LANE, -1.39, 0.597, 1.707 + LANE], [-2.379, 0, -1.206 + LANE, -1.391, 0.597, -0.994 + LANE], [-1.98, 0.428, 0.64 + LANE, -1.68, 0.859, 1.562 + LANE],
@@ -96,10 +103,33 @@ const before = tris();
 const matByName = (n) => root.listMaterials().find((m) => m.getName() === n);
 const groupOf = (name) => GROUPS.find(([, re]) => re.test(name))?.[0];
 
+// The pillow leaning back (LEAN): turned about x, its top further back, then put down with its foot on the
+// seat, its back's bottom edge at LEAN.rear; the wedge it fills is kept for its collision (pillowWedge).
+let pillowWedge = null;
+const leanTurn = (v) => { const a = -LEAN.angle * Math.PI / 180, y = v[1], z = v[2]; v[1] = y * Math.cos(a) - z * Math.sin(a); v[2] = y * Math.sin(a) + z * Math.cos(a); };
+// (all the pillow's pieces, turned and put down together: `all`, every piece's points, decides where)
+function leanPillow(pos, nrm, all) {
+  for (const v of [...pos, ...nrm]) leanTurn(v);
+  if (!leanPillow.shift) {
+    const pts = all.map((v) => { const u = [...v]; leanTurn(u); return u; });
+    const y0 = Math.min(...pts.map((v) => v[1]));
+    const dz = LEAN.rear - Math.min(...pts.filter((v) => v[1] <= y0 + 0.03).map((v) => v[2]));
+    leanPillow.shift = [LEAN.x, LEAN.seat - y0, dz];
+    for (const v of pts) for (let k = 0; k < 3; k++) v[k] += leanPillow.shift[k];
+    const ys = pts.map((v) => v[1]), yb = Math.min(...ys), yt = Math.max(...ys), xs = pts.map((v) => v[0]);
+    const band = (lo, hi) => pts.filter((v) => v[1] >= lo && v[1] <= hi).map((v) => v[2]);
+    const lo = band(yb, yb + 0.04), hi = band(yt - 0.06, yt);
+    pillowWedge = { x0: Math.min(...xs), x1: Math.max(...xs), yb, yt, rearB: Math.min(...lo), frontB: Math.max(...lo), rearT: Math.min(...hi), frontT: Math.max(...hi) };
+    console.log('pillow wedge', JSON.stringify(Object.fromEntries(Object.entries(pillowWedge).map(([k, v]) => [k, +v.toFixed(3)]))));
+  }
+  for (const v of pos) for (let k = 0; k < 3; k++) v[k] += leanPillow.shift[k];
+}
+
 // --- 1. Gather the furniture in world space (arrays), simplified; the originals go.
 const parts = []; // { group, mat, detail, pos[], nrm[], uv[], idx[] }
 const m4 = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 const n4 = (m, x, y, z) => { const v = [m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z], l = Math.hypot(...v) || 1; return v.map((a) => a / l); };
+let leanAll = null; // (the leaning pillow's points, all its pieces)
 const furnitureNodes = root.listNodes().filter((n) => n.getMesh() && groupOf(n.getName()));
 for (const n of furnitureNodes) {
   const name = n.getName(), group = groupOf(name);
@@ -119,6 +149,7 @@ for (const n of furnitureNodes) {
         nrm.push(N ? n4(wm, ...N.getElement(i, t)) : [0, 1, 0]);
         uv.push(T ? T.getElement(i, t).slice(0, 2) : [0, 0]);
       }
+      if (name === LEAN.name) leanPillow(pos, nrm, leanAll ??= n.getMesh().listPrimitives().flatMap((q) => { const A = q.getAttribute('POSITION'), u = []; return Array.from({ length: A.getCount() }, (_, i) => m4(wm, ...A.getElement(i, u))); }));
       const idx = I ? Array.from(I.getArray()) : pos.map((_, i) => i);
       parts.push({ group, mat, detail: DETAIL.test(name), pos, nrm, uv, idx });
     }
@@ -212,9 +243,53 @@ for (const p of parts) if (p.group === 'sofa_back' && p.mat === 'sofa_fabric') {
     if (!inStairHole([0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3))) keep.push(p.idx[i], p.idx[i + 1], p.idx[i + 2]);
   }
   cutFaces += (p.idx.length - keep.length) / 3;
+  p.before = p.idx;
   p.idx = keep;
 }
 console.log('stairwell: cut', cutFaces, 'faces of fabric');
+// The torn look round the holes: along every edge the cut left open, a strip of pale foam going in (the
+// cushion's thickness, seen through the tear) and, here and there, loose threads hanging out into the hole.
+{
+  const foam = { group: 'sofa_back', mat: 'sofa_foam', detail: true, pos: [], nrm: [], uv: [], idx: [] };
+  const thread = { group: 'sofa_back', mat: 'sofa_thread', detail: true, pos: [], nrm: [], uv: [], idx: [] };
+  const quad = (q, a, b, c, d, n) => { const o = q.pos.length; q.pos.push(a, b, c, d); q.nrm.push(n, n, n, n); q.uv.push([0, 0], [1, 0], [1, 1], [0, 1]); q.idx.push(o, o + 1, o + 2, o, o + 2, o + 3); };
+  const add = (u, v, k = 1) => u.map((x, i) => x + v[i] * k), sub = (u, v) => u.map((x, i) => x - v[i]);
+  const cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  const unit = (u) => { const l = Math.hypot(...u) || 1; return u.map((x) => x / l); };
+  let rnd = 7; const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+  let edges = 0, threads = 0;
+  for (const p of parts) if (p.group === 'sofa_back' && p.mat === 'sofa_fabric' && p.before) {
+    const key = (a, b) => (a < b ? a * 4194304 + b : b * 4194304 + a), count = (idx) => { const m = new Map(); for (let i = 0; i < idx.length; i += 3) for (let e = 0; e < 3; e++) { const k = key(idx[i + e], idx[i + (e + 1) % 3]); m.set(k, (m.get(k) ?? 0) + 1); } return m; };
+    const was = count(p.before), now = count(p.idx);
+    for (let i = 0; i < p.idx.length; i += 3) for (let e = 0; e < 3; e++) {
+      const ia = p.idx[i + e], ib = p.idx[i + (e + 1) % 3], ic = p.idx[i + (e + 2) % 3], k = key(ia, ib);
+      if (now.get(k) !== 1 || was.get(k) !== 2) continue;
+      const a = p.pos[ia], b = p.pos[ib], c = p.pos[ic];
+      const n = unit(cross(sub(b, a), sub(c, a))), along = unit(sub(b, a));
+      let out = unit(cross(along, n)); // in the cloth, across the edge: turned away from the kept face's third corner
+      if ((c[0] - a[0]) * out[0] + (c[1] - a[1]) * out[1] + (c[2] - a[2]) * out[2] > 0) out = out.map((x) => -x);
+      const deep = TEAR.foam * (0.85 + 0.3 * rand());
+      quad(foam, a, b, add(add(b, n, -deep), out, 0.002), add(add(a, n, -deep), out, 0.002), out);
+      edges++;
+      for (let t = 0; t < 1; t++) {
+        if (rand() > TEAR.threads) continue;
+        const at = add(add(a, sub(b, a), 0.15 + 0.7 * rand()), n, -deep * rand());
+        const len = TEAR.len[0] + (TEAR.len[1] - TEAR.len[0]) * rand();
+        const dir = unit(add(add(add(out, along, (rand() - 0.5) * 0.9), n, (rand() - 0.3) * 0.6), [0, -1, 0], TEAR.droop));
+        const mid = add(add(at, dir, len * 0.5), [0, -1, 0], len * TEAR.droop * 0.5), end = add(add(at, dir, len), [0, -1, 0], len * TEAR.droop * 1.5);
+        for (const side of [unit(cross(dir, n)), n]) { // (crossed: seen from any side)
+          const w = side.map((x) => x * TEAR.width / 2), wn = unit(cross(side, dir));
+          quad(thread, sub(at, w), add(at, w), add(mid, w), sub(mid, w), wn);
+          quad(thread, sub(mid, w), add(mid, w), add(end, w, 0.5), sub(end, w, 0.5), wn);
+        }
+        threads++;
+      }
+    }
+    delete p.before;
+  }
+  parts.push(foam, thread);
+  console.log('torn edges', edges, 'threads', threads);
+}
 
 // --- 3. Ambient occlusion into the vertex colours: rays against the furniture, the walls and the floor.
 const occ = []; // 9 floats a triangle
@@ -325,6 +400,8 @@ matByName('tv_unit_handle').setBaseColorFactor([0.62, 0.62, 0.6, 1]).setRoughnes
 const scr = matByName('tv_screen');
 scr.setBaseColorTexture(doc.createTexture('tv_screen').setImage(png('screen')).setMimeType('image/png')).setBaseColorFactor([1, 1, 1, 1]).setRoughnessFactor(0.12).setMetallicFactor(0);
 scr.setExtension('KHR_materials_clearcoat', null);
+doc.createMaterial('sofa_foam').setBaseColorFactor([0.06, 0.052, 0.04, 1]).setRoughnessFactor(0.95).setMetallicFactor(0).setDoubleSided(true);
+doc.createMaterial('sofa_thread').setBaseColorFactor([0.1, 0.1, 0.105, 1]).setRoughnessFactor(0.9).setMetallicFactor(0).setDoubleSided(true);
 const remote = doc.createMaterial('remote').setBaseColorFactor([1, 1, 1, 1]).setRoughnessFactor(0.45).setMetallicFactor(0);
 // The screen's picture across it, seen from the room (it faces -x; right is +z, the top is up).
 for (const p of parts) if (p.mat === 'tv_screen') {
@@ -361,8 +438,11 @@ for (const { group, mat, detail, list } of merged.values()) {
 // The collision boxes: one mesh, its own plain material.
 {
   const P = [], I = [];
-  for (const [x0, y0, z0, x1, y1, z1] of COLLIDE) {
-    const o = P.length / 3, c = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+  const w = pillowWedge, hulls = COLLIDE.map(([x0, y0, z0, x1, y1, z1]) => [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]]);
+  // (the leaning pillow: its back and front slope; the same corners as a box's, the top ones moved)
+  hulls.push([[w.x0, w.yb, w.rearB], [w.x1, w.yb, w.rearB], [w.x1, w.yt, w.rearT], [w.x0, w.yt, w.rearT], [w.x0, w.yb, w.frontB], [w.x1, w.yb, w.frontB], [w.x1, w.yt, w.frontT], [w.x0, w.yt, w.frontT]]);
+  for (const c of hulls) {
+    const o = P.length / 3;
     for (const v of c) P.push(...v);
     for (const f of [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]]) I.push(o + f[0], o + f[1], o + f[2], o + f[0], o + f[2], o + f[3]);
   }
