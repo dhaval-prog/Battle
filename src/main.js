@@ -365,11 +365,12 @@ let heldGrenade = null;
 // Each is solid (walls stop you and shots, floors are walked on; glass breaks).
 const MAP = [];
 // The room (models/room.glb, from tools/pack-room.mjs): a play mat on a tile floor, walls 2.8 m high in its own
-// metres, made big enough that a soldier (about 1.75 m) stands 0.35 m against them: scale 1.75 / 0.35. You play
+// metres, made big enough that a character (about 1.75 m) stands 0.22 m against them: scale 1.75 / 0.22. You play
 // on its tile floor (half: its half size, in the room's metres, a 4.8 m square round the middle), so the bounds
 // keep you off the open side and the balcony past the glass door. Its ceiling is only seen, not solid: taken
 // away while anyone is in the sky (the drop comes in from above), and nobody flies up into it (roof).
-const ROOM = { url: '/models/room.glb', scale: 1.75 / 0.35, half: 2.4, ceiling: 2.8 };
+const ROOM = { url: '/models/room.glb', scale: 1.75 / 0.22, half: 2.4, ceiling: 2.8 };
+const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
 const ROOM_BOUNDS = ROOM.half * ROOM.scale - 0.35, ROOM_TOP = ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
 const CAM_TOP = ROOM_TOP - 0.4; // (the camera, in play)
@@ -380,7 +381,7 @@ const ROOM_SKY = 0.35; // the drop's fall at this speed (SKY in player/controlle
 const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)/; // seen only: nothing stops at them
 const roomCeiling = [];
 // Where you start (the soldiers start round it: ENEMY_HOMES).
-const SPAWN = { x: 0, z: 4, facing: Math.PI };
+const SPAWN = { x: 0, z: 4 * ROOM_K, facing: Math.PI };
 const flags = []; // waving, on roofs
 const solids = new Solids();
 const UP_V = new THREE.Vector3(0, 1, 0);
@@ -1293,9 +1294,9 @@ const enemyPool = []; // made so far (one taken out of the game is kept for late
 let makeEnemy = null;
 // Where each starts (and comes back): across the room ahead of where you start, facing you.
 const ENEMY_HOMES = [
-  { x: 0, z: -8, facing: 0, name: 'straight ahead' },
-  { x: -8, z: -6, facing: Math.atan2(8, 10), name: 'the left' },
-  { x: 8, z: -6, facing: Math.atan2(-8, 10), name: 'the right' },
+  { x: 0, z: -8 * ROOM_K, facing: 0, name: 'straight ahead' },
+  { x: -8 * ROOM_K, z: -6 * ROOM_K, facing: Math.atan2(8, 10), name: 'the left' },
+  { x: 8 * ROOM_K, z: -6 * ROOM_K, facing: Math.atan2(-8, 10), name: 'the right' },
 ];
 function setEnemyCount(n) {
   n = online ? 0 : Math.max(1, Math.min(ENEMY_HOMES.length, n | 0)); // (online: no CPU soldiers yet)
@@ -1434,7 +1435,7 @@ function placeSkyBtn() {
 }
 // A new match starts with nothing: both guns, grenades and bandages lie on the ground round the middle of the
 // map (LOOT, a few metres apart, each spot turned at random), and what was worn is back where it started.
-const LOOT = [['tommy', 4], ['pistol', 7], ['grenades', 3.5], ['grenades', 6], ['grenades', 9], ['bandages', 5], ['bandages', 8], ['bandages', 10]];
+const LOOT = [['tommy', 4], ['pistol', 7], ['grenades', 3.5], ['grenades', 6], ['grenades', 9], ['bandages', 5], ['bandages', 8], ['bandages', 10]].map(([id, r]) => [id, r * ROOM_K]);
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
   for (const g of ['tommy', 'pistol']) hero.dropGun(g);
@@ -1446,7 +1447,8 @@ function emptyHanded() {
   hud.reset();
   gearDrops?.reset();
   const turn = Math.random() * Math.PI * 2;
-  gearDrops?.scatter(LOOT.map(([id, r], i) => { const a = turn + i * 2.4; return [id, SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r]; }));
+  const inRoom = (v) => THREE.MathUtils.clamp(v, -ROOM_BOUNDS + 0.6, ROOM_BOUNDS - 0.6); // (none past the walls)
+  gearDrops?.scatter(LOOT.map(([id, r], i) => { const a = turn + i * 2.4; return [id, inRoom(SPAWN.x + Math.sin(a) * r), inRoom(SPAWN.z + Math.cos(a) * r)]; }));
 }
 const skyDropOn = () => !online && settings.skyDrop !== false;
 // A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
@@ -1455,7 +1457,7 @@ function enemyDropIn(e) {
   if (!skyDropOn() || ctl?.sky) { e.spawn(); return; } // (no drop; or you're in it yourself: back at its house)
   if (!skyDrop.flying || skyDrop.done) skyDrop.start(0, 0, ROOM_BOUNDS + 0.3, PLANE_RUN);
   const left = Math.max(0, skyDrop.length - skyDrop.t);
-  const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 6;
+  const a = Math.random() * Math.PI * 2, r = (3 + Math.random() * 6) * ROOM_K;
   e.board(skyDrop.t + Math.min(left, 1 + Math.random() * Math.max(0, left - 1)), SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r);
 }
 function startDrop() {
@@ -1466,7 +1468,7 @@ function startDrop() {
   // The CPU soldiers ride along with nothing, each jumping at its own moment and heading for its own spot
   // round the middle (ai/enemy.js board).
   for (const e of enemies) {
-    const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 6;
+    const a = Math.random() * Math.PI * 2, r = (3 + Math.random() * 6) * ROOM_K;
     e.board(0.6 + Math.random() * skyDrop.length * 0.8, SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r);
   }
   hero.root.visible = false;

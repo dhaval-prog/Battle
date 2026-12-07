@@ -8,7 +8,7 @@ import * as THREE from 'three';
 // the side of the middle it may pass (m); plane: its length (m). Its run goes from one wall to the opposite
 // one (start's `half`: how far the walls are from the middle; `back`: from the middle to the back wall, less
 // where something hangs down there), where it's gone. start's `alt` (if given) sets its height.
-export const DROP = { alt: 10, speed: 4, side: 4, plane: 4.5 };
+export const DROP = { alt: 10, speed: 4, side: 6, plane: 4.5 };
 
 const _at = new THREE.Vector3(), _back = new THREE.Vector3(), _j = new THREE.Vector3();
 
