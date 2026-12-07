@@ -2,6 +2,7 @@
 // tap "Walk around" to control them (keyboard + mouse, or touch on phones).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -337,7 +338,7 @@ function previewClip(name) {
 
 // Models' textures are KTX2 (tools/ktx2.mjs): they stay compressed on the graphics card, so a phone
 // can hold the full-size ones. The transcoder (public/basis/) turns them into whatever this GPU reads.
-const loader = new GLTFLoader().setKTX2Loader(ktx2Loader(renderer));
+const loader = new GLTFLoader().setKTX2Loader(ktx2Loader(renderer)).setMeshoptDecoder(MeshoptDecoder); // (the room's geometry is meshopt-compressed)
 // The drop at the start of a match (world/skydrop.js): the plane.
 const skyDrop = new SkyDrop(scene, loader);
 const skyFx = new SkyFx(scene); // clouds and wind streaks rushing past in a fast fall
@@ -380,9 +381,9 @@ const CAM_TOP = ROOM_TOP - 0.4; // (the camera, in play)
 // short of the beam along the top of the back wall (its underside lower than the plane's top).
 const PLANE_RUN = { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4 };
 const ROOM_SKY = 0.35; // the drop's fall at this speed (SKY in player/controller.js): about 2 s from the plane, so it's seen
-// Seen only: nothing stops at them (with the sofas' fur, the TV's small parts and the remote: the sofa parts,
-// the TV unit and the TV itself are solid).
-const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)|fur_shell|^tv_(unit_(screw|smudge|chip|contact|grommet|cable_hole|drawer_handle)|vent|port|led|cable)|^remote/;
+// Seen only: nothing stops at them (with the furniture's small parts, named *_detail_* by tools/pack-room.mjs:
+// the TV's vents, ports and cable, the unit's handles and the remote; the sofas, the TV unit and the TV are solid).
+const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)|_detail_/;
 const roomCeiling = [];
 // The furniture standing on the room's floor (the two sofas, the TV unit with the TV): one box each on the
 // floor, in game metres, from the model once it's loaded. Loot, the soldiers' homes and where they come down

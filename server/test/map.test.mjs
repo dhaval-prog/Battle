@@ -37,7 +37,7 @@ test('map: the floor under a point, and the ladders', () => {
   assert.equal(M.nearLadder([25, 3, 0]), false);
 });
 
-test('map: the real map file loads and matches its fingerprint; on the plain field only the ground stops a shot', () => {
+test('map: the real map file loads and matches its fingerprint; the room\'s furniture and walls stop shots', () => {
   const bytes = readFileSync(new URL('../map/collision.bin', import.meta.url));
   const info = JSON.parse(readFileSync(new URL('../map/collision.json', import.meta.url), 'utf8'));
   const t0 = performance.now();
@@ -47,10 +47,16 @@ test('map: the real map file loads and matches its fingerprint; on the plain fie
   assert.equal(M.triangles, info.triangles);
   assert.equal(M.ladders.length, info.ladders);
   assert.ok(ms < 2000, `loaded in ${ms} ms`);
-  // (The game is an empty flat field for now: level shots fly free, shots down stop at the ground.)
-  assert.equal(M.shotRange([0, 1.4, 0], [0, 0, -1]).t, Infinity);
-  assert.ok(Math.abs(M.shotRange([0, 1.5, 0], [0, -0.6, -0.8]).t - 2.5) < 1e-3);
-  assert.equal(M.ground(3, 0, 1), 0);
+  // (The map is the room, about 8x: from its middle a level shot ahead stops at the sofa along the back wall,
+  // one to the right at the TV unit, one behind at the front wall; a shot down stops at the tile floor, about
+  // 0.1 m up; the ceiling is only seen, so a shot straight up flies free.)
+  const near = (v, want, tol = 0.5) => assert.ok(Math.abs(v - want) < tol, `${v} vs ${want}`);
+  near(M.shotRange([0, 1.4, 0], [0, 0, -1]).t, 10.2);
+  near(M.shotRange([0, 1.4, 0], [1, 0, 0]).t, 15.6);
+  near(M.shotRange([0, 1.4, 0], [0, 0, 1]).t, 19.1);
+  near(M.shotRange([0, 1.5, 0], [0, -0.6, -0.8]).t, 2.34, 0.05);
+  near(M.ground(3, 0, 1), 0.1, 0.05);
+  assert.equal(M.shotRange([0, 1.4, 0], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, 0], [0, 1, -1], 'body'), true);
 });
 

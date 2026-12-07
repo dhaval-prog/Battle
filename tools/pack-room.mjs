@@ -1,50 +1,281 @@
 // Packs the room map (raw/map/room.glb: the play mat and tile floor room, in metres, the tile floor 4.8 m
 // square round 0, walls 2.8 m, with two sofas along the back and left walls, a TV unit with a TV and a remote
-// on the right) into public/models/room.glb. The game scales it up (main.js ROOM).
+// on the right) into public/models/room.glb. The game scales it up about 8x (main.js ROOM), so the furniture is
+// big and close: it's made to look real for a phone's budget.
 //  - glass: a plain see-through pane (no transmission: that costs a whole extra render of the scene).
-//  - the sofas' fur: the export stacks 20 alpha-cut shells over each sofa part (about 4.5 million
-//    triangles, too much for a phone); FUR.keep of them are kept (cut-offs spread over the same range),
-//    simplified, and each shell's "hidden" part (an unlit stand-in for the faces without fur) is dropped.
-//    The sofa parts themselves are simplified to SOFA.ratio.
-//  - the extensions three.js doesn't need here (bump, specular) left out, sheen kept on the sofa fabric;
-//    textures as they are (tools/ktx2.mjs compresses them afterwards).
-// Usage: node tools/pack-room.mjs [raw/map/room.glb] && KTX2_MODE=color node tools/ktx2.mjs public/models/room.glb
+//  - The sofas: the export's 20 alpha-cut fur shells (4.5 million triangles, and overdraw) are dropped; the
+//    fabric is deep charcoal velvet instead: a tiling velvet normal map (tools/room-textures.py) and a soft
+//    sheen, no colour texture. Sofa parts simplified (SIMPLIFY).
+//  - The TV unit: one wood texture for all of it, a light clearcoat on the top only; flat light grey handles;
+//    the screws, smudges and chips left out. The TV's screen: dark and glossy, with a faint reflection of the
+//    window and curtains in its texture. The remote: one mesh, its colours (buttons included) in its vertices.
+//  - Baked shading: every furniture vertex gets ambient occlusion (rays cast against the furniture, the walls
+//    and the floor) in its vertex colour, so creases, the cushions' gaps, under the seats, the unit's
+//    compartments and under the TV stand are darker, at no cost per frame. Big faces are cut into smaller
+//    triangles first (SPLIT) so the shading has vertices to vary over.
+//  - Each piece's parts are merged into one mesh per material (a few draw calls in all, not hundreds). Names:
+//    sofa_back_*, sofa_left_*, tv_unit_*, tv_set_*, remote_*; parts that are only seen (nothing stops at them)
+//    have _detail_ in their name (main.js ROOM_GHOST).
+//  - The extensions three.js doesn't need here (bump, specular, transmission, volume) left out.
+// Usage:
+//   node tools/pack-room.mjs [raw/map/room.glb]
+//   KTX2_MODE=color node tools/ktx2.mjs public/models/room.glb
+//   node tools/pack-room.mjs --compress   (last: meshopt-compresses the geometry of public/models/room.glb)
 import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { dedup, prune, weld, simplifyPrimitive } from '@gltf-transform/functions';
-import { MeshoptSimplifier } from 'meshoptimizer';
+import { ALL_EXTENSIONS, EXTMeshoptCompression, KHRTextureTransform } from '@gltf-transform/extensions';
+import { dedup, prune, weldPrimitive, simplifyPrimitive, reorder } from '@gltf-transform/functions';
+import { MeshoptSimplifier, MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
+import { spawnSync } from 'node:child_process';
 
-const FUR = { keep: [3, 9, 15, 19], ratio: 0.35, error: 0.002 };
-const SOFA = { ratio: 0.3, error: 0.002 };
-const src = process.argv[2] ?? 'raw/map/room.glb', out = process.argv[3] ?? 'public/models/room.glb';
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
+await Promise.all([MeshoptSimplifier.ready, MeshoptEncoder.ready, MeshoptDecoder.ready]);
+io.registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
+
+if (process.argv[2] === '--compress') {
+  const f = process.argv[3] ?? 'public/models/room.glb';
+  const doc = await io.read(f);
+  // (Positions stay floats: the game moves and copies some of the room's walls by their nodes.)
+  await doc.transform(reorder({ encoder: MeshoptEncoder, target: 'size' }));
+  doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
+  await io.write(f, doc);
+  console.log(f, 'compressed');
+  process.exit(0);
+}
+
+const GROUPS = [['sofa_back', /^sofa_back/], ['sofa_left', /^sofa_left/], ['tv_unit', /^tv_unit/], ['tv_set', /^tv_/], ['remote', /^remote/]];
+const DROP = /fur_shell|^tv_unit_(screw|smudge|chip)/; // (left out)
+const DETAIL = /^tv_(vent|port|led|cable)|^tv_unit_(cable_|drawer_handle|contact_shadow)|^remote/; // seen only
+const SIMPLIFY = { sofa: { ratio: 0.08, error: 0.004 }, tv: { ratio: 0.15, error: 0.002 } };
+const SPLIT = { sofa_back: 0.25, sofa_left: 0.25, tv_unit: 0.12, tv_set: 0.2, remote: 1 }; // longest edge, m
+const AO = { rays: 40, reach: 0.25, floorY: 0.0, power: 1.25, min: 0.22 };
+const SOFA = { color: [0.032, 0.032, 0.036], sheen: [0.16, 0.16, 0.18], sheenRough: 0.45, rough: 0.92, normal: 1.6, tile: 2 };
+
+const src = process.argv[2] ?? 'raw/map/room.glb', out = process.argv[3] ?? 'public/models/room.glb';
 const doc = await io.read(src);
-const root = doc.getRoot();
-await MeshoptSimplifier.ready;
+const root = doc.getRoot(), scene = root.listScenes()[0];
 const tris = () => root.listMeshes().reduce((s, m) => s + m.listPrimitives().reduce((t, p) => t + (p.getIndices()?.getCount() ?? 0) / 3, 0), 0);
 const before = tris();
-for (const n of root.listNodes()) {
-  const name = n.getName(), mesh = n.getMesh();
-  if (!mesh || !/^sofa_/.test(name)) continue;
-  const shell = name.match(/_fur_shell_(\d+)$/);
-  if (shell && !FUR.keep.includes(+shell[1])) { n.dispose(); continue; }
-  for (const p of mesh.listPrimitives()) {
-    if (p.getMaterial()?.getName() === 'hidden') { mesh.removePrimitive(p); p.dispose(); continue; }
-    simplifyPrimitive(p, { simplifier: MeshoptSimplifier, ...(shell ? FUR : SOFA), lockBorder: false });
+const matByName = (n) => root.listMaterials().find((m) => m.getName() === n);
+const groupOf = (name) => GROUPS.find(([, re]) => re.test(name))?.[0];
+
+// --- 1. Gather the furniture in world space (arrays), simplified; the originals go.
+const parts = []; // { group, mat, detail, pos[], nrm[], uv[], idx[] }
+const m4 = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+const n4 = (m, x, y, z) => { const v = [m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z], l = Math.hypot(...v) || 1; return v.map((a) => a / l); };
+const furnitureNodes = root.listNodes().filter((n) => n.getMesh() && groupOf(n.getName()));
+for (const n of furnitureNodes) {
+  const name = n.getName(), group = groupOf(name);
+  if (!DROP.test(name)) {
+    const wm = n.getWorldMatrix();
+    for (const p of n.getMesh().listPrimitives()) {
+      const mat = p.getMaterial()?.getName();
+      if (!mat || mat === 'hidden') continue;
+      weldPrimitive(p);
+      if (/^(sofa|tv)/.test(name) && (p.getIndices()?.getCount() ?? 0) > 300) simplifyPrimitive(p, { simplifier: MeshoptSimplifier, lockBorder: false, ...(/^sofa/.test(name) ? SIMPLIFY.sofa : SIMPLIFY.tv) });
+      const P = p.getAttribute('POSITION'), N = p.getAttribute('NORMAL'), T = p.getAttribute('TEXCOORD_0'), I = p.getIndices();
+      const pos = [], nrm = [], uv = [], t = [];
+      for (let i = 0; i < P.getCount(); i++) {
+        pos.push(m4(wm, ...P.getElement(i, t)));
+        nrm.push(N ? n4(wm, ...N.getElement(i, t)) : [0, 1, 0]);
+        uv.push(T ? T.getElement(i, t).slice(0, 2) : [0, 0]);
+      }
+      const idx = I ? Array.from(I.getArray()) : pos.map((_, i) => i);
+      parts.push({ group, mat, detail: DETAIL.test(name), pos, nrm, uv, idx });
+    }
   }
 }
-// The kept shells' cut-offs spread over the range the 20 covered (thin at the base, sparse at the tips).
-const cut = (i) => 0.2275 + (0.75 - 0.2275) * i / 19;
-FUR.keep.forEach((s, i) => {
-  const m = root.listMaterials().find((x) => x.getName() === `sofa_fur_shell_${s}`);
-  m?.setAlphaCutoff(cut(Math.round(i * 19 / (FUR.keep.length - 1))));
-});
+for (const n of furnitureNodes) n.dispose();
+
+// --- 2. Cut big faces (conforming: an edge is split wherever it's long, the same on both its triangles).
+function split(part, L) {
+  for (let pass = 0; pass < 6; pass++) {
+    const { pos, nrm, uv } = part, mid = new Map();
+    const len = (a, b) => Math.hypot(pos[a][0] - pos[b][0], pos[a][1] - pos[b][1], pos[a][2] - pos[b][2]);
+    const key = (a, b) => (a < b ? a * 4194304 + b : b * 4194304 + a);
+    const midOf = (a, b) => {
+      const k = key(a, b);
+      if (len(a, b) <= L) return -1;
+      let m = mid.get(k);
+      if (m === undefined) {
+        m = pos.length;
+        pos.push(pos[a].map((v, i) => (v + pos[b][i]) / 2));
+        const nn = nrm[a].map((v, i) => v + nrm[b][i]), l = Math.hypot(...nn) || 1;
+        nrm.push(nn.map((v) => v / l));
+        uv.push(uv[a].map((v, i) => (v + uv[b][i]) / 2));
+        mid.set(k, m);
+      }
+      return m;
+    };
+    const out = [];
+    let any = false;
+    for (let i = 0; i < part.idx.length; i += 3) {
+      let [a, b, c] = part.idx.slice(i, i + 3);
+      let ab = midOf(a, b), bc = midOf(b, c), ca = midOf(c, a);
+      const n = (ab >= 0) + (bc >= 0) + (ca >= 0);
+      if (!n) { out.push(a, b, c); continue; }
+      any = true;
+      // Turn the triangle so its splits start at a-b (one: ab; two: ab and bc).
+      for (let r = 0; r < 3 && !(ab >= 0 && (n !== 2 || bc >= 0)); r++) { [a, b, c] = [b, c, a]; [ab, bc, ca] = [bc, ca, ab]; }
+      if (n === 1) out.push(a, ab, c, ab, b, c);
+      else if (n === 2) out.push(ab, b, bc, a, ab, bc, a, bc, c);
+      else out.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+    }
+    part.idx = out;
+    if (!any) break;
+  }
+}
+for (const p of parts) if (!p.detail) split(p, SPLIT[p.group]);
+
+// --- 3. Ambient occlusion into the vertex colours: rays against the furniture, the walls and the floor.
+const occ = []; // 9 floats a triangle
+for (const p of parts) if (!/contact_shadow/.test(p.mat)) for (let i = 0; i < p.idx.length; i += 3) occ.push(...p.pos[p.idx[i]], ...p.pos[p.idx[i + 1]], ...p.pos[p.idx[i + 2]]);
+for (const n of root.listNodes()) {
+  if (!n.getMesh() || !/wall|skirting|window_sill|door_frame/.test(n.getName())) continue;
+  const wm = n.getWorldMatrix(), t = [];
+  for (const p of n.getMesh().listPrimitives()) {
+    const P = p.getAttribute('POSITION'), I = p.getIndices();
+    const v = (i) => m4(wm, ...P.getElement(i, t));
+    const cnt = I ? I.getCount() : P.getCount();
+    for (let i = 0; i < cnt; i++) occ.push(...v(I ? I.getScalar(i) : i));
+  }
+}
+const CELL = 0.04, lo = [-2.7, -0.05, -2.7], DIM = [Math.ceil(5.4 / CELL), Math.ceil(1.9 / CELL), Math.ceil(5.4 / CELL)];
+const grid = new Map(), cellKey = (x, y, z) => (x * DIM[1] + y) * DIM[2] + z;
+for (let t = 0; t < occ.length / 9; t++) {
+  const o = t * 9, mn = [0, 1, 2].map((a) => Math.min(occ[o + a], occ[o + 3 + a], occ[o + 6 + a])), mx = [0, 1, 2].map((a) => Math.max(occ[o + a], occ[o + 3 + a], occ[o + 6 + a]));
+  const c0 = mn.map((v, a) => Math.max(0, Math.floor((v - lo[a]) / CELL))), c1 = mx.map((v, a) => Math.min(DIM[a] - 1, Math.floor((v - lo[a]) / CELL)));
+  if (c0.some((v, a) => v > c1[a])) continue;
+  for (let x = c0[0]; x <= c1[0]; x++) for (let y = c0[1]; y <= c1[1]; y++) for (let z = c0[2]; z <= c1[2]; z++) {
+    const k = cellKey(x, y, z);
+    (grid.get(k) ?? grid.set(k, []).get(k)).push(t);
+  }
+}
+const stamp = new Uint32Array(occ.length / 9);
+let mark = 0;
+function hitTri(t, o, d, far) { // Möller-Trumbore: distance or Infinity
+  const i = t * 9;
+  const e1x = occ[i + 3] - occ[i], e1y = occ[i + 4] - occ[i + 1], e1z = occ[i + 5] - occ[i + 2];
+  const e2x = occ[i + 6] - occ[i], e2y = occ[i + 7] - occ[i + 1], e2z = occ[i + 8] - occ[i + 2];
+  const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x;
+  const det = e1x * px + e1y * py + e1z * pz;
+  if (Math.abs(det) < 1e-12) return Infinity;
+  const inv = 1 / det, sx = o[0] - occ[i], sy = o[1] - occ[i + 1], sz = o[2] - occ[i + 2];
+  const u = (sx * px + sy * py + sz * pz) * inv;
+  if (u < 0 || u > 1) return Infinity;
+  const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+  const v = (d[0] * qx + d[1] * qy + d[2] * qz) * inv;
+  if (v < 0 || u + v > 1) return Infinity;
+  const dist = (e2x * qx + e2y * qy + e2z * qz) * inv;
+  return dist > 1e-4 && dist < far ? dist : Infinity;
+}
+function cast(o, d, far) { // nearest hit within far (3D DDA through the grid)
+  let best = d[1] < 0 ? Math.min(far, (AO.floorY - o[1]) / d[1]) : far;
+  if (best < 0) best = 0;
+  mark++;
+  const c = o.map((v, a) => Math.floor((v - lo[a]) / CELL)), step = d.map((v) => (v > 0 ? 1 : -1));
+  const tMax = d.map((v, a) => (v === 0 ? Infinity : ((c[a] + (v > 0 ? 1 : 0)) * CELL + lo[a] - o[a]) / v)), tDelta = d.map((v) => (v === 0 ? Infinity : CELL / Math.abs(v)));
+  let t0 = 0;
+  while (t0 < best) {
+    if (c.every((v, a) => v >= 0 && v < DIM[a])) {
+      const list = grid.get(cellKey(...c));
+      if (list) for (const t of list) { if (stamp[t] === mark) continue; stamp[t] = mark; const h = hitTri(t, o, d, best); if (h < best) best = h; }
+    }
+    const a = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : (tMax[1] < tMax[2] ? 1 : 2);
+    t0 = tMax[a];
+    c[a] += step[a];
+    tMax[a] += tDelta[a];
+  }
+  return best;
+}
+// Cosine-weighted directions over a hemisphere (z up), a fixed set turned a little for each vertex.
+const DIRS = Array.from({ length: AO.rays }, (_, i) => { const r = Math.sqrt((i + 0.5) / AO.rays), a = i * 2.39996; return [r * Math.cos(a), r * Math.sin(a), Math.sqrt(1 - r * r)]; });
+function ao(p, n, seed) {
+  const up = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  let tx = [up[1] * n[2] - up[2] * n[1], up[2] * n[0] - up[0] * n[2], up[0] * n[1] - up[1] * n[0]];
+  const l = Math.hypot(...tx); tx = tx.map((v) => v / l);
+  const ty = [n[1] * tx[2] - n[2] * tx[1], n[2] * tx[0] - n[0] * tx[2], n[0] * tx[1] - n[1] * tx[0]];
+  const rot = (seed * 0.618034 % 1) * Math.PI * 2, cr = Math.cos(rot), sr = Math.sin(rot);
+  const o = p.map((v, a) => v + n[a] * 0.002);
+  let shade = 0;
+  for (const [x0, y0, z] of DIRS) {
+    const x = x0 * cr - y0 * sr, y = x0 * sr + y0 * cr;
+    const d = [0, 1, 2].map((a) => tx[a] * x + ty[a] * y + n[a] * z);
+    const h = cast(o, d, AO.reach);
+    if (h < AO.reach) shade += 1 - (h / AO.reach) ** 2;
+  }
+  return Math.max(AO.min, (1 - shade / AO.rays) ** AO.power);
+}
+let nv = 0;
+const t0 = Date.now();
+for (const p of parts) {
+  const base = /^remote/.test(p.mat) || p.mat === 'toy_plastic_d23a2a' ? matByName(p.mat).getBaseColorFactor().slice(0, 3) : [1, 1, 1];
+  p.col = p.pos.map((v, i) => {
+    if (/contact_shadow/.test(p.mat)) return [1, 1, 1];
+    const s = p.detail && !/^remote/.test(p.group) ? 1 : ao(v, p.nrm[i], i);
+    return base.map((c) => c * s);
+  });
+  nv += p.pos.length;
+}
+console.log('baked', nv, 'vertices,', occ.length / 9, 'occluding triangles,', ((Date.now() - t0) / 1000).toFixed(1), 's');
+
+// --- 4. Materials.
+const tt = doc.createExtension(KHRTextureTransform);
+const png = (what) => { const r = spawnSync('python3', ['-I', 'tools/room-textures.py', what], { maxBuffer: 1 << 26 }); if (r.status) throw new Error(r.stderr.toString()); return r.stdout; };
+const fabric = matByName('sofa_fabric');
+fabric.setBaseColorTexture(null).setBaseColorFactor([...SOFA.color, 1]).setRoughnessFactor(SOFA.rough).setMetallicFactor(0);
+const sheen = fabric.getExtension('KHR_materials_sheen');
+sheen?.setSheenColorFactor(SOFA.sheen).setSheenRoughnessFactor(SOFA.sheenRough);
+fabric.setNormalTexture(doc.createTexture('velvet_n').setImage(png('velvet')).setMimeType('image/png')).setNormalScale(SOFA.normal);
+fabric.getNormalTextureInfo().setExtension('KHR_texture_transform', tt.createTransform().setScale([SOFA.tile, SOFA.tile]));
+const woodTop = matByName('tv_unit_wood_top'), woodSide = matByName('tv_unit_wood_side');
+woodSide.setBaseColorTexture(woodTop.getBaseColorTexture()).setMetallicRoughnessTexture(woodTop.getMetallicRoughnessTexture());
+woodSide.setExtension('KHR_materials_clearcoat', null);
+woodTop.getExtension('KHR_materials_clearcoat')?.setClearcoatFactor(0.35).setClearcoatRoughnessFactor(0.25);
+matByName('tv_unit_handle').setBaseColorFactor([0.62, 0.62, 0.6, 1]).setRoughnessFactor(0.45).setExtension('KHR_materials_clearcoat', null);
+const scr = matByName('tv_screen');
+scr.setBaseColorTexture(doc.createTexture('tv_screen').setImage(png('screen')).setMimeType('image/png')).setBaseColorFactor([1, 1, 1, 1]).setRoughnessFactor(0.12).setMetallicFactor(0);
+scr.setExtension('KHR_materials_clearcoat', null);
+const remote = doc.createMaterial('remote').setBaseColorFactor([1, 1, 1, 1]).setRoughnessFactor(0.45).setMetallicFactor(0);
+// The screen's picture across it, seen from the room (it faces -x; right is +z, the top is up).
+for (const p of parts) if (p.mat === 'tv_screen') {
+  const zs = p.pos.map((v) => v[2]), ys = p.pos.map((v) => v[1]), z0 = Math.min(...zs), z1 = Math.max(...zs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  p.uv = p.pos.map((v) => [(v[2] - z0) / (z1 - z0), (y1 - v[1]) / (y1 - y0)]);
+}
+
+// --- 5. One mesh per piece and material (the remote: one in all).
+const merged = new Map();
+for (const p of parts) {
+  const mat = p.group === 'remote' ? 'remote' : p.mat, k = `${p.group}|${mat}|${p.detail}`;
+  (merged.get(k) ?? merged.set(k, { group: p.group, mat, detail: p.detail, list: [] }).get(k)).list.push(p);
+}
+for (const { group, mat, detail, list } of merged.values()) {
+  const P = [], N = [], T = [], C = [], I = [];
+  for (const p of list) {
+    const off = P.length / 3;
+    for (let i = 0; i < p.pos.length; i++) { P.push(...p.pos[i]); N.push(...p.nrm[i]); T.push(...p.uv[i]); C.push(...p.col[i]); }
+    for (const i of p.idx) I.push(i + off);
+  }
+  const buf = root.listBuffers()[0];
+  const acc = (type, arr) => doc.createAccessor().setType(type).setArray(arr).setBuffer(buf);
+  const prim = doc.createPrimitive()
+    .setAttribute('POSITION', acc('VEC3', new Float32Array(P)))
+    .setAttribute('NORMAL', acc('VEC3', new Float32Array(N)))
+    .setAttribute('TEXCOORD_0', acc('VEC2', new Float32Array(T)))
+    .setAttribute('COLOR_0', acc('VEC3', new Float32Array(C)))
+    .setIndices(acc('SCALAR', P.length / 3 > 65535 ? new Uint32Array(I) : new Uint16Array(I)))
+    .setMaterial(mat === 'remote' ? remote : matByName(mat));
+  const name = `${group}_${detail ? 'detail_' : ''}${mat}`;
+  scene.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(prim)));
+}
+
+// --- 6. The rest of the room as before.
 for (const m of root.listMaterials()) {
-  for (const e of m.listExtensions()) if (!/clearcoat|unlit|sheen/.test(e.extensionName) || (/sheen/.test(e.extensionName) && m.getName() !== 'sofa_fabric')) m.setExtension(e.extensionName, null);
+  for (const e of m.listExtensions()) if (!/clearcoat|unlit|sheen/.test(e.extensionName) || (/sheen/.test(e.extensionName) && m !== fabric)) m.setExtension(e.extensionName, null);
   if (m.getName() === 'glass') m.setBaseColorFactor([0.85, 0.92, 0.95, 0.22]).setRoughnessFactor(0.05);
 }
 for (const e of root.listExtensionsUsed()) if (/transmission|volume|specular|bump/.test(e.extensionName)) e.dispose();
 await doc.transform(dedup(), prune());
-console.log('triangles', Math.round(before), '->', Math.round(tris()));
+console.log('triangles', Math.round(before), '->', Math.round(tris()), '; furniture meshes', merged.size);
+for (const { group, mat, detail, list } of merged.values()) console.log('  ', `${group}_${detail ? 'detail_' : ''}${mat}`, list.reduce((s, p) => s + p.idx.length / 3, 0));
 await io.write(out, doc);
 console.log(out, 'written');
