@@ -30,6 +30,7 @@ export class Solids {
     this.lastId = -1;
     this.panesHit = []; // [{ pane, t }] from the last 'shot' ray
     this.ladders = []; // { foot, dir, y0, rung, top, over, exit, stand, footAt? } in world space (see main.js MAP)
+    this.ascents = []; // ascender rides as ladder-shaped paths { stand, y0, top, exit }, for the server map only
     this.ranges = new Map(); // mesh -> [first, last + 1] of its triangles, for remove()
     this.blockers = []; // other things the body can't pass, each { push(pos, radius) -> touched } (the forest's trees)
   }

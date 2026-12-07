@@ -51,8 +51,14 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const STANCE = 25 * Math.PI / 180;
 
 const LADDER_SPEED = 1.3; // m/s up or down a ladder
+// The ascenders (world/ascender.js): hands this far above the feet, hanging this far behind the cable; up at up
+// to `up` m/s (gathering speed at `acc`, easing at the top), down at up to `down`; the swing off onto the
+// platform and back over its edge onto the cable take `off` and `onto` s.
+const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45 };
+const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can't stand up)
 const STEP_UP = 0.55; // as world/solids.js
 const ease = (x) => x * x * (3 - 2 * x);
+const smooth01 = (x) => ease(Math.min(1, Math.max(0, x)));
 // Along the points a, ...via, b (e 0..1, the same time for each leg).
 const along = (out, a, via, b, e) => {
   const pts = [a, ...via, b], n = pts.length - 1, i = Math.min(n - 1, Math.floor(e * n));
@@ -92,7 +98,8 @@ export class PlayerController {
     this.exert = 0; // 0..1, out of breath after sprinting
     this._turning = false;
     this.solids = null; // houses: walls stop the player, floors and stairs carry them (world/solids.js)
-    this.move = null; // climbing a ladder, over a ledge or out of a window: { kind, ... } (scripted)
+    this.move = null; // climbing a ladder, over a ledge or out of a window, on an ascender: { kind, ... } (scripted)
+    this.ascenders = []; // (world/ascender.js; the player's only) { foot, top, dir, exit, deck, rig }
     // The drop at the start of a match: { phase: 'plane' | 'fall' | 'roll', vel }, null once on your feet.
     // 'plane': riding in it (the game puts you at its seat); 'fall': face down; 'roll': landing, rolling over.
     this.sky = null;
@@ -258,6 +265,12 @@ export class PlayerController {
     this.onSky?.('landed');
   }
 
+  // Too little room over the head to stand (LOW_ROOF m from the feet up to a ceiling).
+  _lowRoof() {
+    const w = this.solids, p = this.c.root.position;
+    return !!w && w.ceilingAt(p.x, p.z, p.y + 0.3) - p.y < LOW_ROOF;
+  }
+
   // ---- climbing ---------------------------------------------------------------------------
   // What Jump would do right now in front of the character: { kind: 'climb' | 'vault', ... } for a
   // ledge, low wall or window sill 0.5-1.75 m high within reach, or null (an ordinary jump).
@@ -334,6 +347,94 @@ export class PlayerController {
     this.c.play('walk_forward', { fade: 0.15 });
   }
 
+  // An ascender to take from here, given the way you're moving (wx, wz): { a, down } or null. At the foot,
+  // walking into the cable; up on its platform, near where it lets you off, walking back towards the cable.
+  _ascenderAt(wx, wz) {
+    const p = this.c.root.position;
+    for (const a of this.ascenders) {
+      const dx = a.foot.x - p.x, dz = a.foot.z - p.z, d = Math.hypot(dx, dz);
+      if (Math.abs(p.y - a.foot.y) < 0.6 && d < 0.9 && d > 1e-3 && (wx * dx + wz * dz) / d > 0.5) return { a, down: false };
+      if (Math.abs(p.y - a.deck) < 0.6 && Math.hypot(a.exit.x - p.x, a.exit.z - p.z) < 1.1 && -(wx * a.dir.x + wz * a.dir.z) > 0.6) return { a, down: true };
+    }
+    return null;
+  }
+
+  // Where you hang with your hands at height y on ascender a.
+  _hangAt(a, y, out) { return out.set(a.foot.x - a.dir.x * ASCEND.back, y - ASCEND.hands, a.foot.z - a.dir.z * ASCEND.back); }
+
+  _startAscend({ a, down }) {
+    const p = this.c.root.position;
+    // (topY: the feet's height at the top, just over the platform's edge.)
+    this.move = { kind: 'ascend', a, phase: down ? 'onto' : 'grab', t: 0, v: 0, from: p.clone(), topY: a.deck + 0.18, sway: 0, swayV: 0 };
+    this.busy = 'ascend';
+    this.crouched = false;
+    this.vy = 0;
+    this.facing = Math.atan2(a.dir.x, a.dir.z);
+    this._drawAfter = this.c.armed && this.c.holster(true); // (both hands on the cable)
+    this.c.play('jump_loop', { fade: 0.15 });
+    this.onAscend?.(down ? 'down' : 'grab');
+  }
+
+  // The ascender: grab, ride up (or down), swing off. Returns true while it lasts.
+  _updateAscend(dt) {
+    const m = this.move, a = m.a, p = this.c.root.position, inp = this.input, A = ASCEND;
+    m.t += dt;
+    const hang = (y) => this._hangAt(a, y, _o);
+    // The body swings a little under the hands (a damped pendulum, pushed by changes of speed).
+    const pushSway = (acc) => { m.swayV += (-m.sway * 18 - m.swayV * 3 - acc * 0.012) * dt; m.sway += m.swayV * dt; };
+    const side = _t.set(-a.dir.z, 0, a.dir.x);
+    const place = (y) => { hang(y); p.set(_o.x + a.dir.x * m.sway, _o.y, _o.z + a.dir.z * m.sway).addScaledVector(side, m.sway * 0.3); };
+    let hands = 1; // (how firmly the hands are on the cable: 0 letting go, 1 holding)
+    if (m.phase === 'grab' || m.phase === 'onto') {
+      const T = m.phase === 'grab' ? A.grab : A.onto, e = ease(Math.min(1, m.t / T));
+      const y = m.phase === 'grab' ? m.from.y + 0.12 : m.topY;
+      hang(y + A.hands);
+      if (m.phase === 'grab') p.lerpVectors(m.from, _o, e);
+      else along(p, m.from, [_f.set(a.foot.x + a.dir.x * 0.3, a.deck + 0.25, a.foot.z + a.dir.z * 0.3)], _o, e);
+      hands = m.phase === 'grab' ? e : smooth01(e * 1.4 - 0.4);
+      if (m.t >= T) { m.phase = m.phase === 'grab' ? 'up' : 'down'; m.t = 0; m.v = 0; }
+    } else if (m.phase === 'up' || m.phase === 'down') {
+      if (inp.jump) { // let go
+        inp.jump = false;
+        p.x -= a.dir.x * 0.25; p.z -= a.dir.z * 0.25;
+        this.c.climbPose = null;
+        a.rig?.hold(null);
+        this._endMove();
+        this.grounded = false; this.vy = 0; this._peakY = p.y;
+        return false;
+      }
+      const up = m.phase === 'up', goal = up ? m.topY : a.foot.y, left = Math.abs(goal - p.y);
+      const v0 = m.v;
+      // Gathering speed, then easing in to the end (never quite stopping short of it).
+      m.v = Math.min(m.v + A.acc * dt, up ? A.up : A.down, Math.sqrt(2 * A.acc * left) + 0.6);
+      pushSway((m.v - v0) / Math.max(dt, 1e-4) * (up ? 1 : -1));
+      const y = up ? Math.min(goal, p.y + m.v * dt) : Math.max(goal, p.y - m.v * dt);
+      place(y + A.hands);
+      if (Math.abs(goal - y) < 1e-3) {
+        if (up) { m.phase = 'off'; m.t = 0; m.from = p.clone(); this.onAscend?.('top'); }
+        else { p.y = a.foot.y; a.rig?.hold(null); this.c.climbPose = null; this._endMove(); this.c.play('idle', { fade: 0.25 }); return false; }
+      }
+    } else { // 'off': swing forward over the edge onto the platform
+      const e = ease(Math.min(1, m.t / A.off));
+      along(p, m.from, [_f.set(a.foot.x + a.dir.x * 0.35, m.topY + 0.2, a.foot.z + a.dir.z * 0.35)], a.exit, e);
+      hands = 1 - smooth01(e * 1.6 - 0.3);
+      if (m.t >= A.off) {
+        p.y = this.solids ? this.solids.groundAt(p.x, p.z, p.y + STEP_UP) : a.deck;
+        a.rig?.hold(null);
+        this.c.climbPose = null;
+        this._endMove();
+        this.c.play('idle', { fade: 0.2 });
+        return false;
+      }
+    }
+    // The hands on the cable (the ascender in them): over the head, a little up from where they'd hang still.
+    const grip = _f.set(a.foot.x, (m.phase === 'off' ? m.topY : p.y) + A.hands + 0.02, a.foot.z);
+    if (m.phase === 'off' || m.phase === 'onto') grip.y = m.topY + A.hands;
+    a.rig?.hold(hands > 0.3 ? grip : null);
+    this.c.climbPose = { kind: 'ascend', grip: grip.clone(), dir: a.dir, w: hands, sway: m.sway, v: m.phase === 'up' ? m.v : m.phase === 'down' ? -m.v : 0 };
+    return true;
+  }
+
   _endMove() {
     this.move = null; this.busy = null; this.grounded = true; this._peakY = 0;
     if (this._drawAfter) { this._drawAfter = false; this.c.holster(false); }
@@ -342,6 +443,7 @@ export class PlayerController {
   // Scripted movement while climbing. Returns true while it lasts.
   _updateMove(dt) {
     const m = this.move, root = this.c.root, p = root.position, inp = this.input, w = this.solids;
+    if (m.kind === 'ascend') return this._updateAscend(dt);
     if (m.kind !== 'ladder') {
       m.t += dt;
       const s = Math.min(1, m.t / m.T), k = 0.55; // up to the top by k of the way, then over
@@ -442,7 +544,7 @@ export class PlayerController {
     if (this.move) {
       if (this._updateMove(dt)) {
         root.rotation.y = this.facing;
-        Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: this.move.kind === 'ladder' ? 0 : 1, head: 0.5 });
+        Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: this.move.kind === 'ladder' || this.move.kind === 'ascend' ? 0 : 1, head: 0.5 });
         c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0;
         this.state = this.move.kind;
         return;
@@ -453,6 +555,8 @@ export class PlayerController {
     // ---- triggers ------------------------------------------------------------------
     // Prone: Z lies down, and from lying down gets up into a crouch; Crouch gets up into a crouch too,
     // Jump all the way up.
+    // Under something too low to stand (an open compartment of the TV unit): crouched, and you can't stand up.
+    if (this.grounded && !this.crouched && !this.prone && !this.busy && this._lowRoof()) this.crouched = true;
     if (inp.prone) {
       inp.prone = false;
       if (this.prone) this._getUp(true);
@@ -461,7 +565,7 @@ export class PlayerController {
     if (inp.crouch) {
       inp.crouch = false;
       if (this.prone) this._getUp(true);
-      else if (this.grounded) this.crouched = !this.crouched;
+      else if (this.grounded && !(this.crouched && this._lowRoof())) this.crouched = !this.crouched;
     }
     if (inp.jump && this.prone) { inp.jump = false; this._getUp(false); }
     if (inp.jump) {
@@ -469,8 +573,7 @@ export class PlayerController {
       const l = this.ledge();
       if (l) { this._startLedge(l); return; }
       if (this.grounded && !this.busy) {
-        if (this.crouched) this.crouched = false;
-        else {
+        if (this.crouched) { if (!this._lowRoof()) this.crouched = false; } else {
           this.vy = JUMP_SPEED;
           this.grounded = false;
           c.play('jump_up', { fade: 0.08, once: true, timeScale: 1.4 });
@@ -554,6 +657,10 @@ export class PlayerController {
       const rx = -fz, rz = fx; // right of the camera
       const wx = (fx * my + rx * mx) / Math.hypot(mx, my);
       const wz = (fz * my + rz * mx) / Math.hypot(mx, my);
+      if (this.grounded && !this.busy && this.ascenders.length) {
+        const asc = this._ascenderAt(wx, wz);
+        if (asc) { this._startAscend(asc); return; }
+      }
       if (this.grounded && !this.busy && this.solids?.ladders.length) {
         const lad = this._ladderAt(wx, wz);
         if (lad) { this._startLadder(lad); return; }

@@ -2,6 +2,7 @@
 // tap "Walk around" to control them (keyboard + mouse, or touch on phones).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -9,6 +10,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { createField } from './world/field.js';
 import { Flag } from './world/flag.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
+import { Ascender, DAVIT_RISE } from './world/ascender.js';
 import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
@@ -337,7 +339,7 @@ function previewClip(name) {
 
 // Models' textures are KTX2 (tools/ktx2.mjs): they stay compressed on the graphics card, so a phone
 // can hold the full-size ones. The transcoder (public/basis/) turns them into whatever this GPU reads.
-const loader = new GLTFLoader().setKTX2Loader(ktx2Loader(renderer));
+const loader = new GLTFLoader().setKTX2Loader(ktx2Loader(renderer)).setMeshoptDecoder(MeshoptDecoder); // (the room's geometry is meshopt-compressed)
 // The drop at the start of a match (world/skydrop.js): the plane.
 const skyDrop = new SkyDrop(scene, loader);
 const skyFx = new SkyFx(scene); // clouds and wind streaks rushing past in a fast fall
@@ -380,10 +382,19 @@ const CAM_TOP = ROOM_TOP - 0.4; // (the camera, in play)
 // short of the beam along the top of the back wall (its underside lower than the plane's top).
 const PLANE_RUN = { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4 };
 const ROOM_SKY = 0.35; // the drop's fall at this speed (SKY in player/controller.js): about 2 s from the plane, so it's seen
-// Seen only: nothing stops at them (with the sofas' fur, the TV's small parts and the remote: the sofa parts,
-// the TV unit and the TV itself are solid).
-const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)|fur_shell|^tv_(unit_(screw|smudge|chip|contact|grommet|cable_hole|drawer_handle)|vent|port|led|cable)|^remote/;
+// Seen only: nothing stops at them (with the furniture's small parts, named *_detail_* by tools/pack-room.mjs:
+// the TV's vents, ports and cable, the unit's handles and the remote; the sofas, the TV unit and the TV are solid).
+const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)|_detail_|^(sofa_|tv_unit_)|^tv_set_(?!tv_screen)/;
 const roomCeiling = [];
+// The ascenders up onto the furniture (world/ascender.js), in room metres: the cable's foot [x, z], the way to
+// the platform, the platform's height (seat or top) and how far in from its edge you're let off. One up onto
+// each sofa's seat and one up onto the TV unit (to the gap behind the TV). The player's only (ctl.ascenders).
+const ASCENDERS = [
+  { foot: [-0.9, -1.2], dir: [0, -1], deck: 0.425, edge: 0.076, exit: 0.3 }, // the sofa along the back wall
+  { foot: [-1.343, 0.25], dir: [-1, 0], deck: 0.428, edge: 0.076, exit: 0.3 }, // the sofa along the left wall
+  { foot: [1.872, -1.17], dir: [1, 0], deck: 0.5, edge: 0.075, exit: 0.2 }, // the TV unit, past the TV's end
+];
+const ascenders = [];
 // The furniture standing on the room's floor (the two sofas, the TV unit with the TV): one box each on the
 // floor, in game metres, from the model once it's loaded. Loot, the soldiers' homes and where they come down
 // keep clear of them (roomFree), so nothing ends up inside a sofa.
@@ -400,10 +411,57 @@ const UP_V = new THREE.Vector3(0, 1, 0);
 const _glassAt = new THREE.Vector3();
 const shards = new Shards(scene, (x, z, y) => solids.groundAt(x, z, y));
 solids.onBreak = (pane, at, dir) => {
+  if (pane.mesh.userData.tvScreen) { breakTv(pane, at, dir); return; }
   pane.mesh.visible = false;
   shards.burst(pane.box, at, dir);
   play('glass', { volume: 0.9, rate: rand(0.94, 1.06), pos: at, camera, wet: 0.3, echo: 0.25 });
 };
+// The TV's screen shot: it stays, cracked in a web round where the round went in (a picture drawn here), with a
+// short blue-white flash; shards fly and the glass breaks loudly, so everyone near knows where the shot came
+// from. Shots then go on through to the panel behind.
+const TV_BREAK = { shards: 22, flash: 0.35, size: 512 };
+function breakTv(pane, at, dir) {
+  const m = pane.mesh, g = m.geometry;
+  g.computeBoundingBox();
+  const local = m.worldToLocal(at.clone()), b = g.boundingBox;
+  // (The screen faces -x in the room: across it runs z, up it y; the picture's v runs down.)
+  const u = THREE.MathUtils.clamp((local.z - b.min.z) / (b.max.z - b.min.z), 0.05, 0.95), v = THREE.MathUtils.clamp((b.max.y - local.y) / (b.max.y - b.min.y), 0.05, 0.95);
+  const W = TV_BREAK.size, H = Math.round(W * (b.max.y - b.min.y) / (b.max.z - b.min.z));
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const x = cv.getContext('2d'), cx = u * W, cy = v * H;
+  x.fillStyle = '#050608'; x.fillRect(0, 0, W, H); // (the dark screen: its own picture is compressed, it can't be drawn here)
+  // A dead patch of pixels round the hole, and the web: long cracks out from it, rings across them.
+  const glow = x.createRadialGradient(cx, cy, 2, cx, cy, W * 0.16);
+  glow.addColorStop(0, 'rgba(120,150,190,0.45)'); glow.addColorStop(0.35, 'rgba(40,60,90,0.25)'); glow.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = glow; x.fillRect(0, 0, W, H);
+  x.strokeStyle = 'rgba(215,228,240,0.8)'; x.lineCap = 'round';
+  const rays = 11 + (Math.random() * 5 | 0), ends = [];
+  for (let i = 0; i < rays; i++) {
+    let a = (i / rays) * Math.PI * 2 + rand(-0.2, 0.2), px = cx, py = cy;
+    const len = rand(0.35, 1) * W * 0.6, pts = [[px, py]];
+    for (let d = 0; d < len; d += rand(10, 26)) { a += rand(-0.25, 0.25); px += Math.cos(a) * 18; py += Math.sin(a) * 18; pts.push([px, py]); }
+    x.lineWidth = rand(0.8, 1.8);
+    x.beginPath(); pts.forEach(([X, Y], k) => (k ? x.lineTo(X, Y) : x.moveTo(X, Y))); x.stroke();
+    ends.push(pts);
+  }
+  for (const r of [0.18, 0.4, 0.7]) { // rings: from each crack to the next, about this far out
+    x.lineWidth = 0.8; x.beginPath();
+    ends.forEach((pts, i) => { const p = pts[Math.min(pts.length - 1, Math.round(pts.length * r))], q = ends[(i + 1) % ends.length]; const n = q[Math.min(q.length - 1, Math.round(q.length * r))]; x.moveTo(p[0], p[1]); x.lineTo(n[0], n[1]); });
+    x.stroke();
+  }
+  x.fillStyle = '#000'; x.beginPath(); x.arc(cx, cy, 5, 0, Math.PI * 2); x.fill(); // the hole
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.flipY = false; // (glTF's UVs)
+  const mat = m.material.clone();
+  mat.map = tex; mat.roughness = 0.35; mat.emissive = new THREE.Color(0x9ec8ff); mat.emissiveIntensity = 1.2;
+  m.material = mat;
+  const t0 = performance.now();
+  const fade = () => { const k = (performance.now() - t0) / 1000 / TV_BREAK.flash; mat.emissiveIntensity = 1.2 * Math.max(0, 1 - k) * (0.6 + 0.4 * Math.random()); if (k < 1) requestAnimationFrame(fade); };
+  requestAnimationFrame(fade);
+  shards.burst(pane.box, at, dir, TV_BREAK.shards);
+  play('glass', { volume: 1, rate: rand(0.8, 0.9), pos: at, camera, wet: 0.35, echo: 0.35 });
+}
 grenadeSolids(solids);
 // A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
 // shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
@@ -451,6 +509,10 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
     o.castShadow = false;
     o.receiveShadow = true;
     if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
+    // The furniture's collision: plain boxes (tools/pack-room.mjs COLLIDE), solid but never drawn.
+    if (o.name === 'collide_furniture') { o.visible = false; o.receiveShadow = false; }
+    // The TV's screen: a pane of glass in front of the panel's box (shots break it: TV_BREAK).
+    if (o.name === 'tv_set_tv_screen') { o.userData.glass = true; o.userData.tvScreen = true; }
     if (/^ceiling/.test(o.name)) roomCeiling.push(o);
   });
   m.updateMatrixWorld(true);
@@ -460,6 +522,17 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
     if (k) (boxes.get(k) ?? boxes.set(k, new THREE.Box3()).get(k)).expandByObject(o);
   });
   furniture.push(...boxes.values());
+  for (const d of ASCENDERS) {
+    const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
+    const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
+    foot.y = solids.groundAt(foot.x, foot.z, 2);
+    const rig = new Ascender(scene, { foot, top: foot.clone().setY(deck + DAVIT_RISE), dir, edge: d.edge * k });
+    const exit = foot.clone().addScaledVector(dir, (d.edge + d.exit) * k);
+    ascenders.push({ foot, top: rig.top, dir, deck, exit: exit.setY(deck), rig });
+    // (and for the multiplayer server's map: the ride's path, foot to top to the way off, as a ladder's)
+    solids.ascents.push({ stand: foot, y0: foot.y, top: deck + 0.2, exit });
+  }
+  if (ctl) ctl.ascenders = ascenders;
   scene.add(m);
   solids.add(m);
 }).catch((e) => console.warn('room', e)));
@@ -546,6 +619,12 @@ Promise.all([
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
   ctl.onHealCancel = () => hero.cancelBandage();
   ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
+  ctl.ascenders = ascenders; // (filled once the room is in)
+  ctl.onAscend = (what) => {
+    const at = hero.root.position;
+    if (what === 'grab' || what === 'down') { play('clamp', { volume: 0.8, pos: at, camera }); play('winch', { volume: 0.7, rate: what === 'down' ? 0.85 : 1, pos: at, camera, wet: 0.2 }); }
+    else if (what === 'top') play('clamp', { volume: 0.6, rate: 0.9, pos: at, camera });
+  };
   ctl.onSky = (what) => {
     if (what === 'fall') { hero.root.visible = true; play('click', { volume: 0.4, wet: 0.1, echo: 0 }); }
     if (what === 'roll') { play('click', { volume: 0.6, rate: 0.5, wet: 0.1, echo: 0 }); buzz(40); effects.shake = Math.max(effects.shake, 0.35); }
@@ -567,7 +646,7 @@ Promise.all([
   // Two rings round the start, helmets nearer, armour a little further out.
   gearDrops = createGearDrops({
     scene, loader, hero, charId: BODY ?? 'soldier', button: document.getElementById('pickBtn'),
-    groundAt: (x, z) => solids.groundAt(x, z, 5),
+    groundAt: (x, z, y = 5) => solids.groundAt(x, z, y),
     swap: jetSwap,
     places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]), // (the jetpack: just ahead)
   });
@@ -1564,6 +1643,12 @@ function placeSkyBtn() {
 // map (LOOT, a few metres apart, each spot turned at random), and what was worn is back where it started.
 // Five of each lot: 5 Thompsons, 5 pistols, 15 lots of grenades and 15 of bandages, all over the tile floor.
 const LOOT = Array.from({ length: 5 }, () => ['tommy', 'pistol', 'grenades', 'grenades', 'grenades', 'bandages', 'bandages', 'bandages']).flat();
+// And some put where they tell a story, to draw players into the furniture (room metres, scaled; y: a height,
+// in room metres, to look down from for the floor): a Thompson left on the sofa's cushions (up the ascender),
+// bandages in an open drawer of the TV unit and a pistol stashed in the other (crouch in), grenades hidden
+// behind the TV (up on the unit, along the gap behind it).
+const STORY_LOOT = [['tommy', -1.09, -1.6, 0.6], ['bandages', 2.17, -0.57, 0.2], ['pistol', 2.17, 0.32, 0.2], ['grenades', 2.345, -0.45, 0.6]];
+const storyLoot = () => STORY_LOOT.map(([id, x, z, y]) => [id, x * ROOM.scale, z * ROOM.scale, y * ROOM.scale]);
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
   for (const g of ['tommy', 'pistol']) hero.dropGun(g);
@@ -1575,7 +1660,7 @@ function emptyHanded() {
   gunInHands = null;
   hud.reset();
   gearDrops?.reset();
-  gearDrops?.scatter(lootSpots(LOOT));
+  gearDrops?.scatter([...lootSpots(LOOT), ...storyLoot()]);
 }
 // A spot on the floor for each item: at random, at least 2 m from any other and from where the jetpack lies.
 function lootSpots(ids) {
@@ -2340,7 +2425,7 @@ let mapChecked = false;
 function checkMap() {
   if (mapChecked || !online?.serverMap || !loadMarks.world) return;
   mapChecked = true;
-  const mine = mapHash(packMap({ pos: solids.pos, see: solids.see, live: liveIds(solids), ladders: solids.ladders }));
+  const mine = mapHash(packMap({ pos: solids.pos, see: solids.see, live: liveIds(solids), ladders: [...solids.ladders, ...solids.ascents] }));
   if (mine !== online.serverMap) {
     console.warn(`The multiplayer server's map (${online.serverMap}) isn't this game's (${mine}): run tools/export-map.cjs and deploy the server.`);
     toast('The server’s map is out of date: walls may not match on it.', 5000);
@@ -2570,6 +2655,7 @@ function tick(dt, render = true) {
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     for (const f of flags) f.update(dt);
+    for (const a of ascenders) a.rig.update(dt); // (the cables: hanging, swinging, held)
     skyDrop.update(dt, effects);
     // The room's ceiling (not in the menu's view from above).
     const ceil = mode === 'play';
@@ -2626,4 +2712,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get furniture() { return furniture; }, roomFree, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

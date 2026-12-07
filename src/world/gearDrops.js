@@ -100,7 +100,8 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
 
   // The model on the ground: its largest side SIZE, on the ground (a helmet or vest upright, a gun on its
   // side), a random turn.
-  const putDown = (it, x, z) => {
+  // (y: a height to look down from for the floor, so loot in a low compartment isn't put on the shelf above.)
+  const putDown = (it, x, z, y) => {
     const g = it.gear.clone(), kind = it.def.kind;
     g.position.set(0, 0, 0); g.scale.setScalar(1);
     g.quaternion.setFromEuler(new THREE.Euler(0, Math.random() * Math.PI * 2, kind === 'gun' ? Math.PI / 2 : 0, 'YXZ'));
@@ -109,7 +110,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     g.scale.setScalar((it.def.size ?? SIZE[kind]) / Math.max(s.x, s.y, s.z));
     // (helmets and armour stand on their own origin; the jetpack and the guns have theirs in the middle)
     const lift = kind === 'jetpack' || kind === 'gun' || kind === 'supply' ? -box.min.y * g.scale.x : 0;
-    g.position.set(x, groundAt(x, z) + 0.01 + lift, z);
+    g.position.set(x, groundAt(x, z, y) + 0.01 + lift, z);
     g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.visible = o.visible && o.name !== 'flame'; } });
     scene.add(g);
     it.ground = g;
@@ -118,7 +119,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
   // Something put down at the player's feet, a little to one side.
   const atFeet = (it) => {
     const p = hero.root.position, a = Math.random() * Math.PI * 2;
-    putDown(it, p.x + Math.cos(a) * 0.7, p.z + Math.sin(a) * 0.7);
+    putDown(it, p.x + Math.cos(a) * 0.7, p.z + Math.sin(a) * 0.7, p.y + 1);
   };
 
   ON_GROUND.forEach((def, i) => {
@@ -189,13 +190,13 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     },
     // Puts items down where given: [[id, x, z], ...] (each gun or supply a new one).
     scatter(list) {
-      for (const [id, x, z] of list) {
+      for (const [id, x, z, y] of list) { // (y: optional, see putDown)
         const def = DEF(id);
         if (!def) continue;
         loadGear(loader, id).then((gear) => {
           const it = { def, gear, ground: null, at: null };
           items.push(it);
-          putDown(it, x, z);
+          putDown(it, x, z, y);
         }).catch((e) => console.warn('loot', id, e));
       }
     },
