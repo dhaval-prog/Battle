@@ -1246,6 +1246,7 @@ function jetSwap(def) {
   }
   inv.s[i] = item;
   if (item === 'jet') {
+    ctl.fuel = 1; // (a full tank; it doesn't fill again)
     if (inv.a === null) { const o = inv.s.findIndex(isGun); if (o >= 0) gunIn(o); } // (the other slot's gun into the hands)
     return true;
   }
@@ -2109,6 +2110,8 @@ function updatePlay(dt) {
     jetBtn.classList.toggle('low', ctl.fuel < 0.25);
     jetBtn.classList.toggle('burn', jetFx > 0.1);
   } else jetTouch = false;
+  // The tank empty: the jetpack is spent, gone from its slot (flying on, the last of the flight still lands softly).
+  if (gearDrops?.worn.jetpack && ctl.fuel <= 0 && !ctl.dead) { gearDrops.discard('jetpack'); toast('Jetpack empty', 2000); }
   // (the jetpack taken off some other way: its slot is free)
   if (!gearDrops?.worn.jetpack) { const j = inv.s.indexOf('jet'); if (j >= 0) inv.s[j] = null; }
   hud.update(dt, {
