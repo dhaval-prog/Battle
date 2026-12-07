@@ -229,11 +229,13 @@ const BENCH_ON = new URLSearchParams(location.search).has('bench');
 // Deploy starts play (once loaded). Equipping another body saves it and reloads (its model loads at
 // start, as with Settings > Player); DEPLOY_KEY then skips the screen once and goes straight in.
 const DEPLOY_KEY = 'battle.deploy';
+let wantOnline = false;
 const quickDeploy = sessionStorage.getItem(DEPLOY_KEY) === '1';
 sessionStorage.removeItem(DEPLOY_KEY);
 const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise((resolve) => showCharacterSelect({
   equipped: settings.character,
   onSettings: () => document.getElementById('settingsBtn').click(),
+  onOnline() { wantOnline = true; resolve(); }, // (Play online: a new online room once loaded)
   onDeploy(key) {
     if (key === settings.character) { resolve(); return; }
     settings.character = key;
@@ -869,7 +871,7 @@ Promise.all([
     swap: jetSwap,
     places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]), // (the jetpack: just ahead)
   });
-  if (ROOM_AT_START) (deployed ?? Promise.resolve()).then(() => startOnline(ROOM_AT_START));
+  (deployed ?? Promise.resolve()).then(() => { const code = ROOM_AT_START ?? (wantOnline ? newRoomCode() : null); if (code) startOnline(code); });
   grenades.onExplode = (at) => {
     if (online) online.send({ t: 'boom', at: [at.x, at.y, at.z].map((n) => Math.round(n * 100) / 100) }); // (the server works out who it hurts)
     blast(at);
@@ -1003,6 +1005,7 @@ function setPaused(on) {
   if (on) jetSound(0);
   paused = on;
   pauseEl.classList.toggle('hidden', !on);
+  document.getElementById('pauseOnline').hidden = !!online;
   exitBtn.classList.remove('confirm');
   exitBtn.textContent = 'Exit to menu';
   exitNote.textContent = '';
@@ -1015,6 +1018,11 @@ function setPaused(on) {
   clock.getDelta(); // don't jump ahead by the time spent paused
 }
 document.getElementById('pauseBtn').addEventListener('click', () => { if (mode === 'play') setPaused(true); });
+// Play online from the pause menu: into a new online room (Leave, at the top, comes back).
+document.getElementById('pauseOnline').addEventListener('click', () => {
+  setPaused(false);
+  startOnline(newRoomCode());
+});
 document.getElementById('resumeBtn').addEventListener('click', () => {
   setPaused(false);
   if (!isTouch) canvas.requestPointerLock?.();
@@ -2659,6 +2667,7 @@ const onlineInfo = onlineEl.querySelector('.info');
 function startOnline(code) {
   if (online || !hero) return;
   if (!SERVER) { toast('Online play isn’t switched on yet: the multiplayer server isn’t set up.', 5000); return; }
+  if (ctl?.sky) endDrop(true); // (going online from the drop: online, the server puts you down)
   online = new Online({ server: SERVER, room: code, name: settings.name || '', onMessage: netMessage, onStatus: (s) => { onlineStatus = s; } });
   setEnemyCount(0);
   const u = new URL(location.href);
