@@ -422,7 +422,7 @@ const furniture = [];
 // round the sofas, and you see yourself through them. Each piece (FURNITURE) has its own copies of its
 // materials with the pattern in (compiled while loading), put on while it's faded. FADE.to: how much of it
 // still shows; FADE.in / out: how fast (1/s); nearer the camera than FADE.near none of it, up to FADE.to at FADE.far.
-const FADE = { to: 0.3, in: 10, out: 5, near: 1.2, far: 3, radius: 0.75, soft: 0.35, ahead: 0.35, feet: 0.08 };
+const FADE = { to: 0.3, in: 9, out: 6, hold: 0.25, near: 1.2, far: 3, radius: 0.75, soft: 0.35, ahead: 0.35, feet: 0.08 };
 // Only a soft round window round the player fades (FADE.radius: of the body's height on screen, from the middle
 // of the body; its edge FADE.soft of that), and in it only what's nearer the camera than the player (by
 // FADE.ahead m): the rest of the piece, and anything behind the player, stays solid. Nothing at or below the
@@ -431,6 +431,84 @@ const FADE = { to: 0.3, in: 10, out: 5, near: 1.2, far: 3, radius: 0.75, soft: 0
 // radius (ndc, y); the screen's aspect; the feet's height)
 const fadeU = { uPlayer: { value: new THREE.Vector3(0, 0, 1e9) }, uRad: { value: 0 }, uAspect: { value: 1 }, uFeet: { value: -1e9 } };
 const fades = []; // { box, meshes, plain, faded, u: { value }, k }
+// Your own outline: where something hides your character from the camera (behind a wall, under furniture that
+// isn't faded), a faint flat silhouette of the body shows through it, so you never lose yourself. A copy of each
+// of the body's skinned meshes on the same skeleton, drawn only where it is behind something (depth: greater).
+const SILHOUETTE = { color: 0x9fd8ff, opacity: 0.32 };
+const silhouettes = []; // [copy, original]
+function makeSilhouette(model) {
+  // (Drawn with the solid things, after the world and before the character itself (renderOrder 1, the
+  // character's 2: heroOrder), so only the world hides it, not the character's own arm or gun: blended by hand,
+  // as the solid pass draws without blending.)
+  const mat = new THREE.MeshBasicMaterial({ color: SILHOUETTE.color, opacity: SILHOUETTE.opacity, depthWrite: false, depthFunc: THREE.GreaterDepth, fog: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+  mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  gl_FragColor.a = opacity;'); };
+  const list = [];
+  model.traverse((o) => { if (o.isSkinnedMesh && o.material?.side !== THREE.BackSide) list.push(o); });
+  for (const o of list) {
+    const c = new THREE.SkinnedMesh(o.geometry, mat);
+    c.bind(o.skeleton, o.bindMatrix);
+    c.position.copy(o.position); c.quaternion.copy(o.quaternion); c.scale.copy(o.scale);
+    c.renderOrder = 1; c.frustumCulled = false; c.castShadow = c.receiveShadow = false;
+    c.name = 'silhouette';
+    o.parent.add(c);
+    silhouettes.push([c, o]);
+  }
+  heroOrder();
+}
+// The character (and what it holds: a gun picked up later too) drawn after its silhouette.
+function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 'silhouette') o.renderOrder = Math.max(o.renderOrder, 2); }); }
+let heroOrderT = 0;
+let collideMesh = null; // the furniture's collision boxes (12 faces each, in order: hullOf)
+// Big blockers (BIG): the camera isn't left inside furniture, or shut in a pocket of it (a compartment of the
+// TV unit: dark all round), or right behind it (within `gap` m: it would fill the view): it comes in in front of
+// it instead, as for a wall; only furniture with room behind it, between the camera and the player, fades.
+// `probe`: how far round the camera is looked for a pocket; `walls`: how many of the six ways must meet
+// furniture; `hold`: s it stays in once it has come in (so it doesn't flick between the two).
+const BIG = { gap: 1.1, probe: 1.4, walls: 4, hold: 0.35, margin: 0.3 };
+let bigHold = 0;
+const _bg = new THREE.Vector3(), _bd = new THREE.Vector3(), _bp = new THREE.Vector3();
+const PROBES6 = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].map((v) => new THREE.Vector3(...v));
+function hullOf(id) {
+  const r = collideMesh && solids.ranges.get(collideMesh);
+  return r && id >= r[0] && id < r[1] ? Math.floor((id - r[0]) / 12) : -1;
+}
+// How far from `from` the camera may be along the way to `cam` for the furniture (Infinity: as far as it likes).
+function bigBlock(from, cam) {
+  const len = _bd.subVectors(cam, from).length();
+  if (len < 0.3) return Infinity;
+  _bd.divideScalar(len);
+  _bg.copy(from);
+  let gone = 0, first = null, last = null;
+  const open = new Set();
+  for (let n = 0; n < 16; n++) {
+    const t = solids.ray(_bg, _bd, len - gone, 'cam');
+    if (t === Infinity) break;
+    const id = solids.lastId;
+    if (!solids.furn[id]) break; // (a wall: the camera's already in front of those)
+    gone += t; first ??= gone; last = gone;
+    const h = hullOf(id);
+    if (h >= 0) { if (open.has(h)) open.delete(h); else open.add(h); }
+    gone += 0.01; _bg.copy(from).addScaledVector(_bd, gone);
+  }
+  if (first === null) return Infinity;
+  let walls = 0;
+  for (const d of PROBES6) {
+    const t = solids.ray(cam, d, BIG.probe, 'cam');
+    if (t < BIG.probe && solids.furn[solids.lastId]) walls++;
+  }
+  return open.size || walls >= BIG.walls || len - last < BIG.gap ? Math.max(0.35, first - BIG.margin) : Infinity;
+}
+// The camera in front of a big blocker, eased like the walls (keepCamOut): fast in, slower back out.
+function keepOutOfFurniture(from, cam) {
+  const len = _bp.subVectors(cam, from).length();
+  let want = Math.min(len, bigBlock(from, cam));
+  if (want < len - 0.05) bigHold = BIG.hold;
+  else if (bigHold > 0) { bigHold -= camDt; want = Math.min(len, camRoom.big ?? len); }
+  const prev = camRoom.big ?? len;
+  const d = camRoom.big = want < prev ? prev + (want - prev) * (1 - Math.exp(-CAM_IN * camDt)) : prev + (want - prev) * (1 - Math.exp(-4 * camDt));
+  if (d < len) cam.copy(from).addScaledVector(_bp.divideScalar(len), d);
+}
 function makeFades(model, boxes) {
   const byKey = new Map();
   model.traverse((o) => {
@@ -461,12 +539,12 @@ function fadeMaterial(src, u) {
     inWin *= step(uFeet + ${FADE.feet.toFixed(2)}, vFadeY); // (never what they stand on, or below it)
     // (how much is kept: all of it outside; inside, FADE.to, and right at the camera none)
     float keep = mix(1.0, uFade * smoothstep(${FADE.near.toFixed(2)}, ${FADE.far.toFixed(2)}, length(vViewPosition)), inWin);
-    vec2 q = mod(floor(gl_FragCoord.xy), 4.0), a = mod(q, 2.0), b = floor(q / 2.0);
-    float t = (4.0 * mod(2.0 * a.x + 3.0 * a.y, 4.0) + mod(2.0 * b.x + 3.0 * b.y, 4.0) + 0.5) / 16.0;
+    // (a fine, even noise rather than a 4x4 grid: no pattern of squares to see)
+    float t = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
     if (t > keep) discard;
   }`);
   };
-  m.customProgramCacheKey = () => 'fade2';
+  m.customProgramCacheKey = () => 'fade3';
   return m;
 }
 // Which pieces are between the camera and the player this frame (rays from the head and the chest to the
@@ -487,12 +565,14 @@ function updateFades(cam, head, chest, dt, on, feet) {
       _fb.copy(_fa).addScaledVector(_fd, t);
       const f = fades.find((g) => g.box.containsPoint(_fb));
       if (!f) break; // (a wall: nothing to fade, and the camera's kept out of those)
-      f.hit = true;
+      f.hit = true; f.held = FADE.hold;
       gone += t + 0.02; _fa.copy(_fb).addScaledVector(_fd, 0.02);
     }
   }
   let any = false;
   for (const f of fades) {
+    // (a moment's hold after the last hit: brushing past an edge doesn't flicker it off and on)
+    if (!f.hit && (f.held = (f.held ?? 0) - dt) > 0) f.hit = true;
     const want = f.hit ? FADE.to : 1;
     f.k += (want - f.k) * (1 - Math.exp(-(want < f.k ? FADE.in : FADE.out) * dt));
     if (f.k > 0.995 && !f.hit) f.k = 1;
@@ -512,6 +592,8 @@ function updateFades(cam, head, chest, dt, on, feet) {
   fadeU.uAspect.value = camera.aspect;
   fadeU.uFeet.value = feet.y;
   hideUnseen(any, head, chest);
+  for (const [c, o] of silhouettes) c.visible = o.visible && on; // (not in the sight, nor the drop)
+  if ((heroOrderT -= dt) < 0) { heroOrderT = 1; if (hero) heroOrder(); }
 }
 // While anything is faded, an enemy is drawn only if the player could see them: from the player's head or chest
 // to their head, chest or feet, nothing in the way (the faded furniture counts). Seeing yourself through a
@@ -645,7 +727,7 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
     o.receiveShadow = true;
     if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
     // The furniture's collision: plain boxes (tools/pack-room.mjs COLLIDE), solid but never drawn.
-    if (o.name === 'collide_furniture') { o.visible = false; o.receiveShadow = false; o.userData.furniture = true; }
+    if (o.name === 'collide_furniture') { o.visible = false; o.receiveShadow = false; o.userData.furniture = true; collideMesh = o; }
     // The TV's screen: a pane of glass in front of the panel's box (shots break it: TV_BREAK).
     if (o.name === 'tv_set_tv_screen') { o.userData.glass = true; o.userData.tvScreen = true; o.userData.furniture = true; }
     if (/^ceiling/.test(o.name)) roomCeiling.push(o);
@@ -743,6 +825,7 @@ Promise.all([
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
+  makeSilhouette(hero.model);
   // Start in the middle of the field.
   hero.root.position.set(SPAWN.x, 0, SPAWN.z);
   hero.root.rotation.y = SPAWN.facing;
@@ -2404,6 +2487,7 @@ function updatePlay(dt) {
   lowTilt = Math.atan2(lowCam, Math.max(0.5, dist)) * LOW_CAM.tilt;
   const want = aimFromCam.distanceTo(orbitCentre);
   keepCamOut(orbitCentre, aimFromCam);
+  keepOutOfFurniture(orbitCentre, aimFromCam);
   // (How squeezed: by how far in from where it would be the walls put it, below SQUEEZE.from m.)
   const got = aimFromCam.distanceTo(orbitCentre);
   const sq = got < want - 0.05 ? THREE.MathUtils.clamp((SQUEEZE.from - got) / (SQUEEZE.from - SQUEEZE.full), 0, 1) : 0;
