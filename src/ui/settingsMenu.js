@@ -90,6 +90,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
       });
     }
   };
+  toggle('dodgesplit', 'dodgeSplit', applyLayout); // a Roll and a Slide button instead of the one flicked
   toggle('btnlook', 'buttonLook'); // turning the camera with a finger that holds a button
   toggle('lookaccel', 'lookAccel'); // quick flicks turn further (ui/touchmath.js)
   const lsens = sheet.querySelector('#lookSens'), lsensVal = sheet.querySelector('#lookSensVal');

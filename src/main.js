@@ -40,6 +40,8 @@ import { MP_SERVER } from './net/config.js';
 import { showCharacterSelect } from './ui/charSelect.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
 import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
+import { characterMeshes } from './player/fitprofile.js';
+import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
@@ -872,6 +874,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'sight') pickPress(act, btn, t);
     else if (act === 'crouch') crouchDown(btn);
     else if (act === 'dodge') dodgeY = t.clientY; // flick up: roll; flick down: slide (touchmove)
+    else if (act === 'roll' || act === 'slide') ctl.input.dodge = act; // (the two separate buttons: a tap)
     // Grenade: press and hold: the pin comes out and, after a moment, the red arc shows. Drag the
     // same finger to aim, let go to throw; let go on the X (or after only a short tap) to put it away.
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
@@ -900,7 +903,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       }
       if (picker.btn === btn) { pickMove(t.clientX, t.clientY); lx = t.clientX; ly = t.clientY; continue; }
       // (not the roll / slide or crouch buttons: dragging those up and down is part of pressing them)
-      const noLook = act === 'dodge' || act === 'crouch';
+      const noLook = act === 'dodge' || act === 'roll' || act === 'slide' || act === 'crouch';
       if (mode === 'play' && ((settings.buttonLook && !noLook) || aimingNade)) turn.move(t.clientX - lx, t.clientY - ly, e.timeStamp);
       if (aimingNade) cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
       lx = t.clientX; ly = t.clientY;
@@ -1846,6 +1849,62 @@ function hitMark(pellets = 1, { head = false, kill = false } = {}) {
 
 // Runs after the character has moved (so the camera sits exactly behind the sight this frame).
 let camHugsHead = false;
+// Aiming over the shoulder, the eye sits behind the sight; a broad body (and walking or running while aiming,
+// which brings the shoulder up) can put the shoulder, the upper arm or the head across the middle of the view.
+// So, aiming, about 600 points of the skin there (the right shoulder and upper arm, the upper back, the neck and
+// the head: clearPts) are posed each frame, and any in front of the eye within CLEAR.angle of the line of sight
+// pushes the eye away from it, up and out, just as far as clears it (at most CLEAR.max). Eased, so the view
+// doesn't jump. Returns the offset.
+const CLEAR = { angle: Math.tan(THREE.MathUtils.degToRad(20)), max: 0.45, ease: 12, n: 600 };
+const clearPush = new THREE.Vector3(), _cp = new THREE.Vector3(), _cq = new THREE.Vector3(), _cr = new THREE.Vector3();
+let clearPts = null; // { mesh, idx }
+function clearPoints() {
+  const { body } = characterMeshes(hero.model);
+  if (!body?.skeleton) return { mesh: null, idx: [] };
+  const sk = body.skeleton, near = new Set(['RightShoulder', 'RightArm', 'Spine2', 'Neck', 'Head', 'HeadTop_End']);
+  const want = new Set(sk.bones.map((b, i) => (near.has(boneKey(b.name)) ? i : -1)).filter((i) => i >= 0));
+  const si = body.geometry.attributes.skinIndex, sw = body.geometry.attributes.skinWeight, all = [];
+  for (let i = 0; i < si.count; i++) {
+    let best = -1, bw = -1;
+    for (let j = 0; j < 4; j++) { const w = sw.getComponent(i, j); if (w > bw) { bw = w; best = si.getComponent(i, j); } }
+    if (want.has(best)) all.push(i);
+  }
+  const step = Math.max(1, Math.floor(all.length / CLEAR.n));
+  return { mesh: body, idx: all.filter((_, k) => k % step === 0) };
+}
+function clearView(eye, w) {
+  const want = _cr.set(0, 0, 0);
+  if (w > 0) {
+    clearPts ??= clearPoints();
+    const { mesh, idx } = clearPts;
+    if (mesh) {
+      // The points this frame (world), then a few rounds of: the worst one, pushed clear.
+      const pts = clearView.pts ??= [];
+      for (let k = 0; k < idx.length; k++) pts[k] = mesh.getVertexPosition(idx[k], pts[k] ?? new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
+      for (let round = 0; round < 3; round++) {
+        let worst = 0, wp = null;
+        const e = _cq.copy(eye).add(want);
+        for (let k = 0; k < idx.length; k++) {
+          const p = pts[k];
+          const t = (p.x - e.x) * viewDir.x + (p.y - e.y) * viewDir.y + (p.z - e.z) * viewDir.z;
+          if (t < 0.03) continue; // (behind the eye, or at it)
+          const dx = e.x + viewDir.x * t - p.x, dy = e.y + viewDir.y * t - p.y, dz = e.z + viewDir.z * t - p.z;
+          const miss = t * CLEAR.angle - Math.hypot(dx, dy, dz);
+          if (miss > worst) { worst = miss; wp = p; }
+        }
+        if (!wp) break;
+        const t = _cp.copy(wp).sub(e).dot(viewDir);
+        const off = _cp.copy(e).addScaledVector(viewDir, t).sub(wp); // from the point to the line of sight
+        off.y = Math.max(off.y, 0); // (never down into the body)
+        if (off.lengthSq() < 1e-8) off.copy(right).y += 0.5;
+        want.addScaledVector(off.normalize(), worst + 0.005);
+        if (want.length() > CLEAR.max) { want.setLength(CLEAR.max); break; }
+      }
+    }
+  }
+  clearPush.lerp(want, 1 - Math.exp(-CLEAR.ease * camDt));
+  return clearPush;
+}
 function placeCamera() {
   const vs = viewSight(), S = SIGHTS[vs];
   // (Also when a wall has pushed the camera up against the head: rather than a view of the inside of the head.
@@ -1866,6 +1925,8 @@ function placeCamera() {
     rayFrom.copy(sightEye);
     // (Lying down the head is lower and further back behind the sight: the eye goes further back, up and right, over the head.)
     if (S.back) { const pk = ctl.prone ? 1 : 0; rayFrom.addScaledVector(viewDir, -(S.back + pk * 0.3)).addScaledVector(right, S.right + pk * 0.3).y += S.up + pk * 0.2; }
+    // (and never with the shoulder, the upper arm or the head across the middle of the view: eased up and out)
+    rayFrom.add(clearView(rayFrom, S.back ? 1 : 0));
     camera.position.lerpVectors(thirdPos, rayFrom, ads);
     camera.lookAt(rayFrom.copy(camera.position).add(viewDir));
     camera.rotateZ(-hero.peek * 0.22 * ads); // peeking tilts the view too
@@ -2548,4 +2609,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get gearDrops() { return gearDrops; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
