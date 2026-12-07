@@ -28,7 +28,7 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, r
 // to `yaw` rad/s, `diveYaw` diving, and the camera turns with it). Near the ground it flares (`flare` m above it,
 // more falling faster: down to `touch` m/s) and lands in a roll and a flip (the clip `roll`), carried forward at
 // `rollSpeed` m/s: no harm from it.
-export const SKY = { fall: 20, glide: 13, dive: 46, diveGlide: 22, yaw: 1.1, diveYaw: 1.6, bankIn: 2.4, flare: 9, touch: 7, rollSpeed: 3.4 };
+export const SKY = { fall: 20, glide: 13, dive: 46, diveGlide: 22, yaw: 1.1, diveYaw: 1.6, bankIn: 2.4, flare: 9, touch: 7, rollSpeed: 3.4, funnel: 0.6 };
 // Parts of the drop's clips (public/models/skydive.glb) held to, played back and forth (s): the head-first
 // dive (its first moments level out of the spread).
 const SKY_WIN = { skydive_2: [0.8, 4] };
@@ -59,9 +59,14 @@ const along = (out, a, via, b, e) => {
 const _o = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3();
 
 export class PlayerController {
-  constructor(character, { bounds = 190 } = {}) {
+  // bounds: how far from the middle you can go, either way along x and z. roof: the highest the feet go (under
+  // a ceiling: a jetpack flight stops there). skyTop: falling from above this height the bounds open out
+  // (SKY.funnel metres a metre higher), so a jump from the plane well off to the side slides in as it comes down.
+  constructor(character, { bounds = 190, roof = Infinity, skyTop = Infinity } = {}) {
     this.c = character;
     this.bounds = bounds;
+    this.roof = roof;
+    this.skyTop = skyTop;
     this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, jumpHeld: false, jetHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
     this.crouched = false;
     this.prone = false; // lying down (prone.js); getting down and up are one-shots (busy)
@@ -154,8 +159,9 @@ export class PlayerController {
     // Rolled into the turn (and a little into a quick turn of the camera).
     c.leanTarget = THREE.MathUtils.clamp(-s.bank * 0.75 - wrap(this.facing - before) / Math.max(dt, 1e-3) * 0.12, -0.9, 0.9);
     root.rotation.y = this.facing;
-    root.position.x = THREE.MathUtils.clamp(root.position.x + v.x * dt, -this.bounds, this.bounds);
-    root.position.z = THREE.MathUtils.clamp(root.position.z + v.z * dt, -this.bounds, this.bounds);
+    const r = this.bounds + Math.max(0, root.position.y - this.skyTop) * SKY.funnel;
+    root.position.x = THREE.MathUtils.clamp(root.position.x + v.x * dt, -r, r);
+    root.position.z = THREE.MathUtils.clamp(root.position.z + v.z * dt, -r, r);
     root.position.y += v.y * dt;
     const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y + 0.5) : 0;
     const h = root.position.y - floor;
@@ -554,6 +560,7 @@ export class PlayerController {
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
       this.vy -= GRAVITY * dt;
       root.position.y += this.vy * dt;
+      if (root.position.y > this.roof) { root.position.y = this.roof; this.vy = Math.min(0, this.vy); } // (head under the ceiling)
       this._peakY = Math.max(this._peakY, root.position.y);
       if (root.position.y <= floor) {
         root.position.y = floor;

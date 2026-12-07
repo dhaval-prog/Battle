@@ -5,8 +5,9 @@
 import * as THREE from 'three';
 
 // alt: the plane's height (m); speed: its speed (m/s); run: how long its path is (m), centred near the
-// middle of the map; plane: its length (m).
-export const DROP = { alt: 140, speed: 30, run: 620, plane: 15 };
+// middle of the map (the room: short, so from anywhere along it you can glide down into it); side: how far
+// to the side of the middle it may pass (m); plane: its length (m).
+export const DROP = { alt: 140, speed: 20, run: 170, side: 12, plane: 15 };
 
 const _at = new THREE.Vector3(), _back = new THREE.Vector3(), _j = new THREE.Vector3();
 
@@ -120,7 +121,7 @@ export class SkyDrop {
   start(cx = 0, cz = 0) {
     const a = Math.random() * Math.PI * 2;
     this.dir.set(Math.sin(a), 0, Math.cos(a));
-    const off = (Math.random() - 0.5) * 80; // passes up to 40 m to the side of the middle
+    const off = (Math.random() - 0.5) * 2 * DROP.side; // passes a little to the side of the middle
     this.from.set(cx + Math.cos(a) * off, DROP.alt, cz - Math.sin(a) * off).addScaledVector(this.dir, -DROP.run / 2);
     this.t = 0;
     this.flying = true;

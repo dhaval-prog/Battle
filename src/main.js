@@ -359,13 +359,23 @@ const sense = createSense(camera); // (hits on you, gunfire and footsteps round 
 let grenades = null;
 let heldGrenade = null;
 
-// The map: an empty flat field (world/field.js) for now. Models placed on it go in MAP:
+// The map: the room (ROOM, below) on the flat field (world/field.js). Other models placed on it go in MAP:
 // [model, x, y, z, facing in degrees (as the coordinates readout shows it), boxes in the model's own space
 // whose faces are taken out (a closed door left open), ladders (world/ladder.js ladderEntry), flag colour].
 // Each is solid (walls stop you and shots, floors are walked on; glass breaks).
 const MAP = [];
+// The room (models/room.glb, from tools/pack-room.mjs): a play mat on a tile floor, walls 2.8 m high in its own
+// metres, made big enough that a soldier (about 1.75 m) stands 0.35 m against them: scale 1.75 / 0.35. You play
+// on its tile floor (half: its half size, in the room's metres, a 4.8 m square round the middle), so the bounds
+// keep you off the open side and the balcony past the glass door. Its ceiling is only seen, not solid: taken
+// away while anyone is in the sky (the drop comes in from above), and nobody flies up into it (roof).
+const ROOM = { url: '/models/room.glb', scale: 1.75 / 0.35, half: 2.4, ceiling: 2.8 };
+const ROOM_BOUNDS = ROOM.half * ROOM.scale - 0.35, ROOM_TOP = ROOM.ceiling * ROOM.scale;
+const ROOM_ROOF = ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
+const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)/; // seen only: nothing stops at them
+const roomCeiling = [];
 // Where you start (the soldiers start round it: ENEMY_HOMES).
-const SPAWN = { x: 0, z: 0, facing: Math.PI };
+const SPAWN = { x: 0, z: 4, facing: Math.PI };
 const flags = []; // waving, on roofs
 const solids = new Solids();
 const UP_V = new THREE.Vector3(0, 1, 0);
@@ -404,6 +414,20 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
     }
   }).catch((e) => console.warn('map model', url, e)));
 }
+mapLoads.push(mapModel(ROOM.url, []).then((m) => {
+  m.scale.setScalar(ROOM.scale);
+  m.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = o.receiveShadow = true;
+    if (o.material.transparent) o.castShadow = false;
+    if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
+    if (/^ceiling/.test(o.name)) { o.castShadow = false; roomCeiling.push(o); } // (the key light shines in from above)
+  });
+  scene.add(m);
+  solids.add(m);
+}).catch((e) => console.warn('room', e)));
+// Under the room's floor: the field (its tiles sit at 0).
+field.ground.position.y = -0.4;
 Promise.allSettled(mapLoads).then(() => startNav());
 
 // A flag on the house's roof: on the highest point near its middle.
@@ -479,7 +503,7 @@ Promise.all([
   hero.mixer.update(0);
   hero.getCenter(focus);
   viewerHome();
-  ctl = new PlayerController(hero, { bounds: field.size / 2 - 2 });
+  ctl = new PlayerController(hero, { bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1 });
   ctl.solids = solids;
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
@@ -495,7 +519,7 @@ Promise.all([
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
   makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
-    solids, home, bounds: field.size / 2 - 2, nav, scene, skyDrop, gunModel: gun,
+    solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, nav, scene, skyDrop, gunModel: gun,
     onShot: enemyShot,
     onDeath: () => toast(`Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
@@ -1249,11 +1273,11 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
 const enemies = []; // those in the game (1 to 3, Settings)
 const enemyPool = []; // made so far (one taken out of the game is kept for later)
 let makeEnemy = null;
-// Where each starts (and comes back): out on the field ahead of where you start, facing you.
+// Where each starts (and comes back): across the room ahead of where you start, facing you.
 const ENEMY_HOMES = [
-  { x: 0, z: -40, facing: 0, name: 'straight ahead' },
-  { x: -26, z: -34, facing: Math.atan2(26, 34), name: 'the left' },
-  { x: 26, z: -34, facing: Math.atan2(-26, 34), name: 'the right' },
+  { x: 0, z: -8, facing: 0, name: 'straight ahead' },
+  { x: -8, z: -6, facing: Math.atan2(8, 10), name: 'the left' },
+  { x: 8, z: -6, facing: Math.atan2(-8, 10), name: 'the right' },
 ];
 function setEnemyCount(n) {
   n = online ? 0 : Math.max(1, Math.min(ENEMY_HOMES.length, n | 0)); // (online: no CPU soldiers yet)
@@ -1370,7 +1394,7 @@ function placeSkyBtn() {
 }
 // A new match starts with nothing: both guns, grenades and bandages lie on the ground round the middle of the
 // map (LOOT, a few metres apart, each spot turned at random), and what was worn is back where it started.
-const LOOT = [['tommy', 14], ['pistol', 22], ['grenades', 11], ['grenades', 30], ['grenades', 46], ['bandages', 17], ['bandages', 36], ['bandages', 55]];
+const LOOT = [['tommy', 4], ['pistol', 7], ['grenades', 3.5], ['grenades', 6], ['grenades', 9], ['bandages', 5], ['bandages', 8], ['bandages', 10]];
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
   for (const g of ['tommy', 'pistol']) hero.dropGun(g);
@@ -1392,7 +1416,7 @@ function startDrop() {
   // The CPU soldiers ride along with nothing, each jumping at its own moment and heading for its own spot
   // round the middle (ai/enemy.js board).
   for (const e of enemies) {
-    const a = Math.random() * Math.PI * 2, r = 25 + Math.random() * 35;
+    const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 6;
     e.board(2 + Math.random() * skyDrop.length * 0.7, SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r);
   }
   hero.root.visible = false;
@@ -2291,6 +2315,9 @@ function tick(dt, render = true) {
     grenades?.update(dt, camera);
     for (const f of flags) f.update(dt);
     skyDrop.update(dt, effects);
+    // The room's ceiling: away while anyone is in the sky (and in the menu's view from above).
+    const ceil = mode === 'play' && !ctl?.sky && !enemies.some((e) => e.ctl.sky);
+    if (roomCeiling[0] && roomCeiling[0].visible !== ceil) for (const m of roomCeiling) m.visible = ceil;
     if (ctl) { const s = mode === 'play' ? ctl.sky : null, p = hero.root.position; _skyAt.set(p.x, p.y + 1, p.z); skyFx.update(dt, _skyAt, s?.vel ?? _skyV.set(0, -1, 0), s?.phase === 'fall' ? 0.35 + 0.65 * s.dive : 0, solids.groundAt(p.x, p.z, p.y)); }
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
     else {
