@@ -259,6 +259,9 @@ body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .
 .act.reload .big { font-size: 12px; }
 .act.reload .small { font-size: 9px; }
 .act.crouch .ico-svg, .act.jump .ico-svg { width: 62%; height: 62%; }
+.act.dodge .ico-svg { width: 70%; height: 70%; }
+.act.dodge.up { transform: translate(-50%, calc(-50% - 6px)) scale(calc(var(--s, 1) * var(--p, 1))); }
+.act.dodge.down { transform: translate(-50%, calc(-50% + 6px)) scale(calc(var(--s, 1) * var(--p, 1))); }
 .act.prone .ico-svg { width: 66%; height: 66%; }
 /* Grenade: the player's picture; a faint light edge keeps it readable on the dark button. */
 .act.grenade .gren-img { width: 40px; height: 40px; pointer-events: none; -webkit-user-drag: none; filter: drop-shadow(0 0 .6px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
@@ -672,3 +675,5 @@ body:not(.has-jet) .act.jet { display: none !important; }
 .act.jet .ring .fuel { stroke: #f2a33a; stroke-dashoffset: 0; transition: stroke-dashoffset .08s linear; }
 .act.jet.low .ring .fuel { stroke: #e53935; }
 .act.jet.burn { box-shadow: 0 0 14px rgba(255,170,60,.75), 0 2px 8px rgba(0,0,0,.45); }
+/* Held long enough to flick up (main.js FLICK): the slot lifts, ready to drop what's in it. */
+#inv .slot.lift { transform: translateY(-6px) scale(1.06); box-shadow: 0 0 0 2px #fff, 0 6px 14px rgba(0, 0, 0, 0.35); transition: transform 0.12s ease-out; }

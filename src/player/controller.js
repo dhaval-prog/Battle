@@ -28,6 +28,8 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, refill: 1 / 8, r
 // to `yaw` rad/s, `diveYaw` diving, and the camera turns with it). Near the ground it flares (`flare` m above it,
 // more falling faster: down to `touch` m/s) and lands in a roll and a flip (the clip `roll`), carried forward at
 // `rollSpeed` m/s: no harm from it.
+// The roll and the slide (the dodge button): speeds in m/s, the slide's length in s.
+export const DODGE = { roll: 4.6, rollClip: 1.5, rollRate: 1.3, slide: 7.5, slideTime: 0.85 };
 export const SKY = { fall: 20, glide: 13, dive: 46, diveGlide: 22, yaw: 1.1, diveYaw: 1.6, bankIn: 2.4, flare: 9, touch: 7, rollSpeed: 3.4, funnel: 0.6 };
 // Parts of the drop's clips (public/models/skydive.glb) held to, played back and forth (s): the head-first
 // dive (its first moments level out of the spread).
@@ -68,7 +70,7 @@ export class PlayerController {
     this.roof = roof;
     this.skyTop = skyTop;
     this.skyK = skyK; // the fall's speeds (SKY) times this: slower in a small room, so the fall is seen
-    this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, jumpHeld: false, jetHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
+    this.input = { dodge: null, moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, jumpHeld: false, jetHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
     this.crouched = false;
     this.prone = false; // lying down (prone.js); getting down and up are one-shots (busy)
     this._proneIdle = 0; // seconds lying still (a look round now and then)
@@ -173,6 +175,54 @@ export class PlayerController {
       s.dive += (0 - s.dive) * k(4);
       if (h < Math.max(0.5, -v.y * 0.14)) this._skyLand();
     }
+  }
+
+  // A roll (the drop's landing roll, 'roll') or a slide feet first along the ground (posed in code:
+  // Character.slidePose), towards where the stick points relative to the camera (camYaw), or straight ahead.
+  // Only from the ground, up on the feet, and not while busy with something else. DODGE: speeds (m/s) and times (s).
+  _startDodge(kind, camYaw) {
+    const c = this.c, inp = this.input;
+    if (!this.grounded || this.prone || this.busy || this.reloading || this.healing || this.move || this.dodge || this.jetpack && this.thrust > 0) return false;
+    const mx = inp.moveX, my = inp.moveY, n = Math.hypot(mx, my);
+    let dir = this.facing;
+    if (n > 0.2) {
+      const fx = Math.sin(camYaw), fz = Math.cos(camYaw), rx = -fz, rz = fx;
+      dir = Math.atan2(fx * my + rx * mx, fz * my + rz * mx);
+    }
+    this.facing = dir;
+    c.root.rotation.y = dir;
+    this.crouched = false;
+    const roll = kind === 'roll' && c.has('roll');
+    // (the roll clip goes on to a flip after the roll: only the roll and getting up, played a little quicker)
+    const len = roll ? Math.min(c.clips.roll.duration - 0.25, DODGE.rollClip) / DODGE.rollRate : DODGE.slideTime;
+    this.dodge = { kind: roll ? 'roll' : 'slide', t: 0, len };
+    if (roll) c.play('roll', { fade: 0.12, once: true, restart: true, timeScale: DODGE.rollRate });
+    else c.play(c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.15 });
+    this.state = this.dodge.kind;
+    this.onDodge?.(this.dodge.kind);
+    return true;
+  }
+
+  _updateDodge(dt) {
+    const c = this.c, d = this.dodge, root = c.root;
+    d.t += dt;
+    const u = d.t / d.len;
+    // Speed along the ground: the roll keeps going and slows at the end; the slide starts fast and rubs to a stop.
+    const sp = d.kind === 'roll' ? DODGE.roll * THREE.MathUtils.clamp((d.len + 0.15 - d.t) / 0.5, 0, 1) : DODGE.slide * Math.max(0, 1 - u) ** 1.4;
+    root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, -this.bounds, this.bounds);
+    root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, -this.bounds, this.bounds);
+    this.solids?.push(root.position, true);
+    if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3);
+    root.rotation.y = this.facing;
+    // The slide's pose, in and out (Character.slidePose).
+    c.slidePose = d.kind === 'slide' ? Math.min(1, d.t / 0.12, Math.max(0, (d.len - d.t) / 0.25)) : 0;
+    Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });
+    c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0;
+    this.moveSpeed = sp;
+    if (d.t < d.len) return;
+    this.dodge = null;
+    c.slidePose = 0;
+    c.play('idle', { fade: 0.25 });
   }
 
   // Landing: the roll and flip (or, without the clip, a plain landing), carried on forward over the ground.
@@ -387,6 +437,9 @@ export class PlayerController {
       return;
     }
     if (this.sky) { this._updateSky(dt, camYaw); return; }
+    // A roll or a slide (input.dodge: 'roll' | 'slide'), the way the stick points (straight ahead without it).
+    if (inp.dodge) { const k = inp.dodge; inp.dodge = null; this._startDodge(k, camYaw); }
+    if (this.dodge) { this._updateDodge(dt); return; }
     if (this.move) {
       if (this._updateMove(dt)) {
         root.rotation.y = this.facing;
@@ -582,15 +635,12 @@ export class PlayerController {
     const empty = this.vitals && this.vitals.mag <= 0;
     // Magazine empty: pulling the trigger reloads instead.
     const armed = this.c.armed !== false; // not with the rifle on the back
-    // The pistol is semi-automatic: one shot for each pull of the trigger (the Thompson fires while held).
-    const semi = c.rifle?.userData.gun === 'pistol';
-    const pressed = inp.fire && !this._prevFire;
+    // Both guns fire while the trigger is held (the pistol at its own, slower rate: fireInterval).
+    const semi = c.rifle?.userData.gun === 'pistol'; // (only for its prone firing clip)
     this._prevFire = inp.fire;
     if (inp.fire && empty && armed && !this.reloading && !this.busy && !this.healing && this.vitals.canReload()) inp.reload = true;
-    if (!inp.fire) this._semiDone = false;
-    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint' && !(this.prone && moving) && !(semi && this._semiDone && !pressed);
+    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint' && !(this.prone && moving);
     if (shooting && this.fireTimer <= 0) {
-      this._semiDone = semi;
       this.fireTimer = this.fireInterval ?? FIRE_INTERVAL;
       this._lastShot = 0;
       if (this.vitals) this.vitals.mag--;
