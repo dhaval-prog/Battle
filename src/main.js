@@ -1886,6 +1886,7 @@ function cutOut(model, box) {
 const _camDir = new THREE.Vector3(), _camSide = new THREE.Vector3(), _camFrom = new THREE.Vector3();
 const camRoom = {};
 let camDt = 1 / 60;
+const CAM_IN = 14, CAM_SNAP = 1.4; // coming in: how fast (1/s), and how far a jump in comes at once (m)
 const CAM_PROBES = [[-0.22, 0], [0.22, 0], [0, 0.16], [0, -0.16]], _camHits = new Float64Array(4), _camUp = new THREE.Vector3();
 function keepCamOut(from, cam, key = 'aim') {
   _camDir.subVectors(cam, from);
@@ -1905,7 +1906,12 @@ function keepCamOut(from, cam, key = 'aim') {
   }
   const want = Math.min(len, Math.max(0.1, Math.min(..._camHits) - 0.25));
   const prev = camRoom[key] ?? want;
-  const d = camRoom[key] = want < prev ? want : prev + (want - prev) * (1 - Math.exp(-5 * camDt));
+  // (In fast, but eased: snapping in at once, the camera jumped back and forth by most of a metre in a frame
+  // round furniture, as its rays touched an edge and missed it again, and the player seemed to jerk about. A
+  // big jump in (a wall right behind) still comes in at once, so the view never sees through a wall for long.)
+  const d = camRoom[key] = want < prev
+    ? (prev - want > CAM_SNAP ? want : prev + (want - prev) * (1 - Math.exp(-CAM_IN * camDt)))
+    : prev + (want - prev) * (1 - Math.exp(-5 * camDt));
   if (d < len) cam.copy(from).addScaledVector(_camDir, d);
   pushOffWalls(cam, from);
 }
@@ -2541,6 +2547,7 @@ function startBench() {
 }
 // The device test's run: 60 m straight ahead from where you start, and back.
 const BENCH_ROUTE = Array.from({ length: 7 }, (_, i) => [SPAWN.x, SPAWN.z - i * 10]);
+const ASC_CAM = { turn: 5, up: -0.12, down: 0.3 }; // (on an ascender: how fast it turns; the pitch going up, coming down)
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function driveBench(dt, inp) {
   const o = benchStep(BENCH_ROUTE, bench.s, hero.root.position, dt);
@@ -2656,6 +2663,15 @@ function tick(dt, render = true) {
     grenades?.update(dt, camera);
     for (const f of flags) f.update(dt);
     for (const a of ascenders) a.rig.update(dt); // (the cables: hanging, swinging, held)
+    // On an ascender the camera swings round behind the rider, on the room's side of the cable, looking a
+    // little up the cable going up and down it coming down (looking away, it would end up inside the sofa,
+    // pressed against the head). Still free to look round, it eases back.
+    const am = ctl?.move?.kind === 'ascend' && ctl.move.phase !== 'off' ? ctl.move : null;
+    if (am) {
+      const e = 1 - Math.exp(-ASC_CAM.turn * dt);
+      yaw += wrapAngle(ctl.facing - Math.PI - yaw) * e;
+      pitch += ((am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
+    }
     skyDrop.update(dt, effects);
     // The room's ceiling (not in the menu's view from above).
     const ceil = mode === 'play';

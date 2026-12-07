@@ -35,6 +35,10 @@ const TWIST_SHARE = 0.6; // how much of the hand's twist the forearm takes (a re
 // Joint limits for the arm IK: the arm never reaches out quite straight (a locked elbow snaps), and the
 // elbow never folds tighter than this (the forearm would go into the upper arm).
 const REACH = 0.985, ELBOW_MIN = 32 * DEG;
+// Falling (character._updateFall): the legs' weight from `from` to `to` seconds coming down; how far down they
+// reach (of their length), how far apart (m), how far one foot is ahead of the other and both ahead of the hips.
+const FALL_LEGS = { from: 0.08, to: 0.4, w: 0.85, reach: 0.9, wide: 0.07, split: 0.09, ahead: 0.04 };
+const _fl = { fwd: new THREE.Vector3(), side: new THREE.Vector3(), hip: new THREE.Vector3(), knee: new THREE.Vector3(), foot: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), up: new THREE.Vector3() };
 const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // on a ladder: as before (only a straightening guard)
 // Looping gaits whose cycles line up (each starts on the same foot): blending from one to another keeps
 // the step's phase, so the legs don't pass through each other mid-blend.
@@ -573,6 +577,7 @@ export class Character {
     this._carryLeft(dt);
     this._updateHair(dt);
     this._updateClimb(dt);
+    this._updateFall(dt);
     this._spreadTwist();
     this._skyLate();
     this._slideLate();
@@ -1525,13 +1530,11 @@ export class Character {
       }
     }
     // On an ascender (world/ascender.js): the right hand on its handle, the left on the cable below it, both
-    // elbows out; the legs hang together under the body, a little bent, trailing and kicking a little as it
-    // speeds up the cable. c: { grip, dir, w (hands on: 0..1), sway, v (m/s, + up) }.
+    // elbows out; the legs hang together under the body, a little bent, trailing a little at speed. c: { grip, dir, w (hands on: 0..1), sway, v (m/s, + up) }.
     this._ascW = damp(this._ascW ?? 0, c?.kind === 'ascend' ? c.w : 0, 14, dt);
     if (c?.kind === 'ascend') this._lastAsc = c;
     if (this._ascW > 0.01 && this._lastAsc) {
       const a = this._lastAsc, w = this._ascW, root = this.root.position;
-      this._ascT = (this._ascT ?? 0) + dt * (2 + Math.abs(a.v) * 1.2);
       this.model.updateMatrixWorld(true);
       const side = _cl.side.set(-a.dir.z, 0, a.dir.x);
       for (const [sd, A, F, H, dy] of [[1, B.RightArm, B.RightForeArm, B.RightHand, -0.13], [-1, B.LeftArm, B.LeftForeArm, B.LeftHand, -0.36]]) {
@@ -1539,10 +1542,11 @@ export class Character {
         const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(a.dir, 0.25).addScaledVector(up, -0.45).normalize();
         this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
+      // The legs: together and straight down under the hips, knees a little bent, feet a little ahead of
+      // them, swinging with the body and trailing a touch at speed (no running in the air).
       const speed = Math.min(1, Math.abs(a.v) / 6);
-      for (const [sd, ph, U, L, F] of [[-1, 0, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, Math.PI, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
-        const kick = Math.sin(this._ascT * 3 + ph) * (0.03 + 0.06 * speed);
-        const t = _cl.t.copy(root).addScaledVector(side, sd * 0.09).addScaledVector(a.dir, 0.1 - a.sway * 0.5 - speed * 0.12 * Math.sign(a.v) + kick).setY(root.y + 0.14 + Math.max(0, kick) * 0.8 + speed * 0.06);
+      for (const [sd, U, L, F] of [[-1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
+        const t = _cl.t.copy(root).addScaledVector(side, sd * 0.075).addScaledVector(a.dir, 0.07 - a.sway * 0.4 - speed * 0.05 * Math.sign(a.v)).setY(root.y + 0.1 + speed * 0.03);
         const pole = _cl.pole.copy(a.dir).addScaledVector(up, 0.3).normalize();
         this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
@@ -1568,6 +1572,27 @@ export class Character {
   // Two-bone IK with an elbow direction (pole), blended by w.
   // maxReach, fold: the joint limits (default the arms'; climbing passes looser ones: on a ladder a hand
   // stretches up to the next rung and a knee folds tight for a high step).
+  // ---- falling: the legs reach down for the ground ----------------------------------------
+  // The jump clip keeps the knees tucked up all the way down, which looks odd over a long drop (off a sofa: a
+  // second or so). Once past the top of a jump or off an edge (fallT: seconds coming down, from the
+  // controller), the legs ease out straight under the hips, knees soft, one foot a little ahead of the other.
+  _updateFall(dt) {
+    const want = this.fallT > 0 ? smooth(FALL_LEGS.from, FALL_LEGS.to, this.fallT) * FALL_LEGS.w : 0;
+    this._fallW = damp(this._fallW ?? 0, want, 10, dt);
+    if (this._fallW < 0.01 || this.climbPose) return;
+    const B = this.bones, w = this._fallW, ry = this.root.rotation.y;
+    const fwd = _fl.fwd.set(Math.sin(ry), 0, Math.cos(ry)), side = _fl.side.set(fwd.z, 0, -fwd.x);
+    this.model.updateMatrixWorld(true);
+    for (const [sd, ahead, U, L, F] of [[1, 1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [-1, -1, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
+      if (!U || !L || !F) continue;
+      const hip = U.getWorldPosition(_fl.hip), knee = L.getWorldPosition(_fl.knee), foot = F.getWorldPosition(_fl.foot);
+      const len = hip.distanceTo(knee) + knee.distanceTo(foot);
+      const t = _fl.t.copy(hip).addScaledVector(fwd, FALL_LEGS.split * ahead + FALL_LEGS.ahead).addScaledVector(side, sd * FALL_LEGS.wide);
+      t.y -= len * FALL_LEGS.reach;
+      const pole = _fl.pole.copy(fwd).addScaledVector(_fl.up.set(0, 1, 0), 0.2).normalize();
+      this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
+    }
+  }
   _armIK(A, B, C, target, pole, w, maxReach = REACH, fold = ELBOW_MIN) {
     if (!A || !B || !C || w < 0.005) return;
     const qa = A.quaternion.clone(), qb = B.quaternion.clone();
