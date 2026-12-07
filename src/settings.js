@@ -13,7 +13,7 @@ const KEY = 'battle.settings';
 // character: the player's body, 'cyborg' | 'sayan' | 'nini'; lookSens: turning speed (1 = as before);
 // lookAccel: on phones, quick flicks turn further than slow drags (ui/touchmath.js); scopeSens: turning speed
 // looking down the 4x scope (share of the normal speed; null = matched to the zoom, see SCOPE_MATCH).
-// bots: how many CPU soldiers come for you (1 to 3).
+// bots: how many CPU soldiers come for you (0, none, to 3).
 // The 4x scope's sensitivity until the player sets their own (scopeSens: null): the aim sensitivity times this.
 export const SCOPE_MATCH = 0.45;
 const defaults = { graphics: 'high', resolution: 'auto', camera: 'pubg', buttonLook: true, dodgeSplit: false, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };

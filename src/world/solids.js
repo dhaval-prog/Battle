@@ -13,6 +13,7 @@ const _tri = new THREE.Triangle();
 const key = (x, z) => (x + 32768) * 65536 + (z + 32768);
 const AXES = ['x', 'y', 'z'];
 const BODY_LOW = BODY.slice(0, 2);
+const SWEEP = 0.12, TELEPORT = 4; // m (push)
 
 export class Solids {
   constructor() {
@@ -32,6 +33,7 @@ export class Solids {
     this.ladders = []; // { foot, dir, y0, rung, top, over, exit, stand, footAt? } in world space (see main.js MAP)
     this.ascents = []; // ascender rides as ladder-shaped paths { stand, y0, top, exit }, for the server map only
     this.ranges = new Map(); // mesh -> [first, last + 1] of its triangles, for remove()
+    this._last = new WeakMap(); // where each body was at its last push (push: sweeps a long move)
     this.blockers = []; // other things the body can't pass, each { push(pos, radius) -> touched } (the forest's trees)
   }
 
@@ -153,10 +155,26 @@ export class Solids {
   }
 
   // Pushes the body standing at `pos` (feet) out of the walls. Returns true if it touched one.
-  push(pos, crouched = false) {
+  // A move longer than SWEEP since the last push is pushed in steps along the way, so a fast move (a roll, a
+  // long frame on a slow phone) can't carry the body past a wall's face in one go: once past it, the face would
+  // push it further in, into the furniture. (A jump of more than TELEPORT m is a respawn: not swept.)
+  // (sweep: only for a body that moves (the player); probes don't.)
+  push(pos, crouched = false, sweep = false) {
     let hit = false;
+    const last = sweep ? this._last.get(pos) : null, now = performance.now();
+    if (last) {
+      const dx = pos.x - last.x, dz = pos.z - last.z, d = Math.hypot(dx, dz);
+      if (d > SWEEP && d < TELEPORT && now - last.t < 300) { // (not after a while without pushes: a ride, a climb)
+        const n = Math.ceil(d / SWEEP);
+        pos.x = last.x; pos.z = last.z;
+        for (let i = 0; i < n; i++) { pos.x += dx / n; pos.z += dz / n; if (this.pushWalls(pos, crouched)) hit = true; }
+      }
+    } else if (sweep) this._last.set(pos, pos.clone());
+
     for (const b of this.blockers) if (b.push(pos, RADIUS)) hit = true;
-    return this.pushWalls(pos, crouched) || hit;
+    if (this.pushWalls(pos, crouched)) hit = true;
+    if (sweep) { const l = this._last.get(pos); l.set(pos.x, pos.y, pos.z); l.t = now; }
+    return hit;
   }
 
   pushWalls(pos, crouched = false) {

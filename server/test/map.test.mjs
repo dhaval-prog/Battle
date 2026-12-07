@@ -51,16 +51,16 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   // one to the right at the TV unit, one behind at the front wall; a shot down stops at the tile floor, about
   // 0.1 m up; the ceiling is only seen, so a shot straight up flies free.)
   const near = (v, want, tol = 0.5) => assert.ok(Math.abs(v - want) < tol, `${v} vs ${want}`);
-  near(M.shotRange([0, 1.4, 0], [0, 0, -1]).t, 10.2);
+  near(M.shotRange([0, 1.4, 0], [0, 0, -1]).t, 9.2); // (the seat made deeper: DEEP in tools/pack-room.mjs)
   near(M.shotRange([0, 1.4, 0], [1, 0, 0]).t, 15.6);
   near(M.shotRange([0, 1.4, 0], [0, 0, 1]).t, 19.1);
   near(M.shotRange([0, 1.5, 0], [0, -0.6, -0.8]).t, 2.34, 0.05);
   near(M.ground(3, 0, 1), 0.1, 0.05);
   assert.equal(M.shotRange([0, 1.4, 0], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, 0], [0, 1, -1], 'body'), true);
-  // The ascender cables are ladders to the server: half way up the one at the back sofa (foot near -7.2, -9.5),
+  // The ascender cables are ladders to the server: half way up the one at the back sofa (foot near -7.2, -8.6),
   // and on the TV unit's top where it lets you off, a climber is near one; in the middle of the room, not.
-  assert.equal(M.nearLadder([-7.2, 2, -9.5]), true);
+  assert.equal(M.nearLadder([-7.2, 2, -8.6]), true);
   assert.equal(M.nearLadder([17.1, 4, -9.3]), true);
   assert.equal(M.nearLadder([0, 2, 0]), false);
 });

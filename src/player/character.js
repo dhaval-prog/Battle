@@ -38,7 +38,12 @@ const REACH = 0.985, ELBOW_MIN = 32 * DEG;
 // Falling (character._updateFall): the legs' weight from `from` to `to` seconds coming down; how far down they
 // reach (of their length), how far apart (m), how far one foot is ahead of the other and both ahead of the hips.
 const FALL_LEGS = { from: 0.08, to: 0.4, w: 0.85, reach: 0.9, wide: 0.07, split: 0.09, ahead: 0.04 };
+const _ld = { feet: [new THREE.Vector3(), new THREE.Vector3()], a: new THREE.Vector3(), h: new THREE.Vector3(), pole: new THREE.Vector3() };
 const _fl = { fwd: new THREE.Vector3(), side: new THREE.Vector3(), hip: new THREE.Vector3(), knee: new THREE.Vector3(), foot: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), up: new THREE.Vector3() };
+// Landing (character._updateLand): the hips drop as the knees bend, the feet staying where they touched down;
+// `depth` m of drop for each unit of the landing spring (about 0.15 m at most, a quarter of a second, no clip
+// to wait for); running on, `moving` of it.
+const LAND = { depth: 1.7, max: 0.17, moving: 0.45 };
 const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // on a ladder: as before (only a straightening guard)
 // Looping gaits whose cycles line up (each starts on the same foot): blending from one to another keeps
 // the step's phase, so the legs don't pass through each other mid-blend.
@@ -578,6 +583,7 @@ export class Character {
     this._updateHair(dt);
     this._updateClimb(dt);
     this._updateFall(dt);
+    this._updateLand();
     this._spreadTwist();
     this._skyLate();
     this._slideLate();
@@ -813,7 +819,7 @@ export class Character {
 
   // Follow-through: a landing dips the chest and nods the head, then springs back; a quick turn of the
   // body leaves the head a moment behind. land(v): called on touching down, v = fall height (m).
-  land(v) { this._landV -= Math.min(1, 0.25 + v * 0.15) * 2; }
+  land(v, moving = false) { this._landV -= Math.min(1, 0.25 + v * 0.15) * 2; this._landMoving = moving; }
   _settle(dt) {
     // landing: a damped spring (overshoots a little)
     this._landV += (-this._land * 140 - this._landV * 14) * dt;
@@ -1592,6 +1598,27 @@ export class Character {
       const pole = _fl.pole.copy(fwd).addScaledVector(_fl.up.set(0, 1, 0), 0.2).normalize();
       this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
     }
+  }
+  _updateLand() {
+    const B = this.bones, hips = B.Hips;
+    if (!hips) return;
+    // (the drop put on last frame comes off first, if no clip has set the hips since)
+    if (this._dipAt && hips.position.equals(this._dipAt)) hips.position.sub(this._dipBy);
+    this._dipAt = null;
+    const dip = Math.min(LAND.max, Math.max(0, -this._land) * LAND.depth) * (this._landMoving ? LAND.moving : 1);
+    if (dip < 0.004 || this.prone || this.climbPose || (this._climbW ?? 0) > 0.05 || this.slidePose > 0 || (this._fallW ?? 0) > 0.05) return;
+    this.model.updateMatrixWorld(true);
+    const feet = [B.LeftFoot, B.RightFoot].map((f, i) => f?.getWorldPosition(_ld.feet[i]));
+    const before = _ld.a.copy(hips.position), h = hips.getWorldPosition(_ld.h);
+    h.y -= dip;
+    hips.parent.worldToLocal(h);
+    hips.position.copy(h);
+    this._dipBy = (this._dipBy ?? new THREE.Vector3()).subVectors(h, before);
+    this._dipAt = (this._dipAt0 ??= new THREE.Vector3()).copy(h);
+    hips.updateMatrixWorld(true);
+    const ry = this.root.rotation.y, pole = _ld.pole.set(Math.sin(ry), 0.15, Math.cos(ry)).normalize(); // (knees forward)
+    if (feet[0]) this._armIK(B.LeftUpLeg, B.LeftLeg, B.LeftFoot, feet[0], pole, 1, CLIMB_REACH, CLIMB_FOLD);
+    if (feet[1]) this._armIK(B.RightUpLeg, B.RightLeg, B.RightFoot, feet[1], pole, 1, CLIMB_REACH, CLIMB_FOLD);
   }
   _armIK(A, B, C, target, pole, w, maxReach = REACH, fold = ELBOW_MIN) {
     if (!A || !B || !C || w < 0.005) return;

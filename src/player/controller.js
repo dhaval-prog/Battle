@@ -55,6 +55,7 @@ const LADDER_SPEED = 1.3; // m/s up or down a ladder
 // to `up` m/s (gathering speed at `acc`, easing at the top), down at up to `down`; the swing off onto the
 // platform and back over its edge onto the cable take `off` and `onto` s.
 const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5 };
+const LAND_CLIP = 3; // m: a fall standing still from higher than this plays the landing clip (shorter: the knees only)
 const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can't stand up)
 // Walking into a wall: below `stand` of the move let through (eased at `ease`), the legs stand still; below
 // `walk`, a run slows to a walk.
@@ -221,7 +222,7 @@ export class PlayerController {
     const sp = d.kind === 'roll' ? DODGE.roll * THREE.MathUtils.clamp((d.len + 0.15 - d.t) / 0.5, 0, 1) : DODGE.slide * Math.max(0, 1 - u) ** 1.4;
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, -this.bounds, this.bounds);
-    this.solids?.push(root.position, true);
+    this.solids?.push(root.position, true, true);
     if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3);
     root.rotation.y = this.facing;
     // The slide's pose, in and out (Character.slidePose).
@@ -257,7 +258,7 @@ export class PlayerController {
     const sp = SKY.rollSpeed * (s.len ? THREE.MathUtils.clamp((s.len + 0.2 - s.t) / 0.5, 0, 1) : 0);
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, -this.bounds, this.bounds);
-    this.solids?.push(root.position, true);
+    this.solids?.push(root.position, true, true);
     root.rotation.y = this.facing;
     if (s.t < s.len || root.position.y > floor + 0.05) return;
     // On your feet, ready.
@@ -689,7 +690,7 @@ export class PlayerController {
       const x0 = root.position.x, z0 = root.position.z;
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
-      this.solids?.push(root.position, this.crouched);
+      this.solids?.push(root.position, this.crouched, true);
       // How much of the move a wall let through (eased): pushing into it, the legs don't run on the spot.
       const free = speed * dt > 1e-5 ? Math.hypot(root.position.x - x0, root.position.z - z0) / (speed * dt) : 1;
       this._free += (Math.min(1, free) - this._free) * (1 - Math.exp(-BLOCKED.ease * dt));
@@ -707,7 +708,7 @@ export class PlayerController {
     }
     if (this._fling) { // carried on out of a window
       if (this.grounded || (this._fling.t -= dt) <= 0) this._fling = null;
-      else { root.position.x += this._fling.x * dt; root.position.z += this._fling.z * dt; this.solids?.push(root.position); }
+      else { root.position.x += this._fling.x * dt; root.position.z += this._fling.z * dt; this.solids?.push(root.position, false, true); }
     }
     // Jetpack: Jump held in the air thrusts up, burning fuel; landing a short burst before the ground is soft
     // (a fall counts from where it last thrusted). On the ground the tank slowly fills again.
@@ -748,9 +749,10 @@ export class PlayerController {
         const fell = this._peakY - floor, jet = this._jetFlight;
         this._peakY = 0; this._jetFlight = false;
         this.onLand?.(jet ? 0 : fell); // how far it fell (fall damage)
-        this.c.land?.(fell); // the body dips and springs back
+        this.c.land?.(fell, moving); // the body dips and springs back
         if (this.dead) return;
-        if (!moving) this._oneShot('jump_down', 0.1, 1.6);
+        // (a short drop: the knees take it (Character.land), nothing else stops; only a big one plays the clip)
+        if (!moving && fell > LAND_CLIP) this._oneShot('jump_down', 0.08, 2);
       }
     }
 
@@ -873,7 +875,7 @@ export class PlayerController {
       const v = crawl * PRONE.crawl * (this.healing ? 0.5 : 1) * dt;
       root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * v, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * v, -this.bounds, this.bounds);
-      this.solids?.push(root.position, true);
+      this.solids?.push(root.position, true, true);
     } else crawl = 0;
     return { crawl, turn: !crawl && Math.abs(dd) > 0.02 ? Math.sign(dd) : 0 };
   }
