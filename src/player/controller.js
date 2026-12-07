@@ -62,11 +62,12 @@ export class PlayerController {
   // bounds: how far from the middle you can go, either way along x and z. roof: the highest the feet go (under
   // a ceiling: a jetpack flight stops there). skyTop: falling from above this height the bounds open out
   // (SKY.funnel metres a metre higher), so a jump from the plane well off to the side slides in as it comes down.
-  constructor(character, { bounds = 190, roof = Infinity, skyTop = Infinity } = {}) {
+  constructor(character, { bounds = 190, roof = Infinity, skyTop = Infinity, skyK = 1 } = {}) {
     this.c = character;
     this.bounds = bounds;
     this.roof = roof;
     this.skyTop = skyTop;
+    this.skyK = skyK; // the fall's speeds (SKY) times this: slower in a small room, so the fall is seen
     this.input = { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, jumpHeld: false, jetHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
     this.crouched = false;
     this.prone = false; // lying down (prone.js); getting down and up are one-shots (busy)
@@ -140,10 +141,10 @@ export class PlayerController {
     const turn = wrap(camYaw + yaw - this.facing);
     this.facing = wrap(this.facing + Math.sign(turn) * Math.min(Math.abs(turn), 4 * dt));
     const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
-    const fwd = inp.moveY >= 0 ? SKY.glide * Math.min(1, inp.moveY * 3) * (1 - s.dive) + SKY.diveGlide * s.dive : SKY.glide * 0.35 * inp.moveY;
+    const K = this.skyK, fwd = K * (inp.moveY >= 0 ? SKY.glide * Math.min(1, inp.moveY * 3) * (1 - s.dive) + SKY.diveGlide * s.dive : SKY.glide * 0.35 * inp.moveY);
     // (turning, it carves sideways into the turn a little)
     const tx = fx * fwd - fz * s.bank * 3, tz = fz * fwd + fx * s.bank * 3;
-    const ty = -(SKY.fall + (SKY.dive - SKY.fall) * s.dive) * (1 - 0.12 * Math.min(0, inp.moveY));
+    const ty = -K * (SKY.fall + (SKY.dive - SKY.fall) * s.dive) * (1 - 0.12 * Math.min(0, inp.moveY));
     v.x += (tx - v.x) * k(1.2); v.z += (tz - v.z) * k(1.2); v.y += (ty - v.y) * k(1.1);
     c.skyPose = 1 + s.dive; // 1: spread out, 2: head down
     c.skyBank = s.bank;
@@ -167,8 +168,8 @@ export class PlayerController {
     const h = root.position.y - floor;
     // Close to the ground: flare (out of the dive, slowing hard) and start the roll as the feet come down.
     // (From higher up the faster it falls: about 3 g to come out of a full dive.)
-    if (h < SKY.flare + -v.y * 0.55) {
-      v.y += (-(SKY.touch + h * 1.1) - v.y) * k(5);
+    if (h < SKY.flare * K + -v.y * 0.55) {
+      v.y += (-(SKY.touch * K + h * 1.1 * K) - v.y) * k(5);
       s.dive += (0 - s.dive) * k(4);
       if (h < Math.max(0.5, -v.y * 0.14)) this._skyLand();
     }

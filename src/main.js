@@ -373,6 +373,7 @@ const ROOM = { url: '/models/room.glb', scale: 1.75 / 0.35, half: 2.4, ceiling: 
 const ROOM_BOUNDS = ROOM.half * ROOM.scale - 0.35, ROOM_TOP = ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
 const CAM_TOP = ROOM_TOP - 0.4; // (the camera, in play)
+const ROOM_SKY = 0.35; // the drop's fall at this speed (SKY in player/controller.js): about 2 s from the plane, so it's seen
 const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)/; // seen only: nothing stops at them
 const roomCeiling = [];
 // Where you start (the soldiers start round it: ENEMY_HOMES).
@@ -416,6 +417,17 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
   }).catch((e) => console.warn('map model', url, e)));
 }
 mapLoads.push(mapModel(ROOM.url, []).then((m) => {
+  // The fourth wall (the model leaves the front open): a side wall and its skirting turned across the front.
+  for (const [name, at] of [['left_wall', [0, 1.4, 2.45]], ['skirting_left', [0, 0.04, 2.39]]]) {
+    const src = m.getObjectByName(name);
+    if (!src) continue;
+    const w = src.clone();
+    w.name = name.replace('left', 'front');
+    w.rotation.set(0, Math.PI / 2, 0);
+    w.position.set(...at);
+    w.scale.set(1, 1, name === 'left_wall' ? 5 / 4.9 : 1); // (from wall to wall: 5 m across, the side walls' outsides)
+    src.parent.add(w);
+  }
   m.scale.setScalar(ROOM.scale);
   m.traverse((o) => {
     if (!o.isMesh) return;
@@ -504,7 +516,7 @@ Promise.all([
   hero.mixer.update(0);
   hero.getCenter(focus);
   viewerHome();
-  ctl = new PlayerController(hero, { bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1 });
+  ctl = new PlayerController(hero, { bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY });
   ctl.solids = solids;
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
@@ -520,7 +532,7 @@ Promise.all([
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
   makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
-    solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, nav, scene, skyDrop, gunModel: gun,
+    solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, nav, scene, skyDrop, gunModel: gun,
     onShot: enemyShot,
     onDeath: () => toast(`Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
@@ -1290,6 +1302,7 @@ function setEnemyCount(n) {
     e.spawn();
     enemies.push(e);
     scene.add(e.root);
+    warmSoon();
   }
 }
 // Where the soldiers can walk (ai/navgrid.js): worked out once the map is in place, a little each frame
@@ -1306,7 +1319,28 @@ function startNav() {
   const seeds = [SPAWN, ...ENEMY_HOMES].map(({ x, z }) => [x, z, solids.groundAt(x, z, 50)]);
   navBuild = nav.build(solidsSampler(solids), { seeds, chunk: 10 });
   for (const e of enemyPool) e.o.nav = nav;
+  warmSoon();
 }
+// Everything that only shows during a match (the plane, the soldiers hidden in it, a gun dropped for one, the
+// room's ceiling, the sky effects) drawn once while loading, so its shaders and textures are ready: otherwise
+// each is compiled the first time it comes into view, a stall of up to a second (the jump, a soldier's landing).
+let warmT = 0;
+function warmSoon() { clearTimeout(warmT); warmT = setTimeout(warmUp, 50); }
+function warmUp() {
+  if (!hero) return warmSoon();
+  const shown = [], culled = [], extra = [];
+  const gunM = enemies[0]?.o.gunModel;
+  if (gunM) { const g = gunM.clone(); g.position.copy(hero.root.position); scene.add(g); extra.push(g); }
+  scene.traverse((o) => {
+    if (!o.visible) { o.visible = true; shown.push(o); }
+    if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); }
+  });
+  try { renderer.compile(scene, camera); renderer.render(scene, camera); } catch (e) { console.warn('warm up', e); }
+  for (const o of shown) o.visible = false;
+  for (const o of culled) o.frustumCulled = true;
+  for (const g of extra) scene.remove(g);
+}
+skyDrop.ready.then(warmSoon);
 function stepNav() {
   const t0 = performance.now();
   const ms = mode === 'play' ? NAV_BUDGET.play : NAV_BUDGET.menu;

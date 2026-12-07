@@ -86,9 +86,11 @@ export class SkyDrop {
     this._glow.scale.setScalar(r * 7);
     this._glow.position.z = -r * 0.6;
     ex.add(this._glow);
-    this._light = new THREE.PointLight(0xff8a3a, 30, r * 25, 2);
-    this._light.position.z = -r * 2;
-    ex.add(this._light);
+    // (The light is kept in the scene all the time, off when the plane is gone: a light coming and going changes
+    // how many lights every material is drawn with, and each of them would be compiled again, a long stall.)
+    this._light = new THREE.PointLight(0xff8a3a, 0, r * 25, 2);
+    this._lightAt = new THREE.Vector3(0, 0, -r * 2);
+    this.scene.add(this._light);
     this.exhaust = ex;
     this._r = r;
     this._puff = 0;
@@ -101,6 +103,8 @@ export class SkyDrop {
     this._flames.forEach((f, i) => f.scale.set(1 + n(19 + i) * 0.1, 1 + n(23 + i) * 0.1, 1 + n(31 + i * 3) * (0.18 - i * 0.04)));
     this._glow.material.opacity = 0.75 + n(27) * 0.2;
     this._light.intensity = 26 + n(17) * 8;
+    this._light.position.copy(this._lightAt);
+    this.exhaust.localToWorld(this._light.position);
     if (!effects) return;
     // Fire puffs a short way back, then dark smoke left hanging in the air behind.
     const at = this.exhaust.getWorldPosition(_at), back = _back.copy(this.dir).multiplyScalar(-1), r = this._r;
@@ -153,9 +157,9 @@ export class SkyDrop {
       this._place(dt);
       this._burn(dt, effects);
       // At the far wall: gone.
-      if (this.t > this.length + 0.1) { this.flying = false; this.plane.visible = false; }
+      if (this.t > this.length + 0.1) this.stop();
     }
   }
 
-  stop() { this.flying = false; this.plane.visible = false; }
+  stop() { this.flying = false; this.plane.visible = false; if (this._light) this._light.intensity = 0; }
 }
