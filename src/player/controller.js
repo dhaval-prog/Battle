@@ -54,7 +54,7 @@ const LADDER_SPEED = 1.3; // m/s up or down a ladder
 // The ascenders (world/ascender.js): hands this far above the feet, hanging this far behind the cable; up at up
 // to `up` m/s (gathering speed at `acc`, easing at the top), down at up to `down`; the swing off onto the
 // platform and back over its edge onto the cable take `off` and `onto` s.
-const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45 };
+const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5 };
 const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can't stand up)
 const STEP_UP = 0.55; // as world/solids.js
 const ease = (x) => x * x * (3 - 2 * x);
@@ -371,7 +371,7 @@ export class PlayerController {
     this.vy = 0;
     this.facing = Math.atan2(a.dir.x, a.dir.z);
     this._drawAfter = this.c.armed && this.c.holster(true); // (both hands on the cable)
-    this.c.play('jump_loop', { fade: 0.15 });
+    this.c.play('idle', { fade: 0.15 }); // (upright: the hands and legs are placed on it)
     this.onAscend?.(down ? 'down' : 'grab');
   }
 
@@ -400,6 +400,7 @@ export class PlayerController {
         this.c.climbPose = null;
         a.rig?.hold(null);
         this._endMove();
+        this._ascCool = ASCEND.again;
         this.grounded = false; this.vy = 0; this._peakY = p.y;
         return false;
       }
@@ -412,7 +413,7 @@ export class PlayerController {
       place(y + A.hands);
       if (Math.abs(goal - y) < 1e-3) {
         if (up) { m.phase = 'off'; m.t = 0; m.from = p.clone(); this.onAscend?.('top'); }
-        else { p.y = a.foot.y; a.rig?.hold(null); this.c.climbPose = null; this._endMove(); this.c.play('idle', { fade: 0.25 }); return false; }
+        else { p.y = a.foot.y; a.rig?.hold(null); this.c.climbPose = null; this._endMove(); this._ascCool = ASCEND.again; this.c.play('idle', { fade: 0.25 }); return false; }
       }
     } else { // 'off': swing forward over the edge onto the platform
       const e = ease(Math.min(1, m.t / A.off));
@@ -423,6 +424,7 @@ export class PlayerController {
         a.rig?.hold(null);
         this.c.climbPose = null;
         this._endMove();
+        this._ascCool = ASCEND.again;
         this.c.play('idle', { fade: 0.2 });
         return false;
       }
@@ -522,6 +524,13 @@ export class PlayerController {
 
   // camYaw: direction the camera looks, as a character yaw (0 = +Z).
   update(dt, camYaw) {
+    // (Just off an ascender: not straight back on it while the stick is still held, since the camera turned on
+    // the ride and the same push now points the other way; let go of the stick, or after a moment, it's free.)
+    if (this._ascCool > 0) this._ascCool = Math.hypot(this.input.moveX, this.input.moveY) < 0.1 ? 0 : this._ascCool - dt;
+    // How long it's been coming down in a plain fall (for the legs reaching for the ground: character.js);
+    // 0 unless the fall part below says otherwise this frame.
+    const fallT = this._fallT ?? 0;
+    this._fallT = 0; this.c.fallT = 0;
     const c = this.c;
     const inp = this.input;
     const root = c.root;
@@ -657,7 +666,7 @@ export class PlayerController {
       const rx = -fz, rz = fx; // right of the camera
       const wx = (fx * my + rx * mx) / Math.hypot(mx, my);
       const wz = (fz * my + rz * mx) / Math.hypot(mx, my);
-      if (this.grounded && !this.busy && this.ascenders.length) {
+      if (this.grounded && !this.busy && this.ascenders.length && !(this._ascCool > 0)) {
         const asc = this._ascenderAt(wx, wz);
         if (asc) { this._startAscend(asc); return; }
       }
@@ -717,6 +726,7 @@ export class PlayerController {
     // (no refuelling: once the tank is empty the pack is spent, and main.js takes it off)
     if (!this.grounded) {
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
+      if (this.vy < 0 && !this.move && !this.thrust && !this._jetFlight && !this.prone) this.c.fallT = this._fallT = fallT + dt;
       this.vy -= GRAVITY * dt;
       root.position.y += this.vy * dt;
       if (root.position.y > this.roof) { root.position.y = this.roof; this.vy = Math.min(0, this.vy); } // (head under the ceiling)

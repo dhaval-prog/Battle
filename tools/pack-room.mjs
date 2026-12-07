@@ -55,6 +55,9 @@ const COLLIDE = [
   // The sofa along the left wall.
   [-2.353, 0, -1.192, -1.418, 0.273, 1.691], [-2.193, 0.259, -1.006, -1.419, 0.428, 1.505], [-2.361, 0.259, -1.013, -1.945, 0.866, 1.512],
   [-2.38, 0, 1.495, -1.39, 0.597, 1.707], [-2.379, 0, -1.206, -1.391, 0.597, -0.994], [-1.98, 0.428, 0.64, -1.68, 0.859, 1.562],
+  // (The slot between the two sofas, the back one's front and the left one's end arm: filled to the seat, so a
+  // jump from one to the other doesn't drop into a crevice 4 m deep.)
+  [-2.38, 0, -1.285, -1.39, 0.425, -1.2],
   // The TV unit: plinth, bottom, shelf, top, back, the five dividers, the two drawers still shut (0 and 2).
   [2.01, 0, -1.21, 2.37, 0.05, 0.51], [1.96, 0.05, -1.25, 2.38, 0.075, 0.55], [1.96, 0.287, -1.225, 2.368, 0.313, 0.525],
   [1.947, 0.47, -1.26, 2.383, 0.5, 0.56], [2.368, 0.055, -1.245, 2.38, 0.495, 0.545],
