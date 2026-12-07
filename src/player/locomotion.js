@@ -36,9 +36,9 @@ export function pickGait(prev, s) {
       gait = s.sprint || s.amount > sprintAt ? 'sprint' : 'run';
     }
   }
-  // Sprint only forwards, not while shooting, reloading, bandaging or peeking, and only with the hands
-  // empty (both guns put away): with a gun in the hands it's a run.
-  if (gait === 'sprint' && (s.fire || s.forward < 0.3 || s.busy || s.peek || !s.handsEmpty)) gait = 'run';
+  // Sprint only forwards, not while shooting, reloading, bandaging or peeking; with a gun in the hands or
+  // without, at the same pace (the gun carried at the chest).
+  if (gait === 'sprint' && (s.fire || s.forward < 0.3 || s.busy || s.peek)) gait = 'run';
   return gait;
 }
 
@@ -82,10 +82,12 @@ export function locomotionClip(s) {
     }
   } else {
     clip = s.gait === 'crouch' ? `walk_crouching_${s.dir}` : `${s.gait}_${s.dir}`;
-    // Running or sprinting forward with nothing in the hands: arms pumping (not the rifle-carrying run).
-    if ((s.gait === 'run' || s.gait === 'sprint') && s.handsEmpty && (s.dir === 'forward' || s.dir === 'forward_left' || s.dir === 'forward_right') && s.has('run_empty')) {
-      return { clip: 'run_empty', timeScale: SPEED[s.gait] / EMPTY_RUN };
-    }
+    // Forward with nothing in the hands: arms pumping. Sprinting, the whole free-armed run (made for about
+    // that pace). Running, the legs keep the gun run's clip, so the pace, the step and the stance are the same
+    // with a gun or without, and only the arms swing free over it, in step (`arms`: character.js ARMS_RUN).
+    const fwd = s.dir === 'forward' || s.dir === 'forward_left' || s.dir === 'forward_right';
+    if (s.gait === 'sprint' && s.handsEmpty && fwd && s.has('run_empty')) return { clip: 'run_empty', timeScale: SPEED.sprint / EMPTY_RUN };
+    if (s.gait === 'run' && s.handsEmpty && fwd && s.has('run_empty') && clip === 'run_forward') return { clip, timeScale: clipScale(clip), arms: true };
     if (s.gait === 'walk' && (s.aim || s.fire) && (s.dir === 'left' || s.dir === 'right') && s.has('strafe_aim_' + s.dir)) clip = 'strafe_aim_' + s.dir;
   }
   const timeScale = clip.startsWith('strafe_aim_') ? AIM_STRAFE.speed / AIM_STRAFE[clip.slice(11)] : s.moving ? clipScale(clip) : clip.startsWith('walk') ? 1.15 : 1;

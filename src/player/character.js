@@ -28,6 +28,10 @@ const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vect
 const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
 const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll']);
+// Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
+// stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
+// `offset` is where in `clip` the left foot is furthest forward less where it is in `legs` (cycle fractions).
+const ARMS_RUN = { clip: 'run_empty', legs: 'run_forward', offset: 0.234 - 0.328, fade: 10 };
 const _m1 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const _lg = { axis: new THREE.Vector3(), k: new THREE.Vector3(), t: new THREE.Vector3(), w: new THREE.Vector3() };
@@ -44,6 +48,11 @@ const _fl = { fwd: new THREE.Vector3(), side: new THREE.Vector3(), hip: new THRE
 // `depth` m of drop for each unit of the landing spring (about 0.15 m at most, a quarter of a second, no clip
 // to wait for); running on, `moving` of it.
 const LAND = { depth: 1.7, max: 0.17, moving: 0.45 };
+// On an ascender (character._updateClimb): degrees the chest leans in to the cable and the head looks up riding
+// up at full pull, and back out and down riding down at full speed; metres the feet tuck up (and forward) riding
+// up, reach down (and back) riding down, and, within `landAt` m of the floor, come forward and up as the knees
+// give for the landing.
+const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, tuckFwd: 0.14, reach: 0.06, reachBack: 0.03, landAt: 1.2, landBend: 0.16, landFwd: 0.08 };
 const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // on a ladder: as before (only a straightening guard)
 // Looping gaits whose cycles line up (each starts on the same foot): blending from one to another keeps
 // the step's phase, so the legs don't pass through each other mid-blend.
@@ -485,6 +494,35 @@ export class Character {
     if (this.upper) this.upper.ending = true;
   }
 
+  // The free arms over the gun run's legs (ARMS_RUN), on while `armsRun` is set and the legs play that run.
+  _updateArmsRun(dt) {
+    const on = this.armsRun && this.currentName === ARMS_RUN.legs;
+    this._armsW = damp(this._armsW ?? 0, on ? 1 : 0, ARMS_RUN.fade, dt);
+    if (this._armsW < 0.005) return;
+    const u = this._armsU ?? (this._armsU = this._upperClip(ARMS_RUN.clip));
+    const legs = this.actions[ARMS_RUN.legs];
+    if (!u || !legs) return;
+    if (!this._armsA) {
+      this._armsMixer = new THREE.AnimationMixer(this.model);
+      this._armsA = this._armsMixer.clipAction(u.clip);
+      this._armsA.play();
+    }
+    const d = u.clip.duration, ph = legs.time / legs.getClip().duration + ARMS_RUN.offset;
+    this._armsA.time = (((ph % 1) + 1) % 1) * d;
+    const w = this._armsW, hips = this.bones.Hips, spine = this.bones.Spine;
+    for (let i = 0; i < u.bones.length; i++) u.saved[i].copy(u.bones[i].quaternion);
+    _hipsLegs.copy(hips.quaternion);
+    this._armsMixer.update(0);
+    // (The torso at the free run's own angle, whatever the legs' hips do: as in _updateUpper.)
+    if (spine) spine.quaternion.premultiply(hips.quaternion).premultiply(_upQ.copy(_hipsLegs).invert());
+    hips.quaternion.copy(_hipsLegs);
+    for (let i = 0; i < u.bones.length; i++) {
+      const q = u.bones[i].quaternion;
+      _upQ.copy(q);
+      q.copy(u.saved[i]).slerp(_upQ, w);
+    }
+  }
+
   _updateUpper(dt) {
     const u = this.upper;
     if (!u) return;
@@ -521,6 +559,7 @@ export class Character {
   update(dt) {
     this._applyBlend(dt);
     this.mixer.update(dt);
+    this._updateArmsRun(dt);
     this._updateUpper(dt);
     this._fixLegs(dt);
     this._skyBody(dt);
@@ -1472,7 +1511,7 @@ export class Character {
     // Empty hands: arms down by the sides (not while throwing a grenade), over the clips made for a rifle. The
     // clips made with free arms (FREE_ARMS: running empty-handed, skydiving, the landing roll) move them
     // themselves: eased off over those (and back on after).
-    this._freeArms = damp(this._freeArms ?? 0, FREE_ARMS.has(this.currentName) ? 1 : 0, 8, dt);
+    this._freeArms = damp(this._freeArms ?? 0, FREE_ARMS.has(this.currentName) || (this.armsRun && this.currentName === ARMS_RUN.legs) ? 1 : 0, 8, dt);
     k *= 1 - this._freeArms;
     if (this.handsBusy || k < 0.005) return;
     const P = (v, out) => spine.localToWorld(out.copy(v).divideScalar(sc));
@@ -1543,16 +1582,26 @@ export class Character {
       const a = this._lastAsc, w = this._ascW, root = this.root.position;
       this.model.updateMatrixWorld(true);
       const side = _cl.side.set(-a.dir.z, 0, a.dir.x);
+      // The body (ASC_POSE): riding up, pulled up to the clamp, the chest in to the cable and the head up
+      // at it, the knees drawn up a little and together (a climber's tuck); riding down, hanging long
+      // off the hands, a little back from the cable, looking down at the floor, the legs reaching for it,
+      // and the knees giving as it comes (`near`: the metres left).
+      const speed = Math.min(1, Math.abs(a.v) / 6), upK = (a.pull ?? 0) * w;
+      const downK = a.phase === 'down' ? speed * w : 0, land = a.phase === 'down' ? smooth(ASC_POSE.landAt, 0, a.near ?? 9) * w : 0;
+      const lean = (-ASC_POSE.chestIn * upK + ASC_POSE.backOut * downK) * DEG;
+      if (Math.abs(lean) > 1e-4) for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, lean * share));
+      const nod = (-ASC_POSE.lookUp * upK + ASC_POSE.lookDown * downK) * DEG;
+      if (Math.abs(nod) > 1e-4) for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -nod * share));
+      this.model.updateMatrixWorld(true);
       for (const [sd, A, F, H, dy] of [[1, B.RightArm, B.RightForeArm, B.RightHand, -0.13], [-1, B.LeftArm, B.LeftForeArm, B.LeftHand, -0.36]]) {
         const t = _cl.t.copy(a.grip).addScaledVector(side, sd * 0.045).addScaledVector(a.dir, -0.06).setY(a.grip.y + dy);
         const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(a.dir, 0.25).addScaledVector(up, -0.45).normalize();
         this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
-      // The legs: together and straight down under the hips, knees a little bent, feet a little ahead of
-      // them, swinging with the body and trailing a touch at speed (no running in the air).
-      const speed = Math.min(1, Math.abs(a.v) / 6);
       for (const [sd, U, L, F] of [[-1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
-        const t = _cl.t.copy(root).addScaledVector(side, sd * 0.075).addScaledVector(a.dir, 0.07 - a.sway * 0.4 - speed * 0.05 * Math.sign(a.v)).setY(root.y + 0.1 + speed * 0.03);
+        const fwd = 0.07 - a.sway * 0.4 - speed * 0.05 * Math.sign(a.v) + ASC_POSE.tuckFwd * upK - ASC_POSE.reachBack * downK + ASC_POSE.landFwd * land;
+        const lift = 0.1 + speed * 0.03 + ASC_POSE.tuck * upK - ASC_POSE.reach * downK + ASC_POSE.landBend * land;
+        const t = _cl.t.copy(root).addScaledVector(side, sd * (0.075 + 0.03 * land)).addScaledVector(a.dir, fwd).setY(root.y + lift);
         const pole = _cl.pole.copy(a.dir).addScaledVector(up, 0.3).normalize();
         this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }

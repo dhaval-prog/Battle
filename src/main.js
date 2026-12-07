@@ -1687,7 +1687,7 @@ const ENEMY_HOMES = [
   { x: 8 * ROOM_K, z: -6 * ROOM_K, facing: Math.atan2(-8, 10), name: 'the right' },
 ];
 function setEnemyCount(n) {
-  n = online ? 0 : Math.max(1, Math.min(ENEMY_HOMES.length, n | 0)); // (online: no CPU soldiers yet)
+  n = online ? 0 : Math.max(0, Math.min(ENEMY_HOMES.length, n | 0)); // (0: None, free roam; online: no CPU soldiers yet)
   if (!makeEnemy) return;
   while (enemies.length > n) scene.remove(enemies.pop().root);
   while (enemies.length < n) {
@@ -1763,7 +1763,7 @@ function enemyShot(e, from, dir) {
     at = _eHit.copy(hero.root.position).add(_eSide.set(rand(-0.12, 0.12), rand(1.1, 1.4), rand(-0.12, 0.12))).addScaledVector(_eDir, -0.2);
   }
   gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onMe ? 'me' : false });
-  play('gun', { volume: 0.8, rate: rand(0.95, 1.03), pos: from, camera, wet: 0.35, echo: 0.55 });
+  play('gun', { volume: 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
 }
 
 // Bandage: tap to start (if hurt and you have one), tap again to stop.
@@ -2576,9 +2576,9 @@ let burstShots = 0;
 // hit (twice that to the head). The pistol is semi-automatic (a shot per pull of the trigger).
 const GUNS = {
   // .45 submachine gun: fast, heavy rounds, a deep thud.
-  tommy: { interval: GUN.tommy.interval, climb: 1.15, kick: 1.1, rate: 0.85, volume: 0.85, low: 12, damage: GUN.tommy.damage },
+  tommy: { interval: GUN.tommy.interval, climb: 1.15, kick: 1.1, sound: 'gun', rate: 1, volume: 0.85, low: 12, damage: GUN.tommy.damage },
   // Plasma pistol: a bright, sharp bolt, a hard kick in one hand.
-  pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, rate: 1.35, volume: 0.75, low: 4, damage: GUN.pistol.damage, plasma: true },
+  pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, plasma: true },
 };
 const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.tommy;
 // Keep the ammo, fire rate and sight in step with the gun in the hands.
@@ -2638,7 +2638,7 @@ function fire(inp) {
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
   if (G.buzz) buzz(G.buzz);
-  play('gun', { volume: G.volume, rate: rand(0.96, 1.04) * G.rate, pos: muzzlePos, camera, wet: 0.35, echo: 0.5 });
+  play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate, pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
   const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb;
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
@@ -2742,7 +2742,7 @@ function netMessage(m) {
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
       gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma, smoke: false, plasma: !!G.plasma });
-      play('gun', { volume: G.volume * 0.8, rate: rand(0.96, 1.04) * G.rate, pos: from, camera, wet: 0.35, echo: 0.55 });
+      play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
     case 'boom': effects.explode(new THREE.Vector3(...m.at), camera); break;
@@ -2882,23 +2882,40 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-// Footsteps: one every stride while walking or running on the ground, sounding like what's underfoot
-// (grass on the field, wood on a floor above it).
-let stepAcc = 0, stepAt = null;
-const surfaceAt = (p) => (p.y > 0.08 ? 'wood' : 'grass');
+// Footsteps: one as each foot touches down (STEP: the foot bone coming down to `contact` m over where it last
+// touched, having lifted `lift` m since), so they keep time with the legs at any gait, with a gun or without;
+// sounding like what's underfoot: the tile floor, a sofa's cushions, the TV unit's wood (the field's grass
+// outside the room).
+const STEP = { contact: 0.022, lift: 0.032, relax: 0.05, gap: 0.16 }; // (gap: s at least between two steps)
+const stepFeet = [{ m: Infinity, armed: false }, { m: Infinity, armed: false }];
+let stepAt = null, crawlAcc = 0, stepGap = 0, stepCount = 0, stepKind = null; // (counted, for tests)
+const _stepDown = new THREE.Vector3(0, -1, 0), _stepP = new THREE.Vector3(), _footP = new THREE.Vector3();
+function surfaceAt(p) {
+  const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
+  if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
+  return 'tile';
+}
 function updateSteps(dt) {
   const p = hero.root.position;
   if (!stepAt) { stepAt = p.clone(); return; }
   const dist = Math.hypot(p.x - stepAt.x, p.z - stepAt.z);
   stepAt.copy(p);
-  if (!ctl.grounded || ctl.move || dt <= 0 || dist > 1.5) return;
+  if (!ctl.grounded || ctl.move || dt <= 0 || dist > 1.5) { for (const f of stepFeet) f.armed = false; return; }
   const speed = dist / dt;
-  if (speed < 0.3) { stepAcc = Math.min(stepAcc, 0.25); return; }
-  stepAcc += dist;
-  const stride = 0.6 + speed * 0.11;
-  if (stepAcc < stride) return;
-  stepAcc = 0;
-  const kind = surfaceAt(p);
+  let down = false;
+  stepGap -= dt;
+  for (const [i, bone] of [hero.bones.LeftFoot, hero.bones.RightFoot].entries()) {
+    if (!bone) continue;
+    const f = stepFeet[i], y = bone.getWorldPosition(_footP).y - p.y;
+    f.m = Math.min(f.m + STEP.relax * dt, y); // (where it touches down, followed as the clips change)
+    if (y > f.m + STEP.lift) f.armed = true;
+    else if (f.armed && y < f.m + STEP.contact) { f.armed = false; down = true; }
+  }
+  if (ctl.prone) { crawlAcc += dist; down = crawlAcc > 0.6 + speed * 0.11; } // (crawling: a shuffle every so far)
+  if (!down || speed < 0.3 || stepGap > 0) return;
+  crawlAcc = 0; stepGap = STEP.gap;
+  const kind = stepKind = surfaceAt(p);
+  stepCount++;
   play('step_' + kind, { volume: Math.min(1, 0.2 + speed * 0.09) * (ctl.prone ? 0.25 : ctl.crouched ? 0.45 : 0.6), rate: rand(ctl.prone ? 0.7 : 0.92, ctl.prone ? 0.8 : 1.08), wet: 0.04, echo: 0.02 }); // crawling: a soft, low shuffle
   if (kind === 'sand' && speed > 4.5) {
     for (let i = 0; i < 2; i++) {
@@ -2998,4 +3015,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

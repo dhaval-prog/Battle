@@ -54,7 +54,9 @@ const LADDER_SPEED = 1.3; // m/s up or down a ladder
 // The ascenders (world/ascender.js): hands this far above the feet, hanging this far behind the cable; up at up
 // to `up` m/s (gathering speed at `acc`, easing at the top), down at up to `down`; the swing off onto the
 // platform and back over its edge onto the cable take `off` and `onto` s.
-const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5 };
+const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5, pull: 0.24 };
+// (pull: going up, the hands come this much nearer the feet at full speed, the elbows bent: the body pulled up
+// to the clamp, not hanging off straight arms.)
 const LAND_CLIP = 3; // m: a fall standing still from higher than this plays the landing clip (shorter: the knees only)
 const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can't stand up)
 // Walking into a wall: below `stand` of the move let through (eased at `ease`), the legs stand still; below
@@ -435,10 +437,12 @@ export class PlayerController {
       }
     }
     // The hands on the cable (the ascender in them): over the head, a little up from where they'd hang still.
-    const grip = _f.set(a.foot.x, (m.phase === 'off' ? m.topY : p.y) + A.hands + 0.02, a.foot.z);
+    m.pull = (m.pull ?? 0) + ((m.phase === 'up' ? Math.min(1, m.v / A.up * 1.6) : 0) - (m.pull ?? 0)) * (1 - Math.exp(-8 * dt));
+    const grip = _f.set(a.foot.x, (m.phase === 'off' ? m.topY : p.y) + A.hands + 0.02 - m.pull * A.pull, a.foot.z);
     if (m.phase === 'off' || m.phase === 'onto') grip.y = m.topY + A.hands;
     a.rig?.hold(hands > 0.3 ? grip : null);
-    this.c.climbPose = { kind: 'ascend', grip: grip.clone(), dir: a.dir, w: hands, sway: m.sway, v: m.phase === 'up' ? m.v : m.phase === 'down' ? -m.v : 0 };
+    // (near: how far is left to the floor riding down, for the legs to reach for it and take the landing.)
+    this.c.climbPose = { kind: 'ascend', grip: grip.clone(), dir: a.dir, w: hands, sway: m.sway, v: m.phase === 'up' ? m.v : m.phase === 'down' ? -m.v : 0, phase: m.phase, pull: m.pull, near: m.phase === 'down' ? p.y - a.foot.y : 9 };
     return true;
   }
 
@@ -814,10 +818,11 @@ export class PlayerController {
     // (Against a wall: standing, pushing straight into it; walking, sliding slowly along it.)
     const animMoving = moving && (!this.grounded || this._free > BLOCKED.stand);
     const animGait = this.grounded && this._free < BLOCKED.walk && (gait === 'run' || gait === 'sprint') ? 'walk' : gait;
-    const { clip, timeScale: scale } = locomotionClip({
+    const { clip, timeScale: scale, arms } = locomotionClip({
       grounded: this.grounded, vy: this.thrust ? 0 : this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched,
       aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden),
     });
+    c.armsRun = !!arms;
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: scale });
     this.state = this.reloading ? this.reloading : clip;
   }

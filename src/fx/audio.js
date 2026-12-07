@@ -1,8 +1,8 @@
-// Game sounds, synthesized in code (no sound files to download): gunshot,
-// explosion, brass casings and bullet hits. Everything goes through an
-// outdoor reverb and a distant echo so it sounds like an open field.
-// Sounds further away are quieter, more echoey and arrive a little later
-// (speed of sound).
+// Game sounds, synthesized in code (no sound files to download): the guns, explosion, brass casings, bullet
+// hits and footsteps. The match is played in a room, so everything goes through a room's reverb (ROOM: hard
+// early reflections off the walls and tile floor, a dense tail damped by the sofas and curtains) and a short
+// slap back off the far wall, not an open field's long echo. Sounds further away are quieter, more reverberant
+// and arrive a little later (speed of sound).
 const SOUND_SPEED = 343;
 
 let ctx = null;
@@ -21,42 +21,53 @@ export function unlockAudio() {
   if (ctx.state !== 'running') ctx.resume().catch(() => {});
 }
 
+// The room (in the game's metres: the room is scaled up about 8x, so a little longer than a real living room):
+// tail: seconds of reverb and how fast it falls; taps: the first reflections (ms, level); slap: the far wall's
+// echo (s), its feedback and level; damp: the tail's low-pass (Hz) (soft furnishings take the top off).
+const ROOM = { tail: 1.3, decay: 3.4, taps: [[6, 0.9], [9, 0.7], [13, 0.75], [18, 0.55], [24, 0.6], [31, 0.4], [39, 0.45], [48, 0.3], [60, 0.25]], slap: 0.105, slapFb: 0.2, slapOut: 0.3, damp: 3800, wet: 0.6 };
+
 function buildGraph() {
   const comp = ctx.createDynamicsCompressor();
-  comp.threshold.value = -10;
-  comp.ratio.value = 4;
-  comp.attack.value = 0.002;
-  comp.release.value = 0.2;
+  comp.threshold.value = -12;
+  comp.ratio.value = 5;
+  comp.attack.value = 0.001;
+  comp.release.value = 0.15;
   master = ctx.createGain();
   master.gain.value = 0.9;
   master.connect(comp).connect(ctx.destination);
 
-  // Open-air reverb: a short, airy tail.
+  // The room's reverb.
   const conv = ctx.createConvolver();
-  conv.buffer = impulse(1.8, 2.6);
+  conv.buffer = roomImpulse();
   reverbIn = ctx.createGain();
+  const rlp = ctx.createBiquadFilter();
+  rlp.type = 'lowpass';
+  rlp.frequency.value = ROOM.damp;
   const rv = ctx.createGain();
-  rv.gain.value = 0.5;
-  reverbIn.connect(conv).connect(rv).connect(master);
+  rv.gain.value = ROOM.wet;
+  reverbIn.connect(conv).connect(rlp).connect(rv).connect(master);
 
-  // Echo off distant terrain: delayed, muffled, repeating once or twice.
+  // A slap back off the far wall: short, dulled, once or twice.
   echoIn = ctx.createGain();
-  const delay = ctx.createDelay(2);
-  delay.delayTime.value = 0.46;
+  const delay = ctx.createDelay(1);
+  delay.delayTime.value = ROOM.slap;
   const lp = ctx.createBiquadFilter();
   lp.type = 'lowpass';
-  lp.frequency.value = 1100;
+  lp.frequency.value = 2400;
   const fb = ctx.createGain();
-  fb.gain.value = 0.32;
+  fb.gain.value = ROOM.slapFb;
   const out = ctx.createGain();
-  out.gain.value = 0.38;
+  out.gain.value = ROOM.slapOut;
   echoIn.connect(delay).connect(lp).connect(out).connect(master);
   lp.connect(fb).connect(delay);
 
-  buffers.gun = [0, 1, 2, 3].map((i) => make(0.6, (d, sr) => gunshot(d, sr, i)));
+  buffers.gun = [0, 1, 2, 3].map((i) => make(0.4, (d, sr) => tommyShot(d, sr, i))); // (the Tommy gun's, the soldiers' too)
+  buffers.pistol = [0, 1, 2].map((i) => make(0.35, (d, sr) => pistolShot(d, sr, i)));
   buffers.boom = make(4, explosion);
-  buffers.tink = [0, 1, 2].map((i) => make(0.3, (d, sr) => tink(d, sr, i)));
+  buffers.tink = [0, 1, 2, 3, 4].map((i) => make(0.25, (d, sr) => tink(d, sr, i)));
   buffers.hit = [0, 1, 2].map(() => make(0.15, impact));
+  // A bullet into each of the room's surfaces (fx/impacts.js kinds).
+  for (const kind of ['floor', 'wall', 'wood', 'fabric']) buffers['hit_' + kind] = [0, 1, 2].map((i) => make(kind === 'floor' ? 0.6 : 0.3, (d, sr) => hitOn(d, sr, kind, i)));
   buffers.click = make(0.12, aimClick);
   buffers.mark = make(0.09, hitTick);
   buffers.rackBack = make(0.16, (d, sr) => rack(d, sr, 0));
@@ -68,7 +79,7 @@ function buildGraph() {
   buffers.winch = make(1.1, winch);
   buffers.clamp = make(0.18, clamp);
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
-  for (const kind of ['sand', 'needles', 'grass', 'wood']) buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
+  for (const kind of ['sand', 'needles', 'grass', 'wood', 'tile', 'fabric']) buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
   // Trees that are shot or blown down: the trunk splitting, then the crash of branches on the ground; and a
   // bullet knocking into one.
 }
@@ -127,19 +138,23 @@ function make(seconds, fill) {
   return buf;
 }
 
-function impulse(seconds, decay) {
-  const sr = ctx.sampleRate;
-  const len = Math.ceil(seconds * sr);
+// The room's reverb: the first reflections off the walls, floor and furniture as distinct taps (each a short
+// burst, alternating sides), then a dense tail that thickens and falls, darker as it goes.
+function roomImpulse() {
+  const sr = ctx.sampleRate, len = Math.ceil(ROOM.tail * sr);
   const buf = ctx.createBuffer(2, len, sr);
   for (let ch = 0; ch < 2; ch++) {
     const d = buf.getChannelData(ch);
     let lp = 0;
     for (let i = 0; i < len; i++) {
-      const t = i / len;
-      const n = Math.random() * 2 - 1;
-      lp += (n - lp) * (0.5 - 0.4 * t); // gets darker as it decays
-      d[i] = lp * Math.pow(1 - t, decay) * (i < sr * 0.008 ? i / (sr * 0.008) : 1);
+      const t = i / len, n = Math.random() * 2 - 1;
+      lp += (n - lp) * (0.7 - 0.55 * t);
+      d[i] = lp * Math.pow(1 - t, ROOM.decay) * Math.min(1, i / (sr * 0.02)) * 0.55; // (the tail builds over 20 ms)
     }
+    ROOM.taps.forEach(([ms, a], k) => {
+      const at = Math.floor((ms + (ch ? 1.3 : 0) * (k % 2 ? 1 : -1)) / 1000 * sr);
+      for (let j = 0; j < 40 && at + j < len; j++) d[Math.max(0, at + j)] += (Math.random() * 2 - 1) * a * Math.exp(-j / 8) * (k % 2 === ch ? 1 : 0.6);
+    });
   }
   return buf;
 }
@@ -147,31 +162,55 @@ function impulse(seconds, decay) {
 const noise = () => Math.random() * 2 - 1;
 const softClip = (x, k) => Math.tanh(x * k) / Math.tanh(k);
 
-// Rifle shot: supersonic crack + muzzle blast + low body + action click.
-function gunshot(d, sr, variant) {
-  let lp = 0, hp = 0, prev = 0, rum = 0;
-  const f0 = 130 + variant * 9;
+// The Tommy gun's .45: a heavy round going slower than sound, so no supersonic crack. A hard pressure pop, a deep,
+// round thump and a bark of muzzle blast that closes fast, then the open bolt slamming back and forward
+// (metal on metal), all short: the room adds the rest.
+function tommyShot(d, sr, variant) {
+  let lp = 0, lp2 = 0, bp1 = 0, bp2 = 0, hp = 0, prev = 0;
+  const f0 = 92 + variant * 6, bark = 680 + variant * 70, bolt = [0.011 + variant * 0.0012, 0.052 + variant * 0.002];
+  const w = (2 * Math.PI * bark) / sr, q = 0.18; // (the bark: a resonant band of the blast)
   for (let i = 0; i < d.length; i++) {
-    const t = i / sr;
-    const n = noise();
-    // crack (very short, bright)
-    hp = 0.6 * (hp + n - prev);
-    prev = n;
-    const crack = hp * Math.exp(-t / 0.0011) * 1.1;
-    // blast: noise through a closing low-pass
-    const cut = 900 + 7000 * Math.exp(-t / 0.018);
+    const t = i / sr, n = noise();
+    hp = 0.5 * (hp + n - prev); prev = n;
+    const pop = hp * Math.exp(-t / 0.0007) * 0.9 + (t < 0.0004 ? 1 - t / 0.0004 : 0) * 1.4; // (the pressure front)
+    const cut = 700 + 6500 * Math.exp(-t / 0.012);
     lp += (n - lp) * Math.min(1, (2 * Math.PI * cut) / sr);
-    const blast = lp * (t < 0.0006 ? t / 0.0006 : 1) * Math.exp(-t / 0.045) * 1.6;
-    // body thump
-    const ph = 2 * Math.PI * (f0 * t - 55 * 0.05 * (1 - Math.exp(-t / 0.05)));
-    const body = Math.sin(ph) * Math.exp(-t / 0.06) * 0.7;
-    // rumble tail
-    rum += (n - rum) * 0.02;
-    const tail = rum * Math.exp(-t / 0.16) * 0.9;
-    // bolt carrier click ~30 ms
-    const tc = t - 0.028 - variant * 0.002;
-    const click = tc > 0 ? (noise() * 0.4 + Math.sin(2 * Math.PI * 3900 * tc) * 0.6) * Math.exp(-tc / 0.004) * 0.12 : 0;
-    d[i] = softClip(crack + blast + body + tail + click, 1.8);
+    lp2 += (lp - lp2) * Math.min(1, (2 * Math.PI * cut) / sr);
+    const blast = lp2 * (t < 0.0005 ? t / 0.0005 : 1) * Math.exp(-t / 0.03) * 2.2;
+    // (a two-pole band-pass on the noise)
+    bp1 += w * (n - bp1 - q * bp2); bp2 += w * bp1;
+    const barkS = bp2 * Math.exp(-t / 0.022) * 0.9;
+    const thump = Math.sin(2 * Math.PI * (f0 * t - 40 * 0.04 * (1 - Math.exp(-t / 0.04)))) * Math.exp(-t / 0.055) * 1.1;
+    let mech = 0;
+    for (const [k, bt] of bolt.entries()) {
+      const u = t - bt;
+      if (u > 0) mech += (Math.sin(2 * Math.PI * (2350 + k * 900) * u) * 0.6 + Math.sin(2 * Math.PI * (4100 + k * 700) * u) * 0.35 + noise() * 0.5) * Math.exp(-u / (k ? 0.009 : 0.006)) * (k ? 0.22 : 0.14);
+    }
+    d[i] = softClip(pop + blast + barkS + thump + mech, 2.2);
+  }
+}
+
+// The pistol: a smaller, faster round: a sharp, bright crack and a tight blast with less low end, the slide
+// snapping back and home; and, being a plasma gun, a faint electric sizzle under it.
+function pistolShot(d, sr, variant) {
+  let lp = 0, hp = 0, prev = 0, ph = 0;
+  const f0 = 150 + variant * 10;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = noise();
+    hp = 0.65 * (hp + n - prev); prev = n;
+    const crack = hp * Math.exp(-t / 0.0012) * 1.5;
+    const cut = 1100 + 8000 * Math.exp(-t / 0.009);
+    lp += (n - lp) * Math.min(1, (2 * Math.PI * cut) / sr);
+    const blast = lp * (t < 0.0004 ? t / 0.0004 : 1) * Math.exp(-t / 0.022) * 1.6;
+    const thump = Math.sin(2 * Math.PI * (f0 * t - 50 * 0.03 * (1 - Math.exp(-t / 0.03)))) * Math.exp(-t / 0.035) * 0.6;
+    ph += (1900 * Math.exp(-t / 0.05) + 500) / sr;
+    const zap = Math.sin(2 * Math.PI * ph) * (0.6 + 0.4 * noise()) * Math.exp(-t / 0.045) * 0.12;
+    let slide = 0;
+    for (const [k, st] of [0.018, 0.041 + variant * 0.002].entries()) {
+      const u = t - st;
+      if (u > 0) slide += (Math.sin(2 * Math.PI * (3000 + k * 1200) * u) * 0.6 + noise() * 0.5) * Math.exp(-u / 0.006) * 0.16;
+    }
+    d[i] = softClip(crack + blast + thump + zap + slide, 2);
   }
 }
 
@@ -243,14 +282,24 @@ function explosion(d, sr) {
   }
 }
 
-// Brass casing hitting the ground.
+// An empty brass case landing on the tile floor: a hard click, then the case ringing (a short tube's modes,
+// not a bell's), and the little chatter of it skittering, bouncing once or twice more within a few hundredths.
 function tink(d, sr, variant) {
-  const fs = [4100 + variant * 230, 6800 + variant * 310, 9300 + variant * 170];
+  let seed = 7 + variant * 13;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const f = 3300 + rnd() * 1200, modes = [[1, 0.035, 1], [2.32, 0.022, 0.55], [4.25, 0.012, 0.35], [6.1, 0.008, 0.2]];
+  const hits = [[0, 1], [0.028 + rnd() * 0.02, 0.35 + rnd() * 0.2], [0.07 + rnd() * 0.04, 0.12 + rnd() * 0.1]];
+  let hp = 0, prev = 0;
   for (let i = 0; i < d.length; i++) {
-    const t = i / sr;
+    const t = i / sr, n = noise();
+    hp = 0.8 * (hp + n - prev); prev = n;
     let s = 0;
-    fs.forEach((f, k) => { s += Math.sin(2 * Math.PI * f * t) * Math.exp(-t / (0.06 - k * 0.015)) * (1 - k * 0.25); });
-    s += noise() * Math.exp(-t / 0.002) * 0.5;
+    for (const [ht, a] of hits) {
+      const u = t - ht;
+      if (u < 0) continue;
+      s += hp * Math.exp(-u / 0.0006) * 0.9 * a; // (the click on the tile)
+      for (const [r, dec, ma] of modes) s += Math.sin(2 * Math.PI * f * r * u + r) * Math.exp(-u / dec) * ma * a * 0.45;
+    }
     d[i] = s;
   }
 }
@@ -312,6 +361,7 @@ function footstep(d, sr, kind, variant) {
   let seed = 31 + variant * 17 + kind.length * 101;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const grains = [];
+  if (kind === 'tile' || kind === 'fabric') return softStep(d, sr, kind, rnd);
   const nG = { sand: 90, needles: 60, grass: 0, wood: 0 }[kind];
   for (let k = 0; k < nG; k++) grains.push({ t0: 0.012 + rnd() ** 1.5 * (kind === 'sand' ? 0.09 : 0.11), a: 0.3 + rnd() * 0.7, dec: 0.0006 + rnd() * 0.0016 });
   const snap = kind === 'needles' && variant === 2 ? 0.03 + rnd() * 0.03 : -1;
@@ -334,6 +384,64 @@ function footstep(d, sr, kind, variant) {
     if (kind === 'needles') s += hp * Math.exp(-t / 0.05) * 0.12;
     if (snap > 0) { const u = t - snap; if (u > 0) s += (n * Math.exp(-u / 0.002) * 1.4 + Math.sin(2 * Math.PI * 1650 * u) * Math.exp(-u / 0.012) * 0.6); }
     d[i] = s * (t > 0.25 ? Math.max(0, 1 - (t - 0.25) / 0.05) : 1);
+  }
+}
+
+// A boot on the tile floor: the heel's hard click and the weight's dull thud, then the sole rolling down
+// onto the toe (a softer slap) and a faint scuff of rubber. On a sofa's cushion (fabric): the weight sinking in,
+// a muffled thump with no click, and a rustle of the cloth.
+function softStep(d, sr, kind, rnd) {
+  const toe = 0.035 + rnd() * 0.03, f = 85 + rnd() * 25;
+  let lp = 0, hp = 0, prev = 0, bp = 0, bp2 = 0;
+  const w = (2 * Math.PI * (kind === 'tile' ? 1400 : 2600)) / sr;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = noise();
+    lp += (n - lp) * (kind === 'tile' ? 0.12 : 0.03);
+    hp = 0.75 * (hp + n - prev); prev = n;
+    bp += w * (n - bp - 0.3 * bp2); bp2 += w * bp;
+    let s;
+    if (kind === 'tile') {
+      const u = t - toe;
+      s = hp * Math.exp(-t / 0.0012) * 0.8 // the heel's click
+        + Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.022) * (t < 0.002 ? t / 0.002 : 1) * 0.9 // the thud
+        + lp * Math.exp(-t / 0.014) * 0.7
+        + (u > 0 ? (lp * 0.6 + hp * 0.25) * Math.exp(-u / 0.012) : 0) // the toe
+        + bp2 * 0.004 * Math.exp(-Math.abs(t - toe - 0.03) / 0.02); // (the scuff)
+    } else {
+      s = Math.sin(2 * Math.PI * (f * 0.7) * t) * Math.exp(-t / 0.05) * (t < 0.008 ? t / 0.008 : 1) * 0.9
+        + lp * Math.exp(-t / 0.06) * 1.6 * Math.min(1, t / 0.006)
+        + bp2 * 0.003 * Math.sin(Math.PI * Math.min(1, t / 0.14)) ** 2;
+    }
+    d[i] = s * (t > 0.25 ? Math.max(0, 1 - (t - 0.25) / 0.05) : 1);
+  }
+}
+
+// A bullet into the room: the floor's tile cracks hard and now and then the round whines off it (a ricochet);
+// the walls' plaster: a dull crack and grit falling; the TV unit's wood: a sharp knock and splinter; a sofa: a
+// muffled thump into the cushion.
+function hitOn(d, sr, kind, variant) {
+  let lp = 0, hp = 0, prev = 0, ph = 0, seed = 21 + variant * 5 + kind.length * 31;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const ric = kind === 'floor' && variant === 1, grit = [];
+  if (kind === 'wall') for (let k = 0; k < 30; k++) grit.push([0.02 + rnd() ** 1.4 * 0.2, 0.3 + rnd() * 0.7]);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = noise();
+    hp = 0.8 * (hp + n - prev); prev = n;
+    let s = 0;
+    if (kind === 'fabric') { lp += (n - lp) * 0.04; s = lp * Math.exp(-t / 0.03) * 2.2 * Math.min(1, t / 0.002) + Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t / 0.035) * 0.6; }
+    else {
+      lp += (n - lp) * (kind === 'wood' ? 0.2 : 0.12);
+      s = hp * Math.exp(-t / (kind === 'floor' ? 0.0025 : 0.0018)) * 1.2 + lp * Math.exp(-t / 0.02) * 0.9;
+      if (kind === 'wood') s += (Math.sin(2 * Math.PI * (480 + variant * 60) * t) * 0.6 + Math.sin(2 * Math.PI * (1250 + variant * 90) * t) * 0.3) * Math.exp(-t / 0.03);
+      if (kind === 'floor') s += Math.sin(2 * Math.PI * (2100 + variant * 300) * t) * Math.exp(-t / 0.01) * 0.4;
+      for (const [gt, a] of grit) { const u = t - gt; if (u > 0 && u < 0.01) s += hp * Math.exp(-u / 0.0015) * a * 0.25; }
+      if (ric && t > 0.01) { // the ricochet: a whine falling in pitch as it goes off
+        const u = t - 0.01;
+        ph += (2600 - 1500 * Math.min(1, u / 0.45)) / sr;
+        s += Math.sin(2 * Math.PI * ph) * Math.sin(Math.PI * Math.min(1, u / 0.5)) * 0.35 * (0.8 + 0.2 * Math.sin(2 * Math.PI * 23 * u));
+      }
+    }
+    d[i] = s;
   }
 }
 

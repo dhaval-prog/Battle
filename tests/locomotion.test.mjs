@@ -9,7 +9,7 @@ test('gait: the same as before away from the edges', () => {
   assert.equal(g(null, { amount: 0.3 }), 'walk');
   assert.equal(g(null, { amount: 0.8 }), 'run');
   assert.equal(g(null, { amount: 1, handsEmpty: true }), 'sprint');
-  assert.equal(g(null, { amount: 1 }), 'run'); // a gun in the hands: no sprint
+  assert.equal(g(null, { amount: 1 }), 'sprint'); // a gun in the hands: sprints too, at the same pace
   assert.equal(g(null, { amount: 1, aim: true }), 'walk');
   assert.equal(g(null, { amount: 1, walk: true }), 'walk');
   assert.equal(g(null, { amount: 1, crouched: true }), 'crouch');
