@@ -1923,6 +1923,7 @@ function startDrop() {
 }
 // Jump out of the plane (Space or the button).
 function skyAct() {
+  if (ctl?.sky?.phase === 'roll' && !paused) { ctl.sky.wantJump = true; return; } // (landing: jump as you come up out of the roll)
   if (ctl?.sky?.phase !== 'plane' || paused) return;
   if (ctl.jumpOut(skyDrop.velocity(new THREE.Vector3()))) pitch = Math.max(pitch, 0.6); // (look down at where you're going)
 }

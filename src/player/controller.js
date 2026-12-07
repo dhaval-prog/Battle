@@ -29,7 +29,13 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, ceiling: 45, gli
 // more falling faster: down to `touch` m/s) and lands in a roll and a flip (the clip `roll`), carried forward at
 // `rollSpeed` m/s: no harm from it.
 // The roll and the slide (the dodge button): speeds in m/s, the slide's length in s.
-export const DODGE = { roll: 4.6, rollClip: 1.5, rollRate: 1.3, slide: 7.5, slideTime: 0.85 };
+export const DODGE = { roll: 4.6, slide: 7.5, slideTime: 0.85 };
+// The roll (the drop's landing and the dodge button's): only the tuck and roll and the rise out of it, not the
+// flip the clip goes on to (from..to, s of the clip; the drop's landing starts at `land`, the body already low
+// as the feet touch), at `rate`; from `free` (s of the clip, the body coming up) Jump or the stick takes you out
+// of it straight into a run or a jump, blended over `out` s, the roll's speed carried on into the run.
+// About 0.75 s in all (a drop's landing), 0.6 s before you can go; it was about 2.5 s with the flip.
+export const ROLL = { from: 0, land: 0.25, to: 1.75, rate: 2, free: 1.45, out: 0.15 };
 export const SKY = { fall: 20, glide: 13, dive: 46, diveGlide: 22, yaw: 1.1, diveYaw: 1.6, bankIn: 2.4, flare: 9, touch: 7, rollSpeed: 3.4, funnel: 0.6 };
 // Parts of the drop's clips (public/models/skydive.glb) held to, played back and forth (s): the head-first
 // dive (its first moments level out of the spread).
@@ -140,6 +146,7 @@ export class PlayerController {
     const c = this.c, inp = this.input, root = c.root, s = this.sky;
     Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });
     c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0; c.headTravelTarget = 0;
+    if (s.phase === 'roll' && inp.jump) s.wantJump = true; // (Jump while landing: you jump as you come up)
     inp.jump = inp.crouch = inp.prone = inp.reload = inp.grenade = false;
     this.state = 'sky ' + s.phase;
     if (s.phase === 'plane') { c.skyPose = 0; return; }
@@ -206,11 +213,9 @@ export class PlayerController {
     c.root.rotation.y = dir;
     this.crouched = false;
     const roll = kind === 'roll' && c.has('roll');
-    // (the roll clip goes on to a flip after the roll: only the roll and getting up, played a little quicker)
-    const len = roll ? Math.min(c.clips.roll.duration - 0.25, DODGE.rollClip) / DODGE.rollRate : DODGE.slideTime;
-    this.dodge = { kind: roll ? 'roll' : 'slide', t: 0, len };
-    if (roll) c.play('roll', { fade: 0.12, once: true, restart: true, timeScale: DODGE.rollRate });
-    else c.play(c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.15 });
+    const len = roll ? this._playRoll(ROLL.from, 0.12) : DODGE.slideTime;
+    this.dodge = { kind: roll ? 'roll' : 'slide', t: 0, len, free: roll ? (ROLL.free - ROLL.from) / ROLL.rate : len };
+    if (!roll) c.play(c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.15 });
     this.state = this.dodge.kind;
     this.onDodge?.(this.dodge.kind);
     return true;
@@ -221,7 +226,8 @@ export class PlayerController {
     d.t += dt;
     const u = d.t / d.len;
     // Speed along the ground: the roll keeps going and slows at the end; the slide starts fast and rubs to a stop.
-    const sp = d.kind === 'roll' ? DODGE.roll * THREE.MathUtils.clamp((d.len + 0.15 - d.t) / 0.5, 0, 1) : DODGE.slide * Math.max(0, 1 - u) ** 1.4;
+    const go = this._rollOut();
+    const sp = d.kind === 'roll' ? DODGE.roll * (go ? 1 : THREE.MathUtils.clamp((d.len + 0.15 - d.t) / 0.5, 0.3, 1)) : DODGE.slide * Math.max(0, 1 - u) ** 1.4;
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, -this.bounds, this.bounds);
     this.solids?.push(root.position, true, true);
@@ -232,20 +238,36 @@ export class PlayerController {
     Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });
     c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0;
     this.moveSpeed = sp;
-    if (d.t < d.len) return;
+    if (d.t < d.len && !(d.kind === 'roll' && d.t >= d.free && go)) return;
     this.dodge = null;
     c.slidePose = 0;
-    c.play('idle', { fade: 0.25 });
+    if (!go) c.play('idle', { fade: 0.25 }); // (going on: the run or the jump takes over, blending out of the roll)
+    else c.play('idle', { fade: ROLL.out });
   }
 
-  // Landing: the roll and flip (or, without the clip, a plain landing), carried on forward over the ground.
+  // The roll clip from `from` (s of the clip) to ROLL.to at ROLL.rate; returns how long that takes.
+  _playRoll(from, fade) {
+    const c = this.c;
+    c.play('roll', { fade, once: true, restart: true, timeScale: ROLL.rate });
+    const a = c.actions.roll;
+    if (a) a.time = from;
+    return (Math.min(ROLL.to, c.clips.roll.duration) - from) / ROLL.rate;
+  }
+
+  // Out of a roll early: Jump pressed, or the stick held (run straight on out of it).
+  _rollOut() {
+    const inp = this.input;
+    return !!(inp.jump || Math.hypot(inp.moveX, inp.moveY) > 0.3);
+  }
+
+  // Landing: the roll (ROLL), carried on forward over the ground (or, without the clip, a plain landing).
   _skyLand() {
     const c = this.c, s = this.sky;
     s.phase = 'roll'; s.t = 0;
     c.skyPose = 0; c.skyBank = 0; c.leanTarget = 0;
     s.bank = 0; s.dive = 0;
     this._skyWin = null;
-    if (c.has('roll')) { c.play('roll', { fade: 0.15, once: true, restart: true }); s.len = c.clips.roll.duration - 0.25; }
+    if (c.has('roll')) { s.len = this._playRoll(ROLL.land, 0.1); s.free = (ROLL.free - ROLL.land) / ROLL.rate; }
     else { c.play('idle', { fade: 0.25 }); c.land(1.2); s.len = 0; }
     this.onSky?.('roll');
   }
@@ -257,18 +279,20 @@ export class PlayerController {
     const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y + 0.5) : 0;
     v.y = root.position.y > floor ? Math.min(0, v.y - 30 * dt) : 0;
     root.position.y = Math.max(floor, root.position.y + v.y * dt);
-    const sp = SKY.rollSpeed * (s.len ? THREE.MathUtils.clamp((s.len + 0.2 - s.t) / 0.5, 0, 1) : 0);
+    const go = s.wantJump || this._rollOut();
+    const sp = SKY.rollSpeed * (s.len ? (go ? 1 : THREE.MathUtils.clamp((s.len + 0.2 - s.t) / 0.5, 0.3, 1)) : 0);
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, -this.bounds, this.bounds);
     this.solids?.push(root.position, true, true);
     root.rotation.y = this.facing;
-    if (s.t < s.len || root.position.y > floor + 0.05) return;
-    // On your feet, ready.
+    if (root.position.y > floor + 0.05 || (s.t < s.len && !(s.t >= (s.free ?? s.len) && go))) return;
+    // On your feet, ready (early, going straight on into a run or a jump).
     root.position.y = floor;
     this.sky = null;
     c.skyPose = 0; c.leanTarget = 0;
     this.grounded = true; this.vy = 0; this._peakY = 0;
-    c.play('idle', { fade: 0.3 });
+    if (s.wantJump) this.input.jump = true; // (the jump pressed during the roll: taken now)
+    c.play('idle', { fade: go ? ROLL.out : 0.3 });
     this.onSky?.('landed');
   }
 
