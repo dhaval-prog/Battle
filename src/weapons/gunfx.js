@@ -176,7 +176,7 @@ export class GunFx {
 
   // A pellet: a small dust puff and a twinkle, a small hole; only one of a shot's pellets is heard.
   _pelletImpact(p, camera, loud, dir) {
-    if (GUN_STYLE.realHits) { this._realHit(p, dir, true); if (loud) play('hit', { volume: 0.55, rate: 0.85, pos: p, camera, wet: 0.2, echo: 0.1 }); return; }
+    if (GUN_STYLE.realHits) { const k = this._realHit(p, dir, true); if (loud) play('hit_' + k, { volume: 0.55, rate: 0.9, pos: p, camera, wet: 0.3, echo: 0.1 }); return; }
     const at = new THREE.Vector3(p.x, p.y + 0.06, p.z);
     this.smoke.puffs(at, { n: 2, size: 0.14, speed: 0.8, up: 0.7, life: 0.9, color: DUST, spread: 0.05, alpha: 0.7, grow: 2.6 });
     this.pops.spawn({ pos: at, size: 0.16, life: 0.18, tile: TILE.TWINKLE, rot: rand(0, 1), pop: 0.35, hold: 0.4 });
@@ -186,7 +186,7 @@ export class GunFx {
 
   // A bullet into the ground (or a wall): a ring of dust puffs popping out, a small star and a hole.
   _impact(p, camera, dir) {
-    if (GUN_STYLE.realHits) { this._realHit(p, dir, false); play('hit', { volume: 0.5, pos: p, camera, wet: 0.2, echo: 0.1 }); return; }
+    if (GUN_STYLE.realHits) { const k = this._realHit(p, dir, false); play('hit_' + k, { volume: 0.55, pos: p, camera, wet: 0.3, echo: 0.1 }); return; }
     const at = new THREE.Vector3(p.x, p.y + 0.1, p.z);
     if (GUN_STYLE.dirtChips) { // chips of dirt arcing out, one quick puff and a ring of dust
       for (let i = 0; i < 5; i++) {
@@ -208,6 +208,7 @@ export class GunFx {
   _realHit(p, dir, small) {
     const s = this.surfaceAt?.(p, dir) ?? { normal: new THREE.Vector3(0, 1, 0), kind: 'floor' };
     this.impacts.hit(p, s.normal, s.kind, dir, small);
+    return s.kind; // (for its sound: audio.js hit_<kind>)
   }
 
   // A bullet into someone: a star bursting out with a ring and a "POW!" (or "BAM!", the plasma's "ZAP!")
@@ -276,7 +277,7 @@ export class GunFx {
         c.pos.y = r;
         if (c.bounces < 3 && Math.abs(c.vel.y) > 0.5) {
           if (c.shell) play('shellTap', { volume: Math.min(0.4, Math.abs(c.vel.y) * 0.14), rate: rand(0.92, 1.08), pos: c.pos, camera, wet: 0.12, echo: 0 }); // plastic: a dull tap
-          else play('tink', { volume: Math.min(0.35, Math.abs(c.vel.y) * 0.12), rate: rand(0.95, 1.1), pos: c.pos, camera, wet: 0.15, echo: 0 });
+          else play('tink', { volume: Math.min(0.4, Math.abs(c.vel.y) * 0.13) * (c.bounces ? 0.6 : 1), rate: rand(0.94, 1.08), pos: c.pos, camera, wet: 0.25, echo: 0 }); // brass on the tile
         }
         c.bounces++;
         if (Math.abs(c.vel.y) > 0.6) {
