@@ -23,22 +23,33 @@ export class Vitals {
     this.cash = 4000;
     this.bandages = 5;
     this.grenades = 4;
-    this.gun = 'tommy'; // whose rounds mag/reserve are; the other gun's wait in `stash`
+    this.gun = 'tommy'; // the gun whose rounds mag/reserve are
+    this.key = 's0'; // and its inventory slot ('s0' / 's1'); the other slot's rounds wait in `stash`
     this.magSize = MAG;
     this.mag = MAG;
     this.reserve = GUN_AMMO.tommy.reserve;
     this.stash = {};
   }
-  // The gun in the hands changed: its own magazine and rounds.
-  useGun(name) {
-    if (name === this.gun || !GUN_AMMO[name]) return;
-    this.stash[this.gun] = { mag: this.mag, reserve: this.reserve };
-    const a = this.stash[name] ?? GUN_AMMO[name];
+  // The gun in the hands changed (name: which gun, key: its slot): its own magazine and rounds.
+  useGun(name, key = name) {
+    if ((name === this.gun && key === this.key) || !GUN_AMMO[name]) return;
+    // (the same slot with another gun in it: that gun's full load)
+    const a = key === this.key ? GUN_AMMO[name] : this.stash[key] ?? GUN_AMMO[name];
+    if (key !== this.key) this.stash[this.key] = { mag: this.mag, reserve: this.reserve };
+    delete this.stash[key];
     this.gun = name;
+    this.key = key;
     this.mag = a.mag;
     this.reserve = a.reserve;
     this.magSize = GUN_AMMO[name].mag;
   }
+  // A gun just picked up into slot `key`: a full load for it.
+  fresh(key, name) {
+    if (key === this.key) { this.gun = name; this.magSize = GUN_AMMO[name].mag; this.mag = this.magSize; this.reserve = GUN_AMMO[name].reserve; }
+    else delete this.stash[key];
+  }
+  // The rounds of the gun in slot `key` (name: which gun).
+  ammo(key, name) { return key === this.key ? this : this.stash[key] ?? GUN_AMMO[name]; }
 
   get alive() { return this.hp > 0; }
 

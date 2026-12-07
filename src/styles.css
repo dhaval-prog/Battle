@@ -459,6 +459,9 @@ body.ads #ammoArc, body.freelook #ammoArc { opacity: 0; }
 #inv .slot[data-rar="common"] { --rar: #e9505a; }
 #inv .slot .art { position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%); width: 46px; height: 18px; fill: #eef2f6; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); pointer-events: none; }
 #inv .slot .art .mag, #inv .slot .art .guard { fill: #b9c2cc; }
+/* A weapon slot holds either gun (data-gun): only that gun's picture shows. */
+#inv .slot.gun .art { display: none; }
+#inv .slot.gun[data-gun="tommy"] .art-tommy, #inv .slot.gun[data-gun="pistol"] .art-pistol { display: block; }
 #inv .slot .art .guard { fill: none; stroke: #eef2f6; stroke-width: 1.6; }
 #inv .slot.nade .art { width: 24px; height: 24px; top: 42%; object-fit: contain; filter: drop-shadow(0 0 .5px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
 #inv .slot.med .art { width: 26px; height: 20px; }
