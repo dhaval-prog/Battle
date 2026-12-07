@@ -33,8 +33,11 @@ const DEFAULTS = {
   shoulder: { l: 18, b: 8, d: 38 }, // bottom left corner: which shoulder the camera looks over (the hand points that way)
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
   swap: { r: 300, b: 135, d: 48, h: true }, // change gun (Thompson / pistol)
+  // Not a button: the online match's time, players and kills (#matchHud), beside the pause button (raw: from the
+  // screen's own safe edge, as the pause button is; wide: its width is its own, d its height).
+  match: { l: 122, t: 18, d: 26, raw: true, wide: true },
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll / slide', roll: 'Roll', slide: 'Slide', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll / slide', roll: 'Roll', slide: 'Slide', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun', match: 'Match info' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {
@@ -56,6 +59,7 @@ export const PRESETS = {
     heal: { x: 0.69, y: 0.17, s: 1, o: 1 },
   },
 };
+const ITEMS = '#actions [data-act], #matchHud'; // what a layout places
 const GRID = 16; // px, snapping grid
 const ALIGN = 10; // px, how close to another button's line before it lines up
 
@@ -79,7 +83,7 @@ function place(act, layout) {
   const extra = { s: c?.s ?? 1, o: c?.o ?? 1, h: actOff(act) || !!(c?.h ?? d.h), d: d.d };
   if (c && typeof c.x === 'number') return { x: c.x * W, y: c.y * H, ...extra };
   // (at least the margins of a phone with a notch, so the buttons keep the same spacing on every phone)
-  const n = insets(), i = { t: n.t, l: Math.max(n.l, 44), r: Math.max(n.r, 44), b: Math.max(n.b, 18) };
+  const n = insets(), i = d.raw ? n : { t: n.t, l: Math.max(n.l, 44), r: Math.max(n.r, 44), b: Math.max(n.b, 18) };
   const x = d.fx !== undefined ? d.fx * W : d.c !== undefined ? W / 2 + d.c : d.l !== undefined ? 14 + i.l + d.l : W - 14 - i.r - d.r;
   const y = d.fy !== undefined ? d.fy * H : d.t !== undefined ? 14 + i.t + d.t : H - 14 - i.b - d.b;
   // (kept wholly on the screen: on a phone without a notch the edge buttons would otherwise hang off it)
@@ -90,7 +94,7 @@ function place(act, layout) {
 function style(el, p) {
   el.style.left = `${p.x}px`;
   el.style.top = `${p.y}px`;
-  el.style.width = el.style.height = `${p.d}px`;
+  if (!el.classList.contains('matchhud')) el.style.width = el.style.height = `${p.d}px`; // (the match info: its own size)
   el.style.setProperty('--s', p.s);
   el.style.setProperty('--o', p.o);
   el.classList.toggle('hidden-btn', p.h);
@@ -98,7 +102,7 @@ function style(el, p) {
 
 // Put the real buttons where the layout in use says.
 export function applyLayout() {
-  for (const el of document.querySelectorAll('#actions [data-act]')) style(el, place(el.dataset.act, activeLayout()));
+  for (const el of document.querySelectorAll(ITEMS)) style(el, place(el.dataset.act, activeLayout()));
 }
 addEventListener('resize', () => applyLayout());
 
@@ -132,7 +136,7 @@ export function openLayoutEditor({ onClose } = {}) {
 
   stage.textContent = '';
   const els = {};
-  for (const src of document.querySelectorAll('#actions [data-act]')) {
+  for (const src of document.querySelectorAll(ITEMS)) {
     const act = src.dataset.act;
     if (actOff(act)) continue; // (the roll / slide buttons not in use)
     const el = src.cloneNode(true);

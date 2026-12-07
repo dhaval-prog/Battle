@@ -7,22 +7,25 @@
 //   { t: 'hello', name? }                          first thing after connecting
 //   { t: 'st', p: [x, y, z], f, pi, c, u, k, a, g, rtt }   your state, SEND_HZ times a second:
 //        f facing (radians), pi aim pitch, c the legs' clip, u the upper body's clip (or null),
-//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | null), rtt your ping in ms
+//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | null), rtt your ping in ms,
+//        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet
 //   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head }   you fired: where from,
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone)
 //   { t: 'boom', at: [x, y, z] }                   your grenade went off there
 //   { t: 'self', dmg, why }                        you hurt yourself (a fall)
 //   { t: 'heal' }                                  you finished putting on a bandage
 //   { t: 'respawn' }                               you want to come back (after dying)
+//   { t: 'start' }                                 Ready (the room's owner): start the match
 //   { t: 'ping', c }                               (answered with pong straight away)
 //  server -> client
 //   { t: 'welcome', id, name, spawn: [x, z], room, players: [[id, name, body], ...] }
 //   { t: 'full' }                                  the room has MAX_PLAYERS already
-//   { t: 'join', id, name, body, match } / { t: 'leave', id }
-//   welcome and join carry match: { mode, in (ms to its start), left (ms to its end), start, end (server clock) } or null;
-//   welcome's players are [id, name, body, kills]
+//   { t: 'join', id, name, body } / { t: 'leave', id } / { t: 'owner', id } (the room's new owner: the one before left)
+//   welcome carries owner (the id of who made the room: their Ready starts the match) and match: { mode, in (ms
+//   to its start), left (ms to its end), start, end (server clock) } or null (not started); its players are [id, name, body, kills]
+//   { t: 'go', match }                             the owner pressed Ready: the match is on, everyone drops in by plane
 //   { t: 'over', why: 'time' | 'alone', board: [[id, name, kills], ...] }   the match ended (most kills first)
-//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive], ...] }   SNAP_HZ times a second
+//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive, helmet, armour, sky], ...] }   SNAP_HZ times a second
 //   { t: 'shot', id, from, dir, end, gun }         someone else fired (for the flash, the tracer, the sound)
 //   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
 //   { t: 'kill', target, by, head }
@@ -36,10 +39,13 @@ export const MAX_PLAYERS = 20;
 // The bodies a player can play as (the character screen); each player's goes with their join, so the others see it.
 export const BODIES = ['cyborg', 'sayan', 'nini'];
 // Match types (the lobby's Match Type; the room takes its first player's). Only 'time' is playable yet: a match
-// of `ms` that starts `lobby` ms after a second player is in (the lobby's countdown); whoever has the most kills
-// wins. It also ends when only one player is left.
+// of `ms`, started by the room's owner (who made it) pressing Ready with at least MIN_START players in; whoever
+// has the most kills wins. It also ends when only one player is left.
 export const MODES = { time: { ms: 6 * 60 * 1000 }, '2v2': null, '4v4': null, br10: null, br15: null };
-export const MATCH_LOBBY_MS = 3000;
+export const MIN_START = 2;
+// Everyone comes in by plane (at the start, joining a match, after a respawn): for this long the server lets a
+// player fly with the plane and fall (state messages with sky: 1 in the plane, 2 falling), unchecked for walls.
+export const DROP_MS = 30000;
 export const SEND_HZ = 20; // client state messages a second
 export const SNAP_HZ = 20; // server snapshots a second
 export const INTERP_MS = 100; // other players are shown this far in the past, eased between snapshots

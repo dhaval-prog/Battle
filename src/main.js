@@ -37,7 +37,7 @@ import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
-import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES } from './net/protocol.js';
+import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { MP_SERVER } from './net/config.js';
@@ -274,11 +274,12 @@ function openCharSelect() {
     // Another card picked in the lobby: the new body, back in the same room.
     onSwitch(key) {
       if (key === settings.character) return;
-      const code = online?.room ?? pendingRoom;
-      if (code) { const u = new URL(location.href); u.searchParams.set('room', code); history.replaceState(null, '', u); }
+      roomInUrl(online?.room ?? pendingRoom);
       switchBody(key);
     },
     onScan: scanRoom,
+    onJoin: joinRoom,
+    onReady: () => online?.send({ t: 'start' }), // (the server checks it's the owner, with enough players in)
     onInvite: inviteRoom,
     onLeave: leaveOnline,
     onDeploy(key) {
@@ -1016,7 +1017,9 @@ function setMode(m) {
     ctl.busy = null;
     if (ctl.reloading === 'prone_reloading') ctl.reloading = null; // (the magazine wasn't changed)
     hero.play(ctl.prone ? 'prone_idle' : 'idle');
-    if (!online && settings.skyDrop !== false && !ctl.dead) startDrop();
+    // (Offline every match starts in the plane; online when the match starts or you join one, and after a respawn.)
+    if (online ? dropNext : settings.skyDrop !== false && !ctl.dead) startDrop();
+    dropNext = false;
     if (isTouch) { goFullscreen(); touch.idle(); }
     else canvas.requestPointerLock?.()?.catch?.(() => {}); // (from the lobby's countdown, not a click: refused, and the first click locks)
   } else {
@@ -2728,7 +2731,6 @@ function startOnline(code) {
   history.replaceState(null, '', u);
   onlineEl.classList.remove('hidden');
   document.body.classList.add('online');
-  lobbyT = lobbyEnd = null; lobbyAlone = false;
   if (inLobby()) charSel.lobby({ link: roomLink(), text: 'Connecting…' });
   else setMode('play');
 }
@@ -2746,13 +2748,26 @@ const roomLink = () => {
   if (online) u.searchParams.set('room', online.room);
   return u.href;
 };
-function scanRoom() {
+function scanRoom(key) {
   scanQR().then((text) => {
     const code = text && roomFrom(text);
-    if (!code || code === online?.room) return;
-    leaveOnline();
-    goOnline(code);
+    if (code && code !== online?.room) joinRoom(code, key);
   });
+}
+// Join room (a code typed in or scanned): into that room's lobby, as the character on the card (another one: saved,
+// and the page loads again into the room).
+function joinRoom(code, key) {
+  code = String(code).replace(/[^A-Za-z0-9]/g, '').slice(0, 16).toUpperCase();
+  if (!code) return;
+  if (key && key !== settings.character) { roomInUrl(code); switchBody(key); return; }
+  leaveOnline();
+  goOnline(code);
+}
+function roomInUrl(code) {
+  if (!code) return;
+  const u = new URL(location.href);
+  u.searchParams.set('room', code);
+  history.replaceState(null, '', u);
 }
 function inviteRoom() {
   if (!online) return;
@@ -2761,27 +2776,28 @@ function inviteRoom() {
   if (navigator.share && isTouch) navigator.share({ title: 'D Battle Ground', text: `Join my room ${online.room}`, url: link }).catch(() => {});
   else navigator.clipboard?.writeText(link).then(done, () => toast(link, 6000));
 }
-// The lobby's countdown (s left; null: not counting) and whether you waited there alone first (then 3 s; joining
-// a room that already has players, 1 s).
-let lobbyT = null, lobbyEnd = null, lobbyAlone = false;
+// The lobby: who's in, and for the room's owner (who made it) Ready, once MIN_START players are in. The match
+// starts when the owner presses it (the server's 'go'), and everyone drops in by plane; joining a match that's
+// already on, you drop straight in.
+let dropNext = false; // (into play next by plane)
 function updateLobby() {
-  const n = online.connected ? online.names.size : 0;
-  if (n === 1) lobbyAlone = true;
-  // (Counted in real time, not frame time: frame steps are capped, so a slow device would count slowly.)
-  const now = performance.now() / 1000;
-  if (n >= 2) lobbyT = lobbyEnd === null ? (lobbyEnd = now + (lobbyAlone ? 3 : 1)) - now : lobbyEnd - now; else lobbyT = lobbyEnd = null;
-  const text = !online.connected ? onlineStatus
-    : lobbyT !== null ? `Room ${online.room} · ${n} players · ${lobbyAlone ? 'Match starts in' : 'Joining the match in'} ${Math.max(1, Math.ceil(lobbyT))}…`
-    : `Room ${online.room} · Waiting for players… ${n}/${MAX_PLAYERS}`;
-  charSel.lobby({ link: roomLink(), text });
-  if (lobbyT !== null && lobbyT <= 0) {
-    lobbyT = lobbyEnd = null;
+  const n = online.connected ? online.names.size : 0, room = `Room ${online.room}`;
+  if (online.connected && online.match) { // (on: in you go)
+    dropNext = true;
     charSel.close();
     goPlay();
+    return;
   }
+  let text, ready = null;
+  if (!online.connected) text = onlineStatus;
+  else if (online.isOwner) {
+    ready = { on: n >= MIN_START };
+    text = n >= MIN_START ? `${room} · ${n} players · Press Ready` : `${room} · Waiting for players… ${n}/${MAX_PLAYERS}`;
+  } else text = `${room} · ${n}/${MAX_PLAYERS} · Waiting for the host…`;
+  charSel.lobby({ link: roomLink(), text, ready });
 }
 function leaveOnline() {
-  pendingRoom = null; lobbyT = lobbyEnd = null;
+  pendingRoom = null; dropNext = false;
   if (inLobby()) charSel.lobby(null);
   if (!online) return;
   mapChecked = false;
@@ -2865,7 +2881,7 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; checkMap(); placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': online.serverMap = m.map ?? null; checkMap(); placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'over': {
       if (inLobby()) break; // (someone left during the lobby's countdown: keep waiting for players)
       const rows = m.board.map(([id, name, kills]) => ({ name, kills, me: id === me }));
@@ -2907,20 +2923,21 @@ function netMessage(m) {
       break;
     }
     case 'boom': effects.explode(new THREE.Vector3(...m.at), camera); break;
-    case 'spawn': if (m.id === me) placeAt(m.spawn); break;
+    case 'spawn': if (m.id === me) { placeAt(m.spawn); if (mode === 'play') startDrop(); } break; // (back by plane)
     case 'fix': hero.root.position.set(...m.p); ctl.vy = 0; break;
     case 'hp': vitals.hp = m.hp; break;
     default: break;
   }
 }
 // Each frame online: send your state, move the others, keep your health in step with the server's.
-const _onSt = { p: [0, 0, 0], f: 0, pi: 0, c: 'idle', u: null, k: 0, a: 0, g: 'tommy', hm: null, ar: null };
+const _onSt = { p: [0, 0, 0], f: 0, pi: 0, c: 'idle', u: null, k: 0, a: 0, g: 'tommy', hm: null, ar: null, sky: 0 };
 function updateOnline(dt) {
   const p = hero.root.position, up = hero.upper && !hero.upper.ending ? hero.upper.action.getClip().name : null;
   Object.assign(_onSt, {
     p: [p.x, p.y, p.z].map((n) => Math.round(n * 100) / 100), f: Math.round(ctl.facing * 100) / 100, pi: Math.round(pitch * 100) / 100,
     c: hero.currentName || 'idle', u: up, k: ctl.prone ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand,
     a: ctl.input.aim || ctl.input.fire ? 1 : 0, g: hero.holstered || hero.rifleGone ? null : gunInHands ?? 'tommy',
+    sky: ctl.sky ? (ctl.sky.phase === 'plane' ? 1 : 2) : 0,
   });
   [_onSt.hm, _onSt.ar] = gearDrops?.wornIds() ?? [null, null];
   online.update(dt, _onSt); // (dead, the server keeps you where you fell)
