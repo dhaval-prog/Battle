@@ -203,7 +203,7 @@ export class Enemy {
     Object.assign(inp, { moveX: 0, moveY: 0, aim: false, fire: false, sprint: false, walk: false, jump: false });
     if (ctl.dead) {
       this.deadT += dt;
-      if (this.deadT > RESPAWN && active) this.spawn();
+      if (this.deadT > RESPAWN && active) { if (this.o.respawn) this.o.respawn(this); else this.spawn(); } // (main.js: in by the plane)
     } else if (ctl.sky) this._skyThink(dt);
     else if (this.loot) {
       // Landed with nothing: run to the gun and pick it up.

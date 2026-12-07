@@ -373,6 +373,9 @@ const ROOM = { url: '/models/room.glb', scale: 1.75 / 0.35, half: 2.4, ceiling: 
 const ROOM_BOUNDS = ROOM.half * ROOM.scale - 0.35, ROOM_TOP = ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
 const CAM_TOP = ROOM_TOP - 0.4; // (the camera, in play)
+// The plane flies at the height of the curtain rod (2.48 m in the room's metres), wall to wall, its run kept
+// short of the beam along the top of the back wall (its underside lower than the plane's top).
+const PLANE_RUN = { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4 };
 const ROOM_SKY = 0.35; // the drop's fall at this speed (SKY in player/controller.js): about 2 s from the plane, so it's seen
 const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)/; // seen only: nothing stops at them
 const roomCeiling = [];
@@ -431,10 +434,11 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   m.scale.setScalar(ROOM.scale);
   m.traverse((o) => {
     if (!o.isMesh) return;
-    o.castShadow = o.receiveShadow = true;
-    if (o.material.transparent) o.castShadow = false;
+    // The room casts no shadows (its walls darkened half the floor): only what's in it does, onto its floor.
+    o.castShadow = false;
+    o.receiveShadow = true;
     if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
-    if (/^ceiling/.test(o.name)) { o.castShadow = false; roomCeiling.push(o); } // (the key light shines in from above)
+    if (/^ceiling/.test(o.name)) roomCeiling.push(o);
   });
   scene.add(m);
   solids.add(m);
@@ -534,7 +538,8 @@ Promise.all([
   makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
     solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, nav, scene, skyDrop, gunModel: gun,
     onShot: enemyShot,
-    onDeath: () => toast(`Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
+    respawn: enemyDropIn,
+    onDeath: () => toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
   setEnemyCount(settings.bots);
   makeRemote = (id, name) => new RemotePlayer({ scene: enemyBody(), animations: gltf.animations }, { gun, load: (gid) => loadGear(loader, gid) }, id, name);
@@ -1443,10 +1448,20 @@ function emptyHanded() {
   const turn = Math.random() * Math.PI * 2;
   gearDrops?.scatter(LOOT.map(([id, r], i) => { const a = turn + i * 2.4; return [id, SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r]; }));
 }
+const skyDropOn = () => !online && settings.skyDrop !== false;
+// A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
+// run, unless it's already flying) and it jumps out a moment later, skydives, lands in a roll and runs for a gun.
+function enemyDropIn(e) {
+  if (!skyDropOn() || ctl?.sky) { e.spawn(); return; } // (no drop; or you're in it yourself: back at its house)
+  if (!skyDrop.flying || skyDrop.done) skyDrop.start(0, 0, ROOM_BOUNDS + 0.3, PLANE_RUN);
+  const left = Math.max(0, skyDrop.length - skyDrop.t);
+  const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 6;
+  e.board(skyDrop.t + Math.min(left, 1 + Math.random() * Math.max(0, left - 1)), SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r);
+}
 function startDrop() {
   emptyHanded();
   ctl.boardPlane();
-  skyDrop.start(0, 0, ROOM_BOUNDS + 0.3);
+  skyDrop.start(0, 0, ROOM_BOUNDS + 0.3, PLANE_RUN);
   skyDrop.seat(hero.root.position);
   // The CPU soldiers ride along with nothing, each jumping at its own moment and heading for its own spot
   // round the middle (ai/enemy.js board).

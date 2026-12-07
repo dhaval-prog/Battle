@@ -197,13 +197,10 @@ export class GunFx {
   }
 
   // A bullet into someone: a star bursting out with a ring and a "POW!" (or "BAM!", the plasma's "ZAP!")
-  // bubble that pops up beside it. On you (body 'me'), right in front of the camera: only a small star.
+  // bubble that pops up beside it. On you (body 'me'): nothing on the body (the screen's hit marks say so).
   // With HIT_STYLE.spark: instead, a spray of spikes out of the far side, turned the way the bullet flew.
   _bodyImpact(p, plasma, me, dir, camera) {
-    if (me) {
-      this.pops.spawn({ pos: p, size: 0.22, life: 0.2, tile: TILE.STAR, rot: rand(0, 6), pop: 0.3, hold: 0.4 });
-      return;
-    }
+    if (me) return;
     if (HIT_STYLE.spark) {
       // The bullet's way across the screen, for the spray's angle.
       const a = _v.copy(p).project(camera), b = _v2.copy(p).addScaledVector(dir, 0.5).project(camera);
