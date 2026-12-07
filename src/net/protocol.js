@@ -51,10 +51,10 @@ export const BODY = { radius: 0.3, proneRadius: 0.45, height: [1.78, 1.25, 0.5],
 // Movement checks: no faster than this across the ground (sprint is 6.2 m/s; the rest is slack for
 // network jitter), and a jump or fall may move this much more in one message.
 export const MOVE = { speed: 8.5, slack: 1.5 };
-// Where players start and come back (x, z): in front of the houses and round the forest, spread out.
+// Where players start and come back (x, z): spread out round the room.
+// (In the room, on the tile floor, clear of the furniture: checked with the game's roomFree.)
 export const SPAWNS = [
-  [2.5, -9.5], [12.3, -100.2], [-49.5, -63.4], [-20.9, -93.8], [20, -60], [-30, -20], [-5, -45],
-  [-45, -40], [25, -95], [-12, -75], [8, -30], [-35, -85],
+  [0, 6.4], [0, 14], [10, 12], [12, 2], [-6, -4], [6, -4], [0, -7.5], [-8.7, -6.4], [11, -8.5], [14, 15], [3, 0],
 ];
 
 const sq = (x) => x * x;
