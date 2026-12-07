@@ -228,7 +228,7 @@ export class Enemy {
   _skyThink(dt) {
     const ctl = this.ctl, s = ctl.sky, sky = this.o.skyDrop, p = this.c.root.position;
     if (s.phase === 'plane') {
-      if (!sky?.flying) { this.spawn(); return; } // (no plane: just back at its house)
+      if (!sky?.flying && !sky?.done) { this.spawn(); return; } // (no plane: just back at its house)
       sky.seat(p);
       if (sky.t >= this.drop.at || sky.done) { if (ctl.jumpOut(sky.velocity(_t))) this.c.root.visible = true; }
       return;

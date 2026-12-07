@@ -4,10 +4,10 @@
 // this is the plane and where the run goes.
 import * as THREE from 'three';
 
-// alt: the plane's height (m); speed: its speed (m/s); run: how long its path is (m), centred near the
-// middle of the map (the room: short, so from anywhere along it you can glide down into it); side: how far
-// to the side of the middle it may pass (m); plane: its length (m).
-export const DROP = { alt: 140, speed: 20, run: 170, side: 12, plane: 15 };
+// Inside the room, under its ceiling: alt: the plane's height (m); speed: its speed (m/s); side: how far to
+// the side of the middle it may pass (m); plane: its length (m). Its run goes from one wall to the opposite
+// one (start's `half`: how far the walls are from the middle), where it's gone.
+export const DROP = { alt: 10, speed: 4, side: 4, plane: 4.5 };
 
 const _at = new THREE.Vector3(), _back = new THREE.Vector3(), _j = new THREE.Vector3();
 
@@ -20,6 +20,7 @@ export class SkyDrop {
     this.from = new THREE.Vector3();
     this.dir = new THREE.Vector3(0, 0, 1);
     this.t = 0; // seconds along the run
+    this.run = 20; // its length (m): start
     this.flying = false;
     this.ready = Promise.all([
       loader.loadAsync('/models/drop-plane.glb').then((g) => {
@@ -118,26 +119,31 @@ export class SkyDrop {
   }
 
   // A new run: straight across near the middle (cx, cz), from a random side.
-  start(cx = 0, cz = 0) {
+  start(cx = 0, cz = 0, half = 11.5) {
     const a = Math.random() * Math.PI * 2;
     this.dir.set(Math.sin(a), 0, Math.cos(a));
     const off = (Math.random() - 0.5) * 2 * DROP.side; // passes a little to the side of the middle
-    this.from.set(cx + Math.cos(a) * off, DROP.alt, cz - Math.sin(a) * off).addScaledVector(this.dir, -DROP.run / 2);
+    // From its tail at one wall to its nose at the other: how far the walls are ahead and behind along the line.
+    const px = Math.cos(a) * off, pz = -Math.sin(a) * off, d = this.dir;
+    const wall = (sx, sz) => Math.min(Math.abs(d.x) > 1e-3 ? (half - px * sx) / Math.abs(d.x) : Infinity, Math.abs(d.z) > 1e-3 ? (half - pz * sz) / Math.abs(d.z) : Infinity);
+    const ahead = wall(Math.sign(d.x), Math.sign(d.z)), behind = wall(-Math.sign(d.x), -Math.sign(d.z));
+    this.run = Math.max(2, ahead + behind - DROP.plane);
+    this.from.set(cx + px, DROP.alt, cz + pz).addScaledVector(d, DROP.plane / 2 - behind);
     this.t = 0;
     this.flying = true;
     this.plane.visible = true;
     this._place(0);
   }
 
-  get length() { return DROP.run / DROP.speed; } // seconds
+  get length() { return this.run / DROP.speed; } // seconds
   get done() { return this.t >= this.length; }
   velocity(out) { return out.copy(this.dir).multiplyScalar(DROP.speed); }
   // Where you sit (and drop from): under the middle of the plane.
-  seat(out) { return out.copy(this.plane.position).y -= 1.2; }
+  seat(out) { return out.copy(this.plane.position).y -= DROP.plane * 0.08; }
 
   _place(dt) {
     this.plane.position.copy(this.from).addScaledVector(this.dir, this.t * DROP.speed);
-    this.plane.position.y += Math.sin(this.t * 0.7) * 0.6; // riding the air
+    this.plane.position.y += Math.sin(this.t * 1.4) * 0.12; // riding the air
     this.plane.rotation.set(Math.sin(this.t * 0.9) * 0.02, Math.atan2(this.dir.x, this.dir.z), Math.sin(this.t * 0.5) * 0.04, 'YXZ');
   }
 
@@ -146,8 +152,8 @@ export class SkyDrop {
       this.t += dt;
       this._place(dt);
       this._burn(dt, effects);
-      // Off the far side of the map: gone.
-      if (this.t > this.length + 12) { this.flying = false; this.plane.visible = false; }
+      // At the far wall: gone.
+      if (this.t > this.length + 0.1) { this.flying = false; this.plane.visible = false; }
     }
   }
 
