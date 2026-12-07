@@ -37,7 +37,7 @@ import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
-import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS } from './net/protocol.js';
+import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { MP_SERVER } from './net/config.js';
 import { showCharacterSelect } from './ui/charSelect.js';
@@ -87,13 +87,24 @@ localStorage.setItem(LOAD_KEY, String(Date.now()));
 const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
-// The player's body (Settings > Player): the cyborg (the default) or the soldier. The cyborg plays the
-// soldier's animations (tools/pack-character.mjs) (the CPU soldiers stay the soldier).
+// The player's body (picked on the character screen): the cyborg (the default), Sayan or Nini. Each plays the
+// soldier's animations (tools/pack-character.mjs: public/models/soldier.glb is loaded for its clips only; its body is
+// never shown). The CPU soldiers wear the player's body; online, each player is seen in the body they picked.
 // The cyborg's shorts: blue (its own are black). The band is on its rest pose, in cm: waist to just above the knees.
 const CYBORG_PANTS = { color: 0x2456b8, y0: 49, y1: 104 };
-// Sayan (the martial artist) and Nini (the mech girl), both packed with tools/pack-character.mjs; with
-// none of them (an old save) the soldier's own model is used.
-const BODY = ['cyborg', 'sayan', 'nini'].includes(settings.character) ? settings.character : null;
+// Sayan (the martial artist) and Nini (the mech girl), both packed with tools/pack-character.mjs; an old save
+// (the soldier) gets the cyborg.
+const BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
+const bodyLook = (b) => ({ sheen: 0, style: 'outline', pants: b === 'cyborg' ? CYBORG_PANTS : null });
+const bodyUrl = (b) => `/models/${b}${FULL ? '' : '-lite'}.glb`;
+// The characters' meshes come with every triangle's corners stored apart (3 vertices a triangle, none
+// shared): join the ones that are the same in every way (position, normal, texture, bones, weights), so
+// each is skinned once a frame instead of up to six times. It looks exactly the same.
+const joinVertices = (root) => root?.traverse((o) => {
+  if (!o.isSkinnedMesh || o.geometry.index) return;
+  deinterleaveGeometry(o.geometry); // (mergeVertices can't read interleaved attributes)
+  o.geometry = mergeVertices(o.geometry);
+});
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75, Low 1. Medium starts at
 // 1.5; on every profile the PerformanceManager (below) moves it to hold the frame rate.
@@ -229,15 +240,18 @@ const BENCH_ON = new URLSearchParams(location.search).has('bench');
 // The character select screen (ui/charSelect.js) shows as the app opens, while the game loads behind it.
 // Deploy starts play (once loaded). Equipping another body saves it and reloads (its model loads at
 // start, as with Settings > Player); DEPLOY_KEY then skips the screen once and goes straight in.
-const DEPLOY_KEY = 'battle.deploy';
+const DEPLOY_KEY = 'battle.deploy', ONLINE_KEY = 'battle.online';
 const quickDeploy = sessionStorage.getItem(DEPLOY_KEY) === '1';
 sessionStorage.removeItem(DEPLOY_KEY);
+// Play online on another character: saved, reloaded, then straight back to the lobby of a new room.
+const onlineNext = sessionStorage.getItem(ONLINE_KEY) === '1';
+sessionStorage.removeItem(ONLINE_KEY);
 // ?room=CODE in the address (an invite link) joins that room: in the lobby on the character screen.
 const ROOM_AT_START = (new URLSearchParams(location.search).get('room') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 16).toUpperCase() || null;
-let charSel = null, resolveDeploy = null, pendingRoom = ROOM_AT_START;
+let charSel = null, resolveDeploy = null, pendingRoom = ROOM_AT_START ?? (onlineNext ? newRoomCode() : null);
 const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise((resolve) => {
   resolveDeploy = resolve;
-  if (openCharSelect() && ROOM_AT_START) charSel.lobby({ link: '', text: 'Connecting…' });
+  if (openCharSelect() && pendingRoom) charSel.lobby({ link: '', text: 'Connecting…' });
 });
 // Into play from the character screen (Deploy, or the lobby's countdown).
 function goPlay() {
@@ -249,20 +263,34 @@ function openCharSelect() {
   charSel = showCharacterSelect({
     equipped: settings.character,
     onSettings: () => document.getElementById('settingsBtn').click(),
-    onOnline: () => goOnline(newRoomCode()),
+    onOnline(key) {
+      if (key === settings.character) { goOnline(newRoomCode()); return; }
+      switchBody(key, ONLINE_KEY);
+    },
+    // Another card picked in the lobby: the new body, back in the same room.
+    onSwitch(key) {
+      if (key === settings.character) return;
+      const code = online?.room ?? pendingRoom;
+      if (code) { const u = new URL(location.href); u.searchParams.set('room', code); history.replaceState(null, '', u); }
+      switchBody(key);
+    },
     onScan: scanRoom,
     onInvite: inviteRoom,
     onLeave: leaveOnline,
     onDeploy(key) {
       if (key === settings.character) { goPlay(); return; }
-      settings.character = key;
-      saveSettings();
-      sessionStorage.setItem(DEPLOY_KEY, '1');
-      setTimeout(() => location.reload(), 150);
+      switchBody(key, DEPLOY_KEY);
       return false;
     },
   });
   return charSel;
+}
+// Another body: its model loads at the start, so it's saved and the page loads again (then: next, a session key).
+function switchBody(key, next) {
+  settings.character = key;
+  saveSettings();
+  if (next) sessionStorage.setItem(next, '1');
+  setTimeout(() => location.reload(), 150);
 }
 const inLobby = () => !!(charSel?.isConnected && charSel.classList.contains('cs-inlobby') && !charSel.classList.contains('cs-out'));
 // When loading reached each stage (s since the page was opened), for the device test's report.
@@ -798,7 +826,7 @@ function addFlag(house, color) {
 }
 
 Promise.all([
-  loader.loadAsync(FULL ? '/models/soldier.glb' : '/models/soldier-lite.glb', BODY ? undefined : setPct),
+  loader.loadAsync(FULL ? '/models/soldier.glb' : '/models/soldier-lite.glb'), // (its animations)
   // The Thompson submachine gun (falls back to the simple box rifle if it can't load).
   loader.loadAsync('/models/tommy.glb').then((g) => g.scene.getObjectByName('tommy') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
@@ -810,21 +838,14 @@ Promise.all([
   loader.loadAsync('/models/pistol.glb').then((g) => g.scene.getObjectByName('pistol') || g.scene).catch(() => null),
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
-  BODY ? loader.loadAsync(`/models/${BODY}${FULL ? '' : '-lite'}.glb`, setPct) : null,
+  loader.loadAsync(bodyUrl(BODY), setPct),
   loader.loadAsync('/models/rifle2.glb').then((g) => g.animations).catch(() => []),
   // The drop from the plane: skydiving, diving head first, and the landing roll (tools/convert.mjs drop).
   loader.loadAsync('/models/skydive.glb').then((g) => g.animations).catch(() => []),
   // Running with nothing in the hands, arms pumping (tools/convert.mjs unarmed).
   loader.loadAsync('/models/unarmed.glb').then((g) => g.animations).catch(() => []),
 ]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips]) => {
-  // The characters' meshes come with every triangle's corners stored apart (3 vertices a triangle, none
-  // shared): join the ones that are the same in every way (position, normal, texture, bones, weights), so
-  // each is skinned once a frame instead of up to six times. It looks exactly the same.
-  for (const root of [gltf.scene, body?.scene]) root?.traverse((o) => {
-    if (!o.isSkinnedMesh || o.geometry.index) return;
-    deinterleaveGeometry(o.geometry); // (mergeVertices can't read interleaved attributes)
-    o.geometry = mergeVertices(o.geometry);
-  });
+  joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
@@ -833,17 +854,25 @@ Promise.all([
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
   }
-  // The CPU soldiers' bodies: copies of the soldier taken before the player's gear goes on (one kept
-  // aside, each soldier's copied from it with its own materials).
-  const enemyTemplate = cloneSkinned(gltf.scene);
-  const enemyBody = () => {
-    const b = cloneSkinned(enemyTemplate);
-    b.traverse((o) => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone(); });
-    return b;
+  // The other bodies (the CPU soldiers, other players online): copies of a character taken before the player's
+  // gear goes on (one kept aside per character, each copy with its own materials). The player's is here
+  // already; another player's loads when they first show up (bodyFor: null until it's in).
+  const templates = new Map([[BODY, cloneSkinned(body.scene)]]), loading = new Set();
+  const bodyCopy = (b) => {
+    const c = cloneSkinned(templates.get(b));
+    c.traverse((o) => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone(); });
+    return c;
   };
-  hero = BODY
-    ? new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, sheen: 0, quality: FULL ? 'high' : 'low', style: 'outline', pants: BODY === 'cyborg' ? CYBORG_PANTS : null })
-    : new Character(gltf, { gun, scope, scope4x, bandage, pistol, quality: FULL ? 'high' : 'low' });
+  bodyFor = (b) => {
+    if (!BODIES.includes(b)) b = BODY; // (an older server sends none)
+    if (templates.has(b)) return b;
+    if (!loading.has(b)) {
+      loading.add(b);
+      loader.loadAsync(bodyUrl(b)).then((g) => { joinVertices(g.scene); templates.set(b, g.scene); }, () => templates.set(b, templates.get(BODY)));
+    }
+    return null;
+  };
+  hero = new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, quality: FULL ? 'high' : 'low', ...bodyLook(BODY) });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
@@ -875,18 +904,18 @@ Promise.all([
   };
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
-  makeEnemy = (home) => new Enemy({ scene: enemyBody(), animations: gltf.animations }, { gun }, {
+  makeEnemy = (home) => new Enemy({ scene: bodyCopy(BODY), animations: gltf.animations }, { gun, look: bodyLook(BODY) }, {
     solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     onShot: enemyShot,
     respawn: enemyDropIn,
     onDeath: () => toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
   setEnemyCount(settings.bots);
-  makeRemote = (id, name) => new RemotePlayer({ scene: enemyBody(), animations: gltf.animations }, { gun, load: (gid) => loadGear(loader, gid) }, id, name);
+  makeRemote = (id, name, b) => new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b), body: b, load: (gid) => loadGear(loader, gid) }, id, name);
   // Helmets and body armour lying around the start (world/gearDrops.js): walk up to one and tap Pick up.
   // Two rings round the start, helmets nearer, armour a little further out.
   gearDrops = createGearDrops({
-    scene, loader, hero, charId: BODY ?? 'soldier', button: document.getElementById('pickBtn'),
+    scene, loader, hero, charId: BODY, button: document.getElementById('pickBtn'),
     groundAt: (x, z, y = 5) => solids.groundAt(x, z, y),
     swap: jetSwap,
     places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]), // (the jetpack: just ahead)
@@ -2679,7 +2708,7 @@ function fire(inp) {
 // ---- online play (net/: a room on the multiplayer server, server/) ------------------------------------------
 // ?room=CODE in the address joins that room once the game has loaded; Play online makes a new one. Both wait in the
 // lobby on the character screen (charSel.lobby): once a second player is in, a 3 s countdown and everyone drops in.
-let online = null, makeRemote = null, healedAt = -1e9;
+let online = null, makeRemote = null, bodyFor = null, healedAt = -1e9;
 const remotes = new Map(); // id -> RemotePlayer
 const SERVER = (new URLSearchParams(location.search).get('server') || MP_SERVER || '').replace(/\/$/, '');
 const onlineEl = document.getElementById('onlineHud');
@@ -2688,7 +2717,7 @@ function startOnline(code) {
   if (online || !hero) return;
   if (!SERVER) { toast('Online play isn’t switched on yet: the multiplayer server isn’t set up.', 5000); return; }
   if (ctl?.sky) endDrop(true); // (going online from the drop: online, the server puts you down)
-  online = new Online({ server: SERVER, room: code, name: settings.name || '', onMessage: netMessage, onStatus: (s) => { onlineStatus = s; } });
+  online = new Online({ server: SERVER, room: code, name: settings.name || '', body: BODY, onMessage: netMessage, onStatus: (s) => { onlineStatus = s; } });
   setEnemyCount(0);
   const u = new URL(location.href);
   u.searchParams.set('room', online.room);
@@ -2850,7 +2879,11 @@ function updateOnline(dt) {
   for (const id of online.others()) {
     seen.add(id);
     let r = remotes.get(id);
-    if (!r) { r = makeRemote(id, online.names.get(id) ?? `Player ${id}`); remotes.set(id, r); scene.add(r.root); }
+    if (!r) {
+      const b = bodyFor(online.bodies.get(id));
+      if (!b) continue; // (their character is still loading)
+      r = makeRemote(id, online.names.get(id) ?? `Player ${id}`, b); remotes.set(id, r); scene.add(r.root);
+    }
     r.update(dt, stateAt(online.snaps, id, t));
   }
   for (const [id, r] of remotes) if (!seen.has(id)) { r.dispose(scene); remotes.delete(id); }

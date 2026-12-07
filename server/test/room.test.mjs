@@ -23,6 +23,9 @@ test('room: join, names, full at MAX_PLAYERS, leave frees the number', () => {
   assert.equal(a.player.name, 'Ann');
   assert.equal(b.player.name, 'Player 2');
   assert.deepEqual(b.welcome.players.map(([, n]) => n), ['Ann', 'Player 2']);
+  assert.deepEqual(b.welcome.players.map(([, , c]) => c), ['cyborg', 'cyborg']);
+  assert.equal(r.join('Bo', 'nini').player.body, 'nini');
+  assert.equal(r.join('Cy', 'soldier').player.body, 'cyborg');
   assert.equal(r.join('<script>').player.name, 'script');
   for (let i = r.players.size; i < MAX_PLAYERS; i++) assert.ok(r.join());
   assert.equal(r.join(), null);

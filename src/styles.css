@@ -370,9 +370,11 @@ body.touch #playHud .help.touch-only { top: calc(26px + env(safe-area-inset-top)
 #bench button.primary { background: #d9c98f; color: #1f2620; }
 
 /* Online: the room, players and ping, with Invite and Leave (top middle). */
-#onlineHud { position: fixed; z-index: 15; left: 50%; transform: translateX(-50%); top: calc(10px + env(safe-area-inset-top)); display: flex; gap: 6px; align-items: center; background: rgba(15,20,15,.6); color: #eee; border-radius: 10px; padding: 4px 6px 4px 10px; font: 500 12px system-ui, sans-serif; }
-#onlineHud button { min-height: 30px !important; padding: 0 10px !important; border-radius: 8px; font-size: 12px; }
-body.online .toast { top: calc(56px + env(safe-area-inset-top)); }
+/* Online (in Settings, while in a room): the room, players and ping, Invite and Leave. */
+#onlineHud { display: flex; flex-direction: column; gap: 8px; }
+#onlineHud .on-row { display: flex; gap: 8px; align-items: center; }
+#onlineHud .info { flex: 1; font-size: 13px; }
+#onlineHud button { padding: 8px 14px; font-weight: 700; }
 
 /* Cartoon hit feedback (fx/hits.js): an enemy's health bar after a hit, damage numbers. */
 .ehp { position: fixed; left: 0; top: 0; width: 64px; height: 9px; border: 2px solid #141414; border-radius: 6px; background: rgba(20,20,20,.55); overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .15s; z-index: 4; }

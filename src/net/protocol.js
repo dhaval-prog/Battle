@@ -16,9 +16,9 @@
 //   { t: 'respawn' }                               you want to come back (after dying)
 //   { t: 'ping', c }                               (answered with pong straight away)
 //  server -> client
-//   { t: 'welcome', id, name, spawn: [x, z], room, players: [[id, name], ...] }
+//   { t: 'welcome', id, name, spawn: [x, z], room, players: [[id, name, body], ...] }
 //   { t: 'full' }                                  the room has MAX_PLAYERS already
-//   { t: 'join', id, name } / { t: 'leave', id }
+//   { t: 'join', id, name, body } / { t: 'leave', id }
 //   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive], ...] }   SNAP_HZ times a second
 //   { t: 'shot', id, from, dir, end, gun }         someone else fired (for the flash, the tracer, the sound)
 //   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
@@ -30,6 +30,8 @@
 //   { t: 'pong', c }
 
 export const MAX_PLAYERS = 20;
+// The bodies a player can play as (the character screen); each player's goes with their join, so the others see it.
+export const BODIES = ['cyborg', 'sayan', 'nini'];
 export const SEND_HZ = 20; // client state messages a second
 export const SNAP_HZ = 20; // server snapshots a second
 export const INTERP_MS = 100; // other players are shown this far in the past, eased between snapshots

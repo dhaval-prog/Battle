@@ -17,7 +17,7 @@
 //    a move may not pass through a wall too high to climb, or leave the ground for longer, or higher, than
 //    a jump, a climb or a fall can (ladders aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
-import { MAX_PLAYERS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, BODIES, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
@@ -46,7 +46,7 @@ export class Room {
   }
 
   // A new player: { player, welcome } or null if the room is full.
-  join(name = '') {
+  join(name = '', body = '') {
     if (this.players.size >= MAX_PLAYERS) return null;
     const used = new Set([...this.players.values()].map((p) => p.num));
     let num = 1;
@@ -55,7 +55,7 @@ export class Room {
     const clean = String(name).replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 16);
     const [x, z] = this.spawnPoint();
     const p = {
-      id, num, name: clean || `Player ${num}`,
+      id, num, name: clean || `Player ${num}`, body: BODIES.includes(body) ? body : BODIES[0],
       pos: [x, 0, z], f: 0, pi: 0, c: 'idle', u: null, k: POSTURE.stand, a: 0, g: 'tommy', hm: null, ar: null,
       hp: MAX_HP, alive: true, diedAt: 0, rtt: 100,
       last: this.now(), // when its position was last accepted
@@ -64,7 +64,7 @@ export class Room {
       air: 0, groundY: 0, lastGround: [x, 0, z], // (with the map: time off the ground, the floor last stood on)
     };
     this.players.set(id, p);
-    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], players: [...this.players.values()].map((q) => [q.id, q.name]) } };
+    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], players: [...this.players.values()].map((q) => [q.id, q.name, q.body]) } };
   }
 
   leave(id) { this.players.delete(id); }

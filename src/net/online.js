@@ -53,11 +53,12 @@ export function stateAt(snaps, id, t) {
 }
 
 export class Online {
-  // server: 'wss://...' (no trailing slash); room: code; name; onMessage(msg); onStatus(text).
-  constructor({ server, room, name = '', onMessage, onStatus }) {
-    Object.assign(this, { server, room: room.toUpperCase(), name, onMessage, onStatus });
+  // server: 'wss://...' (no trailing slash); room: code; name; body (the character played); onMessage(msg); onStatus(text).
+  constructor({ server, room, name = '', body = '', onMessage, onStatus }) {
+    Object.assign(this, { server, room: room.toUpperCase(), name, body, onMessage, onStatus });
     this.id = null;
     this.names = new Map(); // id -> name
+    this.bodies = new Map(); // id -> the character they play (none from an older server)
     this.snaps = []; // { ts, byId: Map(id -> row) }
     this.offset = null; // local time - server time (smallest seen: the least delayed snapshot)
     this.rtt = 0;
@@ -71,7 +72,10 @@ export class Online {
   get connected() { return this.ws?.readyState === 1 && this.id !== null; }
 
   connect() {
-    const url = `${this.server}/room/${this.room}${this.name ? `?name=${encodeURIComponent(this.name)}` : ''}`;
+    const q = new URLSearchParams();
+    if (this.name) q.set('name', this.name);
+    if (this.body) q.set('body', this.body);
+    const url = `${this.server}/room/${this.room}${q.size ? `?${q}` : ''}`;
     this.onStatus?.('Connecting…');
     const ws = (this.ws = new WebSocket(url));
     ws.onmessage = (e) => {
@@ -104,11 +108,12 @@ export class Online {
     switch (m.t) {
       case 'welcome':
         this.id = m.id; this.tries = 0; this.snaps = []; this.offset = null;
-        this.names = new Map(m.players);
+        this.names = new Map(m.players.map(([id, n]) => [id, n]));
+        this.bodies = new Map(m.players.map(([id, , b]) => [id, b ?? null]));
         break;
       case 'full': this.full = true; break;
-      case 'join': this.names.set(m.id, m.name); break;
-      case 'leave': this.names.delete(m.id); break;
+      case 'join': this.names.set(m.id, m.name); this.bodies.set(m.id, m.body ?? null); break;
+      case 'leave': this.names.delete(m.id); this.bodies.delete(m.id); break;
       case 'snap': {
         const off = now - m.ts;
         // (The clock offset follows the fastest-arriving snapshots: down at once, up by 0.5 ms a snapshot if

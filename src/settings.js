@@ -27,7 +27,7 @@ if (saved.character === 'soldier') saved.character = 'sayan'; // the soldier bod
 export const settings = { ...defaults, ...saved };
 if (!Array.isArray(settings.layouts) || settings.layouts.length !== 3) settings.layouts = [{}, {}, {}];
 settings.slot = Math.min(2, Math.max(0, settings.slot | 0));
-// The cyborg is the new default body: everyone starts as it once (Settings > Player changes it).
+// The cyborg is the new default body: everyone starts as it once (the character screen changes it).
 if (!settings.char2) { settings.character = 'cyborg'; settings.char2 = true; }
 // The classic (PUBG-style) camera is new: everyone starts on it once.
 if (!settings.cam2) { settings.camera = 'pubg'; settings.cam2 = true; }
