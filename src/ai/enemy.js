@@ -54,7 +54,7 @@ export class Enemy {
     this.o = opts;
     this.c = new Character(gltf, { gun: gear.gun, quality: 'low' });
     this.c.root.name = 'enemy';
-    this.ctl = new PlayerController(this.c, { bounds: opts.bounds });
+    this.ctl = new PlayerController(this.c, { bounds: opts.bounds, roof: opts.roof, skyTop: opts.skyTop });
     this.ctl.solids = opts.solids;
     this.ctl.fireInterval = 0.12;
     // Its ammo (what PlayerController reads and counts down): a full drum after each reload.
@@ -237,7 +237,7 @@ export class Enemy {
     const dx = this.drop.x - p.x, dz = this.drop.z - p.z, d = Math.hypot(dx, dz);
     const want = Math.atan2(dx, dz);
     this.yaw += wrap(want - this.yaw) * Math.min(1, dt * 2);
-    this.ctl.input.moveY = d > 30 ? 1 : d > 8 ? 0.4 : 0;
+    this.ctl.input.moveY = d > 20 ? 1 : d > 2.5 ? 0.45 : 0;
   }
 
   // Crouched or not (the crouch input is a toggle).
