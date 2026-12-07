@@ -1,0 +1,153 @@
+// Bullet hits on things (not people), done for real rather than as a cartoon star: a split-second hot flash
+// on hard surfaces, a jet of dust out along the surface's normal in the colour of what was hit, a spray of
+// small bits that fall and bounce, and a hole left in the surface that fades after a while.
+// Surfaces (IMPACT): 'fabric' (the sofas: no flash, dark fibres, a soft puff), 'wood' (the TV unit), 'floor'
+// (the tiles) and 'wall' (anything else).
+import * as THREE from 'three';
+
+export const IMPACT = {
+  fabric: { flash: 0, dust: [0.2, 0.2, 0.22], bits: [0.03, 0.03, 0.035], n: 3, puff: 0.12, speed: 1.6, hole: 0.07, holeDark: 0.85 },
+  wood: { flash: 0.16, dust: [0.42, 0.31, 0.2], bits: [0.12, 0.075, 0.04], n: 6, puff: 0.1, speed: 2.6, hole: 0.05, holeDark: 0.9 },
+  floor: { flash: 0.18, dust: [0.86, 0.85, 0.82], bits: [0.5, 0.49, 0.47], n: 6, puff: 0.12, speed: 2.8, hole: 0.06, holeDark: 0.7 },
+  wall: { flash: 0.18, dust: [0.9, 0.88, 0.84], bits: [0.55, 0.53, 0.5], n: 6, puff: 0.12, speed: 2.6, hole: 0.055, holeDark: 0.75 },
+};
+const BITS = 160, HOLES = 120, FLASHES = 8;
+const HOLE_LIFE = 25, HOLE_FADE = 5, BIT_LIFE = 1.4, FLASH_LIFE = 0.06;
+const rand = (a, b) => a + Math.random() * (b - a);
+
+// A hole: a dark, slightly ragged middle with a lighter crushed ring round it, soft at the edge.
+function holeTexture() {
+  const S = 64, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d'), m = S / 2;
+  const ring = g.createRadialGradient(m, m, 0, m, m, m);
+  ring.addColorStop(0, 'rgba(0,0,0,1)');
+  ring.addColorStop(0.28, 'rgba(10,8,6,1)');
+  ring.addColorStop(0.42, 'rgba(40,34,28,0.75)');
+  ring.addColorStop(0.65, 'rgba(70,62,54,0.25)');
+  ring.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = ring;
+  g.beginPath();
+  for (let k = 0; k <= 24; k++) { const a = (k / 24) * Math.PI * 2, r = m * (0.82 + 0.18 * Math.sin(k * 2.7) * Math.cos(k * 1.3)); g[k ? 'lineTo' : 'moveTo'](m + Math.cos(a) * r, m + Math.sin(a) * r); }
+  g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function glowTexture() {
+  const S = 64, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d'), m = S / 2, r = g.createRadialGradient(m, m, 0, m, m, m);
+  r.addColorStop(0, 'rgba(255,250,235,1)');
+  r.addColorStop(0.25, 'rgba(255,200,120,0.85)');
+  r.addColorStop(0.6, 'rgba(255,140,50,0.25)');
+  r.addColorStop(1, 'rgba(255,120,40,0)');
+  g.fillStyle = r;
+  g.fillRect(0, 0, S, S);
+  return new THREE.CanvasTexture(c);
+}
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _c = new THREE.Color();
+const Z = new THREE.Vector3(0, 0, 1), _t = new THREE.Vector3(), _u = new THREE.Vector3();
+
+export class Impacts {
+  // smoke: the soft smoke pops (fx/pop.js, soft) the dust is drawn with.
+  constructor(scene, smoke) {
+    this.smoke = smoke;
+    // Bits: small chips, lit, each its own colour.
+    this.bitMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 }), BITS);
+    this.bitMesh.setColorAt(0, _c.setRGB(1, 1, 1));
+    this.bitMesh.count = 0;
+    this.bitMesh.frustumCulled = false;
+    scene.add(this.bitMesh);
+    this.bits = [];
+    // Holes: flat on the surface they're in, darkening it (multiplied), fading away at the end.
+    const hm = new THREE.MeshBasicMaterial({ map: holeTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    this.holeMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), hm, HOLES);
+    this.holeMesh.setColorAt(0, _c.setRGB(1, 1, 1));
+    hm.onBeforeCompile = (sh) => { // (instance colour's red: how much is left, 1 to 0)
+      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#ifdef USE_INSTANCING_COLOR\n diffuseColor.a *= vColor.r;\n#endif');
+    };
+    this.holeMesh.count = 0;
+    this.holeMesh.frustumCulled = false;
+    this.holeMesh.renderOrder = 1;
+    scene.add(this.holeMesh);
+    this.holes = [];
+    // Flashes: a tiny hot glow for a frame or two.
+    const fm = new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+    this.flashes = Array.from({ length: FLASHES }, () => { const s = new THREE.Sprite(fm); s.visible = false; s.userData.age = 9; scene.add(s); return s; });
+    this._fi = 0;
+  }
+
+  // A hit at p on a face with normal n (unit, facing the shooter), of surface `kind`; dir: the bullet's way.
+  // small: a buckshot pellet (less of everything).
+  hit(p, n, kind = 'wall', dir = null, small = false) {
+    const K = IMPACT[kind] ?? IMPACT.wall, k = small ? 0.5 : 1;
+    const out = _p.copy(n);
+    // Glancing shots throw their dust partly on along the way the bullet went (reflected).
+    if (dir) out.addScaledVector(_t.copy(dir).addScaledVector(n, -2 * dir.dot(n)), 0.35).normalize();
+    const at = p.clone().addScaledVector(n, 0.02);
+    // The flash.
+    if (K.flash && !small) {
+      const f = this.flashes[this._fi++ % FLASHES];
+      f.position.copy(at);
+      f.scale.setScalar(K.flash * rand(0.8, 1.2));
+      f.material.rotation = rand(0, 6);
+      f.visible = true;
+      f.userData.age = 0;
+    }
+    // The dust: a quick jet along the normal that slows and spreads, and a slower cloud hanging after it.
+    for (let i = 0; i < Math.round(3 * k) + 1; i++) {
+      const v = out.clone().multiplyScalar(K.speed * rand(0.5, 1) * k).add(_u.set(rand(-0.4, 0.4), rand(-0.1, 0.5), rand(-0.4, 0.4)));
+      this.smoke.spawn({ pos: at.clone(), vel: v, drag: 4.5, size: K.puff * rand(0.7, 1.1) * (small ? 0.6 : 1), life: rand(0.6, 1.1), tile: Math.floor(rand(0, 4)), spin: rand(-1, 1), color: K.dust, alpha: rand(0.45, 0.65), grow: 4 });
+    }
+    this.smoke.spawn({ pos: at.clone().addScaledVector(out, 0.05), vel: out.clone().multiplyScalar(0.3).setY(0.15), drag: 1.5, size: K.puff * 1.6 * (small ? 0.6 : 1), life: rand(1.4, 2), tile: Math.floor(rand(0, 4)), spin: rand(-0.4, 0.4), color: K.dust, alpha: 0.3, grow: 2.5 });
+    // The bits.
+    for (let i = 0; i < Math.round(K.n * k); i++) {
+      if (this.bits.length >= BITS) this.bits.shift();
+      const v = out.clone().multiplyScalar(rand(1.5, 4) * (kind === 'fabric' ? 0.5 : 1)).add(_u.set(rand(-1.2, 1.2), rand(0.2, 1.6), rand(-1.2, 1.2)));
+      const s = rand(0.012, 0.03) * (kind === 'fabric' ? 0.7 : 1);
+      this.bits.push({ pos: at.clone(), vel: v, q: new THREE.Quaternion().random(), spin: new THREE.Vector3(rand(-20, 20), rand(-20, 20), rand(-20, 20)), s: new THREE.Vector3(s, s * rand(0.3, 0.8), s * rand(0.5, 1)), col: K.bits, age: 0, rest: false, floor: p.y - 3 });
+    }
+    // The hole.
+    if (this.holes.length >= HOLES) this.holes.shift();
+    _q.setFromUnitVectors(Z, n).multiply(new THREE.Quaternion().setFromAxisAngle(Z, rand(0, Math.PI * 2)));
+    const r = K.hole * rand(0.85, 1.15) * (small ? 0.55 : 1);
+    this.holes.push({ m: new THREE.Matrix4().compose(p.clone().addScaledVector(n, 0.004), _q.clone(), new THREE.Vector3(r, r, 1)), age: 0 });
+  }
+
+  update(dt, floorAt) {
+    for (const f of this.flashes) if (f.visible && (f.userData.age += dt) > FLASH_LIFE) f.visible = false;
+    // Bits: fly, fall and come to rest on the floor (floorAt(x, z, y) where given, else where they started less 3 m).
+    const B = this.bits;
+    for (let i = B.length - 1; i >= 0; i--) {
+      const b = B[i];
+      if ((b.age += dt) > BIT_LIFE) { B.splice(i, 1); continue; }
+      if (b.rest) continue;
+      b.vel.y -= 9.8 * dt;
+      b.vel.multiplyScalar(1 - 1.2 * dt);
+      b.pos.addScaledVector(b.vel, dt);
+      b.q.multiply(_q.setFromEuler(new THREE.Euler(b.spin.x * dt, b.spin.y * dt, b.spin.z * dt))).normalize();
+      const fl = floorAt ? floorAt(b.pos.x, b.pos.z, b.pos.y + 0.2) : b.floor;
+      if (b.pos.y < fl) { b.pos.y = fl; if (b.vel.y < -1.2) { b.vel.y *= -0.3; b.vel.x *= 0.5; b.vel.z *= 0.5; b.spin.multiplyScalar(0.5); } else b.rest = true; }
+    }
+    for (let i = 0; i < B.length; i++) {
+      const b = B[i], shrink = Math.min(1, (BIT_LIFE - b.age) / 0.3);
+      this.bitMesh.setMatrixAt(i, _m.compose(b.pos, b.q, _s.copy(b.s).multiplyScalar(shrink)));
+      this.bitMesh.setColorAt(i, _c.setRGB(...b.col));
+    }
+    this.bitMesh.count = B.length;
+    this.bitMesh.instanceMatrix.needsUpdate = true;
+    if (this.bitMesh.instanceColor) this.bitMesh.instanceColor.needsUpdate = true;
+    // Holes.
+    const H = this.holes;
+    for (let i = H.length - 1; i >= 0; i--) if ((H[i].age += dt) > HOLE_LIFE) H.splice(i, 1);
+    for (let i = 0; i < H.length; i++) {
+      this.holeMesh.setMatrixAt(i, H[i].m);
+      this.holeMesh.setColorAt(i, _c.setScalar(1 - THREE.MathUtils.smoothstep(H[i].age, HOLE_LIFE - HOLE_FADE, HOLE_LIFE)));
+    }
+    this.holeMesh.count = H.length;
+    this.holeMesh.instanceMatrix.needsUpdate = true;
+    if (this.holeMesh.instanceColor) this.holeMesh.instanceColor.needsUpdate = true;
+  }
+}
