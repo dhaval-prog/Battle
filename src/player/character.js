@@ -1524,7 +1524,30 @@ export class Character {
         this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
     }
-    if (c && c.kind !== 'ladder') {
+    // On an ascender (world/ascender.js): the right hand on its handle, the left on the cable below it, both
+    // elbows out; the legs hang together under the body, a little bent, trailing and kicking a little as it
+    // speeds up the cable. c: { grip, dir, w (hands on: 0..1), sway, v (m/s, + up) }.
+    this._ascW = damp(this._ascW ?? 0, c?.kind === 'ascend' ? c.w : 0, 14, dt);
+    if (c?.kind === 'ascend') this._lastAsc = c;
+    if (this._ascW > 0.01 && this._lastAsc) {
+      const a = this._lastAsc, w = this._ascW, root = this.root.position;
+      this._ascT = (this._ascT ?? 0) + dt * (2 + Math.abs(a.v) * 1.2);
+      this.model.updateMatrixWorld(true);
+      const side = _cl.side.set(-a.dir.z, 0, a.dir.x);
+      for (const [sd, A, F, H, dy] of [[1, B.RightArm, B.RightForeArm, B.RightHand, -0.13], [-1, B.LeftArm, B.LeftForeArm, B.LeftHand, -0.36]]) {
+        const t = _cl.t.copy(a.grip).addScaledVector(side, sd * 0.045).addScaledVector(a.dir, -0.06).setY(a.grip.y + dy);
+        const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(a.dir, 0.25).addScaledVector(up, -0.45).normalize();
+        this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
+      }
+      const speed = Math.min(1, Math.abs(a.v) / 6);
+      for (const [sd, ph, U, L, F] of [[-1, 0, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, Math.PI, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
+        const kick = Math.sin(this._ascT * 3 + ph) * (0.03 + 0.06 * speed);
+        const t = _cl.t.copy(root).addScaledVector(side, sd * 0.09).addScaledVector(a.dir, 0.1 - a.sway * 0.5 - speed * 0.12 * Math.sign(a.v) + kick).setY(root.y + 0.14 + Math.max(0, kick) * 0.8 + speed * 0.06);
+        const pole = _cl.pole.copy(a.dir).addScaledVector(up, 0.3).normalize();
+        this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
+      }
+    }
+    if (c && c.kind !== 'ladder' && c.kind !== 'ascend') {
       // On for most of the way up, letting go as the body comes over.
       const w = smooth(0.02, 0.15, c.s) * (1 - smooth(c.kind === 'vault' ? 0.5 : 0.62, c.kind === 'vault' ? 0.8 : 0.9, c.s));
       if (w < 0.01) return;

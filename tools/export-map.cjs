@@ -22,10 +22,10 @@ const { chromium } = require('playwright');
   const r = await p.evaluate(async () => {
     const m = await import('/src/net/mapdata.js');
     const s = __game.solids, t0 = performance.now();
-    const bytes = m.packMap({ pos: s.pos, see: s.see, live: m.liveIds(s), ladders: s.ladders });
+    const bytes = m.packMap({ pos: s.pos, see: s.see, live: m.liveIds(s), ladders: [...s.ladders, ...(s.ascents ?? [])] });
     const ms = performance.now() - t0;
     let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return { b64: btoa(bin), hash: m.mapHash(bytes), ms, tris: new DataView(bytes.buffer).getUint32(4, true), ladders: s.ladders.length };
+    return { b64: btoa(bin), hash: m.mapHash(bytes), ms, tris: new DataView(bytes.buffer).getUint32(4, true), ladders: s.ladders.length + (s.ascents?.length ?? 0) };
   });
   await b.close();
   const out = path.join(__dirname, '..', 'server', 'map', 'collision.bin');

@@ -43,7 +43,27 @@ if (process.argv[2] === '--compress') {
 }
 
 const GROUPS = [['sofa_back', /^sofa_back/], ['sofa_left', /^sofa_left/], ['tv_unit', /^tv_unit/], ['tv_set', /^tv_/], ['remote', /^remote/]];
-const DROP = /fur_shell|^tv_unit_(screw|smudge|chip)/; // (left out)
+// (Left out. Drawers 1 and 3 of the TV unit are taken out: two open compartments at floor level to crouch into.)
+const DROP = /fur_shell|^tv_unit_(screw|smudge|chip)|^tv_unit_drawer(_cavity|_handle)?_[13]$/;
+// What stops players and shots at the furniture: plain boxes (room metres: x0 y0 z0 x1 y1 z1), not the detailed
+// meshes. One invisible mesh, collide_furniture (main.js hides it; the furniture's own meshes are only seen).
+// The TV's screen is the one exception: a pane of glass in front of the panel's box (it breaks).
+const COLLIDE = [
+  // The sofa along the back wall: base, seat, back (frame and cushions), arms, the cushion on the seat.
+  [-2.381, 0, -2.112, 0.2, 0.271, -1.276], [-2.198, 0.259, -1.951, 0.018, 0.425, -1.28], [-2.201, 0.256, -2.123, 0.023, 0.864, -1.71],
+  [-2.396, 0, -2.14, -2.185, 0.6, -1.254], [0.004, 0, -2.137, 0.216, 0.597, -1.253], [-0.466, 0.425, -1.757, -0.012, 0.837, -1.453],
+  // The sofa along the left wall.
+  [-2.353, 0, -1.192, -1.418, 0.273, 1.691], [-2.193, 0.259, -1.006, -1.419, 0.428, 1.505], [-2.361, 0.259, -1.013, -1.945, 0.866, 1.512],
+  [-2.38, 0, 1.495, -1.39, 0.597, 1.707], [-2.379, 0, -1.206, -1.391, 0.597, -0.994], [-1.98, 0.428, 0.64, -1.68, 0.859, 1.562],
+  // The TV unit: plinth, bottom, shelf, top, back, the five dividers, the two drawers still shut (0 and 2).
+  [2.01, 0, -1.21, 2.37, 0.05, 0.51], [1.96, 0.05, -1.25, 2.38, 0.075, 0.55], [1.96, 0.287, -1.225, 2.368, 0.313, 0.525],
+  [1.947, 0.47, -1.26, 2.383, 0.5, 0.56], [2.368, 0.055, -1.245, 2.38, 0.495, 0.545],
+  ...[-1.25, -0.806, -0.363, 0.081, 0.525].map((z) => [1.96, 0.075, z, 2.38, 0.47, z + 0.025]),
+  [1.962, 0.075, -1.221, 1.993, 0.288, -0.81], [1.962, 0.075, -0.334, 1.993, 0.288, 0.077],
+  // The TV: panel (behind the screen), back housing, stand.
+  [2.218, 0.575, -1.075, 2.244, 1.41, 0.375], [2.245, 0.703, -0.785, 2.295, 1.162, 0.085],
+  [2.235, 0.505, -0.385, 2.265, 0.575, -0.315], [2.121, 0.5, -0.529, 2.339, 0.512, -0.171],
+];
 const DETAIL = /^tv_(vent|port|led|cable)|^tv_unit_(cable_|drawer_handle|contact_shadow)|^remote/; // seen only
 const SIMPLIFY = { sofa: { ratio: 0.08, error: 0.004 }, tv: { ratio: 0.15, error: 0.002 } };
 const SPLIT = { sofa_back: 0.25, sofa_left: 0.25, tv_unit: 0.12, tv_set: 0.2, remote: 1 }; // longest edge, m
@@ -266,6 +286,22 @@ for (const { group, mat, detail, list } of merged.values()) {
     .setMaterial(mat === 'remote' ? remote : matByName(mat));
   const name = `${group}_${detail ? 'detail_' : ''}${mat}`;
   scene.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(prim)));
+}
+
+// The collision boxes: one mesh, its own plain material.
+{
+  const P = [], I = [];
+  for (const [x0, y0, z0, x1, y1, z1] of COLLIDE) {
+    const o = P.length / 3, c = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+    for (const v of c) P.push(...v);
+    for (const f of [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]]) I.push(o + f[0], o + f[1], o + f[2], o + f[0], o + f[2], o + f[3]);
+  }
+  const buf = root.listBuffers()[0];
+  const prim = doc.createPrimitive()
+    .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(P)).setBuffer(buf))
+    .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint16Array(I)).setBuffer(buf))
+    .setMaterial(doc.createMaterial('collider'));
+  scene.addChild(doc.createNode('collide_furniture').setMesh(doc.createMesh('collide_furniture').addPrimitive(prim)));
 }
 
 // --- 6. The rest of the room as before.

@@ -65,6 +65,8 @@ function buildGraph() {
   buffers.shotgun = [0, 1, 2].map((i) => make(2.2, (d, sr) => shotgunBlast(d, sr, i)));
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
+  buffers.winch = make(1.1, winch);
+  buffers.clamp = make(0.18, clamp);
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
   for (const kind of ['sand', 'needles', 'grass', 'wood']) buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
   // Trees that are shot or blown down: the trunk splitting, then the crash of branches on the ground; and a
@@ -250,6 +252,34 @@ function tink(d, sr, variant) {
     fs.forEach((f, k) => { s += Math.sin(2 * Math.PI * f * t) * Math.exp(-t / (0.06 - k * 0.015)) * (1 - k * 0.25); });
     s += noise() * Math.exp(-t / 0.002) * 0.5;
     d[i] = s;
+  }
+}
+
+// An ascender pulling up its cable (world/ascender.js): a motor whirring up in pitch as it gathers speed,
+// with a ratchet ticking faster and faster over it, easing off at the end.
+function winch(d, sr) {
+  let ph = 0, seed = 5, lp = 0;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, k = Math.min(1, t / 0.35), end = Math.max(0, 1 - Math.max(0, t - 0.85) / 0.25);
+    const f = 90 + 260 * k;
+    ph += f / sr;
+    const motor = (Math.sin(ph * Math.PI * 2) * 0.5 + Math.sin(ph * Math.PI * 4.02) * 0.3 + (ph % 1 - 0.5) * 0.25);
+    lp += (rnd() * 2 - 1 - lp) * 0.08; // (a rushing hiss of cable through the clamp)
+    const rate = 14 + 46 * k, tick = (t * rate) % 1;
+    const click = tick < 0.02 ? (1 - tick / 0.02) * (rnd() * 2 - 1) : 0;
+    d[i] = (motor * 0.32 + lp * 0.5 + click * 0.55) * Math.min(1, t / 0.04) * end;
+  }
+}
+// The ascender's clamp biting onto the cable: two quick metal clicks.
+function clamp(d, sr) {
+  let seed = 9;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    let v = 0;
+    for (const [at, f] of [[0, 2300], [0.055, 3100]]) if (t >= at) { const u = t - at; v += Math.sin(u * f * Math.PI * 2) * Math.exp(-u * 70) * 0.6 + (rnd() * 2 - 1) * Math.exp(-u * 400) * 0.4; }
+    d[i] = v;
   }
 }
 

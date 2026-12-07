@@ -58,6 +58,11 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   near(M.ground(3, 0, 1), 0.1, 0.05);
   assert.equal(M.shotRange([0, 1.4, 0], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, 0], [0, 1, -1], 'body'), true);
+  // The ascender cables are ladders to the server: half way up the one at the back sofa (foot near -7.2, -9.5),
+  // and on the TV unit's top where it lets you off, a climber is near one; in the middle of the room, not.
+  assert.equal(M.nearLadder([-7.2, 2, -9.5]), true);
+  assert.equal(M.nearLadder([17.1, 4, -9.3]), true);
+  assert.equal(M.nearLadder([0, 2, 0]), false);
 });
 
 test('map + room: a shot through a wall and a walk through it are refused', async () => {
