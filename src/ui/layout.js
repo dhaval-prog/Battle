@@ -27,6 +27,7 @@ const DEFAULTS = {
   fireL: { r: 3, t: 98, d: 76 },
   peekL: { l: 2, t: 151, d: 49 },
   peekR: { l: 66, t: 151, d: 49 },
+  peek: { l: 30, t: 151, d: 56 }, // one button (Settings: Peek buttons, Joined): flick left / right to lean, tap to straighten
   sight: { l: 190, t: 92, d: 40, h: true }, // red dot / 4x scope
   shoulder: { l: 18, b: 8, d: 38 }, // bottom left corner: which shoulder the camera looks over (the hand points that way)
   eye: { r: 30, t: 30, d: 44 }, // top right corner: look all round
@@ -35,7 +36,7 @@ const DEFAULTS = {
   // screen's own safe edge, as the pause button is; wide: its width is its own, d its height).
   match: { l: 122, t: 18, d: 26, raw: true, wide: true },
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun', match: 'Match info' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', peek: 'Peek', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun', match: 'Match info' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {
@@ -46,12 +47,14 @@ export const PRESETS = {
     fireL: { x: 0.1, y: 0.27, s: 1.1, o: 1 },
     peekL: { x: 0.21, y: 0.13, s: 1, o: 1 },
     peekR: { x: 0.29, y: 0.13, s: 1, o: 1 },
+    peek: { x: 0.25, y: 0.13, s: 1, o: 1 },
   },
   // Also the right index finger on jump and crouch, top right.
   claw4: {
     fireL: { x: 0.1, y: 0.27, s: 1.1, o: 1 },
     peekL: { x: 0.21, y: 0.13, s: 1, o: 1 },
     peekR: { x: 0.29, y: 0.13, s: 1, o: 1 },
+    peek: { x: 0.25, y: 0.13, s: 1, o: 1 },
     jump: { x: 0.79, y: 0.2, s: 1, o: 1 },
     crouch: { x: 0.885, y: 0.36, s: 1, o: 1 },
     heal: { x: 0.69, y: 0.17, s: 1, o: 1 },
@@ -71,12 +74,15 @@ function insets() {
   return { t: n(cs.paddingTop), r: n(cs.paddingRight), b: n(cs.paddingBottom), l: n(cs.paddingLeft) };
 }
 
+// Peek as one button or two (Settings: Peek buttons): the other kind isn't used at all (not shown, not in the editor).
+const unused = (act) => settings.peekButtons === 'separate' ? act === 'peek' : act === 'peekL' || act === 'peekR';
+
 // Centre (px), size multiplier, opacity and hidden flag of a button in a layout.
 function place(act, layout) {
   const d = DEFAULTS[act];
   const c = layout?.[act];
   const W = innerWidth, H = innerHeight;
-  const extra = { s: c?.s ?? 1, o: c?.o ?? 1, h: !!(c?.h ?? d.h), d: d.d };
+  const extra = { s: c?.s ?? 1, o: c?.o ?? 1, h: unused(act) || !!(c?.h ?? d.h), d: d.d };
   if (c && typeof c.x === 'number') return { x: c.x * W, y: c.y * H, ...extra };
   // (at least the margins of a phone with a notch, so the buttons keep the same spacing on every phone)
   const n = insets(), i = d.raw ? n : { t: n.t, l: Math.max(n.l, 44), r: Math.max(n.r, 44), b: Math.max(n.b, 18) };
@@ -134,6 +140,7 @@ export function openLayoutEditor({ onClose } = {}) {
   const els = {};
   for (const src of document.querySelectorAll(ITEMS)) {
     const act = src.dataset.act;
+    if (unused(act)) continue;
     const el = src.cloneNode(true);
     el.classList.remove('on', 'hidden', 'pressed', 'busy', 'cooking', 'used-up');
     el.removeAttribute('id');

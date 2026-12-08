@@ -16,7 +16,7 @@ const KEY = 'battle.settings';
 // bots: how many CPU soldiers come for you (0, none, to 3). name: your name online.
 // The 4x scope's sensitivity until the player sets their own (scopeSens: null): the aim sensitivity times this.
 export const SCOPE_MATCH = 0.45;
-const defaults = { graphics: 'high', resolution: 'auto', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+const defaults = { graphics: 'high', resolution: 'auto', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', peekButtons: 'joined', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.

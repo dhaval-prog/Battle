@@ -161,6 +161,8 @@ export function createHud() {
       }
       btn('peekL').classList.toggle('on', s.peek < 0);
       btn('peekR').classList.toggle('on', s.peek > 0);
+      const pb = btn('peek');
+      if (pb) { pb.classList.toggle('on', s.peek !== 0); pb.classList.toggle('lean-l', s.peek < 0); pb.classList.toggle('lean-r', s.peek > 0); }
     },
   };
 }

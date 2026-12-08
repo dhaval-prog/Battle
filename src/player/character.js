@@ -22,8 +22,9 @@ const DEG = Math.PI / 180;
 const RIFLE_YAW = -12 * DEG;
 // The gun's front grip, in gun space (origin at the pistol grip, barrel +Z), if its model doesn't mark it ("gripL").
 const FRONT_GRIP = new THREE.Vector3(0, 0.01, 0.23);
-const PEEK_ANGLE = 0.38; // radians of sideways lean when peeking
-const SPINE_SHARE = [['Spine', 0.25], ['Spine1', 0.35], ['Spine2', 0.4]];
+const PEEK_ANGLE = 37 * Math.PI / 180; // sideways lean when peeking (at the chest and head)
+// How it's shared down the spine: more of it low, so a deep lean bends the whole back, not just the chest.
+const SPINE_SHARE = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)

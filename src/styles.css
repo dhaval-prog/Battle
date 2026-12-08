@@ -272,6 +272,10 @@ body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .
 .act.fire.on { background: rgba(8,8,8,.9); border-color: #fff36a; box-shadow: 0 0 0 3px rgba(242,227,58,.45), 0 0 16px rgba(242,227,58,.7); }
 /* Peek: the player's leaning-soldier picture (mirrored for left). */
 .act.peek .peek-img { width: 30px; height: 30px; }
+/* The one Peek button: both leaning pictures, side by side; the way it leans lights up, the other fades. */
+.act.peek1 { width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; gap: 0; }
+.act.peek1 .peek-img { width: 24px; height: 24px; }
+.act.peek1.lean-l .pr, .act.peek1.lean-r .pl { opacity: .3; }
 /* Aim (scope): the player's crosshair picture. */
 .act.aim .aim-img { width: 42px; height: 42px; }
 /* Round buttons stay round: the general 46 px minimum height for phone buttons

@@ -100,6 +100,11 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
   const markPeek = () => peeks.forEach((o) => o.classList.toggle('active', o.dataset.peek === settings.peekMode));
   markPeek();
   for (const o of peeks) o.addEventListener('click', () => { settings.peekMode = o.dataset.peek; saveSettings(); markPeek(); onPeekMode?.(); });
+  // Peek buttons: one (flick left / right) or two, placed by the layout (the other kind hidden).
+  const pbtns = sheet.querySelectorAll('[data-peekbtn]');
+  const markPb = () => pbtns.forEach((o) => o.classList.toggle('active', o.dataset.peekbtn === settings.peekButtons));
+  markPb();
+  for (const o of pbtns) o.addEventListener('click', () => { settings.peekButtons = o.dataset.peekbtn; saveSettings(); markPb(); applyLayout(); onPeekMode?.(); });
   toggle('vibrate', 'vibrate', () => { if (settings.vibrate) navigator.vibrate?.(30); });
 
   // Aiming: tap / hold, view, sensitivity and dot colour, all applied straight away.
