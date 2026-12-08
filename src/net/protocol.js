@@ -64,9 +64,10 @@ export const GUN = {
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };
 // The body for shots: an upright cylinder (prone: wider and low).
 export const BODY = { radius: 0.3, proneRadius: 0.45, height: [1.78, 1.25, 0.5], head: 0.86 };
-// Movement checks: no faster than this across the ground (sprint is 6.2 m/s; the rest is slack for
+// Movement checks: no faster than this across the ground (the sprint is 7.6 m/s, SPEED.sprint in
+// player/locomotion.js, and a sprint jump keeps it through the air; the rest, about a third more, is slack for
 // network jitter), and a jump or fall may move this much more in one message.
-export const MOVE = { speed: 8.5, slack: 1.5 };
+export const MOVE = { speed: 10.5, slack: 1.5 };
 // Where players start and come back (x, z): spread out round the room.
 // (In the room, on the tile floor, clear of the furniture: checked with the game's roomFree.)
 export const SPAWNS = [
