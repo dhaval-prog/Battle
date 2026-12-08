@@ -46,7 +46,7 @@ const TWIST_SHARE = 0.6; // how much of the hand's twist the forearm takes (a re
 const REACH = 0.985, ELBOW_MIN = 32 * DEG;
 // Empty hands hanging at rest (_hangArms): how far the hand reaches (of the arm's length: a little bent at the
 // elbow), out from the shoulder (of the arm's length, plus `hips` of the hip joints' width) and forward.
-// Standing still with empty hands (_hangArms): the arms up in an L, a loose guard. Each upper arm down by the
+// Standing still with empty hands (_hangArms), and crouched still the same: the arms up in an L, a loose guard. Each upper arm down by the
 // side, the elbow bent about square and pointing down, the forearm tilted up (tilt, deg above level) and closed in
 // towards the middle (close: of the arm's length, inward from the shoulder line), the hand a loose fist (curl),
 // the palm facing in. in (/s): how fast it comes and goes.
@@ -1780,14 +1780,15 @@ export class Character {
     k *= 1 - this._freeArms;
     if (this.handsBusy || k < 0.005) return;
     this._crouchArms = damp(this._crouchArms ?? 0, /crouch/.test(this.currentName ?? '') ? 1 : 0, 8, dt);
-    this._guardArms = damp(this._guardArms ?? 0, this.currentName === 'idle' && !this.prone ? 1 : 0, GUARD.in, dt);
+    this._guardArms = damp(this._guardArms ?? 0, (this.currentName === 'idle' || this.currentName === 'idle_crouching') && !this.prone ? 1 : 0, GUARD.in, dt);
     this._hangArms(k);
   }
   // Empty hands at rest: each arm hangs from its shoulder (straight down, whatever the spine does), a little
   // out from the body so it clears the chest, hips and thighs (wider on a bulky body: HANG.out of the hips'
   // width beyond the shoulder line), the elbow a touch bent and pointing back, the hand by the side of the
   // thigh. Measured from the body each frame (shoulders, arm length, hips), so it fits every character.
-  // Crouched (_crouchArms), the forearms rest forward on the thighs instead, the hands over the knees.
+  // Crouched (_crouchArms) and moving, the forearms rest forward on the thighs instead, the hands over the knees;
+  // crouched still, the guard as standing (GUARD).
   _hangArms(k) {
     const B = this.bones;
     // The body's own axes: down along the spine (neck to hips: straight down standing, along the body lying
@@ -1812,14 +1813,14 @@ export class Character {
         t.lerp(knee, cw);
       }
       // Standing still: up in the guard (GUARD), the elbow down by the side, the forearm up and in.
-      const gw = (this._guardArms ?? 0) * (1 - cw);
+      const gw = this._guardArms ?? 0; // (crouched still too: the same guard, with the body)
       if (gw > 0.01) {
         const tilt = GUARD.tilt * DEG, fore = 0.5 * len;
         const g = _b7.copy(sh).addScaledVector(body, 0.5 * len - fore * Math.sin(tilt)).addScaledVector(fwd, GUARD.fwd * len)
           .addScaledVector(out, (GUARD.out - GUARD.close) * len);
         t.lerp(g, gw);
       }
-      const pole = _b6.copy(fwd).multiplyScalar(-1 + 0.7 * gw).addScaledVector(out, 0.35 + 0.5 * cw - 0.1 * gw).addScaledVector(body, 1.2 * gw).normalize();
+      const pole = _b6.copy(fwd).multiplyScalar(-1 + 0.7 * gw).addScaledVector(out, 0.35 + 0.5 * cw * (1 - gw) - 0.1 * gw).addScaledVector(body, 1.2 * gw).normalize();
       this._armIK(A, F, H, t, pole, k, 1, ELBOW_MIN);
       if (gw > 0.01) {
         // The fist up and in along the forearm, the palm turned in to face the other.
