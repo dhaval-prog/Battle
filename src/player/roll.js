@@ -11,9 +11,25 @@ const diveZ = (t) => {
   const f = Math.max(0, t / 0.05), i = Math.min(DIVE_Z.length - 2, Math.floor(f)), k = Math.min(1, f - i);
   return DIVE_Z[i] + (DIVE_Z[i + 1] - DIVE_Z[i]) * k;
 };
-// The part of it each forward roll plays (s of the clip) and how fast: standing all of it (the push off, the dive,
-// the hands, the shoulder, over, up on the feet); crouched from the hands touching down (no dive), slower.
-export const ROLL_CLIP = { name: 'dive_roll', stand: { from: 0.05, to: 1.75, rate: 1.25 }, crouch: { from: 0.72, to: 1.5, rate: 0.95 } };
+// The part of it each dive roll plays (s of the clip): from `from` to `to`, the dive (up to the hands touching
+// down, `hands`) at `dive` times the clip's speed and the roll after at `rate`. Standing all of it (the push off,
+// a long dive, the hands, the shoulder, over, up on the feet), the dive a little quicker than the clip; crouched
+// from late in the dive (a short one), the body held `sink` m lower until the hands are down (a low dive).
+export const ROLL_CLIP = {
+  name: 'dive_roll', hands: 0.78,
+  stand: { from: 0.05, to: 1.75, dive: 1.45, rate: 1.25, sink: 0 },
+  crouch: { from: 0.5, to: 1.5, dive: 1.0, rate: 1.05, sink: 0.26 },
+};
+// How long each takes (s), and where in the clip it is at u (0..1 through it); and back (clip time -> u).
+export const rollClipLen = (kind) => { const C = ROLL_CLIP[kind]; return (ROLL_CLIP.hands - C.from) / C.dive + (C.to - ROLL_CLIP.hands) / C.rate; };
+export function rollClipTime(kind, u) {
+  const C = ROLL_CLIP[kind], t = u * rollClipLen(kind), d = (ROLL_CLIP.hands - C.from) / C.dive;
+  return t < d ? C.from + t * C.dive : ROLL_CLIP.hands + (t - d) * C.rate;
+}
+const clipU = (kind, ct) => {
+  const C = ROLL_CLIP[kind], d = (ROLL_CLIP.hands - C.from) / C.dive;
+  return (ct < ROLL_CLIP.hands ? (ct - C.from) / C.dive : d + (ct - ROLL_CLIP.hands) / C.rate) / rollClipLen(kind);
+};
 
 // How far along its way a roll has gone (0..1) at u (0..1 through it): each its own pace. The forward rolls with
 // the clip (clip true) by the clip's own; standing back or sideways off quickly, slower over the top, down
@@ -22,7 +38,7 @@ export function rollAlong(kind, dir, u, clip = false) {
   const S = smooth;
   if (clip && dir === 'f' && ROLL_CLIP[kind]) {
     const C = ROLL_CLIP[kind];
-    return (diveZ(C.from + u * (C.to - C.from)) - diveZ(C.from)) / (diveZ(C.to) - diveZ(C.from));
+    return (diveZ(rollClipTime(kind, u)) - diveZ(C.from)) / (diveZ(C.to) - diveZ(C.from));
   }
   if (kind === 'prone') {
     if (dir === 'l' || dir === 'r') return S(0, 1, u);
@@ -38,7 +54,7 @@ export function rollAlong(kind, dir, u, clip = false) {
 // shove, each turn onto the back and front). For the dust, the thud and the camera's dip (main.js onRollHit).
 export function rollContacts(kind, dir, clip = false) {
   if (kind === 'prone') return dir === 'l' || dir === 'r' ? [[0.32, 0.35], [0.6, 0.35], [0.88, 0.3]] : [[0.05, 0.25], [0.38, 0.25], [0.71, 0.25]];
-  if (clip && dir === 'f') return kind === 'stand' ? [[0.43, 0.6], [0.53, 1], [0.79, 0.8]] : [[0.08, 0.4], [0.3, 0.7], [0.87, 0.5]];
+  if (clip && dir === 'f') { const k = kind === 'stand' ? 1 : 0.7; return [[0.78, 0.6 * k], [0.95, k], [1.4, 0.8 * k]].map(([t, h]) => [clipU(kind, t), h]); } // (the hands, the shoulder, the feet)
   const k = kind === 'crouch' ? 0.7 : 1;
   if (dir === 'f') return [[0.2, 0.6 * k], [0.36, k], [0.8, 0.8 * k]];
   if (dir === 'b') return [[kind === 'crouch' ? 0.12 : 0.2, 0.7 * k], [0.5, k], [0.82, 0.8 * k]];
@@ -60,14 +76,14 @@ export function rollShape(kind, dir, u, clip = false) {
   const S = smooth, side = dir === 'l' || dir === 'r';
   const bump = (a, b) => Math.sin(Math.PI * S(a, b, u));
   const dx = dir === 'l' ? 1 : dir === 'r' ? -1 : 0, dz = dir === 'f' ? 1 : dir === 'b' ? -1 : 0;
-  const out = { dx, dz, angle: 0, yaw: 0, tuck: 0, dive: 0, arc: 0, heave: 0, plant: 0, kneel: 0, log: 0, gun: 0, clip: false };
+  const out = { dx, dz, angle: 0, yaw: 0, tuck: 0, dive: 0, arc: 0, heave: 0, plant: 0, kneel: 0, log: 0, gun: 0, clip: false, sink: 0 };
   if (kind === 'prone') {
     if (side) { out.angle = 2 * Math.PI * S(0.06, 0.9, u); out.log = S(0, 0.1, u) * (1 - S(0.88, 1, u)); }
     else { const k = Math.min(2, Math.floor(u * 3)); out.heave = dz * Math.sin(Math.PI * S(0, 0.8, u * 3 - k)); }
     return out;
   }
   out.gun = S(0, 0.12, u) * (1 - S(0.8, 1, u));
-  if (clip && dir === 'f') { out.clip = true; return out; }
+  if (clip && dir === 'f') { out.clip = true; const h = clipU(kind, ROLL_CLIP.hands); out.sink = ROLL_CLIP[kind].sink * (1 - S(0.6 * h, 1.3 * h, u)); return out; }
   const crouch = kind === 'crouch', back = dir === 'b';
   if (!crouch && dir === 'f') {
     // (Without the clip: a dive, pushed off, flying low, arms reaching; the hands, the shoulder, over, up.)

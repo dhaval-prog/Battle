@@ -7,7 +7,7 @@
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
 import { PRONE, PRONE_TOSS } from './prone.js';
-import { ROLL_CLIP, rollAlong, rollContacts } from './roll.js';
+import { ROLL_CLIP, rollAlong, rollContacts, rollClipLen, rollClipTime } from './roll.js';
 import { DIRS, SPEED, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './locomotion.js';
 
 
@@ -33,10 +33,9 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, ceiling: 45, gli
 // Their shapes are player/roll.js's (rollShape): standing ones dynamic, crouched ones controlled, lying ones low
 // and compact. The forward ones play the real roll (ROLL_CLIP: as long and as far as its part of the clip; the
 // rest are without it).
-const clipLen = (k) => (ROLL_CLIP[k].to - ROLL_CLIP[k].from) / ROLL_CLIP[k].rate;
 export const DODGE = {
-  stand: { f: [clipLen('stand'), 4.2], b: [1.0, 2.2], l: [0.95, 2.4], r: [0.95, 2.4] },
-  crouch: { f: [clipLen('crouch'), 1.5], b: [0.9, 1.4], l: [0.8, 1.5], r: [0.8, 1.5] },
+  stand: { f: [rollClipLen('stand'), 4.2], b: [1.0, 2.2], l: [0.95, 2.4], r: [0.95, 2.4] },
+  crouch: { f: [rollClipLen('crouch'), 1.9], b: [0.9, 1.4], l: [0.8, 1.5], r: [0.8, 1.5] },
   prone: { f: [0.75, 0.8], b: [0.75, 0.6], l: [0.9, 1.0], r: [0.9, 1.0] },
 };
 // Steering a roll: the stick turns its way this fast (rad/s), up to `max` off where it set out, until `until` of
@@ -225,9 +224,10 @@ export class PlayerController {
       dir = Math.abs(rel) < Math.PI / 4 ? 'f' : Math.abs(rel) > (3 * Math.PI) / 4 ? 'b' : rel > 0 ? 'l' : 'r';
     }
     const kind = this.prone ? 'prone' : this.crouched ? 'crouch' : 'stand';
-    // Standing, any way but back (left, right, or anywhere between, just as the stick points): the body turns that
-    // way as it pushes off and dives, then rolls, as the forward roll does (and turns back to the view after).
-    const turn = kind === 'stand' && dir !== 'b' && c.has(ROLL_CLIP.name) ? rel : 0;
+    // Standing or crouched, any way but back (left, right, or anywhere between, just as the stick points): the body
+    // turns that way as it pushes off and dives (crouched a short, low dive), then rolls, as the forward roll does
+    // (and turns back to the view after).
+    const turn = kind !== 'prone' && dir !== 'b' && c.has(ROLL_CLIP.name) ? rel : 0;
     if (turn) dir = 'f';
     const [len, dist] = DODGE[kind][dir];
     const way = this.facing + turn + { f: 0, b: Math.PI, l: Math.PI / 2, r: -Math.PI / 2 }[dir];
@@ -237,7 +237,8 @@ export class PlayerController {
     this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: this.facing, turn, clip, hits: rollContacts(kind, dir, clip), hit: 0 };
     if (clip) {
       const C = ROLL_CLIP[kind];
-      c.play(ROLL_CLIP.name, { fade: kind === 'stand' ? 0.1 : 0.15, once: true, restart: true, timeScale: C.rate });
+      // (Its time set each frame (rollClipTime: the dive quicker than the roll), not run on by the mixer.)
+      c.play(ROLL_CLIP.name, { fade: kind === 'stand' ? 0.1 : 0.12, once: true, restart: true, timeScale: 0 });
       if (c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = C.from;
     } else if (kind === 'prone') c.play('prone_idle', { fade: 0.15 });
     else c.play(c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.12 });
@@ -274,6 +275,7 @@ export class PlayerController {
     if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3);
     root.rotation.y = this.facing;
     c.rollPose.u = u;
+    if (d.clip && c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = rollClipTime(d.kind, u);
     // Meeting the ground (the hands, the shoulder, the feet): dust, a thud, the camera dips (main.js).
     while (d.hit < d.hits.length && u >= d.hits[d.hit][0]) this.onRollHit?.(d.hits[d.hit++][1], d.kind);
     Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });
