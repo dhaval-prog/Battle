@@ -355,27 +355,29 @@ function clamp(d, sr) {
 function rollThud(d, sr, variant) {
   let seed = 31 + variant * 7, lp = 0, lp2 = 0, ph = 0;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const f1 = 62 + variant * 8;
+  const f1 = 46 + variant * 6;
   const flesh = bandNoise((2 * Math.PI * (380 + variant * 40)) / sr, 0.7);
   for (let i = 0; i < d.length; i++) {
     const t = i / sr, n = rnd() * 2 - 1;
     lp += (n - lp) * 0.035; lp2 += (n - lp2) * 0.25;
     ph += (2 * Math.PI * (f1 + 95 * Math.exp(-t / 0.02))) / sr;
-    const thump = Math.sin(ph) * Math.exp(-t / 0.07) * Math.min(1, t / 0.003) * 0.75;
+    const thump = Math.sin(ph) * Math.exp(-t / 0.1) * Math.min(1, t / 0.003) * 1.5;
     const body = (lp * 1.0 + flesh(n) * 5) * Math.exp(-t / 0.045) * Math.min(1, t / 0.003);
     const scrape = lp2 * 0.3 * Math.sin(Math.PI * Math.min(1, Math.max(0, t - 0.03) / 0.3)) ** 2;
     d[i] = softClip(thump * 1.1 + body + scrape, 1.7);
   }
 }
-// The gear on the body shaken by the roll: buckles, mags and swivels knocking (clinks that don't ring as a
-// note) and the plastic of the pouches clacking, in a quick shower that settles.
+// The gear on the body shaken by the roll: the pouches, straps and plates thudding against it and settling (dull
+// knocks, nothing ringing).
 function gearRattle(d, sr, variant) {
   const rnd = seeded(77 + variant * 13);
-  const bits = clinks(11, 0, 0.26, 1700, 5200, 0.6, rnd);
+  const bits = knocks(9, 0, 0.24, 90, 260, 0.8, rnd);
+  let lp = 0;
   for (let i = 0; i < d.length; i++) {
     const t = i / sr, n = rnd() * 2 - 1;
     let v = 0;
-    for (const c of bits) v += clinkAt(c, t, n);
+    lp += (n - lp) * 0.08;
+    for (const c of bits) { const k = knockAt(c, t); v += k + lp * Math.abs(k) * 2; }
     d[i] = v;
   }
 }
@@ -480,25 +482,21 @@ function softStep(d, sr, kind, rnd) {
 // ---- movement foley ---------------------------------------------------------------------------------------
 // Close, punchy and layered, the way a soldier on the move sounds close up: the boot (the heel's hard
 // transient and the weight's thump, dropping in pitch), the cloth of the trousers and jacket brushing, and the
-// gear on the vest and belt (buckles, mags, sling swivels) clinking a moment after. All made here; no samples.
+// gear on the vest and belt (pouches, straps, plates) thudding a moment after, and under it all a deep sub-bass
+// of the weight. All made here; no samples.
 const seeded = (seed) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-// A small bit of metal or hard plastic knocked: a few partials that don't line up (not a note: a clink).
-function clinks(n, from, to, f0, f1, amp, rnd) {
+// The gear bumping on the body: pouches, straps and the vest's plates thudding against it (dull, padded knocks
+// that drop in pitch, no ring: nothing metal jingling).
+function knocks(n, from, to, f0, f1, amp, rnd) {
   const out = [];
-  for (let k = 0; k < n; k++) {
-    const metal = rnd() < 0.65;
-    out.push({ at: from + rnd() ** 1.3 * (to - from), f: f0 + rnd() * (f1 - f0), a: amp * (0.35 + rnd() * 0.65), dec: metal ? 0.012 + rnd() * 0.02 : 0.004 + rnd() * 0.004, metal });
-  }
+  for (let k = 0; k < n; k++) out.push({ at: from + rnd() ** 1.3 * (to - from), f: f0 + rnd() * (f1 - f0), a: amp * (0.4 + rnd() * 0.6), dec: 0.018 + rnd() * 0.02 });
   return out;
 }
-const PARTIALS = [[1, 1], [2.32, 0.6], [4.25, 0.4], [6.63, 0.25]];
-function clinkAt(c, t, n) {
+function knockAt(c, t) {
   const u = t - c.at;
-  if (u < 0 || u > c.dec * 7) return 0;
-  let v = n * Math.exp(-u / 0.0008) * 0.6; // (the knock itself)
-  if (c.metal) for (const [r, a] of PARTIALS) v += Math.sin(2 * Math.PI * c.f * r * u) * a * Math.exp(-u * r / c.dec);
-  else v += Math.sin(2 * Math.PI * c.f * 0.4 * u) * Math.exp(-u / c.dec) * 0.8;
-  return v * c.a;
+  if (u < 0 || u > c.dec * 6) return 0;
+  const f = c.f * (0.7 + 0.3 * Math.exp(-u / 0.008));
+  return Math.sin(2 * Math.PI * f * u) * Math.exp(-u / c.dec) * Math.min(1, u / 0.0015) * c.a;
 }
 // A two-pole band-pass on noise, run sample by sample (cloth: a rustle in the middle of the range).
 function bandNoise(w, q) {
@@ -520,12 +518,16 @@ function foleyStep(d, sr, kind, variant, sprint) {
   const toe = (sprint ? 0.018 : 0.038) + rnd() * 0.014;
   const f0 = (soft ? 150 : 210) + rnd() * 30, f1 = soft ? 70 : 88;
   const sole = bandNoise((2 * Math.PI * (soft ? 450 : 750 + rnd() * 200)) / sr, 0.8); // (the sole's smack: the mids)
-  const gear = clinks(sprint ? 5 + Math.floor(rnd() * 3) : 2 + Math.floor(rnd() * 2), 0.02, sprint ? 0.16 : 0.12, 2400, 5200, sprint ? 0.32 : 0.2, rnd);
+  const gear = knocks(sprint ? 3 : 2, 0.025, sprint ? 0.14 : 0.11, 90, 200, sprint ? 0.35 : 0.22, rnd);
   const cloth = bandNoise((2 * Math.PI * (1500 + rnd() * 700)) / sr, 0.9);
-  let lp = 0, hp = 0, prev = 0, ph = 0;
+  const subF = (soft ? 46 : 52) + rnd() * 6;
+  let lp = 0, hp = 0, prev = 0, ph = 0, ps = 0;
   for (let i = 0; i < d.length; i++) {
     const t = i / sr, n = rnd() * 2 - 1;
     lp += (n - lp) * 0.06; hp = 0.8 * (hp + n - prev); prev = n;
+    // The sub: the body's weight landing, felt more than heard.
+    ps += (2 * Math.PI * subF * (1 + 0.6 * Math.exp(-t / 0.015))) / sr;
+    const sub = Math.sin(ps) * Math.exp(-t / (0.07 + 0.02 * S)) * Math.min(1, t / 0.003) * (1.1 + 0.4 * S);
     // The weight: a thump falling in pitch (the punch).
     const f = f1 + (f0 - f1) * Math.exp(-t / 0.018);
     ph += (2 * Math.PI * f) / sr;
@@ -538,11 +540,12 @@ function foleyStep(d, sr, kind, variant, sprint) {
     if (u > 0) s += (hp * (soft ? 0.15 : 0.45) + sole(n) * 2.6) * Math.exp(-u / (soft ? 0.02 : 0.009)) * (0.7 + 0.2 * S);
     // The surface itself.
     s += (pk > 0 ? base[i] / pk : 0) * (kind === 'tile' ? 0.35 : 0.75);
+    s += sub;
     // Cloth brushing as the leg swings through and the jacket bounces.
     const ce = Math.sin(Math.PI * Math.min(1, Math.max(0, t - 0.005) / (0.14 + 0.04 * S))) ** 2;
     s += cloth(n) * ce * (0.45 + 0.35 * S);
     // The gear.
-    for (const g of gear) s += clinkAt(g, t, n);
+    for (const g of gear) s += knockAt(g, t);
     d[i] = softClip(s, 1.6) * (t > 0.25 ? Math.max(0, 1 - (t - 0.25) / 0.05) : 1);
   }
 }
@@ -550,20 +553,20 @@ function foleyStep(d, sr, kind, variant, sprint) {
 // the gear jumping on the vest), and a short breath of effort.
 function jumpOff(d, sr, variant) {
   const rnd = seeded(401 + variant * 29);
-  const gear = clinks(6, 0.03, 0.26, 2200, 5400, 0.3, rnd);
+  const gear = knocks(4, 0.04, 0.24, 90, 220, 0.35, rnd);
   const cloth = bandNoise((2 * Math.PI * 1200) / sr, 0.7);
   const v1 = bandNoise((2 * Math.PI * (560 + variant * 50)) / sr, 0.5), v2 = bandNoise((2 * Math.PI * 1350) / sr, 0.6);
   let lp = 0, hp = 0, prev = 0, ph = 0;
   for (let i = 0; i < d.length; i++) {
     const t = i / sr, n = rnd() * 2 - 1;
     lp += (n - lp) * 0.07; hp = 0.75 * (hp + n - prev); prev = n;
-    ph += (2 * Math.PI * (85 + 90 * Math.exp(-t / 0.02))) / sr;
-    let s = Math.sin(ph) * Math.exp(-t / 0.04) * Math.min(1, t / 0.002) * 0.8; // (the push)
+    ph += (2 * Math.PI * (55 + 90 * Math.exp(-t / 0.02))) / sr;
+    let s = Math.sin(ph) * Math.exp(-t / 0.06) * Math.min(1, t / 0.002) * 1.5; // (the push)
     s += (hp * 0.5 + lp * 0.9) * Math.exp(-t / 0.035) * Math.min(1, t / 0.003); // (the soles scuffing off)
     // The cloth whoosh, opening up as it goes.
     const ce = Math.sin(Math.PI * Math.min(1, Math.max(0, t - 0.02) / 0.3)) ** 2;
     s += cloth(n, (2 * Math.PI * (900 + 1800 * Math.min(1, t / 0.3))) / sr) * ce * 0.9;
-    for (const g of gear) s += clinkAt(g, t, n);
+    for (const g of gear) s += knockAt(g, t);
     // "Hup": a short voiced breath.
     const ve = Math.min(1, Math.max(0, t - 0.015) / 0.02) * Math.exp(-Math.max(0, t - 0.06) / 0.05) * (t > 0.015 ? 1 : 0);
     const glot = Math.sin(2 * Math.PI * (125 - 30 * t) * t) > 0.6 ? 1 : 0; // (a buzz under it)
@@ -575,7 +578,7 @@ function jumpOff(d, sr, variant) {
 // knees taking it (the cloth bunching), and all the gear clattering at once and settling.
 function landHit(d, sr, variant) {
   const rnd = seeded(503 + variant * 41);
-  const gear = clinks(10, 0.008, 0.32, 1800, 5600, 0.38, rnd);
+  const gear = knocks(6, 0.01, 0.28, 80, 200, 0.45, rnd);
   const cloth = bandNoise((2 * Math.PI * 1100) / sr, 0.8);
   const second = 0.008 + rnd() * 0.012;
   const sole = bandNoise((2 * Math.PI * 650) / sr, 0.8);
@@ -583,14 +586,14 @@ function landHit(d, sr, variant) {
   for (let i = 0; i < d.length; i++) {
     const t = i / sr, n = rnd() * 2 - 1;
     lp += (n - lp) * 0.05; lp2 += (n - lp2) * 0.012; hp = 0.8 * (hp + n - prev); prev = n;
-    ph += (2 * Math.PI * (62 + 120 * Math.exp(-t / 0.025))) / sr;
-    let s = Math.sin(ph) * Math.exp(-t / 0.09) * Math.min(1, t / 0.002) * 1.1; // (the boom)
-    s += lp2 * Math.exp(-t / 0.08) * 1.5;
+    ph += (2 * Math.PI * (44 + 110 * Math.exp(-t / 0.025))) / sr;
+    let s = Math.sin(ph) * Math.exp(-t / 0.13) * Math.min(1, t / 0.002) * 2.2; // (the boom)
+    s += lp2 * Math.exp(-t / 0.08) * 2.5;
     const sn = sole(n);
     for (const at of [0, second]) { const u = t - at; if (u >= 0) s += (hp * 0.7 * Math.exp(-u / 0.002) + sn * 4.5 * Math.exp(-u / 0.025) + lp * 0.5 * Math.exp(-u / 0.022)); }
     const ce = Math.sin(Math.PI * Math.min(1, Math.max(0, t - 0.02) / 0.22)) ** 2;
     s += cloth(n) * ce * 0.8;
-    for (const g of gear) s += clinkAt(g, t, n);
+    for (const g of gear) s += knockAt(g, t);
     d[i] = softClip(s, 1.8) * (t > 0.45 ? Math.max(0, 1 - (t - 0.45) / 0.05) : 1);
   }
 }
