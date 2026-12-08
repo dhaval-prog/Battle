@@ -916,7 +916,7 @@ Promise.all([
     onDeath: () => toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
   setEnemyCount(settings.bots);
-  makeRemote = (id, name, b) => new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b), body: b, load: (gid) => loadGear(loader, gid) }, id, name);
+  makeRemote = (id, name, b) => new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b), body: b, load: (gid) => loadGear(loader, gid), plane: () => skyDrop.copy() }, id, name);
   // Helmets and body armour lying around the start (world/gearDrops.js): walk up to one and tap Pick up.
   // Two rings round the start, helmets nearer, armour a little further out.
   gearDrops = createGearDrops({
@@ -1127,8 +1127,7 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
-  if (!keys.has(e.code) && e.code === 'KeyN') ctl.input.dodge = 'roll'; // roll / slide the way you're moving
-  if (!keys.has(e.code) && e.code === 'KeyB') ctl.input.dodge = 'slide';
+  if (!keys.has(e.code) && e.code === 'KeyN') ctl.input.dodge = 'roll'; // roll the way you're moving
   if (!keys.has(e.code) && e.code === 'KeyV') swapSight();
   if (!keys.has(e.code) && e.code === 'KeyT') switchShoulder();
   if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
@@ -1226,11 +1225,10 @@ const buzz = (ms) => { if (settings.vibrate && isTouch) navigator.vibrate?.(ms);
 const actionsEl = document.getElementById('actions');
 const swapLbl = document.querySelector('[data-swapto]');
 let lastButtonTouch = 0; // buttons fade a little when they haven't been touched for a while
-const DODGE_FLICK = 26; // px: how far the finger flicks up or down on the roll / slide button
 const buttonRelease = []; // each button's: forget the finger holding it (resetInput)
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
-  let id = null, lx = 0, ly = 0, dodgeY = null; // dodge: where the finger went down (null once it has flicked)
+  let id = null, lx = 0, ly = 0;
   const turn = fingerLook();
   buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') jumpTouch = false; if (act === 'jet') jetTouch = false; });
   btn.addEventListener('touchstart', (e) => {
@@ -1252,8 +1250,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'aim') { pickPress(act, btn, t); if (aimHold()) ctl.input.aim = true; }
     else if (act === 'sight') pickPress(act, btn, t);
     else if (act === 'crouch') crouchDown(btn);
-    else if (act === 'dodge') dodgeY = t.clientY; // flick up: roll; flick down: slide (touchmove)
-    else if (act === 'roll' || act === 'slide') ctl.input.dodge = act; // (the two separate buttons: a tap)
+    else if (act === 'dodge') ctl.input.dodge = 'roll'; // a tap: roll the way the stick points (or straight ahead)
     // Grenade: press and hold: the pin comes out and, after a moment, the red arc shows. Drag the
     // same finger to aim, let go to throw; let go on the X (or after only a short tap) to put it away.
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
@@ -1274,15 +1271,9 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       // grenade always does: that is how it is aimed.
       const aimingNade = act === 'grenade' && gren.down;
       if (act === 'aim') pickSlide(btn, t.clientY);
-      if (act === 'dodge' && dodgeY !== null && Math.abs(t.clientY - dodgeY) > DODGE_FLICK) {
-        ctl.input.dodge = t.clientY < dodgeY ? 'roll' : 'slide';
-        btn.classList.add(t.clientY < dodgeY ? 'up' : 'down');
-        dodgeY = null;
-        buzz(18);
-      }
       if (picker.btn === btn) { pickMove(t.clientX, t.clientY); lx = t.clientX; ly = t.clientY; continue; }
-      // (not the roll / slide or crouch buttons: dragging those up and down is part of pressing them)
-      const noLook = act === 'dodge' || act === 'roll' || act === 'slide' || act === 'crouch';
+      // (not the roll or crouch buttons: their finger stays put)
+      const noLook = act === 'dodge' || act === 'crouch';
       if (mode === 'play' && ((settings.buttonLook && !noLook) || aimingNade)) turn.move(t.clientX - lx, t.clientY - ly, e.timeStamp);
       if (aimingNade) cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
       lx = t.clientX; ly = t.clientY;
@@ -1294,8 +1285,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     for (const c of e.changedTouches) if (c.identifier === id) t = c;
     if (!t) return;
     id = null;
-    btn.classList.remove('pressed', 'up', 'down');
-    dodgeY = null;
+    btn.classList.remove('pressed');
     if (!ctl) return;
     lastButtonTouch = performance.now();
     if (act === 'fire') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0 && !scopeFire.pending; btn.classList.remove('on'); }
@@ -2891,6 +2881,7 @@ function netMessage(m) {
     case 'full': toast('That room is full (20 players). Try another.', 5000); leaveOnline(); break;
     case 'lost': toast('Lost the connection to the server.', 5000); leaveOnline(); break;
     case 'join': if (m.id !== me) toast(`${m.name} joined`, 2000); break;
+    case 'owner': if (m.id === me) toast(inLobby() ? 'The host left: you are the owner now. Press Ready to start.' : 'The host left: you are the owner now.', 6000); break;
     case 'leave': { const r = remotes.get(m.id); if (r) { r.dispose(scene); remotes.delete(m.id); } break; }
     case 'hit':
       if (m.by === me && m.target !== me) {
@@ -2934,8 +2925,8 @@ const _onSt = { p: [0, 0, 0], f: 0, pi: 0, c: 'idle', u: null, k: 0, a: 0, g: 't
 function updateOnline(dt) {
   const p = hero.root.position, up = hero.upper && !hero.upper.ending ? hero.upper.action.getClip().name : null;
   Object.assign(_onSt, {
-    p: [p.x, p.y, p.z].map((n) => Math.round(n * 100) / 100), f: Math.round(ctl.facing * 100) / 100, pi: Math.round(pitch * 100) / 100,
-    c: hero.currentName || 'idle', u: up, k: ctl.prone ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand,
+    p: [p.x, p.y, p.z].map((n) => Math.round(n * 100) / 100), f: Math.round((ctl.sky?.phase === 'plane' ? Math.atan2(skyDrop.dir.x, skyDrop.dir.z) : ctl.facing) * 100) / 100, pi: Math.round(pitch * 100) / 100,
+    c: ctl.dodge ? `roll_${ctl.dodge.kind}_${ctl.dodge.dir}` : hero.currentName || 'idle', u: up, k: ctl.prone ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand,
     a: ctl.input.aim || ctl.input.fire ? 1 : 0, g: hero.holstered || hero.rifleGone ? null : gunInHands ?? 'tommy',
     sky: ctl.sky ? (ctl.sky.phase === 'plane' ? 1 : 2) : 0,
   });

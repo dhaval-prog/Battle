@@ -3,11 +3,18 @@
 // face, playing the clip their own game plays for their legs (at the speed that matches the pace), their
 // upper-body clip (reload, grenade, hit), aiming where they aim, and falling when they die. Their name floats
 // over their head. Shots at them are tested against the same body as the server's (protocol.js bodyHit).
+// In the drop: while they ride in their plane (sky 1) the plane is seen flying, they aren't (their position is
+// their seat, f the plane's heading); falling (sky 2) the body is tipped face down (head first diving), as theirs is.
+// A roll (its clip sent as roll_<kind>_<way>) is played the same way as theirs (Character.rollShape), timed from when it starts.
 import * as THREE from 'three';
 import { Character } from '../player/character.js';
 import { clipScale } from '../player/locomotion.js';
 import { POSTURE, bodyHit } from './protocol.js';
 import { createWearer } from '../world/gearDrops.js';
+import { DROP } from '../world/skydrop.js';
+import { DODGE } from '../player/controller.js';
+
+const ROLL_CLIP = /^roll_(stand|crouch|prone)_([fblr])$/; // a roll, sent as its kind and way (main.js updateOnline)
 
 // A name tag: the text drawn once on a small canvas, shown as a sprite that always faces the camera.
 function nameTag(text) {
@@ -28,7 +35,7 @@ function nameTag(text) {
 
 export class RemotePlayer {
   // gltf: { scene (its own copy of their character), animations }; gear: { gun, look (Character options), body (its id),
-  // load(id) → promise of a gear model }.
+  // load(id) → promise of a gear model, plane() → a copy of the drop's plane (or null while it loads) }.
   constructor(gltf, gear, id, name) {
     this.id = id;
     this.c = new Character(gltf, { gun: gear.gun, quality: 'low', ...gear.look });
@@ -41,6 +48,8 @@ export class RemotePlayer {
     this.alive = true;
     // What they wear, fitted to their body when it changes; the models load once and are shared.
     this.load = gear.load;
+    this.makePlane = gear.plane;
+    this.plane = null; // their plane, while they're in it
     this.wearer = createWearer(this.c, gear.body ?? 'cyborg');
     this.want = { helmet: null, armor: null };
     this.c.play('idle');
@@ -70,12 +79,23 @@ export class RemotePlayer {
       const r = this.c.root;
       r.position.set(s.x, s.y, s.z);
       r.rotation.y = s.f;
-      r.visible = s.sky !== 1; // (in the plane: not seen)
+      r.visible = s.sky !== 1; // (in the plane: not seen; the plane is)
+      this._planeAt(s);
+      // Falling: face down, or head first in the dive (the clip says which); not in the landing roll.
+      this.c.skyPose = s.alive && s.sky === 2 && (s.c === 'skydive' || s.c === 'skydive_2' || s.c === 'jump_loop') ? (s.c === 'skydive_2' ? 2 : 1) : 0;
       if (!s.alive) {
         if (this.alive) { this.alive = false; this.c.play('death_from_the_front', { once: true, fade: 0.2 }); this.clip = null; }
       } else {
         if (!this.alive) { this.alive = true; this.clip = null; }
-        if (s.c !== this.clip && this.c.has(s.c)) {
+        // Empty hands (in the drop, or no gun picked up yet): the gun goes, the arms hang; back when they have one.
+        if (!s.g && this.c.rifleHand === 'right') this.c.holster(true);
+        else if (s.g && this.c.rifleHand === 'holster') this.c.holster(false);
+        const roll = ROLL_CLIP.exec(s.c);
+        if (roll && s.c !== this.clip) {
+          this.clip = s.c; this._roll = { kind: roll[1], dir: roll[2], t: 0 };
+          this.c.play(roll[1] === 'prone' ? 'prone_idle' : this.c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.12 });
+        } else if (!roll && s.c !== this.clip && this.c.has(s.c)) {
+          this._roll = null;
           this.clip = s.c;
           this.c.play(s.c, { fade: 0.2, timeScale: clipScale(s.c) });
         }
@@ -92,7 +112,28 @@ export class RemotePlayer {
       this.tag.visible = this.alive;
       if (s.hm !== undefined) { this._dress('helmet', s.hm); this._dress('armor', s.ar); }
     }
+    // A roll under way: its shape at the time since it started.
+    if (this._roll && this.alive) {
+      const R = this._roll, len = DODGE[R.kind][R.dir][0];
+      R.t += dt;
+      this.c.rollPose = R.t < len ? { kind: R.kind, dir: R.dir, u: R.t / len } : null;
+    } else this.c.rollPose = null;
     this.c.update(dt);
+  }
+
+  // Their plane: shown while they sit in it (over their seat, nose along f), gone once they jump.
+  _planeAt(s) {
+    if (s.sky !== 1 || !s.alive) { if (this.plane) this.plane.visible = false; return; }
+    if (!this.plane) {
+      this.plane = this.makePlane?.() ?? null;
+      if (!this.plane) return;
+      this.c.root.parent?.add(this.plane);
+    }
+    const t = performance.now() / 1000;
+    this.plane.visible = true;
+    this.plane.position.set(s.x, s.y + DROP.plane * 0.08, s.z);
+    this.plane.rotation.set(Math.sin(t * 0.9) * 0.02, s.f, Math.sin(t * 0.5) * 0.04, 'YXZ');
+    for (const f of this.plane.userData.flames ?? []) f.scale.z = 1 + (Math.random() - 0.5) * 0.25; // (flickering)
   }
 
   // Your shot from `from` along dir (Vector3s), within max: { t, head } or null.
@@ -105,6 +146,7 @@ export class RemotePlayer {
   dispose(scene) {
     this.gone = true;
     scene.remove(this.c.root);
+    if (this.plane) this.plane.removeFromParent();
     this.tag.material.map.dispose(); this.tag.material.dispose();
   }
 }

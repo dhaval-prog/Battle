@@ -162,5 +162,16 @@ export class SkyDrop {
     }
   }
 
+  // A copy of the plane, its flames and glow (not its light or smoke), for another player's (net/remote.js).
+  // Null until the model has loaded.
+  copy() {
+    if (!this.exhaust) return null;
+    const p = this.plane.clone();
+    p.visible = true;
+    p.userData.flames = [];
+    p.traverse((o) => { if (o.isMesh && this._flames.some((f) => f.geometry === o.geometry)) p.userData.flames.push(o); });
+    return p;
+  }
+
   stop() { this.flying = false; this.plane.visible = false; if (this._light) this._light.intensity = 0; }
 }

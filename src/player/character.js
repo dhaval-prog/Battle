@@ -28,6 +28,7 @@ const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vect
 const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
 const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll']);
+// (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
 // Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
 // stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
 // `offset` is where in `clip` the left foot is furthest forward less where it is in `legs` (cycle fractions).
@@ -39,6 +40,9 @@ const TWIST_SHARE = 0.6; // how much of the hand's twist the forearm takes (a re
 // Joint limits for the arm IK: the arm never reaches out quite straight (a locked elbow snaps), and the
 // elbow never folds tighter than this (the forearm would go into the upper arm).
 const REACH = 0.985, ELBOW_MIN = 32 * DEG;
+// Empty hands hanging at rest (_hangArms): how far the hand reaches (of the arm's length: a little bent at the
+// elbow), out from the shoulder (of the arm's length, plus `hips` of the hip joints' width) and forward.
+const HANG = { reach: 0.94, out: 0.12, hips: 0.12, fwd: 0.06, knee: [0.1, 0.06, 0.03] }; // knee: crouched, the hand ahead of / above / out from the knee (m)
 // Falling (character._updateFall): the legs' weight from `from` to `to` seconds coming down; how far down they
 // reach (of their length), how far apart (m), how far one foot is ahead of the other and both ahead of the hips.
 const FALL_LEGS = { from: 0.08, to: 0.4, w: 0.85, reach: 0.9, wide: 0.07, split: 0.09, ahead: 0.04 };
@@ -130,6 +134,47 @@ const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
 
 const smooth = (a, b, v) => { const k = THREE.MathUtils.clamp((v - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+
+// ---- rolls (the Roll button: player/controller.js DODGE) -----------------------------------------------
+// The shape of a roll at u (0..1 through it), for kind ('stand' | 'crouch' | 'prone') and dir ('f' | 'b' | 'l' |
+// 'r', relative to where the body faces, which doesn't change): `angle` (rad) the body turns about its middle,
+// about `axis` ('x': head over heels, + forwards; 'z': over the shoulder, + to the right), `tuck` (0..1: curled
+// into a ball), `dive` (0..1: stretched out flying forward, arms ahead), `arc` (m: off the ground), `heave`
+// (lying down: -1..1, the chest pushed up / the hips shifted back).
+//  standing forward: a dive (pushed off, flying low, arms reaching), the shoulder tucked, over, up on the feet;
+//  standing back: drop down onto the seat, roll back over the shoulders, up again; left / right: a quick dip
+//  and a roll over the shoulder that way. Crouched: the same, more compact and slower, no dive, ending crouched.
+//  Lying down: forward a push along the ground, chest up; back a shift back, hips up; left / right a roll over
+//  onto the back and round, staying low, the gun held in to the body.
+export function rollShape(kind, dir, u) {
+  const S = smooth, side = dir === 'l' || dir === 'r';
+  const out = { axis: side ? 'z' : 'x', angle: 0, tuck: 0, dive: 0, arc: 0, heave: 0 };
+  const sgn = dir === 'b' || dir === 'l' ? -1 : 1;
+  if (kind === 'prone') {
+    if (side) out.angle = sgn * 2 * Math.PI * S(0.06, 0.9, u);
+    else out.heave = Math.sin(Math.PI * S(0, 1, u)) * sgn;
+    return out;
+  }
+  if (kind === 'stand' && dir === 'f') {
+    out.dive = S(0, 0.12, u) * (1 - S(0.22, 0.38, u));
+    out.arc = 0.32 * Math.sin(Math.PI * Math.min(1, u / 0.3));
+    out.angle = 1.1 * S(0, 0.2, u) + (2 * Math.PI - 1.1) * S(0.22, 0.78, u);
+    out.tuck = S(0.2, 0.34, u) * (1 - S(0.74, 0.98, u));
+    return out;
+  }
+  const crouch = kind === 'crouch';
+  const a0 = crouch ? 0.06 : side ? 0.14 : 0.2, a1 = crouch ? 0.74 : 0.8;
+  out.angle = sgn * 2 * Math.PI * S(a0, a1, u);
+  out.tuck = S(0, a0 + 0.08, u) * (1 - S(a1 - 0.02, 1, u));
+  if (!crouch && !side) out.arc = 0; // (back: down onto the seat first; the tuck takes the body down)
+  if (!crouch && side) out.arc = 0.08 * Math.sin(Math.PI * S(0, a0 + 0.1, u)); // (a little hop into the dip)
+  return out;
+}
+// How far each joint's surface is from the bone (m): the body is kept above the ground by these (_rollBody).
+const ROLL_SKIN = [['Head', 0.11], ['Neck', 0.06], ['Spine2', 0.13], ['Spine1', 0.12], ['Spine', 0.12], ['Hips', 0.12],
+  ['LeftArm', 0.07], ['RightArm', 0.07], ['LeftForeArm', 0.05], ['RightForeArm', 0.05], ['LeftHand', 0.04], ['RightHand', 0.04],
+  ['LeftUpLeg', 0.09], ['RightUpLeg', 0.09], ['LeftLeg', 0.06], ['RightLeg', 0.06], ['LeftFoot', 0.05], ['RightFoot', 0.05]];
+const _rq = new THREE.Quaternion(), _rp = new THREE.Vector3(), _ra = new THREE.Vector3(), _v6 = new THREE.Vector3();
 const _cl = { up: new THREE.Vector3(), side: new THREE.Vector3(), rail: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3() };
 
 export class Character {
@@ -205,7 +250,6 @@ export class Character {
 
     // ---- procedural state (set by the controller / game each frame) ----
     this.aimDir = null; // world direction to the crosshair target, or null
-    this.slidePose = 0; // the slide's pose 0..1 (_slideLate, set by the controller)
     this.aimTarget = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // wanted weights 0..1
     this.aimW = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // smoothed
     this.stanceTarget = 0; // extra yaw of the legs (radians)
@@ -218,6 +262,8 @@ export class Character {
     this.breathRate = 0.28; // breaths per second
     this._breath = 0;
     this.skyBank = 0; // falling: -1 turning left .. 1 right
+    this.rollPose = null; // a roll (the Roll button): { kind, dir, u }, set each frame by the controller (_rollBody)
+    this._rollSave = null; // the model's own place and turn under a roll, put back at the start of the next frame
     this.skyPose = 0; // the drop (player/controller.js sky): 1..2 falling face down (2: diving head first)
     this._sky = { fall: 0, dive: 0, bank: 0 }; // eased
     this.recoil = 0;
@@ -557,6 +603,7 @@ export class Character {
 
   // ---- per frame -------------------------------------------------------------------------
   update(dt) {
+    if (this._rollSave) { this.model.quaternion.copy(this._rollSave.q); this.model.position.copy(this._rollSave.p); this._rollSave = null; }
     this._applyBlend(dt);
     this.mixer.update(dt);
     this._updateArmsRun(dt);
@@ -570,6 +617,7 @@ export class Character {
     this.hipTwist = damp(this.hipTwist, this.hipTwistTarget, 9, dt);
     this.model.rotation.y = damp(this.model.rotation.y - this.hipTwist, this.stanceTarget, 5, dt) + this.hipTwist;
     this.model.rotation.z = damp(this.model.rotation.z, this.leanTarget, 6, dt);
+    this._rollBody();
 
     // Breathing: chest rises and falls a little.
     this._breath += dt * this.breathRate * Math.PI * 2;
@@ -625,7 +673,6 @@ export class Character {
     this._updateLand();
     this._spreadTwist();
     this._skyLate();
-    this._slideLate();
 
     this._sinceFlash = (this._sinceFlash ?? 9) + dt;
     if (this.flashTime > 0) {
@@ -691,6 +738,84 @@ export class Character {
     }
   }
 
+  // A roll (rollPose, from the controller; its shape: rollShape). Over the clip (crouching, or lying down): the
+  // body curled up (tuck) or stretched out (dive), then turned as a whole about its middle (the hips), so it goes
+  // head over heels or over the shoulder in the way of the roll, not just turned round; then lifted or lowered
+  // so its lowest part (ROLL_SKIN) is as far off the ground as in the clip's own pose (plus `arc`): it rolls on
+  // the ground, never through it. A gun in the hands goes round with them.
+  _rollBody() {
+    const R = this.rollPose;
+    if (!R) return;
+    const B = this.bones, sh = rollShape(R.kind, R.dir, R.u), m = this.model, root = this.root;
+    m.updateMatrixWorld(true);
+    const ground = root.position.y, sc = root.scale.y || 1;
+    const lowest = () => {
+      let lo = Infinity;
+      for (const [n, r] of ROLL_SKIN) if (B[n]) lo = Math.min(lo, B[n].getWorldPosition(_rp).y - r * sc);
+      return lo;
+    };
+    const clear = lowest() - ground; // the clip's own clearance (lying down, crouched: what it rests on)
+    const pivot = root.worldToLocal(B.Hips.getWorldPosition(_ra).clone());
+    const empty = !this.armed || this.rifleGone;
+    const legs = this._legs;
+    // Curled up: the back rounded, the chin in, the thighs up to the chest, the heels in; empty hands hug the knees.
+    if (sh.tuck > 0.01) {
+      const w = sh.tuck;
+      const left = _v1.set(1, 0, 0).transformDirection(m.matrixWorld);
+      for (const [n, a] of [['Spine', 0.35], ['Spine1', 0.35], ['Spine2', 0.3], ['Neck', 0.35], ['Head', 0.3]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(left, a * w));
+      m.updateMatrixWorld(true);
+      for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
+        const leg = legs.find((l) => l.up.name.includes(side));
+        if (leg) {
+          this._pointBone(leg.up, leg.knee, _v6.set(sx * 0.18, 0.45, 0.88).normalize(), w);
+          this._pointBone(leg.knee, leg.foot, _v6.set(sx * 0.05, -0.8, -0.6).normalize(), w);
+        }
+        if (empty) {
+          this._pointBone(B[side + 'Arm'], B[side + 'ForeArm'], _v6.set(sx * 0.3, -0.4, 0.86).normalize(), w);
+          this._pointBone(B[side + 'ForeArm'], B[side + 'Hand'], _v6.set(-sx * 0.75, 0.1, 0.65).normalize(), w);
+        }
+      }
+    }
+    // Flying forward: stretched long, the arms reaching ahead past the head, the legs out straight behind.
+    if (sh.dive > 0.01) {
+      const w = sh.dive;
+      for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
+        const leg = legs.find((l) => l.up.name.includes(side));
+        if (leg) {
+          this._pointBone(leg.up, leg.knee, _v6.set(sx * 0.08, -1, -0.12).normalize(), w);
+          this._pointBone(leg.knee, leg.foot, _v6.set(sx * 0.04, -1, -0.22).normalize(), w);
+        }
+        if (empty) {
+          this._pointBone(B[side + 'Arm'], B[side + 'ForeArm'], _v6.set(sx * 0.3, 0.9, 0.3).normalize(), w);
+          this._pointBone(B[side + 'ForeArm'], B[side + 'Hand'], _v6.set(sx * 0.15, 0.95, 0.25).normalize(), w);
+        }
+      }
+    }
+    // Lying down, pushing: forward the chest comes up off the ground; back the hips lift as the weight shifts.
+    if (Math.abs(sh.heave) > 0.01) {
+      const left = _v1.set(1, 0, 0).transformDirection(m.matrixWorld);
+      if (sh.heave > 0) for (const [n, a] of [['Spine1', -0.2], ['Spine2', -0.22], ['Neck', -0.12]]) { if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(left, a * sh.heave)); }
+      else for (const leg of legs) rotateWorld(leg.up, _q1.setFromAxisAngle(left, 0.35 * sh.heave));
+    }
+    // The whole body turned about its middle.
+    this._rollSave = { q: m.quaternion.clone(), p: m.position.clone() };
+    if (Math.abs(sh.angle) > 1e-4) {
+      _ra.set(sh.axis === 'x' ? 1 : 0, 0, sh.axis === 'z' ? 1 : 0);
+      if (R.kind === 'prone' && sh.axis === 'z' && B.Neck) {
+        // Lying down the body lies along its own length (hips to neck), not quite the way it faces: round that.
+        _ra.subVectors(B.Neck.getWorldPosition(_rp), B.Hips.getWorldPosition(_v1)).transformDirection(_m1.copy(root.matrixWorld).invert());
+        _ra.y = 0; _ra.normalize();
+      }
+      _rq.setFromAxisAngle(_ra, sh.axis === 'x' ? sh.angle : -sh.angle);
+      m.position.sub(pivot).applyQuaternion(_rq).add(pivot);
+      m.quaternion.premultiply(_rq);
+    }
+    // On the ground, not through it (and up off it by `arc`).
+    m.updateMatrixWorld(true);
+    m.position.y += (clear + sh.arc - (lowest() - ground)) / sc;
+    m.updateMatrixWorld(true);
+  }
+
   // The drop: falling face down, arms and legs spread (the whole body tipped forward; head first, steeply,
   // diving). Turning, it rolls about its own length (leanTarget, from the controller) into the turn, the arm on
   // the inside of it dropping, the other lifting. Each limb is turned to point a way in the body's own frame
@@ -743,34 +868,6 @@ export class Character {
     this._skyArms(S.fall, S.dive);
     if (Math.abs(S.bank) > 0.02) this._skyTurn(S.bank * S.fall);
     this._buffet(S.fall * (0.35 + 0.65 * S.dive));
-  }
-
-  // The slide (slidePose 0..1, from the controller): feet first along the ground, the hips down low, the back
-  // leaned well back, the leading leg out straight ahead, the other folded under it, the free hand trailing on
-  // the floor behind and the gun hand held up in front. Over whatever the clip has (crouching), last in the frame.
-  _slideLate() {
-    const w = this.slidePose;
-    if (!(w > 0.01)) return;
-    const B = this.bones, [lead, tuck] = this._legs;
-    this.model.updateMatrixWorld(true);
-    // Hips down to about 0.3 m over the ground.
-    const s = this.root.scale.y || 1, hy = (B.Hips.getWorldPosition(_b1).y - this.root.position.y) / s;
-    this.model.position.y += (0.3 / s - hy) * w;
-    this.model.updateMatrixWorld(true);
-    if (B.Spine && B.Neck) this._pointBone(B.Spine, B.Neck, _v1.set(0, 0.62, -0.78), w);
-    if (B.Head) this._pointBone(B.Neck ?? B.Head, B.Head, _v1.set(0, 0.8, 0.6), w);
-    if (lead) {
-      this._pointBone(lead.up, lead.knee, _v1.set(0.1, -0.25, 1), w);
-      this._pointBone(lead.knee, lead.foot, _v1.set(0.05, -0.3, 1), w);
-    }
-    if (tuck) {
-      this._pointBone(tuck.up, tuck.knee, _v1.set(-0.22, -0.45, 0.85), w);
-      this._pointBone(tuck.knee, tuck.foot, _v1.set(-0.12, -0.08, -1), w);
-    }
-    this._pointBone(B.LeftArm, B.LeftForeArm, _v1.set(0.55, -0.6, -0.55), w);
-    this._pointBone(B.LeftForeArm, B.LeftHand, _v1.set(0.2, -0.9, -0.3), w);
-    this._pointBone(B.RightArm, B.RightForeArm, _v1.set(-0.35, -0.05, 0.95), w * 0.7);
-    this._pointBone(B.RightForeArm, B.RightHand, _v1.set(-0.1, 0.35, 0.95), w * 0.7);
   }
 
   // Skydiving arms (the "box" position), over whatever the clip has, also head first: both arms out to the
@@ -983,7 +1080,7 @@ export class Character {
   // The pistol in both hands: the right arm (IK) pushes the hand out in front of the face, keeping the
   // hand's turn (so the gun still points the same way); the left hand then comes onto it (IK).
   _holdPistol(dt) {
-    const want = this.rifle.userData.gun === 'pistol' && this.rifleHand === 'right' && !this._hol ? 1 : 0;
+    const want = this.rifle.userData.gun === 'pistol' && this.rifleHand === 'right' && !this._hol && !this.prone && !this.rollPose ? 1 : 0; // (lying down or rolling: as the clip holds it)
     this._hold = damp(this._hold, want, 10, dt);
     const w = this._hold * this.aimW.ik;
     if (w < 0.01 || !this.bones.RightArm) return;
@@ -1511,13 +1608,43 @@ export class Character {
     // Empty hands: arms down by the sides (not while throwing a grenade), over the clips made for a rifle. The
     // clips made with free arms (FREE_ARMS: running empty-handed, skydiving, the landing roll) move them
     // themselves: eased off over those (and back on after).
-    this._freeArms = damp(this._freeArms ?? 0, FREE_ARMS.has(this.currentName) || (this.armsRun && this.currentName === ARMS_RUN.legs) ? 1 : 0, 8, dt);
+    this._freeArms = damp(this._freeArms ?? 0, FREE_ARMS.has(this.currentName) || this.prone || this.rollPose || (this.armsRun && this.currentName === ARMS_RUN.legs) ? 1 : 0, 8, dt);
     k *= 1 - this._freeArms;
     if (this.handsBusy || k < 0.005) return;
-    const P = (v, out) => spine.localToWorld(out.copy(v).divideScalar(sc));
-    const Dir = (v, out) => out.copy(v).transformDirection(spine.matrixWorld);
-    this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, P(BAND.leftRest, _b2), Dir(BAND.leftRestPole, _b3).normalize(), k);
-    this._armIK(this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand, P(_b4.copy(BAND.leftRest).multiply(_b5.set(-1, 1, 1)), _b6), Dir(_b7.copy(BAND.leftRestPole).multiply(_b5.set(-1, 1, 1)), _b8).normalize(), k);
+    this._crouchArms = damp(this._crouchArms ?? 0, /crouch/.test(this.currentName ?? '') ? 1 : 0, 8, dt);
+    this._hangArms(k);
+  }
+  // Empty hands at rest: each arm hangs from its shoulder (straight down, whatever the spine does), a little
+  // out from the body so it clears the chest, hips and thighs (wider on a bulky body: HANG.out of the hips'
+  // width beyond the shoulder line), the elbow a touch bent and pointing back, the hand by the side of the
+  // thigh. Measured from the body each frame (shoulders, arm length, hips), so it fits every character.
+  // Crouched (_crouchArms), the forearms rest forward on the thighs instead, the hands over the knees.
+  _hangArms(k) {
+    const B = this.bones;
+    // The body's own axes: down along the spine (neck to hips: straight down standing, along the body lying
+    // down), forward (out of the chest) square to it and to the shoulders.
+    const body = _b1.subVectors(B.Hips.getWorldPosition(_b1), (B.Neck ?? B.Spine2).getWorldPosition(_b2)).normalize();
+    const left = _b3.subVectors(B.LeftArm.getWorldPosition(_b3), B.RightArm.getWorldPosition(_b4));
+    const fwd = _b2.crossVectors(body, left).normalize();
+    const hipW = B.LeftUpLeg && B.RightUpLeg ? B.LeftUpLeg.getWorldPosition(_b3).distanceTo(B.RightUpLeg.getWorldPosition(_b4)) : 0;
+    for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
+      const A = B[side + 'Arm'], F = B[side + 'ForeArm'], H = B[side + 'Hand'];
+      if (!A || !F || !H) continue;
+      const sh = A.getWorldPosition(_b5), len = sh.distanceTo(F.getWorldPosition(_b6)) + F.getWorldPosition(_b6).distanceTo(H.getWorldPosition(_b7));
+      const out = _b8.crossVectors(fwd, body).multiplyScalar(sx); // (the body's left, times sx: out to this side)
+      const away = HANG.out * len + HANG.hips * hipW;
+      const down = Math.sqrt(Math.max(0, (HANG.reach * len) ** 2 - away * away - (HANG.fwd * len) ** 2));
+      const t = _b9.copy(sh).addScaledVector(out, away).addScaledVector(fwd, HANG.fwd * len).addScaledVector(body, down);
+      const cw = this._crouchArms ?? 0, leg = cw > 0.01 && this._legs.find((l) => l.up.name.includes(side));
+      if (leg) {
+        // Over the knee: a little in front of it and up off it, a touch out to the side.
+        const knee = leg.knee.getWorldPosition(_b7), ry = this.root.rotation.y;
+        knee.x += Math.sin(ry) * HANG.knee[0] + out.x * HANG.knee[2]; knee.z += Math.cos(ry) * HANG.knee[0] + out.z * HANG.knee[2]; knee.y += HANG.knee[1];
+        t.lerp(knee, cw);
+      }
+      const pole = _b6.copy(fwd).multiplyScalar(-1).addScaledVector(out, 0.35 + 0.5 * cw).normalize();
+      this._armIK(A, F, H, t, pole, k, 1, ELBOW_MIN);
+    }
   }
   // Where the rifle sits in the right hand, in the upper spine's frame.
   _rifleInHandPose() {
@@ -1655,7 +1782,7 @@ export class Character {
     if (this._dipAt && hips.position.equals(this._dipAt)) hips.position.sub(this._dipBy);
     this._dipAt = null;
     const dip = Math.min(LAND.max, Math.max(0, -this._land) * LAND.depth) * (this._landMoving ? LAND.moving : 1);
-    if (dip < 0.004 || this.prone || this.climbPose || (this._climbW ?? 0) > 0.05 || this.slidePose > 0 || (this._fallW ?? 0) > 0.05) return;
+    if (dip < 0.004 || this.prone || this.rollPose || this.climbPose || (this._climbW ?? 0) > 0.05 || (this._fallW ?? 0) > 0.05) return;
     this.model.updateMatrixWorld(true);
     const feet = [B.LeftFoot, B.RightFoot].map((f, i) => f?.getWorldPosition(_ld.feet[i]));
     const before = _ld.a.copy(hips.position), h = hips.getWorldPosition(_ld.h);
