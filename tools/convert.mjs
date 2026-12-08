@@ -116,6 +116,28 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/roll.glb', buf);
   console.log('wrote public/models/roll.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'jump') {
+  // Jumping on the sprint: a Mixamo "Running Jump" (Running_Jump.fbx, put at raw/jump/running_jump.fbx), its
+  // hips' moves kept (the game takes their way forward off, keeps their height): public/models/jump.glb.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/jump/running_jump.fbx', pick: { 'mixamo.com': 'run_jump' }, hips: 102.55, center: true }] });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/jump.glb', buf);
+  console.log('wrote public/models/jump.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'hang') {
+  // Catching a ledge: a "Hang and Push with Foot" (bones mixamorig<Bone>, in metres; put at raw/hang/hang_push.fbx),
+  // its hips' moves kept (scaled to the soldier): public/models/hang.glb.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/hang/hang_push.fbx', pick: { Hang_and_Push_with_Foot: 'hang_push' }, hips: 102.55, center: true, rest: true }] });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/hang.glb', buf);
+  console.log('wrote public/models/hang.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'climb') {
+  // The mantle: a Mixamo "Sprint To Wall Climb" (put at raw/mantle/wall_climb.fbx: a sprint, a foot up the wall,
+  // the hands onto a top 2.43 m up and over onto it), its hips' moves kept (the game moves the body along them,
+  // fitted to the wall: character.js WALL_CLIMB): public/models/climb.glb.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/mantle/wall_climb.fbx', pick: { 'mixamo.com': 'wall_climb' }, hips: 102.55, center: true }] });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/climb.glb', buf);
+  console.log('wrote public/models/climb.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'unarmed') {
   // Running with nothing in the hands (a Mixamo "Running" FBX at raw/anims2/running.fbx, 6 m/s, hips kept):
   // public/models/unarmed.glb, played when no gun is held.

@@ -13,6 +13,7 @@ import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
 import { GUN_STYLE } from '../fx/style.js';
 import { PRONE_TOSS } from './prone.js';
+import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
 
@@ -31,7 +32,7 @@ const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 const _sq = { p: new THREE.Quaternion(), l: new THREE.Quaternion() };
 const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
-const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll']);
+const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', WALL_CLIMB.name]);
 // (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
 // Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
 // stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
@@ -50,6 +51,16 @@ const REACH = 0.985, ELBOW_MIN = 32 * DEG;
 // side, the elbow bent about square and pointing down, the forearm tilted up (tilt, deg above level) and closed in
 // towards the middle (close: of the arm's length, inward from the shoulder line), the hand a loose fist (curl),
 // the palm facing in. in (/s): how fast it comes and goes.
+// The running jump's clip (run_jump): its leaps in the air, [from, to] (s), where the hips' height is put on a
+// straight line from where it leaves the ground to where it touches down (the jump itself lifts the body).
+const RUN_JUMP_LEAPS = [[0.45, 1.13], [1.33, 1.767]];
+function flatLeaps(t, leaps) {
+  const T = t.times, v = t.values, at = (x) => { let i = 0; while (i < T.length - 1 && T[i + 1] < x) i++; const u = T[i + 1] > T[i] ? Math.min(1, Math.max(0, (x - T[i]) / (T[i + 1] - T[i]))) : 0; return v[i * 3 + 1] + (v[(i + 1) * 3 + 1] - v[i * 3 + 1]) * u; };
+  for (const [a, b] of leaps) {
+    const ya = at(a), yb = at(Math.min(b, T[T.length - 1]));
+    for (let i = 0; i < T.length; i++) if (T[i] > a && T[i] < b) v[i * 3 + 1] = ya + (yb - ya) * (T[i] - a) / (b - a);
+  }
+}
 const GUARD = { tilt: 55, close: 0.1, fwd: 0.42, out: 0.04, curl: 0.6, in: 6 };
 const _gd = { f: new THREE.Vector3(), n: new THREE.Vector3() };
 const HANG = { reach: 0.94, out: 0.12, hips: 0.12, fwd: 0.06, knee: [0.1, 0.06, 0.03] }; // knee: crouched, the hand ahead of / above / out from the knee (m)
@@ -196,6 +207,7 @@ const _b6 = new THREE.Vector3(), _b7 = new THREE.Vector3(), _b8 = new THREE.Vect
 const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
 
+const _cu = new THREE.Vector3();
 const smooth = (a, b, v) => { const k = THREE.MathUtils.clamp((v - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
 
 // How far each joint's surface is from the bone (m): the body is kept above the ground by these (_rollBody).
@@ -238,10 +250,15 @@ export class Character {
       // Root motion off: keep the hips over the spot horizontally (the game
       // moves the character), but keep their height (crouch, jump, fall).
       for (const t of clip.tracks) {
+        // (The mantle clip: its way forward and its lift out, kept as its path; the controller moves the body along it.)
+        if (clip.name === WALL_CLIMB.name && /Hips\.position$/.test(t.name)) this.climbPath = wallClimbPath(t);
         if (/Hips\.position$/.test(t.name)) {
           const v = t.values;
           for (let i = 0; i < v.length; i += 3) { v[i] = v[0]; v[i + 2] = v[2]; }
         }
+        // (The running jump: its leaps' own rise and fall of the hips out, the jump lifts the body; the crouch
+        // into each push-off and landing kept.)
+        if (clip.name === 'run_jump' && /Hips\.position$/.test(t.name)) flatLeaps(t, RUN_JUMP_LEAPS);
       }
       this.clips[clip.name] = clip;
       this.actions[clip.name] = this.mixer.clipAction(clip);
@@ -613,6 +630,24 @@ export class Character {
     }
   }
 
+  // The running jump with a gun in the hands: the jump's own clip for the legs and hips, the upper body as the gun
+  // jump's (jump_loop: holding the gun), so it isn't swung about with the free arms.
+  _updateJumpGun(dt) {
+    const gun = this.armed && !this.rifleGone && !this.holstered && !this._rifleHidden;
+    this._jumpGunW = damp(this._jumpGunW ?? 0, gun && this.currentName === 'run_jump' ? 1 : 0, 30, dt);
+    if (this._jumpGunW < 0.005) return;
+    const u = this._jumpGunU ?? (this._jumpGunU = this._upperClip('jump_loop'));
+    if (!u) return;
+    if (!this._jumpGunA) { this._jumpGunMixer = new THREE.AnimationMixer(this.model); this._jumpGunA = this._jumpGunMixer.clipAction(u.clip); this._jumpGunA.play(); }
+    const w = this._jumpGunW, hips = this.bones.Hips, spine = this.bones.Spine;
+    for (let i = 0; i < u.bones.length; i++) u.saved[i].copy(u.bones[i].quaternion);
+    _hipsLegs.copy(hips.quaternion);
+    this._jumpGunMixer.update(dt);
+    if (spine) spine.quaternion.premultiply(hips.quaternion).premultiply(_upQ.copy(_hipsLegs).invert());
+    hips.quaternion.copy(_hipsLegs);
+    for (let i = 0; i < u.bones.length; i++) { const q = u.bones[i].quaternion; _upQ.copy(q); q.copy(u.saved[i]).slerp(_upQ, w); }
+  }
+
   _updateUpper(dt) {
     const u = this.upper;
     if (!u) return;
@@ -651,6 +686,7 @@ export class Character {
     this._applyBlend(dt);
     this.mixer.update(dt);
     this._updateArmsRun(dt);
+    this._updateJumpGun(dt);
     this._updateUpper(dt);
     this._fixLegs(dt);
     this._skyBody(dt);
@@ -1926,7 +1962,7 @@ export class Character {
     this._hangW = damp(this._hangW ?? 0, c?.kind === 'hang' ? 1 : 0, c?.kind === 'hang' ? 18 : 7, dt);
     if (c?.kind === 'hang') this._lastHang = c;
     if (this._hangW > 0.01 && this._lastHang) this._hangPose(this._lastHang, this._hangW);
-    if (c && c.kind !== 'ladder' && c.kind !== 'ascend' && c.kind !== 'hang') {
+    if (c && c.kind !== 'ladder' && c.kind !== 'ascend' && c.kind !== 'hang' && c.kind !== 'wall') {
       // On for most of the way up, letting go as the body comes over.
       const w = smooth(0.02, 0.15, c.s) * (1 - smooth(c.kind === 'vault' ? 0.5 : 0.62, c.kind === 'vault' ? 0.8 : 0.9, c.s));
       if (w < 0.01) return;
@@ -1944,6 +1980,12 @@ export class Character {
     }
   }
 
+  // Where the mantle clip's path is at time t (WALL_CLIMB), in metres: { fwd, up }.
+  climbAt(t) {
+    const u = this.bones.Hips.parent.getWorldScale(_cu).y / this.root.scale.y, P = wallClimbAt(this.climbPath, t);
+    return { fwd: P.fwd * u, up: P.up * u };
+  }
+
   _hangPose(h, W) {
     const B = this.bones, root = this.root.position, up = _cl.up.set(0, 1, 0), DG = Math.PI / 180;
     const side = _cl.side.set(-h.dir.z, 0, h.dir.x); // the climber's right
@@ -1951,9 +1993,12 @@ export class Character {
     // Square and straight first: the idle clip under the hang stands with the hips cocked to one side and the spine
     // curving back over them (a standing pose); hanging there's no weight on the feet, so the hips and spine are put
     // back as in the bind pose (upright, square to the wall, no side bend or twist).
-    this._squareSpine(W * stand);
+    // (Under the hang clip, hang_push: its own hanging body and legs, so none of the squaring and the tilt, and its
+    // legs until the knee comes up onto the top.)
+    const cw = this.currentName === 'hang_push' ? (this.actions.hang_push?.getEffectiveWeight() ?? 0) : 0;
+    this._squareSpine(W * stand * (1 - cw));
     // The whole body tilted back, one straight line (about the hips: the arms' IK puts the hands back on the edge).
-    const tilt = HANG_POSE.tilt * (1 - h.lift) * stand * W * DG;
+    const tilt = HANG_POSE.tilt * (1 - h.lift) * stand * W * DG * (1 - cw);
     if (tilt > 1e-4 && B.Hips) rotateWorld(B.Hips, _q1.setFromAxisAngle(side, -tilt));
     // The chest in over the edge as it comes up (and up straight again standing); the head up at the edge.
     const R = HANG_POSE.roll, tip = smooth(R.from, 1, h.roll ?? 0); // (tipping forward into a roll over the top)
@@ -2006,7 +2051,7 @@ export class Character {
       this._curlHand(nm, curl, w * (1 - 0.6 * rel));
     }
     // The legs.
-    const lw = W * stand;
+    const lw = W * stand * (1 - cw * (1 - smooth(0, 0.6, h.over)));
     if (lw < 0.01) return;
     this.model.updateMatrixWorld(true);
     const sway = HANG_POSE.sway * Math.sin(h.t * 7.5) * Math.exp(-h.t * 1.5) * (1 - h.lift);
@@ -2053,7 +2098,7 @@ export class Character {
   _updateFall(dt) {
     if (this._airCycle(dt)) return;
     const P = this.airRun ? AIR_LEGS : FALL_LEGS;
-    const want = this.fallT > 0 ? smooth(P.from, P.to, this.fallT) * P.w : 0;
+    const want = this.fallT > 0 && this.currentName !== 'run_jump' ? smooth(P.from, P.to, this.fallT) * P.w : 0;
     this._fallW = damp(this._fallW ?? 0, want, 10, dt);
     if (this._fallW < 0.01 || this.climbPose) return;
     const B = this.bones, w = this._fallW, ry = this.root.rotation.y;
@@ -2072,7 +2117,7 @@ export class Character {
   // The arms and legs cycling in the air on a running jump (AIR_CYCLE), then coming round to meet the ground.
   // true while it has the legs (the plain fall's reach is not done on top).
   _airCycle(dt) {
-    const A = AIR_CYCLE, on = this.airRun && (this.airT ?? 0) > 0 && !this.climbPose;
+    const A = AIR_CYCLE, on = this.airRun && (this.airT ?? 0) > 0 && !this.climbPose && this.currentName !== 'run_jump'; // (the running jump's own clip does it all)
     if (on) { this._cyc ??= { t: 0, land: 1 }; this._cyc.t = this.airT; this._cyc.land = this.airLand ?? 1; this._cycW = smooth(0, A.in, this.airT) * A.w; }
     else this._cycW = Math.max(0, (this._cycW ?? 0) - A.out * dt * (this._cycW ?? 0) - dt * 2);
     const w = this._cycW;

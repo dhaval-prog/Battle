@@ -73,6 +73,7 @@ export function locomotionClip(s) {
   // In the air off a jump on the sprint (airRun): once off the ground, the sprint's own clip goes on, slower, the
   // legs and arms cycling as if running on through the air (character.js reaches the legs forward coming down).
   if (!s.grounded && s.airRun && !(s.vy > 1.5 && s.current === 'jump_up')) {
+    if (s.has('run_jump')) return { clip: 'run_jump', timeScale: 0 }; // (the running jump's own clip, timed by the controller: RUN_JUMP)
     if (s.handsEmpty && s.has('run_empty')) return { clip: 'run_empty', timeScale: AIR_RUN * SPEED.sprint / EMPTY_RUN };
     if (s.has('sprint_forward')) return { clip: 'sprint_forward', timeScale: AIR_RUN * clipScale('sprint_forward') };
   }

@@ -387,6 +387,11 @@ window.convertAnimPack = async ({ url, pick, packs = [{ url, pick }] }) => {
       for (const t of clip.tracks) {
         t.name = t.name.replace(/^mixamorig(?!1)/, 'mixamorig1');
         if (t.name.endsWith('.position') && pk.hips !== true) for (let i = 0; i < t.values.length; i++) t.values[i] *= pk.hips / restY;
+        // (center: the hips' way along the ground from where they start, not from the scene's middle)
+        // (rest: the hips' height shifted so they start at the soldier's height at rest, `hips` cm: a clip made
+        // hanging, its hips where a standing body's are)
+        if (t.name.endsWith('.position') && pk.rest) { const d = pk.hips - t.values[1]; for (let i = 1; i < t.values.length; i += 3) t.values[i] += d; }
+        if (t.name.endsWith('.position') && pk.center) { const x0 = t.values[0], z0 = t.values[2]; for (let i = 0; i < t.values.length; i += 3) { t.values[i] -= x0; t.values[i + 2] -= z0; } }
       }
       clip.optimize();
       anims.push(clip);
