@@ -35,6 +35,7 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, ceiling: 45, gli
 // rest are without it).
 export const DODGE = {
   land: { f: [rollClipLen('land'), 4.7] }, // (a jump on the sprint landing in a roll: _startLandRoll)
+  mantle: { f: [rollClipLen('mantle'), 1.9] }, // (up over an edge, rolling on onto the top: _startMantleRoll; shorter with less room)
   stand: { f: [rollClipLen('stand'), 4.2], b: [1.0, 2.2], l: [0.95, 2.4], r: [0.95, 2.4] },
   crouch: { f: [rollClipLen('crouch'), 1.9], b: [0.9, 1.4], l: [0.8, 1.5], r: [0.8, 1.5] },
   prone: { f: [0.75, 0.8], b: [0.75, 0.6], l: [0.9, 1.0], r: [0.9, 1.0] },
@@ -43,6 +44,11 @@ export const DODGE = {
 // it; from `out` of it, the stick held, it ends into a run. Mid-roll (standing or crouched, `low` of it) the body
 // is down low and hard to hit.
 export const ROLL_STEER = { rate: 0.6, max: 0.22, until: 0.7, out: 0.88, low: [0.18, 0.72] };
+// Rolling on the move with the stick still held, it goes on with what it was doing: the roll keeps at least `k`
+// of the speed it went in with (sprinting, running or walking; the clip's own roll over the shoulder hardly moves
+// forward, so it read as a stop), and once the feet are under it (`up`, s of the roll's clip) it goes straight
+// into the run or sprint, no standing up first.
+export const ROLL_RUN = { k: 0.62, up: 1.32 };
 // The roll (the drop's landing and the dodge button's): only the tuck and roll and the rise out of it, not the
 // flip the clip goes on to (from..to, s of the clip; the drop's landing starts at `land`, the body already low
 // as the feet touch), at `rate`; from `free` (s of the clip, the body coming up) Jump or the stick takes you out
@@ -89,6 +95,11 @@ const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22,
 //     the wrist is hanging (fingers hooked over the lip), pushing down (the heels of the hands), and the knee's
 //     side hand put down again further on as the knee comes up; stagger (s): the second hand catches this much
 //     after the first; seat (m): the most a hand's own spot may be off the edge's height (else the edge's).
+// Up over an edge with room on top: at the end of the knee the body and head tip forward (character.js
+// HANG_POSE.roll), and it rolls forward over the shoulder onto the top and up (no standing straight up first).
+// room (m): flat floor needed past where it comes over (within `flat` of the top's height); else it stands. at: of
+// the way through the knee it goes into the roll (still low, the chest over the edge: not up straight first).
+export const MANTLE_ROLL = { room: 1.5, flat: 0.12, at: 0.7 };
 export const HANG = {
   reach: 2.2, low: 1.2, d: 0.62, face: 0.3, room: 1.2, depth: 0.5, catch: 0.16, hold: 0.32, pull: 0.5, press: 0.16, knee: 0.42, stand: 0.32,
   hands: 0.23, pressHands: 0.18, hook: -0.015, pressIn: 0.09, plant: 0.26, stagger: 0.1, seat: 0.12,
@@ -264,7 +275,8 @@ export class PlayerController {
     // Forward, standing or crouched: the real roll (its part of the clip, at its rate); otherwise over the
     // crouching (or lying) clip, posed in code.
     const clip = dir === 'f' && kind !== 'prone' && c.has(ROLL_CLIP.name);
-    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: this.facing, turn, clip, hits: rollContacts(kind, dir, clip), hit: 0 };
+    const carry = this._moving && kind !== 'prone' && dir === 'f' ? SPEED[this._gaitNow] ?? 0 : 0; // (the speed it goes in with)
+    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: this.facing, turn, clip, hits: rollContacts(kind, dir, clip), hit: 0, carry };
     if (clip) {
       const C = ROLL_CLIP[kind];
       // (Its time set each frame (rollClipTime: the dive quicker than the roll), not run on by the mixer.)
@@ -282,9 +294,21 @@ export class PlayerController {
   // it was running, carrying its speed; then (the stick held) back into the sprint.
   _startLandRoll() {
     const c = this.c, kind = 'land', dir = 'f', [len, dist] = DODGE.land.f, way = this.facing;
-    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0 };
+    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0, carry: SPEED.sprint };
     c.play(ROLL_CLIP.name, { fade: 0.1, once: true, restart: true, timeScale: 0 });
     if (c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = ROLL_CLIP.land.from;
+    c.rollPose = { kind, dir, u: 0, clip: true };
+    this.state = 'roll';
+    this.onDodge?.(kind, dir);
+  }
+
+  // Up over an edge (_updateHang, MANTLE_ROLL): tipped forward over the knee onto the hands, rolling on over the
+  // shoulder onto the top, `dist` m, and up (the stick held: straight on into the run).
+  _startMantleRoll(dist) {
+    const c = this.c, kind = 'mantle', dir = 'f', way = this.facing, len = DODGE.mantle.f[0];
+    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0, carry: SPEED.run };
+    c.play(ROLL_CLIP.name, { fade: 0.14, once: true, restart: true, timeScale: 0 });
+    if (c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = ROLL_CLIP.mantle.from;
     c.rollPose = { kind, dir, u: 0, clip: true };
     this.state = 'roll';
     this.onDodge?.(kind, dir);
@@ -309,8 +333,9 @@ export class PlayerController {
     this.facing = d.face0 + d.turn * smooth01(u / 0.12) + wrap(d.way - d.way0);
     // How far along: each roll at its own pace (roll.js rollAlong).
     const along = rollAlong(d.kind, d.dir, u, d.clip);
-    const step = (along - d.done) * d.dist;
+    let step = (along - d.done) * d.dist;
     d.done = along;
+    if (stick && d.carry) step = Math.max(step, d.carry * ROLL_RUN.k * dt); // (going on: the speed kept)
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(d.way) * step, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(d.way) * step, -this.bounds, this.bounds);
     this.solids?.push(root.position, true, true);
@@ -324,12 +349,13 @@ export class PlayerController {
     c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0; c.leanTarget = 0;
     this.moveSpeed = dt > 0 ? Math.abs(step) / dt : 0;
     // Out of it: at the end, or (standing or crouched, the stick held) a little early, straight into a run.
-    const runOn = stick && d.kind !== 'prone' && u >= ROLL_STEER.out;
+    const runOn = stick && d.kind !== 'prone' && (u >= ROLL_STEER.out || (d.clip && rollClipTime(d.kind, u) >= ROLL_RUN.up));
     if (u < 1 && !runOn) return;
     // Up out of it: standing again, crouched, or still lying down (the clips blend on into a move; with the stick
     // held the run's clip takes over from here, not the standing one first).
     this.dodge = null;
     c.rollPose = null;
+    if (this._drawAfter) { this._drawAfter = false; c.holster(false); } // (up out of a roll over an edge: the gun back)
     if (d.kind === 'prone') c.play('prone_idle', { fade: 0.2 });
     else if (d.kind === 'crouch') { this.crouched = true; if (!stick) c.play(c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.25 }); }
     else { this.crouched = false; if (!stick) c.play('idle', { fade: 0.3 }); }
@@ -514,6 +540,16 @@ export class PlayerController {
     // (Caught high, arms already bent: hardly a hang, and a shorter pull.)
     const m = this.move, high = smooth01((m.hangY - (l.top - reach)) / 0.5);
     m.hold = HANG.hold * (1 - 0.75 * high);
+    // Room on top to roll on over (MANTLE_ROLL): flat floor straight on from where it comes over, and how far.
+    if (c.has(ROLL_CLIP.name)) {
+      let room = 0;
+      for (let d = 0.3; d <= DODGE.mantle.f[1] + 0.25; d += 0.15) {
+        const x = face.x + f.x * d, z = face.z + f.z * d, g = this.solids?.groundAt(x, z, l.top + 0.3) ?? l.top;
+        if (Math.abs(g - l.top) > MANTLE_ROLL.flat) break;
+        room = d;
+      }
+      m.roll = room >= MANTLE_ROLL.room ? Math.min(DODGE.mantle.f[1], room - 0.35) : 0;
+    }
     m.pull = HANG.pull * Math.max(0.45, (l.top - 0.95 - m.hangY) / Math.max(0.3, reach - 0.95));
     this.busy = 'climb';
     this.vy = 0;
@@ -570,11 +606,22 @@ export class PlayerController {
       p.x = fx + (m.to.x - fx) * e; p.z = fz + (m.to.z - fz) * e;
       p.y = m.top;
     }
-    c.climbPose = { kind: 'hang', edge: m.edge, dir: m.dir, top: m.top, grip, lift, over, up, press, knee: m.knee, hands: m.hands, phase, t };
+    c.climbPose = { kind: 'hang', edge: m.edge, dir: m.dir, top: m.top, grip, lift, over, up, press, knee: m.knee, hands: m.hands, phase, t, roll: m.roll ? Math.min(1, over / MANTLE_ROLL.at) : 0 };
     // Each hand slapping onto the edge as it catches; the knee's side hand put down again further on.
     for (const hd of m.hands) if (!hd.hit && t >= hd.tc) { hd.hit = true; this.onHang?.('hand', hd.sd); }
     if (!m.planted && over >= 0.5) { m.planted = true; this.onHang?.('plant', m.knee); }
     this.moveSpeed = 0;
+    // Over the knee with room on top: tipped forward, on into a roll over the shoulder and up (MANTLE_ROLL).
+    if (m.roll && t >= tp + MANTLE_ROLL.at * H.knee) {
+      p.y = this.solids ? this.solids.groundAt(p.x, p.z, p.y + STEP_UP) : m.top;
+      c.climbPose = null;
+      this._jumped = false;
+      const draw = this._drawAfter; this._drawAfter = false;
+      this._endMove();
+      this._drawAfter = draw; // (the gun back once up out of the roll)
+      this._startMantleRoll(m.roll);
+      return false;
+    }
     if (t < t5) return true;
     // Up: on the floor at the top, and (the stick held) straight on into the run.
     p.y = this.solids ? this.solids.groundAt(p.x, p.z, p.y + STEP_UP) : m.top;
@@ -841,6 +888,7 @@ export class PlayerController {
         return;
       }
       root.rotation.y = this.facing;
+      if (this.dodge) return; // (up over an edge into a roll: it has the body from here)
     }
 
     // ---- triggers ------------------------------------------------------------------

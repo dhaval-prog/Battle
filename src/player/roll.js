@@ -22,6 +22,9 @@ export const ROLL_CLIP = {
   // Landing from a jump on the sprint: from just before the hands touch down (the knees bent, taking it), over the
   // shoulder and up, quicker, carrying the run's speed on (player/controller.js _startLandRoll).
   land: { from: 0.7, to: 1.75, dive: 1.5, rate: 1.5, sink: 0 },
+  // Up over an edge (player/controller.js _startMantleRoll): from the body tipping forward over the knee onto the
+  // hands, over the shoulder on the top and up on the feet.
+  mantle: { from: 0.66, to: 1.75, dive: 1.2, rate: 1.35, sink: 0 },
 };
 // Landing from the drop: only a roll, the standing one's (the dive roll from the hands touching down, over the
 // shoulder, up on the feet), at `rate`; from `free` (s of the clip, coming up) the stick or Jump takes you out of

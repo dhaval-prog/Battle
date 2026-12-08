@@ -2654,7 +2654,7 @@ function updatePlay(dt) {
     camera.lookAt(_lookAt.copy(camera.position).add(lookDir));
   }
   // Standing rolls: the view leans a little with the body (into a roll to the side; a touch, forward or back).
-  if (ctl.dodge?.kind === 'stand' || ctl.dodge?.kind === 'land') { const d = ctl.dodge; camera.rotateZ(Math.sin(Math.PI * Math.min(1, d.t / d.len)) * (d.dir === 'l' ? 0.05 : d.dir === 'r' ? -0.05 : 0.02)); }
+  if (ctl.dodge?.kind === 'stand' || ctl.dodge?.kind === 'land' || ctl.dodge?.kind === 'mantle') { const d = ctl.dodge; camera.rotateZ(Math.sin(Math.PI * Math.min(1, d.t / d.len)) * (d.dir === 'l' ? 0.05 : d.dir === 'r' ? -0.05 : 0.02)); }
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
   updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5, _feetAt.copy(hero.root.position));
   thirdPos.copy(camera.position);
