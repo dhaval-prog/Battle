@@ -74,7 +74,7 @@ const HANG_POSE = { lean: 4, pullLean: 22, overLean: 18, lookUp: 22, sway: 0.07 
 // the knee's side hand moved on over this part of the knee coming up, plantArc (m) high; peel: lifted this
 // much letting go (m), palmBack: tipped up.
 const HANG_HANDS = {
-  reachT: 0.1, settle: 0.022, settleT: 0.14, hookUp: 0.012, hookTip: 0.12, hookCurl: 0.55,
+  reachT: 0.1, settle: 0.022, settleT: 0.14, hookUp: 0.012, hookTip: 0.12, hookCurl: 0.45,
   pressFrom: -0.12, pressTo: 0.18, heel: 0.03, turnIn: 0.4, pressCurl: 0.12,
   plantFrom: 0.08, plantTo: 0.45, plantArc: 0.08, peel: 0.07, palmBack: 0.5,
 };
@@ -990,7 +990,7 @@ export class Character {
     const at = hand.getWorldPosition(_v2);
     const f = mid.getWorldPosition(_v3).sub(at).normalize();
     const across = idx.getWorldPosition(_v4).sub(pin.getWorldPosition(_v5)).normalize();
-    const n = _v5.crossVectors(f, across).multiplyScalar(side === 'Left' ? -1 : 1);
+    const n = _v5.crossVectors(f, across).multiplyScalar(side === 'Left' ? 1 : -1); // (out of the palm)
     n.addScaledVector(f, -n.dot(f)).normalize();
     const cur = _hm.a.makeBasis(f, _v4.crossVectors(n, f), n);
     const tf = _v1.copy(fing).normalize(), tn = _hv6.copy(palm).addScaledVector(tf, -palm.dot(tf));
