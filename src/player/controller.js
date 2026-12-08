@@ -218,19 +218,23 @@ export class PlayerController {
     const c = this.c, inp = this.input;
     if (!this.grounded || this.busy || this.reloading || this.healing || this.move || this.dodge || this._toss || this.jetpack && this.thrust > 0) return false;
     const mx = inp.moveX, my = inp.moveY;
-    let dir = 'f';
+    let dir = 'f', rel = 0;
     if (Math.hypot(mx, my) > 0.2) {
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw), rx = -fz, rz = fx;
-      const rel = wrap(Math.atan2(fx * my + rx * mx, fz * my + rz * mx) - this.facing);
+      rel = wrap(Math.atan2(fx * my + rx * mx, fz * my + rz * mx) - this.facing);
       dir = Math.abs(rel) < Math.PI / 4 ? 'f' : Math.abs(rel) > (3 * Math.PI) / 4 ? 'b' : rel > 0 ? 'l' : 'r';
     }
     const kind = this.prone ? 'prone' : this.crouched ? 'crouch' : 'stand';
+    // Standing, any way but back (left, right, or anywhere between, just as the stick points): the body turns that
+    // way as it pushes off and dives, then rolls, as the forward roll does (and turns back to the view after).
+    const turn = kind === 'stand' && dir !== 'b' && c.has(ROLL_CLIP.name) ? rel : 0;
+    if (turn) dir = 'f';
     const [len, dist] = DODGE[kind][dir];
-    const way = this.facing + { f: 0, b: Math.PI, l: Math.PI / 2, r: -Math.PI / 2 }[dir];
+    const way = this.facing + turn + { f: 0, b: Math.PI, l: Math.PI / 2, r: -Math.PI / 2 }[dir];
     // Forward, standing or crouched: the real roll (its part of the clip, at its rate); otherwise over the
     // crouching (or lying) clip, posed in code.
     const clip = dir === 'f' && kind !== 'prone' && c.has(ROLL_CLIP.name);
-    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, clip, hits: rollContacts(kind, dir, clip), hit: 0 };
+    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: this.facing, turn, clip, hits: rollContacts(kind, dir, clip), hit: 0 };
     if (clip) {
       const C = ROLL_CLIP[kind];
       c.play(ROLL_CLIP.name, { fade: kind === 'stand' ? 0.1 : 0.15, once: true, restart: true, timeScale: C.rate });
@@ -255,11 +259,11 @@ export class PlayerController {
       const off = wrap(want - d.way);
       if (Math.abs(off) < Math.PI / 2) {
         const turn = THREE.MathUtils.clamp(off, -ROLL_STEER.rate * dt, ROLL_STEER.rate * dt);
-        const to = d.way0 + THREE.MathUtils.clamp(wrap(d.way + turn - d.way0), -ROLL_STEER.max, ROLL_STEER.max);
-        this.facing += wrap(to - d.way);
-        d.way = to;
+        d.way = d.way0 + THREE.MathUtils.clamp(wrap(d.way + turn - d.way0), -ROLL_STEER.max, ROLL_STEER.max);
       }
     }
+    // The body faces where it set out to (turned the way of a dive as it pushes off), and as it's steered.
+    this.facing = d.face0 + d.turn * smooth01(u / 0.12) + wrap(d.way - d.way0);
     // How far along: each roll at its own pace (roll.js rollAlong).
     const along = rollAlong(d.kind, d.dir, u, d.clip);
     const step = (along - d.done) * d.dist;
