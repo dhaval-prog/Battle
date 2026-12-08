@@ -49,7 +49,7 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { play, jetSound, skySound } from './fx/audio.js';
+import { play, jetSound, skySound, soundLog } from './fx/audio.js';
 import { SkyDrop } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
 import { setFlames } from './world/jetpack.js';
@@ -895,7 +895,13 @@ Promise.all([
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
   ctl.onHealCancel = () => hero.cancelBandage();
-  ctl.onLand = (h) => { const d = fallDamage(h); if (d > 0) hurt(d, { why: 'fall', pierce: true }); };
+  ctl.onLand = (h) => {
+    const d = fallDamage(h);
+    if (d > 0) hurt(d, { why: 'fall', pierce: true });
+    // Coming down: the boots slamming down, the weight and the gear (the harder the further it fell).
+    if (h > 0.3) play('land', { volume: Math.min(1, 0.4 + h * 0.22), rate: rand(0.94, 1.04) * (h > 2.5 ? 0.92 : 1), wet: 0.05, echo: 0.03 });
+  };
+  ctl.onJump = (sprint) => play('jump', { volume: sprint ? 0.8 : 0.65, rate: rand(0.95, 1.06), wet: 0.04, echo: 0.02 });
   ctl.ascenders = ascenders; // (filled once the room is in)
   ctl.onAscend = (what) => {
     const at = hero.root.position;
@@ -904,11 +910,27 @@ Promise.all([
   };
   // A roll meeting the ground (the hands, the shoulder, the feet: player/roll.js rollContacts; k: how hard): a
   // puff of dust there, the thump and the gear rattling (a breath pushed out on the hardest), the camera dips.
-  ctl.onRollHit = (k, kind) => {
+  // The sounds by which part meets the ground (i: 0 the hands, 1 the shoulder and back, 2 the feet; lying down,
+  // each turn over): the palms slapping down, then the body's thump with the cloth sliding and the gear
+  // clattering, then the boots coming back under it.
+  ctl.onRollHit = (k, kind, i = 1) => {
     const at = hero.root.position, surf = surfaceAt(at);
-    play('rollThud', { volume: 0.25 + 0.55 * k, rate: rand(0.9, 1.1), pos: at, camera, wet: 0.05, echo: 0.02 });
-    if (kind !== 'prone' || k > 0.3) play('gear', { volume: 0.2 + 0.3 * k, rate: rand(0.9, 1.15), pos: at, camera, wet: 0.05, echo: 0 });
-    if (k >= 0.95) play('huff', { volume: 0.45, rate: rand(0.92, 1.05), wet: 0.03, echo: 0 });
+    const o = { pos: at, camera, wet: 0.05, echo: 0.02 };
+    if (kind === 'prone') {
+      play('rollThud', { ...o, volume: 0.3 + 0.5 * k, rate: rand(1.0, 1.15) });
+      play('rollSlide', { ...o, volume: 0.35, rate: rand(1.1, 1.3) });
+      if (k > 0.3) play('gear', { ...o, volume: 0.3, rate: rand(0.95, 1.15) });
+    } else if (i === 0) {
+      play('rollSlap', { ...o, volume: 0.35 + 0.35 * k, rate: rand(0.9, 1.1) });
+      play('rollSlide', { ...o, volume: 0.35 + 0.25 * k, rate: rand(0.9, 1.1) });
+    } else if (i === 1) {
+      play('rollThud', { ...o, volume: 0.35 + 0.6 * k, rate: rand(0.9, 1.08) });
+      play('gear', { ...o, volume: 0.3 + 0.4 * k, rate: rand(0.9, 1.15) });
+    } else {
+      play('sprint_' + surf, { ...o, volume: 0.35 + 0.35 * k, rate: rand(0.95, 1.05) });
+      play('gear', { ...o, volume: 0.15 + 0.2 * k, rate: rand(1.0, 1.2) });
+    }
+    if (k >= 0.95 && i === 1) play('huff', { volume: 0.45, rate: rand(0.92, 1.05), wet: 0.03, echo: 0 });
     if (k >= 0.6) { buzz(Math.round(15 + 20 * k)); rollDip = Math.max(rollDip, k); }
     const col = surf === 'grass' || surf === 'needles' ? [0.45, 0.42, 0.33] : surf === 'sand' ? [0.62, 0.55, 0.44] : [0.55, 0.52, 0.48];
     const n = kind === 'prone' ? 2 : 2 + Math.round(3 * k);
@@ -3148,7 +3170,11 @@ function updateSteps(dt) {
   crawlAcc = 0; stepGap = STEP.gap;
   const kind = stepKind = surfaceAt(p);
   stepCount++;
-  play('step_' + kind, { volume: Math.min(1, 0.2 + speed * 0.09) * (ctl.prone ? 0.25 : ctl.crouched ? 0.45 : 0.6), rate: rand(ctl.prone ? 0.7 : 0.92, ctl.prone ? 0.8 : 1.08), wet: 0.04, echo: 0.02 }); // crawling: a soft, low shuffle
+  // Walking, crouched or crawling: the surface alone, soft; running: the boot, the cloth and the gear; on the
+  // sprint: heavier and quicker, the gear jumping (fx/audio.js foleyStep).
+  const gait = ctl.prone || ctl.crouched || speed < 3 ? 'step_' : speed > 5.8 ? 'sprint_' : 'run_';
+  const vol = gait === 'sprint_' ? 0.85 : gait === 'run_' ? 0.6 + (speed - 3) * 0.05 : Math.min(1, 0.2 + speed * 0.09) * (ctl.prone ? 0.25 : ctl.crouched ? 0.45 : 0.6);
+  play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: 0.04, echo: 0.02 }); // crawling: a soft, low shuffle
   if (kind === 'sand' && speed > 4.5) {
     for (let i = 0; i < 2; i++) {
       effects.smoke.spawn({
@@ -3247,4 +3273,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
