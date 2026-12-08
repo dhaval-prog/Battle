@@ -60,13 +60,14 @@ const FALL_LEGS = { from: 0.08, to: 0.4, w: 0.85, reach: 0.9, wide: 0.07, split:
 // little out in front for the ground (knees soft, to take it and go into the roll).
 const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split: 0.07, ahead: 0.2 };
 // In the air on a running jump (_airCycle): the arms and legs going round and round, alternating, like pedalling a
-// bicycle in the air (each foot up and forward, down and back; each arm the other way round from its own side's
+// bicycle in the air (each foot up and forward, down and back; each arm half a turn from its own side's
 // leg, as running). in (s): eased in from the take-off; rate: turns a second; w: how much; the legs (of their
 // length): the middle of each foot's circle below the hip (down) and ahead of it (fwd), its size forward-back (rf)
 // and up-down (ru), the feet apart (wide, m); the arms: each whole arm, shoulder to wrist, swings round from the
 // shoulder through `arc` degrees, from straight down to up above the shoulder in front and back down (143 set
-// shows as about 135, the shoulders moving with the clip), round a loop: going up nearly straight (the hand
-// `reach` of the arm's length from the shoulder), coming down with the elbow bent (`bend`), so it's a circle, not
+// shows as about 135, the shoulders moving with the clip), round a loop the same way as the legs (clockwise seen
+// from the right): going up close in, the elbow bent (the hand `bend` of the arm's length from the shoulder), over
+// the top forward and sweeping down far out in front, nearly straight (`reach`), so it's a circle, not
 // a pendulum; out: the hands out to the sides (of the arm's length); land (s): this long before touching down,
 // the circles ease into reaching for the ground (AIR_LEGS; the hands forward and down for the roll); out (/s):
 // how fast it lets go once down.
@@ -2094,8 +2095,9 @@ export class Character {
         const len = sh.distanceTo(el) + el.distanceTo(H.getWorldPosition(_fl.foot)); // (the whole arm swings, from the shoulder)
         const ph = ph0 + (sd > 0 ? Math.PI : 0);
         // The arm's angle up from straight down (0 .. arc, rising while sin(ph) > 0) and the hand's distance
-        // from the shoulder (long going up, the elbow bent coming down): round and round.
-        const th = R.arc * DEG * 0.5 * (1 - Math.cos(ph)), r = len * (0.5 * (R.reach + R.bend) + 0.5 * (R.reach - R.bend) * Math.sin(ph));
+        // from the shoulder (the elbow bent going up, long coming down): round and round clockwise seen from the
+        // right, the same way as the legs.
+        const th = R.arc * DEG * 0.5 * (1 - Math.cos(ph)), r = len * (0.5 * (R.reach + R.bend) - 0.5 * (R.reach - R.bend) * Math.sin(ph));
         const t = _fl.t.copy(sh).addScaledVector(side, sd * R.out * len)
           .addScaledVector(fwd, r * Math.sin(th)).addScaledVector(up, -r * Math.cos(th));
         if (reach > 0) t.lerp(_fl.a.copy(sh).addScaledVector(side, sd * 0.1).addScaledVector(fwd, 0.4).addScaledVector(up, -0.3), reach);
