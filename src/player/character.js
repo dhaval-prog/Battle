@@ -817,7 +817,9 @@ export class Character {
     if (Math.abs(sh.yaw) > 1e-4) _rq.setFromAxisAngle(_ra.set(0, 1, 0), sh.yaw);
     if (Math.abs(sh.angle) > 1e-4) {
       _ra.set(sh.dz, 0, -sh.dx); // (up × the way: turning about it takes the head that way)
-      if (len && sh.dx) _ra.copy(len).multiplyScalar(Math.sign(len.dot(_ra.set(sh.dz, 0, -sh.dx))) || 1);
+      // Lying down sideways: about the body's own length, the way that takes it over to that side (seen from
+      // behind: rolling right turns it clockwise, left anticlockwise).
+      if (len && sh.dx) { const sg = Math.sign(len.dot(_ra)) || 1; _ra.copy(len).multiplyScalar(-sg); }
       _rq.premultiply(_q2.setFromAxisAngle(_ra, sh.angle));
     }
     m.position.sub(pivot).applyQuaternion(_rq).add(pivot);

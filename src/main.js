@@ -1252,9 +1252,9 @@ const actionsEl = document.getElementById('actions');
 const swapLbl = document.querySelector('[data-swapto]');
 let lastButtonTouch = 0; // buttons fade a little when they haven't been touched for a while
 const buttonRelease = []; // each button's: forget the finger holding it (resetInput)
-// Lying down, the Roll button is held (`hold` ms, then it lights up) and flicked left or right (`dist` px) to roll.
-const ROLL_FLICK = { hold: 250, dist: 22 };
-let flick = null, flickTimer = 0, pk = null; // (pk: the Peek button's press, for its flick)
+// Lying down, the Roll button is flicked left or right (`dist` px) to roll that way.
+const ROLL_FLICK = { dist: 22 };
+let flick = null, pk = null; // (pk: the Peek button's press, for its flick)
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
@@ -1279,10 +1279,10 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'aim') { pickPress(act, btn, t); if (aimHold()) ctl.input.aim = true; }
     else if (act === 'sight') pickPress(act, btn, t);
     else if (act === 'crouch') crouchDown(btn);
-    // A tap: roll the way the stick points (or straight ahead). Lying down: hold it, and once it lights up, flick the
-    // finger left or right to roll that way (no rolling forward or back lying down).
+    // A tap: roll the way the stick points (or straight ahead). Lying down: flick the finger left or right on it to
+    // roll that way (a tap does nothing: no rolling forward or back lying down).
     else if (act === 'dodge') {
-      if (ctl.prone) { flick = { x: t.clientX, armed: false, done: false }; flickTimer = setTimeout(() => { if (flick && id !== null) { flick.armed = true; btn.classList.add('on'); buzz(10); } }, ROLL_FLICK.hold); }
+      if (ctl.prone) flick = { x: t.clientX, done: false };
       else ctl.input.dodge = 'roll';
     }
     // Grenade: press and hold: the pin comes out and, after a moment, the red arc shows. Drag the
@@ -1310,8 +1310,8 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       // The one Peek button: a flick left or right leans that way (and stays).
       if (act === 'peek' && pk && !pk.done && Math.abs(t.clientX - pk.x) > PEEK_FLICK.dist) { pk.done = true; peek = Math.sign(t.clientX - pk.x); buzz(15); }
       // Lying down, held on Roll and flicked: left or right.
-      if (act === 'dodge' && flick?.armed && !flick.done && Math.abs(t.clientX - flick.x) > ROLL_FLICK.dist) {
-        flick.done = true; ctl.input.dodge = Math.sign(t.clientX - flick.x); btn.classList.remove('on'); buzz(18);
+      if (act === 'dodge' && flick && !flick.done && ctl.prone && Math.abs(t.clientX - flick.x) > ROLL_FLICK.dist) {
+        flick.done = true; ctl.input.dodge = Math.sign(t.clientX - flick.x); buzz(18);
       }
       // (not the roll or crouch buttons: their finger stays put)
       const noLook = act === 'dodge' || act === 'crouch';
@@ -1334,7 +1334,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     if (act === 'jump') jumpTouch = false;
     if (act === 'jet') jetTouch = false;
     if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
-    if (act === 'dodge') { clearTimeout(flickTimer); flick = null; btn.classList.remove('on'); }
+    if (act === 'dodge') flick = null;
     if (act === 'peek') { if (pk && !pk.done && e.type !== 'touchcancel') peek = 0; pk = null; } // (a tap: upright again)
     if ((act === 'aim' || act === 'sight') && pickRelease(act, btn, e.type === 'touchcancel')) return;
     if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
