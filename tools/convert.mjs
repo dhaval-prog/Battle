@@ -130,6 +130,14 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/hang.glb', buf);
   console.log('wrote public/models/hang.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'climb') {
+  // The mantle: a Mixamo "Sprint To Wall Climb" (put at raw/mantle/wall_climb.fbx: a sprint, a foot up the wall,
+  // the hands onto a top 2.43 m up and over onto it), its hips' moves kept (the game moves the body along them,
+  // fitted to the wall: character.js WALL_CLIMB): public/models/climb.glb.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/mantle/wall_climb.fbx', pick: { 'mixamo.com': 'wall_climb' }, hips: 102.55, center: true }] });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/climb.glb', buf);
+  console.log('wrote public/models/climb.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'unarmed') {
   // Running with nothing in the hands (a Mixamo "Running" FBX at raw/anims2/running.fbx, 6 m/s, hips kept):
   // public/models/unarmed.glb, played when no gun is held.

@@ -13,6 +13,7 @@ import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
 import { GUN_STYLE } from '../fx/style.js';
 import { PRONE_TOSS } from './prone.js';
+import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
 
@@ -31,7 +32,7 @@ const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 const _sq = { p: new THREE.Quaternion(), l: new THREE.Quaternion() };
 const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
-const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push']);
+const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', WALL_CLIMB.name]);
 // (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
 // Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
 // stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
@@ -206,6 +207,7 @@ const _b6 = new THREE.Vector3(), _b7 = new THREE.Vector3(), _b8 = new THREE.Vect
 const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
 
+const _cu = new THREE.Vector3();
 const smooth = (a, b, v) => { const k = THREE.MathUtils.clamp((v - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
 
 // How far each joint's surface is from the bone (m): the body is kept above the ground by these (_rollBody).
@@ -248,6 +250,8 @@ export class Character {
       // Root motion off: keep the hips over the spot horizontally (the game
       // moves the character), but keep their height (crouch, jump, fall).
       for (const t of clip.tracks) {
+        // (The mantle clip: its way forward and its lift out, kept as its path; the controller moves the body along it.)
+        if (clip.name === WALL_CLIMB.name && /Hips\.position$/.test(t.name)) this.climbPath = wallClimbPath(t);
         if (/Hips\.position$/.test(t.name)) {
           const v = t.values;
           for (let i = 0; i < v.length; i += 3) { v[i] = v[0]; v[i + 2] = v[2]; }
@@ -1958,7 +1962,7 @@ export class Character {
     this._hangW = damp(this._hangW ?? 0, c?.kind === 'hang' ? 1 : 0, c?.kind === 'hang' ? 18 : 7, dt);
     if (c?.kind === 'hang') this._lastHang = c;
     if (this._hangW > 0.01 && this._lastHang) this._hangPose(this._lastHang, this._hangW);
-    if (c && c.kind !== 'ladder' && c.kind !== 'ascend' && c.kind !== 'hang') {
+    if (c && c.kind !== 'ladder' && c.kind !== 'ascend' && c.kind !== 'hang' && c.kind !== 'wall') {
       // On for most of the way up, letting go as the body comes over.
       const w = smooth(0.02, 0.15, c.s) * (1 - smooth(c.kind === 'vault' ? 0.5 : 0.62, c.kind === 'vault' ? 0.8 : 0.9, c.s));
       if (w < 0.01) return;
@@ -1974,6 +1978,12 @@ export class Character {
         this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
     }
+  }
+
+  // Where the mantle clip's path is at time t (WALL_CLIMB), in metres: { fwd, up }.
+  climbAt(t) {
+    const u = this.bones.Hips.parent.getWorldScale(_cu).y / this.root.scale.y, P = wallClimbAt(this.climbPath, t);
+    return { fwd: P.fwd * u, up: P.up * u };
   }
 
   _hangPose(h, W) {

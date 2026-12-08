@@ -855,12 +855,13 @@ Promise.all([
   loader.loadAsync('/models/jump.glb').then((g) => g.animations).catch(() => []),
   // Catching a ledge: hanging and pushing up with a foot (tools/convert.mjs hang).
   loader.loadAsync('/models/hang.glb').then((g) => g.animations).catch(() => []),
-]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips]) => {
+  loader.loadAsync('/models/climb.glb').then((g) => g.animations).catch(() => []),
+]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips]) => {
   joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
-  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips);
+  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips, ...climbClips);
   for (const c of rifle2) {
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
@@ -2595,7 +2596,7 @@ function updatePlay(dt) {
   skyCam += ((sp === 'plane' ? 7 : sp === 'fall' ? 3.4 - diveK * 0.9 : sp === 'roll' ? 2.2 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
-  hangCam += ((ctl.move?.kind === 'hang' ? 1 : 0) - hangCam) * (1 - Math.exp(-(ctl.move?.kind === 'hang' ? 6 : 2.5) * dt));
+  { const hk = ctl.move?.kind === 'hang' || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
   const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
@@ -3231,7 +3232,7 @@ function tick(dt, render = true) {
       yaw += wrapAngle(ctl.facing - Math.PI - yaw) * e;
       pitch += ((am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
     }
-    const hm = ctl?.move?.kind === 'hang' ? ctl.move : null;
+    const hm = ctl?.move?.kind === 'hang' || ctl?.move?.kind === 'wall' ? ctl.move : null;
     if (hm) {
       const e = 1 - Math.exp(-HANG_CAM.turn * dt);
       yaw += wrapAngle(hm.dir ? Math.atan2(hm.dir.x, hm.dir.z) - Math.PI - yaw : 0) * e;
