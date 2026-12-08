@@ -5,12 +5,16 @@
 // over their head. Shots at them are tested against the same body as the server's (protocol.js bodyHit).
 // In the drop: while they ride in their plane (sky 1) the plane is seen flying, they aren't (their position is
 // their seat, f the plane's heading); falling (sky 2) the body is tipped face down (head first diving), as theirs is.
+// A roll (its clip sent as roll_<kind>_<way>) is played the same way as theirs (Character.rollShape), timed from when it starts.
 import * as THREE from 'three';
 import { Character } from '../player/character.js';
 import { clipScale } from '../player/locomotion.js';
 import { POSTURE, bodyHit } from './protocol.js';
 import { createWearer } from '../world/gearDrops.js';
 import { DROP } from '../world/skydrop.js';
+import { DODGE } from '../player/controller.js';
+
+const ROLL_CLIP = /^roll_(stand|crouch|prone)_([fblr])$/; // a roll, sent as its kind and way (main.js updateOnline)
 
 // A name tag: the text drawn once on a small canvas, shown as a sprite that always faces the camera.
 function nameTag(text) {
@@ -86,7 +90,12 @@ export class RemotePlayer {
         // Empty hands (in the drop, or no gun picked up yet): the gun goes, the arms hang; back when they have one.
         if (!s.g && this.c.rifleHand === 'right') this.c.holster(true);
         else if (s.g && this.c.rifleHand === 'holster') this.c.holster(false);
-        if (s.c !== this.clip && this.c.has(s.c)) {
+        const roll = ROLL_CLIP.exec(s.c);
+        if (roll && s.c !== this.clip) {
+          this.clip = s.c; this._roll = { kind: roll[1], dir: roll[2], t: 0 };
+          this.c.play(roll[1] === 'prone' ? 'prone_idle' : this.c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.12 });
+        } else if (!roll && s.c !== this.clip && this.c.has(s.c)) {
+          this._roll = null;
           this.clip = s.c;
           this.c.play(s.c, { fade: 0.2, timeScale: clipScale(s.c) });
         }
@@ -103,6 +112,12 @@ export class RemotePlayer {
       this.tag.visible = this.alive;
       if (s.hm !== undefined) { this._dress('helmet', s.hm); this._dress('armor', s.ar); }
     }
+    // A roll under way: its shape at the time since it started.
+    if (this._roll && this.alive) {
+      const R = this._roll, len = DODGE[R.kind][R.dir][0];
+      R.t += dt;
+      this.c.rollPose = R.t < len ? { kind: R.kind, dir: R.dir, u: R.t / len } : null;
+    } else this.c.rollPose = null;
     this.c.update(dt);
   }
 

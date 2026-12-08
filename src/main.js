@@ -2926,7 +2926,7 @@ function updateOnline(dt) {
   const p = hero.root.position, up = hero.upper && !hero.upper.ending ? hero.upper.action.getClip().name : null;
   Object.assign(_onSt, {
     p: [p.x, p.y, p.z].map((n) => Math.round(n * 100) / 100), f: Math.round((ctl.sky?.phase === 'plane' ? Math.atan2(skyDrop.dir.x, skyDrop.dir.z) : ctl.facing) * 100) / 100, pi: Math.round(pitch * 100) / 100,
-    c: hero.currentName || 'idle', u: up, k: ctl.prone ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand,
+    c: ctl.dodge ? `roll_${ctl.dodge.kind}_${ctl.dodge.dir}` : hero.currentName || 'idle', u: up, k: ctl.prone ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand,
     a: ctl.input.aim || ctl.input.fire ? 1 : 0, g: hero.holstered || hero.rifleGone ? null : gunInHands ?? 'tommy',
     sky: ctl.sky ? (ctl.sky.phase === 'plane' ? 1 : 2) : 0,
   });
