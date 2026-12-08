@@ -28,8 +28,8 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, ceiling: 45, gli
 // to `yaw` rad/s, `diveYaw` diving, and the camera turns with it). Near the ground it flares (`flare` m above it,
 // more falling faster: down to `touch` m/s) and lands in a roll and a flip (the clip `roll`), carried forward at
 // `rollSpeed` m/s: no harm from it.
-// The roll and the slide (the dodge button): speeds in m/s, the slide's length in s.
-export const DODGE = { roll: 4.6, slide: 7.5, slideTime: 0.85 };
+// The roll (the dodge button): speed in m/s.
+export const DODGE = { roll: 4.6 };
 // The roll (the drop's landing and the dodge button's): only the tuck and roll and the rise out of it, not the
 // flip the clip goes on to (from..to, s of the clip; the drop's landing starts at `land`, the body already low
 // as the feet touch), at `rate`; from `free` (s of the clip, the body coming up) Jump or the stick takes you out
@@ -197,12 +197,11 @@ export class PlayerController {
     }
   }
 
-  // A roll (the drop's landing roll, 'roll') or a slide feet first along the ground (posed in code:
-  // Character.slidePose), towards where the stick points relative to the camera (camYaw), or straight ahead.
-  // Only from the ground, up on the feet, and not while busy with something else. DODGE: speeds (m/s) and times (s).
-  _startDodge(kind, camYaw) {
+  // A roll (the drop's landing roll), towards where the stick points relative to the camera (camYaw), or
+  // straight ahead. Only from the ground, up on the feet, and not while busy with something else. DODGE: speed (m/s).
+  _startDodge(camYaw) {
     const c = this.c, inp = this.input;
-    if (!this.grounded || this.prone || this.busy || this.reloading || this.healing || this.move || this.dodge || this.jetpack && this.thrust > 0) return false;
+    if (!c.has('roll') || !this.grounded || this.prone || this.busy || this.reloading || this.healing || this.move || this.dodge || this.jetpack && this.thrust > 0) return false;
     const mx = inp.moveX, my = inp.moveY, n = Math.hypot(mx, my);
     let dir = this.facing;
     if (n > 0.2) {
@@ -212,10 +211,8 @@ export class PlayerController {
     this.facing = dir;
     c.root.rotation.y = dir;
     this.crouched = false;
-    const roll = kind === 'roll' && c.has('roll');
-    const len = roll ? this._playRoll(ROLL.from, 0.12) : DODGE.slideTime;
-    this.dodge = { kind: roll ? 'roll' : 'slide', t: 0, len, free: roll ? (ROLL.free - ROLL.from) / ROLL.rate : len };
-    if (!roll) c.play(c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.15 });
+    const len = this._playRoll(ROLL.from, 0.12);
+    this.dodge = { kind: 'roll', t: 0, len, free: (ROLL.free - ROLL.from) / ROLL.rate };
     this.state = this.dodge.kind;
     this.onDodge?.(this.dodge.kind);
     return true;
@@ -224,23 +221,19 @@ export class PlayerController {
   _updateDodge(dt) {
     const c = this.c, d = this.dodge, root = c.root;
     d.t += dt;
-    const u = d.t / d.len;
-    // Speed along the ground: the roll keeps going and slows at the end; the slide starts fast and rubs to a stop.
+    // Speed along the ground: the roll keeps going and slows at the end.
     const go = this._rollOut();
-    const sp = d.kind === 'roll' ? DODGE.roll * (go ? 1 : THREE.MathUtils.clamp((d.len + 0.15 - d.t) / 0.5, 0.3, 1)) : DODGE.slide * Math.max(0, 1 - u) ** 1.4;
+    const sp = DODGE.roll * (go ? 1 : THREE.MathUtils.clamp((d.len + 0.15 - d.t) / 0.5, 0.3, 1));
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, -this.bounds, this.bounds);
     this.solids?.push(root.position, true, true);
     if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3);
     root.rotation.y = this.facing;
-    // The slide's pose, in and out (Character.slidePose).
-    c.slidePose = d.kind === 'slide' ? Math.min(1, d.t / 0.12, Math.max(0, (d.len - d.t) / 0.25)) : 0;
     Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });
     c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0;
     this.moveSpeed = sp;
-    if (d.t < d.len && !(d.kind === 'roll' && d.t >= d.free && go)) return;
+    if (d.t < d.len && !(d.t >= d.free && go)) return;
     this.dodge = null;
-    c.slidePose = 0;
     if (!go) c.play('idle', { fade: 0.25 }); // (going on: the run or the jump takes over, blending out of the roll)
     else c.play('idle', { fade: ROLL.out });
   }
@@ -580,8 +573,8 @@ export class PlayerController {
       return;
     }
     if (this.sky) { this._updateSky(dt, camYaw); return; }
-    // A roll or a slide (input.dodge: 'roll' | 'slide'), the way the stick points (straight ahead without it).
-    if (inp.dodge) { const k = inp.dodge; inp.dodge = null; this._startDodge(k, camYaw); }
+    // A roll (input.dodge), the way the stick points (straight ahead without it).
+    if (inp.dodge) { inp.dodge = null; this._startDodge(camYaw); }
     if (this.dodge) { this._updateDodge(dt); return; }
     if (this.move) {
       if (this._updateMove(dt)) {

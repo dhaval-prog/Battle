@@ -3,11 +3,14 @@
 // face, playing the clip their own game plays for their legs (at the speed that matches the pace), their
 // upper-body clip (reload, grenade, hit), aiming where they aim, and falling when they die. Their name floats
 // over their head. Shots at them are tested against the same body as the server's (protocol.js bodyHit).
+// In the drop: while they ride in their plane (sky 1) the plane is seen flying, they aren't (their position is
+// their seat, f the plane's heading); falling (sky 2) the body is tipped face down (head first diving), as theirs is.
 import * as THREE from 'three';
 import { Character } from '../player/character.js';
 import { clipScale } from '../player/locomotion.js';
 import { POSTURE, bodyHit } from './protocol.js';
 import { createWearer } from '../world/gearDrops.js';
+import { DROP } from '../world/skydrop.js';
 
 // A name tag: the text drawn once on a small canvas, shown as a sprite that always faces the camera.
 function nameTag(text) {
@@ -28,7 +31,7 @@ function nameTag(text) {
 
 export class RemotePlayer {
   // gltf: { scene (its own copy of their character), animations }; gear: { gun, look (Character options), body (its id),
-  // load(id) → promise of a gear model }.
+  // load(id) → promise of a gear model, plane() → a copy of the drop's plane (or null while it loads) }.
   constructor(gltf, gear, id, name) {
     this.id = id;
     this.c = new Character(gltf, { gun: gear.gun, quality: 'low', ...gear.look });
@@ -41,6 +44,8 @@ export class RemotePlayer {
     this.alive = true;
     // What they wear, fitted to their body when it changes; the models load once and are shared.
     this.load = gear.load;
+    this.makePlane = gear.plane;
+    this.plane = null; // their plane, while they're in it
     this.wearer = createWearer(this.c, gear.body ?? 'cyborg');
     this.want = { helmet: null, armor: null };
     this.c.play('idle');
@@ -70,11 +75,17 @@ export class RemotePlayer {
       const r = this.c.root;
       r.position.set(s.x, s.y, s.z);
       r.rotation.y = s.f;
-      r.visible = s.sky !== 1; // (in the plane: not seen)
+      r.visible = s.sky !== 1; // (in the plane: not seen; the plane is)
+      this._planeAt(s);
+      // Falling: face down, or head first in the dive (the clip says which); not in the landing roll.
+      this.c.skyPose = s.alive && s.sky === 2 && (s.c === 'skydive' || s.c === 'skydive_2' || s.c === 'jump_loop') ? (s.c === 'skydive_2' ? 2 : 1) : 0;
       if (!s.alive) {
         if (this.alive) { this.alive = false; this.c.play('death_from_the_front', { once: true, fade: 0.2 }); this.clip = null; }
       } else {
         if (!this.alive) { this.alive = true; this.clip = null; }
+        // Empty hands (in the drop, or no gun picked up yet): the gun goes, the arms hang; back when they have one.
+        if (!s.g && this.c.rifleHand === 'right') this.c.holster(true);
+        else if (s.g && this.c.rifleHand === 'holster') this.c.holster(false);
         if (s.c !== this.clip && this.c.has(s.c)) {
           this.clip = s.c;
           this.c.play(s.c, { fade: 0.2, timeScale: clipScale(s.c) });
@@ -95,6 +106,21 @@ export class RemotePlayer {
     this.c.update(dt);
   }
 
+  // Their plane: shown while they sit in it (over their seat, nose along f), gone once they jump.
+  _planeAt(s) {
+    if (s.sky !== 1 || !s.alive) { if (this.plane) this.plane.visible = false; return; }
+    if (!this.plane) {
+      this.plane = this.makePlane?.() ?? null;
+      if (!this.plane) return;
+      this.c.root.parent?.add(this.plane);
+    }
+    const t = performance.now() / 1000;
+    this.plane.visible = true;
+    this.plane.position.set(s.x, s.y + DROP.plane * 0.08, s.z);
+    this.plane.rotation.set(Math.sin(t * 0.9) * 0.02, s.f, Math.sin(t * 0.5) * 0.04, 'YXZ');
+    for (const f of this.plane.userData.flames ?? []) f.scale.z = 1 + (Math.random() - 0.5) * 0.25; // (flickering)
+  }
+
   // Your shot from `from` along dir (Vector3s), within max: { t, head } or null.
   hitTest(from, dir, max) {
     if (!this.alive || !this.state) return null;
@@ -105,6 +131,7 @@ export class RemotePlayer {
   dispose(scene) {
     this.gone = true;
     scene.remove(this.c.root);
+    if (this.plane) this.plane.removeFromParent();
     this.tag.material.map.dispose(); this.tag.material.dispose();
   }
 }

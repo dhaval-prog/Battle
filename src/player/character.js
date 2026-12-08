@@ -39,6 +39,9 @@ const TWIST_SHARE = 0.6; // how much of the hand's twist the forearm takes (a re
 // Joint limits for the arm IK: the arm never reaches out quite straight (a locked elbow snaps), and the
 // elbow never folds tighter than this (the forearm would go into the upper arm).
 const REACH = 0.985, ELBOW_MIN = 32 * DEG;
+// Empty hands hanging at rest (_hangArms): how far the hand reaches (of the arm's length: a little bent at the
+// elbow), out from the shoulder (of the arm's length, plus `hips` of the hip joints' width) and forward.
+const HANG = { reach: 0.94, out: 0.12, hips: 0.12, fwd: 0.06 };
 // Falling (character._updateFall): the legs' weight from `from` to `to` seconds coming down; how far down they
 // reach (of their length), how far apart (m), how far one foot is ahead of the other and both ahead of the hips.
 const FALL_LEGS = { from: 0.08, to: 0.4, w: 0.85, reach: 0.9, wide: 0.07, split: 0.09, ahead: 0.04 };
@@ -205,7 +208,6 @@ export class Character {
 
     // ---- procedural state (set by the controller / game each frame) ----
     this.aimDir = null; // world direction to the crosshair target, or null
-    this.slidePose = 0; // the slide's pose 0..1 (_slideLate, set by the controller)
     this.aimTarget = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // wanted weights 0..1
     this.aimW = { yaw: 0, pitch: 0, ik: 0, head: 0 }; // smoothed
     this.stanceTarget = 0; // extra yaw of the legs (radians)
@@ -625,7 +627,6 @@ export class Character {
     this._updateLand();
     this._spreadTwist();
     this._skyLate();
-    this._slideLate();
 
     this._sinceFlash = (this._sinceFlash ?? 9) + dt;
     if (this.flashTime > 0) {
@@ -743,34 +744,6 @@ export class Character {
     this._skyArms(S.fall, S.dive);
     if (Math.abs(S.bank) > 0.02) this._skyTurn(S.bank * S.fall);
     this._buffet(S.fall * (0.35 + 0.65 * S.dive));
-  }
-
-  // The slide (slidePose 0..1, from the controller): feet first along the ground, the hips down low, the back
-  // leaned well back, the leading leg out straight ahead, the other folded under it, the free hand trailing on
-  // the floor behind and the gun hand held up in front. Over whatever the clip has (crouching), last in the frame.
-  _slideLate() {
-    const w = this.slidePose;
-    if (!(w > 0.01)) return;
-    const B = this.bones, [lead, tuck] = this._legs;
-    this.model.updateMatrixWorld(true);
-    // Hips down to about 0.3 m over the ground.
-    const s = this.root.scale.y || 1, hy = (B.Hips.getWorldPosition(_b1).y - this.root.position.y) / s;
-    this.model.position.y += (0.3 / s - hy) * w;
-    this.model.updateMatrixWorld(true);
-    if (B.Spine && B.Neck) this._pointBone(B.Spine, B.Neck, _v1.set(0, 0.62, -0.78), w);
-    if (B.Head) this._pointBone(B.Neck ?? B.Head, B.Head, _v1.set(0, 0.8, 0.6), w);
-    if (lead) {
-      this._pointBone(lead.up, lead.knee, _v1.set(0.1, -0.25, 1), w);
-      this._pointBone(lead.knee, lead.foot, _v1.set(0.05, -0.3, 1), w);
-    }
-    if (tuck) {
-      this._pointBone(tuck.up, tuck.knee, _v1.set(-0.22, -0.45, 0.85), w);
-      this._pointBone(tuck.knee, tuck.foot, _v1.set(-0.12, -0.08, -1), w);
-    }
-    this._pointBone(B.LeftArm, B.LeftForeArm, _v1.set(0.55, -0.6, -0.55), w);
-    this._pointBone(B.LeftForeArm, B.LeftHand, _v1.set(0.2, -0.9, -0.3), w);
-    this._pointBone(B.RightArm, B.RightForeArm, _v1.set(-0.35, -0.05, 0.95), w * 0.7);
-    this._pointBone(B.RightForeArm, B.RightHand, _v1.set(-0.1, 0.35, 0.95), w * 0.7);
   }
 
   // Skydiving arms (the "box" position), over whatever the clip has, also head first: both arms out to the
@@ -1514,10 +1487,31 @@ export class Character {
     this._freeArms = damp(this._freeArms ?? 0, FREE_ARMS.has(this.currentName) || (this.armsRun && this.currentName === ARMS_RUN.legs) ? 1 : 0, 8, dt);
     k *= 1 - this._freeArms;
     if (this.handsBusy || k < 0.005) return;
-    const P = (v, out) => spine.localToWorld(out.copy(v).divideScalar(sc));
-    const Dir = (v, out) => out.copy(v).transformDirection(spine.matrixWorld);
-    this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, P(BAND.leftRest, _b2), Dir(BAND.leftRestPole, _b3).normalize(), k);
-    this._armIK(this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand, P(_b4.copy(BAND.leftRest).multiply(_b5.set(-1, 1, 1)), _b6), Dir(_b7.copy(BAND.leftRestPole).multiply(_b5.set(-1, 1, 1)), _b8).normalize(), k);
+    this._hangArms(k);
+  }
+  // Empty hands at rest: each arm hangs from its shoulder (straight down, whatever the spine does), a little
+  // out from the body so it clears the chest, hips and thighs (wider on a bulky body: HANG.out of the hips'
+  // width beyond the shoulder line), the elbow a touch bent and pointing back, the hand by the side of the
+  // thigh. Measured from the body each frame (shoulders, arm length, hips), so it fits every character.
+  _hangArms(k) {
+    const B = this.bones;
+    // The body's own axes: down along the spine (neck to hips: straight down standing, along the body lying
+    // down), forward (out of the chest) square to it and to the shoulders.
+    const body = _b1.subVectors(B.Hips.getWorldPosition(_b1), (B.Neck ?? B.Spine2).getWorldPosition(_b2)).normalize();
+    const left = _b3.subVectors(B.LeftArm.getWorldPosition(_b3), B.RightArm.getWorldPosition(_b4));
+    const fwd = _b2.crossVectors(body, left).normalize();
+    const hipW = B.LeftUpLeg && B.RightUpLeg ? B.LeftUpLeg.getWorldPosition(_b3).distanceTo(B.RightUpLeg.getWorldPosition(_b4)) : 0;
+    for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
+      const A = B[side + 'Arm'], F = B[side + 'ForeArm'], H = B[side + 'Hand'];
+      if (!A || !F || !H) continue;
+      const sh = A.getWorldPosition(_b5), len = sh.distanceTo(F.getWorldPosition(_b6)) + F.getWorldPosition(_b6).distanceTo(H.getWorldPosition(_b7));
+      const out = _b8.crossVectors(fwd, body).multiplyScalar(sx); // (the body's left, times sx: out to this side)
+      const away = HANG.out * len + HANG.hips * hipW;
+      const down = Math.sqrt(Math.max(0, (HANG.reach * len) ** 2 - away * away - (HANG.fwd * len) ** 2));
+      const t = _b9.copy(sh).addScaledVector(out, away).addScaledVector(fwd, HANG.fwd * len).addScaledVector(body, down);
+      const pole = _b6.copy(fwd).multiplyScalar(-1).addScaledVector(out, 0.35).normalize();
+      this._armIK(A, F, H, t, pole, k, 1, ELBOW_MIN);
+    }
   }
   // Where the rifle sits in the right hand, in the upper spine's frame.
   _rifleInHandPose() {
@@ -1655,7 +1649,7 @@ export class Character {
     if (this._dipAt && hips.position.equals(this._dipAt)) hips.position.sub(this._dipBy);
     this._dipAt = null;
     const dip = Math.min(LAND.max, Math.max(0, -this._land) * LAND.depth) * (this._landMoving ? LAND.moving : 1);
-    if (dip < 0.004 || this.prone || this.climbPose || (this._climbW ?? 0) > 0.05 || this.slidePose > 0 || (this._fallW ?? 0) > 0.05) return;
+    if (dip < 0.004 || this.prone || this.climbPose || (this._climbW ?? 0) > 0.05 || (this._fallW ?? 0) > 0.05) return;
     this.model.updateMatrixWorld(true);
     const feet = [B.LeftFoot, B.RightFoot].map((f, i) => f?.getWorldPosition(_ld.feet[i]));
     const before = _ld.a.copy(hips.position), h = hips.getWorldPosition(_ld.h);
