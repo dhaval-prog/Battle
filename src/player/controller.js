@@ -80,6 +80,8 @@ const LADDER_SPEED = 1.3; // m/s up or down a ladder
 // The ascenders (world/ascender.js): hands this far above the feet, hanging this far behind the cable; up at up
 // to `up` m/s (gathering speed at `acc`, easing at the top), down at up to `down`; the swing off onto the
 // platform and back over its edge onto the cable take `off` and `onto` s.
+// The ascender's ride, up and down (_startAscend): the clip it hangs in (public/models/zip.glb).
+const ZIP_CLIP = 'rope_hang';
 const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5, pull: 0.24 };
 // (pull: going up, the hands come this much nearer the feet at full speed, the elbows bent: the body pulled up
 // to the clamp, not hanging off straight arms.)
@@ -787,7 +789,9 @@ export class PlayerController {
     this.vy = 0;
     this.facing = Math.atan2(a.dir.x, a.dir.z);
     this._drawAfter = this.c.armed && this.c.holster(true); // (both hands on the cable)
-    this.c.play('idle', { fade: 0.15 }); // (upright: the hands and legs are placed on it)
+    // Hanging off the cable: the 'Rope Hang Idle' clip (ZIP_CLIP) under the hands on it, else upright (the hands and
+    // legs placed on it).
+    this.c.play(this.c.has(ZIP_CLIP) ? ZIP_CLIP : 'idle', { fade: 0.2 });
     this.onAscend?.(down ? 'down' : 'grab');
   }
 

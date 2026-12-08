@@ -32,7 +32,7 @@ const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 const _sq = { p: new THREE.Quaternion(), l: new THREE.Quaternion() };
 const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
-const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', WALL_CLIMB.name]);
+const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', WALL_CLIMB.name, 'rope_hang']);
 // (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
 // Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
 // stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
@@ -1936,9 +1936,12 @@ export class Character {
       // and the knees giving as it comes (`near`: the metres left).
       const speed = Math.min(1, Math.abs(a.v) / 6), upK = (a.pull ?? 0) * w;
       const downK = a.phase === 'down' ? speed * w : 0, land = a.phase === 'down' ? smooth(ASC_POSE.landAt, 0, a.near ?? 9) * w : 0;
-      const lean = (-ASC_POSE.chestIn * upK + ASC_POSE.backOut * downK) * DEG;
+      // (Under the rope hang clip, rope_hang: its own hanging body and legs; the hands still put on the cable, and
+      // the legs still reaching for the floor coming down onto it.)
+      const cw = this.currentName === 'rope_hang' ? (this.actions.rope_hang?.getEffectiveWeight() ?? 0) : 0;
+      const lean = (-ASC_POSE.chestIn * upK + ASC_POSE.backOut * downK) * DEG * (1 - cw);
       if (Math.abs(lean) > 1e-4) for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, lean * share));
-      const nod = (-ASC_POSE.lookUp * upK + ASC_POSE.lookDown * downK) * DEG;
+      const nod = (-ASC_POSE.lookUp * upK + ASC_POSE.lookDown * downK) * DEG * (1 - cw);
       if (Math.abs(nod) > 1e-4) for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -nod * share));
       this.model.updateMatrixWorld(true);
       for (const [sd, A, F, H, dy] of [[1, B.RightArm, B.RightForeArm, B.RightHand, -0.13], [-1, B.LeftArm, B.LeftForeArm, B.LeftHand, -0.36]]) {
@@ -1951,7 +1954,7 @@ export class Character {
         const lift = 0.1 + speed * 0.03 + ASC_POSE.tuck * upK - ASC_POSE.reach * downK + ASC_POSE.landBend * land;
         const t = _cl.t.copy(root).addScaledVector(side, sd * (0.075 + 0.03 * land)).addScaledVector(a.dir, fwd).setY(root.y + lift);
         const pole = _cl.pole.copy(a.dir).addScaledVector(up, 0.3).normalize();
-        this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
+        this._armIK(U, L, F, t, pole, w * (1 - cw * (1 - land)), CLIMB_REACH, CLIMB_FOLD);
       }
     }
     // Caught on a ledge out of a jump (the controller's _updateHang): c: { edge, dir, top, grip (hands on: 0..1),
