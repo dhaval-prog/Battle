@@ -92,8 +92,8 @@ const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, 
 // (the head in towards the wall, the feet out from it; the legs going on in line with the back, not bent at the
 // hips), less as it pulls up; the spine's lean in (deg) hanging, more pulling up, more over the top; the head up
 // at the edge (deg); the legs' swing (m).
-const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0.3, lean: 48, nod: 30 } };
-// (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the way to it, the chest
+const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0, lean: 58, nod: 34 } };
+// (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the bend forward, the chest
 // tips this much further forward (deg) and the head nods down (deg), into the roll.)
 // The hands on the edge (_hangPose; where each goes: the controller's HANG). reachT (s): each hand's last bit to
 // the edge; settle, settleT: how far (m) and how long it gives as the weight comes on; hookUp: the wrist this
