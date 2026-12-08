@@ -31,7 +31,7 @@ const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 const _sq = { p: new THREE.Quaternion(), l: new THREE.Quaternion() };
 const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
-const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump']);
+const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push']);
 // (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
 // Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
 // stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
@@ -1983,9 +1983,12 @@ export class Character {
     // Square and straight first: the idle clip under the hang stands with the hips cocked to one side and the spine
     // curving back over them (a standing pose); hanging there's no weight on the feet, so the hips and spine are put
     // back as in the bind pose (upright, square to the wall, no side bend or twist).
-    this._squareSpine(W * stand);
+    // (Under the hang clip, hang_push: its own hanging body and legs, so none of the squaring and the tilt, and its
+    // legs until the knee comes up onto the top.)
+    const cw = this.currentName === 'hang_push' ? (this.actions.hang_push?.getEffectiveWeight() ?? 0) : 0;
+    this._squareSpine(W * stand * (1 - cw));
     // The whole body tilted back, one straight line (about the hips: the arms' IK puts the hands back on the edge).
-    const tilt = HANG_POSE.tilt * (1 - h.lift) * stand * W * DG;
+    const tilt = HANG_POSE.tilt * (1 - h.lift) * stand * W * DG * (1 - cw);
     if (tilt > 1e-4 && B.Hips) rotateWorld(B.Hips, _q1.setFromAxisAngle(side, -tilt));
     // The chest in over the edge as it comes up (and up straight again standing); the head up at the edge.
     const R = HANG_POSE.roll, tip = smooth(R.from, 1, h.roll ?? 0); // (tipping forward into a roll over the top)
@@ -2038,7 +2041,7 @@ export class Character {
       this._curlHand(nm, curl, w * (1 - 0.6 * rel));
     }
     // The legs.
-    const lw = W * stand;
+    const lw = W * stand * (1 - cw * (1 - smooth(0, 0.6, h.over)));
     if (lw < 0.01) return;
     this.model.updateMatrixWorld(true);
     const sway = HANG_POSE.sway * Math.sin(h.t * 7.5) * Math.exp(-h.t * 1.5) * (1 - h.lift);

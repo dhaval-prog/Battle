@@ -106,7 +106,10 @@ const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22,
 // to `to` (the feet touching down), timed from the take-off to the landing (from the height and the fall), so it
 // lands as the body does; eased in over `fade` s from the sprint. Its own rise and fall of the hips is taken out
 // (character.js): the jump itself lifts the body.
-export const RUN_JUMP = { from: 0.42, to: 1.13, fade: 0.1 };
+export // Catching an edge (_startHang): the 'Hang and Push with Foot' clip under the hang (the hands still put on the edge
+// by the arms' IK): feet, about when (s) its feet are on the wall, crouched under the hands.
+const HANG_CLIP = { name: 'hang_push', feet: 0.62, fade: 0.1 };
+const RUN_JUMP = { from: 0.42, to: 1.13, fade: 0.1 };
 export const MANTLE_ROLL = { room: 1.5, flat: 0.12, at: 0.32, tip: 0.26, fwd: 0.14, rise: 0.2 };
 // The mantle as one flowing movement (_updateHang): how much each part of the posture starts before the last ends
 // (of the press's time: lift, the arms still bending as the press starts; over, the knee coming up before the press
@@ -578,6 +581,10 @@ export class PlayerController {
     // (Caught high, arms already bent: hardly a hang, and a shorter pull.)
     const m = this.move, high = smooth01((m.hangY - (l.top - reach)) / 0.5);
     m.hold = HANG.hold * (1 - 0.75 * high);
+    // With the hang clip (HANG_CLIP: hanging, the legs swinging back, the knees up and the feet onto the wall) the
+    // hold runs on to where its feet find the wall, the pull up then starting off them (caught high: sooner).
+    m.clip = c.has(HANG_CLIP.name);
+    if (m.clip) m.hold = Math.max(m.hold, (HANG_CLIP.feet - HANG.catch) * (1 - 0.6 * high));
     // Room on top to roll on over (MANTLE_ROLL): flat floor straight on from where it comes over, and how far.
     if (c.has(ROLL_CLIP.name)) {
       let room = 0;
@@ -594,7 +601,11 @@ export class PlayerController {
     this._fallT = 0; c.fallT = 0;
     // Both hands for the edge: the gun goes onto the back, and comes back once up.
     this._drawAfter = c.armed && c.holster(true);
-    c.play('idle', { fade: 0.15 });
+    if (m.clip) {
+      c.play(HANG_CLIP.name, { fade: HANG_CLIP.fade, once: true, restart: true });
+      // (caught high: on into it, past the long hang)
+      c.actions[HANG_CLIP.name].time = HANG_CLIP.feet * 0.6 * high;
+    } else c.play('idle', { fade: 0.15 });
     this.onClimb?.('hang');
   }
 
@@ -639,6 +650,8 @@ export class PlayerController {
     c.climbPose = { kind: 'hang', edge: m.edge, dir: m.dir, top: m.top, grip, lift, over, up, press, knee: m.knee, hands: m.hands, phase, t, roll: m.bend ?? 0 };
     // Each hand slapping onto the edge as it catches; the knee's side hand put down again further on.
     for (const hd of m.hands) if (!hd.hit && t >= hd.tc) { hd.hit = true; this.onHang?.('hand', hd.sd); }
+    // (The hang clip done with as the knee comes up onto the top: the stand-up from the standing clip again.)
+    if (m.clip && over >= 0.25) { m.clip = false; c.play('idle', { fade: 0.35 }); }
     if (!m.planted && over >= 0.5) { m.planted = true; this.onHang?.('plant', m.knee); }
     this.moveSpeed = 0;
     // Over the knee with room on top: tipped forward, on into a roll over the shoulder and up (MANTLE_ROLL).
