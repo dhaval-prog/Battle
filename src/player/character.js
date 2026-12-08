@@ -28,6 +28,7 @@ const SPINE_SHARE = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
+const _sq = { p: new THREE.Quaternion(), l: new THREE.Quaternion() };
 const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
 const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll']);
@@ -984,6 +985,29 @@ export class Character {
     rotateWorld(hand, _q1);
   }
 
+  // The hips and spine (not the head) turned towards their bind-pose rotations (upright and square to the way the
+  // body faces) by w: straightens a standing clip's lean and side bend.
+  _squareSpine(w) {
+    if (w < 0.005) return;
+    if (!this._spineRest) {
+      let mesh = null;
+      this.model.traverse((o) => { if (!mesh && o.isSkinnedMesh) mesh = o; });
+      this._spineRest = { mesh, bones: ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck'].filter((n) => this.bones[n]).map((n) => ({ b: this.bones[n], q: this._restWorldQuat(n) })) };
+    }
+    const { mesh, bones } = this._spineRest;
+    if (!mesh) return;
+    mesh.updateMatrixWorld(true);
+    const mq = mesh.getWorldQuaternion(_q2);
+    for (const { b, q } of bones) {
+      b.parent.updateMatrixWorld(true);
+      const want = _q3.copy(mq).multiply(q); // the bind pose's world rotation, as the body stands now
+      const pw = b.parent.getWorldQuaternion(_sq.p);
+      const local = _sq.l.copy(pw).invert().multiply(want);
+      b.quaternion.slerp(local, w);
+      b.updateMatrixWorld(true);
+    }
+  }
+
   // Turn a hand so its fingers point along `fing` and its palm faces `palm` (world), by weight w.
   _handTo(side, fing, palm, w) {
     const hand = this.bones[side + 'Hand'], m = this.model;
@@ -1868,6 +1892,10 @@ export class Character {
     const B = this.bones, root = this.root.position, up = _cl.up.set(0, 1, 0), DG = Math.PI / 180;
     const side = _cl.side.set(-h.dir.z, 0, h.dir.x); // the climber's right
     const stand = 1 - h.up;
+    // Square and straight first: the idle clip under the hang stands with the hips cocked to one side and the spine
+    // curving back over them (a standing pose); hanging there's no weight on the feet, so the hips and spine are put
+    // back as in the bind pose (upright, square to the wall, no side bend or twist).
+    this._squareSpine(W * stand);
     // The whole body tilted back, one straight line (about the hips: the arms' IK puts the hands back on the edge).
     const tilt = HANG_POSE.tilt * (1 - h.lift) * stand * W * DG;
     if (tilt > 1e-4 && B.Hips) rotateWorld(B.Hips, _q1.setFromAxisAngle(side, -tilt));
