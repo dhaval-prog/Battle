@@ -843,7 +843,6 @@ export class PlayerController {
           // into a roll (_startLandRoll), straight back into the sprint.
           this._airRun = this._gaitNow === 'sprint' && Math.hypot(inp.moveX, inp.moveY) > 0.5;
           c.play('jump_up', { fade: this._airRun ? 0.12 : 0.08, once: true, timeScale: this._airRun ? 1.6 : 1.4 });
-          this.onJump?.(this._airRun); // (the push-off sound: main.js)
         }
       }
     }

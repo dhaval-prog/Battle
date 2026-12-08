@@ -84,8 +84,7 @@ function buildGraph() {
   buffers.rollSlap = [0, 1, 2].map((i) => make(0.12, (d, sr) => rollSlap(d, sr, i)));
   buffers.rollSlide = [0, 1].map((i) => make(0.45, (d, sr) => rollSlide(d, sr, i)));
   buffers.gear = [0, 1, 2].map((i) => make(0.35, (d, sr) => gearRattle(d, sr, i)));
-  // The jump (pushing off) and coming down from it.
-  buffers.jump = [0, 1, 2].map((i) => make(0.4, (d, sr) => jumpOff(d, sr, i)));
+  // Coming down from a jump or a fall.
   buffers.land = [0, 1, 2].map((i) => make(0.5, (d, sr) => landHit(d, sr, i)));
   buffers.huff = [0, 1].map((i) => make(0.3, (d, sr) => huff(d, sr, i)));
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
@@ -547,31 +546,6 @@ function foleyStep(d, sr, kind, variant, sprint) {
     // The gear.
     for (const g of gear) s += knockAt(g, t);
     d[i] = softClip(s, 1.6) * (t > 0.25 ? Math.max(0, 1 - (t - 0.25) / 0.05) : 1);
-  }
-}
-// The jump: the boots pushing off (a hard scuff and a short thump), the body going up (the cloth whooshing and
-// the gear jumping on the vest), and a short breath of effort.
-function jumpOff(d, sr, variant) {
-  const rnd = seeded(401 + variant * 29);
-  const gear = knocks(4, 0.04, 0.24, 90, 220, 0.35, rnd);
-  const cloth = bandNoise((2 * Math.PI * 1200) / sr, 0.7);
-  const v1 = bandNoise((2 * Math.PI * (560 + variant * 50)) / sr, 0.5), v2 = bandNoise((2 * Math.PI * 1350) / sr, 0.6);
-  let lp = 0, hp = 0, prev = 0, ph = 0;
-  for (let i = 0; i < d.length; i++) {
-    const t = i / sr, n = rnd() * 2 - 1;
-    lp += (n - lp) * 0.07; hp = 0.75 * (hp + n - prev); prev = n;
-    ph += (2 * Math.PI * (55 + 90 * Math.exp(-t / 0.02))) / sr;
-    let s = Math.sin(ph) * Math.exp(-t / 0.06) * Math.min(1, t / 0.002) * 1.5; // (the push)
-    s += (hp * 0.5 + lp * 0.9) * Math.exp(-t / 0.035) * Math.min(1, t / 0.003); // (the soles scuffing off)
-    // The cloth whoosh, opening up as it goes.
-    const ce = Math.sin(Math.PI * Math.min(1, Math.max(0, t - 0.02) / 0.3)) ** 2;
-    s += cloth(n, (2 * Math.PI * (900 + 1800 * Math.min(1, t / 0.3))) / sr) * ce * 0.9;
-    for (const g of gear) s += knockAt(g, t);
-    // "Hup": a short voiced breath.
-    const ve = Math.min(1, Math.max(0, t - 0.015) / 0.02) * Math.exp(-Math.max(0, t - 0.06) / 0.05) * (t > 0.015 ? 1 : 0);
-    const glot = Math.sin(2 * Math.PI * (125 - 30 * t) * t) > 0.6 ? 1 : 0; // (a buzz under it)
-    s += (v1(n + glot * 0.5) * 0.5 + v2(n) * 0.2) * ve;
-    d[i] = softClip(s, 1.5);
   }
 }
 // Coming down from a jump or a fall: both boots slamming down a hair apart, a heavy low boom of the weight, the

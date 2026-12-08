@@ -901,7 +901,6 @@ Promise.all([
     // Coming down: the boots slamming down, the weight and the gear (the harder the further it fell).
     if (h > 0.3) play('land', { volume: Math.min(1, 0.4 + h * 0.22), rate: rand(0.94, 1.04) * (h > 2.5 ? 0.92 : 1), wet: 0.05, echo: 0.03 });
   };
-  ctl.onJump = (sprint) => play('jump', { volume: sprint ? 0.8 : 0.65, rate: rand(0.95, 1.06), wet: 0.04, echo: 0.02 });
   ctl.ascenders = ascenders; // (filled once the room is in)
   ctl.onAscend = (what) => {
     const at = hero.root.position;
