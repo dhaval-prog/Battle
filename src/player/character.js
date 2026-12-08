@@ -46,6 +46,12 @@ const TWIST_SHARE = 0.6; // how much of the hand's twist the forearm takes (a re
 const REACH = 0.985, ELBOW_MIN = 32 * DEG;
 // Empty hands hanging at rest (_hangArms): how far the hand reaches (of the arm's length: a little bent at the
 // elbow), out from the shoulder (of the arm's length, plus `hips` of the hip joints' width) and forward.
+// Standing still with empty hands (_hangArms): the arms up in an L, a loose guard. Each upper arm down by the
+// side, the elbow bent about square and pointing down, the forearm tilted up (tilt, deg above level) and closed in
+// towards the middle (close: of the arm's length, inward from the shoulder line), the hand a loose fist (curl),
+// the palm facing in. in (/s): how fast it comes and goes.
+const GUARD = { tilt: 55, close: 0.1, fwd: 0.42, out: 0.04, curl: 0.6, in: 6 };
+const _gd = { f: new THREE.Vector3(), n: new THREE.Vector3() };
 const HANG = { reach: 0.94, out: 0.12, hips: 0.12, fwd: 0.06, knee: [0.1, 0.06, 0.03] }; // knee: crouched, the hand ahead of / above / out from the knee (m)
 // Falling (character._updateFall): the legs' weight from `from` to `to` seconds coming down; how far down they
 // reach (of their length), how far apart (m), how far one foot is ahead of the other and both ahead of the hips.
@@ -57,7 +63,8 @@ const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split
 // bicycle in the air (each foot up and forward, down and back; each arm the other way round from its own side's
 // leg, as running). in (s): eased in from the take-off; rate: turns a second; w: how much; the legs (of their
 // length): the middle of each foot's circle below the hip (down) and ahead of it (fwd), its size forward-back (rf)
-// and up-down (ru), the feet apart (wide, m); the arms (m): the middle of each hand's circle below the shoulder
+// and up-down (ru), the feet apart (wide, m); the arms (of their length, so the whole arm swings round from the
+// shoulder to the wrist, the hand passing up in front and down and back behind): the middle of each hand's circle below the shoulder
 // (down), ahead (fwd) and out (out), its size (rf, ru), tipped up in front (tip: up per forward, so a hand comes
 // up as it swings forward and down going back); land (s): this long before touching down, the circles
 // ease into reaching for the ground (AIR_LEGS; the hands forward and down for the roll); out (/s): how fast it
@@ -65,7 +72,7 @@ const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split
 const AIR_CYCLE = {
   in: 0.12, rate: 2.3, w: 0.9,
   leg: { down: 0.7, fwd: 0.12, rf: 0.3, ru: 0.2, wide: 0.08 },
-  arm: { down: 0.3, fwd: 0.03, out: 0.07, rf: 0.27, ru: 0.13, tip: 0.45, w: 0.85 },
+  arm: { down: 0.45, fwd: 0.12, out: 0.1, rf: 0.5, ru: 0.42, tip: 0.25, w: 1 },
   land: 0.18, out: 14,
 };
 const _ld = { feet: [new THREE.Vector3(), new THREE.Vector3()], a: new THREE.Vector3(), h: new THREE.Vector3(), pole: new THREE.Vector3() };
@@ -1756,6 +1763,7 @@ export class Character {
     k *= 1 - this._freeArms;
     if (this.handsBusy || k < 0.005) return;
     this._crouchArms = damp(this._crouchArms ?? 0, /crouch/.test(this.currentName ?? '') ? 1 : 0, 8, dt);
+    this._guardArms = damp(this._guardArms ?? 0, this.currentName === 'idle' && !this.prone ? 1 : 0, GUARD.in, dt);
     this._hangArms(k);
   }
   // Empty hands at rest: each arm hangs from its shoulder (straight down, whatever the spine does), a little
@@ -1786,8 +1794,23 @@ export class Character {
         knee.x += Math.sin(ry) * HANG.knee[0] + out.x * HANG.knee[2]; knee.z += Math.cos(ry) * HANG.knee[0] + out.z * HANG.knee[2]; knee.y += HANG.knee[1];
         t.lerp(knee, cw);
       }
-      const pole = _b6.copy(fwd).multiplyScalar(-1).addScaledVector(out, 0.35 + 0.5 * cw).normalize();
+      // Standing still: up in the guard (GUARD), the elbow down by the side, the forearm up and in.
+      const gw = (this._guardArms ?? 0) * (1 - cw);
+      if (gw > 0.01) {
+        const tilt = GUARD.tilt * DEG, fore = 0.5 * len;
+        const g = _b7.copy(sh).addScaledVector(body, 0.5 * len - fore * Math.sin(tilt)).addScaledVector(fwd, GUARD.fwd * len)
+          .addScaledVector(out, (GUARD.out - GUARD.close) * len);
+        t.lerp(g, gw);
+      }
+      const pole = _b6.copy(fwd).multiplyScalar(-1 + 0.7 * gw).addScaledVector(out, 0.35 + 0.5 * cw - 0.1 * gw).addScaledVector(body, 1.2 * gw).normalize();
       this._armIK(A, F, H, t, pole, k, 1, ELBOW_MIN);
+      if (gw > 0.01) {
+        // The fist up and in along the forearm, the palm turned in to face the other.
+        const fing = _gd.f.subVectors(H.getWorldPosition(_b7), F.getWorldPosition(_b9)).normalize();
+        const palm = _gd.n.copy(out).multiplyScalar(-1);
+        this._handTo(side, fing, palm, k * gw);
+        this._curlHand(side, GUARD.curl, k * gw);
+      }
     }
   }
   // Where the rifle sits in the right hand, in the upper spine's frame.
@@ -2063,10 +2086,11 @@ export class Character {
       const R = A.arm;
       for (const [sd, S, E, H] of [[1, B.LeftArm, B.LeftForeArm, B.LeftHand], [-1, B.RightArm, B.RightForeArm, B.RightHand]]) {
         if (!S || !E || !H) continue;
-        const sh = S.getWorldPosition(_fl.hip);
+        const sh = S.getWorldPosition(_fl.hip), el = E.getWorldPosition(_fl.knee);
+        const len = sh.distanceTo(el) + el.distanceTo(H.getWorldPosition(_fl.foot)); // (the whole arm swings, from the shoulder)
         const ph = ph0 + (sd > 0 ? Math.PI : 0);
-        const t = _fl.t.copy(sh).addScaledVector(side, sd * R.out)
-          .addScaledVector(fwd, R.fwd + R.rf * Math.sin(ph)).addScaledVector(up, -R.down + R.ru * Math.cos(ph) + R.tip * R.rf * Math.sin(ph));
+        const t = _fl.t.copy(sh).addScaledVector(side, sd * R.out * len)
+          .addScaledVector(fwd, len * (R.fwd + R.rf * Math.sin(ph))).addScaledVector(up, len * (-R.down + R.ru * Math.cos(ph) + R.tip * R.rf * Math.sin(ph)));
         if (reach > 0) t.lerp(_fl.a.copy(sh).addScaledVector(side, sd * 0.1).addScaledVector(fwd, 0.4).addScaledVector(up, -0.3), reach);
         const pole = _fl.pole.copy(fwd).multiplyScalar(-0.7).addScaledVector(side, sd * 0.6).addScaledVector(up, -0.3).normalize();
         this._armIK(S, E, H, t, pole, w * R.w, CLIMB_REACH, CLIMB_FOLD);
