@@ -387,6 +387,8 @@ window.convertAnimPack = async ({ url, pick, packs = [{ url, pick }] }) => {
       for (const t of clip.tracks) {
         t.name = t.name.replace(/^mixamorig(?!1)/, 'mixamorig1');
         if (t.name.endsWith('.position') && pk.hips !== true) for (let i = 0; i < t.values.length; i++) t.values[i] *= pk.hips / restY;
+        // (center: the hips' way along the ground from where they start, not from the scene's middle)
+        if (t.name.endsWith('.position') && pk.center) { const x0 = t.values[0], z0 = t.values[2]; for (let i = 0; i < t.values.length; i += 3) { t.values[i] -= x0; t.values[i + 2] -= z0; } }
       }
       clip.optimize();
       anims.push(clip);

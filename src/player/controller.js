@@ -101,6 +101,12 @@ const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22,
 // at: of the way through the knee coming up (the hips about level with the edge, the chest over it) it stops
 // going up and bends forward from there instead: over `tip` s, the chest and head down, the body `fwd` m on over
 // the edge, then into the roll from that height (eased up onto the top over the roll's first `rise` s).
+// The running jump (a jump on the sprint): its own clip (public/models/jump.glb, `run_jump`: a Mixamo "Running
+// Jump", a leap and a land, twice), one leap of it played over the flight: from `from` (s, the push off the ground)
+// to `to` (the feet touching down), timed from the take-off to the landing (from the height and the fall), so it
+// lands as the body does; eased in over `fade` s from the sprint. Its own rise and fall of the hips is taken out
+// (character.js): the jump itself lifts the body.
+export const RUN_JUMP = { from: 0.42, to: 1.13, fade: 0.1 };
 export const MANTLE_ROLL = { room: 1.5, flat: 0.12, at: 0.32, tip: 0.26, fwd: 0.14, rise: 0.2 };
 // The mantle as one flowing movement (_updateHang): how much each part of the posture starts before the last ends
 // (of the press's time: lift, the arms still bending as the press starts; over, the knee coming up before the press
@@ -944,7 +950,8 @@ export class PlayerController {
           // On the sprint: a running jump (knees bent, pushed up, arms forward), running on in the air, and down
           // into a roll (_startLandRoll), straight back into the sprint.
           this._airRun = this._gaitNow === 'sprint' && Math.hypot(inp.moveX, inp.moveY) > 0.5;
-          c.play('jump_up', { fade: this._airRun ? 0.12 : 0.08, once: true, timeScale: this._airRun ? 1.6 : 1.4 });
+          if (this._airRun && c.has('run_jump')) { c.play('run_jump', { fade: RUN_JUMP.fade, timeScale: 0 }); c.actions.run_jump.time = RUN_JUMP.from; }
+          else c.play('jump_up', { fade: this._airRun ? 0.12 : 0.08, once: true, timeScale: this._airRun ? 1.6 : 1.4 });
         }
       }
     }
@@ -1101,6 +1108,9 @@ export class PlayerController {
         this._airT = (this._airT ?? 0) + dt; this.c.airT = this._airT;
         const hh = Math.max(0, root.position.y - floor);
         this.c.airLand = (this.vy + Math.sqrt(this.vy * this.vy + 2 * GRAVITY * hh)) / GRAVITY;
+        // The running jump's clip (RUN_JUMP), from its push off the ground to its feet touching down over the flight.
+        const rj = this.c.actions.run_jump;
+        if (rj && this.c.currentName === 'run_jump') rj.time = RUN_JUMP.from + (RUN_JUMP.to - RUN_JUMP.from) * Math.min(1, this._airT / Math.max(0.05, this._airT + this.c.airLand));
       }
       this.vy -= GRAVITY * dt;
       root.position.y += this.vy * dt;

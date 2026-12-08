@@ -31,7 +31,7 @@ const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 const _sq = { p: new THREE.Quaternion(), l: new THREE.Quaternion() };
 const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
-const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll']);
+const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump']);
 // (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
 // Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
 // stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
@@ -50,6 +50,16 @@ const REACH = 0.985, ELBOW_MIN = 32 * DEG;
 // side, the elbow bent about square and pointing down, the forearm tilted up (tilt, deg above level) and closed in
 // towards the middle (close: of the arm's length, inward from the shoulder line), the hand a loose fist (curl),
 // the palm facing in. in (/s): how fast it comes and goes.
+// The running jump's clip (run_jump): its leaps in the air, [from, to] (s), where the hips' height is put on a
+// straight line from where it leaves the ground to where it touches down (the jump itself lifts the body).
+const RUN_JUMP_LEAPS = [[0.45, 1.13], [1.33, 1.767]];
+function flatLeaps(t, leaps) {
+  const T = t.times, v = t.values, at = (x) => { let i = 0; while (i < T.length - 1 && T[i + 1] < x) i++; const u = T[i + 1] > T[i] ? Math.min(1, Math.max(0, (x - T[i]) / (T[i + 1] - T[i]))) : 0; return v[i * 3 + 1] + (v[(i + 1) * 3 + 1] - v[i * 3 + 1]) * u; };
+  for (const [a, b] of leaps) {
+    const ya = at(a), yb = at(Math.min(b, T[T.length - 1]));
+    for (let i = 0; i < T.length; i++) if (T[i] > a && T[i] < b) v[i * 3 + 1] = ya + (yb - ya) * (T[i] - a) / (b - a);
+  }
+}
 const GUARD = { tilt: 55, close: 0.1, fwd: 0.42, out: 0.04, curl: 0.6, in: 6 };
 const _gd = { f: new THREE.Vector3(), n: new THREE.Vector3() };
 const HANG = { reach: 0.94, out: 0.12, hips: 0.12, fwd: 0.06, knee: [0.1, 0.06, 0.03] }; // knee: crouched, the hand ahead of / above / out from the knee (m)
@@ -242,6 +252,9 @@ export class Character {
           const v = t.values;
           for (let i = 0; i < v.length; i += 3) { v[i] = v[0]; v[i + 2] = v[2]; }
         }
+        // (The running jump: its leaps' own rise and fall of the hips out, the jump lifts the body; the crouch
+        // into each push-off and landing kept.)
+        if (clip.name === 'run_jump' && /Hips\.position$/.test(t.name)) flatLeaps(t, RUN_JUMP_LEAPS);
       }
       this.clips[clip.name] = clip;
       this.actions[clip.name] = this.mixer.clipAction(clip);
@@ -613,6 +626,24 @@ export class Character {
     }
   }
 
+  // The running jump with a gun in the hands: the jump's own clip for the legs and hips, the upper body as the gun
+  // jump's (jump_loop: holding the gun), so it isn't swung about with the free arms.
+  _updateJumpGun(dt) {
+    const gun = this.armed && !this.rifleGone && !this.holstered && !this._rifleHidden;
+    this._jumpGunW = damp(this._jumpGunW ?? 0, gun && this.currentName === 'run_jump' ? 1 : 0, 30, dt);
+    if (this._jumpGunW < 0.005) return;
+    const u = this._jumpGunU ?? (this._jumpGunU = this._upperClip('jump_loop'));
+    if (!u) return;
+    if (!this._jumpGunA) { this._jumpGunMixer = new THREE.AnimationMixer(this.model); this._jumpGunA = this._jumpGunMixer.clipAction(u.clip); this._jumpGunA.play(); }
+    const w = this._jumpGunW, hips = this.bones.Hips, spine = this.bones.Spine;
+    for (let i = 0; i < u.bones.length; i++) u.saved[i].copy(u.bones[i].quaternion);
+    _hipsLegs.copy(hips.quaternion);
+    this._jumpGunMixer.update(dt);
+    if (spine) spine.quaternion.premultiply(hips.quaternion).premultiply(_upQ.copy(_hipsLegs).invert());
+    hips.quaternion.copy(_hipsLegs);
+    for (let i = 0; i < u.bones.length; i++) { const q = u.bones[i].quaternion; _upQ.copy(q); q.copy(u.saved[i]).slerp(_upQ, w); }
+  }
+
   _updateUpper(dt) {
     const u = this.upper;
     if (!u) return;
@@ -651,6 +682,7 @@ export class Character {
     this._applyBlend(dt);
     this.mixer.update(dt);
     this._updateArmsRun(dt);
+    this._updateJumpGun(dt);
     this._updateUpper(dt);
     this._fixLegs(dt);
     this._skyBody(dt);
@@ -2053,7 +2085,7 @@ export class Character {
   _updateFall(dt) {
     if (this._airCycle(dt)) return;
     const P = this.airRun ? AIR_LEGS : FALL_LEGS;
-    const want = this.fallT > 0 ? smooth(P.from, P.to, this.fallT) * P.w : 0;
+    const want = this.fallT > 0 && this.currentName !== 'run_jump' ? smooth(P.from, P.to, this.fallT) * P.w : 0;
     this._fallW = damp(this._fallW ?? 0, want, 10, dt);
     if (this._fallW < 0.01 || this.climbPose) return;
     const B = this.bones, w = this._fallW, ry = this.root.rotation.y;
@@ -2072,7 +2104,7 @@ export class Character {
   // The arms and legs cycling in the air on a running jump (AIR_CYCLE), then coming round to meet the ground.
   // true while it has the legs (the plain fall's reach is not done on top).
   _airCycle(dt) {
-    const A = AIR_CYCLE, on = this.airRun && (this.airT ?? 0) > 0 && !this.climbPose;
+    const A = AIR_CYCLE, on = this.airRun && (this.airT ?? 0) > 0 && !this.climbPose && this.currentName !== 'run_jump'; // (the running jump's own clip does it all)
     if (on) { this._cyc ??= { t: 0, land: 1 }; this._cyc.t = this.airT; this._cyc.land = this.airLand ?? 1; this._cycW = smooth(0, A.in, this.airT) * A.w; }
     else this._cycW = Math.max(0, (this._cycW ?? 0) - A.out * dt * (this._cycW ?? 0) - dt * 2);
     const w = this._cycW;

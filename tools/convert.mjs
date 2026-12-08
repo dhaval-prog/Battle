@@ -116,6 +116,13 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/roll.glb', buf);
   console.log('wrote public/models/roll.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'jump') {
+  // Jumping on the sprint: a Mixamo "Running Jump" (Running_Jump.fbx, put at raw/jump/running_jump.fbx), its
+  // hips' moves kept (the game takes their way forward off, keeps their height): public/models/jump.glb.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/jump/running_jump.fbx', pick: { 'mixamo.com': 'run_jump' }, hips: 102.55, center: true }] });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/jump.glb', buf);
+  console.log('wrote public/models/jump.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'unarmed') {
   // Running with nothing in the hands (a Mixamo "Running" FBX at raw/anims2/running.fbx, 6 m/s, hips kept):
   // public/models/unarmed.glb, played when no gun is held.
