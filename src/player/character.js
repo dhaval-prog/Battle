@@ -66,9 +66,9 @@ const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split
 // and up-down (ru), the feet apart (wide, m); the arms (hands free): one swing over the whole jump, timed from
 // the take-off to the landing (p, from the height and the fall), each arm through its keys (lead, trail):
 //  1. launch and upward reach: the lead arm slightly back (-15) and the other bent forward, both a little out (10);
-//  2. apex: the lead arm reaching forward and up 45 above level, nearly straight, the hand open, the other back and
-//     down, both out to the sides (30) for balance;
-//  3. downward swing: the lead arm sweeping 165 down and back past the hip and out (40), the other forward and out;
+//  2. apex: the lead arm reaching forward to about shoulder height, the other back and down, both a little out
+//     for balance;
+//  3. downward swing: the lead arm coming down and back past the hip, the other forward;
 //  4. before landing: both 15 forward and 10 out, settled for the ground.
 // Coming into it from the jump's own arms over `ease` s; the chest turned with the arms (twist: deg, the lead
 // arm's shoulder forward with it), the shoulder up with the arm overhead (shrug: deg); the hands trailing the way
@@ -82,10 +82,10 @@ const AIR_CYCLE = {
     // Over the jump, p from 0 (the take-off) to 1 (touching down): [p, forward (deg from straight down; - behind),
     // out to the side (deg, as seen from behind), the elbow's inside angle (deg), the hand closed (0 open .. 1 a fist)],
     // for the arm that reaches forward at the top (lead: the left) and the other (trail: the right).
-    // Each hand goes round clockwise seen from the right: up near the body with the elbow bent, down (or back) with
-    // the arm long.
-    lead: [[0, -15, 10, 150, 0.8], [0.16, -12, 12, 150, 0.7], [0.24, -5, 15, 70, 0.85], [0.33, 80, 20, 70, 0.8], [0.44, 135, 30, 168, 0.15], [0.72, -30, 40, 150, 0.5], [1, 15, 10, 150, 0.6]],
-    trail: [[0, 45, 10, 90, 0.9], [0.16, 35, 12, 100, 0.85], [0.42, -40, 30, 150, 0.6], [0.72, 25, 35, 95, 0.6], [1, 15, 10, 150, 0.6]],
+    // Each hand goes round anticlockwise seen from the right: up (or forward) with the arm long, down (or back) near
+    // the body with the elbow bent.
+    lead: [[0, -15, 8, 150, 0.8], [0.16, -10, 8, 150, 0.75], [0.32, 50, 10, 160, 0.65], [0.46, 95, 15, 150, 0.6], [0.6, 55, 15, 95, 0.7], [0.76, -20, 15, 115, 0.7], [1, 15, 8, 150, 0.7]],
+    trail: [[0, 40, 8, 95, 0.85], [0.16, 30, 8, 100, 0.8], [0.44, -30, 12, 90, 0.75], [0.74, 15, 15, 155, 0.7], [1, 15, 8, 150, 0.7]],
   },
   land: 0.18, out: 14,
 };
