@@ -97,9 +97,11 @@ const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22,
 //     after the first; seat (m): the most a hand's own spot may be off the edge's height (else the edge's).
 // Up over an edge with room on top: at the end of the knee the body and head tip forward (character.js
 // HANG_POSE.roll), and it rolls forward over the shoulder onto the top and up (no standing straight up first).
-// room (m): flat floor needed past where it comes over (within `flat` of the top's height); else it stands. at: of
-// the way through the knee it goes into the roll (still low, the chest over the edge: not up straight first).
-export const MANTLE_ROLL = { room: 1.5, flat: 0.12, at: 0.7 };
+// room (m): flat floor needed past where it comes over (within `flat` of the top's height); else it stands.
+// at: of the way through the knee coming up (the hips about level with the edge, the chest over it) it stops
+// going up and bends forward from there instead: over `tip` s, the chest and head down, the body `fwd` m on over
+// the edge, then into the roll from that height (eased up onto the top over the roll's first `rise` s).
+export const MANTLE_ROLL = { room: 1.5, flat: 0.12, at: 0.32, tip: 0.26, fwd: 0.14, rise: 0.2 };
 export const HANG = {
   reach: 2.2, low: 1.2, d: 0.62, face: 0.3, room: 1.2, depth: 0.5, catch: 0.16, hold: 0.32, pull: 0.5, press: 0.16, knee: 0.42, stand: 0.32,
   hands: 0.23, pressHands: 0.18, hook: -0.015, pressIn: 0.09, plant: 0.26, stagger: 0.1, seat: 0.12,
@@ -304,9 +306,10 @@ export class PlayerController {
 
   // Up over an edge (_updateHang, MANTLE_ROLL): tipped forward over the knee onto the hands, rolling on over the
   // shoulder onto the top, `dist` m, and up (the stick held: straight on into the run).
-  _startMantleRoll(dist) {
-    const c = this.c, kind = 'mantle', dir = 'f', way = this.facing, len = DODGE.mantle.f[0];
-    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0, carry: SPEED.run };
+  _startMantleRoll(dist, low) {
+    const c = this.c, kind = 'mantle', dir = 'f', way = this.facing, len = DODGE.mantle.f[0], p = c.root.position;
+    const floor = this.solids ? this.solids.groundAt(p.x, p.z, p.y + 1) : p.y;
+    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0, carry: SPEED.run, below: Math.max(0, floor - low) };
     c.play(ROLL_CLIP.name, { fade: 0.14, once: true, restart: true, timeScale: 0 });
     if (c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = ROLL_CLIP.mantle.from;
     c.rollPose = { kind, dir, u: 0, clip: true };
@@ -339,7 +342,8 @@ export class PlayerController {
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(d.way) * step, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(d.way) * step, -this.bounds, this.bounds);
     this.solids?.push(root.position, true, true);
-    if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3);
+    if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3 + (d.below ?? 0));
+    if (d.below) root.position.y -= d.below * (1 - smooth01(d.t / MANTLE_ROLL.rise)); // (rolling up onto the top from below its edge)
     root.rotation.y = this.facing;
     c.rollPose.u = u;
     if (d.clip && c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = rollClipTime(d.kind, u);
@@ -592,12 +596,15 @@ export class PlayerController {
       p.y = m.top - 0.95 + 0.13 * e;
     } else if (t < t4) { // a knee onto the top, and the body forward over the edge on the hands
       phase = 'knee';
-      const u = (t - tp) / H.knee, e = u * u * (3 - 2 * u);
+      // (rolling on over the top: no higher than `at` of the way, then bending forward there: MANTLE_ROLL)
+      const R = MANTLE_ROLL, u = m.roll ? Math.min(R.at, (t - tp) / H.knee) : (t - tp) / H.knee, e = u * u * (3 - 2 * u);
+      if (m.roll) m.bend = Math.min(1, Math.max(0, (t - tp - R.at * H.knee) / R.tip));
       lift = 1; over = e; press = 1;
       const bx = m.at.x + m.dir.x * 0.13, bz = m.at.z + m.dir.z * 0.13;
       const fx = m.edge.x + m.dir.x * 0.12, fz = m.edge.z + m.dir.z * 0.12;
       p.x = bx + (fx - bx) * e; p.z = bz + (fz - bz) * e;
       p.y = m.top - 0.82 + 0.82 * Math.sin(e * Math.PI / 2);
+      if (m.bend) { const b = smooth01(m.bend); p.x += m.dir.x * R.fwd * b; p.z += m.dir.z * R.fwd * b; }
     } else { // up on the feet and away from the edge, the hands off it
       phase = 'stand';
       const u = Math.min(1, (t - t4) / H.stand), e = u * u * (3 - 2 * u);
@@ -606,20 +613,20 @@ export class PlayerController {
       p.x = fx + (m.to.x - fx) * e; p.z = fz + (m.to.z - fz) * e;
       p.y = m.top;
     }
-    c.climbPose = { kind: 'hang', edge: m.edge, dir: m.dir, top: m.top, grip, lift, over, up, press, knee: m.knee, hands: m.hands, phase, t, roll: m.roll ? Math.min(1, over / MANTLE_ROLL.at) : 0 };
+    c.climbPose = { kind: 'hang', edge: m.edge, dir: m.dir, top: m.top, grip, lift, over, up, press, knee: m.knee, hands: m.hands, phase, t, roll: m.bend ?? 0 };
     // Each hand slapping onto the edge as it catches; the knee's side hand put down again further on.
     for (const hd of m.hands) if (!hd.hit && t >= hd.tc) { hd.hit = true; this.onHang?.('hand', hd.sd); }
     if (!m.planted && over >= 0.5) { m.planted = true; this.onHang?.('plant', m.knee); }
     this.moveSpeed = 0;
     // Over the knee with room on top: tipped forward, on into a roll over the shoulder and up (MANTLE_ROLL).
-    if (m.roll && t >= tp + MANTLE_ROLL.at * H.knee) {
-      p.y = this.solids ? this.solids.groundAt(p.x, p.z, p.y + STEP_UP) : m.top;
+    if (m.roll && m.bend >= 1) {
+      const low = p.y;
       c.climbPose = null;
       this._jumped = false;
       const draw = this._drawAfter; this._drawAfter = false;
       this._endMove();
       this._drawAfter = draw; // (the gun back once up out of the roll)
-      this._startMantleRoll(m.roll);
+      this._startMantleRoll(m.roll, low);
       return false;
     }
     if (t < t5) return true;
