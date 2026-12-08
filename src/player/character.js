@@ -63,16 +63,17 @@ const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split
 // bicycle in the air (each foot up and forward, down and back; each arm the other way round from its own side's
 // leg, as running). in (s): eased in from the take-off; rate: turns a second; w: how much; the legs (of their
 // length): the middle of each foot's circle below the hip (down) and ahead of it (fwd), its size forward-back (rf)
-// and up-down (ru), the feet apart (wide, m); the arms (of their length, so the whole arm swings round from the
-// shoulder to the wrist, the hand passing up in front and down and back behind): the middle of each hand's circle below the shoulder
-// (down), ahead (fwd) and out (out), its size (rf, ru), tipped up in front (tip: up per forward, so a hand comes
-// up as it swings forward and down going back); land (s): this long before touching down, the circles
-// ease into reaching for the ground (AIR_LEGS; the hands forward and down for the roll); out (/s): how fast it
-// lets go once down.
+// and up-down (ru), the feet apart (wide, m); the arms: each whole arm, shoulder to wrist, swings round from the
+// shoulder through `arc` degrees, from straight down to up above the shoulder in front and back down (143 set
+// shows as about 135, the shoulders moving with the clip), round a loop: going up nearly straight (the hand
+// `reach` of the arm's length from the shoulder), coming down with the elbow bent (`bend`), so it's a circle, not
+// a pendulum; out: the hands out to the sides (of the arm's length); land (s): this long before touching down,
+// the circles ease into reaching for the ground (AIR_LEGS; the hands forward and down for the roll); out (/s):
+// how fast it lets go once down.
 const AIR_CYCLE = {
   in: 0.12, rate: 2.3, w: 0.9,
   leg: { down: 0.7, fwd: 0.12, rf: 0.3, ru: 0.2, wide: 0.08 },
-  arm: { down: 0.45, fwd: 0.12, out: 0.1, rf: 0.5, ru: 0.42, tip: 0.25, w: 1 },
+  arm: { arc: 143, reach: 0.96, bend: 0.7, out: 0.1, w: 1 },
   land: 0.18, out: 14,
 };
 const _ld = { feet: [new THREE.Vector3(), new THREE.Vector3()], a: new THREE.Vector3(), h: new THREE.Vector3(), pole: new THREE.Vector3() };
@@ -2092,10 +2093,13 @@ export class Character {
         const sh = S.getWorldPosition(_fl.hip), el = E.getWorldPosition(_fl.knee);
         const len = sh.distanceTo(el) + el.distanceTo(H.getWorldPosition(_fl.foot)); // (the whole arm swings, from the shoulder)
         const ph = ph0 + (sd > 0 ? Math.PI : 0);
+        // The arm's angle up from straight down (0 .. arc, rising while sin(ph) > 0) and the hand's distance
+        // from the shoulder (long going up, the elbow bent coming down): round and round.
+        const th = R.arc * DEG * 0.5 * (1 - Math.cos(ph)), r = len * (0.5 * (R.reach + R.bend) + 0.5 * (R.reach - R.bend) * Math.sin(ph));
         const t = _fl.t.copy(sh).addScaledVector(side, sd * R.out * len)
-          .addScaledVector(fwd, len * (R.fwd + R.rf * Math.sin(ph))).addScaledVector(up, len * (-R.down + R.ru * Math.cos(ph) + R.tip * R.rf * Math.sin(ph)));
+          .addScaledVector(fwd, r * Math.sin(th)).addScaledVector(up, -r * Math.cos(th));
         if (reach > 0) t.lerp(_fl.a.copy(sh).addScaledVector(side, sd * 0.1).addScaledVector(fwd, 0.4).addScaledVector(up, -0.3), reach);
-        const pole = _fl.pole.copy(fwd).multiplyScalar(-0.7).addScaledVector(side, sd * 0.6).addScaledVector(up, -0.3).normalize();
+        const pole = _fl.pole.copy(fwd).multiplyScalar(-0.6).addScaledVector(side, sd * 0.5).addScaledVector(up, -0.6).normalize(); // (the elbow down and back)
         this._armIK(S, E, H, t, pole, w * R.w, CLIMB_REACH, CLIMB_FOLD);
       }
     }
