@@ -63,10 +63,11 @@ const LAND = { depth: 1.7, max: 0.17, moving: 0.45 };
 // up, reach down (and back) riding down, and, within `landAt` m of the floor, come forward and up as the knees
 // give for the landing.
 const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, tuckFwd: 0.14, reach: 0.06, reachBack: 0.03, landAt: 1.2, landBend: 0.16, landFwd: 0.08 };
-// Hanging from a ledge (_hangPose): the spine's lean in (deg) hanging (negative: arched back, the back straight and
-// the chest open, not hunched in between the arms), more pulling up, more over the top; the head up at the edge
-// (deg); the legs' swing (m).
-const HANG_POSE = { lean: -18, pullLean: 36, overLean: 18, lookUp: 26, sway: 0.07 };
+// Hanging from a ledge (_hangPose): tilt (deg): the whole body tilted back as one straight line from the hands
+// (the head in towards the wall, the feet out from it; the legs going on in line with the back, not bent at the
+// hips), less as it pulls up; the spine's lean in (deg) hanging, more pulling up, more over the top; the head up
+// at the edge (deg); the legs' swing (m).
+const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07 };
 // The hands on the edge (_hangPose; where each goes: the controller's HANG). reachT (s): each hand's last bit to
 // the edge; settle, settleT: how far (m) and how long it gives as the weight comes on; hookUp: the wrist this
 // high over the top hooked (m), hookTip: the fingers tipped down over the lip, hookCurl: the fingers' curl
@@ -1867,6 +1868,9 @@ export class Character {
     const B = this.bones, root = this.root.position, up = _cl.up.set(0, 1, 0), DG = Math.PI / 180;
     const side = _cl.side.set(-h.dir.z, 0, h.dir.x); // the climber's right
     const stand = 1 - h.up;
+    // The whole body tilted back, one straight line (about the hips: the arms' IK puts the hands back on the edge).
+    const tilt = HANG_POSE.tilt * (1 - h.lift) * stand * W * DG;
+    if (tilt > 1e-4 && B.Hips) rotateWorld(B.Hips, _q1.setFromAxisAngle(side, -tilt));
     // The chest in over the edge as it comes up (and up straight again standing); the head up at the edge.
     const lean = (HANG_POSE.lean + HANG_POSE.pullLean * h.lift + HANG_POSE.overLean * h.over) * stand * W * DG;
     for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -lean * share));
@@ -1925,16 +1929,17 @@ export class Character {
       if (!U || !L || !F) continue;
       const hip = U.getWorldPosition(_fl.hip), knee = L.getWorldPosition(_fl.knee), foot = F.getWorldPosition(_fl.foot);
       const len = hip.distanceTo(knee) + knee.distanceTo(foot);
-      // Hanging: straight down under the hips, together, swinging a little.
-      const t = _fl.t.copy(hip).addScaledVector(side, sd * 0.02).addScaledVector(h.dir, 0.04 + sway);
-      t.y -= len * 0.95;
+      // Hanging: straight down under the hips (the body one straight line from the hands down, not bowed with
+      // the knees forward to the wall), together, swinging a little.
+      const t = _fl.t.copy(hip).addScaledVector(side, sd * 0.02).addScaledVector(h.dir, -Math.sin(tilt / W || 0) * len + sway);
+      t.y -= len * Math.cos(tilt / W || 0);
       // Pulling up: the knees giving, the toes finding the wall, a step each.
       const wall = h.edge.clone().addScaledVector(h.dir, -0.1);
       const scrab = h.lift * (1 - h.over);
       if (scrab > 0) {
         const fx = wall.x - hip.x, fz = wall.z - hip.z, a = fx * h.dir.x + fz * h.dir.z; // how far in to the wall
-        t.addScaledVector(h.dir, (a - 0.04 - (t.x - hip.x) * h.dir.x - (t.z - hip.z) * h.dir.z) * scrab);
-        t.y += (0.12 + 0.07 * Math.sin(h.t * 14 + (sd > 0 ? 0 : Math.PI))) * scrab;
+        t.addScaledVector(h.dir, (Math.min(a - 0.04, 0.02) - (t.x - hip.x) * h.dir.x - (t.z - hip.z) * h.dir.z) * scrab);
+        t.y += (0.07 + 0.05 * Math.sin(h.t * 14 + (sd > 0 ? 0 : Math.PI))) * scrab;
       }
       // Over: the leading knee up onto the top (the foot on it just past the edge), the other following.
       const lead = sd === h.knee, k = lead ? smooth(0, 0.6, h.over) : smooth(0.45, 1, h.over);
@@ -1942,8 +1947,14 @@ export class Character {
         const on = _fl.up.copy(h.edge).addScaledVector(h.dir, lead ? 0.12 : 0.02).addScaledVector(side, sd * 0.11).setY(h.top + 0.04);
         t.lerp(on, k);
       }
-      const pole = _fl.pole.copy(h.dir).addScaledVector(up, 0.25 + 0.5 * k).normalize();
+      const pole = _fl.pole.copy(h.dir).addScaledVector(up, 0.25 + 0.5 * k + 0.8 * scrab).normalize();
       this._armIK(U, L, F, t, pole, lw, CLIMB_REACH, CLIMB_FOLD);
+      // Never a knee into the wall (below the top): the foot back from it until the knee clears.
+      if (k < 1) {
+        U.updateMatrixWorld(true);
+        const kn = L.getWorldPosition(_fl.knee), into = (kn.x - h.edge.x) * h.dir.x + (kn.z - h.edge.z) * h.dir.z + 0.08;
+        if (into > 0 && kn.y < h.top) { t.addScaledVector(h.dir, -into * 1.5); this._armIK(U, L, F, t, pole, lw, CLIMB_REACH, CLIMB_FOLD); }
+      }
     }
   }
 
