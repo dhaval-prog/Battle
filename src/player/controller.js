@@ -84,13 +84,14 @@ const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22,
 //   the parts' times (s): catch (the hands onto the edge, the body swinging in under it), hold (hanging), pull
 //     (elbows bending, the chest up past the edge), press (the shoulders over the hands, the arms pushing down,
 //     straightening), knee (one knee up onto the top, the body over it), stand.
-//   The hands (m): wide, each this far to the side of the middle; hook, press, plant: how far in past the edge
+//   The hands (m): hands, pressHands: each this far to the side of the middle hanging, and pushing down (a
+//     little in, the elbows flared out: from behind, < and >); hook, press, plant: how far in past the edge
 //     the wrist is hanging (fingers hooked over the lip), pushing down (the heels of the hands), and the knee's
 //     side hand put down again further on as the knee comes up; stagger (s): the second hand catches this much
 //     after the first; seat (m): the most a hand's own spot may be off the edge's height (else the edge's).
 export const HANG = {
   reach: 2.2, low: 1.2, d: 0.62, face: 0.3, room: 1.2, depth: 0.5, catch: 0.16, hold: 0.32, pull: 0.5, press: 0.16, knee: 0.42, stand: 0.32,
-  hands: 0.23, hook: -0.015, pressIn: 0.09, plant: 0.26, stagger: 0.1, seat: 0.12,
+  hands: 0.23, pressHands: 0.18, hook: -0.015, pressIn: 0.09, plant: 0.26, stagger: 0.1, seat: 0.12,
 };
 const LAND_ROLL_MIN = 0.4; // m: a jump on the sprint coming down at least this far lands in a roll (not onto something as high)
 const LAND_CLIP = 3; // m: a fall standing still from higher than this plays the landing clip (shorter: the knees only)
@@ -502,14 +503,14 @@ export class PlayerController {
     // Where each hand goes (sd 1: the right), on the top as it really is under it (an uneven top: each hand
     // its own height); the knee's side catches first.
     const side = new THREE.Vector3(-f.z, 0, f.x), m0 = this.move;
-    const spot = (sd, inn) => {
-      const q = face.clone().addScaledVector(side, sd * HANG.hands).addScaledVector(f, Math.max(0.03, inn));
+    const spot = (sd, inn, wide = HANG.hands) => {
+      const q = face.clone().addScaledVector(side, sd * wide).addScaledVector(f, Math.max(0.03, inn));
       const g = this.solids?.groundAt(q.x, q.z, l.top + HANG.seat);
       q.y = g != null && Math.abs(g - l.top) < HANG.seat ? g : l.top;
       if (inn < 0.03) q.addScaledVector(f, inn - 0.03); // (hooked: the wrist just out over the lip)
       return q;
     };
-    m0.hands = [1, -1].map((sd) => ({ sd, hook: spot(sd, HANG.hook), press: spot(sd, HANG.pressIn), plant: spot(sd, HANG.plant), tc: HANG.catch * 0.6 + (sd === m0.knee ? 0 : HANG.stagger), hit: false }));
+    m0.hands = [1, -1].map((sd) => ({ sd, hook: spot(sd, HANG.hook), press: spot(sd, HANG.pressIn, HANG.pressHands), plant: spot(sd, HANG.plant), tc: HANG.catch * 0.6 + (sd === m0.knee ? 0 : HANG.stagger), hit: false }));
     // (Caught high, arms already bent: hardly a hang, and a shorter pull.)
     const m = this.move, high = smooth01((m.hangY - (l.top - reach)) / 0.5);
     m.hold = HANG.hold * (1 - 0.75 * high);
