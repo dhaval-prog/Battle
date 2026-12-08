@@ -726,6 +726,7 @@ export class Character {
     this._rollSave = { q: m.quaternion.clone(), p: m.position.clone() };
     if (sh.clip) {
       // The clip rolls the body itself: only never through the ground (on a slope, or a short body).
+      if (sh.sink > 1e-3) { m.position.y -= sh.sink / sc; m.updateMatrixWorld(true); } // (crouched: a low dive)
       const under = ground - lowest();
       if (under > 0) { m.position.y += under / sc; m.updateMatrixWorld(true); }
       return;

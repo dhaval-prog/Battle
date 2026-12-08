@@ -13,7 +13,7 @@ import { POSTURE, bodyHit } from './protocol.js';
 import { createWearer } from '../world/gearDrops.js';
 import { DROP } from '../world/skydrop.js';
 import { DODGE } from '../player/controller.js';
-import { ROLL_CLIP as ROLL_ANIM } from '../player/roll.js';
+import { ROLL_CLIP as ROLL_ANIM, rollClipTime } from '../player/roll.js';
 
 const ROLL_CLIP = /^roll_(stand|crouch|prone)_([fblr])$/; // a roll, sent as its kind and way (main.js updateOnline)
 
@@ -96,7 +96,7 @@ export class RemotePlayer {
           const kind = roll[1], dir = roll[2], clip = dir === 'f' && kind !== 'prone' && this.c.has(ROLL_ANIM.name);
           this.clip = s.c; this._roll = { kind, dir, t: 0, clip };
           if (clip) {
-            this.c.play(ROLL_ANIM.name, { fade: 0.12, once: true, restart: true, timeScale: ROLL_ANIM[kind].rate });
+            this.c.play(ROLL_ANIM.name, { fade: 0.12, once: true, restart: true, timeScale: 0 });
             if (this.c.actions[ROLL_ANIM.name]) this.c.actions[ROLL_ANIM.name].time = ROLL_ANIM[kind].from;
           } else this.c.play(kind === 'prone' ? 'prone_idle' : this.c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.12 });
         } else if (!roll && s.c !== this.clip && this.c.has(s.c)) {
@@ -122,6 +122,7 @@ export class RemotePlayer {
       const R = this._roll, len = DODGE[R.kind][R.dir][0];
       R.t += dt;
       this.c.rollPose = R.t < len ? { kind: R.kind, dir: R.dir, u: R.t / len, clip: R.clip } : null;
+      if (R.clip && R.t < len && this.c.actions[ROLL_ANIM.name]) this.c.actions[ROLL_ANIM.name].time = rollClipTime(R.kind, R.t / len);
     } else this.c.rollPose = null;
     this.c.update(dt);
   }
