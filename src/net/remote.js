@@ -13,7 +13,7 @@ import { POSTURE, bodyHit } from './protocol.js';
 import { createWearer } from '../world/gearDrops.js';
 import { DROP } from '../world/skydrop.js';
 import { DODGE } from '../player/controller.js';
-import { ROLL_CLIP as ROLL_ANIM, rollClipTime } from '../player/roll.js';
+import { ROLL_CLIP as ROLL_ANIM, LAND_ROLL, rollClipTime } from '../player/roll.js';
 
 const ROLL_CLIP = /^roll_(stand|crouch|prone)_([fblr])$/; // a roll, sent as its kind and way (main.js updateOnline)
 
@@ -99,6 +99,11 @@ export class RemotePlayer {
             this.c.play(ROLL_ANIM.name, { fade: 0.12, once: true, restart: true, timeScale: 0 });
             if (this.c.actions[ROLL_ANIM.name]) this.c.actions[ROLL_ANIM.name].time = ROLL_ANIM[kind].from;
           } else this.c.play(kind === 'prone' ? 'prone_idle' : this.c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.12 });
+        } else if (s.c === 'land_roll' && s.c !== this.clip && this.c.has(ROLL_ANIM.name)) {
+          // Landing from the drop: the dive roll from the hands touching down (roll.js LAND_ROLL).
+          this._roll = null; this.clip = s.c;
+          this.c.play(ROLL_ANIM.name, { fade: 0.1, once: true, restart: true, timeScale: LAND_ROLL.rate });
+          this.c.actions[ROLL_ANIM.name].time = LAND_ROLL.from;
         } else if (!roll && s.c !== this.clip && this.c.has(s.c)) {
           this._roll = null;
           this.clip = s.c;

@@ -7,7 +7,7 @@
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
 import { PRONE, PRONE_TOSS } from './prone.js';
-import { ROLL_CLIP, rollAlong, rollContacts, rollClipLen, rollClipTime } from './roll.js';
+import { ROLL_CLIP, LAND_ROLL, rollAlong, rollContacts, rollClipLen, rollClipTime } from './roll.js';
 import { DIRS, SPEED, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './locomotion.js';
 
 
@@ -213,16 +213,21 @@ export class PlayerController {
   // A roll the way the stick points (relative to the camera, camYaw), or forward with the stick at rest: forward,
   // back, left or right of where the body faces (which it keeps), standing, crouched or lying down, each its
   // own movement (Character.rollShape). Only on the ground, and not while busy with something else.
-  _startDodge(camYaw) {
+  // Lying down only left or right (`flick`: -1 / 1, the Roll button held and flicked that way on the screen; on a
+  // keyboard the stick held left or right): never forward or back.
+  _startDodge(camYaw, flick = 0) {
     const c = this.c, inp = this.input;
     if (!this.grounded || this.busy || this.reloading || this.healing || this.move || this.dodge || this._toss || this.jetpack && this.thrust > 0) return false;
-    const mx = inp.moveX, my = inp.moveY;
+    let mx = inp.moveX, my = inp.moveY;
+    if (flick) { mx = flick; my = 0; }
+    if (this.prone && !flick && !(Math.abs(mx) > 0.5 && Math.abs(mx) > Math.abs(my))) return false;
     let dir = 'f', rel = 0;
     if (Math.hypot(mx, my) > 0.2) {
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw), rx = -fz, rz = fx;
       rel = wrap(Math.atan2(fx * my + rx * mx, fz * my + rz * mx) - this.facing);
       dir = Math.abs(rel) < Math.PI / 4 ? 'f' : Math.abs(rel) > (3 * Math.PI) / 4 ? 'b' : rel > 0 ? 'l' : 'r';
     }
+    if (this.prone && (dir === 'f' || dir === 'b')) dir = rel >= 0 ? 'l' : 'r'; // (the nearer side)
     const kind = this.prone ? 'prone' : this.crouched ? 'crouch' : 'stand';
     // Standing or crouched, any way but back (left, right, or anywhere between, just as the stick points): the body
     // turns that way as it pushes off and dives (crouched a short, low dive), then rolls, as the forward roll does
@@ -316,14 +321,20 @@ export class PlayerController {
     return !!(inp.jump || Math.hypot(inp.moveX, inp.moveY) > 0.3);
   }
 
-  // Landing: the roll (ROLL), carried on forward over the ground (or, without the clip, a plain landing).
+  // Landing: a roll (LAND_ROLL), carried on forward over the ground (or, without the clip, a plain landing).
   _skyLand() {
     const c = this.c, s = this.sky;
     s.phase = 'roll'; s.t = 0;
     c.skyPose = 0; c.skyBank = 0; c.leanTarget = 0;
     s.bank = 0; s.dive = 0;
     this._skyWin = null;
-    if (c.has('roll')) { s.len = this._playRoll(ROLL.land, 0.1); s.free = (ROLL.free - ROLL.land) / ROLL.rate; }
+    // Only a roll, as standing (LAND_ROLL: the dive roll from the hands touching down); without that clip, the old
+    // landing roll and flip's roll; without either, a plain landing.
+    if (c.has(ROLL_CLIP.name)) {
+      c.play(ROLL_CLIP.name, { fade: 0.1, once: true, restart: true, timeScale: LAND_ROLL.rate });
+      c.actions[ROLL_CLIP.name].time = LAND_ROLL.from;
+      s.len = (LAND_ROLL.to - LAND_ROLL.from) / LAND_ROLL.rate; s.free = (LAND_ROLL.free - LAND_ROLL.from) / LAND_ROLL.rate;
+    } else if (c.has('roll')) { s.len = this._playRoll(ROLL.land, 0.1); s.free = (ROLL.free - ROLL.land) / ROLL.rate; }
     else { c.play('idle', { fade: 0.25 }); c.land(1.2); s.len = 0; }
     this.onSky?.('roll');
   }
@@ -638,7 +649,7 @@ export class PlayerController {
     }
     if (this.sky) { this._updateSky(dt, camYaw); return; }
     // A roll (input.dodge), the way the stick points (straight ahead without it).
-    if (inp.dodge) { inp.dodge = null; this._startDodge(camYaw); }
+    if (inp.dodge) { const f = inp.dodge; inp.dodge = null; this._startDodge(camYaw, typeof f === 'number' ? f : 0); }
     if (this.dodge) { this._updateDodge(dt, camYaw); return; }
     if (this.move) {
       if (this._updateMove(dt)) {

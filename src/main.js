@@ -1246,6 +1246,9 @@ const actionsEl = document.getElementById('actions');
 const swapLbl = document.querySelector('[data-swapto]');
 let lastButtonTouch = 0; // buttons fade a little when they haven't been touched for a while
 const buttonRelease = []; // each button's: forget the finger holding it (resetInput)
+// Lying down, the Roll button is held (`hold` ms, then it lights up) and flicked left or right (`dist` px) to roll.
+const ROLL_FLICK = { hold: 250, dist: 22 };
+let flick = null, flickTimer = 0;
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
@@ -1270,7 +1273,12 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'aim') { pickPress(act, btn, t); if (aimHold()) ctl.input.aim = true; }
     else if (act === 'sight') pickPress(act, btn, t);
     else if (act === 'crouch') crouchDown(btn);
-    else if (act === 'dodge') ctl.input.dodge = 'roll'; // a tap: roll the way the stick points (or straight ahead)
+    // A tap: roll the way the stick points (or straight ahead). Lying down: hold it, and once it lights up, flick the
+    // finger left or right to roll that way (no rolling forward or back lying down).
+    else if (act === 'dodge') {
+      if (ctl.prone) { flick = { x: t.clientX, armed: false, done: false }; flickTimer = setTimeout(() => { if (flick && id !== null) { flick.armed = true; btn.classList.add('on'); buzz(10); } }, ROLL_FLICK.hold); }
+      else ctl.input.dodge = 'roll';
+    }
     // Grenade: press and hold: the pin comes out and, after a moment, the red arc shows. Drag the
     // same finger to aim, let go to throw; let go on the X (or after only a short tap) to put it away.
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
@@ -1292,6 +1300,10 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       const aimingNade = act === 'grenade' && gren.down;
       if (act === 'aim') pickSlide(btn, t.clientY);
       if (picker.btn === btn) { pickMove(t.clientX, t.clientY); lx = t.clientX; ly = t.clientY; continue; }
+      // Lying down, held on Roll and flicked: left or right.
+      if (act === 'dodge' && flick?.armed && !flick.done && Math.abs(t.clientX - flick.x) > ROLL_FLICK.dist) {
+        flick.done = true; ctl.input.dodge = Math.sign(t.clientX - flick.x); btn.classList.remove('on'); buzz(18);
+      }
       // (not the roll or crouch buttons: their finger stays put)
       const noLook = act === 'dodge' || act === 'crouch';
       if (mode === 'play' && ((settings.buttonLook && !noLook) || aimingNade)) turn.move(t.clientX - lx, t.clientY - ly, e.timeStamp);
@@ -1313,6 +1325,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     if (act === 'jump') jumpTouch = false;
     if (act === 'jet') jetTouch = false;
     if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
+    if (act === 'dodge') { clearTimeout(flickTimer); flick = null; btn.classList.remove('on'); }
     if ((act === 'aim' || act === 'sight') && pickRelease(act, btn, e.type === 'touchcancel')) return;
     if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
     if (act === 'aim') ctl.input.aim = aimHold() ? false : e.type === 'touchcancel' ? ctl.input.aim : !ctl.input.aim;
@@ -2950,7 +2963,7 @@ function updateOnline(dt) {
   const p = hero.root.position, up = hero.upper && !hero.upper.ending ? hero.upper.action.getClip().name : null;
   Object.assign(_onSt, {
     p: [p.x, p.y, p.z].map((n) => Math.round(n * 100) / 100), f: Math.round((ctl.sky?.phase === 'plane' ? Math.atan2(skyDrop.dir.x, skyDrop.dir.z) : ctl.facing) * 100) / 100, pi: Math.round(pitch * 100) / 100,
-    c: ctl.dodge ? `roll_${ctl.dodge.kind}_${ctl.dodge.dir}` : hero.currentName || 'idle', u: up, k: ctl.prone || ctl.rollLow ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand, // (mid-roll down low: as small as lying)
+    c: ctl.dodge ? `roll_${ctl.dodge.kind}_${ctl.dodge.dir}` : ctl.sky?.phase === 'roll' && hero.currentName === 'dive_roll' ? 'land_roll' : hero.currentName || 'idle', u: up, k: ctl.prone || ctl.rollLow ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand, // (mid-roll down low: as small as lying)
     a: ctl.input.aim || ctl.input.fire ? 1 : 0, g: hero.holstered || hero.rifleGone ? null : gunInHands ?? 'tommy',
     sky: ctl.sky ? (ctl.sky.phase === 'plane' ? 1 : 2) : 0,
   });

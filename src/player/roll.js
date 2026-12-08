@@ -20,6 +20,10 @@ export const ROLL_CLIP = {
   stand: { from: 0.05, to: 1.75, dive: 1.45, rate: 1.25, sink: 0 },
   crouch: { from: 0.5, to: 1.5, dive: 1.0, rate: 1.05, sink: 0.26 },
 };
+// Landing from the drop: only a roll, the standing one's (the dive roll from the hands touching down, over the
+// shoulder, up on the feet), at `rate`; from `free` (s of the clip, coming up) the stick or Jump takes you out of
+// it into a run or a jump (player/controller.js _skyLand).
+export const LAND_ROLL = { from: 0.72, to: 1.75, rate: 1.25, free: 1.45 };
 // How long each takes (s), and where in the clip it is at u (0..1 through it); and back (clip time -> u).
 export const rollClipLen = (kind) => { const C = ROLL_CLIP[kind]; return (ROLL_CLIP.hands - C.from) / C.dive + (C.to - ROLL_CLIP.hands) / C.rate; };
 export function rollClipTime(kind, u) {
