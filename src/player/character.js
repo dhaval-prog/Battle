@@ -63,9 +63,10 @@ const LAND = { depth: 1.7, max: 0.17, moving: 0.45 };
 // up, reach down (and back) riding down, and, within `landAt` m of the floor, come forward and up as the knees
 // give for the landing.
 const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, tuckFwd: 0.14, reach: 0.06, reachBack: 0.03, landAt: 1.2, landBend: 0.16, landFwd: 0.08 };
-// Hanging from a ledge (_hangPose): the spine's lean in (deg) hanging, more pulling up, more over the top; the head
-// up at the edge (deg); the hands apart (m each side); the legs' swing (m).
-const HANG_POSE = { lean: 4, pullLean: 22, overLean: 18, lookUp: 22, sway: 0.07 };
+// Hanging from a ledge (_hangPose): the spine's lean in (deg) hanging (negative: arched back, the back straight and
+// the chest open, not hunched in between the arms), more pulling up, more over the top; the head up at the edge
+// (deg); the legs' swing (m).
+const HANG_POSE = { lean: -18, pullLean: 36, overLean: 18, lookUp: 26, sway: 0.07 };
 // The hands on the edge (_hangPose; where each goes: the controller's HANG). reachT (s): each hand's last bit to
 // the edge; settle, settleT: how far (m) and how long it gives as the weight comes on; hookUp: the wrist this
 // high over the top hooked (m), hookTip: the fingers tipped down over the lip, hookCurl: the fingers' curl
@@ -75,7 +76,7 @@ const HANG_POSE = { lean: 4, pullLean: 22, overLean: 18, lookUp: 22, sway: 0.07 
 // much letting go (m), palmBack: tipped up.
 const HANG_HANDS = {
   reachT: 0.1, settle: 0.022, settleT: 0.14, hookUp: 0.012, hookTip: 0.12, hookCurl: 0.45,
-  pressFrom: -0.12, pressTo: 0.18, heel: 0.03, turnIn: 0.4, pressCurl: 0.12,
+  pressFrom: -0.12, pressTo: 0.18, heel: 0.03, turnIn: 0.65, pressCurl: 0.12,
   plantFrom: 0.08, plantTo: 0.45, plantArc: 0.08, peel: 0.07, palmBack: 0.5,
 };
 const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // on a ladder: as before (only a straightening guard)
@@ -1902,8 +1903,9 @@ export class Character {
       const w = gin * (1 - smooth(0.35, 1, rel)) * W;
       if (w < 0.01) continue;
       const pull = h.lift * (1 - pr);
-      const pole = _cl.pole.copy(side).multiplyScalar(sd * (0.8 - 0.4 * pull - 0.45 * pr)).addScaledVector(h.dir, -0.25 - 0.75 * pull - 0.75 * pr)
-        .addScaledVector(up, -0.2 - 0.3 * pull + 0.9 * pr).normalize();
+      // (Pressing: the elbows flared out to the sides, a little back and up: from behind, < and >.)
+      const pole = _cl.pole.copy(side).multiplyScalar(sd * (0.8 - 0.4 * pull + 1.0 * pr)).addScaledVector(h.dir, -0.25 - 0.75 * pull + 0.75 * pr)
+        .addScaledVector(up, -0.2 - 0.3 * pull + 0.35 * pr).normalize();
       this._armIK(A, F, Hd, at, pole, w, CLIMB_REACH, CLIMB_FOLD);
       // The hand turned flat on the top, fingers forward; turned in pressing; tipped up peeling off.
       this.model.updateMatrixWorld(true);
