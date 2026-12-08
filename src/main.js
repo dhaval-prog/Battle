@@ -1990,6 +1990,7 @@ function toggleHolster() {
 let skyCam = 0; // how much further back the camera is in the drop (eased)
 let rollDip = 0; // a roll's hardest contacts: the camera dips a little (and comes back)
 let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
+let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 const DODGE_CAM = { back: 1.5, up: -0.75 }; // m (down: the body is low, so the view looks lower to keep it in the middle)
 const skyBtn = document.getElementById('skyBtn');
 const skyAltEl = document.getElementById('skyAlt'), skyAlt = skyAltEl.querySelector('b');
@@ -2590,7 +2591,8 @@ function updatePlay(dt) {
   skyCam += ((sp === 'plane' ? 7 : sp === 'fall' ? 3.4 - diveK * 0.9 : sp === 'roll' ? 2.2 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back; // lying down: a little further back, to see over the body
+  hangCam += ((ctl.move?.kind === 'hang' ? 1 : 0) - hangCam) * (1 - Math.exp(-(ctl.move?.kind === 'hang' ? 6 : 2.5) * dt));
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -2612,7 +2614,7 @@ function updatePlay(dt) {
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += ((CAM.side + aim * 0.3) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * 0.3) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
@@ -3077,6 +3079,9 @@ function startBench() {
 // The device test's run: 60 m straight ahead from where you start, and back.
 const BENCH_ROUTE = Array.from({ length: 7 }, (_, i) => [SPAWN.x, SPAWN.z - i * 10]);
 const ASC_CAM = { turn: 5, up: -0.12, down: 0.3 }; // (on an ascender: how fast it turns; the pitch going up, coming down)
+// Catching a ledge: the camera swings round straight behind the body (how fast), looking a little down at it
+// (pitch), and stands further back (m) and centred (no over-the-shoulder offset), so the whole back is seen.
+const HANG_CAM = { turn: 6, pitch: 0.12, back: 1.1 };
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function driveBench(dt, inp) {
   const o = benchStep(BENCH_ROUTE, bench.s, hero.root.position, dt);
@@ -3221,6 +3226,12 @@ function tick(dt, render = true) {
       const e = 1 - Math.exp(-ASC_CAM.turn * dt);
       yaw += wrapAngle(ctl.facing - Math.PI - yaw) * e;
       pitch += ((am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
+    }
+    const hm = ctl?.move?.kind === 'hang' ? ctl.move : null;
+    if (hm) {
+      const e = 1 - Math.exp(-HANG_CAM.turn * dt);
+      yaw += wrapAngle(hm.dir ? Math.atan2(hm.dir.x, hm.dir.z) - Math.PI - yaw : 0) * e;
+      pitch += (HANG_CAM.pitch - pitch) * e * 0.6;
     }
     skyDrop.update(dt, effects);
     // The room's ceiling (not in the menu's view from above).
