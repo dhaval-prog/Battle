@@ -54,7 +54,7 @@ export function pickDir(prev, ang) {
 
 // The walk, run and sprint clips were made for 1.9, 4.6 and 6.6 m/s (run_empty, running with nothing in the
 // hands, 6); the paces are SPEED in controller.js.
-export const SPEED = { walk: 1.71, run: 4.2, sprint: 6.2, crouch: 1.7 };
+export const SPEED = { walk: 1.71, run: 4.2, sprint: 7.0, crouch: 1.7 };
 const CLIP_SPEED = { walk: 1.9, run: 4.6, sprint: 6.6 };
 const EMPTY_RUN = 5.97;
 // Played slower to match the pace, so the feet don't slide.

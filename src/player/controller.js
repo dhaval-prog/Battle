@@ -15,7 +15,7 @@ import { DIRS, SPEED, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './lo
 // and the chest twists back to where you look (see Character.hipTwist).
 const TWIST_MAX = Math.PI / 4;
 const GRAVITY = 18;
-const JUMP_SPEED = 6;
+const JUMP_SPEED = 7; // m/s up: about 1.36 m high, 0.78 s in the air
 // The jetpack (world/jetpack.js), when worn: holding Jump in the air thrusts up, while there's fuel. lift: the
 // upward pull over gravity (m/s²); up: the fastest climb (m/s); delay: how long Jump is held before it thrusts
 // (so a tap is still an ordinary jump); burn: a full tank lasts 1 / burn s, and it never fills again (empty, the
@@ -34,7 +34,7 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, ceiling: 45, gli
 // and compact. The forward ones play the real roll (ROLL_CLIP: as long and as far as its part of the clip; the
 // rest are without it).
 export const DODGE = {
-  land: { f: [rollClipLen('land'), 3.8] }, // (a jump on the sprint landing in a roll: _startLandRoll)
+  land: { f: [rollClipLen('land'), 4.3] }, // (a jump on the sprint landing in a roll: _startLandRoll)
   stand: { f: [rollClipLen('stand'), 4.2], b: [1.0, 2.2], l: [0.95, 2.4], r: [0.95, 2.4] },
   crouch: { f: [rollClipLen('crouch'), 1.9], b: [0.9, 1.4], l: [0.8, 1.5], r: [0.8, 1.5] },
   prone: { f: [0.75, 0.8], b: [0.75, 0.6], l: [0.9, 1.0], r: [0.9, 1.0] },
