@@ -105,6 +105,11 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
   const markPb = () => pbtns.forEach((o) => o.classList.toggle('active', o.dataset.peekbtn === settings.peekButtons));
   markPb();
   for (const o of pbtns) o.addEventListener('click', () => { settings.peekButtons = o.dataset.peekbtn; saveSettings(); markPb(); applyLayout(); onPeekMode?.(); });
+  // Jump & Roll: two buttons, or one (tap: jump; flick: roll that way), the Roll button hidden.
+  const jrs = sheet.querySelectorAll('[data-jumproll]');
+  const markJr = () => jrs.forEach((o) => o.classList.toggle('active', o.dataset.jumproll === settings.jumpRoll));
+  markJr();
+  for (const o of jrs) o.addEventListener('click', () => { settings.jumpRoll = o.dataset.jumproll; saveSettings(); markJr(); applyLayout(); });
   toggle('vibrate', 'vibrate', () => { if (settings.vibrate) navigator.vibrate?.(30); });
 
   // Aiming: tap / hold, view, sensitivity and dot colour, all applied straight away.

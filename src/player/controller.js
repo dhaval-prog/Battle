@@ -15,7 +15,7 @@ import { DIRS, SPEED, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './lo
 // and the chest twists back to where you look (see Character.hipTwist).
 const TWIST_MAX = Math.PI / 4;
 const GRAVITY = 18;
-const JUMP_SPEED = 7; // m/s up: about 1.36 m high, 0.78 s in the air
+const JUMP_SPEED = 7.6; // m/s up: about 1.6 m high, 0.84 s in the air
 // The jetpack (world/jetpack.js), when worn: holding Jump in the air thrusts up, while there's fuel. lift: the
 // upward pull over gravity (m/s²); up: the fastest climb (m/s); delay: how long Jump is held before it thrusts
 // (so a tap is still an ordinary jump); burn: a full tank lasts 1 / burn s, and it never fills again (empty, the
@@ -34,7 +34,7 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, ceiling: 45, gli
 // and compact. The forward ones play the real roll (ROLL_CLIP: as long and as far as its part of the clip; the
 // rest are without it).
 export const DODGE = {
-  land: { f: [rollClipLen('land'), 4.3] }, // (a jump on the sprint landing in a roll: _startLandRoll)
+  land: { f: [rollClipLen('land'), 4.7] }, // (a jump on the sprint landing in a roll: _startLandRoll)
   stand: { f: [rollClipLen('stand'), 4.2], b: [1.0, 2.2], l: [0.95, 2.4], r: [0.95, 2.4] },
   crouch: { f: [rollClipLen('crouch'), 1.9], b: [0.9, 1.4], l: [0.8, 1.5], r: [0.8, 1.5] },
   prone: { f: [0.75, 0.8], b: [0.75, 0.6], l: [0.9, 1.0], r: [0.9, 1.0] },
@@ -225,10 +225,16 @@ export class PlayerController {
   // own movement (Character.rollShape). Only on the ground, and not while busy with something else.
   // Lying down only left or right (`flick`: -1 / 1, the Roll button held and flicked that way on the screen; on a
   // keyboard the stick held left or right): never forward or back.
+  // flick: lying down, -1 / 1 (a flick left / right); or { x, y } (Jump and Roll merged: the flick's way on the
+  // screen, as the stick: y up is forward), which lying down only counts sideways.
   _startDodge(camYaw, flick = 0) {
     const c = this.c, inp = this.input;
     if (!this.grounded || this.busy || this.reloading || this.healing || this.move || this.dodge || this._toss || this.jetpack && this.thrust > 0) return false;
     let mx = inp.moveX, my = inp.moveY;
+    if (typeof flick === 'object') {
+      if (this.prone) { if (Math.abs(flick.x) <= Math.abs(flick.y)) return false; flick = Math.sign(flick.x); }
+      else { mx = flick.x; my = flick.y; flick = 0; }
+    }
     if (flick) { mx = flick; my = 0; }
     if (this.prone && !flick && !(Math.abs(mx) > 0.5 && Math.abs(mx) > Math.abs(my))) return false;
     let dir = 'f', rel = 0;
@@ -795,7 +801,7 @@ export class PlayerController {
     }
     if (this.sky) { this._updateSky(dt, camYaw); return; }
     // A roll (input.dodge), the way the stick points (straight ahead without it).
-    if (inp.dodge) { const f = inp.dodge; inp.dodge = null; this._startDodge(camYaw, typeof f === 'number' ? f : 0); }
+    if (inp.dodge) { const f = inp.dodge; inp.dodge = null; this._startDodge(camYaw, typeof f === 'number' || (f && typeof f === 'object') ? f : 0); }
     if (this.dodge) { this._updateDodge(dt, camYaw); return; }
     if (this.move) {
       if (this._updateMove(dt)) {

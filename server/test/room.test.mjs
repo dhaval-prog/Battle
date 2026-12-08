@@ -41,6 +41,10 @@ test('room: moves are accepted at running speed, a teleport is put back', () => 
   r.tick(50);
   assert.equal(r.receive(p.id, st([s0[0] + 0.3, 2.3, s0[2]])).reply.length, 0); // 6 m/s
   r.tick(50);
+  assert.equal(r.receive(p.id, st([s0[0] + 0.68, 2.3, s0[2]])).reply.length, 0); // the sprint: 7.6 m/s
+  r.tick(50);
+  assert.equal(r.receive(p.id, st([s0[0] + 0.3, 2.3, s0[2]])).reply.length, 0); // (back: 7.6 m/s)
+  r.tick(50);
   const far = r.receive(p.id, st([s0[0] + 20, 2.3, s0[2]]));
   assert.equal(far.reply[0].t, 'fix');
   assert.equal(p.pos[0], s0[0] + 0.3);
@@ -188,11 +192,13 @@ test('room + map: a move through a wall, into a floor, or up into the air is put
   mput(r, p.id, 12, 3, 0);
   assert.equal(move([12.2, 3, 0]), undefined);
   assert.equal(p.groundY, 3);
-  // Off the ground: a jump (1 m) is fine; rising 3 m isn't (back to the floor last stood on).
+  // Off the ground: a jump (1.6 m) is fine, and so is being carried up 3.8 m catching a ledge out of one and
+  // climbing it; rising 4.4 m isn't (back to the floor last stood on).
   mput(r, p.id, 30, 0, 0);
-  for (const y of [0.4, 0.8, 1.0, 0.8, 0.3, 0]) assert.equal(move([30, y, 0]), undefined);
+  for (const y of [0.5, 1.0, 1.4, 1.6, 1.4, 1.0, 0.5, 0]) assert.equal(move([30, y, 0]), undefined);
+  for (const y of [0.6, 1.2, 1.6, 1.7, 2.4, 3.1, 3.8, 3.1, 2.0, 0.8, 0]) assert.equal(move([30, y, 0]), undefined);
   let back;
-  for (let y = 0.4; y <= 3.2 && !back; y += 0.4) back = move([30, y, 0]);
+  for (let y = 0.4; y <= 4.4 && !back; y += 0.4) back = move([30, y, 0]);
   assert.deepEqual(back.p, [30, 0, 0]);
   // Hanging 1 m up for over 4 s: back down.
   mput(r, p.id, 30, 0, 0);

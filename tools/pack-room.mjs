@@ -95,6 +95,12 @@ const COLLIDE = [
   [2.218, 0.575, -1.075, 2.244, 1.41, 0.375], [2.245, 0.703, -0.785, 2.295, 1.162, 0.085],
   [2.235, 0.505, -0.385, 2.265, 0.575, -0.315], [2.121, 0.5, -0.529, 2.339, 0.512, -0.171],
 ];
+// The TV unit's upper compartments made as tall as its lower ones (the export has them shorter): everything over
+// the shelf goes up (`tvLift`, room metres): between the shelf and the top stretched, the top and all on it (the
+// TV, the remote) lifted by the difference. Its collision boxes too (COLLIDE, from x 1.9 on).
+const TV_UNIT = { shelf: 0.313, top: 0.47, lower: 0.287 - 0.075 };
+const tvLift = (y) => { const T = TV_UNIT; return y <= T.shelf ? y : y <= T.top ? T.shelf + (y - T.shelf) * T.lower / (T.top - T.shelf) : y + T.shelf + T.lower - T.top; };
+for (const b of COLLIDE) if (b[0] >= 1.9) { b[1] = tvLift(b[1]); b[4] = tvLift(b[4]); }
 const DETAIL = /^tv_(vent|port|led|cable)|^tv_unit_(cable_|drawer_handle|contact_shadow)|^remote/; // seen only
 const SIMPLIFY = { sofa: { ratio: 0.08, error: 0.004 }, tv: { ratio: 0.15, error: 0.002 } };
 const SPLIT = { sofa_back: 0.25, sofa_left: 0.25, tv_unit: 0.12, tv_set: 0.2, remote: 1 }; // longest edge, m
@@ -247,6 +253,7 @@ function split(part, L) {
     if (!any) break;
   }
 }
+for (const p of parts) if (p.group === 'tv_unit' || p.group === 'tv_set' || p.group === 'remote') for (const v of p.pos) v[1] = tvLift(v[1]);
 for (const p of parts) if (!p.detail) split(p, p.group !== 'sofa_back' ? SPLIT[p.group] : /^tv_unit/.test(p.mat) ? STAIR.wood : (m) => (nearStair(m) ? STAIR.fine : SPLIT.sofa_back));
 // The torn holes: the back sofa's fabric faces inside them go.
 let cutFaces = 0;

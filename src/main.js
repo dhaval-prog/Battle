@@ -464,7 +464,7 @@ const roomCeiling = [];
 const ASCENDERS = [
   { foot: [-0.9, -1.08], dir: [0, -1], deck: 0.425, edge: 0.076, exit: 0.3 }, // the sofa along the back wall
   { foot: [-1.343, 0.47], dir: [-1, 0], deck: 0.428, edge: 0.076, exit: 0.3 }, // the sofa along the left wall
-  { foot: [1.872, -1.17], dir: [1, 0], deck: 0.5, edge: 0.075, exit: 0.2 }, // the TV unit, past the TV's end
+  { foot: [1.872, -1.17], dir: [1, 0], deck: 0.555, edge: 0.075, exit: 0.2 }, // the TV unit, past the TV's end
 ];
 const ascenders = [];
 // The furniture standing on the room's floor (the two sofas, the TV unit with the TV): one box each on the
@@ -1255,11 +1255,16 @@ const buttonRelease = []; // each button's: forget the finger holding it (resetI
 // Lying down, the Roll button is flicked left or right (`dist` px) to roll that way.
 const ROLL_FLICK = { dist: 22 };
 let flick = null, pk = null; // (pk: the Peek button's press, for its flick)
+// Jump and Roll merged (Settings: Jump & Roll): on the ground, Jump waits to see: let go without moving the finger
+// (ROLL_FLICK.dist) and it jumps; flick it and it rolls the way of the flick (up: forward, as the stick). Lying
+// down only a flick left or right rolls (up or down does nothing), and a tap gets up as Jump does.
+let jr = null;
+const jumpRolls = () => settings.jumpRoll === 'merged' && ctl.grounded && !ctl.sky && !ctl.move && !ctl.dodge;
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
   const turn = fingerLook();
-  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') jumpTouch = false; if (act === 'jet') jetTouch = false; });
+  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') { jumpTouch = false; jr = null; } if (act === 'jet') jetTouch = false; });
   btn.addEventListener('touchstart', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1295,6 +1300,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
     else if (act === 'swap') changeGun();
     else if (act === 'jet') jetTouch = true;
+    else if (act === 'jump' && jumpRolls()) jr = { x: t.clientX, y: t.clientY, done: false };
     else { ctl.input[act] = true; if (act === 'jump') jumpTouch = true; }
   }, { passive: false });
   btn.addEventListener('touchmove', (e) => {
@@ -1313,8 +1319,17 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       if (act === 'dodge' && flick && !flick.done && ctl.prone && Math.abs(t.clientX - flick.x) > ROLL_FLICK.dist) {
         flick.done = true; ctl.input.dodge = Math.sign(t.clientX - flick.x); buzz(18);
       }
-      // (not the roll or crouch buttons: their finger stays put)
-      const noLook = act === 'dodge' || act === 'crouch';
+      // Jump and Roll merged: flicked, a roll that way (lying down, left or right only).
+      if (act === 'jump' && jr && !jr.done) {
+        const dx = t.clientX - jr.x, dy = t.clientY - jr.y, d = Math.hypot(dx, dy);
+        if (d > ROLL_FLICK.dist) {
+          jr.done = true;
+          if (!ctl.prone) { ctl.input.dodge = { x: dx / d, y: -dy / d }; buzz(18); }
+          else if (Math.abs(dx) > Math.abs(dy)) { ctl.input.dodge = Math.sign(dx); buzz(18); }
+        }
+      }
+      // (not the roll or crouch buttons, or Jump when it rolls: their finger stays put)
+      const noLook = act === 'dodge' || act === 'crouch' || (act === 'jump' && jr);
       if (mode === 'play' && ((settings.buttonLook && !noLook) || aimingNade)) turn.move(t.clientX - lx, t.clientY - ly, e.timeStamp);
       if (aimingNade) cancelBtn.classList.toggle('hot', overCancel(t.clientX, t.clientY));
       lx = t.clientX; ly = t.clientY;
@@ -1331,7 +1346,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     lastButtonTouch = performance.now();
     if (act === 'fire') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0 && !scopeFire.pending; btn.classList.remove('on'); }
     if (act === 'fireL') scopeFireUp(btn);
-    if (act === 'jump') jumpTouch = false;
+    if (act === 'jump') { jumpTouch = false; if (jr && !jr.done && e.type !== 'touchcancel') ctl.input.jump = true; jr = null; } // (a tap: a jump)
     if (act === 'jet') jetTouch = false;
     if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
     if (act === 'dodge') flick = null;
@@ -1964,7 +1979,7 @@ const LOOT = Array.from({ length: 5 }, () => ['tommy', 'pistol', 'grenades', 'gr
 // in room metres, to look down from for the floor): a Thompson left on the sofa's cushions (up the ascender),
 // bandages in an open drawer of the TV unit and a pistol stashed in the other (crouch in), grenades hidden
 // behind the TV (up on the unit, along the gap behind it).
-const STORY_LOOT = [['tommy', -1.09, -1.6, 0.6], ['bandages', 2.17, -0.57, 0.2], ['pistol', 2.17, 0.32, 0.2], ['grenades', 2.345, -0.45, 0.6]];
+const STORY_LOOT = [['tommy', -1.09, -1.6, 0.6], ['bandages', 2.17, -0.57, 0.2], ['pistol', 2.17, 0.32, 0.2], ['grenades', 2.345, -0.45, 0.65]];
 const storyLoot = () => STORY_LOOT.map(([id, x, z, y]) => [id, x * ROOM.scale, z * ROOM.scale, y * ROOM.scale]);
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;

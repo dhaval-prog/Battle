@@ -30,7 +30,9 @@ const CHEST = [0.95, 0.95, 0.6]; // (by POSTURE) the height above the feet a mov
 // game's body spheres (world/solids.js BODY), lying down above a step's height
 const EYE = [1.45, 1.0, 0.45]; // (by POSTURE) where a shooter's gun can't be through a wall from
 const SLACK = 0.3; // m a hit may be past where the server's map stops the shot (the file's rounding)
-const RISE = 2.5; // m off the ground a player may rise (a jump is 1 m; climbing a ledge up to about 2 m)
+// m off the ground a player may rise: a jump goes up 1.6 m (JUMP_SPEED 7.6 m/s, gravity 18: player/controller.js),
+// and a ledge caught out of a jump (HANG) is climbed with the body carried up to its top, at most about 3.8 m
+const RISE = 4.0;
 const AIR_MAX = 4; // s off the ground at most (a fall from the highest tower takes 2)
 const OVER = 2.0; // m above the feet: a wall that stops a body there too is too high to climb (the game
 // climbs ledges up to 1.75 m, and its climbs carry the body over their top edge)

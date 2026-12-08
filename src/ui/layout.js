@@ -75,7 +75,8 @@ function insets() {
 }
 
 // Peek as one button or two (Settings: Peek buttons): the other kind isn't used at all (not shown, not in the editor).
-const unused = (act) => settings.peekButtons === 'separate' ? act === 'peek' : act === 'peekL' || act === 'peekR';
+// Jump and Roll merged (Settings: Jump & Roll): the Roll button isn't used (Jump rolls when flicked).
+const unused = (act) => (settings.peekButtons === 'separate' ? act === 'peek' : act === 'peekL' || act === 'peekR') || (act === 'dodge' && settings.jumpRoll === 'merged');
 
 // Centre (px), size multiplier, opacity and hidden flag of a button in a layout.
 function place(act, layout) {

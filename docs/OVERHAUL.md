@@ -664,7 +664,7 @@ The site is static files on Vercel. Real multiplayer needs a server that stays c
 
 **The server decides**
 
-- **Movement.** Each position you send must be within 8.5 m/s of the last, with 1.5 m of slack. Otherwise you're put back (`fix`). Your first position after a spawn must be at the spawn point.
+- **Movement.** Each position you send must be within 10.5 m/s of the last (the sprint is 7.6 m/s), with 1.5 m of slack. Otherwise you're put back (`fix`). Your first position after a spawn must be at the spawn point.
 - **Shots.**
   - It checks that you're alive, the gun is one you have, and the shot starts within 2.5 m of you.
   - Shots are limited to the gun's rate of fire, plus 15 %.
@@ -750,7 +750,7 @@ A phone on mobile data copes with 31 KB/s, but it is the main thing to cut next 
 
 **Moves**
 - **Through walls:** a move that crosses a wall or grille at the body's height (0.95 m; 0.6 m lying down) is put back. The one exception is a wall that a line 2 m above the feet also clears: that's a ledge or low wall the game can climb (up to 1.75 m).
-- **Rising:** rising more than 2.5 m above the floor last stood on is put back to that floor. A jump rises 1 m, and a climb up to about 2 m.
+- **Rising:** rising more than 4 m above the floor last stood on is put back to that floor. A jump rises 1.6 m, and catching a ledge out of a jump and climbing it carries the body up to about 3.8 m.
 - **Time off the ground:** being off the ground for more than 4 s is put back to that floor. The longest fall, off a water tower, takes about 2 s.
 - **Under the field:** falling below it is put back.
 - **Ladders:** within 1.5 m of a ladder's path only the speed counts, and the ladder counts as the floor last stood on.
