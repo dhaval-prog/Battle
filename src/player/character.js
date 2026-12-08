@@ -82,8 +82,10 @@ const AIR_CYCLE = {
     // Over the jump, p from 0 (the take-off) to 1 (touching down): [p, forward (deg from straight down; - behind),
     // out to the side (deg, as seen from behind), the elbow's inside angle (deg), the hand closed (0 open .. 1 a fist)],
     // for the arm that reaches forward at the top (lead: the left) and the other (trail: the right).
-    lead: [[0, -15, 10, 150, 0.8], [0.16, -12, 12, 150, 0.7], [0.42, 135, 30, 168, 0.15], [0.72, -30, 40, 150, 0.5], [1, 15, 10, 150, 0.6]],
-    trail: [[0, 45, 10, 90, 0.9], [0.16, 35, 12, 100, 0.85], [0.42, -40, 30, 145, 0.6], [0.72, 25, 35, 135, 0.6], [1, 15, 10, 150, 0.6]],
+    // Each hand goes round clockwise seen from the right: up near the body with the elbow bent, down (or back) with
+    // the arm long.
+    lead: [[0, -15, 10, 150, 0.8], [0.16, -12, 12, 150, 0.7], [0.24, -5, 15, 70, 0.85], [0.33, 80, 20, 70, 0.8], [0.44, 135, 30, 168, 0.15], [0.72, -30, 40, 150, 0.5], [1, 15, 10, 150, 0.6]],
+    trail: [[0, 45, 10, 90, 0.9], [0.16, 35, 12, 100, 0.85], [0.42, -40, 30, 150, 0.6], [0.72, 25, 35, 95, 0.6], [1, 15, 10, 150, 0.6]],
   },
   land: 0.18, out: 14,
 };
