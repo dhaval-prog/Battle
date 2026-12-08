@@ -15,7 +15,7 @@ import { DROP } from '../world/skydrop.js';
 import { DODGE } from '../player/controller.js';
 import { ROLL_CLIP as ROLL_ANIM, LAND_ROLL, rollClipTime } from '../player/roll.js';
 
-const ROLL_CLIP = /^roll_(stand|crouch|prone)_([fblr])$/; // a roll, sent as its kind and way (main.js updateOnline)
+const ROLL_CLIP = /^roll_(stand|crouch|prone|land)_([fblr])$/; // a roll, sent as its kind and way (main.js updateOnline)
 
 // A name tag: the text drawn once on a small canvas, shown as a sprite that always faces the camera.
 function nameTag(text) {

@@ -19,6 +19,9 @@ export const ROLL_CLIP = {
   name: 'dive_roll', hands: 0.78,
   stand: { from: 0.05, to: 1.75, dive: 1.45, rate: 1.25, sink: 0 },
   crouch: { from: 0.5, to: 1.5, dive: 1.0, rate: 1.05, sink: 0.26 },
+  // Landing from a jump on the sprint: from just before the hands touch down (the knees bent, taking it), over the
+  // shoulder and up, quicker, carrying the run's speed on (player/controller.js _startLandRoll).
+  land: { from: 0.7, to: 1.75, dive: 1.5, rate: 1.5, sink: 0 },
 };
 // Landing from the drop: only a roll, the standing one's (the dive roll from the hands touching down, over the
 // shoulder, up on the feet), at `rate`; from `free` (s of the clip, coming up) the stick or Jump takes you out of
@@ -40,6 +43,9 @@ const clipU = (kind, ct) => {
 // sharply; crouched evenly; lying down forward or back in three short shoves, sideways steadily.
 export function rollAlong(kind, dir, u, clip = false) {
   const S = smooth;
+  // Landing from a running jump: on at the sprint's own speed as it touches down, easing a little as it comes up
+  // (not the dive's lurch: it's already moving).
+  if (kind === 'land') return 0.85 * u + 0.15 * (1 - (1 - u) ** 2);
   if (clip && dir === 'f' && ROLL_CLIP[kind]) {
     const C = ROLL_CLIP[kind];
     return (diveZ(rollClipTime(kind, u)) - diveZ(C.from)) / (diveZ(C.to) - diveZ(C.from));
@@ -58,7 +64,7 @@ export function rollAlong(kind, dir, u, clip = false) {
 // shove, each turn onto the back and front). For the dust, the thud and the camera's dip (main.js onRollHit).
 export function rollContacts(kind, dir, clip = false) {
   if (kind === 'prone') return dir === 'l' || dir === 'r' ? [[0.32, 0.35], [0.6, 0.35], [0.88, 0.3]] : [[0.05, 0.25], [0.38, 0.25], [0.71, 0.25]];
-  if (clip && dir === 'f') { const k = kind === 'stand' ? 1 : 0.7; return [[0.78, 0.6 * k], [0.95, k], [1.4, 0.8 * k]].map(([t, h]) => [clipU(kind, t), h]); } // (the hands, the shoulder, the feet)
+  if (clip && dir === 'f') { const k = kind === 'crouch' ? 0.7 : 1; return [[0.78, 0.6 * k], [0.95, k], [1.4, 0.8 * k]].map(([t, h]) => [clipU(kind, t), h]); } // (the hands, the shoulder, the feet)
   const k = kind === 'crouch' ? 0.7 : 1;
   if (dir === 'f') return [[0.2, 0.6 * k], [0.36, k], [0.8, 0.8 * k]];
   if (dir === 'b') return [[kind === 'crouch' ? 0.12 : 0.2, 0.7 * k], [0.5, k], [0.82, 0.8 * k]];

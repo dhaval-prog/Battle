@@ -34,6 +34,7 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, ceiling: 45, gli
 // and compact. The forward ones play the real roll (ROLL_CLIP: as long and as far as its part of the clip; the
 // rest are without it).
 export const DODGE = {
+  land: { f: [rollClipLen('land'), 3.8] }, // (a jump on the sprint landing in a roll: _startLandRoll)
   stand: { f: [rollClipLen('stand'), 4.2], b: [1.0, 2.2], l: [0.95, 2.4], r: [0.95, 2.4] },
   crouch: { f: [rollClipLen('crouch'), 1.9], b: [0.9, 1.4], l: [0.8, 1.5], r: [0.8, 1.5] },
   prone: { f: [0.75, 0.8], b: [0.75, 0.6], l: [0.9, 1.0], r: [0.9, 1.0] },
@@ -75,6 +76,7 @@ const LADDER_SPEED = 1.3; // m/s up or down a ladder
 const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5, pull: 0.24 };
 // (pull: going up, the hands come this much nearer the feet at full speed, the elbows bent: the body pulled up
 // to the clamp, not hanging off straight arms.)
+const LAND_ROLL_MIN = 0.4; // m: a jump on the sprint coming down at least this far lands in a roll (not onto something as high)
 const LAND_CLIP = 3; // m: a fall standing still from higher than this plays the landing clip (shorter: the knees only)
 const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can't stand up)
 // Walking into a wall: below `stand` of the move let through (eased at `ease`), the legs stand still; below
@@ -253,6 +255,18 @@ export class PlayerController {
     return true;
   }
 
+  // Landing from a jump on the sprint: the roll from the hands touching down (ROLL_CLIP.land), straight on the way
+  // it was running, carrying its speed; then (the stick held) back into the sprint.
+  _startLandRoll() {
+    const c = this.c, kind = 'land', dir = 'f', [len, dist] = DODGE.land.f, way = this.facing;
+    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0 };
+    c.play(ROLL_CLIP.name, { fade: 0.1, once: true, restart: true, timeScale: 0 });
+    if (c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = ROLL_CLIP.land.from;
+    c.rollPose = { kind, dir, u: 0, clip: true };
+    this.state = 'roll';
+    this.onDodge?.(kind, dir);
+  }
+
   _updateDodge(dt, camYaw) {
     const c = this.c, d = this.dodge, root = c.root, inp = this.input;
     d.t += dt;
@@ -406,6 +420,7 @@ export class PlayerController {
   }
 
   _startLedge(l) {
+    this._airRun = false; this.c.airRun = false;
     const p = this.c.root.position;
     const rise = l.top - p.y;
     const face = new THREE.Vector3(p.x + _f.x * Math.max(0, l.d - 0.32), 0, p.z + _f.z * Math.max(0, l.d - 0.32));
@@ -686,7 +701,10 @@ export class PlayerController {
         if (this.crouched) { if (!this._lowRoof()) this.crouched = false; } else {
           this.vy = JUMP_SPEED;
           this.grounded = false;
-          c.play('jump_up', { fade: 0.08, once: true, timeScale: 1.4 });
+          // On the sprint: a running jump (knees bent, pushed up, arms forward), running on in the air, and down
+          // into a roll (_startLandRoll), straight back into the sprint.
+          this._airRun = this._gaitNow === 'sprint' && Math.hypot(inp.moveX, inp.moveY) > 0.5;
+          c.play('jump_up', { fade: this._airRun ? 0.12 : 0.08, once: true, timeScale: this._airRun ? 1.6 : 1.4 });
         }
       }
     }
@@ -833,6 +851,7 @@ export class PlayerController {
     if (!this.grounded) {
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
       if (this.vy < 0 && !this.move && !this.thrust && !this._jetFlight && !this.prone) this.c.fallT = this._fallT = fallT + dt;
+      this.c.airRun = !!this._airRun && !this.thrust;
       this.vy -= GRAVITY * dt;
       root.position.y += this.vy * dt;
       if (root.position.y > this.roof) { root.position.y = this.roof; this.vy = Math.min(0, this.vy); } // (head under the ceiling)
@@ -847,6 +866,10 @@ export class PlayerController {
         this.onLand?.(jet ? 0 : fell); // how far it fell (fall damage)
         this.c.land?.(fell, moving); // the body dips and springs back
         if (this.dead) return;
+        // A jump on the sprint: the knees take it and it goes straight on into a forward roll, and up running.
+        const airRun = this._airRun;
+        this._airRun = false; c.airRun = false;
+        if (airRun && fell > LAND_ROLL_MIN && !this.prone && c.has(ROLL_CLIP.name)) { this._startLandRoll(); return; }
         // (a short drop: the knees take it (Character.land), nothing else stops; only a big one plays the clip)
         if (!moving && fell > LAND_CLIP) this._oneShot('jump_down', 0.08, 2);
       }
@@ -912,7 +935,7 @@ export class PlayerController {
     const animGait = this.grounded && this._free < BLOCKED.walk && (gait === 'run' || gait === 'sprint') ? 'walk' : gait;
     const { clip, timeScale: scale, arms } = locomotionClip({
       grounded: this.grounded, vy: this.thrust ? 0 : this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched,
-      aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden),
+      aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden), airRun: !!this._airRun && !this.thrust,
     });
     c.armsRun = !!arms;
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: scale });

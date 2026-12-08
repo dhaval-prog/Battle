@@ -61,6 +61,8 @@ const EMPTY_RUN = 5.97;
 export const clipScale = (clip) => { const k = clip.split('_')[0]; return CLIP_SPEED[k] && !clip.includes('crouch') ? SPEED[k] / CLIP_SPEED[k] : 1; };
 // Walking straight sideways while aiming or shooting: the shouldered strafes, at a slower pace. The clips
 // step 1.41 m/s (left) and 0.76 m/s (right); played at the pace's speed.
+// The sprint's clip in the air (a jump on the sprint) at this share of its pace: the strides long and slow.
+const AIR_RUN = 0.7;
 export const AIM_STRAFE = { speed: 1.3, left: 1.41, right: 0.76 };
 
 // The legs' clip (not prone, not a one-shot). s: { grounded, vy, current (the clip playing), moving, gait,
@@ -68,6 +70,12 @@ export const AIM_STRAFE = { speed: 1.3, left: 1.41, right: 0.76 };
 // turnRate, has (name -> bool), handsEmpty (no gun in the hands) }. Returns { clip, timeScale }.
 export function locomotionClip(s) {
   let clip;
+  // In the air off a jump on the sprint (airRun): once off the ground, the sprint's own clip goes on, slower, the
+  // legs and arms cycling as if running on through the air (character.js reaches the legs forward coming down).
+  if (!s.grounded && s.airRun && !(s.vy > 1.5 && s.current === 'jump_up')) {
+    if (s.handsEmpty && s.has('run_empty')) return { clip: 'run_empty', timeScale: AIR_RUN * SPEED.sprint / EMPTY_RUN };
+    if (s.has('sprint_forward')) return { clip: 'sprint_forward', timeScale: AIR_RUN * clipScale('sprint_forward') };
+  }
   if (!s.grounded) clip = s.vy > 1.5 && s.current === 'jump_up' ? 'jump_up' : 'jump_loop';
   else if (!s.moving) {
     if (s.crouched) clip = s.aim || s.shooting ? 'idle_crouching_aiming' : 'idle_crouching';

@@ -48,6 +48,9 @@ const HANG = { reach: 0.94, out: 0.12, hips: 0.12, fwd: 0.06, knee: [0.1, 0.06, 
 // Falling (character._updateFall): the legs' weight from `from` to `to` seconds coming down; how far down they
 // reach (of their length), how far apart (m), how far one foot is ahead of the other and both ahead of the hips.
 const FALL_LEGS = { from: 0.08, to: 0.4, w: 0.85, reach: 0.9, wide: 0.07, split: 0.09, ahead: 0.04 };
+// The same coming down off a jump on the sprint (airRun): sooner, out from the running cycle, both feet reaching a
+// little out in front for the ground (knees soft, to take it and go into the roll).
+const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split: 0.07, ahead: 0.2 };
 const _ld = { feet: [new THREE.Vector3(), new THREE.Vector3()], a: new THREE.Vector3(), h: new THREE.Vector3(), pole: new THREE.Vector3() };
 const _fl = { fwd: new THREE.Vector3(), side: new THREE.Vector3(), hip: new THREE.Vector3(), knee: new THREE.Vector3(), foot: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), up: new THREE.Vector3() };
 // Landing (character._updateLand): the hips drop as the knees bend, the feet staying where they touched down;
@@ -1786,7 +1789,8 @@ export class Character {
   // second or so). Once past the top of a jump or off an edge (fallT: seconds coming down, from the
   // controller), the legs ease out straight under the hips, knees soft, one foot a little ahead of the other.
   _updateFall(dt) {
-    const want = this.fallT > 0 ? smooth(FALL_LEGS.from, FALL_LEGS.to, this.fallT) * FALL_LEGS.w : 0;
+    const P = this.airRun ? AIR_LEGS : FALL_LEGS;
+    const want = this.fallT > 0 ? smooth(P.from, P.to, this.fallT) * P.w : 0;
     this._fallW = damp(this._fallW ?? 0, want, 10, dt);
     if (this._fallW < 0.01 || this.climbPose) return;
     const B = this.bones, w = this._fallW, ry = this.root.rotation.y;
@@ -1796,8 +1800,8 @@ export class Character {
       if (!U || !L || !F) continue;
       const hip = U.getWorldPosition(_fl.hip), knee = L.getWorldPosition(_fl.knee), foot = F.getWorldPosition(_fl.foot);
       const len = hip.distanceTo(knee) + knee.distanceTo(foot);
-      const t = _fl.t.copy(hip).addScaledVector(fwd, FALL_LEGS.split * ahead + FALL_LEGS.ahead).addScaledVector(side, sd * FALL_LEGS.wide);
-      t.y -= len * FALL_LEGS.reach;
+      const t = _fl.t.copy(hip).addScaledVector(fwd, P.split * ahead + P.ahead).addScaledVector(side, sd * P.wide);
+      t.y -= len * P.reach;
       const pole = _fl.pole.copy(fwd).addScaledVector(_fl.up.set(0, 1, 0), 0.2).normalize();
       this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
     }
