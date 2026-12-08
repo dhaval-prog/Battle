@@ -63,18 +63,17 @@ const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split
 // bicycle in the air (each foot up and forward, down and back; each arm half a turn from its own side's
 // leg, as running). in (s): eased in from the take-off; rate: turns a second; w: how much; the legs (of their
 // length): the middle of each foot's circle below the hip (down) and ahead of it (fwd), its size forward-back (rf)
-// and up-down (ru), the feet apart (wide, m); the arms: each whole arm, shoulder to wrist, swings round from the
-// shoulder through `arc` degrees, from straight down to up above the shoulder in front and back down (143 set
-// shows as about 135, the shoulders moving with the clip), round a loop the same way as the legs (clockwise seen
-// from the right): going up close in, the elbow bent (the hand `bend` of the arm's length from the shoulder), over
-// the top forward and sweeping down far out in front, nearly straight (`reach`), so it's a circle, not
-// a pendulum; out: the hands out to the sides (of the arm's length); land (s): this long before touching down,
-// the circles ease into reaching for the ground (AIR_LEGS; the hands forward and down for the roll); out (/s):
-// how fast it lets go once down.
+// and up-down (ru), the feet apart (wide, m); the arms: each arm bent in an L at the elbow (flex: degrees the
+// forearm turns forward from the line of the upper arm, about square), the upper arm swinging round from the
+// shoulder through `arc` degrees (140 set shows as about 135), from straight down to up above the shoulder in
+// front and back down; the bend a little more going up and less coming down (flexVar, deg), so the hand goes round
+// a loop the same way as the legs (clockwise seen from the right), not back and forth; out: the hands out to the
+// sides (of the arm's length); land (s): this long before touching down, the circles ease into reaching for the
+// ground (AIR_LEGS; the hands forward and down for the roll); out (/s): how fast it lets go once down.
 const AIR_CYCLE = {
   in: 0.12, rate: 2.3, w: 0.9,
   leg: { down: 0.7, fwd: 0.12, rf: 0.3, ru: 0.2, wide: 0.08 },
-  arm: { arc: 143, reach: 0.96, bend: 0.7, out: 0.1, w: 1 },
+  arm: { arc: 140, flex: 96, flexVar: 8, out: 0.1, w: 1 },
   land: 0.18, out: 14,
 };
 const _ld = { feet: [new THREE.Vector3(), new THREE.Vector3()], a: new THREE.Vector3(), h: new THREE.Vector3(), pole: new THREE.Vector3() };
@@ -2092,16 +2091,19 @@ export class Character {
       for (const [sd, S, E, H] of [[1, B.LeftArm, B.LeftForeArm, B.LeftHand], [-1, B.RightArm, B.RightForeArm, B.RightHand]]) {
         if (!S || !E || !H) continue;
         const sh = S.getWorldPosition(_fl.hip), el = E.getWorldPosition(_fl.knee);
-        const len = sh.distanceTo(el) + el.distanceTo(H.getWorldPosition(_fl.foot)); // (the whole arm swings, from the shoulder)
+        const upper = sh.distanceTo(el), fore = el.distanceTo(H.getWorldPosition(_fl.foot)), len = upper + fore;
         const ph = ph0 + (sd > 0 ? Math.PI : 0);
-        // The arm's angle up from straight down (0 .. arc, rising while sin(ph) > 0) and the hand's distance
-        // from the shoulder (the elbow bent going up, long coming down): round and round clockwise seen from the
-        // right, the same way as the legs.
-        const th = R.arc * DEG * 0.5 * (1 - Math.cos(ph)), r = len * (0.5 * (R.reach + R.bend) - 0.5 * (R.reach - R.bend) * Math.sin(ph));
-        const t = _fl.t.copy(sh).addScaledVector(side, sd * R.out * len)
-          .addScaledVector(fwd, r * Math.sin(th)).addScaledVector(up, -r * Math.cos(th));
+        // The upper arm's angle up from straight down (0 .. arc, rising while sin(ph) > 0), the forearm turned on
+        // forward from it by the L's bend (more going up, less coming down: round clockwise seen from the right,
+        // the same way as the legs). dir(a): straight down turned a forward.
+        const th = R.arc * DEG * 0.5 * (1 - Math.cos(ph)), fa = th + (R.flex + R.flexVar * Math.sin(ph)) * DEG;
+        const ex = upper * Math.sin(th), ey = -upper * Math.cos(th); // (the elbow, forward and up from the shoulder)
+        const hx = ex + fore * Math.sin(fa), hy = ey - fore * Math.cos(fa);
+        const t = _fl.t.copy(sh).addScaledVector(side, sd * R.out * len).addScaledVector(fwd, hx).addScaledVector(up, hy);
+        // (the elbow out from the line shoulder to hand, on the L's corner)
+        const px = ex - hx / 2, py = ey - hy / 2;
         if (reach > 0) t.lerp(_fl.a.copy(sh).addScaledVector(side, sd * 0.1).addScaledVector(fwd, 0.4).addScaledVector(up, -0.3), reach);
-        const pole = _fl.pole.copy(fwd).multiplyScalar(-0.6).addScaledVector(side, sd * 0.5).addScaledVector(up, -0.6).normalize(); // (the elbow down and back)
+        const pole = _fl.pole.copy(fwd).multiplyScalar(px).addScaledVector(up, py).normalize().addScaledVector(side, sd * 0.15).normalize(); // (the elbow at the L's corner)
         this._armIK(S, E, H, t, pole, w * R.w, CLIMB_REACH, CLIMB_FOLD);
       }
     }
