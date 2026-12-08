@@ -63,19 +63,33 @@ const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split
 // bicycle in the air (each foot up and forward, down and back; each arm half a turn from its own side's
 // leg, as running). in (s): eased in from the take-off; rate: turns a second; w: how much; the legs (of their
 // length): the middle of each foot's circle below the hip (down) and ahead of it (fwd), its size forward-back (rf)
-// and up-down (ru), the feet apart (wide, m); the arms: going right round from the shoulder like swimming
-// (freestyle), each from behind up over the top to the front, then down and back under (clockwise seen from the
-// right, the same way as the legs), the two half a turn apart, each bent in an L at the elbow (flex: degrees the
-// forearm turns forward from the line of the upper arm, about square) and the hand a fist (fist: 0..1); out: the
-// hands out to the sides (of the arm's length); land (s): this long before touching down, the circles ease into
-// reaching for the ground (AIR_LEGS; the hands forward and down for the roll); out (/s): how fast it lets go
-// once down.
+// and up-down (ru), the feet apart (wide, m); the arms: a windmill, as a long jumper's hitch-kick, round the way
+// a swimmer's go (from behind, up over the top to the front, down and back past the hip: clockwise seen from the
+// right), the two half a turn apart, but as a body can: `turns` times round over the whole jump, timed from the
+// take-off to the landing so it ends at `end` of a turn (the left arm coming forward and down into the roll),
+// not at a steady speed (warp: quick on the pull, down in front and back past the hip, slow on the recovery, up
+// behind and over the top); along `path`, within what a shoulder can do (up to about 165 in front, 45 behind,
+// going up behind out to the side and over the top a little out, not straight up the back), the elbow nearly
+// straight reaching up in front, bent about square on the pull, loosely bent coming back up; the shoulder up as
+// the arm goes overhead and down a little on the pull (shrug, drop), the chest turned towards the arm pulling
+// down (twist) and back a little with both arms up (leanBack); the hands loose fists (fist: 0..1) trailing the
+// way they go (lag: deg at most); and the two sides a little different (vary). land (s): this long before
+// touching down, the circles ease into reaching for the ground (AIR_LEGS; the hands forward and down for the
+// roll); out (/s): how fast it lets go once down.
 const AIR_CYCLE = {
   in: 0.12, rate: 2.3, w: 0.9,
   leg: { down: 0.7, fwd: 0.12, rf: 0.3, ru: 0.2, wide: 0.08 },
-  arm: { flex: 92, out: 0.12, fist: 1, w: 1 },
+  arm: {
+    turns: 1.35, end: 0.3, warp: 0.45, fast: 0.33, ease: 0.3, fist: 0.75, lag: 18, w: 1,
+    // The way round, from overhead: [s (0..1 of the turn), forward (deg from straight down; - behind), out to the
+    // side (of the arm's direction), the elbow's inside angle (deg)].
+    path: [[0, 165, 0.32, 150], [0.17, 95, 0.12, 145], [0.34, 22, 0.14, 95], [0.5, -45, 0.16, 90], [0.68, -100, 1.1, 105], [0.85, -175, 0.5, 115]],
+    shrug: 12, drop: 4, twist: 12, leanBack: 6, // (deg: the shoulder up overhead and down on the pull; the chest)
+    vary: [[1, 0, 0], [0.95, 0.03, 5]], // (each side, left then right: its size, a touch late (of a turn), the elbow more bent (deg))
+  },
   land: 0.18, out: 14,
 };
+const _ac = { d: new THREE.Vector3(), b: new THREE.Vector3(), t: new THREE.Vector3(), r: new THREE.Vector3(), p: new THREE.Vector3(), v: new THREE.Vector3(), f: new THREE.Vector3(), ax: new THREE.Vector3(), sh: new THREE.Vector3(), e: new THREE.Vector3(), h: new THREE.Vector3(), q: new THREE.Quaternion() };
 const _ld = { feet: [new THREE.Vector3(), new THREE.Vector3()], a: new THREE.Vector3(), h: new THREE.Vector3(), pole: new THREE.Vector3() };
 const _fl = { a: new THREE.Vector3(), fwd: new THREE.Vector3(), side: new THREE.Vector3(), hip: new THREE.Vector3(), knee: new THREE.Vector3(), foot: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), up: new THREE.Vector3() };
 // Landing (character._updateLand): the hips drop as the knees bend, the feet staying where they touched down;
@@ -2084,34 +2098,91 @@ export class Character {
       const pole = _fl.pole.copy(fwd).addScaledVector(up, 0.3).normalize();
       this._armIK(U, K, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
     }
-    // The arms (hands free): each hand round its own circle, half a turn from its own side's leg (as running);
-    // with a gun in the hands they keep it.
-    if (!this.armed || this.rifleGone) {
-      const R = A.arm;
-      for (const [sd, S, E, H] of [[1, B.LeftArm, B.LeftForeArm, B.LeftHand], [-1, B.RightArm, B.RightForeArm, B.RightHand]]) {
-        if (!S || !E || !H) continue;
-        const sh = S.getWorldPosition(_fl.hip), el = E.getWorldPosition(_fl.knee);
-        const upper = sh.distanceTo(el), fore = el.distanceTo(H.getWorldPosition(_fl.foot)), len = upper + fore;
-        const ph = ph0 + (sd > 0 ? Math.PI : 0);
-        // The upper arm's angle from straight down (forward +), going right round backwards in time: down, back,
-        // up, over to the front and down again (swimming; clockwise seen from the right). The forearm turned on
-        // forward from it by the L's bend.
-        const th = Math.PI - ph, fa = th + R.flex * DEG;
-        const ex = upper * Math.sin(th), ey = -upper * Math.cos(th); // (the elbow, forward and up from the shoulder)
-        const hx = ex + fore * Math.sin(fa), hy = ey - fore * Math.cos(fa);
-        const t = _fl.t.copy(sh).addScaledVector(side, sd * R.out * len).addScaledVector(fwd, hx).addScaledVector(up, hy);
-        // (the elbow out from the line shoulder to hand, on the L's corner)
-        const px = ex - hx / 2, py = ey - hy / 2;
-        if (reach > 0) t.lerp(_fl.a.copy(sh).addScaledVector(side, sd * 0.1).addScaledVector(fwd, 0.4).addScaledVector(up, -0.3), reach);
-        const pole = _fl.pole.copy(fwd).multiplyScalar(px).addScaledVector(up, py).normalize().addScaledVector(side, sd * 0.15).normalize(); // (the elbow at the L's corner)
-        // (all of it once eased in: blended with the clip's own arm, which is more than half a turn away up and behind
-        // the head, the in-between would flip across)
-        const aw = Math.min(1, w / A.w) * R.w;
-        this._armIK(S, E, H, t, pole, aw, CLIMB_REACH, CLIMB_FOLD);
-        if (R.fist) this._curlHand(sd > 0 ? 'Left' : 'Right', R.fist, aw); // (the hands closed)
-      }
-    }
+    // The arms (hands free): the windmill (AIR_CYCLE.arm); with a gun in the hands they keep it.
+    if (!this.armed || this.rifleGone) this._airArms(on, w, reach, fwd, side, up, dt);
     return true;
+  }
+  // The arms in the running jump's windmill (AIR_CYCLE.arm; see there).
+  _airArms(on, w, reach, fwd, side, up, dt) {
+    const R = AIR_CYCLE.arm, B = this.bones, A = AIR_CYCLE, P = R.path, n = P.length;
+    // How far through the jump (0 at the take-off, 1 touching down), and so how far round each arm is.
+    const c = this._cyc;
+    if (on) c.p = c.t / Math.max(0.05, c.t + c.land);
+    const base = R.end - R.turns * (1 - (c.p ?? 1));
+    // A value along the path at s (0..1, round and round), smoothly (Catmull-Rom through the keys).
+    const at = (s, k) => {
+      s -= Math.floor(s);
+      let i = n - 1;
+      while (i > 0 && P[i][0] > s) i--;
+      const s0 = P[i][0], s1 = i + 1 < n ? P[i + 1][0] : 1, u = (s - s0) / (s1 - s0);
+      const v = (j) => { const q = P[((j % n) + n) % n][k]; return k === 1 ? q * DEG : q; };
+      let p0 = v(i - 1), p1 = v(i), p2 = v(i + 1), p3 = v(i + 2);
+      if (k === 1) { // (angles round the circle: each next one the short way on from the last)
+        const near = (a, ref) => a + 2 * Math.PI * Math.round((ref - a) / (2 * Math.PI));
+        p0 = near(p0, p1); p2 = near(p2, p1); p3 = near(p3, p2);
+      }
+      return 0.5 * (2 * p1 + (p2 - p0) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (3 * p1 - p0 - 3 * p2 + p3) * u * u * u);
+    };
+    // (all the way on from the take-off, coming out of the jump's own arms in where the hands go, not in how much:
+    // half one and half the other twists the arm round when they're far apart)
+    const aw = (on ? 1 : Math.min(1, w / A.w)) * R.w, ease = on ? smooth(0, R.ease, c.t) : 1;
+    const arms = [[1, 'Left', 0], [-1, 'Right', 1]].map(([sd, nm, vi]) => {
+      const [size, late, bend] = R.vary[vi];
+      const psi = base + (sd > 0 ? 0 : 0.5) - late;
+      const s = psi + R.warp * Math.sin(2 * Math.PI * (psi - R.fast)) / (2 * Math.PI); // (quickest at `fast`, on the pull; slow over the top)
+      const th = at(s, 1) * (0.9 + 0.1 * size), o = at(s, 2) * size, inside = at(s, 3) - bend;
+      // The upper arm's way (forward, up, out) and how much of the pull it's in (0..1).
+      const d = _ac.d.copy(fwd).multiplyScalar(Math.sin(th)).addScaledVector(up, -Math.cos(th)).addScaledVector(side, sd * o).normalize();
+      const sp = s - Math.floor(s), pull = Math.sin(Math.PI * Math.min(1, Math.max(0, (sp - 0.08) / 0.5)));
+      return { sd, nm, th, d: d.clone(), inside, pull };
+    });
+    // The chest: turned towards the arm pulling down, back a little with both arms up.
+    const twist = R.twist * DEG * (arms[0].pull - arms[1].pull) * aw;
+    const high = Math.max(0, (arms[0].d.dot(up) + arms[1].d.dot(up)) / 2);
+    const lean = R.leanBack * DEG * high * aw;
+    for (const [nm, k] of [['Spine1', 0.5], ['Spine2', 0.5]]) {
+      if (!B[nm]) continue;
+      if (twist) rotateWorld(B[nm], _ac.q.setFromAxisAngle(up, twist * k));
+      if (lean) rotateWorld(B[nm], _ac.q.setFromAxisAngle(side, -lean * k));
+    }
+    this.model.updateMatrixWorld(true);
+    for (const a of arms) {
+      const S = B[a.nm + 'Arm'], E = B[a.nm + 'ForeArm'], H = B[a.nm + 'Hand'];
+      if (!S || !E || !H) continue;
+      // The shoulder up as the arm goes overhead, down a little on the pull.
+      const clav = S.parent;
+      const shrug = (R.shrug * Math.max(0, a.d.dot(up)) - R.drop * a.pull) * DEG * aw;
+      if (clav && clav !== B.Spine2 && Math.abs(shrug) > 1e-4) rotateWorld(clav, _ac.q.setFromAxisAngle(fwd, a.sd * shrug));
+      const sh = S.getWorldPosition(_ac.sh), el = E.getWorldPosition(_ac.e), hd = H.getWorldPosition(_ac.h);
+      const upper = sh.distanceTo(el), fore = el.distanceTo(hd);
+      // The forearm turned on from the upper arm, forward of it (the way the elbow bends), by 180 less the inside angle.
+      const b = _ac.b.copy(fwd).multiplyScalar(Math.cos(a.th)).addScaledVector(up, Math.sin(a.th));
+      b.addScaledVector(a.d, -b.dot(a.d));
+      if (b.lengthSq() < 1e-6) b.copy(fwd);
+      b.normalize();
+      const f = Math.PI - a.inside * DEG;
+      const t = _ac.t.copy(sh).addScaledVector(a.d, upper).addScaledVector(a.d, fore * Math.cos(f)).addScaledVector(b, fore * Math.sin(f));
+      if (reach > 0) t.lerp(_ac.r.copy(sh).addScaledVector(side, a.sd * 0.1).addScaledVector(fwd, 0.4).addScaledVector(up, -0.3), reach);
+      const pole = _ac.p.copy(b).negate().addScaledVector(side, a.sd * 0.2).normalize(); // (the elbow out behind the bend)
+      if (ease < 1) { // (from the jump's own arms)
+        const mid = _ac.v.addVectors(sh, hd).multiplyScalar(0.5);
+        t.lerp(hd, 1 - ease);
+        pole.lerp(_ac.f.subVectors(el, mid).normalize(), 1 - ease).normalize();
+      }
+      this._armIK(S, E, H, t, pole, aw, CLIMB_REACH, CLIMB_FOLD);
+      // The fist trailing the way the hand goes (a little, more the quicker), loosely closed.
+      const prev = (this._armPrev ??= {})[a.nm];
+      if (prev && dt > 0 && R.lag) {
+        const v = _ac.v.subVectors(t, prev), sp = v.length() / dt;
+        if (sp > 0.05) {
+          const fing = _ac.f.subVectors(H.getWorldPosition(_ac.h), E.getWorldPosition(_ac.e)).normalize();
+          const ax = _ac.ax.crossVectors(fing, v.normalize().negate());
+          if (ax.lengthSq() > 1e-6) rotateWorld(H, _ac.q.setFromAxisAngle(ax.normalize(), Math.min(1, sp / 6) * R.lag * DEG * aw));
+        }
+      }
+      (this._armPrev[a.nm] ??= new THREE.Vector3()).copy(t);
+      if (R.fist) this._curlHand(a.nm, R.fist, aw);
+    }
   }
   _updateLand() {
     const B = this.bones, hips = B.Hips;
