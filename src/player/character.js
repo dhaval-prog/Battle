@@ -28,6 +28,7 @@ const SPINE_SHARE = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
+const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
 const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll']);
 // (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
@@ -64,7 +65,19 @@ const LAND = { depth: 1.7, max: 0.17, moving: 0.45 };
 const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, tuckFwd: 0.14, reach: 0.06, reachBack: 0.03, landAt: 1.2, landBend: 0.16, landFwd: 0.08 };
 // Hanging from a ledge (_hangPose): the spine's lean in (deg) hanging, more pulling up, more over the top; the head
 // up at the edge (deg); the hands apart (m each side); the legs' swing (m).
-const HANG_POSE = { lean: 4, pullLean: 22, overLean: 18, lookUp: 22, hands: 0.22, sway: 0.07 };
+const HANG_POSE = { lean: 4, pullLean: 22, overLean: 18, lookUp: 22, sway: 0.07 };
+// The hands on the edge (_hangPose; where each goes: the controller's HANG). reachT (s): each hand's last bit to
+// the edge; settle, settleT: how far (m) and how long it gives as the weight comes on; hookUp: the wrist this
+// high over the top hooked (m), hookTip: the fingers tipped down over the lip, hookCurl: the fingers' curl
+// (0..1 of a fist); pressFrom, pressTo: the shoulder this far over the top (m) from hooking to pressing; heel:
+// the wrist above the top pressing (m), turnIn: the fingers turned in pressing, pressCurl; plantFrom, plantTo:
+// the knee's side hand moved on over this part of the knee coming up, plantArc (m) high; peel: lifted this
+// much letting go (m), palmBack: tipped up.
+const HANG_HANDS = {
+  reachT: 0.1, settle: 0.022, settleT: 0.14, hookUp: 0.012, hookTip: 0.12, hookCurl: 0.55,
+  pressFrom: -0.12, pressTo: 0.18, heel: 0.03, turnIn: 0.4, pressCurl: 0.12,
+  plantFrom: 0.08, plantTo: 0.45, plantArc: 0.08, peel: 0.07, palmBack: 0.5,
+};
 const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // on a ladder: as before (only a straightening guard)
 // Looping gaits whose cycles line up (each starts on the same foot): blending from one to another keeps
 // the step's phase, so the legs don't pass through each other mid-blend.
@@ -148,7 +161,7 @@ const ROLL_SKIN = [['Head', 0.11], ['Neck', 0.06], ['Spine2', 0.13], ['Spine1', 
   ['LeftArm', 0.07], ['RightArm', 0.07], ['LeftForeArm', 0.05], ['RightForeArm', 0.05], ['LeftHand', 0.04], ['RightHand', 0.04],
   ['LeftUpLeg', 0.09], ['RightUpLeg', 0.09], ['LeftLeg', 0.06], ['RightLeg', 0.06], ['LeftFoot', 0.05], ['RightFoot', 0.05]];
 const _rq = new THREE.Quaternion(), _rp = new THREE.Vector3(), _ra = new THREE.Vector3(), _v6 = new THREE.Vector3();
-const _cl = { up: new THREE.Vector3(), side: new THREE.Vector3(), rail: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3() };
+const _cl = { up: new THREE.Vector3(), side: new THREE.Vector3(), rail: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), sh: new THREE.Vector3(), a: new THREE.Vector3(), f: new THREE.Vector3(), n: new THREE.Vector3() };
 
 export class Character {
   // opts.gun: a gun model (barrel +Z, origin at the pistol grip, 'muzzle' child).
@@ -967,6 +980,47 @@ export class Character {
     _q1.setFromUnitVectors(palm, tgt.normalize());
     if (w < 1) _q1.slerp(_q3.identity(), 1 - w);
     rotateWorld(hand, _q1);
+  }
+
+  // Turn a hand so its fingers point along `fing` and its palm faces `palm` (world), by weight w.
+  _handTo(side, fing, palm, w) {
+    const hand = this.bones[side + 'Hand'], m = this.model;
+    const idx = m.getObjectByName('mixamorig1' + side + 'HandIndex1'), pin = m.getObjectByName('mixamorig1' + side + 'HandPinky1'), mid = this.bones[side + 'HandMiddle1'];
+    if (!hand || !idx || !pin || !mid || w < 0.005) return;
+    const at = hand.getWorldPosition(_v2);
+    const f = mid.getWorldPosition(_v3).sub(at).normalize();
+    const across = idx.getWorldPosition(_v4).sub(pin.getWorldPosition(_v5)).normalize();
+    const n = _v5.crossVectors(f, across).multiplyScalar(side === 'Left' ? -1 : 1);
+    n.addScaledVector(f, -n.dot(f)).normalize();
+    const cur = _hm.a.makeBasis(f, _v4.crossVectors(n, f), n);
+    const tf = _v1.copy(fing).normalize(), tn = _hv6.copy(palm).addScaledVector(tf, -palm.dot(tf));
+    if (tn.lengthSq() < 1e-6) return;
+    tn.normalize();
+    const want = _hm.b.makeBasis(tf, _v7.crossVectors(tn, tf), tn);
+    _q1.setFromRotationMatrix(want).multiply(_q2.setFromRotationMatrix(cur).invert());
+    if (w < 1) _q1.slerp(_q3.identity(), 1 - w);
+    rotateWorld(hand, _q1);
+  }
+  // Curl a hand's fingers (0: as the clip has them .. 1: a fist), the thumb less, by weight w. A clip without
+  // finger keys leaves last frame's bend in place: bent from the clip's own pose each frame.
+  _curlHand(side, k, w) {
+    const hand = this.bones[side + 'Hand'];
+    if (!hand) return;
+    const key = '_fingers' + side + 'H';
+    if (!this[key]) {
+      this[key] = [];
+      const pre = hand.name.replace(new RegExp(side + 'Hand$'), '');
+      for (const f of ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb']) for (let i = 1; i <= 3; i++) {
+        const b = hand.getObjectByName(`${pre}${side}Hand${f}${i}`);
+        if (b) this[key].push({ b, a: (f === 'Thumb' ? [0.2, 0.3, 0.2] : [1.3, 1.5, 0.9])[i - 1], base: b.quaternion.clone(), set: new THREE.Quaternion() });
+      }
+    }
+    for (const f of this[key]) {
+      if (!f.b.quaternion.equals(f.set)) f.base.copy(f.b.quaternion);
+      f.b.quaternion.copy(f.base).multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), f.a * k * w));
+      f.set.copy(f.b.quaternion);
+    }
+    hand.updateMatrixWorld(true);
   }
 
   // Turning in the fall (bank: -1 left .. 1 right): the arm on the inside of the turn drops down past the hip,
@@ -1818,12 +1872,47 @@ export class Character {
     const nod = HANG_POSE.lookUp * (1 - h.lift) * W * DG;
     if (nod > 1e-4) for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -nod * share));
     this.model.updateMatrixWorld(true);
-    // The hands on the top, held there; the elbows out to the sides hanging, back and down pulling up.
-    const gw = h.grip * W;
-    if (gw > 0.01) for (const [sd, A, F, H] of [[1, B.RightArm, B.RightForeArm, B.RightHand], [-1, B.LeftArm, B.LeftForeArm, B.LeftHand]]) {
-      const t = _cl.t.copy(h.edge).addScaledVector(side, sd * HANG_POSE.hands).addScaledVector(h.dir, 0.06).setY(h.top + 0.035);
-      const pole = _cl.pole.copy(side).multiplyScalar(sd * (0.8 - 0.4 * h.lift)).addScaledVector(h.dir, -0.25 - 0.75 * h.lift).addScaledVector(up, -0.2 - 0.3 * h.lift).normalize();
-      this._armIK(A, F, H, t, pole, gw, CLIMB_REACH, CLIMB_FOLD);
+    // The hands (HANG_HANDS; their spots from the controller, on the top as it is under each): the lead hand
+    // slaps on first, the other a moment later, each settling a little as the weight comes onto it; hanging and
+    // pulling, the palms flat on the top, the fingers forward and curled over, the wrist just out over the lip,
+    // the elbows out to the sides, then back and down; once the shoulders come up over them, the hands turn
+    // in and push down on their heels, the elbows swinging back and up; as the knee comes up, the hand on its
+    // side lifts and goes down again further on; standing, the hands peel off, the front one first, the
+    // back one pushing off last.
+    const P = HANG_HANDS;
+    for (const hd of h.hands ?? []) {
+      const sd = hd.sd, nm = sd > 0 ? 'Right' : 'Left', A = B[nm + 'Arm'], F = B[nm + 'ForeArm'], Hd = B[nm + 'Hand'];
+      if (!A || !F || !Hd) continue;
+      const t0 = hd.tc - P.reachT, gin = smooth(t0, hd.tc, h.t);
+      // The press: by where the shoulder is (the chest come up to the edge), or the controller's press.
+      const sh = A.getWorldPosition(_cl.sh);
+      const pr = Math.max(h.press ?? 0, smooth(P.pressFrom, P.pressTo, sh.y - h.top));
+      const at = _cl.t.copy(hd.hook).lerp(hd.press, pr);
+      at.y += pr * P.heel; // (pressing: the wrist above the heel of the hand)
+      at.y += P.hookUp * (1 - pr);
+      // Settling as it takes the weight.
+      at.y -= P.settle * Math.sin(Math.PI * smooth(hd.tc, hd.tc + P.settleT, h.t)) * (h.t > hd.tc ? 1 : 0);
+      // The knee's side hand moved on as the knee comes up (an arc up and over).
+      const k = sd === h.knee ? smooth(P.plantFrom, P.plantTo, h.over) : 0;
+      if (k > 0) { at.lerp(_cl.a.copy(hd.plant).setY(hd.plant.y + P.heel), k); at.y += P.plantArc * Math.sin(Math.PI * k); }
+      // Off: the front hand first, the back one pushing off last (up off the top as it lets go).
+      const rel = sd === h.knee ? smooth(0, 0.45, h.up) : smooth(0.2, 0.8, h.up);
+      at.y += P.peel * rel;
+      at.y = Math.max(at.y, (k > 0 ? hd.plant.y : hd.press.y) + 0.01); // (never down through the top)
+      const w = gin * (1 - smooth(0.35, 1, rel)) * W;
+      if (w < 0.01) continue;
+      const pull = h.lift * (1 - pr);
+      const pole = _cl.pole.copy(side).multiplyScalar(sd * (0.8 - 0.4 * pull - 0.45 * pr)).addScaledVector(h.dir, -0.25 - 0.75 * pull - 0.75 * pr)
+        .addScaledVector(up, -0.2 - 0.3 * pull + 0.9 * pr).normalize();
+      this._armIK(A, F, Hd, at, pole, w, CLIMB_REACH, CLIMB_FOLD);
+      // The hand turned flat on the top, fingers forward; turned in pressing; tipped up peeling off.
+      this.model.updateMatrixWorld(true);
+      const fing = _cl.f.copy(h.dir).addScaledVector(side, -sd * P.turnIn * pr).normalize();
+      fing.addScaledVector(up, -P.hookTip * (1 - pr)).normalize();
+      const palm = _cl.n.set(0, -1, 0).addScaledVector(h.dir, P.palmBack * rel).normalize();
+      this._handTo(nm, fing, palm, w);
+      const curl = P.hookCurl * (1 - pr) + P.pressCurl * pr;
+      this._curlHand(nm, curl, w * (1 - 0.6 * rel));
     }
     // The legs.
     const lw = W * stand;
