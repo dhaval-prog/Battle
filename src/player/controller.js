@@ -153,6 +153,9 @@ const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can'
 // `walk`, a run slows to a walk.
 const BLOCKED = { stand: 0.15, walk: 0.5, ease: 10 };
 const STEP_UP = 0.55; // as world/solids.js
+// Stairs ahead (_stairs): the floor looked at `near` and `far` m ahead; each a step up (or down) of more than `min`
+// and less than `step` m.
+const STAIR_LOOK = { near: 0.45, far: 0.9, min: 0.06, step: 0.5, hold: 0.18 };
 const ease = (x) => x * x * (3 - 2 * x);
 const smooth01 = (x) => ease(Math.min(1, Math.max(0, x)));
 // Along the points a, ...via, b (e 0..1, the same time for each leg).
@@ -1262,13 +1265,36 @@ export class PlayerController {
     // (Against a wall: standing, pushing straight into it; walking, sliding slowly along it.)
     const animMoving = moving && (!this.grounded || this._free > BLOCKED.stand);
     const animGait = this.grounded && this._free < BLOCKED.walk && (gait === 'run' || gait === 'sprint') ? 'walk' : gait;
+    const st = this._stairs(dt, animMoving && this.grounded ? SPEED[animGait] : 0);
     const { clip, timeScale: scale, arms } = locomotionClip({
+      stairs: st.on, climb: st.climb,
       grounded: this.grounded, vy: this.thrust ? 0 : this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched,
       aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden), airRun: !!this._airRun && !this.thrust,
     });
     c.armsRun = !!arms;
-    if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : 0.2, timeScale: scale });
+    if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : clip.startsWith('stairs') ? 0.15 : 0.2, timeScale: scale });
+    else if (clip.startsWith('stairs')) c.actions[clip].timeScale = scale;
     this.state = this.reloading ? this.reloading : clip;
+  }
+
+  // On stairs, going forward at `speed` (m/s, 0 standing): { on: 'up' | 'down' | null, climb (m/s up or down) }.
+  // The floor ahead looked at (STAIR_LOOK): two steps up (or down) within reach, each no more than a step, is a
+  // flight of stairs; a single kerb or a drop off an edge isn't. Held on a moment (STAIR_LOOK.hold) so a landing
+  // half way or the top step doesn't flick it off and on.
+  _stairs(dt, speed) {
+    const w = this.solids, L = STAIR_LOOK, p = this.c.root.position;
+    let on = null, slope = 0;
+    if (w && speed > 0) {
+      const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
+      const a = w.groundAt(p.x + fx * L.near, p.z + fz * L.near, p.y + L.step) - p.y;
+      const b = w.groundAt(p.x + fx * L.far, p.z + fz * L.far, p.y + a + L.step) - p.y - a;
+      if (a > L.min && b > L.min && a < L.step && b < L.step) on = 'up';
+      else if (a < -L.min && b < -L.min && a > -L.step && b > -L.step) on = 'down';
+      slope = Math.abs(a + b) / L.far;
+    }
+    if (on) { this._stairOn = on; this._stairT = L.hold; this._stairSlope = slope; }
+    else if ((this._stairT = (this._stairT ?? 0) - dt) <= 0 || speed <= 0) this._stairOn = null;
+    return { on: this._stairOn ?? null, climb: speed * (this._stairSlope ?? 0) };
   }
 
   // ---- prone ------------------------------------------------------------------------------------
