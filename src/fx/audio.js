@@ -78,6 +78,11 @@ function buildGraph() {
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
   buffers.winch = make(1.1, winch);
   buffers.clamp = make(0.18, clamp);
+  // Rolling (the Roll button): the body meeting the ground (a deep, soft thump and the cloth scraping), the gear
+  // on it rattling, and a short breath pushed out.
+  buffers.rollThud = [0, 1, 2].map((i) => make(0.4, (d, sr) => rollThud(d, sr, i)));
+  buffers.gear = [0, 1].map((i) => make(0.35, (d, sr) => gearRattle(d, sr, i)));
+  buffers.huff = [0, 1].map((i) => make(0.3, (d, sr) => huff(d, sr, i)));
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
   for (const kind of ['sand', 'needles', 'grass', 'wood', 'tile', 'fabric']) buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
   // Trees that are shot or blown down: the trunk splitting, then the crash of branches on the ground; and a
@@ -329,6 +334,48 @@ function clamp(d, sr) {
     let v = 0;
     for (const [at, f] of [[0, 2300], [0.055, 3100]]) if (t >= at) { const u = t - at; v += Math.sin(u * f * Math.PI * 2) * Math.exp(-u * 70) * 0.6 + (rnd() * 2 - 1) * Math.exp(-u * 400) * 0.4; }
     d[i] = v;
+  }
+}
+
+// The body hitting the ground in a roll: a deep soft thump (no click: cloth, not a boot), and the cloth and
+// dirt scraping under it for a moment after.
+function rollThud(d, sr, variant) {
+  let seed = 31 + variant * 7, lp = 0, lp2 = 0;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const f = 58 + variant * 9;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = rnd() * 2 - 1;
+    lp += (n - lp) * 0.04; lp2 += (n - lp2) * 0.25;
+    const thump = Math.sin(2 * Math.PI * f * t * (1 - t * 0.6)) * Math.exp(-t / 0.07) * Math.min(1, t / 0.006);
+    const body = lp * Math.exp(-t / 0.05) * 2.2 * Math.min(1, t / 0.004);
+    const scrape = lp2 * 0.35 * Math.sin(Math.PI * Math.min(1, Math.max(0, t - 0.03) / 0.3)) ** 2;
+    d[i] = thump * 0.9 + body + scrape;
+  }
+}
+// The gear on the body shaken by the roll: small metal and plastic bits knocking (a few quick ticks).
+function gearRattle(d, sr, variant) {
+  let seed = 77 + variant * 13;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const ticks = [];
+  for (let k = 0; k < 7; k++) ticks.push([rnd() * 0.22, 1800 + rnd() * 2600, 0.3 + rnd() * 0.7]);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    let v = 0;
+    for (const [at, f, a] of ticks) if (t >= at) { const u = t - at; v += a * (Math.sin(2 * Math.PI * f * u) * Math.exp(-u * 160) * 0.6 + (rnd() * 2 - 1) * Math.exp(-u * 600) * 0.5); }
+    d[i] = v;
+  }
+}
+// A breath pushed out as the body lands (a short, low, breathy "hff").
+function huff(d, sr, variant) {
+  let seed = 101 + variant * 5, b1 = 0, b2 = 0, c1 = 0, c2 = 0;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const w1 = (2 * Math.PI * (520 + variant * 60)) / sr, w2 = (2 * Math.PI * 1250) / sr;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = rnd() * 2 - 1;
+    b1 += w1 * (n - b1 - 0.5 * b2); b2 += w1 * b1;
+    c1 += w2 * (n - c1 - 0.6 * c2); c2 += w2 * c1;
+    const env = Math.min(1, t / 0.015) * Math.exp(-Math.max(0, t - 0.04) / 0.07);
+    d[i] = (b2 * 0.6 + c2 * 0.25) * env;
   }
 }
 

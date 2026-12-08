@@ -7,6 +7,7 @@
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
 import { PRONE, PRONE_TOSS } from './prone.js';
+import { ROLL_CLIP, rollAlong, rollContacts } from './roll.js';
 import { DIRS, SPEED, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './locomotion.js';
 
 
@@ -29,12 +30,19 @@ export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, ceiling: 45, gli
 // more falling faster: down to `touch` m/s) and lands in a roll and a flip (the clip `roll`), carried forward at
 // `rollSpeed` m/s: no harm from it.
 // The rolls (the Roll button): by stance and way (relative to where the body faces): [how long (s), how far (m)].
-// Their shapes are Character's (rollShape): standing ones dynamic, crouched ones compact, lying ones low.
+// Their shapes are player/roll.js's (rollShape): standing ones dynamic, crouched ones controlled, lying ones low
+// and compact. The forward ones play the real roll (ROLL_CLIP: as long and as far as its part of the clip; the
+// rest are without it).
+const clipLen = (k) => (ROLL_CLIP[k].to - ROLL_CLIP[k].from) / ROLL_CLIP[k].rate;
 export const DODGE = {
-  stand: { f: [1.05, 3.4], b: [1.0, 2.2], l: [0.9, 2.4], r: [0.9, 2.4] },
-  crouch: { f: [0.85, 2.0], b: [0.85, 1.6], l: [0.75, 1.6], r: [0.75, 1.6] },
-  prone: { f: [0.6, 0.8], b: [0.6, 0.6], l: [0.85, 1.0], r: [0.85, 1.0] },
+  stand: { f: [clipLen('stand'), 4.2], b: [1.0, 2.2], l: [0.95, 2.4], r: [0.95, 2.4] },
+  crouch: { f: [clipLen('crouch'), 1.5], b: [0.9, 1.4], l: [0.8, 1.5], r: [0.8, 1.5] },
+  prone: { f: [0.75, 0.8], b: [0.75, 0.6], l: [0.9, 1.0], r: [0.9, 1.0] },
 };
+// Steering a roll: the stick turns its way this fast (rad/s), up to `max` off where it set out, until `until` of
+// it; from `out` of it, the stick held, it ends into a run. Mid-roll (standing or crouched, `low` of it) the body
+// is down low and hard to hit.
+export const ROLL_STEER = { rate: 0.6, max: 0.22, until: 0.7, out: 0.88, low: [0.18, 0.72] };
 // The roll (the drop's landing and the dodge button's): only the tuck and roll and the rise out of it, not the
 // flip the clip goes on to (from..to, s of the clip; the drop's landing starts at `land`, the body already low
 // as the feet touch), at `rate`; from `free` (s of the clip, the body coming up) Jump or the stick takes you out
@@ -219,39 +227,72 @@ export class PlayerController {
     const kind = this.prone ? 'prone' : this.crouched ? 'crouch' : 'stand';
     const [len, dist] = DODGE[kind][dir];
     const way = this.facing + { f: 0, b: Math.PI, l: Math.PI / 2, r: -Math.PI / 2 }[dir];
-    this.dodge = { kind, dir, t: 0, len, dist, done: 0, wx: Math.sin(way), wz: Math.cos(way) };
-    if (kind === 'prone') c.play('prone_idle', { fade: 0.15 });
+    // Forward, standing or crouched: the real roll (its part of the clip, at its rate); otherwise over the
+    // crouching (or lying) clip, posed in code.
+    const clip = dir === 'f' && kind !== 'prone' && c.has(ROLL_CLIP.name);
+    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, clip, hits: rollContacts(kind, dir, clip), hit: 0 };
+    if (clip) {
+      const C = ROLL_CLIP[kind];
+      c.play(ROLL_CLIP.name, { fade: kind === 'stand' ? 0.1 : 0.15, once: true, restart: true, timeScale: C.rate });
+      if (c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = C.from;
+    } else if (kind === 'prone') c.play('prone_idle', { fade: 0.15 });
     else c.play(c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.12 });
-    c.rollPose = { kind, dir, u: 0 };
+    c.rollPose = { kind, dir, u: 0, clip };
     this.state = 'roll';
     this.onDodge?.(kind, dir);
     return true;
   }
 
-  _updateDodge(dt) {
-    const c = this.c, d = this.dodge, root = c.root;
+  _updateDodge(dt, camYaw) {
+    const c = this.c, d = this.dodge, root = c.root, inp = this.input;
     d.t += dt;
     const u = Math.min(1, d.t / d.len);
-    // How far along: a standing dive forward goes off fast and slows; the others speed up and slow down.
-    const along = d.kind === 'stand' && d.dir === 'f' ? 1 - (1 - u) ** 2.2 : u * u * (3 - 2 * u);
+    const stick = Math.hypot(inp.moveX, inp.moveY) > 0.3;
+    // Steered a little by the stick (not lying down): its way turns towards where the stick points, the body with it.
+    if (stick && d.kind !== 'prone' && u < ROLL_STEER.until) {
+      const fx = Math.sin(camYaw), fz = Math.cos(camYaw), rx = -fz, rz = fx;
+      const want = Math.atan2(fx * inp.moveY + rx * inp.moveX, fz * inp.moveY + rz * inp.moveX);
+      const off = wrap(want - d.way);
+      if (Math.abs(off) < Math.PI / 2) {
+        const turn = THREE.MathUtils.clamp(off, -ROLL_STEER.rate * dt, ROLL_STEER.rate * dt);
+        const to = d.way0 + THREE.MathUtils.clamp(wrap(d.way + turn - d.way0), -ROLL_STEER.max, ROLL_STEER.max);
+        this.facing += wrap(to - d.way);
+        d.way = to;
+      }
+    }
+    // How far along: each roll at its own pace (roll.js rollAlong).
+    const along = rollAlong(d.kind, d.dir, u, d.clip);
     const step = (along - d.done) * d.dist;
     d.done = along;
-    root.position.x = THREE.MathUtils.clamp(root.position.x + d.wx * step, -this.bounds, this.bounds);
-    root.position.z = THREE.MathUtils.clamp(root.position.z + d.wz * step, -this.bounds, this.bounds);
+    root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(d.way) * step, -this.bounds, this.bounds);
+    root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(d.way) * step, -this.bounds, this.bounds);
     this.solids?.push(root.position, true, true);
     if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3);
     root.rotation.y = this.facing;
     c.rollPose.u = u;
+    // Meeting the ground (the hands, the shoulder, the feet): dust, a thud, the camera dips (main.js).
+    while (d.hit < d.hits.length && u >= d.hits[d.hit][0]) this.onRollHit?.(d.hits[d.hit++][1], d.kind);
     Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });
     c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0; c.leanTarget = 0;
     this.moveSpeed = dt > 0 ? Math.abs(step) / dt : 0;
-    if (u < 1) return;
-    // Up out of it: standing again, crouched, or still lying down (the clips blend on into a move).
+    // Out of it: at the end, or (standing or crouched, the stick held) a little early, straight into a run.
+    const runOn = stick && d.kind !== 'prone' && u >= ROLL_STEER.out;
+    if (u < 1 && !runOn) return;
+    // Up out of it: standing again, crouched, or still lying down (the clips blend on into a move; with the stick
+    // held the run's clip takes over from here, not the standing one first).
     this.dodge = null;
     c.rollPose = null;
     if (d.kind === 'prone') c.play('prone_idle', { fade: 0.2 });
-    else if (d.kind === 'crouch') { this.crouched = true; c.play(c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.2 }); }
-    else { this.crouched = false; c.play('idle', { fade: 0.3 }); }
+    else if (d.kind === 'crouch') { this.crouched = true; if (!stick) c.play(c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.25 }); }
+    else { this.crouched = false; if (!stick) c.play('idle', { fade: 0.3 }); }
+  }
+
+  // Down low mid-roll (standing or crouched): hard to hit (main.js: the CPU soldiers' shots; online, sent as lying).
+  get rollLow() {
+    const d = this.dodge;
+    if (!d || d.kind === 'prone') return false;
+    const u = d.t / d.len;
+    return u > ROLL_STEER.low[0] && u < ROLL_STEER.low[1];
   }
 
   // The roll clip from `from` (s of the clip) to ROLL.to at ROLL.rate; returns how long that takes.
@@ -592,7 +633,7 @@ export class PlayerController {
     if (this.sky) { this._updateSky(dt, camYaw); return; }
     // A roll (input.dodge), the way the stick points (straight ahead without it).
     if (inp.dodge) { inp.dodge = null; this._startDodge(camYaw); }
-    if (this.dodge) { this._updateDodge(dt); return; }
+    if (this.dodge) { this._updateDodge(dt, camYaw); return; }
     if (this.move) {
       if (this._updateMove(dt)) {
         root.rotation.y = this.facing;

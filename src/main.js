@@ -849,12 +849,14 @@ Promise.all([
   loader.loadAsync('/models/skydive.glb').then((g) => g.animations).catch(() => []),
   // Running with nothing in the hands, arms pumping (tools/convert.mjs unarmed).
   loader.loadAsync('/models/unarmed.glb').then((g) => g.animations).catch(() => []),
-]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips]) => {
+  // The forward roll, a real one (tools/convert.mjs roll): standing a dive roll, crouched its second half.
+  loader.loadAsync('/models/roll.glb').then((g) => g.animations).catch(() => []),
+]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips]) => {
   joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
-  gltf.animations.push(...skyClips, ...unarmedClips);
+  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips);
   for (const c of rifle2) {
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
@@ -899,6 +901,24 @@ Promise.all([
     const at = hero.root.position;
     if (what === 'grab' || what === 'down') { play('clamp', { volume: 0.8, pos: at, camera }); play('winch', { volume: 0.7, rate: what === 'down' ? 0.85 : 1, pos: at, camera, wet: 0.2 }); }
     else if (what === 'top') play('clamp', { volume: 0.6, rate: 0.9, pos: at, camera });
+  };
+  // A roll meeting the ground (the hands, the shoulder, the feet: player/roll.js rollContacts; k: how hard): a
+  // puff of dust there, the thump and the gear rattling (a breath pushed out on the hardest), the camera dips.
+  ctl.onRollHit = (k, kind) => {
+    const at = hero.root.position, surf = surfaceAt(at);
+    play('rollThud', { volume: 0.25 + 0.55 * k, rate: rand(0.9, 1.1), pos: at, camera, wet: 0.05, echo: 0.02 });
+    if (kind !== 'prone' || k > 0.3) play('gear', { volume: 0.2 + 0.3 * k, rate: rand(0.9, 1.15), pos: at, camera, wet: 0.05, echo: 0 });
+    if (k >= 0.95) play('huff', { volume: 0.45, rate: rand(0.92, 1.05), wet: 0.03, echo: 0 });
+    if (k >= 0.6) { buzz(Math.round(15 + 20 * k)); rollDip = Math.max(rollDip, k); }
+    const col = surf === 'grass' || surf === 'needles' ? [0.45, 0.42, 0.33] : surf === 'sand' ? [0.62, 0.55, 0.44] : [0.55, 0.52, 0.48];
+    const n = kind === 'prone' ? 2 : 2 + Math.round(3 * k);
+    for (let i = 0; i < n; i++) {
+      effects.smoke.spawn({
+        pos: new THREE.Vector3(at.x + rand(-0.35, 0.35), at.y + 0.08, at.z + rand(-0.35, 0.35)), vel: new THREE.Vector3(rand(-0.8, 0.8), rand(0.2, 0.6), rand(-0.8, 0.8)).multiplyScalar(0.5 + k),
+        drag: 2.2, gravity: 0.05, size: rand(0.2, 0.3), size1: rand(0.8, 1.3) * (0.6 + 0.6 * k), grow: 0.4, life: rand(0.9, 1.4), frame0: 8, frame1: 50,
+        color: col, color1: col.map((c) => c + 0.08), alpha: (surf === 'tile' || surf === 'wood' || surf === 'fabric' ? 0.12 : 0.28) * (0.6 + 0.5 * k), fadeIn: 0.06, fadeOut: 0.6, wind: 0.3, spin: rand(-0.6, 0.6),
+      });
+    }
   };
   ctl.onSky = (what) => {
     if (what === 'fall') { hero.root.visible = true; play('click', { volume: 0.4, wet: 0.1, echo: 0 }); }
@@ -1799,7 +1819,7 @@ function enemyShot(e, from, dir) {
   sense.gunfire(from, 'e' + enemies.indexOf(e));
   const me = hero.root.position, dist = from.distanceTo(me);
   const moving = Math.hypot(ctl.input.moveX, ctl.input.moveY) > 0.15;
-  const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (moving ? 0.7 : 1) * (ctl.prone ? 0.55 : ctl.crouched ? 0.8 : 1);
+  const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (moving ? 0.7 : 1) * (ctl.prone ? 0.55 : ctl.crouched ? 0.8 : 1) * (ctl.rollLow ? 0.3 : 1); // (mid-roll: down low, moving fast)
   const hit = !ctl.dead && mode === 'play' && Math.random() < chance;
   _eDir.copy(dir);
   if (!hit) { // wide: off to one side and up or down
@@ -1903,6 +1923,7 @@ function toggleHolster() {
 
 // ---- the drop at the start of a match (world/skydrop.js, controller sky) ---------------------------------
 let skyCam = 0; // how much further back the camera is in the drop (eased)
+let rollDip = 0; // a roll's hardest contacts: the camera dips a little (and comes back)
 let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 const DODGE_CAM = { back: 1.5, up: -0.75 }; // m (down: the body is low, so the view looks lower to keep it in the middle)
 const skyBtn = document.getElementById('skyBtn');
@@ -2513,6 +2534,7 @@ function updatePlay(dt) {
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
   pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up;
+  rollDip *= Math.exp(-7 * dt); pivot.y -= rollDip * 0.1; // (a roll's hard contact: a small dip)
   if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 0.8;
   // (From where the body is now, after this frame's move: falling 20-30 m/s, last frame's would leave it behind.)
   else if (sp === 'fall') pivot.copy(hero.root.position).y += 1.1; // (the body in the middle)
@@ -2564,6 +2586,8 @@ function updatePlay(dt) {
     camera.position.copy(aimFromCam);
     camera.lookAt(_lookAt.copy(camera.position).add(lookDir));
   }
+  // Standing rolls: the view leans a little with the body (into a roll to the side; a touch, forward or back).
+  if (ctl.dodge?.kind === 'stand') { const d = ctl.dodge; camera.rotateZ(Math.sin(Math.PI * Math.min(1, d.t / d.len)) * (d.dir === 'l' ? 0.05 : d.dir === 'r' ? -0.05 : 0.02)); }
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
   updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5, _feetAt.copy(hero.root.position));
   thirdPos.copy(camera.position);
@@ -2926,7 +2950,7 @@ function updateOnline(dt) {
   const p = hero.root.position, up = hero.upper && !hero.upper.ending ? hero.upper.action.getClip().name : null;
   Object.assign(_onSt, {
     p: [p.x, p.y, p.z].map((n) => Math.round(n * 100) / 100), f: Math.round((ctl.sky?.phase === 'plane' ? Math.atan2(skyDrop.dir.x, skyDrop.dir.z) : ctl.facing) * 100) / 100, pi: Math.round(pitch * 100) / 100,
-    c: ctl.dodge ? `roll_${ctl.dodge.kind}_${ctl.dodge.dir}` : hero.currentName || 'idle', u: up, k: ctl.prone ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand,
+    c: ctl.dodge ? `roll_${ctl.dodge.kind}_${ctl.dodge.dir}` : hero.currentName || 'idle', u: up, k: ctl.prone || ctl.rollLow ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand, // (mid-roll down low: as small as lying)
     a: ctl.input.aim || ctl.input.fire ? 1 : 0, g: hero.holstered || hero.rifleGone ? null : gunInHands ?? 'tommy',
     sky: ctl.sky ? (ctl.sky.phase === 'plane' ? 1 : 2) : 0,
   });
