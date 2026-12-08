@@ -82,8 +82,16 @@ const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22,
 //     ground climb's move), not hung from; d: how far ahead (m) a wall is looked for; face: the body's distance
 //     from the wall hanging (m); room: headroom needed on top (m); depth: floor needed past the edge (m);
 //   the parts' times (s): catch (the hands onto the edge, the body swinging in under it), hold (hanging), pull
-//     (elbows bending, the chest up past the edge), knee (one knee up onto the top, the body over it), stand.
-export const HANG = { reach: 2.2, low: 1.2, d: 0.62, face: 0.3, room: 1.2, depth: 0.5, catch: 0.16, hold: 0.32, pull: 0.5, knee: 0.42, stand: 0.32 };
+//     (elbows bending, the chest up past the edge), press (the shoulders over the hands, the arms pushing down,
+//     straightening), knee (one knee up onto the top, the body over it), stand.
+//   The hands (m): wide, each this far to the side of the middle; hook, press, plant: how far in past the edge
+//     the wrist is hanging (fingers hooked over the lip), pushing down (the heels of the hands), and the knee's
+//     side hand put down again further on as the knee comes up; stagger (s): the second hand catches this much
+//     after the first; seat (m): the most a hand's own spot may be off the edge's height (else the edge's).
+export const HANG = {
+  reach: 2.2, low: 1.2, d: 0.62, face: 0.3, room: 1.2, depth: 0.5, catch: 0.16, hold: 0.32, pull: 0.5, press: 0.16, knee: 0.42, stand: 0.32,
+  hands: 0.23, hook: -0.015, pressIn: 0.09, plant: 0.26, stagger: 0.1, seat: 0.12,
+};
 const LAND_ROLL_MIN = 0.4; // m: a jump on the sprint coming down at least this far lands in a roll (not onto something as high)
 const LAND_CLIP = 3; // m: a fall standing still from higher than this plays the landing clip (shorter: the knees only)
 const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can't stand up)
@@ -491,6 +499,17 @@ export class PlayerController {
       to: new THREE.Vector3(face.x + f.x * 0.42, l.top, face.z + f.z * 0.42),
       knee: Math.random() < 0.5 ? 1 : -1, // which knee goes up first (1: the right)
     };
+    // Where each hand goes (sd 1: the right), on the top as it really is under it (an uneven top: each hand
+    // its own height); the knee's side catches first.
+    const side = new THREE.Vector3(-f.z, 0, f.x), m0 = this.move;
+    const spot = (sd, inn) => {
+      const q = face.clone().addScaledVector(side, sd * HANG.hands).addScaledVector(f, Math.max(0.03, inn));
+      const g = this.solids?.groundAt(q.x, q.z, l.top + HANG.seat);
+      q.y = g != null && Math.abs(g - l.top) < HANG.seat ? g : l.top;
+      if (inn < 0.03) q.addScaledVector(f, inn - 0.03); // (hooked: the wrist just out over the lip)
+      return q;
+    };
+    m0.hands = [1, -1].map((sd) => ({ sd, hook: spot(sd, HANG.hook), press: spot(sd, HANG.pressIn), plant: spot(sd, HANG.plant), tc: HANG.catch * 0.6 + (sd === m0.knee ? 0 : HANG.stagger), hit: false }));
     // (Caught high, arms already bent: hardly a hang, and a shorter pull.)
     const m = this.move, high = smooth01((m.hangY - (l.top - reach)) / 0.5);
     m.hold = HANG.hold * (1 - 0.75 * high);
@@ -507,9 +526,9 @@ export class PlayerController {
   _updateHang(dt) {
     const m = this.move, c = this.c, p = c.root.position, H = HANG, inp = this.input;
     m.t += dt;
-    const t1 = H.catch, t2 = t1 + m.hold, t3 = t2 + m.pull, t4 = t3 + H.knee, t5 = t4 + H.stand;
+    const t1 = H.catch, t2 = t1 + m.hold, t3 = t2 + m.pull, tp = t3 + H.press, t4 = tp + H.knee, t5 = t4 + H.stand;
     const t = m.t;
-    let grip = 1, lift = 0, over = 0, up = 0, phase;
+    let grip = 1, lift = 0, over = 0, up = 0, press = 0, phase;
     if (t < t1) { // catching: in under the edge, the rise taken out (a little sag onto the arms at the end)
       phase = 'catch';
       const e = ease(t / t1);
@@ -528,23 +547,32 @@ export class PlayerController {
       lift = e;
       p.x = m.at.x + m.dir.x * 0.08 * e; p.z = m.at.z + m.dir.z * 0.08 * e;
       p.y = m.hangY + (m.top - 0.95 - m.hangY) * e;
+    } else if (t < tp) { // the shoulders over the hands: from pulling to pushing down, the arms straightening
+      phase = 'press';
+      const u = (t - t3) / H.press, e = u * u * (3 - 2 * u);
+      lift = 1; press = e;
+      p.x = m.at.x + m.dir.x * (0.08 + 0.05 * e); p.z = m.at.z + m.dir.z * (0.08 + 0.05 * e);
+      p.y = m.top - 0.95 + 0.13 * e;
     } else if (t < t4) { // a knee onto the top, and the body forward over the edge on the hands
       phase = 'knee';
-      const u = (t - t3) / H.knee, e = u * u * (3 - 2 * u);
-      lift = 1; over = e;
-      const bx = m.at.x + m.dir.x * 0.08, bz = m.at.z + m.dir.z * 0.08;
+      const u = (t - tp) / H.knee, e = u * u * (3 - 2 * u);
+      lift = 1; over = e; press = 1;
+      const bx = m.at.x + m.dir.x * 0.13, bz = m.at.z + m.dir.z * 0.13;
       const fx = m.edge.x + m.dir.x * 0.12, fz = m.edge.z + m.dir.z * 0.12;
       p.x = bx + (fx - bx) * e; p.z = bz + (fz - bz) * e;
-      p.y = m.top - 0.95 + 0.95 * Math.sin(e * Math.PI / 2);
+      p.y = m.top - 0.82 + 0.82 * Math.sin(e * Math.PI / 2);
     } else { // up on the feet and away from the edge, the hands off it
       phase = 'stand';
       const u = Math.min(1, (t - t4) / H.stand), e = u * u * (3 - 2 * u);
-      lift = 1; over = 1; up = e; grip = 1 - smooth01(u / 0.6);
+      lift = 1; over = 1; up = e; press = 1; grip = 1 - smooth01(u / 0.75);
       const fx = m.edge.x + m.dir.x * 0.12, fz = m.edge.z + m.dir.z * 0.12;
       p.x = fx + (m.to.x - fx) * e; p.z = fz + (m.to.z - fz) * e;
       p.y = m.top;
     }
-    c.climbPose = { kind: 'hang', edge: m.edge, dir: m.dir, top: m.top, grip, lift, over, up, knee: m.knee, phase, t };
+    c.climbPose = { kind: 'hang', edge: m.edge, dir: m.dir, top: m.top, grip, lift, over, up, press, knee: m.knee, hands: m.hands, phase, t };
+    // Each hand slapping onto the edge as it catches; the knee's side hand put down again further on.
+    for (const hd of m.hands) if (!hd.hit && t >= hd.tc) { hd.hit = true; this.onHang?.('hand', hd.sd); }
+    if (!m.planted && over >= 0.5) { m.planted = true; this.onHang?.('plant', m.knee); }
     this.moveSpeed = 0;
     if (t < t5) return true;
     // Up: on the floor at the top, and (the stick held) straight on into the run.
