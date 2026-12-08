@@ -63,17 +63,17 @@ const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split
 // bicycle in the air (each foot up and forward, down and back; each arm half a turn from its own side's
 // leg, as running). in (s): eased in from the take-off; rate: turns a second; w: how much; the legs (of their
 // length): the middle of each foot's circle below the hip (down) and ahead of it (fwd), its size forward-back (rf)
-// and up-down (ru), the feet apart (wide, m); the arms: each arm bent in an L at the elbow (flex: degrees the
-// forearm turns forward from the line of the upper arm, about square), the upper arm swinging round from the
-// shoulder through `arc` degrees (140 set shows as about 135), from straight down to up above the shoulder in
-// front and back down; the bend a little more going up and less coming down (flexVar, deg), so the hand goes round
-// a loop the same way as the legs (clockwise seen from the right), not back and forth; out: the hands out to the
-// sides (of the arm's length); land (s): this long before touching down, the circles ease into reaching for the
-// ground (AIR_LEGS; the hands forward and down for the roll); out (/s): how fast it lets go once down.
+// and up-down (ru), the feet apart (wide, m); the arms: going right round from the shoulder like swimming
+// (freestyle), each from behind up over the top to the front, then down and back under (clockwise seen from the
+// right, the same way as the legs), the two half a turn apart, each bent in an L at the elbow (flex: degrees the
+// forearm turns forward from the line of the upper arm, about square) and the hand a fist (fist: 0..1); out: the
+// hands out to the sides (of the arm's length); land (s): this long before touching down, the circles ease into
+// reaching for the ground (AIR_LEGS; the hands forward and down for the roll); out (/s): how fast it lets go
+// once down.
 const AIR_CYCLE = {
   in: 0.12, rate: 2.3, w: 0.9,
   leg: { down: 0.7, fwd: 0.12, rf: 0.3, ru: 0.2, wide: 0.08 },
-  arm: { arc: 140, flex: 96, flexVar: 8, out: 0.1, w: 1 },
+  arm: { flex: 92, out: 0.12, fist: 1, w: 1 },
   land: 0.18, out: 14,
 };
 const _ld = { feet: [new THREE.Vector3(), new THREE.Vector3()], a: new THREE.Vector3(), h: new THREE.Vector3(), pole: new THREE.Vector3() };
@@ -2093,10 +2093,10 @@ export class Character {
         const sh = S.getWorldPosition(_fl.hip), el = E.getWorldPosition(_fl.knee);
         const upper = sh.distanceTo(el), fore = el.distanceTo(H.getWorldPosition(_fl.foot)), len = upper + fore;
         const ph = ph0 + (sd > 0 ? Math.PI : 0);
-        // The upper arm's angle up from straight down (0 .. arc, rising while sin(ph) > 0), the forearm turned on
-        // forward from it by the L's bend (more going up, less coming down: round clockwise seen from the right,
-        // the same way as the legs). dir(a): straight down turned a forward.
-        const th = R.arc * DEG * 0.5 * (1 - Math.cos(ph)), fa = th + (R.flex + R.flexVar * Math.sin(ph)) * DEG;
+        // The upper arm's angle from straight down (forward +), going right round backwards in time: down, back,
+        // up, over to the front and down again (swimming; clockwise seen from the right). The forearm turned on
+        // forward from it by the L's bend.
+        const th = Math.PI - ph, fa = th + R.flex * DEG;
         const ex = upper * Math.sin(th), ey = -upper * Math.cos(th); // (the elbow, forward and up from the shoulder)
         const hx = ex + fore * Math.sin(fa), hy = ey - fore * Math.cos(fa);
         const t = _fl.t.copy(sh).addScaledVector(side, sd * R.out * len).addScaledVector(fwd, hx).addScaledVector(up, hy);
@@ -2104,7 +2104,11 @@ export class Character {
         const px = ex - hx / 2, py = ey - hy / 2;
         if (reach > 0) t.lerp(_fl.a.copy(sh).addScaledVector(side, sd * 0.1).addScaledVector(fwd, 0.4).addScaledVector(up, -0.3), reach);
         const pole = _fl.pole.copy(fwd).multiplyScalar(px).addScaledVector(up, py).normalize().addScaledVector(side, sd * 0.15).normalize(); // (the elbow at the L's corner)
-        this._armIK(S, E, H, t, pole, w * R.w, CLIMB_REACH, CLIMB_FOLD);
+        // (all of it once eased in: blended with the clip's own arm, which is more than half a turn away up and behind
+        // the head, the in-between would flip across)
+        const aw = Math.min(1, w / A.w) * R.w;
+        this._armIK(S, E, H, t, pole, aw, CLIMB_REACH, CLIMB_FOLD);
+        if (R.fist) this._curlHand(sd > 0 ? 'Left' : 'Right', R.fist, aw); // (the hands closed)
       }
     }
     return true;
