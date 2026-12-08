@@ -310,7 +310,7 @@ export class PlayerController {
     c.rollPose.u = u;
     if (d.clip && c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = rollClipTime(d.kind, u);
     // Meeting the ground (the hands, the shoulder, the feet): dust, a thud, the camera dips (main.js).
-    while (d.hit < d.hits.length && u >= d.hits[d.hit][0]) this.onRollHit?.(d.hits[d.hit++][1], d.kind);
+    while (d.hit < d.hits.length && u >= d.hits[d.hit][0]) { const i = d.hit++; this.onRollHit?.(d.hits[i][1], d.kind, i); }
     Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: 0, head: 0 });
     c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0; c.leanTarget = 0;
     this.moveSpeed = dt > 0 ? Math.abs(step) / dt : 0;
