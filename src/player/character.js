@@ -90,7 +90,9 @@ const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, 
 // (the head in towards the wall, the feet out from it; the legs going on in line with the back, not bent at the
 // hips), less as it pulls up; the spine's lean in (deg) hanging, more pulling up, more over the top; the head up
 // at the edge (deg); the legs' swing (m).
-const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07 };
+const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0.3, lean: 48, nod: 30 } };
+// (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the way to it, the chest
+// tips this much further forward (deg) and the head nods down (deg), into the roll.)
 // The hands on the edge (_hangPose; where each goes: the controller's HANG). reachT (s): each hand's last bit to
 // the edge; settle, settleT: how far (m) and how long it gives as the weight comes on; hookUp: the wrist this
 // high over the top hooked (m), hookTip: the fingers tipped down over the lip, hookCurl: the fingers' curl
@@ -1938,10 +1940,11 @@ export class Character {
     const tilt = HANG_POSE.tilt * (1 - h.lift) * stand * W * DG;
     if (tilt > 1e-4 && B.Hips) rotateWorld(B.Hips, _q1.setFromAxisAngle(side, -tilt));
     // The chest in over the edge as it comes up (and up straight again standing); the head up at the edge.
-    const lean = (HANG_POSE.lean + HANG_POSE.pullLean * h.lift + HANG_POSE.overLean * h.over) * stand * W * DG;
+    const R = HANG_POSE.roll, tip = smooth(R.from, 1, h.roll ?? 0); // (tipping forward into a roll over the top)
+    const lean = (HANG_POSE.lean + HANG_POSE.pullLean * h.lift + HANG_POSE.overLean * h.over + R.lean * tip) * stand * W * DG;
     for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -lean * share));
-    const nod = HANG_POSE.lookUp * (1 - h.lift) * W * DG;
-    if (nod > 1e-4) for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -nod * share));
+    const nod = (HANG_POSE.lookUp * (1 - h.lift) - R.nod * tip) * W * DG;
+    if (Math.abs(nod) > 1e-4) for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -nod * share));
     this.model.updateMatrixWorld(true);
     // The hands (HANG_HANDS; their spots from the controller, on the top as it is under each): the lead hand
     // slaps on first, the other a moment later, each settling a little as the weight comes onto it; hanging and
