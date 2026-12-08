@@ -868,6 +868,7 @@ export class PlayerController {
           this.vy = JUMP_SPEED;
           this.grounded = false;
           this._jumped = true; this._grabbed = false; // (a ledge may be caught on the way: _airLedge)
+          this._airT = 0; c.airT = 0; // (time in the air: the arms and legs cycling, character._airCycle)
           // On the sprint: a running jump (knees bent, pushed up, arms forward), running on in the air, and down
           // into a roll (_startLandRoll), straight back into the sprint.
           this._airRun = this._gaitNow === 'sprint' && Math.hypot(inp.moveX, inp.moveY) > 0.5;
@@ -1022,6 +1023,13 @@ export class PlayerController {
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
       if (this.vy < 0 && !this.move && !this.thrust && !this._jetFlight && !this.prone) this.c.fallT = this._fallT = fallT + dt;
       this.c.airRun = !!this._airRun && !this.thrust;
+      // How long it's been in the air on a running jump, and about how long until it lands (for the arms and legs
+      // cycling, and coming round to meet the ground: character._airCycle).
+      if (this.c.airRun) {
+        this._airT = (this._airT ?? 0) + dt; this.c.airT = this._airT;
+        const hh = Math.max(0, root.position.y - floor);
+        this.c.airLand = (this.vy + Math.sqrt(this.vy * this.vy + 2 * GRAVITY * hh)) / GRAVITY;
+      }
       this.vy -= GRAVITY * dt;
       root.position.y += this.vy * dt;
       if (root.position.y > this.roof) { root.position.y = this.roof; this.vy = Math.min(0, this.vy); } // (head under the ceiling)
@@ -1038,7 +1046,7 @@ export class PlayerController {
         if (this.dead) return;
         // A jump on the sprint: the knees take it and it goes straight on into a forward roll, and up running.
         const airRun = this._airRun;
-        this._airRun = false; c.airRun = false; this._jumped = false;
+        this._airRun = false; c.airRun = false; this._jumped = false; c.airT = 0;
         // (Not into a wall close ahead, as after jumping at one too high to catch: it just lands.)
         const fw = _f.set(Math.sin(this.facing), 0, Math.cos(this.facing));
         const wall = this.solids?.raycast(_o.set(root.position.x, root.position.y + 0.5, root.position.z), fw, 1.8);

@@ -53,8 +53,23 @@ const FALL_LEGS = { from: 0.08, to: 0.4, w: 0.85, reach: 0.9, wide: 0.07, split:
 // The same coming down off a jump on the sprint (airRun): sooner, out from the running cycle, both feet reaching a
 // little out in front for the ground (knees soft, to take it and go into the roll).
 const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split: 0.07, ahead: 0.2 };
+// In the air on a running jump (_airCycle): the arms and legs going round and round, alternating, like pedalling a
+// bicycle in the air (each foot up and forward, down and back; each arm the other way round from its own side's
+// leg, as running). in (s): eased in from the take-off; rate: turns a second; w: how much; the legs (of their
+// length): the middle of each foot's circle below the hip (down) and ahead of it (fwd), its size forward-back (rf)
+// and up-down (ru), the feet apart (wide, m); the arms (m): the middle of each hand's circle below the shoulder
+// (down), ahead (fwd) and out (out), its size (rf, ru), tipped up in front (tip: up per forward, so a hand comes
+// up as it swings forward and down going back); land (s): this long before touching down, the circles
+// ease into reaching for the ground (AIR_LEGS; the hands forward and down for the roll); out (/s): how fast it
+// lets go once down.
+const AIR_CYCLE = {
+  in: 0.12, rate: 2.3, w: 0.9,
+  leg: { down: 0.7, fwd: 0.12, rf: 0.3, ru: 0.2, wide: 0.08 },
+  arm: { down: 0.3, fwd: 0.03, out: 0.07, rf: 0.27, ru: 0.13, tip: 0.45, w: 0.85 },
+  land: 0.18, out: 14,
+};
 const _ld = { feet: [new THREE.Vector3(), new THREE.Vector3()], a: new THREE.Vector3(), h: new THREE.Vector3(), pole: new THREE.Vector3() };
-const _fl = { fwd: new THREE.Vector3(), side: new THREE.Vector3(), hip: new THREE.Vector3(), knee: new THREE.Vector3(), foot: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), up: new THREE.Vector3() };
+const _fl = { a: new THREE.Vector3(), fwd: new THREE.Vector3(), side: new THREE.Vector3(), hip: new THREE.Vector3(), knee: new THREE.Vector3(), foot: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), up: new THREE.Vector3() };
 // Landing (character._updateLand): the hips drop as the knees bend, the feet staying where they touched down;
 // `depth` m of drop for each unit of the landing spring (about 0.15 m at most, a quarter of a second, no clip
 // to wait for); running on, `moving` of it.
@@ -1994,6 +2009,7 @@ export class Character {
   // second or so). Once past the top of a jump or off an edge (fallT: seconds coming down, from the
   // controller), the legs ease out straight under the hips, knees soft, one foot a little ahead of the other.
   _updateFall(dt) {
+    if (this._airCycle(dt)) return;
     const P = this.airRun ? AIR_LEGS : FALL_LEGS;
     const want = this.fallT > 0 ? smooth(P.from, P.to, this.fallT) * P.w : 0;
     this._fallW = damp(this._fallW ?? 0, want, 10, dt);
@@ -2010,6 +2026,53 @@ export class Character {
       const pole = _fl.pole.copy(fwd).addScaledVector(_fl.up.set(0, 1, 0), 0.2).normalize();
       this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
     }
+  }
+  // The arms and legs cycling in the air on a running jump (AIR_CYCLE), then coming round to meet the ground.
+  // true while it has the legs (the plain fall's reach is not done on top).
+  _airCycle(dt) {
+    const A = AIR_CYCLE, on = this.airRun && (this.airT ?? 0) > 0 && !this.climbPose;
+    if (on) { this._cyc ??= { t: 0, land: 1 }; this._cyc.t = this.airT; this._cyc.land = this.airLand ?? 1; this._cycW = smooth(0, A.in, this.airT) * A.w; }
+    else this._cycW = Math.max(0, (this._cycW ?? 0) - A.out * dt * (this._cycW ?? 0) - dt * 2);
+    const w = this._cycW;
+    if (w < 0.01 || !this._cyc || this.climbPose) { this._cycW = 0; return false; }
+    const B = this.bones, ry = this.root.rotation.y, up = _fl.up.set(0, 1, 0);
+    const fwd = _fl.fwd.set(Math.sin(ry), 0, Math.cos(ry)), side = _fl.side.set(fwd.z, 0, -fwd.x); // (side: the left)
+    const ph0 = 2 * Math.PI * A.rate * this._cyc.t + Math.PI / 2;
+    const reach = on ? smooth(A.land, 0, this._cyc.land) : 1; // (coming round to land)
+    this.model.updateMatrixWorld(true);
+    // The legs: each foot round a circle beside the hip, the two half a turn apart.
+    const L = A.leg, P = AIR_LEGS;
+    for (const [sd, U, K, F] of [[1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [-1, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
+      if (!U || !K || !F) continue;
+      const hip = U.getWorldPosition(_fl.hip), knee = K.getWorldPosition(_fl.knee), foot = F.getWorldPosition(_fl.foot);
+      const len = hip.distanceTo(knee) + knee.distanceTo(foot);
+      const ph = ph0 + (sd > 0 ? 0 : Math.PI);
+      const t = _fl.t.copy(hip).addScaledVector(side, sd * (L.wide - 0.08))
+        .addScaledVector(fwd, len * (L.fwd + L.rf * Math.sin(ph))).addScaledVector(up, len * (-L.down + L.ru * Math.cos(ph)));
+      if (reach > 0) {
+        const r = _fl.a.copy(hip).addScaledVector(fwd, P.split * sd + P.ahead).addScaledVector(side, sd * (P.wide - 0.08));
+        r.y -= len * P.reach;
+        t.lerp(r, reach);
+      }
+      const pole = _fl.pole.copy(fwd).addScaledVector(up, 0.3).normalize();
+      this._armIK(U, K, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
+    }
+    // The arms (hands free): each hand round its own circle, half a turn from its own side's leg (as running);
+    // with a gun in the hands they keep it.
+    if (!this.armed || this.rifleGone) {
+      const R = A.arm;
+      for (const [sd, S, E, H] of [[1, B.LeftArm, B.LeftForeArm, B.LeftHand], [-1, B.RightArm, B.RightForeArm, B.RightHand]]) {
+        if (!S || !E || !H) continue;
+        const sh = S.getWorldPosition(_fl.hip);
+        const ph = ph0 + (sd > 0 ? Math.PI : 0);
+        const t = _fl.t.copy(sh).addScaledVector(side, sd * R.out)
+          .addScaledVector(fwd, R.fwd + R.rf * Math.sin(ph)).addScaledVector(up, -R.down + R.ru * Math.cos(ph) + R.tip * R.rf * Math.sin(ph));
+        if (reach > 0) t.lerp(_fl.a.copy(sh).addScaledVector(side, sd * 0.1).addScaledVector(fwd, 0.4).addScaledVector(up, -0.3), reach);
+        const pole = _fl.pole.copy(fwd).multiplyScalar(-0.7).addScaledVector(side, sd * 0.6).addScaledVector(up, -0.3).normalize();
+        this._armIK(S, E, H, t, pole, w * R.w, CLIMB_REACH, CLIMB_FOLD);
+      }
+    }
+    return true;
   }
   _updateLand() {
     const B = this.bones, hips = B.Hips;
