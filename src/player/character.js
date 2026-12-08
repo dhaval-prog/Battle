@@ -48,6 +48,9 @@ const HANG = { reach: 0.94, out: 0.12, hips: 0.12, fwd: 0.06, knee: [0.1, 0.06, 
 // Falling (character._updateFall): the legs' weight from `from` to `to` seconds coming down; how far down they
 // reach (of their length), how far apart (m), how far one foot is ahead of the other and both ahead of the hips.
 const FALL_LEGS = { from: 0.08, to: 0.4, w: 0.85, reach: 0.9, wide: 0.07, split: 0.09, ahead: 0.04 };
+// The same coming down off a jump on the sprint (airRun): sooner, out from the running cycle, both feet reaching a
+// little out in front for the ground (knees soft, to take it and go into the roll).
+const AIR_LEGS = { from: 0.04, to: 0.26, w: 0.75, reach: 0.86, wide: 0.08, split: 0.07, ahead: 0.2 };
 const _ld = { feet: [new THREE.Vector3(), new THREE.Vector3()], a: new THREE.Vector3(), h: new THREE.Vector3(), pole: new THREE.Vector3() };
 const _fl = { fwd: new THREE.Vector3(), side: new THREE.Vector3(), hip: new THREE.Vector3(), knee: new THREE.Vector3(), foot: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), up: new THREE.Vector3() };
 // Landing (character._updateLand): the hips drop as the knees bend, the feet staying where they touched down;
@@ -59,6 +62,9 @@ const LAND = { depth: 1.7, max: 0.17, moving: 0.45 };
 // up, reach down (and back) riding down, and, within `landAt` m of the floor, come forward and up as the knees
 // give for the landing.
 const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, tuckFwd: 0.14, reach: 0.06, reachBack: 0.03, landAt: 1.2, landBend: 0.16, landFwd: 0.08 };
+// Hanging from a ledge (_hangPose): the spine's lean in (deg) hanging, more pulling up, more over the top; the head
+// up at the edge (deg); the hands apart (m each side); the legs' swing (m).
+const HANG_POSE = { lean: 4, pullLean: 22, overLean: 18, lookUp: 22, hands: 0.22, sway: 0.07 };
 const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // on a ladder: as before (only a straightening guard)
 // Looping gaits whose cycles line up (each starts on the same foot): blending from one to another keeps
 // the step's phase, so the legs don't pass through each other mid-blend.
@@ -252,6 +258,7 @@ export class Character {
     if (gun && scope4x) this._attachScope4x(scope4x);
     this._setupBandage(bandage);
     this.setBackGun(pistol);
+    this._measureHang();
     this._measureThrow();
     // High graphics: sharp textures at glancing angles (cloth).
     if (quality === 'high') {
@@ -274,6 +281,21 @@ export class Character {
   // Where the grenade leaves the hand (root space), standing and lying down; and, lying down, how far the
   // rifle points off the way the body faces (the controller turns the body by that much, so the gun
   // points where you look).
+  // How high above the feet the hands get to with the arms straight up (catching a ledge: the controller's
+  // HANG; the body hangs this far under the edge): the shoulders' height standing, the arm's length, a little
+  // for the fingers curled over the top.
+  _measureHang() {
+    const B = this.bones, a = this.actions.idle;
+    this.hangReach = 2.05;
+    if (!B.LeftArm || !B.LeftForeArm || !B.LeftHand || !a) return;
+    this.play('idle', { fade: 0, restart: true });
+    a.time = 0;
+    this.mixer.update(0);
+    this.root.updateMatrixWorld(true);
+    const sh = B.LeftArm.getWorldPosition(new THREE.Vector3()), el = B.LeftForeArm.getWorldPosition(new THREE.Vector3()), h = B.LeftHand.getWorldPosition(new THREE.Vector3());
+    this.hangReach = sh.y - this.root.position.y + (sh.distanceTo(el) + el.distanceTo(h)) * 0.97 + 0.06;
+  }
+
   _measureThrow() {
     this._throwStand = new THREE.Vector3(-0.2, 1.75, 0.1);
     this._throwProne = new THREE.Vector3(-0.2, 0.75, 0.4);
@@ -1760,7 +1782,15 @@ export class Character {
         this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
     }
-    if (c && c.kind !== 'ladder' && c.kind !== 'ascend') {
+    // Caught on a ledge out of a jump (the controller's _updateHang): c: { edge, dir, top, grip (hands on: 0..1),
+    // lift (pulled up: 0..1), over (a knee on the top and the body over: 0..1), up (standing: 0..1), knee (which
+    // goes first: 1 the right), phase, t }. Both hands on the top of the edge (held there: only the arms bend), the
+    // body leaning in over it as it comes up, the head up at the edge hanging; the legs hanging together under
+    // it, swinging a little, then scrabbling at the wall, one knee up onto the top and the other after it.
+    this._hangW = damp(this._hangW ?? 0, c?.kind === 'hang' ? 1 : 0, c?.kind === 'hang' ? 18 : 7, dt);
+    if (c?.kind === 'hang') this._lastHang = c;
+    if (this._hangW > 0.01 && this._lastHang) this._hangPose(this._lastHang, this._hangW);
+    if (c && c.kind !== 'ladder' && c.kind !== 'ascend' && c.kind !== 'hang') {
       // On for most of the way up, letting go as the body comes over.
       const w = smooth(0.02, 0.15, c.s) * (1 - smooth(c.kind === 'vault' ? 0.5 : 0.62, c.kind === 'vault' ? 0.8 : 0.9, c.s));
       if (w < 0.01) return;
@@ -1778,6 +1808,54 @@ export class Character {
     }
   }
 
+  _hangPose(h, W) {
+    const B = this.bones, root = this.root.position, up = _cl.up.set(0, 1, 0), DG = Math.PI / 180;
+    const side = _cl.side.set(-h.dir.z, 0, h.dir.x); // the climber's right
+    const stand = 1 - h.up;
+    // The chest in over the edge as it comes up (and up straight again standing); the head up at the edge.
+    const lean = (HANG_POSE.lean + HANG_POSE.pullLean * h.lift + HANG_POSE.overLean * h.over) * stand * W * DG;
+    for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -lean * share));
+    const nod = HANG_POSE.lookUp * (1 - h.lift) * W * DG;
+    if (nod > 1e-4) for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -nod * share));
+    this.model.updateMatrixWorld(true);
+    // The hands on the top, held there; the elbows out to the sides hanging, back and down pulling up.
+    const gw = h.grip * W;
+    if (gw > 0.01) for (const [sd, A, F, H] of [[1, B.RightArm, B.RightForeArm, B.RightHand], [-1, B.LeftArm, B.LeftForeArm, B.LeftHand]]) {
+      const t = _cl.t.copy(h.edge).addScaledVector(side, sd * HANG_POSE.hands).addScaledVector(h.dir, 0.06).setY(h.top + 0.035);
+      const pole = _cl.pole.copy(side).multiplyScalar(sd * (0.8 - 0.4 * h.lift)).addScaledVector(h.dir, -0.25 - 0.75 * h.lift).addScaledVector(up, -0.2 - 0.3 * h.lift).normalize();
+      this._armIK(A, F, H, t, pole, gw, CLIMB_REACH, CLIMB_FOLD);
+    }
+    // The legs.
+    const lw = W * stand;
+    if (lw < 0.01) return;
+    this.model.updateMatrixWorld(true);
+    const sway = HANG_POSE.sway * Math.sin(h.t * 7.5) * Math.exp(-h.t * 1.5) * (1 - h.lift);
+    for (const [sd, U, L, F] of [[1, B.RightUpLeg, B.RightLeg, B.RightFoot], [-1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot]]) {
+      if (!U || !L || !F) continue;
+      const hip = U.getWorldPosition(_fl.hip), knee = L.getWorldPosition(_fl.knee), foot = F.getWorldPosition(_fl.foot);
+      const len = hip.distanceTo(knee) + knee.distanceTo(foot);
+      // Hanging: straight down under the hips, together, swinging a little.
+      const t = _fl.t.copy(hip).addScaledVector(side, sd * 0.02).addScaledVector(h.dir, 0.04 + sway);
+      t.y -= len * 0.95;
+      // Pulling up: the knees giving, the toes finding the wall, a step each.
+      const wall = h.edge.clone().addScaledVector(h.dir, -0.1);
+      const scrab = h.lift * (1 - h.over);
+      if (scrab > 0) {
+        const fx = wall.x - hip.x, fz = wall.z - hip.z, a = fx * h.dir.x + fz * h.dir.z; // how far in to the wall
+        t.addScaledVector(h.dir, (a - 0.04 - (t.x - hip.x) * h.dir.x - (t.z - hip.z) * h.dir.z) * scrab);
+        t.y += (0.12 + 0.07 * Math.sin(h.t * 14 + (sd > 0 ? 0 : Math.PI))) * scrab;
+      }
+      // Over: the leading knee up onto the top (the foot on it just past the edge), the other following.
+      const lead = sd === h.knee, k = lead ? smooth(0, 0.6, h.over) : smooth(0.45, 1, h.over);
+      if (k > 0) {
+        const on = _fl.up.copy(h.edge).addScaledVector(h.dir, lead ? 0.12 : 0.02).addScaledVector(side, sd * 0.11).setY(h.top + 0.04);
+        t.lerp(on, k);
+      }
+      const pole = _fl.pole.copy(h.dir).addScaledVector(up, 0.25 + 0.5 * k).normalize();
+      this._armIK(U, L, F, t, pole, lw, CLIMB_REACH, CLIMB_FOLD);
+    }
+  }
+
   // Two-bone IK with an elbow direction (pole), blended by w.
   // maxReach, fold: the joint limits (default the arms'; climbing passes looser ones: on a ladder a hand
   // stretches up to the next rung and a knee folds tight for a high step).
@@ -1786,7 +1864,8 @@ export class Character {
   // second or so). Once past the top of a jump or off an edge (fallT: seconds coming down, from the
   // controller), the legs ease out straight under the hips, knees soft, one foot a little ahead of the other.
   _updateFall(dt) {
-    const want = this.fallT > 0 ? smooth(FALL_LEGS.from, FALL_LEGS.to, this.fallT) * FALL_LEGS.w : 0;
+    const P = this.airRun ? AIR_LEGS : FALL_LEGS;
+    const want = this.fallT > 0 ? smooth(P.from, P.to, this.fallT) * P.w : 0;
     this._fallW = damp(this._fallW ?? 0, want, 10, dt);
     if (this._fallW < 0.01 || this.climbPose) return;
     const B = this.bones, w = this._fallW, ry = this.root.rotation.y;
@@ -1796,8 +1875,8 @@ export class Character {
       if (!U || !L || !F) continue;
       const hip = U.getWorldPosition(_fl.hip), knee = L.getWorldPosition(_fl.knee), foot = F.getWorldPosition(_fl.foot);
       const len = hip.distanceTo(knee) + knee.distanceTo(foot);
-      const t = _fl.t.copy(hip).addScaledVector(fwd, FALL_LEGS.split * ahead + FALL_LEGS.ahead).addScaledVector(side, sd * FALL_LEGS.wide);
-      t.y -= len * FALL_LEGS.reach;
+      const t = _fl.t.copy(hip).addScaledVector(fwd, P.split * ahead + P.ahead).addScaledVector(side, sd * P.wide);
+      t.y -= len * P.reach;
       const pole = _fl.pole.copy(fwd).addScaledVector(_fl.up.set(0, 1, 0), 0.2).normalize();
       this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
     }
