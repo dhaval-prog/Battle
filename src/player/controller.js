@@ -102,6 +102,34 @@ const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22,
 // going up and bends forward from there instead: over `tip` s, the chest and head down, the body `fwd` m on over
 // the edge, then into the roll from that height (eased up onto the top over the roll's first `rise` s).
 export const MANTLE_ROLL = { room: 1.5, flat: 0.12, at: 0.32, tip: 0.26, fwd: 0.14, rise: 0.2 };
+// The mantle as one flowing movement (_updateHang): how much each part of the posture starts before the last ends
+// (of the press's time: lift, the arms still bending as the press starts; over, the knee coming up before the press
+// is done; of the pull's: press, the hands turning to push before the chest is all the way up; of the knee's: up,
+// standing up as the knee is still coming on, pressOn: still pushing as the knee comes up); rollOver: how far
+// the knee comes up onto the top tipping into a roll; dip (m): the hips sinking a touch as it tips forward.
+export const MANTLE_FLOW = { lift: 0.8, press: 0.3, pressOn: 0.3, over: 0.6, up: 0.35, rollOver: 0.5, dip: 0.03 };
+// A smooth curve through keys [[t, a, b], ...] at time t (cubic Hermite, monotone: no overshoot; the speed carried
+// on through each key, still at the first, and at the last unless `go` (going on at the last key's speed)). [a, b].
+function hermite(K, t, go = false) {
+  const n = K.length;
+  if (t <= K[0][0]) return [K[0][1], K[0][2]];
+  if (t >= K[n - 1][0]) return [K[n - 1][1], K[n - 1][2]];
+  let i = 0;
+  while (t > K[i + 1][0]) i++;
+  const h = K[i + 1][0] - K[i][0], u = (t - K[i][0]) / h, out = [];
+  for (const c of [1, 2]) {
+    const sl = (j) => (K[j + 1][c] - K[j][c]) / (K[j + 1][0] - K[j][0]);
+    const tan = (j) => {
+      if (j === 0) return 0;
+      if (j === n - 1) return go ? sl(n - 2) : 0;
+      const a = sl(j - 1), b = sl(j);
+      return a * b <= 0 ? 0 : 2 / (1 / a + 1 / b); // (harmonic mean: monotone)
+    };
+    const p0 = K[i][c], p1 = K[i + 1][c], m0 = tan(i) * h, m1 = tan(i + 1) * h, u2 = u * u, u3 = u2 * u;
+    out.push((2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * m1);
+  }
+  return out;
+}
 export const HANG = {
   reach: 2.2, low: 1.2, d: 0.62, face: 0.3, room: 1.2, depth: 0.5, catch: 0.16, hold: 0.32, pull: 0.5, press: 0.16, knee: 0.42, stand: 0.32,
   hands: 0.23, pressHands: 0.18, hook: -0.015, pressIn: 0.09, plant: 0.26, stagger: 0.1, seat: 0.12,
@@ -582,36 +610,25 @@ export class PlayerController {
       const u = (t - t1) / m.hold;
       p.x = m.at.x; p.z = m.at.z;
       p.y = m.hangY - 0.04 * Math.sin(Math.PI * Math.min(1, u * 1.6)) * (1 - u);
-    } else if (t < t3) { // pulling up: elbows bending, the chest up past the edge
-      phase = 'pull';
-      const u = (t - t2) / m.pull, e = u * u * (3 - 2 * u);
-      lift = e;
-      p.x = m.at.x + m.dir.x * 0.08 * e; p.z = m.at.z + m.dir.z * 0.08 * e;
-      p.y = m.hangY + (m.top - 0.95 - m.hangY) * e;
-    } else if (t < tp) { // the shoulders over the hands: from pulling to pushing down, the arms straightening
-      phase = 'press';
-      const u = (t - t3) / H.press, e = u * u * (3 - 2 * u);
-      lift = 1; press = e;
-      p.x = m.at.x + m.dir.x * (0.08 + 0.05 * e); p.z = m.at.z + m.dir.z * (0.08 + 0.05 * e);
-      p.y = m.top - 0.95 + 0.13 * e;
-    } else if (t < t4) { // a knee onto the top, and the body forward over the edge on the hands
-      phase = 'knee';
-      // (rolling on over the top: no higher than `at` of the way, then bending forward there: MANTLE_ROLL)
-      const R = MANTLE_ROLL, u = m.roll ? Math.min(R.at, (t - tp) / H.knee) : (t - tp) / H.knee, e = u * u * (3 - 2 * u);
-      if (m.roll) m.bend = Math.min(1, Math.max(0, (t - tp - R.at * H.knee) / R.tip));
-      lift = 1; over = e; press = 1;
-      const bx = m.at.x + m.dir.x * 0.13, bz = m.at.z + m.dir.z * 0.13;
-      const fx = m.edge.x + m.dir.x * 0.12, fz = m.edge.z + m.dir.z * 0.12;
-      p.x = bx + (fx - bx) * e; p.z = bz + (fz - bz) * e;
-      p.y = m.top - 0.82 + 0.82 * Math.sin(e * Math.PI / 2);
-      if (m.bend) { const b = smooth01(m.bend); p.x += m.dir.x * R.fwd * b; p.z += m.dir.z * R.fwd * b; }
-    } else { // up on the feet and away from the edge, the hands off it
-      phase = 'stand';
-      const u = Math.min(1, (t - t4) / H.stand), e = u * u * (3 - 2 * u);
-      lift = 1; over = 1; up = e; press = 1; grip = 1 - smooth01(u / 0.75);
-      const fx = m.edge.x + m.dir.x * 0.12, fz = m.edge.z + m.dir.z * 0.12;
-      p.x = fx + (m.to.x - fx) * e; p.z = fz + (m.to.z - fz) * e;
-      p.y = m.top;
+    } else { // pulling up, pressing over the hands, a knee onto the top, up (or tipping into the roll)
+      // One continuous movement, not a string of stops: the body along a smooth curve through where it is at
+      // the end of each part (Hermite, its speed carried on through each, only still at the start and at the
+      // end), and each part of the posture overlapping the next (MANTLE_FLOW).
+      const R = MANTLE_ROLL, F = MANTLE_FLOW, tk = tp + R.at * H.knee, tb = tk + R.tip, ek = ease(R.at);
+      const yk = m.top - 0.82 + 0.82 * Math.sin(ek * Math.PI / 2), dk = 0.13 + (HANG.face - 0.01) * ek;
+      m.path ??= m.roll
+        ? [[t2, 0, m.hangY], [t3, 0.08, m.top - 0.95], [tp, 0.13, m.top - 0.82], [tk, dk, yk], [tb, dk + R.fwd, yk - F.dip]]
+        : [[t2, 0, m.hangY], [t3, 0.08, m.top - 0.95], [tp, 0.13, m.top - 0.82], [t4, HANG.face + 0.12, m.top], [t5, HANG.face + 0.42 + 0.0, m.top]];
+      const [d, y] = hermite(m.path, t, !!m.roll);
+      p.x = m.at.x + m.dir.x * d; p.z = m.at.z + m.dir.z * d; p.y = y;
+      lift = smooth01((t - t2) / (t3 - t2 + F.lift * H.press));
+      press = smooth01((t - (t3 - F.press * m.pull)) / (tp - t3 + F.press * m.pull + F.pressOn * H.knee));
+      over = m.roll ? F.rollOver * smooth01((t - (tp - F.over * H.press)) / (tb - tp + F.over * H.press))
+        : smooth01((t - (tp - F.over * H.press)) / (t4 - tp + F.over * H.press));
+      up = m.roll ? 0 : smooth01((t - (t4 - F.up * H.knee)) / (t5 - t4 + F.up * H.knee));
+      if (m.roll) m.bend = Math.min(1, Math.max(0, (t - tk) / R.tip));
+      const u = Math.max(0, (t - t4) / H.stand); grip = 1 - smooth01(u / 0.75);
+      phase = t < t3 ? 'pull' : t < tp ? 'press' : t < t4 ? 'knee' : 'stand';
     }
     c.climbPose = { kind: 'hang', edge: m.edge, dir: m.dir, top: m.top, grip, lift, over, up, press, knee: m.knee, hands: m.hands, phase, t, roll: m.bend ?? 0 };
     // Each hand slapping onto the edge as it catches; the knee's side hand put down again further on.
