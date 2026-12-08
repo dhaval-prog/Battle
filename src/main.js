@@ -1139,6 +1139,12 @@ function setFreeLook(on) {
 }
 const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyZ: 'prone', KeyR: 'reload' };
 const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
+// Peeking (a 37° lean: character.js PEEK_ANGLE), the camera goes with the head: `side` m to that side over the
+// shoulder, and through the sight the view tilts `tilt` rad (about 17°).
+const PEEK_CAM = { side: 0.72, tilt: 0.3 };
+// The one Peek button (Settings: Peek buttons, Joined): flick the finger left or right on it (`dist` px) to lean that
+// way, and it stays leaning; tap it to stand up straight again.
+const PEEK_FLICK = { dist: 22 };
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl || paused) return;
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
@@ -1248,7 +1254,7 @@ let lastButtonTouch = 0; // buttons fade a little when they haven't been touched
 const buttonRelease = []; // each button's: forget the finger holding it (resetInput)
 // Lying down, the Roll button is held (`hold` ms, then it lights up) and flicked left or right (`dist` px) to roll.
 const ROLL_FLICK = { hold: 250, dist: 22 };
-let flick = null, flickTimer = 0;
+let flick = null, flickTimer = 0, pk = null; // (pk: the Peek button's press, for its flick)
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
@@ -1283,6 +1289,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     // same finger to aim, let go to throw; let go on the X (or after only a short tap) to put it away.
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
     else if (act === 'heal') toggleHeal();
+    else if (act === 'peek') { pk = { x: t.clientX, done: false }; }
     else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
     else if (act === 'shoulder') switchShoulder();
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
@@ -1300,6 +1307,8 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       const aimingNade = act === 'grenade' && gren.down;
       if (act === 'aim') pickSlide(btn, t.clientY);
       if (picker.btn === btn) { pickMove(t.clientX, t.clientY); lx = t.clientX; ly = t.clientY; continue; }
+      // The one Peek button: a flick left or right leans that way (and stays).
+      if (act === 'peek' && pk && !pk.done && Math.abs(t.clientX - pk.x) > PEEK_FLICK.dist) { pk.done = true; peek = Math.sign(t.clientX - pk.x); buzz(15); }
       // Lying down, held on Roll and flicked: left or right.
       if (act === 'dodge' && flick?.armed && !flick.done && Math.abs(t.clientX - flick.x) > ROLL_FLICK.dist) {
         flick.done = true; ctl.input.dodge = Math.sign(t.clientX - flick.x); btn.classList.remove('on'); buzz(18);
@@ -1326,6 +1335,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     if (act === 'jet') jetTouch = false;
     if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
     if (act === 'dodge') { clearTimeout(flickTimer); flick = null; btn.classList.remove('on'); }
+    if (act === 'peek') { if (pk && !pk.done && e.type !== 'touchcancel') peek = 0; pk = null; } // (a tap: upright again)
     if ((act === 'aim' || act === 'sight') && pickRelease(act, btn, e.type === 'touchcancel')) return;
     if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
     if (act === 'aim') ctl.input.aim = aimHold() ? false : e.type === 'touchcancel' ? ctl.input.aim : !ctl.input.aim;
@@ -2352,7 +2362,7 @@ function placeCamera() {
     camera.position.lerpVectors(thirdPos, rayFrom, ads);
     camera.lookAt(rayFrom.copy(camera.position).add(viewDir));
     if (lowTilt > 1e-4) camera.rotateX(lowTilt * (1 - ads)); // (under a low ceiling: eased off into the sight)
-    camera.rotateZ(-hero.peek * 0.22 * ads); // peeking tilts the view too
+    camera.rotateZ(-hero.peek * PEEK_CAM.tilt * ads); // peeking tilts the view too
   }
   camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads);
   camera.near = ads > 0.01 ? 0.02 : 0.1;
@@ -2561,7 +2571,7 @@ function updatePlay(dt) {
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
   sideOffset += ((CAM.side + aim * 0.3) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) - sideOffset) * (1 - Math.exp(-10 * dt));
-  pivot.addScaledVector(right, sideOffset + hero.peek * 0.45); // peeking moves the camera with the head
+  pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
   // Under a low ceiling (the stairwell, under the leaning pillow, a drawer): the camera goes down under it
