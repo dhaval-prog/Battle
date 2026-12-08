@@ -856,12 +856,13 @@ Promise.all([
   // Catching a ledge: hanging and pushing up with a foot (tools/convert.mjs hang).
   loader.loadAsync('/models/hang.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/climb.glb').then((g) => g.animations).catch(() => []),
-]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips]) => {
+  loader.loadAsync('/models/zip.glb').then((g) => g.animations).catch(() => []),
+]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips]) => {
   joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
-  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips, ...climbClips);
+  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips, ...climbClips, ...zipClips);
   for (const c of rifle2) {
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
