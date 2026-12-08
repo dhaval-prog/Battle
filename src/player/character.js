@@ -5,6 +5,7 @@
 //  - legs stand less sideways when standing still
 //  - breathing, leaning into turns, bouncing hair, rifle recoil
 import * as THREE from 'three';
+import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
 import { cartoon } from './cartoon.js';
 import { dualQuatSkinning } from './dqskin.js';
@@ -135,41 +136,6 @@ const _e1 = new THREE.Euler();
 
 const smooth = (a, b, v) => { const k = THREE.MathUtils.clamp((v - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
 
-// ---- rolls (the Roll button: player/controller.js DODGE) -----------------------------------------------
-// The shape of a roll at u (0..1 through it), for kind ('stand' | 'crouch' | 'prone') and dir ('f' | 'b' | 'l' |
-// 'r', relative to where the body faces, which doesn't change): `angle` (rad) the body turns about its middle,
-// about `axis` ('x': head over heels, + forwards; 'z': over the shoulder, + to the right), `tuck` (0..1: curled
-// into a ball), `dive` (0..1: stretched out flying forward, arms ahead), `arc` (m: off the ground), `heave`
-// (lying down: -1..1, the chest pushed up / the hips shifted back).
-//  standing forward: a dive (pushed off, flying low, arms reaching), the shoulder tucked, over, up on the feet;
-//  standing back: drop down onto the seat, roll back over the shoulders, up again; left / right: a quick dip
-//  and a roll over the shoulder that way. Crouched: the same, more compact and slower, no dive, ending crouched.
-//  Lying down: forward a push along the ground, chest up; back a shift back, hips up; left / right a roll over
-//  onto the back and round, staying low, the gun held in to the body.
-export function rollShape(kind, dir, u) {
-  const S = smooth, side = dir === 'l' || dir === 'r';
-  const out = { axis: side ? 'z' : 'x', angle: 0, tuck: 0, dive: 0, arc: 0, heave: 0 };
-  const sgn = dir === 'b' || dir === 'l' ? -1 : 1;
-  if (kind === 'prone') {
-    if (side) out.angle = sgn * 2 * Math.PI * S(0.06, 0.9, u);
-    else out.heave = Math.sin(Math.PI * S(0, 1, u)) * sgn;
-    return out;
-  }
-  if (kind === 'stand' && dir === 'f') {
-    out.dive = S(0, 0.12, u) * (1 - S(0.22, 0.38, u));
-    out.arc = 0.32 * Math.sin(Math.PI * Math.min(1, u / 0.3));
-    out.angle = 1.1 * S(0, 0.2, u) + (2 * Math.PI - 1.1) * S(0.22, 0.78, u);
-    out.tuck = S(0.2, 0.34, u) * (1 - S(0.74, 0.98, u));
-    return out;
-  }
-  const crouch = kind === 'crouch';
-  const a0 = crouch ? 0.06 : side ? 0.14 : 0.2, a1 = crouch ? 0.74 : 0.8;
-  out.angle = sgn * 2 * Math.PI * S(a0, a1, u);
-  out.tuck = S(0, a0 + 0.08, u) * (1 - S(a1 - 0.02, 1, u));
-  if (!crouch && !side) out.arc = 0; // (back: down onto the seat first; the tuck takes the body down)
-  if (!crouch && side) out.arc = 0.08 * Math.sin(Math.PI * S(0, a0 + 0.1, u)); // (a little hop into the dip)
-  return out;
-}
 // How far each joint's surface is from the bone (m): the body is kept above the ground by these (_rollBody).
 const ROLL_SKIN = [['Head', 0.11], ['Neck', 0.06], ['Spine2', 0.13], ['Spine1', 0.12], ['Spine', 0.12], ['Hips', 0.12],
   ['LeftArm', 0.07], ['RightArm', 0.07], ['LeftForeArm', 0.05], ['RightForeArm', 0.05], ['LeftHand', 0.04], ['RightHand', 0.04],
@@ -738,15 +704,18 @@ export class Character {
     }
   }
 
-  // A roll (rollPose, from the controller; its shape: rollShape). Over the clip (crouching, or lying down): the
-  // body curled up (tuck) or stretched out (dive), then turned as a whole about its middle (the hips), so it goes
-  // head over heels or over the shoulder in the way of the roll, not just turned round; then lifted or lowered
-  // so its lowest part (ROLL_SKIN) is as far off the ground as in the clip's own pose (plus `arc`): it rolls on
-  // the ground, never through it. A gun in the hands goes round with them.
+  // A roll (rollPose, from the controller; its shape: rollShape). The forward rolls play their own clip (only kept
+  // on the ground here). The others, over the clip (crouching, or lying down): the body curled up (tuck) or
+  // stretched out (dive), up on one knee coming out (kneel), the gun held in to the chest; then turned as a whole
+  // about its middle (the hips): first round about the up axis (yaw), then head over heels the way it goes, so it
+  // goes over one shoulder and across the back (lying down sideways: about its own length, the arms in); then
+  // lifted or lowered so its lowest part (ROLL_SKIN) is as far off the ground as in the clip's own pose (plus
+  // `arc`): it rolls on the ground, never through it. Last, a hand reaches down to the ground (plant) as the
+  // shoulder goes down. A gun in the hands goes round with them.
   _rollBody() {
     const R = this.rollPose;
     if (!R) return;
-    const B = this.bones, sh = rollShape(R.kind, R.dir, R.u), m = this.model, root = this.root;
+    const B = this.bones, sh = rollShape(R.kind, R.dir, R.u, R.clip), m = this.model, root = this.root;
     m.updateMatrixWorld(true);
     const ground = root.position.y, sc = root.scale.y || 1;
     const lowest = () => {
@@ -754,10 +723,27 @@ export class Character {
       for (const [n, r] of ROLL_SKIN) if (B[n]) lo = Math.min(lo, B[n].getWorldPosition(_rp).y - r * sc);
       return lo;
     };
+    this._rollSave = { q: m.quaternion.clone(), p: m.position.clone() };
+    if (sh.clip) {
+      // The clip rolls the body itself: only never through the ground (on a slope, or a short body).
+      const under = ground - lowest();
+      if (under > 0) { m.position.y += under / sc; m.updateMatrixWorld(true); }
+      return;
+    }
     const clear = lowest() - ground; // the clip's own clearance (lying down, crouched: what it rests on)
     const pivot = root.worldToLocal(B.Hips.getWorldPosition(_ra).clone());
     const empty = !this.armed || this.rifleGone;
     const legs = this._legs;
+    const leg = (side) => legs.find((l) => l.up.name.includes(side));
+    // The gun held in to the chest: the upper arms down by the ribs, the forearms up across (and out again, to aim,
+    // coming up).
+    if (!empty && sh.gun > 0.01) {
+      const w = sh.gun * 0.85;
+      for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
+        this._pointBone(B[side + 'Arm'], B[side + 'ForeArm'], _v6.set(sx * 0.3, -0.8, 0.45).normalize(), w);
+        this._pointBone(B[side + 'ForeArm'], B[side + 'Hand'], _v6.set(-sx * 0.55, 0.55, 0.6).normalize(), w);
+      }
+    }
     // Curled up: the back rounded, the chin in, the thighs up to the chest, the heels in; empty hands hug the knees.
     if (sh.tuck > 0.01) {
       const w = sh.tuck;
@@ -765,10 +751,10 @@ export class Character {
       for (const [n, a] of [['Spine', 0.35], ['Spine1', 0.35], ['Spine2', 0.3], ['Neck', 0.35], ['Head', 0.3]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(left, a * w));
       m.updateMatrixWorld(true);
       for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
-        const leg = legs.find((l) => l.up.name.includes(side));
-        if (leg) {
-          this._pointBone(leg.up, leg.knee, _v6.set(sx * 0.18, 0.45, 0.88).normalize(), w);
-          this._pointBone(leg.knee, leg.foot, _v6.set(sx * 0.05, -0.8, -0.6).normalize(), w);
+        const L = leg(side);
+        if (L) {
+          this._pointBone(L.up, L.knee, _v6.set(sx * 0.18, 0.45, 0.88).normalize(), w);
+          this._pointBone(L.knee, L.foot, _v6.set(sx * 0.05, -0.8, -0.6).normalize(), w);
         }
         if (empty) {
           this._pointBone(B[side + 'Arm'], B[side + 'ForeArm'], _v6.set(sx * 0.3, -0.4, 0.86).normalize(), w);
@@ -780,10 +766,10 @@ export class Character {
     if (sh.dive > 0.01) {
       const w = sh.dive;
       for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
-        const leg = legs.find((l) => l.up.name.includes(side));
-        if (leg) {
-          this._pointBone(leg.up, leg.knee, _v6.set(sx * 0.08, -1, -0.12).normalize(), w);
-          this._pointBone(leg.knee, leg.foot, _v6.set(sx * 0.04, -1, -0.22).normalize(), w);
+        const L = leg(side);
+        if (L) {
+          this._pointBone(L.up, L.knee, _v6.set(sx * 0.08, -1, -0.12).normalize(), w);
+          this._pointBone(L.knee, L.foot, _v6.set(sx * 0.04, -1, -0.22).normalize(), w);
         }
         if (empty) {
           this._pointBone(B[side + 'Arm'], B[side + 'ForeArm'], _v6.set(sx * 0.3, 0.9, 0.3).normalize(), w);
@@ -791,29 +777,66 @@ export class Character {
         }
       }
     }
+    // Up on one knee: the right knee down on the ground under the hips, the shin flat behind; the left foot planted
+    // ahead, the knee up.
+    if (sh.kneel > 0.01) {
+      const w = sh.kneel, Lf = leg('Left'), Rb = leg('Right');
+      if (Rb) { this._pointBone(Rb.up, Rb.knee, _v6.set(-0.1, -0.92, 0.3).normalize(), w); this._pointBone(Rb.knee, Rb.foot, _v6.set(0, -0.2, -1).normalize(), w); }
+      if (Lf) { this._pointBone(Lf.up, Lf.knee, _v6.set(0.12, -0.15, 1).normalize(), w); this._pointBone(Lf.knee, Lf.foot, _v6.set(0, -1, -0.05).normalize(), w); }
+    }
+    // Lying down, the body's length (hips to neck) in its own frame: it lies along that, not quite the way it faces.
+    let len = null;
+    if (R.kind === 'prone' && B.Neck) {
+      len = _v5.subVectors(B.Neck.getWorldPosition(_rp), B.Hips.getWorldPosition(_v1)).transformDirection(_m1.copy(m.matrixWorld).invert());
+      len.y = 0; len.normalize();
+    }
+    // Rolling over lying down: the arms in to the chest (elbows by the ribs, forearms across under it), the legs
+    // straight and together, so it goes over like a log.
+    if (sh.log > 0.01 && len) {
+      const w = sh.log;
+      for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
+        this._pointBone(B[side + 'Arm'], B[side + 'ForeArm'], _v6.set(sx * 0.12 - len.x * 0.7, -0.6, -len.z * 0.7).normalize(), w);
+        this._pointBone(B[side + 'ForeArm'], B[side + 'Hand'], _v6.set(-sx * 0.8 + len.x * 0.5, -0.15, len.z * 0.5).normalize(), w);
+        const L = leg(side);
+        if (L) {
+          this._pointBone(L.up, L.knee, _v6.set(sx * 0.04 - len.x, -0.08, -len.z).normalize(), w);
+          this._pointBone(L.knee, L.foot, _v6.set(sx * 0.02 - len.x, -0.08, -len.z).normalize(), w);
+        }
+      }
+    }
     // Lying down, pushing: forward the chest comes up off the ground; back the hips lift as the weight shifts.
     if (Math.abs(sh.heave) > 0.01) {
       const left = _v1.set(1, 0, 0).transformDirection(m.matrixWorld);
       if (sh.heave > 0) for (const [n, a] of [['Spine1', -0.2], ['Spine2', -0.22], ['Neck', -0.12]]) { if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(left, a * sh.heave)); }
-      else for (const leg of legs) rotateWorld(leg.up, _q1.setFromAxisAngle(left, 0.35 * sh.heave));
+      else for (const L of legs) rotateWorld(L.up, _q1.setFromAxisAngle(left, 0.35 * sh.heave));
     }
-    // The whole body turned about its middle.
-    this._rollSave = { q: m.quaternion.clone(), p: m.position.clone() };
+    // The whole body turned about its middle: round (yaw), then over the way it goes.
+    _rq.identity();
+    if (Math.abs(sh.yaw) > 1e-4) _rq.setFromAxisAngle(_ra.set(0, 1, 0), sh.yaw);
     if (Math.abs(sh.angle) > 1e-4) {
-      _ra.set(sh.axis === 'x' ? 1 : 0, 0, sh.axis === 'z' ? 1 : 0);
-      if (R.kind === 'prone' && sh.axis === 'z' && B.Neck) {
-        // Lying down the body lies along its own length (hips to neck), not quite the way it faces: round that.
-        _ra.subVectors(B.Neck.getWorldPosition(_rp), B.Hips.getWorldPosition(_v1)).transformDirection(_m1.copy(root.matrixWorld).invert());
-        _ra.y = 0; _ra.normalize();
-      }
-      _rq.setFromAxisAngle(_ra, sh.axis === 'x' ? sh.angle : -sh.angle);
-      m.position.sub(pivot).applyQuaternion(_rq).add(pivot);
-      m.quaternion.premultiply(_rq);
+      _ra.set(sh.dz, 0, -sh.dx); // (up × the way: turning about it takes the head that way)
+      if (len && sh.dx) _ra.copy(len).multiplyScalar(Math.sign(len.dot(_ra.set(sh.dz, 0, -sh.dx))) || 1);
+      _rq.premultiply(_q2.setFromAxisAngle(_ra, sh.angle));
     }
+    m.position.sub(pivot).applyQuaternion(_rq).add(pivot);
+    m.quaternion.premultiply(_rq);
     // On the ground, not through it (and up off it by `arc`).
     m.updateMatrixWorld(true);
     m.position.y += (clear + sh.arc - (lowest() - ground)) / sc;
     m.updateMatrixWorld(true);
+    // A hand down on the ground as the shoulder goes down (both, empty-handed; with a gun the left, the right
+    // keeping hold of it): just beyond the shoulder the way it goes, flat on the ground, the elbow out.
+    if (sh.plant > 0.01) {
+      const way = _v5.set(sh.dx, 0, sh.dz).transformDirection(root.matrixWorld);
+      for (const [side, sx] of empty ? [['Left', 1], ['Right', -1]] : [['Left', 1]]) {
+        const A = B[side + 'Arm'];
+        if (!A) continue;
+        const at = A.getWorldPosition(_v6).addScaledVector(way, 0.22 * sc);
+        at.y = ground + 0.05 * sc;
+        const pole = _v1.set(sx, 0, 0).transformDirection(m.matrixWorld);
+        this._armIK(A, B[side + 'ForeArm'], B[side + 'Hand'], at, pole, sh.plant * (side === 'Left' ? 1 : 0.7));
+      }
+    }
   }
 
   // The drop: falling face down, arms and legs spread (the whole body tipped forward; head first, steeply,

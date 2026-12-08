@@ -108,6 +108,14 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/skydive.glb', buf);
   console.log('wrote public/models/skydive.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'roll') {
+  // The standing and crouched forward rolls: a Mixamo "Running Dive Roll" (Running.Dive.Roll.fbx in the
+  // Animations release, put at raw/roll/dive.fbx), its hips' height kept (the game takes their way forward off
+  // and moves the body itself, by the clip's own pace: player/character.js DIVE_ROLL): public/models/roll.glb.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/roll/dive.fbx', pick: { 'mixamo.com': 'dive_roll' }, hips: 102.55 }] });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/roll.glb', buf);
+  console.log('wrote public/models/roll.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'unarmed') {
   // Running with nothing in the hands (a Mixamo "Running" FBX at raw/anims2/running.fbx, 6 m/s, hips kept):
   // public/models/unarmed.glb, played when no gun is held.
