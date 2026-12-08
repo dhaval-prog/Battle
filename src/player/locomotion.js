@@ -68,8 +68,17 @@ export const AIM_STRAFE = { speed: 1.3, left: 1.41, right: 0.76 };
 // The legs' clip (not prone, not a one-shot). s: { grounded, vy, current (the clip playing), moving, gait,
 // dir (a DIRS name, forward diagonals already folded into 'forward'), crouched, aim, fire, shooting, turning,
 // turnRate, has (name -> bool), handsEmpty (no gun in the hands) }. Returns { clip, timeScale }.
+// Running up or down stairs (the controller's _stairs: `stairs` 'up' or 'down', `climb` the body's rise or drop in
+// m/s): the stairs clips, going forward on foot, played so they climb or drop as fast as the body does (their own
+// rates: `up`, `down`, m/s), within `min` and `max` of their own pace.
+export const STAIRS = { up: 0.81, down: 1.22, min: 0.8, max: 3 };
+
 export function locomotionClip(s) {
   let clip;
+  if (s.grounded && s.moving && s.stairs && s.gait !== 'crouch' && (s.dir === 'forward' || s.dir === 'forward_left' || s.dir === 'forward_right') && !s.aim && s.has('stairs_' + s.stairs)) {
+    const k = Math.min(STAIRS.max, Math.max(STAIRS.min, s.climb / STAIRS[s.stairs]));
+    return { clip: 'stairs_' + s.stairs, timeScale: k };
+  }
   // In the air off a jump on the sprint (airRun): once off the ground, the sprint's own clip goes on, slower, the
   // legs and arms cycling as if running on through the air (character.js reaches the legs forward coming down).
   if (!s.grounded && s.airRun && !(s.vy > 1.5 && s.current === 'jump_up')) {

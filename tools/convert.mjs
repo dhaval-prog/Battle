@@ -145,6 +145,18 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/zip.glb', buf);
   console.log('wrote public/models/zip.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'stairs') {
+  // Running up stairs: a Mixamo "Running Up Stairs" (put at raw/stairs/run_up.fbx), its hips' moves kept (the game
+  // takes the way forward off and the climb out of their height: character.js). Running down stairs plays
+  // `stairs_down` the same way if a looping one is added here (a second pack, pick { 'mixamo.com': 'stairs_down' });
+  // the "Descending Stairs" supplied (raw/stairs/down.fbx, 0.4 s) steps off into a deep crouch rather than running
+  // on down, so it isn't used: running down stays on the run. Writes public/models/stairs.glb.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [
+    { url: '/raw/stairs/run_up.fbx', pick: { 'mixamo.com': 'stairs_up' }, hips: 102.55, center: true },
+  ] });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/stairs.glb', buf);
+  console.log('wrote public/models/stairs.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'unarmed') {
   // Running with nothing in the hands (a Mixamo "Running" FBX at raw/anims2/running.fbx, 6 m/s, hips kept):
   // public/models/unarmed.glb, played when no gun is held.
