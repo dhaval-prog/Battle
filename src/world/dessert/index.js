@@ -13,8 +13,7 @@
 //       masterplan.js and landscapeplan.js)
 //       (phase 7: the plants and edge details drawn as one batch per material: VEGETATION_BATCH, PERIMETER_BATCH)
 //     (TERRAIN > TERRAIN_DRIFTS: phase 8 step 3, loose sand against the windward walls; sand.js)
-//     (TERRAIN > AIR_DUST: phase 8 step 5, air.js; TERRAIN > SAND_STREAKS, SAND_GRAINS and BIRDS: step 6, wind.js;
-//       with the dust, what is in the air round the village)
+//     (TERRAIN > AIR_DUST: phase 8 step 5, air.js; TERRAIN > BIRDS: birds.js; what is in the air round the village)
 //     LIGHTING (phase 6: the daylight preset, and with { rig } its sun and sky), CAMERAS (phase 6: CAM_ISO, CAM_TOP,
 //       CAM_NORTH, CAM_SOUTH, CAM_EAST, CAM_WEST, each fitted to the whole settlement; look.js)
 // (In the game the lights are its own, set from the same preset: look.js applyLight.)
@@ -30,7 +29,7 @@ import { pruneShadows } from './optimise.js';
 import { sandVillage } from './sand.js';
 import { mudVillage } from './mud.js';
 import { buildDust } from './air.js';
-import { weatherFor, windVillage, groundTexture, buildStreaks, buildGrains, buildBirds } from './wind.js';
+import { buildBirds } from './birds.js';
 import { lookMaterials } from './look.js';
 import { materials as buildingMaterials } from './buildings.js';
 
@@ -42,10 +41,9 @@ export const DESSERT = { halfW: P.SCALES[P.SITE.use].w / 2, halfD: P.SCALES[P.SI
 const toThree = ([x, y], h = 0) => new THREE.Vector3(x, h, -y);
 
 // opts: { rig } (add the preset's own sun and sky: for a viewer with no lights of its own), { aspect } (of the
-// presentation cameras' frames), { sand: false } (without phase 8's sand and mud), { mud: false } (without its mud), { air: false } (without its dust),
-// { wind: false } (still: nothing moves, no blowing sand, no birds): for comparison; { weather: 'storm' } (a dust storm: wind.js WEATHER).
-export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSand = true, mud: withMud = true, air: withAir = true, wind: withWind = true, weather = 'clear' } = {}) {
-  const W = weatherFor(weather);
+// presentation cameras' frames), { sand: false } (without phase 8's sand and mud), { mud: false } (without its mud), { air: false } (without its dust
+// and birds): for comparison.
+export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSand = true, mud: withMud = true, air: withAir = true } = {}) {
   const root = new THREE.Group();
   root.name = 'DESERT_VILLAGE';
   const terrain = buildTerrain();
@@ -73,22 +71,11 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
   const mud = sand && withMud ? mudVillage({ root, terrain, roads, sand, finishes: lookMaterials(buildingMaterials()) }) : null;
   // phase 8 step 5: dust motes drifting on the wind (TERRAIN > AIR_DUST; the ground fog and the light shafts are
   // the renderer's: air.js)
-  const dust = withAir ? buildDust(W.air) : null;
+  const dust = withAir ? buildDust() : null;
   if (dust) terrain.group.add(dust);
-  // phase 8 step 6: the wind (the trees, plants, cloth and wires move on the graphics card), sand blowing along
-  // the open ground, birds circling high; in the weather's strength (wind.js)
-  let wind = null;
-  if (withWind) {
-    const ground = groundTexture(terrain, buildings);
-    wind = { weather: W.name, moved: windVillage(root, W.wind), ground, streaks: buildStreaks(ground, W.wind), grains: buildGrains(ground, W.wind), birds: buildBirds(W.wind) };
-    terrain.group.add(wind.streaks, wind.grains);
-    if (wind.birds) terrain.group.add(wind.birds);
-  }
-  if (rig && W.name !== 'clear') {
-    const sun = root.getObjectByName('SUN'), sky = root.getObjectByName('SKY');
-    sun.color.set(W.light.sun.color); sun.intensity = W.light.sun.intensity; sun.shadow.radius = W.light.shadow.radius;
-    sky.color.set(W.light.sky.color); sky.groundColor.set(W.light.sky.ground); 
-  }
+  // and birds circling high over the village (birds.js)
+  const birds = withAir ? buildBirds() : null;
+  if (birds) terrain.group.add(birds);
   const rebuildBuilding = buildings.rebuild;
   buildings.rebuild = (id) => { rebuildBuilding(id); look.dress(id); root.updateMatrixWorld(true); pruneShadows(buildings.groups[id], terrain.heightAt); };
   scene.add(root);
@@ -98,7 +85,7 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
   const shadows = pruneShadows(root, terrain.heightAt);
   for (const part of [landscape, publicSpaces]) {
     const rebuild = part.rebuild;
-    part.rebuild = (id) => { const g = rebuild(id); root.updateMatrixWorld(true); pruneShadows(root, terrain.heightAt); if (wind) wind.moved = windVillage(root, W.wind); return g; };
+    part.rebuild = (id) => { const g = rebuild(id); root.updateMatrixWorld(true); pruneShadows(root, terrain.heightAt); return g; };
   }
 
   // Where you start and where the CPU soldiers start: on the lanes, facing the middle.
@@ -125,8 +112,7 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
     sand,
     mud,
     dust,
-    wind,
-    weather: W,
+    birds,
     // Everything solid (walked on, stops you and shots): the whole village; what's only seen (the cliff, rocks,
     // pebbles) is marked userData.ghost, which the game's Solids skips.
     solid: root,

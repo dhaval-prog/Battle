@@ -13,15 +13,17 @@ const KEY = 'battle.settings';
 // character: the player's body, 'cyborg' | 'sayan' | 'nini'; lookSens: turning speed (1 = as before);
 // lookAccel: on phones, quick flicks turn further than slow drags (ui/touchmath.js); scopeSens: turning speed
 // looking down the 4x scope (share of the normal speed; null = matched to the zoom, see SCOPE_MATCH).
-// bots: how many CPU soldiers come for you (0, none, to 3). map: where you play offline ('room', 'town' or 'dessert'). weather: the Dessert's, 'clear' or 'storm'. name: your name online.
+// bots: how many CPU soldiers come for you (0, none, to 3). map: where you play offline ('room' or 'dessert'). name: your name online.
 // The 4x scope's sensitivity until the player sets their own (scopeSens: null): the aim sensitivity times this.
 export const SCOPE_MATCH = 0.45;
-const defaults = { graphics: 'high', resolution: 'auto', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', peekButtons: 'joined', jumpRoll: 'separate', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, map: 'room', weather: 'clear', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+const defaults = { graphics: 'high', resolution: 'auto', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', peekButtons: 'joined', jumpRoll: 'separate', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, map: 'room', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.
 if (saved.layout && !saved.layouts) saved.layouts = [saved.layout, {}, {}];
 delete saved.layout;
+delete saved.weather; // (the Dessert's dust storm is gone)
+if (saved.map === 'town') saved.map = 'room'; // the desert town is gone
 if (['swat', 'rock', 'twin'].includes(saved.character)) delete saved.character; // the S.W.A.T., the Rock and the Twin are gone
 if (saved.character === 'soldier') saved.character = 'sayan'; // the soldier body was replaced by Sayan
 export const settings = { ...defaults, ...saved };

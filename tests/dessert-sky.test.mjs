@@ -42,5 +42,5 @@ test('the game puts the sky on the Dessert only, after its daylight', () => {
   const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   const light = src.indexOf('if (DESSERT_MAP) applyDessertLight('), sky = src.indexOf('if (DESSERT_MAP) applyDessertSky(');
   assert.ok(light > 0 && sky > light, 'applied after the daylight preset');
-  assert.ok(/applyDessertSky\(scene, renderer, sunDirection\(\), \{ fill: field\.hemi, post: !!composer \}, DESSERT_WEATHER\.sky\)/.test(src)); // (phase 8 step 6: in the weather's sky)
+  assert.ok(/applyDessertSky\(scene, renderer, sunDirection\(\), \{ fill: field\.hemi, post: !!composer \}\)/.test(src));
 });

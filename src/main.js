@@ -8,13 +8,11 @@ import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
-import { buildTown, TOWN } from './world/town.js';
 import { buildDessert, DESSERT } from './world/dessert/index.js';
 import { applyLight as applyDessertLight, sunDirection } from './world/dessert/look.js';
 import { applySky as applyDessertSky } from './world/dessert/sky.js';
 import { applyGrade as applyDessertGrade, addVignette as addDessertVignette } from './world/dessert/grade.js';
 import { installGroundFog as installDessertFog, LightShaftsPass } from './world/dessert/air.js';
-import { weatherFor as dessertWeatherFor } from './world/dessert/wind.js';
 import { Flag } from './world/flag.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
@@ -453,26 +451,20 @@ const MAP = [];
 // keep you off the open side and the balcony past the glass door. Its ceiling is only seen, not solid: taken
 // away while anyone is in the sky (the drop comes in from above), and nobody flies up into it (roof).
 const ROOM = { url: '/models/room.glb', scale: 1.75 / 0.22, half: 2.4, ceiling: 2.8 };
-// Or the desert town (Settings > Map; world/town.js), built here, open to the sky. Offline only: online play is
-// in the room (the multiplayer server's map), so an invite link or Play online loads the room.
-const TOWN_MAP = settings.map === 'town' && !ROOM_AT_START && !onlineNext;
-let town = null;
 // Or the Dessert (Settings > Map; world/dessert/): the desert village from the reference drawings, on its base
-// above the desert floor; you are kept inside its rounded edge (dessert.keepIn). Offline only, as the town.
+// above the desert floor, open to the sky; you are kept inside its rounded edge (dessert.keepIn). Offline only:
+// online play is in the room (the multiplayer server's map), so an invite link or Play online loads the room.
 const DESSERT_MAP = settings.map === 'dessert' && !ROOM_AT_START && !onlineNext;
-const OPEN_MAP = TOWN_MAP || DESSERT_MAP; // (built here, open to the sky)
-// Its weather (Settings > Dessert weather; phase 8 step 6, world/dessert/wind.js): a clear day or a dust storm;
-// the fog, the sky, the light, the dust and the wind all take it.
-const DESSERT_WEATHER = DESSERT_MAP ? dessertWeatherFor(settings.weather === 'storm' ? 'storm' : 'clear') : null;
-if (DESSERT_MAP) installDessertFog(DESSERT_WEATHER.air); // (before anything is drawn: phase 8 step 5's ground fog, air.js)
-const dessert = DESSERT_MAP ? buildDessert(scene, { weather: DESSERT_WEATHER.name }) : null;
+const OPEN_MAP = DESSERT_MAP; // (built here, open to the sky)
+if (DESSERT_MAP) installDessertFog(); // (before anything is drawn: phase 8 step 5's ground fog, air.js)
+const dessert = DESSERT_MAP ? buildDessert(scene) : null;
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
-const ROOM_BOUNDS = DESSERT_MAP ? DESSERT.halfW : TOWN_MAP ? TOWN.half - 0.6 : ROOM.half * ROOM.scale - 0.35, ROOM_TOP = OPEN_MAP ? 40 : ROOM.ceiling * ROOM.scale;
+const ROOM_BOUNDS = DESSERT_MAP ? DESSERT.halfW : ROOM.half * ROOM.scale - 0.35, ROOM_TOP = OPEN_MAP ? 40 : ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = OPEN_MAP ? Infinity : ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
 const CAM_TOP = OPEN_MAP ? 80 : ROOM_TOP - 0.4; // (the camera, in play)
 // The plane flies at the height of the curtain rod (2.48 m in the room's metres), wall to wall, its run kept
 // short of the beam along the top of the back wall (its underside lower than the plane's top).
-const PLANE_RUN = DESSERT_MAP ? { alt: 70, back: DESSERT.halfW } : TOWN_MAP ? { alt: 70, back: TOWN.half } : { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4 };
+const PLANE_RUN = DESSERT_MAP ? { alt: 70, back: DESSERT.halfW } : { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4 };
 const ROOM_SKY = OPEN_MAP ? 0.7 : 0.35; // the drop's fall at this speed (SKY in player/controller.js): about 2 s from the plane, so it's seen
 // Seen only: nothing stops at them (with the furniture's small parts, named *_detail_* by tools/pack-room.mjs:
 // the TV's vents, ports and cable, the unit's handles and the remote; the sofas, the TV unit and the TV are solid).
@@ -692,11 +684,11 @@ function hideUnseen(any, head, chest) {
     else if (model.userData.fadeHidden) { model.visible = true; model.userData.fadeHidden = false; }
   }
 }
-const roomFree = (x, z, pad = 1.2) => (!town || town.free(x, z, pad)) && (!dessert || dessert.free(x, z, pad)) && furniture.every((b) => x < b.min.x - pad || x > b.max.x + pad || z < b.min.z - pad || z > b.max.z + pad);
+const roomFree = (x, z, pad = 1.2) => (!dessert || dessert.free(x, z, pad)) && furniture.every((b) => x < b.min.x - pad || x > b.max.x + pad || z < b.min.z - pad || z > b.max.z + pad);
 // A spot from gen() (-> [x, z]) clear of the furniture (the last one tried if none is).
 function freeSpot(gen, pad) { let p = gen(); for (let k = 0; k < 40 && !roomFree(p[0], p[1], pad); k++) p = gen(); return p; }
 // Where you start (the soldiers start round it: ENEMY_HOMES).
-const SPAWN = DESSERT_MAP ? dessert.spawn : TOWN_MAP ? { x: 0, z: 26, facing: Math.PI } : { x: 0, z: 4 * ROOM_K, facing: Math.PI };
+const SPAWN = DESSERT_MAP ? dessert.spawn : { x: 0, z: 4 * ROOM_K, facing: Math.PI };
 const flags = []; // waving, on roofs
 const solids = new Solids();
 const UP_V = new THREE.Vector3(0, 1, 0);
@@ -782,21 +774,6 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
     }
   }).catch((e) => console.warn('map model', url, e)));
 }
-if (TOWN_MAP) {
-  town = buildTown(scene);
-  solids.add(town.solid);
-  for (const d of town.ascenders) {
-    const dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]);
-    const foot = new THREE.Vector3(d.foot[0], 0, d.foot[1]);
-    foot.y = solids.groundAt(foot.x, foot.z, 2);
-    const rig = new Ascender(scene, { foot, top: foot.clone().setY(d.deck + DAVIT_RISE), dir, edge: d.edge });
-    const exit = foot.clone().addScaledVector(dir, d.edge + d.exit);
-    ascenders.push({ foot, top: rig.top, dir, deck: d.deck, exit: exit.setY(d.deck), rig });
-    solids.ascents.push({ stand: foot, y0: foot.y, top: d.deck + 0.2, exit });
-  }
-  // The field round it: sand to the horizon, a little darker than the town's.
-  field.ground.material.color.set(0xc9ad7c);
-}
 if (dessert) solids.add(dessert.solid);
 if (!OPEN_MAP) mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   // The fourth wall (the model leaves the front open): a side wall and its skirting turned across the front.
@@ -850,18 +827,18 @@ if (!OPEN_MAP) mapLoads.push(mapModel(ROOM.url, []).then((m) => {
 field.ground.position.y = DESSERT_MAP ? -DESSERT.base : -0.4;
 if (DESSERT_MAP) { field.ground.material.color.set(0xc9ad7c); field.shade.position.y = -DESSERT.base + 0.002; }
 // The Dessert's daylight (phase 6): warm sun from the north-east, warm sky, soft shadows (world/dessert/look.js).
-if (DESSERT_MAP) applyDessertLight(field, scene, renderer, DESSERT_WEATHER.light);
+if (DESSERT_MAP) applyDessertLight(field, scene, renderer);
 // Its sky (phase 8): the physical desert sky as the background and the light from it, and the haze that melts
 // the distance into it (world/dessert/sky.js; drawn once, here).
 // and its tone curve and colour grade (phase 8 step 2: everything on screen, sky included, through one curve
 // and grade; a vignette over the canvas). The sky's haze is matched to how the game draws (post: High's output
 // pass grades a buffer of light; otherwise each material grades itself).
 if (DESSERT_MAP) { applyDessertGrade(renderer); addDessertVignette(renderer.domElement); }
-if (DESSERT_MAP) applyDessertSky(scene, renderer, sunDirection(), { fill: field.hemi, post: !!composer }, DESSERT_WEATHER.sky);
+if (DESSERT_MAP) applyDessertSky(scene, renderer, sunDirection(), { fill: field.hemi, post: !!composer });
 // phase 8 step 5 (air.js): ground fog in the fog code (every setting); on High, light shafts after the ambient
 // occlusion, from its depth and the sun's shadow map (on and off with it)
 if (DESSERT_MAP && composer && aoPass) {
-  const shafts = new LightShaftsPass(camera, field.sun, aoPass.depthTexture, DESSERT_WEATHER.air);
+  const shafts = new LightShaftsPass(camera, field.sun, aoPass.depthTexture);
   Object.defineProperty(shafts, 'enabled', { get: () => aoPass.enabled, set: () => {} });
   composer.insertPass(shafts, composer.passes.indexOf(aoPass) + 1);
 }
@@ -1881,11 +1858,7 @@ const enemies = []; // those in the game (1 to 3, Settings)
 const enemyPool = []; // made so far (one taken out of the game is kept for later)
 let makeEnemy = null;
 // Where each starts (and comes back): across the room ahead of where you start, facing you.
-const ENEMY_HOMES = DESSERT_MAP ? dessert.homes : TOWN_MAP ? [
-  { x: -1.5, z: -28, facing: 0, name: 'the north street' },
-  { x: -16, z: 0, facing: Math.PI / 2, name: 'the west street' },
-  { x: 16, z: 0, facing: -Math.PI / 2, name: 'the east street' },
-] : [
+const ENEMY_HOMES = DESSERT_MAP ? dessert.homes : [
   { x: 0, z: -5 * ROOM_K, facing: 0, name: 'straight ahead' }, // (in front of the sofa along the back wall)
   { x: -5.5 * ROOM_K, z: -4 * ROOM_K, facing: Math.atan2(8, 10), name: 'the left' }, // (in front of the sofas' corner)
   { x: 8 * ROOM_K, z: -6 * ROOM_K, facing: Math.atan2(-8, 10), name: 'the right' },
@@ -2073,7 +2046,7 @@ const LOOT = Array.from({ length: 5 }, () => ['tommy', 'pistol', 'grenades', 'gr
 // bandages in an open drawer of the TV unit and a pistol stashed in the other (crouch in), grenades hidden
 // behind the TV (up on the unit, along the gap behind it).
 const STORY_LOOT = [['tommy', -1.09, -1.6, 0.6], ['bandages', 2.17, -0.57, 0.2], ['pistol', 2.17, 0.32, 0.2], ['grenades', 2.345, -0.45, 0.65]];
-const storyLoot = () => town ? town.story.map((e) => [...e]) : dessert ? dessert.story.map((e) => [...e]) : STORY_LOOT.map(([id, x, z, y]) => [id, x * ROOM.scale, z * ROOM.scale, y * ROOM.scale]);
+const storyLoot = () => dessert ? dessert.story.map((e) => [...e]) : STORY_LOOT.map(([id, x, z, y]) => [id, x * ROOM.scale, z * ROOM.scale, y * ROOM.scale]);
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
   for (const g of ['tommy', 'pistol']) hero.dropGun(g);
