@@ -33,7 +33,7 @@ test('the ground: ripples on open ground only, no repeat, glints; the lanes: no 
   }
   assert.ok(walls > 100 && far > 1000, `${walls} by walls, ${far} open`);
   const { sh, before } = compiled(g.material);
-  assert.equal(g.material.customProgramCacheKey(), 'dessert-sand');
+  assert.ok(g.material.customProgramCacheKey().startsWith('dessert-sand'));
   for (const k of ['rippleH', 'sandOpen', 'reflectedLight.directSpecular +=', 'dMean']) assert.ok((sh.vertexShader + sh.fragmentShader).includes(k), k);
   assert.ok(!sh.fragmentShader.includes('#include <map_fragment>') && before.f.includes('#include <map_fragment>'), 'the texture lookup is replaced');
   for (const k of ['uWind', 'uRipple', 'uGlint', 'uSun']) assert.ok(sh.uniforms[k], k);
@@ -42,7 +42,7 @@ test('the ground: ripples on open ground only, no repeat, glints; the lanes: no 
   assert.ok(Math.abs(sh.uniforms.uWind.value.x - wx) < 1e-9 && Math.abs(sh.uniforms.uWind.value.y + wy) < 1e-9);
   // the lanes: the repeat broken, no ripples or glints (and no sandOpen attribute needed)
   const lane = Object.values(V.roads.meshes).flat()[0].material, L = compiled(lane).sh;
-  assert.equal(lane.customProgramCacheKey(), 'dessert-lane');
+  assert.ok(lane.customProgramCacheKey().startsWith('dessert-lane'));
   assert.ok(L.fragmentShader.includes('dMean') && !L.fragmentShader.includes('rippleH( rp )') && !L.vertexShader.includes('attribute float sandOpen'));
 });
 
@@ -91,7 +91,7 @@ test('sand at the foot of things and on what faces up: the walls, roofs, wood, w
   assert.ok(water > 0);
   assert.ok(B.roof.mat.userData.dust.uDust.value.z < B.wood.mat.userData.dust.uDust.value.z, 'less on the roofs');
   const { sh } = compiled(B.wood.mat);
-  assert.equal(B.wood.mat.customProgramCacheKey(), 'dessert-dust');
+  assert.ok(B.wood.mat.customProgramCacheKey().startsWith('dessert-dust'));
   assert.ok(sh.fragmentShader.includes('uDustHeight') && sh.vertexShader.includes('vDustN') && sh.uniforms.uDustHeight.value.isDataTexture);
   // the height texture is the ground's
   const t = V.sand.heights, [x0, z0, inv, hmax] = t.userData.box, S = t.image.width;

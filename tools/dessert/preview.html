@@ -25,7 +25,7 @@ r.setSize(W, H); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowM
 r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = LIGHT.exposure;
 document.body.appendChild(r.domElement);
 const s = new THREE.Scene(); s.background = new THREE.Color(LIGHT.background);
-const v = buildDessert(s, { rig: true, aspect: W / H, sand: q.get('sand') !== '0' });
+const v = buildDessert(s, { rig: true, aspect: W / H, sand: q.get('sand') !== '0', mud: q.get('mud') !== '0' });
 // The desert floor round the base.
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), new THREE.MeshStandardMaterial({ color: 0xc9ad7c, roughness: 1 }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -DESSERT.base; floor.receiveShadow = true; s.add(floor);

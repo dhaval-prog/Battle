@@ -1,4 +1,4 @@
-# Dessert: Phase 8, realism (steps 1-3 of 6: sky, sky light and haze; tone curve and colour grade; sand)
+# Dessert: Phase 8, realism (steps 1-4 of 6: sky, sky light and haze; tone curve and colour grade; sand; mud and wet ground)
 
 Phase 8 turns the finished, validated village (Phases 0-7) towards photographic realism, one step at a time, in the order agreed:
 1. **sky, sky light and haze** (done);
@@ -227,9 +227,73 @@ In the software renderer used for these checks, going from Deploy to the first f
   - `phase8-sand-in-game.jpg`.
 - In the game: Low deploys and walks with no page errors; High renders with no page errors.
 
-## Next: step 4
+## Step 4: mud and wet ground (`src/world/dessert/mud.js`)
 
-Step 4 adds mud and wet ground:
-- dark, damp ground round the two wells, with puddle sheen and spilled-water stains;
-- damp mud-brick bases, darker at the foot of the walls;
-- mud tracks where the lanes meet the wells.
+Nothing moved or changed shape, and no mesh was added: the mesh count is the same with and without the mud. Step 4 only changes how surfaces are drawn, from one **wetness map** of the village: a 512 x 512 texture, 0.14 m per texel.
+
+### What it does
+
+- **Round each well**, where water is drawn and spilled:
+  - Dark, wet sand runs beyond the paving, out to about 2.7 m from the well's centre. Its edge is ragged.
+  - Five tongues of spilled water reach further, to 4.6 m, each well in its own directions.
+  - Wet sand is darker and browner (x 0.5, 0.44, 0.38) and less rough (0.68 instead of 0.97). Its relief is partly smoothed out, and it has no ripples and no glints: step 3's shader leaves a `sandWetK` hook for this.
+  - Shallow puddles stand in scattered patches of the wettest ground. They are flat, smooth (roughness 0.12) and dark, so they mirror the sky and catch the sun.
+- **The ground marks** (the wells' beds of packed earth, and the worn patches and tracks in the market and courts) are transparent layers over the sand. They get wet and darker where the ground under them is, and the beds next to the wells are darker still.
+- **Mud tracks:**
+  - Where a lane comes within 3.5 m of a well, two worn wet tracks run along it, 0.42 m either side of its middle.
+  - The tracks fade over 10 m from the well, and the lane between them is damp.
+  - In this village that is the well path and the perimeter path at the south-east well, and Lane 4 at the south-west well.
+- **Damp at the foot of things** (every material step 3 dusts):
+  - A darker band runs up the foot of every wall, well, crate and post. It is uneven, about 0.2 to 0.6 m high, with a pale tide mark of dried salts along its top.
+  - Near the wells it reaches higher and is darker, and the wells' stones and paving are wet-dark.
+  - It is strongest on mud-brick (0.6, which wicks water up), then plaster and wood (0.3), then the coursed sandstone (0.15). Roofs get none.
+  - The damp is drawn over step 3's sand line, so wet sand reads darker too.
+
+### Also changed in step 3's code
+
+The rule for which materials take sand now accepts plain double-sided surfaces when they are very rough. Before, the well's mortar, the lids and some trim were left untouched, and so were their stones, which looked pale next to wet ground. Cloth is now excluded by name instead (`skip`).
+
+Step 3's tests now accept the extended shader cache keys (`dessert-sand-mud`, `dessert-dust-damp`).
+
+### Tuning (`MUD` in mud.js)
+
+All values are estimates (design choices), not measured from the drawings:
+
+| | |
+|---|---|
+| `well` | wet to 2.7 m, tongues to 4.6 m (5 per well), puddles where wetness > 0.7 |
+| `tracks` | within 3.5 m of a well, 10 m long, 0.42 m either side, 0.32 m wide, lane damp 0.35 between |
+| `wet` | tint (0.5, 0.44, 0.38), puddle albedo x 0.35, roughness 0.68 wet / 0.12 puddle |
+| `damp` | 0.42 m band (x 0.45-1.35 by noise, x up to 1.8 by wells); mud-brick 0.6, walls 0.3, stone 0.15; darken x 0.7; salt 0.12 |
+
+`buildDessert(scene, { mud: false })` builds without step 4, for comparison; in the preview, add `&mud=0`.
+
+### Checks (step 4)
+
+- `npm test`: 148 tests pass. New: `tests/dessert-mud.test.mjs` (4 tests):
+  - soaked just past each well's paving, with tongues and dry ground between them at 3.6 m, and dry ground away from the wells;
+  - wet tracks along the well path, beside a damper middle, and dry again past the tracks' length;
+  - the texture matches the wetness function and is wet only round the wells;
+  - the shaders: wet ground and lanes with puddles and smoother wet; the damp band on every dusted material, most on mud-brick, least on stone, none on roofs; the ground marks patched; no mesh added.
+- The audit and the phase 5 fingerprint still pass.
+- Previews (`docs/dessert/previews/`), each before (step 3) and after:
+  - `phase8-mud-well.jpg`: the south-east well, the wall beside it damp;
+  - `phase8-mud-puddles.jpg`: the south-west well's puddles;
+  - `phase8-mud-top.jpg`: the wet ground, the spilled tongues and the mud tracks from above.
+- In the game:
+  - Low deploys and walks with no page errors; High renders with no page errors (about 1.1 s a frame in the software renderer).
+  - `phase8-mud-in-game.jpg` shows both.
+
+### Cost (step 4)
+
+- Draw calls and triangles are unchanged (overview 1284 and 626 k; by the south-east well 699 and 467 k). Step 4 adds one 256 KB texture, the wetness map.
+- The shaders gain a few texture reads and noise lookups on the ground, lanes and dusted materials, with no extra pass.
+- Building the wetness map takes a moment on the CPU: only the texels near the wells are worked out.
+- In the software renderer, going from Deploy to the first frame took 35.0 s, against 31.7 s with step 3 alone. The extra time is shader compilation.
+
+## Next: step 5
+
+Step 5 adds air:
+- dust motes drifting in the sun;
+- low fog that pools in the low ground and lanes;
+- soft light shafts between the buildings.

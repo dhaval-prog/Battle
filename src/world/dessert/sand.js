@@ -96,6 +96,7 @@ export function sandMaterial(mat, S = SAND, { lane = false } = {}) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${RIPPLE}`)
       .replace('#include <map_fragment>', /* glsl */ `
+float sandWetK = 0.0; // (how wet: phase 8 step 4 sets it, mud.js; wet sand has no ripples and no glints)
 #ifdef USE_MAP
   vec2 sw = vSandW.xz;
   // two copies of the texture, the second turned and scaled, mixed by a slow noise: no repeat to see
@@ -110,12 +111,13 @@ export function sandMaterial(mat, S = SAND, { lane = false } = {}) {
   float sBig = sandNoise( sw * uTiling.y ) * 0.6 + sandNoise( sw * uTiling.y * 2.7 + 3.1 ) * 0.4;
   sampledDiffuseColor.rgb *= 1.0 + ( sBig - 0.5 ) * uTiling.z * vec3( 1.0, 0.92, 0.78 );
   diffuseColor *= sampledDiffuseColor;
-#endif`)
+#endif
+// (mud)`)
       .replace('#include <normal_fragment_maps>', lane ? '#include <normal_fragment_maps>' : /* glsl */ `#include <normal_fragment_maps>
 {
   // ripples: in patches, on open ground, faded out where they would be finer than a pixel and far away
   vec2 rp = vSandW.xz;
-  float rk = vSandOpen * smoothstep( 0.3, 0.62, sandNoise( rp * uPatch + 11.0 ) );
+  float rk = ( 1.0 - sandWetK ) * vSandOpen * smoothstep( 0.3, 0.62, sandNoise( rp * uPatch + 11.0 ) );
   rk *= 1.0 - smoothstep( 0.25, 0.5, fwidth( rippleS( rp ) ) );
   rk *= 1.0 - smoothstep( uRipple.w * 0.6, uRipple.w, length( vViewPosition ) );
   if ( rk > 0.001 ) {
@@ -134,7 +136,7 @@ export function sandMaterial(mat, S = SAND, { lane = false } = {}) {
     vec3 sl = normalize( ( viewMatrix * vec4( uSun, 0.0 ) ).xyz );
     float sp = pow( max( dot( reflect( -sl, fn ), normalize( vViewPosition ) ), 0.0 ), 24.0 );
     float lit = dot( reflectedLight.directDiffuse, vec3( 1.0 ) ) / max( dot( diffuseColor.rgb, vec3( 1.0 ) ), 0.05 );
-    float near = ( 1.0 - smoothstep( uGlint.w * 0.5, uGlint.w, length( vViewPosition ) ) ) * ( 1.0 - smoothstep( 0.4, 1.0, fwidth( vSandW.x * uGlint.x ) ) );
+    float near = ( 1.0 - sandWetK ) * ( 1.0 - smoothstep( uGlint.w * 0.5, uGlint.w, length( vViewPosition ) ) ) * ( 1.0 - smoothstep( 0.4, 1.0, fwidth( vSandW.x * uGlint.x ) ) );
     reflectedLight.directSpecular += sp * lit * near * uGlint.z * vec3( 1.0, 0.96, 0.88 );
   }
 }`);
@@ -186,15 +188,17 @@ export function dustMaterial(mat, heights, { amount = SAND.dust.amount, S = SAND
   float up = smoothstep( uDust.x, 0.95, normalize( vDustN ).y ) * smoothstep( 0.2, 0.7, sandNoise( vDustW.xz * 1.9 + vDustW.y * 3.0 ) * 0.7 + n * 0.3 );
   float k = max( foot * uDust.w, up * uDust.z );
   diffuseColor.rgb = mix( diffuseColor.rgb, uDustColor * ( 0.92 + 0.16 * n ), k );
-}`);
+}
+// (damp)`);
   };
   mat.customProgramCacheKey = () => 'dessert-dust';
   mat.needsUpdate = true;
   return mat;
 }
 
-// Which materials take sand: rough, opaque, not metal, not glass, cloth, leaves or water.
-const dusty = (m) => m?.isMeshStandardMaterial && !m.transparent && m.metalness < 0.05 && m.roughness >= 0.8 && !(m.side === THREE.DoubleSide && !m.map) && !m.userData.sand;
+// Which materials take sand: rough, opaque, not metal, not glass, cloth (skip), leaves or water. (Plain
+// double-sided surfaces only when very rough: the wells' paving and mortar, not the leaves.)
+const dusty = (m, skip) => m?.isMeshStandardMaterial && !m.transparent && m.metalness < 0.05 && m.roughness >= 0.8 && !(m.side === THREE.DoubleSide && !m.map && m.roughness < 0.92) && !m.userData.sand && !skip.has(m);
 
 // ---- Drifts ------------------------------------------------------------------------------------------------------
 
@@ -271,8 +275,9 @@ export function buildDrifts(terrain, blocked, S = SAND) {
 // ---- Putting it together -------------------------------------------------------------------------------------------
 
 // Lays the sand over the built village (index.js calls it after phase 6's dressing). parts: { terrain, roads,
-// buildings, publicSpaces, roofMaterial }. Returns { drifts (the mesh), heights (the texture), dusted (the materials) }.
-export function sandVillage(root, { terrain, roads, buildings, publicSpaces, roofMaterial }, S = SAND) {
+// buildings, publicSpaces, roofMaterial, skip (materials never to dust: the cloth) }. Returns { drifts (the mesh), heights (the texture), dusted (the materials) }.
+export function sandVillage(root, { terrain, roads, buildings, publicSpaces, roofMaterial, skip = [] }, S = SAND) {
+  skip = new Set(skip);
   const ground = terrain.ground, gp = ground.geometry.attributes.position;
   const blocked = (x, y, pad = 0) => buildings.inFootprint(x, y, pad) || publicSpaces.blocks(x, y, pad);
   // open ground (for the ripples): 0 against walls and wells, 1 from S.open[1] away
@@ -295,7 +300,7 @@ export function sandVillage(root, { terrain, roads, buildings, publicSpaces, roo
   const heights = heightTexture(terrain), dusted = new Set();
   for (const name of ['BUILDINGS', 'MARKET', 'COURTYARDS', 'WELLS', 'LANDSCAPING', 'ELECTRICAL_INFRASTRUCTURE', 'ENVIRONMENTAL_OBJECTS']) {
     root.getObjectByName(name)?.traverse((m) => {
-      for (const mat of [m.material].flat()) if (m.isMesh && dusty(mat) && !dusted.has(mat)) {
+      for (const mat of [m.material].flat()) if (m.isMesh && dusty(mat, skip) && !dusted.has(mat)) {
         dusted.add(mat);
         dustMaterial(mat, heights, { amount: mat === roofMaterial ? S.dust.roof : S.dust.amount, S });
       }
