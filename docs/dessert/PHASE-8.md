@@ -1,8 +1,8 @@
-# Dessert: Phase 8, realism (step 1 of 6: sky, sky light and haze)
+# Dessert: Phase 8, realism (steps 1-2 of 6: sky, sky light and haze; tone curve and colour grade)
 
 Phase 8 turns the finished, validated village (Phases 0-7) towards photographic realism, one step at a time, in the order agreed:
-1. **sky, sky light and haze** (this step);
-2. tone mapping and colour grade;
+1. **sky, sky light and haze** (done);
+2. **tone mapping and colour grade** (done);
 3. sand: ripples, detail texture and wind drifts;
 4. mud and wet ground round the wells, and damp mud-brick bases;
 5. dust in the air, height fog and light shafts;
@@ -81,6 +81,67 @@ Note for the preview tool: its ambient-occlusion pass darkens the distant floor 
 - The Phase 5 geometry fingerprint and the Phase 7 audit are unchanged.
 - In the game, the Dessert loads, deploys and walks with no page errors or shader errors.
 
-## Next: step 2
+## Step 2: tone curve and colour grade (`src/world/dessert/grade.js`)
 
-The next step is tone mapping and colour grade. That means testing AgX against the current ACES curve at the new sky's exposure, then warm highlights, slightly teal shadows, a gentle contrast curve and a vignette.
+![Step 1 and step 2](previews/phase8-grade-before-after.jpg)
+
+### One curve and one grade, everywhere
+
+The game draws in three ways, depending on the graphics setting:
+- High draws through post-processing: the scene goes into a buffer of light and is tone mapped in an output pass.
+- Low without antialiasing also uses an output pass.
+- Medium, and Low with antialiasing, draw straight to the screen: each material tone maps itself.
+
+A colour grade done as an extra full-screen pass would cost every frame on phones, and would miss the straight-to-screen path. So the curve and the grade are written as one function and installed as three.js's **CustomToneMapping**. It runs wherever three.js tone maps: in every material, in the background (the sky), and in the output pass. The whole picture, sky included, gets the same curve and grade on every setting, at no extra cost. The vignette is a CSS overlay above the canvas, below the HUD, so it costs no GPU time.
+
+### The curve: ACES, after trying AgX
+
+![The curves compared](previews/phase8-curves.jpg)
+
+- **AgX** is the more neutral curve, with less hue shift in bright light. On this village, though, it greys the sand and the plaster: the warmth that makes it a desert is the first thing it takes away.
+- **ACES filmic** (the game's curve) keeps the warm sand and gives the shade depth. It is kept, with an exposure of 0.88. Just under 1 keeps the sunlit plaster off the curve's shoulder, where ACES bleaches it white.
+
+### The grade (`GRADE` in grade.js), in screen values after the curve
+
+| Setting | Value | Effect |
+|---|---|---|
+| contrast | 0.22 | A gentle S-curve round mid grey: deeper shade, brighter sun. |
+| saturation | 1.14 | A little more colour in the sand, wood and cloth. |
+| shadows | (−0.020, +0.004, +0.024) | Dark tones lean teal: cool shade under the open sky. |
+| highlights | (+0.030, +0.012, −0.026) | Bright tones lean warm: sunlight. |
+| lift | 0.012 | The black point raised a touch: dusty air never lets shade go fully black. |
+| vignette | 32% at the corners, from 62% out | The eye is held in the middle of the frame. |
+
+`&grade=0` in the preview shows plain ACES (step 1), and `&curve=agx` the other curve.
+
+### The sky and haze, reworked for the grade
+
+In step 1 the sky was stored as finished screen colours. That was right for drawing straight to the screen, but on High the output pass would have tone mapped it a second time. Now:
+- **The sky is stored as light** (a half-float cube), and is graded on screen like everything else.
+- **The horizon band** is one light, `hazeLight`: the light the grade turns into the haze's screen colour (`0xe3d4ba`). It is found by inverting the grade (`lightFor`).
+- **The fog** is given in whichever form the render path needs:
+  - as that light, when an output pass grades the frame (High);
+  - as the screen colour itself, when the game draws straight to the screen (three.js mixes fog in after tone mapping there).
+
+  Either way the far desert and the horizon end as the same pixel. Measured: (227, 212, 186) on both, which is `0xe3d4ba`.
+- **The sun's disc is clamped** at 64 in the cube. The physical sky makes it so bright that a half-float cube overflows to infinity, and blurring that into the sky light turned every surface black.
+- **The sky light** was rebalanced for the cube now holding light rather than screen colours: environment 0.45 → 0.2.
+
+![In the game: Low (left) and High (right)](previews/phase8-grade-in-game.jpg)
+
+In the game, Low (drawing straight to the screen) and High (post-processing, ambient occlusion) give the same picture.
+
+### Checks (step 2)
+
+- `npm test`: 140 tests pass, including:
+  - `tests/dessert-grade.test.mjs` (5 tests): the GLSL; plain ACES equals three.js's ACES; the grade's behaviour (black lifted and teal, white held, cool shadows, warm highlights, more contrast and colour); the inversion; installing it on the Dessert only;
+  - the sky tests, updated: the sky stored as light, the sun disc clamped, the band graded to exactly the haze colour.
+- In the game: Low deploys and walks with no page errors; High renders with no errors.
+
+## Next: step 3
+
+The next step is sand. It covers:
+- wind ripples on open ground;
+- a fine detail texture layered over the large colour variation, so the tiling disappears;
+- a faint glint on grains in grazing light;
+- drifts piled against windward walls and in corners, with sand on steps and sills.

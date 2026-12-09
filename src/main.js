@@ -12,6 +12,7 @@ import { buildTown, TOWN } from './world/town.js';
 import { buildDessert, DESSERT } from './world/dessert/index.js';
 import { applyLight as applyDessertLight, sunDirection } from './world/dessert/look.js';
 import { applySky as applyDessertSky } from './world/dessert/sky.js';
+import { applyGrade as applyDessertGrade, addVignette as addDessertVignette } from './world/dessert/grade.js';
 import { Flag } from './world/flag.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
@@ -846,7 +847,11 @@ if (DESSERT_MAP) { field.ground.material.color.set(0xc9ad7c); field.shade.positi
 if (DESSERT_MAP) applyDessertLight(field, scene, renderer);
 // Its sky (phase 8): the physical desert sky as the background and the light from it, and the haze that melts
 // the distance into it (world/dessert/sky.js; drawn once, here).
-if (DESSERT_MAP) applyDessertSky(scene, renderer, sunDirection(), { fill: field.hemi });
+// and its tone curve and colour grade (phase 8 step 2: everything on screen, sky included, through one curve
+// and grade; a vignette over the canvas). The sky's haze is matched to how the game draws (post: High's output
+// pass grades a buffer of light; otherwise each material grades itself).
+if (DESSERT_MAP) { applyDessertGrade(renderer); addDessertVignette(renderer.domElement); }
+if (DESSERT_MAP) applyDessertSky(scene, renderer, sunDirection(), { fill: field.hemi, post: !!composer });
 Promise.allSettled(mapLoads).then(() => startNav());
 
 // A flag on the house's roof: on the highest point near its middle.

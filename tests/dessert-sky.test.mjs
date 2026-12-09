@@ -6,18 +6,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { SKY, skyMaterial, skyUniforms, hazeAt } from '../src/world/dessert/sky.js';
+import { SKY, skyMaterial, skyUniforms, hazeAt, hazeLight } from '../src/world/dessert/sky.js';
+import { gradeColor } from '../src/world/dessert/grade.js';
 import { sunDirection, LIGHT } from '../src/world/dessert/look.js';
 
-test('the sky shader: the physical sky, ending in its own tone mapping and the haze band', () => {
+test('the sky shader: the physical sky as light, with the haze band; graded on screen like everything else', () => {
   const m = skyMaterial();
-  assert.ok(/acesFilmic\(/.test(m.fragmentShader) && /hazeColor/.test(m.fragmentShader), 'its own ending');
-  assert.ok(!/#include <tonemapping_fragment>/.test(m.fragmentShader), 'not tone mapped twice');
+  assert.ok(/hazeLight/.test(m.fragmentShader) && /skyExposure/.test(m.fragmentShader), 'its own ending');
+  assert.ok(!/#include <tonemapping_fragment>/.test(m.fragmentShader), 'no tone mapping of its own');
+  assert.ok(/min\( gl_FragColor\.rgb \* skyExposure, vec3\( 64\.0 \) \)/.test(m.fragmentShader), 'the sun disc clamped (no infinity in a half-float cube)');
   for (const u of ['turbidity', 'rayleigh', 'mieCoefficient', 'sunPosition', 'cloudCoverage', 'skyExposure', 'hazeTop']) assert.ok(m.uniforms[u], u);
-  // the band's colour is the fog's: the same screen colour
-  const c = m.uniforms.hazeColor.value, hz = new THREE.Color(SKY.haze.color);
-  assert.ok(Math.abs(c.x - hz.r) + Math.abs(c.y - hz.g) + Math.abs(c.z - hz.b) < 1e-6);
-  assert.equal(new THREE.FogExp2(SKY.haze.color, SKY.haze.density).color.getHex(), SKY.haze.color);
+  // the band's light is graded to exactly the haze's screen colour: the far fog's colour
+  const L = m.uniforms.hazeLight.value.toArray(), shown = gradeColor(L), hz = new THREE.Color(SKY.haze.color);
+  assert.ok(Math.abs(shown[0] - hz.r) + Math.abs(shown[1] - hz.g) + Math.abs(shown[2] - hz.b) < 1e-4, `${shown} for ${hz.toArray()}`);
+  assert.deepEqual(hazeLight().map((v) => +v.toFixed(6)), L.map((v) => +v.toFixed(6)));
 });
 
 test('the sky\'s sun is the map\'s sun', () => {
@@ -40,5 +42,5 @@ test('the game puts the sky on the Dessert only, after its daylight', () => {
   const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   const light = src.indexOf('if (DESSERT_MAP) applyDessertLight('), sky = src.indexOf('if (DESSERT_MAP) applyDessertSky(');
   assert.ok(light > 0 && sky > light, 'applied after the daylight preset');
-  assert.ok(/applyDessertSky\(scene, renderer, sunDirection\(\), \{ fill: field\.hemi \}\)/.test(src));
+  assert.ok(/applyDessertSky\(scene, renderer, sunDirection\(\), \{ fill: field\.hemi, post: !!composer \}\)/.test(src));
 });

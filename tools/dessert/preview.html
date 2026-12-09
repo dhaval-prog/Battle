@@ -13,6 +13,7 @@ import { buildDessert, DESSERT } from '../../src/world/dessert/index.js';
 import * as P from '../../src/world/dessert/masterplan.js';
 import { LIGHT, sunDirection } from '../../src/world/dessert/look.js';
 import { applySky } from '../../src/world/dessert/sky.js';
+import { applyGrade, addVignette, PLAIN_ACES, GRADE } from '../../src/world/dessert/grade.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -55,7 +56,10 @@ if (q.get('cam')) {
 } else cam = v.root.getObjectByName(`CAM_${view.toUpperCase()}`);
 // phase 8: the sky and the light from it (sky.js); the haze only for a perspective camera (the orthographic
 // presentation views look from far off); &sky=0: phase 6's plain backdrop, for comparison
-if (q.get('sky') !== '0') applySky(s, r, sunDirection(), { fill: v.root.getObjectByName('SKY'), fog: !!cam.isPerspectiveCamera });
+// phase 8 step 2: the curve and grade (grade.js) and the vignette; &grade=0: plain ACES, as step 1 was
+const G = { ...(q.get('grade') === '0' ? PLAIN_ACES : GRADE), ...(q.get('curve') ? { curve: q.get('curve') } : {}) }; // (&curve=agx|aces)
+applyGrade(r, G); addVignette(r.domElement, G);
+if (q.get('sky') !== '0') applySky(s, r, sunDirection(), { fill: v.root.getObjectByName('SKY'), fog: !!cam.isPerspectiveCamera, post: q.get('ao') !== '0' }, undefined, G);
 // (window.stats: the draw calls and triangles of one plain frame, shadows included, for the phase 7 audit)
 r.info.autoReset = false; r.info.reset(); r.render(s, cam);
 window.stats = { calls: r.info.render.calls, triangles: r.info.render.triangles, geometries: r.info.memory.geometries, textures: r.info.memory.textures };
