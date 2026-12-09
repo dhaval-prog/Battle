@@ -90,14 +90,25 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
   const showLook = () => { lsens.value = Math.round(settings.lookSens * 100); lsensVal.textContent = `${lsens.value}%`; };
   showLook();
   lsens.addEventListener('input', () => { settings.lookSens = lsens.value / 100; saveSettings(); showLook(); });
-  // Map: the room or the desert town (built at load: the page loads again).
+  // Map: the room, the desert town or the Dessert (built at load: the page loads again).
   const maps = sheet.querySelectorAll('[data-map]');
-  const markMap = () => maps.forEach((o) => o.classList.toggle('active', o.dataset.map === (settings.map === 'town' ? 'town' : 'room')));
+  const mapNow = () => (['town', 'dessert'].includes(settings.map) ? settings.map : 'room');
+  const markMap = () => maps.forEach((o) => o.classList.toggle('active', o.dataset.map === mapNow()));
   markMap();
   for (const o of maps) o.addEventListener('click', () => {
-    if (o.dataset.map === (settings.map === 'town' ? 'town' : 'room')) return;
+    if (o.dataset.map === mapNow()) return;
     settings.map = o.dataset.map; saveSettings(); markMap();
     setTimeout(() => location.reload(), 150);
+  });
+  // The Dessert's weather: clear or a dust storm (built at load: the page loads again if you are on the Dessert).
+  const weathers = sheet.querySelectorAll('[data-weather]');
+  const weatherNow = () => (settings.weather === 'storm' ? 'storm' : 'clear');
+  const markWeather = () => weathers.forEach((o) => o.classList.toggle('active', o.dataset.weather === weatherNow()));
+  markWeather();
+  for (const o of weathers) o.addEventListener('click', () => {
+    if (o.dataset.weather === weatherNow()) return;
+    settings.weather = o.dataset.weather; saveSettings(); markWeather();
+    if (settings.map === 'dessert') setTimeout(() => location.reload(), 150);
   });
   // Enemy soldiers: how many come for you (applied straight away).
   const bots = sheet.querySelectorAll('[data-bots]');

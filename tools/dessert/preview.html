@@ -1,0 +1,97 @@
+<!doctype html><html><body style="margin:0;background:#c9ad7c"><script type="module">
+// Dev-only: the Dessert village on its own, for each phase's previews. Since phase 6 it is lit by the village's
+// own daylight (LIGHTING: look.js LIGHT, its sun and sky), with ambient occlusion, and seen through its own
+// presentation cameras (CAMERAS):
+// ?view=iso | top | north | south | east | west: CAM_ISO, CAM_TOP (orthographic, straight down, north up),
+// CAM_NORTH ... (the elevations, from that side), each fitted to the whole settlement; &w=1600&h=1200 ;
+// &grid=1 draws a 5 m grid and the site's outline; &plan=1 the masterplan's footprints (red labelled, orange
+// estimated), lanes (blue), wells and public spaces (green); &at=x,y&span=m crops the top view to a
+// span-metre-wide window round plan point x,y; &cam=x,y,z&look=x,y,z[&fov] any perspective camera (three.js
+// coordinates); &ao=0 without ambient occlusion. window.ready is set once drawn.
+import * as THREE from 'three';
+import { buildDessert, DESSERT } from '../../src/world/dessert/index.js';
+import * as P from '../../src/world/dessert/masterplan.js';
+import { LIGHT, sunDirection } from '../../src/world/dessert/look.js';
+import { applySky } from '../../src/world/dessert/sky.js';
+import { applyGrade, addVignette, PLAIN_ACES, GRADE } from '../../src/world/dessert/grade.js';
+import { installGroundFog, LightShaftsPass } from '../../src/world/dessert/air.js';
+import { weatherFor, setWindClock } from '../../src/world/dessert/wind.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+const q = new URLSearchParams(location.search);
+const view = q.get('view') || 'iso', W = +(q.get('w') || 1600), H = +(q.get('h') || 1200);
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(W, H); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = LIGHT.exposure;
+document.body.appendChild(r.domElement);
+const s = new THREE.Scene(); s.background = new THREE.Color(LIGHT.background);
+// phase 8 step 5 (air.js): the ground fog (with the haze: perspective views), and below, the light shafts; &air=0: without
+// phase 8 step 6 (wind.js): &weather=storm a dust storm; &wind=0 still (nothing moves, no blowing sand, no birds);
+// &t=seconds the wind's clock (fixed, so two frames compare); &frames=n&dt=s draws n frames dt apart into window.shots
+const WX = weatherFor(q.get('weather') ?? 'clear');
+if (q.get('t') || q.get('frames')) setWindClock(() => +(q.get('t') ?? 0));
+if (q.get('air') !== '0') installGroundFog(WX.air);
+const v = buildDessert(s, { rig: true, aspect: W / H, sand: q.get('sand') !== '0', mud: q.get('mud') !== '0', air: q.get('air') !== '0', wind: q.get('wind') !== '0', weather: WX.name });
+// The desert floor round the base.
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), new THREE.MeshStandardMaterial({ color: 0xc9ad7c, roughness: 1 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -DESSERT.base; floor.receiveShadow = true; s.add(floor);
+v.root.traverse((o) => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } }); // (as the game does: see-through marks cast none)
+if (q.get('grid')) {
+  const g = new THREE.GridHelper(70, 14, 0x775533, 0x998866); g.position.y = 0.6; g.material.transparent = true; g.material.opacity = 0.5; s.add(g);
+  const pts = v.terrain.outline.map(([x, y]) => new THREE.Vector3(x, 0.7, -y)); pts.push(pts[0]);
+  s.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xaa2222 })));
+}
+if (q.get('plan')) {
+  const line = (pts, color, y = 0.8) => { const v3 = pts.map(([x, z]) => new THREE.Vector3(x, y, -z)); s.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(v3), new THREE.LineBasicMaterial({ color }))); };
+  const rect = (o) => { const [cx, cy] = P.placed(o), a = (o.rot * Math.PI) / 180, c = Math.cos(a), si = Math.sin(a); const p = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([u, w]) => [cx + (u * o.w / 2) * c - (w * o.d / 2) * si, cy + (u * o.w / 2) * si + (w * o.d / 2) * c]); return p; };
+  for (const b of P.BUILDINGS) line(rect(b), b.measured ? 0xd01818 : 0xe08010);
+  for (const l of P.LANES) for (const p of P.lanePaths(l)) line(p, 0x1846d0);
+  for (const o of P.SPACES) line(rect(o), 0x20a040);
+  for (const w of P.WELLS) { const [x, y] = P.toWorld(w.px, P.SCALES[P.SITE.use]); const pts = []; for (let i = 0; i <= 24; i++) pts.push([x + Math.cos(i / 24 * Math.PI * 2) * w.dia / 2, y + Math.sin(i / 24 * Math.PI * 2) * w.dia / 2]); line(pts, 0x0090b0); }
+}
+const aspect = W / H;
+let cam;
+if (q.get('cam')) {
+  cam = new THREE.PerspectiveCamera(q.get('fov') ? +q.get('fov') : 28, aspect, 0.2, 1000);
+  cam.position.set(...q.get('cam').split(',').map(Number));
+  cam.lookAt(...(q.get('look') ?? '0,0,0').split(',').map(Number));
+} else if (view === 'top' && q.get('span')) {
+  const w = +q.get('span') / 2, [ax, ay] = q.get('at')?.split(',').map(Number) ?? [0, 0];
+  cam = new THREE.OrthographicCamera(-w, w, w / aspect, -w / aspect, 0.1, 500);
+  cam.position.set(ax, 200, -ay); cam.up.set(0, 0, -1); cam.lookAt(ax, 0, -ay);
+} else cam = v.root.getObjectByName(`CAM_${view.toUpperCase()}`);
+// phase 8: the sky and the light from it (sky.js); the haze only for a perspective camera (the orthographic
+// presentation views look from far off); &sky=0: phase 6's plain backdrop, for comparison
+// phase 8 step 2: the curve and grade (grade.js) and the vignette; &grade=0: plain ACES, as step 1 was
+const G = { ...(q.get('grade') === '0' ? PLAIN_ACES : GRADE), ...(q.get('curve') ? { curve: q.get('curve') } : {}) }; // (&curve=agx|aces)
+applyGrade(r, G); addVignette(r.domElement, G);
+if (q.get('sky') !== '0') applySky(s, r, sunDirection(), { fill: v.root.getObjectByName('SKY'), fog: !!cam.isPerspectiveCamera, post: q.get('ao') !== '0' }, WX.sky, G);
+// (window.stats: the draw calls and triangles of one plain frame, shadows included, for the phase 7 audit)
+r.info.autoReset = false; r.info.reset(); r.render(s, cam);
+window.stats = { calls: r.info.render.calls, triangles: r.info.render.triangles, geometries: r.info.memory.geometries, textures: r.info.memory.textures };
+r.info.autoReset = true;
+let draw = () => r.render(s, cam);
+if (q.get('ao') !== '0') {
+  const c = new EffectComposer(r, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 }));
+  c.addPass(new RenderPass(s, cam));
+  const ao = new GTAOPass(s, cam, W, H);
+  ao.updateGtaoMaterial({ radius: LIGHT.ao.radius, distanceExponent: LIGHT.ao.distanceExponent, thickness: LIGHT.ao.thickness, scale: LIGHT.ao.scale });
+  ao.blendIntensity = LIGHT.ao.blend;
+  c.addPass(ao);
+  if (q.get('air') !== '0' && cam.isPerspectiveCamera) { const sh = new LightShaftsPass(cam, v.root.getObjectByName('SUN'), ao.depthTexture, WX.air); if (q.get('shafts')) sh.material.uniforms.strength.value *= +q.get('shafts'); c.addPass(sh); }
+  c.addPass(new OutputPass());
+  draw = () => c.render();
+}
+draw();
+if (q.get('frames')) {
+  window.shots = [];
+  for (let i = 0; i < +q.get('frames'); i++) {
+    setWindClock(() => +(q.get('t') ?? 0) + i * +(q.get('dt') ?? 0.1));
+    draw();
+    window.shots.push(r.domElement.toDataURL('image/png'));
+  }
+}
+window.ready = true;
+</script></body></html>
