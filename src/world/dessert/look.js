@@ -244,7 +244,7 @@ export function finishOf(b) {
 }
 
 // Door fronts in a building's own plan frame: [x, y, side normal, width].
-function doorsOf(b) {
+export function doorsOf(b) {
   const d = design(b);
   return d.openings.filter((o) => (o.kind === 'door' || o.kind === 'gate') && o.z0 === 0).map((o) => {
     const bl = d.blocks[o.b], n = { S: [0, -1], N: [0, 1], W: [-1, 0], E: [1, 0] }[o.side];

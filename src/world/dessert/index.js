@@ -12,6 +12,7 @@
 //       (phase 5: a group per tree, plant, edge detail, pole, wire span and object, landscape.js; laid out in
 //       masterplan.js and landscapeplan.js)
 //       (phase 7: the plants and edge details drawn as one batch per material: VEGETATION_BATCH, PERIMETER_BATCH)
+//     (TERRAIN > TERRAIN_DRIFTS: phase 8 step 3, loose sand against the windward walls; sand.js)
 //     LIGHTING (phase 6: the daylight preset, and with { rig } its sun and sky), CAMERAS (phase 6: CAM_ISO, CAM_TOP,
 //       CAM_NORTH, CAM_SOUTH, CAM_EAST, CAM_WEST, each fitted to the whole settlement; look.js)
 // (In the game the lights are its own, set from the same preset: look.js applyLight.)
@@ -24,6 +25,7 @@ import { buildPublic } from './public.js';
 import { buildLandscape } from './landscape.js';
 import { dressVillage } from './look.js';
 import { pruneShadows } from './optimise.js';
+import { sandVillage } from './sand.js';
 import { materials as buildingMaterials } from './buildings.js';
 
 export { BASE };
@@ -34,8 +36,8 @@ export const DESSERT = { halfW: P.SCALES[P.SITE.use].w / 2, halfD: P.SCALES[P.SI
 const toThree = ([x, y], h = 0) => new THREE.Vector3(x, h, -y);
 
 // opts: { rig } (add the preset's own sun and sky: for a viewer with no lights of its own), { aspect } (of the
-// presentation cameras' frames).
-export function buildDessert(scene, { rig = false, aspect = 16 / 9 } = {}) {
+// presentation cameras' frames), { sand: false } (without phase 8's sand: for comparison).
+export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSand = true } = {}) {
   const root = new THREE.Group();
   root.name = 'DESERT_VILLAGE';
   const terrain = buildTerrain();
@@ -56,6 +58,9 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9 } = {}) {
   const landscape = buildLandscape(root, terrain);
   // phase 6: materials, lighting and the presentation cameras (look.js); a rebuilt building is dressed again
   const look = dressVillage(root, { terrain, roads, buildings, baseMaterials: buildingMaterials() }, { rig, aspect });
+  // phase 8 step 3: the sand (ripples, glints, no tiling), drifts against the windward walls (TERRAIN_DRIFTS, seen
+  // only) and sand settled at the foot of things and on what faces up (sand.js)
+  const sand = withSand ? sandVillage(root, { terrain, roads, buildings, publicSpaces, roofMaterial: buildingMaterials().roof.mat }) : null;
   const rebuildBuilding = buildings.rebuild;
   buildings.rebuild = (id) => { rebuildBuilding(id); look.dress(id); root.updateMatrixWorld(true); pruneShadows(buildings.groups[id], terrain.heightAt); };
   scene.add(root);
@@ -89,6 +94,7 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9 } = {}) {
     landscape,
     look,
     shadows,
+    sand,
     // Everything solid (walked on, stops you and shots): the whole village; what's only seen (the cliff, rocks,
     // pebbles) is marked userData.ghost, which the game's Solids skips.
     solid: root,

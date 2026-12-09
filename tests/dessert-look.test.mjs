@@ -19,7 +19,7 @@ test('no geometry changed: every group is exactly as phase 5 built it', () => {
   const PHASE5 = { TERRAIN: -31315.7, ROAD_NETWORK: 18397, BUILDINGS: 1090804.5, MARKET: 566883.6, COURTYARDS: -357654, WELLS: 920936.4, LANDSCAPING: 1055449.8, ELECTRICAL_INFRASTRUCTURE: 294924.6, ENVIRONMENTAL_OBJECTS: 54879.7 };
   const per = {}, v = new THREE.Vector3();
   V.root.traverse((m) => {
-    if (!m.isMesh) return;
+    if (!m.isMesh || m.userData.phase === 8) return; // (phase 8 adds loose sand, seen only: sand.js; it moves nothing)
     const p = m.geometry.attributes.position; let s = 0;
     for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); s += v.x * 1.3 + v.y * 2.7 + v.z * 0.9; }
     let top = m; while (top.parent && top.parent !== V.root) top = top.parent;
