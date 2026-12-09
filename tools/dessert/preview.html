@@ -1,0 +1,51 @@
+<!doctype html><html><body style="margin:0;background:#c9ad7c"><script type="module">
+// Dev-only: the Dessert village on its own, from a fixed camera, for each phase's previews.
+// ?view=top (orthographic, straight down, north up) | iso (elevated) | north | south | east | west (low
+// elevations, from that side) ; &w=1600&h=1200 ; &grid=1 draws a 5 m grid and the site's outline over the top
+// view; &plan=1 draws the masterplan's footprints (red labelled, orange estimated), lanes (blue) and wells.
+// window.ready is set once drawn.
+import * as THREE from 'three';
+import { buildDessert, DESSERT } from '../../src/world/dessert/index.js';
+import * as P from '../../src/world/dessert/masterplan.js';
+const q = new URLSearchParams(location.search);
+const view = q.get('view') || 'iso', W = +(q.get('w') || 1600), H = +(q.get('h') || 1200);
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(W, H); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+document.body.appendChild(r.domElement);
+const s = new THREE.Scene(); s.background = new THREE.Color(0xe9e4da);
+s.add(new THREE.HemisphereLight(0xfff4e0, 0x8a7a60, 1.4));
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.6); sun.position.set(-30, 60, -25); sun.castShadow = true;
+sun.shadow.mapSize.setScalar(4096); Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 200 });
+sun.shadow.bias = -0.0004; s.add(sun, sun.target);
+const v = buildDessert(s);
+// The desert floor round the base.
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0xc9ad7c, roughness: 1 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -DESSERT.base; floor.receiveShadow = true; s.add(floor);
+v.root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+if (q.get('grid')) {
+  const g = new THREE.GridHelper(70, 14, 0x775533, 0x998866); g.position.y = 0.6; g.material.transparent = true; g.material.opacity = 0.5; s.add(g);
+  const pts = v.terrain.outline.map(([x, y]) => new THREE.Vector3(x, 0.7, -y)); pts.push(pts[0]);
+  s.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xaa2222 })));
+}
+if (q.get('plan')) {
+  const line = (pts, color, y = 0.8) => { const v3 = pts.map(([x, z]) => new THREE.Vector3(x, y, -z)); s.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(v3), new THREE.LineBasicMaterial({ color }))); };
+  const rect = (o) => { const [cx, cy] = P.placed(o), a = (o.rot * Math.PI) / 180, c = Math.cos(a), si = Math.sin(a); const p = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([u, w]) => [cx + (u * o.w / 2) * c - (w * o.d / 2) * si, cy + (u * o.w / 2) * si + (w * o.d / 2) * c]); return p; };
+  for (const b of P.BUILDINGS) line(rect(b), b.measured ? 0xd01818 : 0xe08010);
+  for (const l of P.LANES) for (const p of P.lanePaths(l)) line(p, 0x1846d0);
+  for (const w of P.WELLS) { const [x, y] = P.toWorld(w.px, P.SCALES[P.SITE.use]); const pts = []; for (let i = 0; i <= 24; i++) pts.push([x + Math.cos(i / 24 * Math.PI * 2) * w.dia / 2, y + Math.sin(i / 24 * Math.PI * 2) * w.dia / 2]); line(pts, 0x0090b0); }
+}
+const aspect = W / H;
+let cam;
+if (view === 'top') {
+  const h = DESSERT.halfD + 3.5, w = Math.max(DESSERT.halfW + 3.5, h * aspect);
+  cam = new THREE.OrthographicCamera(-w, w, w / aspect, -w / aspect, 0.1, 500);
+  cam.position.set(0, 200, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0);
+} else {
+  cam = new THREE.PerspectiveCamera(view === 'iso' ? 32 : 28, aspect, 0.5, 1000);
+  const at = { iso: [-48, 52, 62], north: [0, 14, -118], south: [0, 14, 118], east: [118, 14, 0], west: [-118, 14, 0] }[view];
+  cam.position.set(...at); cam.lookAt(0, view === 'iso' ? -2 : -1, 0);
+}
+r.render(s, cam);
+window.ready = true;
+</script></body></html>

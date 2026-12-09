@@ -169,9 +169,12 @@ export class PlayerController {
   // bounds: how far from the middle you can go, either way along x and z. roof: the highest the feet go (under
   // a ceiling: a jetpack flight stops there). skyTop: falling from above this height the bounds open out
   // (SKY.funnel metres a metre higher), so a jump from the plane well off to the side slides in as it comes down.
-  constructor(character, { bounds = 190, roof = Infinity, skyTop = Infinity, skyK = 1 } = {}) {
+  // keepIn(position): for a map whose edge isn't square (the Dessert's rounded site), moves a position back
+  // inside it; called after every move along the ground (and in the fall, once below skyTop).
+  constructor(character, { bounds = 190, roof = Infinity, skyTop = Infinity, skyK = 1, keepIn = null } = {}) {
     this.c = character;
     this.bounds = bounds;
+    this.keepIn = keepIn;
     this.roof = roof;
     this.skyTop = skyTop;
     this.skyK = skyK; // the fall's speeds (SKY) times this: slower in a small room, so the fall is seen
@@ -274,6 +277,7 @@ export class PlayerController {
     root.position.x = THREE.MathUtils.clamp(root.position.x + v.x * dt, -r, r);
     root.position.z = THREE.MathUtils.clamp(root.position.z + v.z * dt, -r, r);
     root.position.y += v.y * dt;
+    if (root.position.y < this.skyTop) this.keepIn?.(root.position);
     const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y + 0.5) : 0;
     const h = root.position.y - floor;
     // Close to the ground: flare (out of the dive, slowing hard) and start the roll as the feet come down.
@@ -384,6 +388,7 @@ export class PlayerController {
     if (stick && d.carry) step = Math.max(step, d.carry * ROLL_RUN.k * dt); // (going on: the speed kept)
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(d.way) * step, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(d.way) * step, -this.bounds, this.bounds);
+    this.keepIn?.(root.position);
     this.solids?.push(root.position, true, true);
     if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3 + (d.below ?? 0));
     if (d.below) root.position.y -= d.below * (1 - smooth01(d.t / MANTLE_ROLL.rise)); // (rolling up onto the top from below its edge)
@@ -460,6 +465,7 @@ export class PlayerController {
     const sp = SKY.rollSpeed * (s.len ? (go ? 1 : THREE.MathUtils.clamp((s.len + 0.2 - s.t) / 0.5, 0.3, 1)) : 0);
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, -this.bounds, this.bounds);
+    this.keepIn?.(root.position);
     this.solids?.push(root.position, true, true);
     root.rotation.y = this.facing;
     if (root.position.y > floor + 0.05 || (s.t < s.len && !(s.t >= (s.free ?? s.len) && go))) return;
@@ -1120,6 +1126,7 @@ export class PlayerController {
       const x0 = root.position.x, z0 = root.position.z;
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
+      this.keepIn?.(root.position);
       this.solids?.push(root.position, this.crouched, true);
       // How much of the move a wall let through (eased): pushing into it, the legs don't run on the spot.
       const free = speed * dt > 1e-5 ? Math.hypot(root.position.x - x0, root.position.z - z0) / (speed * dt) : 1;
@@ -1350,6 +1357,7 @@ export class PlayerController {
       const v = crawl * PRONE.crawl * (this.healing ? 0.5 : 1) * dt;
       root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * v, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * v, -this.bounds, this.bounds);
+      this.keepIn?.(root.position);
       this.solids?.push(root.position, true, true);
     } else crawl = 0;
     return { crawl, turn: !crawl && Math.abs(dd) > 0.02 ? Math.sign(dd) : 0 };

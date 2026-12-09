@@ -1,0 +1,63 @@
+// Dessert (Settings > Map: "Dessert"): the desert village rebuilt phase by phase from the reference
+// drawings (see masterplan.js and docs/dessert/). This puts together what the phases built so far.
+//
+// Scene layout (every phase adds to its own group; nothing is merged across groups, so each building, lane
+// and tree stays its own object to select and edit):
+//   DESERT_VILLAGE
+//     TERRAIN (phase 1)   SITE_BOUNDARY (phase 1)   ROAD_NETWORK (phase 2)
+//     BUILDINGS > LABELLED_BUILDINGS, UNLABELLED_BUILDINGS (phase 3)
+//     MARKET, COURTYARDS, WELLS (phase 4)   LANDSCAPING, ELECTRICAL_INFRASTRUCTURE, ENVIRONMENTAL_OBJECTS (phase 5)
+// (Lighting and cameras are the game's own.)
+import * as THREE from 'three';
+import * as P from './masterplan.js';
+import { buildTerrain, BASE } from './terrain.js';
+
+export { BASE };
+// The site's size (m) at the chosen scale: half its width and depth, for the game's bounds and the drop.
+export const DESSERT = { halfW: P.SCALES[P.SITE.use].w / 2, halfD: P.SCALES[P.SITE.use].d / 2, base: BASE };
+
+// A plan point (x east, y north) as a three.js position on the ground.
+const toThree = ([x, y], h = 0) => new THREE.Vector3(x, h, -y);
+
+export function buildDessert(scene) {
+  const root = new THREE.Group();
+  root.name = 'DESERT_VILLAGE';
+  const terrain = buildTerrain();
+  root.add(terrain.group, terrain.boundary);
+  for (const name of ['ROAD_NETWORK', 'BUILDINGS', 'MARKET', 'COURTYARDS', 'WELLS', 'LANDSCAPING', 'ELECTRICAL_INFRASTRUCTURE', 'ENVIRONMENTAL_OBJECTS']) {
+    const g = new THREE.Group();
+    g.name = name;
+    root.add(g);
+  }
+  for (const name of ['LABELLED_BUILDINGS', 'UNLABELLED_BUILDINGS']) {
+    const g = new THREE.Group();
+    g.name = name;
+    root.getObjectByName('BUILDINGS').add(g);
+  }
+  scene.add(root);
+  root.updateMatrixWorld(true);
+
+  // Where you start and where the CPU soldiers start: on the lanes, facing the middle.
+  const facingIn = (p) => Math.atan2(-p.x, -p.z);
+  const lane = (id) => P.lanePaths(P.LANES.find((l) => l.id === id));
+  const spot = (pt) => { const p = toThree(pt); p.y = terrain.heightAt(...pt); return { x: p.x, z: p.z, facing: facingIn(p) }; };
+  const lane1 = lane('LANE1')[1], lane2 = lane('LANE2')[0], lane5 = lane('LANE5')[0], perim = lane('PERIM')[0];
+  const spawn = spot(lane1.at(-2));
+  const homes = [
+    { ...spot(lane2[1]), name: 'the north alley' },
+    { ...spot(lane5[1]), name: 'the west alley' },
+    { ...spot(perim[Math.floor(perim.length / 2)]), name: 'the east path' },
+  ];
+
+  return {
+    root,
+    terrain,
+    solid: terrain.ground, // walked on (the cliff, rocks and pebbles are seen only)
+    keepIn: terrain.keepIn,
+    // Clear for loot and landings: inside the edge (later phases: and off the buildings).
+    free: (x, z, pad = 1.2) => terrain.inside(x, -z, pad),
+    spawn,
+    homes,
+    story: [], // (no fixed loot yet: it is scattered at random)
+  };
+}

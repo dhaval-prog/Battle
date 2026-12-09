@@ -36,6 +36,7 @@ export function createField(scene, { size = 3000, shadowSize = 2048, shadowExten
   return {
     size,
     ground,
+    shade, // (the shadows laid over it: moved with it)
     sun, // (its shadow map size is changed by the PerformanceManager)
     sunDir: sunOffset.clone().normalize(), // towards the sun
     // Keep the shadow area centred on the player.
