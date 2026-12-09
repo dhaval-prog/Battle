@@ -14,6 +14,7 @@ import * as P from '../../src/world/dessert/masterplan.js';
 import { LIGHT, sunDirection } from '../../src/world/dessert/look.js';
 import { applySky } from '../../src/world/dessert/sky.js';
 import { applyGrade, addVignette, PLAIN_ACES, GRADE } from '../../src/world/dessert/grade.js';
+import { installGroundFog, LightShaftsPass } from '../../src/world/dessert/air.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -25,7 +26,9 @@ r.setSize(W, H); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowM
 r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = LIGHT.exposure;
 document.body.appendChild(r.domElement);
 const s = new THREE.Scene(); s.background = new THREE.Color(LIGHT.background);
-const v = buildDessert(s, { rig: true, aspect: W / H, sand: q.get('sand') !== '0', mud: q.get('mud') !== '0' });
+// phase 8 step 5 (air.js): the ground fog (with the haze: perspective views), and below, the light shafts; &air=0: without
+if (q.get('air') !== '0') installGroundFog();
+const v = buildDessert(s, { rig: true, aspect: W / H, sand: q.get('sand') !== '0', mud: q.get('mud') !== '0', air: q.get('air') !== '0' });
 // The desert floor round the base.
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), new THREE.MeshStandardMaterial({ color: 0xc9ad7c, roughness: 1 }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -DESSERT.base; floor.receiveShadow = true; s.add(floor);
@@ -71,7 +74,9 @@ else {
   const ao = new GTAOPass(s, cam, W, H);
   ao.updateGtaoMaterial({ radius: LIGHT.ao.radius, distanceExponent: LIGHT.ao.distanceExponent, thickness: LIGHT.ao.thickness, scale: LIGHT.ao.scale });
   ao.blendIntensity = LIGHT.ao.blend;
-  c.addPass(ao); c.addPass(new OutputPass());
+  c.addPass(ao);
+  if (q.get('air') !== '0' && cam.isPerspectiveCamera) { const sh = new LightShaftsPass(cam, v.root.getObjectByName('SUN'), ao.depthTexture); if (q.get('shafts')) sh.material.uniforms.strength.value *= +q.get('shafts'); c.addPass(sh); }
+  c.addPass(new OutputPass());
   c.render();
 }
 window.ready = true;

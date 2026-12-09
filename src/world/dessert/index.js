@@ -27,6 +27,7 @@ import { dressVillage } from './look.js';
 import { pruneShadows } from './optimise.js';
 import { sandVillage } from './sand.js';
 import { mudVillage } from './mud.js';
+import { buildDust } from './air.js';
 import { lookMaterials } from './look.js';
 import { materials as buildingMaterials } from './buildings.js';
 
@@ -38,8 +39,8 @@ export const DESSERT = { halfW: P.SCALES[P.SITE.use].w / 2, halfD: P.SCALES[P.SI
 const toThree = ([x, y], h = 0) => new THREE.Vector3(x, h, -y);
 
 // opts: { rig } (add the preset's own sun and sky: for a viewer with no lights of its own), { aspect } (of the
-// presentation cameras' frames), { sand: false } (without phase 8's sand and mud), { mud: false } (without its mud): for comparison.
-export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSand = true, mud: withMud = true } = {}) {
+// presentation cameras' frames), { sand: false } (without phase 8's sand and mud), { mud: false } (without its mud), { air: false } (without its dust): for comparison.
+export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSand = true, mud: withMud = true, air: withAir = true } = {}) {
   const root = new THREE.Group();
   root.name = 'DESERT_VILLAGE';
   const terrain = buildTerrain();
@@ -65,6 +66,10 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
   const sand = withSand ? sandVillage(root, { terrain, roads, buildings, publicSpaces, roofMaterial: buildingMaterials().roof.mat, skip: ['cloth0', 'cloth1', 'cloth2'].map((k) => buildingMaterials()[k].mat) }) : null;
   // phase 8 step 4: wet ground, puddles and mud tracks round the wells, damp at the foot of things (mud.js)
   const mud = sand && withMud ? mudVillage({ root, terrain, roads, sand, finishes: lookMaterials(buildingMaterials()) }) : null;
+  // phase 8 step 5: dust motes drifting on the wind (TERRAIN > AIR_DUST; the ground fog and the light shafts are
+  // the renderer's: air.js)
+  const dust = withAir ? buildDust() : null;
+  if (dust) terrain.group.add(dust);
   const rebuildBuilding = buildings.rebuild;
   buildings.rebuild = (id) => { rebuildBuilding(id); look.dress(id); root.updateMatrixWorld(true); pruneShadows(buildings.groups[id], terrain.heightAt); };
   scene.add(root);
@@ -100,6 +105,7 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
     shadows,
     sand,
     mud,
+    dust,
     // Everything solid (walked on, stops you and shots): the whole village; what's only seen (the cliff, rocks,
     // pebbles) is marked userData.ghost, which the game's Solids skips.
     solid: root,

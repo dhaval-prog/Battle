@@ -291,9 +291,66 @@ All values are estimates (design choices), not measured from the drawings:
 - Building the wetness map takes a moment on the CPU: only the texels near the wells are worked out.
 - In the software renderer, going from Deploy to the first frame took 35.0 s, against 31.7 s with step 3 alone. The extra time is shader compilation.
 
-## Next: step 5
+## Step 5: the air (`src/world/dessert/air.js`)
 
-Step 5 adds air:
-- dust motes drifting in the sun;
-- low fog that pools in the low ground and lanes;
-- soft light shafts between the buildings.
+Nothing in the village moved, changed shape or changed its look. Step 5 adds only what hangs in the air between things. It has three parts.
+
+### What it does
+
+- **Ground fog.** A thin haze lies low:
+  - It is thickest at the ground and thins by e every 0.9 m of height, so it is clear at roof height.
+  - Below the site's base it is capped, so the desert floor round the village lies under a pale sheet, while the lanes and low ground hold a little.
+  - It is uneven across the ground (pools x 0.55 to 1.45), as if it had settled.
+  - It is added to three.js's own fog code, so every material in every graphics setting gets it, with step 1's haze. It costs six density samples per pixel along the view ray and no extra pass.
+- **Dust motes.** Fine dust drifts on the wind (step 3's wind, from the NNE) round wherever you are:
+  - One draw of 2,600 points (`TERRAIN > AIR_DUST`) wraps round the camera in a 26 x 7 x 26 m box, so there is always dust near you and never an edge.
+  - Each mote wanders a little on its own way.
+  - The motes are faint in shade and bright when you look towards the sun (light scattered forwards). They fade out closer than 0.4 m and beyond about 10 m.
+  - The dust is seen only: it is not solid, casts no shadow, is not picked and is not darkened by the ambient occlusion.
+- **Light shafts** (High only). A post pass runs after the ambient occlusion:
+  - Along each view ray (up to 42 m, 28 steps, with a dithered start so the steps don't band), it reads the sun's shadow map.
+  - It adds the light the dusty air scatters towards you where the sun reaches the air, and none where a building shades it. It is denser where the ground fog is.
+  - The result is a warm glow round the sun's side of the view that stops at shaded walls, while the air in shaded lanes stays darker.
+  - With the sun at 52 degrees there are no hard beams at street level. The light shows as sunlit haze over the roofs and down lit lanes, against the clear air in shaded ones.
+  - The pass follows the ambient occlusion: it is on when that is on, it uses that pass's depth, and the Low setting doesn't run it.
+
+### Tuning (`AIR` in air.js)
+
+All values are estimates (design choices), not measured from the drawings:
+
+| | |
+|---|---|
+| `fog` | 0.011 per m at the base, thins by e per 0.9 m, capped at x 9 below the base, pools +-45 % |
+| `dust` | 2,600 motes, 26 x 7 x 26 m box round the camera, 7 mm, drifting 0.55 m/s on the wind; shade 0.12, sun 1.0 (forward scattering), opacity 0.55 |
+| `shafts` | 28 steps, to 42 m, strength 0.1, forward scattering g 0.55, warm white |
+
+`buildDessert(scene, { air: false })` builds without the dust. In the preview, add `&air=0` for no fog, dust or shafts, or `&shafts=<k>` to scale the shafts while tuning.
+
+### Checks (step 5)
+
+- `npm test`: 152 tests pass. New: `tests/dessert-air.test.mjs` (4 tests):
+  - the fog code is in three.js's chunks once; the density thins with height, is capped below the base and is clear at roof height;
+  - the dust is one seen-only Points object, wrapped round the camera, not picked; with `air: false` there is none; no mesh is added;
+  - the shafts pass reads the shadow map along the ray, dithered, denser in the fog;
+  - in the game, the fog is in before the village compiles, and the shafts run right after the ambient occlusion and only with it.
+- The shafts were checked by drawing their sunlit share of each ray: the shadows of walls and battlements show in it.
+- Previews (`docs/dessert/previews/`), each before (step 4) and after:
+  - `phase8-air-edge.jpg`: the ground fog on the desert floor at the village's edge;
+  - `phase8-air-roofs.jpg`: over the roofs towards the sun, sunlit haze;
+  - `phase8-air-lane.jpg`: down Lane 1;
+  - `phase8-air-sun.jpg`: from the central open ground towards the sun, with dust motes.
+- In the game:
+  - Low deploys and walks with no page errors (Deploy to first frame 34.6 s in the software renderer, against 35.0 s at step 4: within run-to-run noise).
+  - High renders with no page errors at about 1.0 to 1.7 s a frame in the software renderer (about 1.1 s at step 4). The shafts' 28 shadow reads a pixel are the cost.
+  - `phase8-air-in-game.jpg` shows both.
+
+### Cost (step 5)
+
+- The overview: 1285 draw calls with the air, 1284 without. The dust is the one draw; triangles are unchanged (626 k), and no texture is added.
+- The ground fog adds six density samples a pixel to every fogged material, with no pass.
+- The shafts are one full-screen pass on High only, with 28 shadow-map reads a pixel.
+- Building the village takes no extra time: the dust's 2,600 seeds are made once.
+
+## Next: step 6
+
+Step 6 adds the wind: palms, cloth and awnings moving, sand blowing off the dunes and drifts, a few birds. A dust-storm mode would follow (thicker fog and dust, a lower, dimmer sun). Step 6 only starts when asked.
