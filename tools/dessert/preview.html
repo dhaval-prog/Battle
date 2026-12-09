@@ -52,6 +52,10 @@ if (q.get('cam')) {
   cam = new THREE.OrthographicCamera(-w, w, w / aspect, -w / aspect, 0.1, 500);
   cam.position.set(ax, 200, -ay); cam.up.set(0, 0, -1); cam.lookAt(ax, 0, -ay);
 } else cam = v.root.getObjectByName(`CAM_${view.toUpperCase()}`);
+// (window.stats: the draw calls and triangles of one plain frame, shadows included, for the phase 7 audit)
+r.info.autoReset = false; r.info.reset(); r.render(s, cam);
+window.stats = { calls: r.info.render.calls, triangles: r.info.render.triangles, geometries: r.info.memory.geometries, textures: r.info.memory.textures };
+r.info.autoReset = true;
 if (q.get('ao') === '0') r.render(s, cam);
 else {
   const c = new EffectComposer(r, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 }));

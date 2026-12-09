@@ -10,6 +10,7 @@
 // insulators, wires, small stones, rocks on the edge and ground marks are seen only (userData.ghost).
 // Every object stands on the ground where it is (terrain.heightAt), its foot sunk a little into it.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as P from './masterplan.js';
 import { TREE_DESIGN as TD, POLE_DESIGN as PD, VEGETATION, DECOR, PERIMETER, OBJECT_TURN } from './landscapeplan.js';
 import { rng, rgb, fin, box, cyl, lathe, blob, Parts, itemParts, tuft, rockGeo, patchGeo, addMark, crate, barrel, jar, pot, WOOD, DARKWOOD } from './public.js';
@@ -367,13 +368,70 @@ export function buildLandscape(root, terrain, { scaleName = P.SITE.use } = {}) {
   };
   buildWires();
 
+  // Phase 7: the plants and the edge details (all seen only, ~110 small meshes) are drawn as one mesh per
+  // material and holder: VEGETATION > VEGETATION_BATCH, PERIMETER > PERIMETER_BATCH (a draw call each instead of
+  // one per piece; the triangles are the same, where they were). Each item keeps its own group, with its place,
+  // turn and data, and the batch records which triangles are whose (userData.ranges: { id: [first, count] }, in
+  // the batch's index, or vertices when it has none; itemAt(mesh, faceIndex) reads it), so an item is still
+  // picked, moved and rebuilt on its own: rebuild(id) rebuilds its holder's batch.
+  const batched = [veg, edge];
+  const holderOf = (id) => batched.find((h) => defs[id]?.parent === h);
+  const batch = (holder) => {
+    const old = holder.getObjectByName(`${holder.name}_BATCH`);
+    if (old) { holder.remove(old); old.traverse((m) => m.geometry?.dispose()); }
+    holder.updateMatrixWorld(true);
+    const inv = holder.matrixWorld.clone().invert(), by = new Map();
+    for (const item of holder.children) {
+      const meshes = [];
+      item.traverse((m) => { if (m.isMesh && m.userData.ghost) meshes.push(m); });
+      for (const m of meshes) {
+        const k = `${m.material.uuid}|${!!m.geometry.index}|${m.castShadow}|${m.renderOrder}`;
+        if (!by.has(k)) by.set(k, { material: m.material, cast: m.castShadow, order: m.renderOrder, mat: m.name.split('_').slice(2).join('_'), parts: [] });
+        by.get(k).parts.push({ id: item.name, g: m.geometry.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld)) });
+        m.parent.remove(m); m.geometry.dispose();
+      }
+      for (const c of [...item.children]) if (!c.isMesh && !c.children.length) item.remove(c); // (empty component groups)
+      item.userData.batched = `${holder.name}_BATCH`;
+    }
+    const bg = new THREE.Group(); bg.name = `${holder.name}_BATCH`; bg.userData.batch = true;
+    for (const { material, cast, order, mat, parts } of by.values()) {
+      // every part with the same attributes (a missing one filled with zeros), so they merge
+      const names = new Map();
+      for (const { g } of parts) for (const [n, a] of Object.entries(g.attributes)) names.set(n, a.itemSize);
+      for (const { g } of parts) for (const [n, size] of names) if (!g.attributes[n]) g.setAttribute(n, new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * size), size));
+      const ranges = {};
+      let at = 0;
+      for (const { id, g } of parts) { const n = g.index ? g.index.count : g.attributes.position.count; const r = (ranges[id] ??= [at, 0]); r[1] = at + n - r[0]; at += n; }
+      const m = new THREE.Mesh(mergeGeometries(parts.map((q) => q.g)), material);
+      for (const { g } of parts) g.dispose();
+      m.name = `${holder.name}_BATCH_${mat}`;
+      m.castShadow = cast; m.receiveShadow = true; m.renderOrder = order;
+      m.userData = { ghost: true, ranges };
+      bg.add(m);
+    }
+    holder.add(bg);
+  };
+  const ownBatch = (h) => { for (const id of Object.keys(defs)) if (defs[id].parent === h) build(id); batch(h); };
+  for (const h of batched) batch(h);
+
   // where solid things stand (plan metres): a circle round each trunk, pole and object, a box along each wall
   const solids = () => Object.entries(defs).filter(([, d]) => d.solid || d.wall).map(([id, d]) => ({ id, at: d.at, r: d.solid ?? 0, wall: d.wall, rot: (d.rot * Math.PI) / 180 }));
   let S = solids();
   return {
     groups,
     wires,
-    rebuild: (id) => { if (id.startsWith('WIRE_')) return buildWires(); const g = build(id); if (defs[id].data.pole) buildWires(); S = solids(); return g; },
+    rebuild: (id) => {
+      if (id.startsWith('WIRE_')) return buildWires();
+      const h = holderOf(id);
+      if (h) { ownBatch(h); return groups[id]; }
+      const g = build(id); if (defs[id].data.pole) buildWires(); S = solids(); return g;
+    },
+    // the item a batch's triangle belongs to (a raycast's mesh and faceIndex), or null
+    itemAt: (mesh, faceIndex) => {
+      const r = mesh?.userData.ranges; if (!r) return null;
+      const i = faceIndex * 3;
+      return Object.entries(r).find(([, [a, n]]) => i >= a && i < a + n)?.[0] ?? null;
+    },
     blocks: (x, y, pad = 0) => S.some((s) => {
       if (!s.wall) return Math.hypot(x - s.at[0], y - s.at[1]) < s.r + pad;
       const dx = x - s.at[0], dy = y - s.at[1], u = dx * Math.cos(s.rot) + dy * Math.sin(s.rot), v = -dx * Math.sin(s.rot) + dy * Math.cos(s.rot);

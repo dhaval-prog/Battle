@@ -38,8 +38,9 @@ const toDoor = (x, y) => Math.min(...doors.map(([u, v]) => Math.hypot(x - u, y -
 test('every tree, plant, edge detail, pole, wire span and object is its own group, in its own place in the scene', () => {
   assert.deepEqual(get('LANDSCAPING').children.map((c) => c.name).sort(), ['PERIMETER', 'TREES', 'VEGETATION']);
   assert.deepEqual(get('TREES').children.map((c) => c.name).sort(), P.TREES.map((t) => t.id).sort());
-  assert.deepEqual(get('VEGETATION').children.map((c) => c.name).sort(), VEGETATION.map((o) => o.id).sort());
-  assert.deepEqual(get('PERIMETER').children.map((c) => c.name).sort(), PERIMETER.map((o) => o.id).sort());
+  // (phase 7: with one batch each, the plants' and the edge details' meshes drawn together: dessert-optimise.test)
+  assert.deepEqual(get('VEGETATION').children.map((c) => c.name).sort(), [...VEGETATION.map((o) => o.id), 'VEGETATION_BATCH'].sort());
+  assert.deepEqual(get('PERIMETER').children.map((c) => c.name).sort(), [...PERIMETER.map((o) => o.id), 'PERIMETER_BATCH'].sort());
   assert.deepEqual(get('ELECTRICAL_INFRASTRUCTURE').children.map((c) => c.name).sort(), [...P.POLES.map((p) => p.id), 'WIRES'].sort());
   assert.deepEqual(get('WIRES').children.map((c) => c.name).sort(), P.WIRES.map(([a, b]) => `WIRE_${a}_${b}`).sort());
   const objects = [...P.OBJECTS.filter((o) => /wall|crates|barrel/.test(o.kind)).map((o) => o.id), ...DECOR.map((o) => o.id)];

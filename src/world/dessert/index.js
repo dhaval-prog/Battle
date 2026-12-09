@@ -11,6 +11,7 @@
 //     LANDSCAPING > TREES, VEGETATION, PERIMETER; ELECTRICAL_INFRASTRUCTURE > P01-P04, WIRES; ENVIRONMENTAL_OBJECTS
 //       (phase 5: a group per tree, plant, edge detail, pole, wire span and object, landscape.js; laid out in
 //       masterplan.js and landscapeplan.js)
+//       (phase 7: the plants and edge details drawn as one batch per material: VEGETATION_BATCH, PERIMETER_BATCH)
 //     LIGHTING (phase 6: the daylight preset, and with { rig } its sun and sky), CAMERAS (phase 6: CAM_ISO, CAM_TOP,
 //       CAM_NORTH, CAM_SOUTH, CAM_EAST, CAM_WEST, each fitted to the whole settlement; look.js)
 // (In the game the lights are its own, set from the same preset: look.js applyLight.)
@@ -22,6 +23,7 @@ import { buildBuildings } from './buildings.js';
 import { buildPublic } from './public.js';
 import { buildLandscape } from './landscape.js';
 import { dressVillage } from './look.js';
+import { pruneShadows } from './optimise.js';
 import { materials as buildingMaterials } from './buildings.js';
 
 export { BASE };
@@ -55,9 +57,16 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9 } = {}) {
   // phase 6: materials, lighting and the presentation cameras (look.js); a rebuilt building is dressed again
   const look = dressVillage(root, { terrain, roads, buildings, baseMaterials: buildingMaterials() }, { rig, aspect });
   const rebuildBuilding = buildings.rebuild;
-  buildings.rebuild = (id) => { rebuildBuilding(id); look.dress(id); };
+  buildings.rebuild = (id) => { rebuildBuilding(id); look.dress(id); root.updateMatrixWorld(true); pruneShadows(buildings.groups[id], terrain.heightAt); };
   scene.add(root);
   root.updateMatrixWorld(true);
+  // phase 7: only what can be seen to cast a shadow is drawn into the shadow map (optimise.js); and again after a
+  // rebuild
+  const shadows = pruneShadows(root, terrain.heightAt);
+  for (const part of [landscape, publicSpaces]) {
+    const rebuild = part.rebuild;
+    part.rebuild = (id) => { const g = rebuild(id); root.updateMatrixWorld(true); pruneShadows(root, terrain.heightAt); return g; };
+  }
 
   // Where you start and where the CPU soldiers start: on the lanes, facing the middle.
   const facingIn = (p) => Math.atan2(-p.x, -p.z);
@@ -79,6 +88,7 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9 } = {}) {
     publicSpaces,
     landscape,
     look,
+    shadows,
     // Everything solid (walked on, stops you and shots): the whole village; what's only seen (the cliff, rocks,
     // pebbles) is marked userData.ghost, which the game's Solids skips.
     solid: root,
