@@ -1,25 +1,29 @@
 <!doctype html><html><body style="margin:0;background:#c9ad7c"><script type="module">
-// Dev-only: the Dessert village on its own, from a fixed camera, for each phase's previews.
-// ?view=top (orthographic, straight down, north up) | iso (elevated) | north | south | east | west (low
-// elevations, from that side) ; &w=1600&h=1200 ; &grid=1 draws a 5 m grid and the site's outline over the top
-// view; &plan=1 draws the masterplan's footprints (red labelled, orange estimated), lanes (blue), wells and
-// public spaces (green); &at=x,y&span=m crops the top view to a span-metre-wide window round plan point x,y.
-// window.ready is set once drawn.
+// Dev-only: the Dessert village on its own, for each phase's previews. Since phase 6 it is lit by the village's
+// own daylight (LIGHTING: look.js LIGHT, its sun and sky), with ambient occlusion, and seen through its own
+// presentation cameras (CAMERAS):
+// ?view=iso | top | north | south | east | west: CAM_ISO, CAM_TOP (orthographic, straight down, north up),
+// CAM_NORTH ... (the elevations, from that side), each fitted to the whole settlement; &w=1600&h=1200 ;
+// &grid=1 draws a 5 m grid and the site's outline; &plan=1 the masterplan's footprints (red labelled, orange
+// estimated), lanes (blue), wells and public spaces (green); &at=x,y&span=m crops the top view to a
+// span-metre-wide window round plan point x,y; &cam=x,y,z&look=x,y,z[&fov] any perspective camera (three.js
+// coordinates); &ao=0 without ambient occlusion. window.ready is set once drawn.
 import * as THREE from 'three';
 import { buildDessert, DESSERT } from '../../src/world/dessert/index.js';
 import * as P from '../../src/world/dessert/masterplan.js';
+import { LIGHT } from '../../src/world/dessert/look.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 const q = new URLSearchParams(location.search);
 const view = q.get('view') || 'iso', W = +(q.get('w') || 1600), H = +(q.get('h') || 1200);
 const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-r.setSize(W, H); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
-r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+r.setSize(W, H); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = LIGHT.exposure;
 document.body.appendChild(r.domElement);
-const s = new THREE.Scene(); s.background = new THREE.Color(0xe9e4da);
-s.add(new THREE.HemisphereLight(0xfff4e0, 0x8a7a60, 1.4));
-const sun = new THREE.DirectionalLight(0xfff1dc, 2.6); sun.position.set(-30, 60, -25); sun.castShadow = true;
-sun.shadow.mapSize.setScalar(4096); Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 200 });
-sun.shadow.bias = -0.0004; s.add(sun, sun.target);
-const v = buildDessert(s);
+const s = new THREE.Scene(); s.background = new THREE.Color(LIGHT.background);
+const v = buildDessert(s, { rig: true, aspect: W / H });
 // The desert floor round the base.
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0xc9ad7c, roughness: 1 }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -DESSERT.base; floor.receiveShadow = true; s.add(floor);
@@ -39,18 +43,24 @@ if (q.get('plan')) {
 }
 const aspect = W / H;
 let cam;
-if (view === 'top') {
-  const h = DESSERT.halfD + 3.5, w = q.get('span') ? +q.get('span') / 2 : Math.max(DESSERT.halfW + 3.5, h * aspect);
-  const [ax, ay] = q.get('at')?.split(',').map(Number) ?? [0, 0];
+if (q.get('cam')) {
+  cam = new THREE.PerspectiveCamera(q.get('fov') ? +q.get('fov') : 28, aspect, 0.2, 1000);
+  cam.position.set(...q.get('cam').split(',').map(Number));
+  cam.lookAt(...(q.get('look') ?? '0,0,0').split(',').map(Number));
+} else if (view === 'top' && q.get('span')) {
+  const w = +q.get('span') / 2, [ax, ay] = q.get('at')?.split(',').map(Number) ?? [0, 0];
   cam = new THREE.OrthographicCamera(-w, w, w / aspect, -w / aspect, 0.1, 500);
   cam.position.set(ax, 200, -ay); cam.up.set(0, 0, -1); cam.lookAt(ax, 0, -ay);
-} else {
-  // (&cam=x,y,z&look=x,y,z: any camera, three.js coordinates, for a close look)
-  cam = new THREE.PerspectiveCamera(q.get('fov') ? +q.get('fov') : view === 'iso' ? 32 : 28, aspect, 0.2, 1000);
-  const at = q.get('cam')?.split(',').map(Number) ?? { iso: [-48, 52, 62], north: [0, 14, -118], south: [0, 14, 118], east: [118, 14, 0], west: [-118, 14, 0] }[view];
-  cam.position.set(...at);
-  if (q.get('look')) cam.lookAt(...q.get('look').split(',').map(Number)); else cam.lookAt(0, view === 'iso' ? -2 : -1, 0);
+} else cam = v.root.getObjectByName(`CAM_${view.toUpperCase()}`);
+if (q.get('ao') === '0') r.render(s, cam);
+else {
+  const c = new EffectComposer(r, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 }));
+  c.addPass(new RenderPass(s, cam));
+  const ao = new GTAOPass(s, cam, W, H);
+  ao.updateGtaoMaterial({ radius: LIGHT.ao.radius, distanceExponent: LIGHT.ao.distanceExponent, thickness: LIGHT.ao.thickness, scale: LIGHT.ao.scale });
+  ao.blendIntensity = LIGHT.ao.blend;
+  c.addPass(ao); c.addPass(new OutputPass());
+  c.render();
 }
-r.render(s, cam);
 window.ready = true;
 </script></body></html>

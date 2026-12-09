@@ -11,7 +11,9 @@
 //     LANDSCAPING > TREES, VEGETATION, PERIMETER; ELECTRICAL_INFRASTRUCTURE > P01-P04, WIRES; ENVIRONMENTAL_OBJECTS
 //       (phase 5: a group per tree, plant, edge detail, pole, wire span and object, landscape.js; laid out in
 //       masterplan.js and landscapeplan.js)
-// (Lighting and cameras are the game's own.)
+//     LIGHTING (phase 6: the daylight preset, and with { rig } its sun and sky), CAMERAS (phase 6: CAM_ISO, CAM_TOP,
+//       CAM_NORTH, CAM_SOUTH, CAM_EAST, CAM_WEST, each fitted to the whole settlement; look.js)
+// (In the game the lights are its own, set from the same preset: look.js applyLight.)
 import * as THREE from 'three';
 import * as P from './masterplan.js';
 import { buildTerrain, BASE } from './terrain.js';
@@ -19,6 +21,8 @@ import { buildRoads } from './roads.js';
 import { buildBuildings } from './buildings.js';
 import { buildPublic } from './public.js';
 import { buildLandscape } from './landscape.js';
+import { dressVillage } from './look.js';
+import { materials as buildingMaterials } from './buildings.js';
 
 export { BASE };
 // The site's size (m) at the chosen scale: half its width and depth, for the game's bounds and the drop.
@@ -27,7 +31,9 @@ export const DESSERT = { halfW: P.SCALES[P.SITE.use].w / 2, halfD: P.SCALES[P.SI
 // A plan point (x east, y north) as a three.js position on the ground.
 const toThree = ([x, y], h = 0) => new THREE.Vector3(x, h, -y);
 
-export function buildDessert(scene) {
+// opts: { rig } (add the preset's own sun and sky: for a viewer with no lights of its own), { aspect } (of the
+// presentation cameras' frames).
+export function buildDessert(scene, { rig = false, aspect = 16 / 9 } = {}) {
   const root = new THREE.Group();
   root.name = 'DESERT_VILLAGE';
   const terrain = buildTerrain();
@@ -46,6 +52,10 @@ export function buildDessert(scene) {
   const buildings = buildBuildings(root.getObjectByName('BUILDINGS'));
   const publicSpaces = buildPublic(root, terrain);
   const landscape = buildLandscape(root, terrain);
+  // phase 6: materials, lighting and the presentation cameras (look.js); a rebuilt building is dressed again
+  const look = dressVillage(root, { terrain, roads, buildings, baseMaterials: buildingMaterials() }, { rig, aspect });
+  const rebuildBuilding = buildings.rebuild;
+  buildings.rebuild = (id) => { rebuildBuilding(id); look.dress(id); };
   scene.add(root);
   root.updateMatrixWorld(true);
 
@@ -68,6 +78,7 @@ export function buildDessert(scene) {
     buildings,
     publicSpaces,
     landscape,
+    look,
     // Everything solid (walked on, stops you and shots): the whole village; what's only seen (the cliff, rocks,
     // pebbles) is marked userData.ghost, which the game's Solids skips.
     solid: root,

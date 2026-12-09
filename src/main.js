@@ -10,6 +10,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { createField } from './world/field.js';
 import { buildTown, TOWN } from './world/town.js';
 import { buildDessert, DESSERT } from './world/dessert/index.js';
+import { applyLight as applyDessertLight } from './world/dessert/look.js';
 import { Flag } from './world/flag.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
@@ -840,6 +841,8 @@ if (!OPEN_MAP) mapLoads.push(mapModel(ROOM.url, []).then((m) => {
 // thickness below the village's ground, in sand.
 field.ground.position.y = DESSERT_MAP ? -DESSERT.base : -0.4;
 if (DESSERT_MAP) { field.ground.material.color.set(0xc9ad7c); field.shade.position.y = -DESSERT.base + 0.002; }
+// The Dessert's daylight (phase 6): warm sun from the north-east, warm sky, soft shadows (world/dessert/look.js).
+if (DESSERT_MAP) applyDessertLight(field, scene, renderer);
 Promise.allSettled(mapLoads).then(() => startNav());
 
 // A flag on the house's roof: on the highest point near its middle.
