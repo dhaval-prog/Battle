@@ -8,53 +8,53 @@ Coordinates in metres: X east, Y north, the site's middle at (0, 0), ground at Z
 
 | ID | Name | X | Y | W (E-W) | D (N-S) | H | Rot | Size | Moved | Type | Roof | Features and notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| B01 | North Gate | -9.4 | 22.0 | 6.8 | 6.2 | 5.6 | 5 | label | 1.1 | gatehouse | flat, stepped (low west block, taller east block) | two blocks; parapet; doorway south; label 6.2 x 6.8: drawn wider than deep, so 6.8 east-west |
-| B02 | Residential | 14.8 | 21.8 | 5.2 | 4.8 | 5.4 | 16 | label | 2.1 | house | flat, parapet | doorway west; the north block of the fort complex: B19 adjoins its south side |
-| B03 | Two-Storey | 6.5 | 22.4 | 5.5 | 5.0 | 9.8 | 14 | label | 0.9 | house, two storeys | flat, parapet | two floors; tallest building (sheets 04-07: 9.8 m) |
-| B05 | Courtyard House | -13.7 | -4.9 | 10.2 | 6.8 | 4.8 | 10 | label | 2.8 | courtyard house | flat ring round an open courtyard, crenellated parapet | open courtyard in the middle; arched windows; sheet 07 "courtyard wing" 4.8 m high, 10.2 m long; plan label reads 10.2 x 9.8; the brief says 10.2 x 6.8, used here |
-| B06 | Granary | 16.1 | 4.5 | 6.0 | 4.5 | 3.2 | 19 | label | 2.7 | granary (walled yard) | open walled enclosure, crenellated | thick perimeter walls; raised wall with crenellations |
-| B09 | Terroster Home | -8.5 | -18.3 | 7.8 | 6.2 | 4.2 | 8 | label | 2.1 | house | flat, parapet | outside stair (east); doorway south |
-| B11 | Workshop | -18.7 | -12.7 | 5.2 | 4.8 | 3.8 | 6 | label | 2.2 | workshop | flat | wide doorway; crates by the west wall |
-| B12 | South Bastion | 3.8 | -21.0 | 8.2 | 6.4 | 5.0 | 12 | label | 4.0 | bastion | flat, crenellated parapet | thick walls; fortified look; L-shaped (west and south wings) |
-| B14 | East Residence | 21.8 | -5.2 | 7.0 | 6.5 | 5.2 | 16 | label | 2.8 | house | flat, parapet | small annex west; sheet 07: 5.2 m |
-| B15 | Small House | 10.4 | -20.2 | 4.5 | 5.3 | 3.8 | 10 | label | 1.7 | house | flat | doorway west; sheet 07 "foreground right house" 3.8 m |
-| B16A | Edge Dwelling | 22.6 | -11.2 | 5.1 | 5.2 | 4.4 | 18 | label | 3.0 | house | flat, parapet | blueprint BLDG 16 (the north one) |
-| B16B | Well House | 19.3 | -20.5 | 8.8 | 5.2 | 4.0 | 18 | label | 2.0 | house, stepped blocks | flat, stepped | blueprint BLDG 16 (the south one); porch with a canopy; by the south-east well |
-| B19 | North-East Fort | 20.0 | 17.0 | 9.2 | 7.2 | 7.2 | 16 | label | 2.0 | fort | flat, crenellated parapet | wooden balcony (west); crenellations; sheet 06 "terrace complex" 7.2 m; drawn as one complex with B02; 9.2 x 7.2 read as the whole fortified part south of B02 |
-| B20 | Quarter House | 24.7 | 11.4 | 5.8 | 5.2 | 4.4 | 8 | label | 0.8 | house | flat | small annex west |
-| B21 | Alley Home | 24.0 | 3.0 | 4.8 | 4.0 | 3.8 | 10 | label | 2.9 | house | flat | the label points at open ground by the east palms: placed there |
-| B22 | Small Shed | 26.1 | -0.5 | 3.2 | 3.5 | 2.6 | 10 | label | 1.0 | shed | flat | the label points beside the east pole: placed there |
+| B01 | North Gate | -12.8 | 20.7 | 6.8 | 6.2 | 5.6 | 5 | label | 2.7 | gatehouse | flat, stepped (low west block, taller east block) | two blocks; parapet; doorway south; label 6.2 x 6.8: drawn wider than deep, so 6.8 east-west |
+| B02 | Residential | 11.4 | 21.6 | 5.2 | 4.8 | 5.4 | 16 | label | 5.4 | house | flat, parapet | doorway west; the north block of the fort complex: B19 adjoins its south side |
+| B03 | Two-Storey | 1.6 | 22.1 | 5.5 | 5.0 | 9.8 | 14 | label | 5.5 | house, two storeys | flat, parapet | two floors; tallest building (sheets 04-07: 9.8 m) |
+| B05 | Courtyard House | -15.2 | -4.2 | 10.2 | 6.8 | 4.8 | 10 | label | 3.8 | courtyard house | flat ring round an open courtyard, crenellated parapet | open courtyard in the middle; arched windows; sheet 07 "courtyard wing" 4.8 m high, 10.2 m long; plan label reads 10.2 x 9.8; the brief says 10.2 x 6.8, used here |
+| B06 | Granary | 15.0 | 2.8 | 6.0 | 4.5 | 3.2 | 19 | label | 4.8 | granary (walled yard) | open walled enclosure, crenellated | thick perimeter walls; raised wall with crenellations |
+| B09 | Terroster Home | -11.4 | -17.8 | 7.8 | 6.2 | 4.2 | 8 | label | 4.5 | house | flat, parapet | outside stair (east); doorway south |
+| B11 | Workshop | -18.9 | -11.1 | 5.2 | 4.8 | 3.8 | 6 | label | 3.8 | workshop | flat | wide doorway; crates by the west wall |
+| B12 | South Bastion | 1.5 | -21.3 | 8.2 | 6.4 | 5.0 | 12 | label | 3.5 | bastion | flat, crenellated parapet | thick walls; fortified look; L-shaped (west and south wings) |
+| B14 | East Residence | 21.7 | -6.4 | 7.0 | 6.5 | 5.2 | 16 | label | 1.9 | house | flat, parapet | small annex west; sheet 07: 5.2 m |
+| B15 | Small House | 8.2 | -22.0 | 4.5 | 5.3 | 3.8 | 10 | label | 1.7 | house | flat | doorway west; sheet 07 "foreground right house" 3.8 m |
+| B16A | Edge Dwelling | 22.3 | -12.5 | 5.1 | 5.2 | 4.4 | 18 | label | 2.4 | house | flat, parapet | blueprint BLDG 16 (the north one) |
+| B16B | Well House | 15.2 | -21.1 | 8.8 | 5.2 | 4.0 | 18 | label | 4.9 | house, stepped blocks | flat, stepped | blueprint BLDG 16 (the south one); porch with a canopy; by the south-east well |
+| B19 | North-East Fort | 19.3 | 17.5 | 9.2 | 7.2 | 7.2 | 16 | label | 1.7 | fort | flat, crenellated parapet | wooden balcony (west); crenellations; sheet 06 "terrace complex" 7.2 m; drawn as one complex with B02; 9.2 x 7.2 read as the whole fortified part south of B02 |
+| B20 | Quarter House | 21.9 | 11.3 | 5.8 | 5.2 | 4.4 | 8 | label | 2.0 | house | flat | small annex west |
+| B21 | Alley Home | 23.5 | 3.4 | 4.8 | 4.0 | 3.8 | 10 | label | 2.7 | house | flat | the label points at open ground by the east palms: placed there |
+| B22 | Small Shed | 24.5 | -0.4 | 3.2 | 3.5 | 2.6 | 10 | label | 0.6 | shed | flat | the label points beside the east pole: placed there |
 
 ## 2. Unlabelled buildings (estimated sizes)
 
 | ID | Name | X | Y | W (E-W) | D (N-S) | H | Rot | Size | Moved | Type | Roof | Features and notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| U01 | North House | -2.3 | 20.7 | 4.1 | 3.8 | 5.0 | 8 | est. | 0.1 | house | flat, stepped | arched windows; west annex; doorway south |
-| U02 | North Lane House | -14.4 | 16.5 | 5.0 | 3.8 | 4.4 | 5 | est. | 1.9 | house | flat | doorway south |
-| U03 | North-West House | -19.8 | 18.2 | 4.3 | 3.8 | 4.0 | 22 | est. | 0.3 | house | flat | doorway south |
-| U04 | West House | -23.4 | 10.4 | 5.8 | 5.0 | 4.8 | 20 | est. | 0.4 | house, two blocks | flat, stepped | rear block north-east; windows west |
+| U01 | North House | -7.4 | 22.8 | 4.1 | 3.8 | 5.0 | 8 | est. | 5.5 | house | flat, stepped | arched windows; west annex; doorway south |
+| U02 | North Lane House | -18.6 | 17.4 | 5.0 | 3.8 | 4.4 | 5 | est. | 6.1 | house | flat | doorway south |
+| U03 | North-West House | -23.1 | 14.7 | 4.3 | 3.8 | 4.0 | 22 | est. | 5.0 | house | flat | doorway south |
+| U04 | West House | -23.2 | 9.9 | 5.8 | 5.0 | 4.8 | 20 | est. | 0.7 | house, two blocks | flat, stepped | rear block north-east; windows west |
 | U05 | West Lean-to | -19.3 | 10.3 | 1.6 | 1.6 | 2.4 | 20 | est. | 0.4 | lean-to | sloped boards |  |
-| U06 | Store Cube | -14.3 | 11.0 | 1.8 | 1.8 | 2.8 | 8 | est. | 0.2 | store | flat |  |
-| U07 | Stepped House | -9.0 | 10.4 | 5.2 | 4.5 | 4.6 | 8 | est. | 0.8 | house | flat, notched corner | doorway south; door shelter |
-| U08 | Arched House | -21.6 | 2.6 | 4.5 | 5.0 | 5.4 | 10 | est. | 0.0 | house, two storeys | flat | arched openings south; awning |
-| U09 | Awning House | -13.8 | 5.7 | 4.5 | 5.0 | 4.6 | 12 | est. | 0.0 | house | flat | awning south; arched door |
-| U10 | Small Block | -17.7 | 1.9 | 2.2 | 2.2 | 2.8 | 10 | est. | 2.0 | store | flat | arched doorway |
-| U11 | Lane Cube | -6.0 | 6.4 | 4.1 | 4.0 | 4.0 | 15 | est. | 2.0 | house | flat | annex west (U11a) |
-| U11a | Lane Cube Annex | -8.8 | 4.8 | 2.0 | 2.0 | 2.6 | 15 | est. | 1.7 | annex | flat |  |
-| U13 | Crenellated House | 0.4 | 13.5 | 4.7 | 5.2 | 5.0 | 15 | est. | 1.5 | house | flat, crenellated parapet | inner raised block |
-| U14 | Balcony House | 6.0 | 11.5 | 5.0 | 5.0 | 5.6 | 15 | est. | 1.8 | house, two storeys | flat | wooden balcony west; canopy |
-| U15 | Twin House (rear) | 9.5 | 15.6 | 3.6 | 3.4 | 4.0 | 15 | est. | 1.2 | house | flat |  |
-| U16 | Twin House (front) | 10.9 | 12.2 | 4.0 | 3.8 | 4.6 | 15 | est. | 2.4 | house | flat | doorway south |
-| U17 | Walled Compound | 9.0 | 3.2 | 8.0 | 6.4 | 2.6 | 20 | est. | 1.5 | walled yard with a house | crenellated perimeter wall; inner house flat roof (4.4 m) | long crenellated walls; inner house |
-| U18 | Well Lane House | 15.5 | -1.2 | 5.0 | 4.5 | 4.4 | 18 | est. | 0.4 | house | flat | the plan's first WELL label points at this roof |
-| U19 | Market Hall | -2.5 | -4.5 | 4.7 | 5.0 | 6.0 | 10 | est. | 1.7 | house, two storeys | flat | wooden balcony south; shop front |
-| U20 | Market Block | 1.3 | 0.0 | 4.0 | 4.0 | 5.0 | 10 | est. | 2.1 | house | flat | hut south (market) |
-| U22 | Courtyard Pair | -21.3 | -7.8 | 5.4 | 5.4 | 4.2 | 8 | est. | 3.6 | house, two blocks | flat, stepped | annex east |
-| U23 | Market West House | -10.0 | -10.1 | 4.7 | 4.5 | 4.0 | 8 | est. | 3.0 | house | flat |  |
-| U24 | Long Low House | -10.0 | -13.9 | 5.6 | 2.7 | 2.8 | 8 | est. | 1.8 | house | flat |  |
-| U25 | South-West House | -15.1 | -17.3 | 4.9 | 4.9 | 4.0 | 8 | est. | 3.3 | house | flat | windows west |
-| U26 | South Long House | 10.0 | -14.3 | 6.5 | 4.0 | 3.6 | 12 | est. | 3.6 | house | flat | joins B12 on its west |
-| U27 | Market South House | 16.7 | -10.8 | 5.4 | 4.1 | 4.2 | 12 | est. | 5.2 | house | flat | outside stair east |
+| U06 | Store Cube | -14.3 | 10.9 | 1.8 | 1.8 | 2.8 | 8 | est. | 0.3 | store | flat |  |
+| U07 | Stepped House | -9.9 | 10.1 | 5.2 | 4.5 | 4.6 | 8 | est. | 1.0 | house | flat, notched corner | doorway south; door shelter |
+| U08 | Arched House | -21.8 | 3.1 | 4.5 | 5.0 | 5.4 | 10 | est. | 0.5 | house, two storeys | flat | arched openings south; awning |
+| U09 | Awning House | -14.2 | 5.6 | 4.5 | 5.0 | 4.6 | 12 | est. | 0.4 | house | flat | awning south; arched door |
+| U10 | Small Block | -18.1 | 2.5 | 2.2 | 2.2 | 2.8 | 10 | est. | 2.6 | store | flat | arched doorway |
+| U11 | Lane Cube | -7.4 | 6.0 | 4.1 | 4.0 | 4.0 | 15 | est. | 3.3 | house | flat | annex west (U11a) |
+| U11a | Lane Cube Annex | -10.3 | 4.6 | 2.0 | 2.0 | 2.6 | 15 | est. | 3.2 | annex | flat |  |
+| U13 | Crenellated House | -0.4 | 12.6 | 4.7 | 5.2 | 5.0 | 15 | est. | 0.4 | house | flat, crenellated parapet | inner raised block |
+| U14 | Balcony House | 5.0 | 11.3 | 5.0 | 5.0 | 5.6 | 15 | est. | 0.9 | house, two storeys | flat | wooden balcony west; canopy |
+| U15 | Twin House (rear) | 9.0 | 13.5 | 3.6 | 3.4 | 4.0 | 15 | est. | 3.2 | house | flat |  |
+| U16 | Twin House (front) | 11.2 | 10.2 | 4.0 | 3.8 | 4.6 | 15 | est. | 3.8 | house | flat | doorway south |
+| U17 | Walled Compound | 7.6 | 0.4 | 8.0 | 6.4 | 2.6 | 20 | est. | 2.2 | walled yard with a house | crenellated perimeter wall; inner house flat roof (4.4 m) | long crenellated walls; inner house |
+| U18 | Well Lane House | 15.7 | -1.9 | 5.0 | 4.5 | 4.4 | 18 | est. | 0.3 | house | flat | the plan's first WELL label points at this roof |
+| U19 | Market Hall | -2.9 | -5.2 | 4.7 | 5.0 | 6.0 | 10 | est. | 1.7 | house, two storeys | flat | wooden balcony south; shop front |
+| U20 | Market Block | 1.2 | -0.8 | 4.0 | 4.0 | 5.0 | 10 | est. | 1.2 | house | flat | hut south (market) |
+| U22 | Courtyard Pair | -22.9 | -6.4 | 5.4 | 5.4 | 4.2 | 8 | est. | 5.6 | house, two blocks | flat, stepped | annex east |
+| U23 | Market West House | -11.5 | -9.5 | 4.7 | 4.5 | 4.0 | 8 | est. | 3.5 | house | flat |  |
+| U24 | Long Low House | -10.4 | -13.1 | 5.6 | 2.7 | 2.8 | 8 | est. | 1.0 | house | flat |  |
+| U25 | South-West House | -18.1 | -16.1 | 4.9 | 4.9 | 4.0 | 8 | est. | 6.5 | house | flat | windows west |
+| U26 | South Long House | 10.5 | -16.7 | 6.5 | 4.0 | 3.6 | 12 | est. | 4.9 | house | flat | joins B12 on its west |
+| U27 | Market South House | 16.0 | -9.8 | 5.4 | 4.1 | 4.2 | 12 | est. | 4.7 | house | flat | outside stair east |
 
 All heights are estimated except where a note names an elevation sheet.
 
@@ -62,22 +62,22 @@ All heights are estimated except where a note names an elevation sheet.
 
 | ID | Name | Width (m) | Measured | Length (m) | Centre line (X, Y) | Notes |
 |---|---|---|---|---|---|---|
-| LANE1 | Main Central Lane | 3.5-4.2 | yes | 39.0 | (-5.3, 15.6) (-4.7, 13.0) (-2.5, 9.0) (-0.5, 4.6) / (-7.6, 2.2) (-7.1, -2.2) (-6.5, -6.2) (-5.5, -10.5) (-3.3, -14.1) (-2.7, -18.3) (-2.0, -23.9) | north piece from the North Alley down to LANE3 by the low wall; south piece from LANE3 west of the market, south between BLDG 09 and BLDG 12 to the edge |
-| LANE2 | North Alley | 2.4 | yes | 24.1 | (2.0, 24.8) (1.5, 19.3) (1.2, 18.3) (-3.1, 16.5) (-5.3, 15.6) (-7.2, 14.7) (-11.6, 13.6) (-15.4, 13.0) |  |
-| LANE2B | North Alley (east arms) | 2.4 | est. | 26.3 | (1.5, 19.3) (5.3, 17.5) (11.4, 19.2) (10.6, 22.3) (10.0, 25.2) / (11.4, 19.2) (13.0, 15.8) (14.7, 13.1) (16.0, 10.8) | the plan's 9.3 m and 9.9 m runs: past BLDG 03 to the north edge, and down the fort's west side |
-| LANE3 | Central Connecting Passage | 2.6 | est. | 47.2 | (-15.2, 0.6) (-11.6, 1.9) (-7.6, 2.2) (-0.5, 4.6) (3.7, 6.2) (8.9, 8.2) (14.1, 9.7) (16.0, 10.8) (21.1, 7.1) (29.0, 6.5) | the plan's 5.5 m and 4.8 m runs, from the West Alley across the middle to the perimeter path |
-| LANE4 | South-West Passage | 2.1 | yes | 24.7 | (-24.0, -18.5) (-19.0, -19.4) (-16.2, -23.8) (-10.2, -24.4) (-4.7, -23.3) (-2.0, -23.9) |  |
-| LANE5 | West Alley | 1.8-2.2 | yes | 15.4 | (-28.3, -7.3) (-24.3, -4.3) (-19.7, -1.5) (-15.2, 0.6) |  |
-| PERIM | Perimeter Circulation Path | 1.8 | yes | 42.3 | (25.6, 20.3) (28.5, 15.1) (29.0, 6.5) (28.9, 1.7) (28.8, -5.3) (27.8, -10.6) (28.0, -15.8) (27.4, -21.1) |  |
-| WELLPATH | Well Access Path | 2.0 | yes | 14.5 | (14.6, -15.8) (16.9, -14.0) (19.4, -15.5) (23.3, -15.6) (25.7, -15.6) (28.0, -15.8) |  |
+| LANE1 | Main Central Lane | 3.5-4.2 | yes | 40.9 | (-5.2, 15.8) (-5.6, 12.8) (-3.7, 8.4) (-0.4, 4.6) / (-7.5, 1.8) (-7.7, -2.8) (-7.6, -6.3) (-5.9, -10.7) (-3.5, -13.9) (-5.3, -18.8) (-4.4, -24.7) | north piece from the North Alley down to LANE3 by the low wall; south piece from LANE3 west of the market, south between BLDG 09 and BLDG 12 to the edge |
+| LANE2 | North Alley | 2.4 | yes | 28.4 | (-2.8, 25.5) (-4.2, 18.3) (0.4, 17.3) (-3.2, 16.6) (-5.2, 15.8) (-7.5, 15.0) (-12.0, 14.0) (-15.5, 13.1) |  |
+| LANE2B | North Alley (east arms) | 2.4 | est. | 37.0 | (-4.2, 18.3) (3.5, 16.7) (9.6, 17.0) (6.1, 18.4) (7.1, 25.1) / (9.6, 17.0) (13.1, 17.2) (14.3, 12.9) (15.2, 8.5) | the plan's 9.3 m and 9.9 m runs: past BLDG 03 to the north edge, and down the fort's west side |
+| LANE3 | Central Connecting Passage | 2.6 | est. | 44.9 | (-15.3, 0.8) (-11.6, 1.8) (-7.5, 1.8) (-0.4, 4.6) (3.5, 6.6) (9.9, 6.3) (15.1, 7.6) (15.2, 8.5) (19.9, 6.3) (26.8, 7.9) | the plan's 5.5 m and 4.8 m runs, from the West Alley across the middle to the perimeter path |
+| LANE4 | South-West Passage | 2.1 | yes | 22.0 | (-24.4, -19.2) (-19.1, -20.5) (-14.9, -22.8) (-9.6, -23.6) (-4.7, -23.3) (-4.4, -24.7) |  |
+| LANE5 | West Alley | 1.8-2.2 | yes | 16.4 | (-29.2, -6.5) (-26.4, -2.7) (-21.0, -0.6) (-15.3, 0.8) |  |
+| PERIM | Perimeter Circulation Path | 1.8 | yes | 43.6 | (28.7, 21.7) (25.6, 13.8) (26.8, 7.9) (27.4, 1.7) (27.6, -4.9) (27.7, -9.4) (27.6, -14.7) (27.4, -21.1) |  |
+| WELLPATH | Well Access Path | 2.0 | yes | 18.4 | (15.2, -16.3) (17.8, -12.8) (19.8, -16.7) (23.5, -18.5) (25.8, -15.8) (27.6, -14.7) |  |
 
 ## 4. Market, courtyards and open spaces
 
 | ID | Name | X | Y | W | D | Rot | Size | Moved | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| MARKET | Market Square | 6.8 | -6.9 | 12.5 | 11.2 | 10 | label | 3.0 | open-air stalls, not a building |
-| MARKET_W | Market (west cluster) | -1.7 | -9.6 | 5.0 | 5.0 | 10 | est. | 1.3 | the plan's "MARKET S11.2m" label: stalls by the Market Hall |
-| COURT_C | Central Courtyard | -27.8 | -9.2 | 6.8 | 6.2 | 0 | label | 2.6 | open sand round the big west tree |
+| MARKET | Market Square | 6.7 | -9.4 | 12.5 | 11.2 | 10 | label | 3.0 | open-air stalls, not a building |
+| MARKET_W | Market (west cluster) | -1.6 | -10.2 | 5.0 | 5.0 | 10 | est. | 1.8 | the plan's "MARKET S11.2m" label: stalls by the Market Hall |
+| COURT_C | Central Courtyard | -29.2 | -9.4 | 6.8 | 6.2 | 0 | label | 4.0 | open sand round the big west tree |
 | COURT_B05 | Courtyard of BLDG 05 | -11.6 | -3.1 | 3.4 | 2.6 | 10 | est. | 0.0 | the open middle of the Courtyard House |
 
 ## 5. Wells

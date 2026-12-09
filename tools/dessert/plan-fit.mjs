@@ -9,8 +9,13 @@ import * as P from '../../src/world/dessert/masterplan.js';
 import { rectAt, mtv, closestOnSeg, insidePoly, centroid, dist } from './geom.mjs';
 
 const GAP = 0.1; // between buildings (m): joined buildings still read as two
-const EDGE = 0.4; // kept inside the site's edge (m)
+const EDGE = 0.8; // kept inside the site's edge (m)
 const LANE_GIVE = 0.2; // a lane's share of a push between it and a building
+const LANE_ROOM = 0.25; // lanes kept this much further from buildings than half their width (their curves
+// through the points and their uneven edges, phase 2, need it)
+const LANE_EDGE = 1.4; // a lane's middle points kept half its width plus this inside the site's edge: walkable
+// to its full width inside the game's limit (0.6 m) and the edge's erosion (up to about 0.7 m). Its two ends
+// may run to the edge.
 
 function fit(scaleName) {
   const scale = P.SCALES[scaleName];
@@ -34,6 +39,14 @@ function fit(scaleName) {
     const k = it < N * 0.75 ? 0.006 : 0; // the spring home (off at the end, so what's left is only clearing)
     for (const b of bodies) push(b, (b.home[0] - b.at[0]) * k, (b.home[1] - b.at[1]) * k);
     for (const v of pool.values()) push(v, (v.home[0] - v.at[0]) * k * 2, (v.home[1] - v.at[1]) * k * 2);
+    // Lanes' middle points well inside the edge (the nearest point on the outline, pushed away from it).
+    for (const L of lanes) for (let i = 1; i + 1 < L.pts.length; i++) {
+      const v = L.pts[i];
+      let best = { d: Infinity };
+      for (let e = 0; e < outline.length; e++) { const q = closestOnSeg(v.at, outline[e], outline[(e + 1) % outline.length]), d = dist(v.at, q); if (d < best.d) best = { d, q }; }
+      const want = L.half + LANE_EDGE, inside = insidePoly(v.at, outline), gap = inside ? best.d : -best.d;
+      if (gap < want) { const c = Math.hypot(...v.at) || 1; push(v, (-v.at[0] / c) * (want - gap) * 0.5, (-v.at[1] / c) * (want - gap) * 0.5); }
+    }
     for (let i = 0; i < bodies.length; i++) for (let j = i + 1; j < bodies.length; j++) {
       const A = bodies[i], B = bodies[j];
       if (A.kind === 'space' && B.kind === 'space') continue;
@@ -50,7 +63,7 @@ function fit(scaleName) {
         for (const c of R) { const q = closestOnSeg(c, a, e), d = dist(c, q); if (d < best.d) best = { d, on: c, at: q }; }
         for (const p of [a, e]) for (let i = 0; i < 4; i++) { const q = closestOnSeg(p, R[i], R[(i + 1) % 4]), d = dist(p, q); if (d < best.d) best = { d, on: q, at: p }; }
         const c = centroid(R), inside = insidePoly(best.at, R) || insidePoly(closestOnSeg(c, a, e), R);
-        let need = L.half + 0.03 - (inside ? -best.d : best.d);
+        let need = L.half + LANE_ROOM - (inside ? -best.d : best.d);
         if (need <= 0) continue;
         // Push the building away from the line (across it, on the side its middle is on) and the line back.
         const q = closestOnSeg(c, a, e);

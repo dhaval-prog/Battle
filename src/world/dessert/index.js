@@ -4,13 +4,14 @@
 // Scene layout (every phase adds to its own group; nothing is merged across groups, so each building, lane
 // and tree stays its own object to select and edit):
 //   DESERT_VILLAGE
-//     TERRAIN (phase 1)   SITE_BOUNDARY (phase 1)   ROAD_NETWORK (phase 2)
+//     TERRAIN (phase 1)   SITE_BOUNDARY (phase 1)   ROAD_NETWORK (phase 2: a mesh per lane, roads.js)
 //     BUILDINGS > LABELLED_BUILDINGS, UNLABELLED_BUILDINGS (phase 3)
 //     MARKET, COURTYARDS, WELLS (phase 4)   LANDSCAPING, ELECTRICAL_INFRASTRUCTURE, ENVIRONMENTAL_OBJECTS (phase 5)
 // (Lighting and cameras are the game's own.)
 import * as THREE from 'three';
 import * as P from './masterplan.js';
 import { buildTerrain, BASE } from './terrain.js';
+import { buildRoads } from './roads.js';
 
 export { BASE };
 // The site's size (m) at the chosen scale: half its width and depth, for the game's bounds and the drop.
@@ -34,6 +35,7 @@ export function buildDessert(scene) {
     g.name = name;
     root.getObjectByName('BUILDINGS').add(g);
   }
+  const roads = buildRoads(root.getObjectByName('ROAD_NETWORK'), terrain);
   scene.add(root);
   root.updateMatrixWorld(true);
 
@@ -52,7 +54,10 @@ export function buildDessert(scene) {
   return {
     root,
     terrain,
-    solid: terrain.ground, // walked on (the cliff, rocks and pebbles are seen only)
+    roads,
+    // Everything solid (walked on, stops you and shots): the whole village; what's only seen (the cliff, rocks,
+    // pebbles) is marked userData.ghost, which the game's Solids skips.
+    solid: root,
     keepIn: terrain.keepIn,
     // Clear for loot and landings: inside the edge (later phases: and off the buildings).
     free: (x, z, pad = 1.2) => terrain.inside(x, -z, pad),
