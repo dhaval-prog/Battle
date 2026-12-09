@@ -11,7 +11,8 @@
 import * as THREE from 'three';
 import { buildDessert, DESSERT } from '../../src/world/dessert/index.js';
 import * as P from '../../src/world/dessert/masterplan.js';
-import { LIGHT } from '../../src/world/dessert/look.js';
+import { LIGHT, sunDirection } from '../../src/world/dessert/look.js';
+import { applySky } from '../../src/world/dessert/sky.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -25,7 +26,7 @@ document.body.appendChild(r.domElement);
 const s = new THREE.Scene(); s.background = new THREE.Color(LIGHT.background);
 const v = buildDessert(s, { rig: true, aspect: W / H });
 // The desert floor round the base.
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0xc9ad7c, roughness: 1 }));
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), new THREE.MeshStandardMaterial({ color: 0xc9ad7c, roughness: 1 }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -DESSERT.base; floor.receiveShadow = true; s.add(floor);
 v.root.traverse((o) => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } }); // (as the game does: see-through marks cast none)
 if (q.get('grid')) {
@@ -52,6 +53,9 @@ if (q.get('cam')) {
   cam = new THREE.OrthographicCamera(-w, w, w / aspect, -w / aspect, 0.1, 500);
   cam.position.set(ax, 200, -ay); cam.up.set(0, 0, -1); cam.lookAt(ax, 0, -ay);
 } else cam = v.root.getObjectByName(`CAM_${view.toUpperCase()}`);
+// phase 8: the sky and the light from it (sky.js); the haze only for a perspective camera (the orthographic
+// presentation views look from far off); &sky=0: phase 6's plain backdrop, for comparison
+if (q.get('sky') !== '0') applySky(s, r, sunDirection(), { fill: v.root.getObjectByName('SKY'), fog: !!cam.isPerspectiveCamera });
 // (window.stats: the draw calls and triangles of one plain frame, shadows included, for the phase 7 audit)
 r.info.autoReset = false; r.info.reset(); r.render(s, cam);
 window.stats = { calls: r.info.render.calls, triangles: r.info.render.triangles, geometries: r.info.memory.geometries, textures: r.info.memory.textures };
