@@ -90,6 +90,15 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
   const showLook = () => { lsens.value = Math.round(settings.lookSens * 100); lsensVal.textContent = `${lsens.value}%`; };
   showLook();
   lsens.addEventListener('input', () => { settings.lookSens = lsens.value / 100; saveSettings(); showLook(); });
+  // Map: the room or the desert town (built at load: the page loads again).
+  const maps = sheet.querySelectorAll('[data-map]');
+  const markMap = () => maps.forEach((o) => o.classList.toggle('active', o.dataset.map === (settings.map === 'town' ? 'town' : 'room')));
+  markMap();
+  for (const o of maps) o.addEventListener('click', () => {
+    if (o.dataset.map === (settings.map === 'town' ? 'town' : 'room')) return;
+    settings.map = o.dataset.map; saveSettings(); markMap();
+    setTimeout(() => location.reload(), 150);
+  });
   // Enemy soldiers: how many come for you (applied straight away).
   const bots = sheet.querySelectorAll('[data-bots]');
   const markBots = () => bots.forEach((o) => o.classList.toggle('active', Number(o.dataset.bots) === settings.bots));
