@@ -7,7 +7,10 @@
 //     TERRAIN (phase 1)   SITE_BOUNDARY (phase 1)   ROAD_NETWORK (phase 2: a mesh per lane, roads.js)
 //     BUILDINGS > LABELLED_BUILDINGS, UNLABELLED_BUILDINGS (phase 3: a group per building, buildings.js)
 //     MARKET > MARKET_SQUARE, MARKET_WEST; COURTYARDS > COURT_C, COURT_B05; WELLS > WELL01, WELL02 (phase 4:
-//       a group per stall, table, crate stack, plant and well, public.js; laid out in publicplan.js)   LANDSCAPING, ELECTRICAL_INFRASTRUCTURE, ENVIRONMENTAL_OBJECTS (phase 5)
+//       a group per stall, table, crate stack, plant and well, public.js; laid out in publicplan.js)
+//     LANDSCAPING > TREES, VEGETATION, PERIMETER; ELECTRICAL_INFRASTRUCTURE > P01-P04, WIRES; ENVIRONMENTAL_OBJECTS
+//       (phase 5: a group per tree, plant, edge detail, pole, wire span and object, landscape.js; laid out in
+//       masterplan.js and landscapeplan.js)
 // (Lighting and cameras are the game's own.)
 import * as THREE from 'three';
 import * as P from './masterplan.js';
@@ -15,6 +18,7 @@ import { buildTerrain, BASE } from './terrain.js';
 import { buildRoads } from './roads.js';
 import { buildBuildings } from './buildings.js';
 import { buildPublic } from './public.js';
+import { buildLandscape } from './landscape.js';
 
 export { BASE };
 // The site's size (m) at the chosen scale: half its width and depth, for the game's bounds and the drop.
@@ -41,6 +45,7 @@ export function buildDessert(scene) {
   const roads = buildRoads(root.getObjectByName('ROAD_NETWORK'), terrain);
   const buildings = buildBuildings(root.getObjectByName('BUILDINGS'));
   const publicSpaces = buildPublic(root, terrain);
+  const landscape = buildLandscape(root, terrain);
   scene.add(root);
   root.updateMatrixWorld(true);
 
@@ -62,12 +67,14 @@ export function buildDessert(scene) {
     roads,
     buildings,
     publicSpaces,
+    landscape,
     // Everything solid (walked on, stops you and shots): the whole village; what's only seen (the cliff, rocks,
     // pebbles) is marked userData.ghost, which the game's Solids skips.
     solid: root,
     keepIn: terrain.keepIn,
-    // Clear for loot and landings: inside the edge, off the buildings, the market's stalls and the wells.
-    free: (x, z, pad = 1.2) => terrain.inside(x, -z, pad) && !buildings.inFootprint(x, -z, pad) && !publicSpaces.blocks(x, -z, pad),
+    // Clear for loot and landings: inside the edge, off the buildings, the market's stalls, the wells, the
+    // trunks, poles, walls and objects.
+    free: (x, z, pad = 1.2) => terrain.inside(x, -z, pad) && !buildings.inFootprint(x, -z, pad) && !publicSpaces.blocks(x, -z, pad) && !landscape.blocks(x, -z, pad),
     spawn,
     homes,
     story: [], // (no fixed loot yet: it is scattered at random)

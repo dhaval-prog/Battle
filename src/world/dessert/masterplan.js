@@ -55,8 +55,34 @@ export const PLACEMENT_FIXES = {
     // Phase 4: the Courtyard House's court is the open middle of BLDG 05, so it stands where the house does (it
     // had no fitted place, so it was drawn at its unfitted point, 3.8 m off the house).
     COURT_B05: { at: [-15.18, -4.2], was: [-11.59, -3.1], phase: 4 },
+    // Phase 5: trees, poles and small objects are drawn, not fitted, so where the fit moved a building onto one
+    // (or a lane, a doorway or the edge runs through it) it goes to the nearest place that is clear: a trunk
+    // 0.8 m (palm) or 1.0 m (leafy tree) off every building, 0.5-0.6 m off every lane, 1.6 m off every
+    // doorway and inside the edge; a pole 0.6 m off buildings and 0.4 m off lanes. `was` is where it is drawn.
+    T01: { at: [-4.71, 24.56], was: [-5.68, 23.7], phase: 5, why: 'in U01 (fitted)' },
+    T02: { at: [-19.48, 14.6], was: [-18.49, 14.7], phase: 5, why: 'too close to U02 and a doorway' },
+    T03: { at: [14.23, 24.34], was: [14.23, 26.34], phase: 5, why: 'past the north edge' },
+    T04: { at: [11.8, -2.33], was: [10.88, -3.1], phase: 5, why: 'among the market\'s stalls' },
+    T05: { at: [16.6, -16.98], was: [15.41, -19.57], phase: 5, why: 'in BLDG 16B (fitted)' },
+    T07: { at: [-17.61, 5.91], was: [-17.11, 5.91], phase: 5, why: 'against U09' },
+    // (the court's tree: it moves with the Central Courtyard it stands in, keeping its place in it)
+    T08: { at: [-25.5, -12.73], was: [-25.19, -8.59], phase: 5, why: 'in U22 (fitted); the Central Courtyard moved' },
+    T09: { at: [19.86, -2.51], was: [18.37, -3.76], phase: 5, why: 'against U18' },
+    P01: { at: [-22.58, 19.64], was: [-23.02, 20.19], phase: 5, why: 'just past the north-west edge' },
+    P02: { at: [-27.12, 13.3], was: [-27.75, 13.6], phase: 5, why: 'just past the west edge' },
+    P03: { at: [21.98, 0.45], was: [24.09, 3.05], phase: 5, why: 'in BLDG 21 (fitted)' },
+    P04: { at: [26.19, -9.12], was: [26.06, -8.59], phase: 5, why: 'on the Perimeter Circulation Path' },
+    W01: { at: [0.98, 8.15], was: [0.24, 6.13], phase: 5, why: 'across the Main Road' },
+    // (no place for all 5.6 m of it nearer: it is moved to the far side of the South-West Passage and laid
+    // square to the grid, 0.4 m inside the edge, 0.3 m off the lanes and 1 m off the doorways)
+    W02: { at: [-9.64, -24.99], rot: 0, was: [-5.87, -21.55], phase: 5, why: 'across the Main Road\'s end and the South-West Passage' },
+    C01: { at: [-21.48, -14.38], was: [-20.85, -14.08], phase: 5, why: 'in BLDG 11\'s wall' },
   },
 };
+// An item's turn (degrees): its fix's, if it was turned, or as drawn.
+export function placedRot(item, scaleName = SITE.use) {
+  return PLACEMENT_FIXES[scaleName]?.[item.id]?.rot ?? item.rot ?? 0;
+}
 // A lane's centre lines in metres: fitted, or as drawn. Lanes that meet share their meeting point.
 export const PLACEMENT_IDS = new Set(Object.keys(PLACEMENT[SITE.use] ?? {}));
 export function lanePaths(lane, scaleName = SITE.use) {

@@ -184,7 +184,7 @@ test('the courtyards stay open', () => {
 test('the public spaces are at their places: the market as fitted, the courts as corrected, the wells as drawn', async () => {
   const { PLACEMENT } = await import('../src/world/dessert/placement.js');
   for (const id of ['MARKET', 'MARKET_W']) assert.deepEqual(P.placed(P.SPACES.find((s) => s.id === id)), PLACEMENT.sheet02[id], id);
-  assert.deepEqual(Object.keys(P.PLACEMENT_FIXES.sheet02).sort(), ['COURT_B05', 'COURT_C'], 'only the courts were corrected');
+  assert.deepEqual(Object.entries(P.PLACEMENT_FIXES.sheet02).filter(([, f]) => f.phase === 4).map(([id]) => id).sort(), ['COURT_B05', 'COURT_C'], 'phase 4 corrected only the courts');
   assert.deepEqual(P.placed(P.SPACES.find((s) => s.id === 'COURT_B05')), P.placed(P.BUILDINGS.find((b) => b.id === 'B05')), 'the court of BLDG 05 is in the house');
   for (const w of P.WELLS) { const g = get(w.id), [x, y] = P.toWorld(w.px); assert.ok(Math.hypot(g.position.x - x, -g.position.z - y) < 0.01, w.id); }
 });

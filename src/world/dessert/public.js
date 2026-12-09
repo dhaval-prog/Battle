@@ -60,6 +60,33 @@ function liningTexture() {
     for (let i = 0; i < 1800; i++) { x.fillStyle = `rgba(${r() > 0.5 ? '40,30,20' : '255,245,225'},${0.1 + r() * 0.15})`; x.fillRect(r() * S, r() * S, 1.5, 1.5); }
   });
 }
+// Bark: rough vertical fissures (light ridges, dark furrows), tiled round a trunk.
+function barkTexture() {
+  return canvasTex(256, (x, S) => {
+    let seed = 53;
+    const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    x.fillStyle = '#9a8770'; x.fillRect(0, 0, S, S);
+    for (let i = 0; i < 70; i++) {
+      const px = r() * S, w = 1 + r() * 3, dark = r() > 0.45;
+      x.strokeStyle = dark ? `rgba(60,45,32,${0.25 + r() * 0.3})` : `rgba(235,220,195,${0.12 + r() * 0.15})`; x.lineWidth = w;
+      x.beginPath(); let cx = px; x.moveTo(cx, -10);
+      for (let y = 0; y <= S + 10; y += 12) { cx += (r() - 0.5) * 5; x.lineTo(cx, y); }
+      x.stroke();
+    }
+    for (let i = 0; i < 1500; i++) { x.fillStyle = `rgba(${r() > 0.5 ? '50,38,28' : '240,228,205'},${0.06 + r() * 0.1})`; x.fillRect(r() * S, r() * S, 1.5, 1.5); }
+  });
+}
+// Weathered pole timber: grey, sun-split along the grain, with a few knots.
+function poleTexture() {
+  return canvasTex(256, (x, S) => {
+    let seed = 71;
+    const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    x.fillStyle = '#8d8172'; x.fillRect(0, 0, S, S);
+    for (let i = 0; i < 90; i++) { x.strokeStyle = `rgba(${r() > 0.5 ? '70,60,50' : '200,190,175'},${0.08 + r() * 0.14})`; x.lineWidth = 1 + r() * 2; const px = r() * S; x.beginPath(); x.moveTo(px, 0); x.bezierCurveTo(px + (r() - 0.5) * 8, S * 0.3, px + (r() - 0.5) * 8, S * 0.7, px + (r() - 0.5) * 6, S); x.stroke(); }
+    for (let i = 0; i < 6; i++) { x.strokeStyle = 'rgba(35,28,22,0.55)'; x.lineWidth = 1.5; const px = r() * S, y0 = r() * S; x.beginPath(); x.moveTo(px, y0); x.lineTo(px + (r() - 0.5) * 3, y0 + 30 + r() * 60); x.stroke(); }
+    for (let i = 0; i < 4; i++) { const cx = r() * S, cy = r() * S; x.fillStyle = 'rgba(60,45,35,0.5)'; x.beginPath(); x.ellipse(cx, cy, 3 + r() * 3, 6 + r() * 5, 0, 0, 6.3); x.fill(); }
+  });
+}
 let _mats = null;
 function mats() {
   if (_mats) return _mats;
@@ -74,6 +101,12 @@ function mats() {
     leaf: std({ side: THREE.DoubleSide, roughness: 0.85 }),
     water: new THREE.MeshStandardMaterial({ color: 0x1b2723, roughness: 0.12, metalness: 0.1 }),
     mark: std({ side: THREE.DoubleSide, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    // (phase 5: trees and poles)
+    bark: std({ map: barkTexture(), roughness: 0.95 }),
+    frond: std({ side: THREE.DoubleSide, roughness: 0.75 }),
+    pole: std({ map: poleTexture(), roughness: 0.97 }),
+    ceramic: std({ roughness: 0.35 }),
+    wire: std({ color: 0x2a2622, roughness: 0.6, metalness: 0.3 }),
   };
   return _mats;
 }
@@ -315,14 +348,14 @@ function rockGeo(s, r) {
 }
 
 // A ground mark (a lighter or darker patch, a worn track): vertex alpha fading out at its edges.
-function patchGeo(R, r) {
+function patchGeo(R, r, tint = [1, 0.97, 0.9], alpha = 0.42) {
   const seg = 40, rings = 5, pos = [], col = [];
   const ph = r() * 6, rad = (a) => R * (0.85 + 0.09 * Math.sin(a * 3 + 1.3) + 0.05 * Math.sin(a * 5 + ph));
   const pt = (j, i) => { const a = (i / seg) * 6.28, d = rad(a) * (j / rings); return [Math.cos(a) * d, Math.sin(a) * d, 0.012]; };
-  const al = (j) => (j < rings - 1 ? 0.42 : 0);
+  const al = (j) => (j < rings - 1 ? alpha : 0);
   for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) {
     const q = [pt(j, i), pt(j, i + 1), pt(j + 1, i + 1), pt(j + 1, i)], A = [al(j), al(j), al(j + 1), al(j + 1)];
-    for (const k of [0, 2, 1, 0, 3, 2]) { pos.push(...q[k]); col.push(1, 0.97, 0.9, A[k]); } // (wound to face up)
+    for (const k of [0, 2, 1, 0, 3, 2]) { pos.push(...q[k]); col.push(...tint, A[k]); } // (wound to face up)
   }
   return markGeo(pos, col);
 }
@@ -505,3 +538,6 @@ export function buildPublic(root, terrain, { scaleName = P.SITE.use } = {}) {
     blocks: (x, y, pad = 0) => circles.some((c) => Math.hypot(x - c.x, y - c.y) < c.r + pad),
   };
 }
+
+// (shared with phase 5's landscape.js)
+export { rng, mats, rgb, fin, box, cyl, lathe, blob, quads, Parts, itemParts, tuft, rockGeo, patchGeo, markGeo, addMark, crate, barrel, jar, pot, stool, WOOD, DARKWOOD };
