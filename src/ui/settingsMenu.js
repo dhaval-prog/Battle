@@ -100,6 +100,16 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
     settings.map = o.dataset.map; saveSettings(); markMap();
     setTimeout(() => location.reload(), 150);
   });
+  // The Dessert's weather: clear or a dust storm (built at load: the page loads again if you are on the Dessert).
+  const weathers = sheet.querySelectorAll('[data-weather]');
+  const weatherNow = () => (settings.weather === 'storm' ? 'storm' : 'clear');
+  const markWeather = () => weathers.forEach((o) => o.classList.toggle('active', o.dataset.weather === weatherNow()));
+  markWeather();
+  for (const o of weathers) o.addEventListener('click', () => {
+    if (o.dataset.weather === weatherNow()) return;
+    settings.weather = o.dataset.weather; saveSettings(); markWeather();
+    if (settings.map === 'dessert') setTimeout(() => location.reload(), 150);
+  });
   // Enemy soldiers: how many come for you (applied straight away).
   const bots = sheet.querySelectorAll('[data-bots]');
   const markBots = () => bots.forEach((o) => o.classList.toggle('active', Number(o.dataset.bots) === settings.bots));

@@ -14,6 +14,7 @@ import { applyLight as applyDessertLight, sunDirection } from './world/dessert/l
 import { applySky as applyDessertSky } from './world/dessert/sky.js';
 import { applyGrade as applyDessertGrade, addVignette as addDessertVignette } from './world/dessert/grade.js';
 import { installGroundFog as installDessertFog, LightShaftsPass } from './world/dessert/air.js';
+import { weatherFor as dessertWeatherFor } from './world/dessert/wind.js';
 import { Flag } from './world/flag.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
@@ -460,8 +461,11 @@ let town = null;
 // above the desert floor; you are kept inside its rounded edge (dessert.keepIn). Offline only, as the town.
 const DESSERT_MAP = settings.map === 'dessert' && !ROOM_AT_START && !onlineNext;
 const OPEN_MAP = TOWN_MAP || DESSERT_MAP; // (built here, open to the sky)
-if (DESSERT_MAP) installDessertFog(); // (before anything is drawn: phase 8 step 5's ground fog, air.js)
-const dessert = DESSERT_MAP ? buildDessert(scene) : null;
+// Its weather (Settings > Dessert weather; phase 8 step 6, world/dessert/wind.js): a clear day or a dust storm;
+// the fog, the sky, the light, the dust and the wind all take it.
+const DESSERT_WEATHER = DESSERT_MAP ? dessertWeatherFor(settings.weather === 'storm' ? 'storm' : 'clear') : null;
+if (DESSERT_MAP) installDessertFog(DESSERT_WEATHER.air); // (before anything is drawn: phase 8 step 5's ground fog, air.js)
+const dessert = DESSERT_MAP ? buildDessert(scene, { weather: DESSERT_WEATHER.name }) : null;
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
 const ROOM_BOUNDS = DESSERT_MAP ? DESSERT.halfW : TOWN_MAP ? TOWN.half - 0.6 : ROOM.half * ROOM.scale - 0.35, ROOM_TOP = OPEN_MAP ? 40 : ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = OPEN_MAP ? Infinity : ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
@@ -846,18 +850,18 @@ if (!OPEN_MAP) mapLoads.push(mapModel(ROOM.url, []).then((m) => {
 field.ground.position.y = DESSERT_MAP ? -DESSERT.base : -0.4;
 if (DESSERT_MAP) { field.ground.material.color.set(0xc9ad7c); field.shade.position.y = -DESSERT.base + 0.002; }
 // The Dessert's daylight (phase 6): warm sun from the north-east, warm sky, soft shadows (world/dessert/look.js).
-if (DESSERT_MAP) applyDessertLight(field, scene, renderer);
+if (DESSERT_MAP) applyDessertLight(field, scene, renderer, DESSERT_WEATHER.light);
 // Its sky (phase 8): the physical desert sky as the background and the light from it, and the haze that melts
 // the distance into it (world/dessert/sky.js; drawn once, here).
 // and its tone curve and colour grade (phase 8 step 2: everything on screen, sky included, through one curve
 // and grade; a vignette over the canvas). The sky's haze is matched to how the game draws (post: High's output
 // pass grades a buffer of light; otherwise each material grades itself).
 if (DESSERT_MAP) { applyDessertGrade(renderer); addDessertVignette(renderer.domElement); }
-if (DESSERT_MAP) applyDessertSky(scene, renderer, sunDirection(), { fill: field.hemi, post: !!composer });
+if (DESSERT_MAP) applyDessertSky(scene, renderer, sunDirection(), { fill: field.hemi, post: !!composer }, DESSERT_WEATHER.sky);
 // phase 8 step 5 (air.js): ground fog in the fog code (every setting); on High, light shafts after the ambient
 // occlusion, from its depth and the sun's shadow map (on and off with it)
 if (DESSERT_MAP && composer && aoPass) {
-  const shafts = new LightShaftsPass(camera, field.sun, aoPass.depthTexture);
+  const shafts = new LightShaftsPass(camera, field.sun, aoPass.depthTexture, DESSERT_WEATHER.air);
   Object.defineProperty(shafts, 'enabled', { get: () => aoPass.enabled, set: () => {} });
   composer.insertPass(shafts, composer.passes.indexOf(aoPass) + 1);
 }

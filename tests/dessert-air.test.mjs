@@ -59,9 +59,9 @@ test('light shafts: a pass that marches the sun\'s shadow map along each view ra
 
 test('wired into the game: fog before the village, shafts after the ambient occlusion and only with it', () => {
   const m = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(m, /if \(DESSERT_MAP\) installDessertFog\(\);/);
-  assert.ok(m.indexOf('installDessertFog();') < m.indexOf('buildDessert(scene)'), 'the fog code is in before anything compiles');
-  assert.match(m, /new LightShaftsPass\(camera, field\.sun, aoPass\.depthTexture\)/);
+  assert.match(m, /if \(DESSERT_MAP\) installDessertFog\(DESSERT_WEATHER\.air\);/);
+  assert.ok(m.indexOf('installDessertFog(DESSERT_WEATHER.air);') < m.indexOf('buildDessert(scene'), 'the fog code is in before anything compiles');
+  assert.match(m, /new LightShaftsPass\(camera, field\.sun, aoPass\.depthTexture, DESSERT_WEATHER\.air\)/);
   assert.match(m, /insertPass\(shafts, composer\.passes\.indexOf\(aoPass\) \+ 1\)/);
   assert.match(m, /get: \(\) => aoPass\.enabled/);
 });

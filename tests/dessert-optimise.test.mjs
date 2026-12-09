@@ -66,7 +66,11 @@ test('a draw budget: few meshes, shared materials, small textures', () => {
   const all = meshes(V.root), mats = new Set(all.map((m) => m.material));
   assert.ok(all.length <= 660, `${all.length} meshes`);
   assert.ok(all.filter((m) => m.castShadow).length <= 580, 'shadow casters');
-  assert.ok(mats.size <= 32, `${mats.size} materials`);
+  // (phase 8 step 6: what moves in the wind draws with a moving copy of its material, a program variant of the
+  // same material, counted apart; the sand streaks and the birds are one shader each)
+  const base = new Set(all.map((m) => m.material.userData.windOf ?? m.material).filter((m) => !m.isShaderMaterial));
+  assert.ok(base.size <= 32, `${base.size} materials`);
+  assert.ok(mats.size - base.size <= 12, `${mats.size - base.size} wind copies and shaders`);
   // the triangles of one plain frame (no shadow pass): under 320 k for the whole village
   const tris = all.reduce((s, m) => s + ((m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3) * (m.isInstancedMesh ? m.count : 1), 0);
   assert.ok(tris < 320000, `${Math.round(tris)} triangles`);
