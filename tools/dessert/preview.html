@@ -42,9 +42,11 @@ if (view === 'top') {
   cam = new THREE.OrthographicCamera(-w, w, w / aspect, -w / aspect, 0.1, 500);
   cam.position.set(0, 200, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0);
 } else {
-  cam = new THREE.PerspectiveCamera(view === 'iso' ? 32 : 28, aspect, 0.5, 1000);
-  const at = { iso: [-48, 52, 62], north: [0, 14, -118], south: [0, 14, 118], east: [118, 14, 0], west: [-118, 14, 0] }[view];
-  cam.position.set(...at); cam.lookAt(0, view === 'iso' ? -2 : -1, 0);
+  // (&cam=x,y,z&look=x,y,z: any camera, three.js coordinates, for a close look)
+  cam = new THREE.PerspectiveCamera(q.get('fov') ? +q.get('fov') : view === 'iso' ? 32 : 28, aspect, 0.2, 1000);
+  const at = q.get('cam')?.split(',').map(Number) ?? { iso: [-48, 52, 62], north: [0, 14, -118], south: [0, 14, 118], east: [118, 14, 0], west: [-118, 14, 0] }[view];
+  cam.position.set(...at);
+  if (q.get('look')) cam.lookAt(...q.get('look').split(',').map(Number)); else cam.lookAt(0, view === 'iso' ? -2 : -1, 0);
 }
 r.render(s, cam);
 window.ready = true;
