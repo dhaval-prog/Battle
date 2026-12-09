@@ -12,6 +12,7 @@
 // paving or markings. The lanes are solid (walked on, 2 cm above the ground).
 import * as THREE from 'three';
 import * as P from './masterplan.js';
+import { cutWellHoles } from './holes.js';
 
 const STEP = 0.25; // metres between cross-sections along a lane
 const ROUND = 1.2; // corners rounded over at most this far either side (m)
@@ -162,6 +163,7 @@ function laneMesh(lane, sections, heightAt, material) {
   // Normals straight up (the lane lies flat on level ground; computed ones flip with the winding).
   const N = g.attributes.normal;
   for (let i = 0; i < N.count; i++) N.setXYZ(i, 0, 1, 0);
+  cutWellHoles(g); // (phase 4: a lane that reaches a well stops at its stone wall)
   return new THREE.Mesh(g, material);
 }
 

@@ -2,7 +2,8 @@
 // Dev-only: the Dessert village on its own, from a fixed camera, for each phase's previews.
 // ?view=top (orthographic, straight down, north up) | iso (elevated) | north | south | east | west (low
 // elevations, from that side) ; &w=1600&h=1200 ; &grid=1 draws a 5 m grid and the site's outline over the top
-// view; &plan=1 draws the masterplan's footprints (red labelled, orange estimated), lanes (blue) and wells.
+// view; &plan=1 draws the masterplan's footprints (red labelled, orange estimated), lanes (blue), wells and
+// public spaces (green); &at=x,y&span=m crops the top view to a span-metre-wide window round plan point x,y.
 // window.ready is set once drawn.
 import * as THREE from 'three';
 import { buildDessert, DESSERT } from '../../src/world/dessert/index.js';
@@ -22,7 +23,7 @@ const v = buildDessert(s);
 // The desert floor round the base.
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0xc9ad7c, roughness: 1 }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -DESSERT.base; floor.receiveShadow = true; s.add(floor);
-v.root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+v.root.traverse((o) => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } }); // (as the game does: see-through marks cast none)
 if (q.get('grid')) {
   const g = new THREE.GridHelper(70, 14, 0x775533, 0x998866); g.position.y = 0.6; g.material.transparent = true; g.material.opacity = 0.5; s.add(g);
   const pts = v.terrain.outline.map(([x, y]) => new THREE.Vector3(x, 0.7, -y)); pts.push(pts[0]);
@@ -33,14 +34,16 @@ if (q.get('plan')) {
   const rect = (o) => { const [cx, cy] = P.placed(o), a = (o.rot * Math.PI) / 180, c = Math.cos(a), si = Math.sin(a); const p = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([u, w]) => [cx + (u * o.w / 2) * c - (w * o.d / 2) * si, cy + (u * o.w / 2) * si + (w * o.d / 2) * c]); return p; };
   for (const b of P.BUILDINGS) line(rect(b), b.measured ? 0xd01818 : 0xe08010);
   for (const l of P.LANES) for (const p of P.lanePaths(l)) line(p, 0x1846d0);
+  for (const o of P.SPACES) line(rect(o), 0x20a040);
   for (const w of P.WELLS) { const [x, y] = P.toWorld(w.px, P.SCALES[P.SITE.use]); const pts = []; for (let i = 0; i <= 24; i++) pts.push([x + Math.cos(i / 24 * Math.PI * 2) * w.dia / 2, y + Math.sin(i / 24 * Math.PI * 2) * w.dia / 2]); line(pts, 0x0090b0); }
 }
 const aspect = W / H;
 let cam;
 if (view === 'top') {
-  const h = DESSERT.halfD + 3.5, w = Math.max(DESSERT.halfW + 3.5, h * aspect);
+  const h = DESSERT.halfD + 3.5, w = q.get('span') ? +q.get('span') / 2 : Math.max(DESSERT.halfW + 3.5, h * aspect);
+  const [ax, ay] = q.get('at')?.split(',').map(Number) ?? [0, 0];
   cam = new THREE.OrthographicCamera(-w, w, w / aspect, -w / aspect, 0.1, 500);
-  cam.position.set(0, 200, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0);
+  cam.position.set(ax, 200, -ay); cam.up.set(0, 0, -1); cam.lookAt(ax, 0, -ay);
 } else {
   // (&cam=x,y,z&look=x,y,z: any camera, three.js coordinates, for a close look)
   cam = new THREE.PerspectiveCamera(q.get('fov') ? +q.get('fov') : view === 'iso' ? 32 : 28, aspect, 0.2, 1000);

@@ -11,6 +11,7 @@
 // height h is the vector (x, h, -y).
 import * as THREE from 'three';
 import * as P from './masterplan.js';
+import { cutWellHoles } from './holes.js';
 
 export const BASE = 2.8; // the base's thickness under the ground (m): sheets 04-07
 const RINGS = 64; // ground rings from the middle to the edge
@@ -65,6 +66,19 @@ function edgeRadii(scaleName) {
       const x = c[0] + u * b.w * ca - v * b.d * sa, y = c[1] + u * b.w * sa + v * b.d * ca;
       const k = Math.round(((Math.atan2(y, x) / (Math.PI * 2)) % 1 + 1) % 1 * SPOKES) % SPOKES;
       need[k] = Math.max(need[k], Math.hypot(x, y) + CLEAR);
+    }
+  }
+  // (and every open space stands at least SPACE_CLEAR inside it: phase 4, for the Central Courtyard)
+  const SPACE_CLEAR = 0.9;
+  for (const sp of P.SPACES) {
+    if (sp.id === 'COURT_B05') continue; // (inside its house)
+    const c = P.placed(sp, scaleName), a = (sp.rot * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a);
+    for (let i = 0; i <= 20; i++) for (let j = 0; j <= 20; j++) {
+      if (i > 0 && i < 20 && j > 0 && j < 20) continue;
+      const u = i / 20 - 0.5, v = j / 20 - 0.5;
+      const x = c[0] + u * sp.w * ca - v * sp.d * sa, y = c[1] + u * sp.w * sa + v * sp.d * ca;
+      const k = Math.round(((Math.atan2(y, x) / (Math.PI * 2)) % 1 + 1) % 1 * SPOKES) % SPOKES;
+      need[k] = Math.max(need[k], Math.hypot(x, y) + SPACE_CLEAR);
     }
   }
   const SPREAD = 14;
@@ -212,6 +226,7 @@ export function buildTerrain({ scaleName = P.SITE.use } = {}) {
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx);
   g.computeVertexNormals();
+  cutWellHoles(g, scaleName); // (phase 4: open over the wells' shafts; their stone rings cover the cut)
   // UVs from the plan position (the texture tiles every 4 m, the same whatever the ring spacing).
   const uv = new Float32Array((pos.length / 3) * 2);
   for (let i = 0; i < pos.length / 3; i++) { uv[i * 2] = pos[i * 3] / 4; uv[i * 2 + 1] = pos[i * 3 + 2] / 4; }

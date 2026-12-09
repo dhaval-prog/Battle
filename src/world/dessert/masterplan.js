@@ -41,8 +41,22 @@ export function toWorld([px, py], scale = SCALES[SITE.use]) {
 // Where an item stands, in metres: its fitted place (placement.js, written by tools/dessert/plan-fit.mjs: the
 // drawn place nudged only as far as the labelled sizes need) or else where it is drawn.
 export function placed(item, scaleName = SITE.use) {
-  return PLACEMENT[scaleName]?.[item.id] ?? toWorld(item.px, SCALES[scaleName]);
+  return PLACEMENT_FIXES[scaleName]?.[item.id]?.at ?? PLACEMENT[scaleName]?.[item.id] ?? toWorld(item.px, SCALES[scaleName]);
 }
+// Corrections to the fit, made by a later phase and kept here with the reason (placement.js is written by the
+// fitter, so it is not edited by hand).
+export const PLACEMENT_FIXES = {
+  sheet02: {
+    // Phase 4: the fit had put the Central Courtyard 86% past the site's edge (west of the Courtyard Pair, U22,
+    // which the fit had moved onto the drawn courtyard). It is moved 5.1 m, to the nearest place that is clear
+    // of every building (U22 to the north, BLDG 11 to the east) and keeps the site 60 m wide; the edge bulges
+    // out round it (terrain.js), as it does round the buildings.
+    COURT_C: { at: [-25.5, -12.85], was: [-29.17, -9.37], phase: 4 },
+    // Phase 4: the Courtyard House's court is the open middle of BLDG 05, so it stands where the house does (it
+    // had no fitted place, so it was drawn at its unfitted point, 3.8 m off the house).
+    COURT_B05: { at: [-15.18, -4.2], was: [-11.59, -3.1], phase: 4 },
+  },
+};
 // A lane's centre lines in metres: fitted, or as drawn. Lanes that meet share their meeting point.
 export const PLACEMENT_IDS = new Set(Object.keys(PLACEMENT[SITE.use] ?? {}));
 export function lanePaths(lane, scaleName = SITE.use) {

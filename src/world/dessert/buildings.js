@@ -109,7 +109,7 @@ function woodTexture() {
 }
 
 let _mats = null;
-function materials() {
+export function materials() {
   if (_mats) return _mats;
   const std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, vertexColors: true, ...o });
   const plaster = plasterTexture(), roof = roofTexture(), wood = woodTexture();
