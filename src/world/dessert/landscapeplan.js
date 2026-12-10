@@ -42,8 +42,8 @@ export const VEGETATION = [
   { id: 'V19', kind: 'bush', px: [1960, 820], at: [22.51, -2.09], moved: 2.05 },
   { id: 'V20', kind: 'agave', px: [2030, 1020], at: [26.39, -11.39], moved: 0.85 },
   { id: 'V21', kind: 'shrub', px: [1930, 1060], at: [23.72, -15.36], moved: 2.2 },
-  { id: 'V22', kind: 'bush', px: [1640, 1280], at: [15.35, -24.4], moved: 3.8 },
-  { id: 'V23', kind: 'tufts', px: [1720, 1275], at: [16.32, -23.97], moved: 1.85 },
+  { id: 'V22', kind: 'bush', px: [1640, 1280], at: [15.55, -25.1], moved: 4.3 }, // (0.7 m south: BLDG 16B moved for an alley)
+  { id: 'V23', kind: 'tufts', px: [1720, 1275], at: [16.57, -24.77], moved: 2.63 }, // (0.8 m south: BLDG 16B moved for an alley)
 ];
 
 // 5.4 Small things by the doors and in the open (benches, jars, crates, barrels, a bucket, a scatter of stones),

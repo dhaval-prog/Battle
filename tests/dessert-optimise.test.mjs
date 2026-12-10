@@ -46,7 +46,7 @@ test('an item in a batch is rebuilt on its own, in place, and the batch with it'
 
 test('shadows: everything solid casts; a mark, a rug or a well\'s water does not; a row of sills still does', () => {
   for (const m of meshes(V.root)) {
-    if (!m.userData.ghost && m.castShadow === false) assert.ok(/^(LANE|PERIM|WELLPATH|TERRAIN_GROUND)/.test(m.name) || m.name.startsWith('WELL0') && m.name.endsWith('_LID'), `${m.name} is solid and casts no shadow`);
+    if (!m.userData.ghost && m.castShadow === false) assert.ok(/^(LANE|PERIM|WELLPATH|AL\d|TERRAIN_GROUND)/.test(m.name) || m.name.startsWith('WELL0') && m.name.endsWith('_LID'), `${m.name} is solid and casts no shadow`);
     if (/_mark(_trim)?$|_(water|lining)_trim$/.test(m.name)) assert.equal(m.castShadow, false, m.name);
   }
   // the trunks, walls and roofs cast

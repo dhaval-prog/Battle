@@ -24,6 +24,7 @@ import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { setPace } from './player/locomotion.js';
 import { Enemy } from './ai/enemy.js';
+import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing } from './ai/teams.js';
 import { NavGrid, solidsSampler } from './ai/navgrid.js';
 import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -461,7 +462,7 @@ const DESSERT_MAP = settings.map === 'dessert' && !ROOM_AT_START && !onlineNext;
 setPace(DESSERT_MAP ? 'dessert' : 'standard');
 const OPEN_MAP = DESSERT_MAP; // (built here, open to the sky)
 if (DESSERT_MAP) installDessertFog(); // (before anything is drawn: phase 8 step 5's ground fog, air.js)
-const dessert = DESSERT_MAP ? buildDessert(scene) : null;
+const dessert = DESSERT_MAP ? buildDessert(scene, { scans: FULL ? 'hi' : 'lo', town: settings.dessertSize === 'town' }) : null; // (Low: the half-size photographed textures)
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
 const ROOM_BOUNDS = DESSERT_MAP ? DESSERT.halfW : ROOM.half * ROOM.scale - 0.35, ROOM_TOP = OPEN_MAP ? 40 : ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = OPEN_MAP ? Infinity : ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
@@ -683,7 +684,7 @@ function hideUnseen(any, head, chest) {
   for (const e of all) {
     const model = e.c?.model;
     if (!model) continue;
-    const hide = any && e.root.visible && !seen(head, e.root) && !seen(chest, e.root);
+    const hide = any && e.root.visible && !isMate(e) && !seen(head, e.root) && !seen(chest, e.root);
     if (hide) { model.visible = false; model.userData.fadeHidden = true; if (e.tag) e.tag.visible = false; }
     else if (model.userData.fadeHidden) { model.visible = true; model.userData.fadeHidden = false; }
   }
@@ -955,6 +956,12 @@ Promise.all([
     if (what === 'hand') { play('rollSlap', { volume: 0.55, rate: rand(1.05, 1.2), pos: at, camera, wet: 0.05, echo: 0.02 }); buzz(12); }
     else play('rollSlap', { volume: 0.3, rate: rand(1.1, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 });
   };
+  // A ladder: each rung the boot knocks on the wood and now and then a rung creaks under the weight; stepping on.
+  ctl.onRung = (what) => {
+    const at = hero.root.position, o = { pos: at, camera, wet: 0.08, echo: 0.03 };
+    play('rungStep', { ...o, volume: what === 'step' ? 0.5 : 0.38, rate: rand(0.92, 1.08) });
+    if (what !== 'step' && Math.random() < 0.35) play('creak', { ...o, volume: 0.22, rate: rand(0.85, 1.15) });
+  };
   ctl.ascenders = ascenders; // (filled once the room is in)
   ctl.onAscend = (what) => {
     const at = hero.root.position;
@@ -1008,9 +1015,9 @@ Promise.all([
     solids, home, bounds: ROOM_BOUNDS, keepIn: dessert?.keepIn, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     onShot: enemyShot,
     respawn: enemyDropIn,
-    onDeath: () => toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
+    onDeath: () => teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
   });
-  setEnemyCount(settings.bots);
+  setupBots();
   makeRemote = (id, name, b) => new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b), body: b, load: (gid) => loadGear(loader, gid), plane: () => skyDrop.copy() }, id, name);
   // Helmets and body armour lying around the start (world/gearDrops.js): walk up to one and tap Pick up.
   // Two rings round the start, helmets nearer, armour a little further out.
@@ -1024,7 +1031,11 @@ Promise.all([
   grenades.onExplode = (at) => {
     if (online) online.send({ t: 'boom', at: [at.x, at.y, at.z].map((n) => Math.round(n * 100) / 100) }); // (the server works out who it hurts)
     blast(at);
-    for (const e of enemies) if (!e.dead) { const d = blastDamage(e.chest(_hitV).distanceTo(at)); if (d > 0) e.damage(d, at.clone()); }
+    for (const e of enemies) {
+      if (e.dead || !hurtsMate(e)) continue;
+      const d = blastDamage(e.chest(_hitV).distanceTo(at));
+      if (d > 0 && e.damage(d, at.clone(), meCb)) killed(meCb, e.cb, 'grenade');
+    }
   };
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
   // (With the rifle on the back it comes to the hands first; with no rifle the right hand just throws.)
@@ -1113,7 +1124,8 @@ function setMode(m) {
     if (ctl.reloading === 'prone_reloading') ctl.reloading = null; // (the magazine wasn't changed)
     hero.play(ctl.prone ? 'prone_idle' : 'idle');
     // (Offline every match starts in the plane; online when the match starts or you join one, and after a respawn.)
-    if (online ? dropNext : settings.skyDrop !== false && !ctl.dead) startDrop();
+    if (teamOn()) newTeamMatch(); // (a team match: everyone in again from the start)
+    else if (online ? dropNext : settings.skyDrop !== false && !ctl.dead) startDrop();
     dropNext = false;
     if (isTouch) { goFullscreen(); touch.idle(); }
     else canvas.requestPointerLock?.()?.catch?.(() => {}); // (from the lobby's countdown, not a click: refused, and the first click locks)
@@ -1124,6 +1136,7 @@ function setMode(m) {
     resetInput();
     ctl.cancel();
     if (ctl.sky) endDrop(true);
+    endTeamScreens();
     if (ctl.dead) respawn();
     fitFov();
     hero.root.position.y = 0;
@@ -1220,8 +1233,23 @@ const PEEK_CAM = { side: 0.72, tilt: 0.3 };
 // The one Peek button (Settings: Peek buttons, Joined): flick the finger left or right on it (`dist` px) to lean that
 // way, and it stays leaning; tap it to stand up straight again.
 const PEEK_FLICK = { dist: 22 };
+// The Ladder button (and L): by a ladder's foot it climbs all the way up on its own, by its top all the way
+// down; on the ladder it turns you round (the stick takes over whenever it's pushed). Its label says which way.
+const ladderBtn = document.getElementById('ladderBtn'), ladderLbl = ladderBtn.querySelector('.pk-name');
+let ladderShown = null;
+function updateLadderBtn(dead) {
+  const n = !dead && !paused && mode === 'play' && ctl ? ctl.ladderNear() : null;
+  const text = n ? (n.down ? 'Climb down' : 'Climb up') : null;
+  if (text === ladderShown) return;
+  ladderShown = text;
+  ladderBtn.classList.toggle('show', !!n);
+  if (text) ladderLbl.textContent = text;
+}
+const ladderPress = () => { if (ctl && !ctl.dead && ctl.climbLadder()) { buzz(10); ladderShown = null; } };
+ladderBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); ladderPress(); });
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl || paused) return;
+  if (!keys.has(e.code) && e.code === 'KeyL') ladderPress();
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
   // In the drop only moving, looking and Space (jump out) do anything.
   if (ctl.sky) { if (!keys.has(e.code) && e.code === 'Space') skyAct(); keys.add(e.code); return; }
@@ -1469,10 +1497,12 @@ function scopeFireTick(dt) {
 // Crouch: a tap crouches (or stands up; from lying down, comes up to a crouch); held for a moment,
 // the player lies down (a ring fills round the button while it waits).
 const CROUCH_HOLD = 450; // ms
-let crouchTimer = 0, crouchLong = false;
+let crouchTimer = 0, crouchLong = false, crouchTouch = false; // crouchTouch: the Crouch button held (on a ladder: slide down)
 function crouchDown(btn) {
   crouchLong = false;
   clearTimeout(crouchTimer);
+  crouchTouch = true;
+  if (ctl.busy === 'ladder') return; // (on a ladder: held, it slides down; no lying down)
   if (ctl.prone) return; // (lying down: the tap gets up to a crouch, on lift)
   btn.classList.add('holding');
   crouchTimer = setTimeout(() => {
@@ -1483,6 +1513,7 @@ function crouchDown(btn) {
 }
 function crouchUp(btn, cancelled) {
   clearTimeout(crouchTimer);
+  crouchTouch = false;
   btn.classList.remove('holding');
   if (!crouchLong && !cancelled) ctl.input.crouch = true;
   crouchLong = false;
@@ -1854,7 +1885,8 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
     ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front');
     resetInput();
     document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
-    setTimeout(() => { if (ctl.dead && mode === 'play') deathEl.classList.remove('hidden'); }, 1600);
+    if (teamOn()) setTimeout(() => { if (ctl.dead && mode === 'play' && !teamOver) spectate(1); }, 1600); // (a team match: no coming back; watch a teammate)
+    else setTimeout(() => { if (ctl.dead && mode === 'play') deathEl.classList.remove('hidden'); }, 1600);
     return;
   }
   buzz(40);
@@ -1874,6 +1906,7 @@ const ENEMY_HOMES = DESSERT_MAP ? dessert.homes : [
   { x: 8 * ROOM_K, z: -6 * ROOM_K, facing: Math.atan2(-8, 10), name: 'the right' },
 ];
 function setEnemyCount(n) {
+  if (teamOn()) return setupBots();
   n = online ? 0 : Math.max(0, Math.min(ENEMY_HOMES.length, n | 0)); // (0: None, free roam; online: no CPU soldiers yet)
   if (!makeEnemy) return;
   while (enemies.length > n) scene.remove(enemies.pop().root);
@@ -1888,7 +1921,7 @@ function setEnemyCount(n) {
 }
 // Where the soldiers can walk (ai/navgrid.js): worked out once the map is in place, a little each frame
 // (NAV_BUDGET ms) so nothing stalls; until it's ready they run straight at you, as before.
-let nav = null, navBuild = null;
+let nav = null, navBuild = null, detailT = 0;
 const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
 function startNav() {
   loadMarks.world = performance.now() / 1000;
@@ -1929,7 +1962,9 @@ function stepNav() {
 }
 const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THREE.Vector3();
 function enemyShot(e, from, dir) {
-  sense.gunfire(from, 'e' + enemies.indexOf(e));
+  if (teamOn() && e.target?.bot) { botShot(e, from, dir); return; }
+  if (!isMate(e)) sense.gunfire(from, 'e' + enemies.indexOf(e));
+  const wasDead = ctl.dead;
   const me = hero.root.position, dist = from.distanceTo(me);
   const moving = Math.hypot(ctl.input.moveX, ctl.input.moveY) > 0.15;
   const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (moving ? 0.7 : 1) * (ctl.prone ? 0.55 : ctl.crouched ? 0.8 : 1) * (ctl.rollLow ? 0.3 : 1); // (mid-roll: down low, moving fast)
@@ -1946,10 +1981,243 @@ function enemyShot(e, from, dir) {
   const onMe = hit && t > dist - 0.7;
   if (onMe) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
+    if (!wasDead && ctl.dead && e.cb) killed(e.cb, meCb, 'tommy');
     // (No dust where it hit you: a cartoon "POW!" on your chest, on the side it came from.)
     at = _eHit.copy(hero.root.position).add(_eSide.set(rand(-0.12, 0.12), rand(1.1, 1.4), rand(-0.12, 0.12))).addScaledVector(_eDir, -0.2);
   }
   gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onMe ? 'me' : false });
+  play('gun', { volume: 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
+}
+
+// ---- the team match (Settings > Mode: Team 3v3 / 5v5; ai/teams.js) ---------------------------------------------
+// You and your CPU teammates (Blue) against the CPU enemies (Red), offline. Nobody comes back: the team with
+// someone still standing when the other has nobody left wins.
+const teamOn = () => !online && !!TEAM_SIZES[settings.mode];
+let teamOver = false, spec = null, specI = 0;
+const teamKills = new Map(); // combatant -> kills
+// You, as the soldiers see you and as the match counts you.
+const meCb = {
+  team: 'blue', me: true,
+  get name() { return settings.name || 'You'; }, // (your name from Settings; the results add "(you)")
+  get pos() { return hero.root.position; },
+  get alive() { return !!ctl && !ctl.dead && !ctl.sky; }, // (to be gone for: not in the air)
+  get out() { return !ctl || ctl.dead; }, // (out of the match)
+  get crouched() { return ctl.crouched; }, get prone() { return ctl.prone; },
+  get moving() { return Math.hypot(ctl.input.moveX, ctl.input.moveY) > 0.15; },
+};
+// Your teammates keep loosely near you (ai/enemy.js leader): back towards you past `far` m, until `near`.
+const leaderView = { get pos() { return hero.root.position; }, get alive() { return !!ctl && !ctl.dead && !ctl.sky; }, far: TEAM.follow[0], near: TEAM.follow[1] };
+const NOBODY = { alive: false, pos: new THREE.Vector3() };
+const isMate = (e) => teamOn() && e.team === 'blue';
+const hurtsMate = (e) => !isMate(e) || settings.friendlyFire === true; // (friendly fire off: your shots pass your teammates)
+function botCb(e) {
+  return (e.cb ??= {
+    bot: e,
+    get team() { return e.team; }, get name() { return e.name; },
+    get pos() { return e.root.position; },
+    get alive() { return !e.dead && !e.ctl.sky; },
+    get out() { return e.dead; },
+    get crouched() { return e.ctl.crouched; }, get prone() { return e.ctl.prone; },
+    get moving() { return Math.hypot(e.ctl.input.moveX, e.ctl.input.moveY) > 0.15; },
+  });
+}
+let heroBands = null, heroBandsOf = null;
+function heroBandsSet(team) {
+  if (!hero) return;
+  if (heroBandsOf !== hero) { heroBands = armbands(hero); heroBandsOf = hero; }
+  heroBands.set(team);
+}
+// The soldiers for the mode: Solo (Settings: Enemy soldiers) or the two teams, each with its armbands, call sign
+// and (your teammates) a name tag over the head.
+function setupBots() {
+  if (!makeEnemy) return;
+  if (!teamOn()) {
+    enemyPool.forEach((e, i) => {
+      e.team = null; e.noRespawn = false; e.leader = null; e.lod = 0; e.bands?.set(null);
+      if (e.tag) e.tag.visible = false;
+      if (ENEMY_HOMES[i]) e.o.home = ENEMY_HOMES[i];
+    });
+    heroBandsSet(null);
+    for (let i = enemies.length - 1; i >= 0; i--) if (!ENEMY_HOMES[i]) scene.remove(enemies.pop().root);
+    setEnemyCount(settings.bots);
+    return;
+  }
+  const [nb, nr] = TEAM_SIZES[settings.mode];
+  for (const e of enemies) scene.remove(e.root);
+  enemies.length = 0;
+  for (let i = 0; i < nb + nr; i++) {
+    const e = enemyPool[i] ?? (enemyPool[i] = makeEnemy(ENEMY_HOMES[i % ENEMY_HOMES.length]));
+    const team = i < nb ? 'blue' : 'red';
+    e.o.nav = nav;
+    e.team = team; e.name = NAMES[team][team === 'blue' ? i : i - nb];
+    e.noRespawn = true; e.leader = team === 'blue' ? leaderView : null;
+    (e.bands ??= armbands(e.c)).set(team);
+    if (team === 'blue' && e.tagName !== e.name) {
+      if (e.tag) e.root.remove(e.tag);
+      e.tag = teamTag(e.name, TEAMS.blue.css); e.tagName = e.name; e.root.add(e.tag);
+    }
+    if (e.tag) e.tag.visible = team === 'blue';
+    botCb(e);
+    enemies.push(e);
+    scene.add(e.root);
+  }
+  teamHomes();
+  for (const e of enemies) { e.spawn(); e.target = null; e.pickT = 0; }
+  heroBandsSet('blue');
+  warmSoon();
+}
+// Each side's start (Settings: Team start, Own side): Blue round where you start, Red round the far soldiers'
+// home, a few metres apart, facing the other side.
+function teamHomes() {
+  const base = { blue: SPAWN, red: ENEMY_HOMES[0] }, n = { blue: 0, red: 0 };
+  for (const e of enemies) {
+    const b = base[e.team], o = base[e.team === 'blue' ? 'red' : 'blue'], i = n[e.team]++;
+    const [x, z] = freeSpot(() => { const a = i * 1.9 + rand(-0.3, 0.3), r = 2.5 + i * 0.9 + rand(0, 1); return [b.x + Math.sin(a) * r, b.z + Math.cos(a) * r]; }, 0.8);
+    e.o.home = { x, z, facing: Math.atan2(o.x - x, o.z - z), name: `the ${TEAMS[e.team].name} side` };
+  }
+}
+// A new team match: everyone whole, back at the start, the plane (or each side at its start).
+function newTeamMatch() {
+  endTeamScreens();
+  teamOver = false;
+  teamKills.clear();
+  feedEl.replaceChildren();
+  if (ctl.sky) endDrop(true);
+  placeAt([SPAWN.x, SPAWN.z]);
+  sense.reset();
+  setupBots();
+  if (settings.teamStart !== 'sides' && skyDropOn()) startDrop();
+  else {
+    const r = ENEMY_HOMES[0];
+    hero.root.rotation.y = ctl.facing = Math.atan2(r.x - SPAWN.x, r.z - SPAWN.z);
+    yaw = ctl.facing + Math.PI;
+  }
+  const [nb, nr] = TEAM_SIZES[settings.mode];
+  toast(`Team ${nb + 1}v${nr}: you and ${nb} teammates (Blue) against ${nr} (Red). Nobody comes back: the last team standing wins.`, 5000);
+}
+// The mode changed in Settings while playing.
+function newTeamOrSolo() {
+  if (teamOn()) { newTeamMatch(); return; }
+  endTeamScreens();
+  teamOver = false;
+  if (ctl.dead) respawn();
+}
+const teamHudEl = document.getElementById('teamHud'), feedEl = document.getElementById('killFeed'), specEl = document.getElementById('specBar');
+const teamOut = { blue: teamHudEl.querySelector('[data-t="blue"]'), red: teamHudEl.querySelector('[data-t="red"]') };
+function endTeamScreens() {
+  teamHudEl.classList.add('hidden');
+  specEl.classList.add('hidden');
+  spec = null;
+  document.getElementById('results')?.remove();
+}
+// A kill, for the feed and the table (a teammate killed doesn't count).
+function killed(by, who, how) {
+  if (!teamOn() || !by || !who) return;
+  if (by !== who && by.team !== who.team) teamKills.set(by, (teamKills.get(by) ?? 0) + 1);
+  const row = document.createElement('div'), a = document.createElement('b'), m = document.createElement('span'), b = document.createElement('b');
+  a.textContent = by.name; a.style.color = TEAMS[by.team].css;
+  m.textContent = how === 'grenade' ? ' ✸ ' : ' ▸ ';
+  b.textContent = who.name; b.style.color = TEAMS[who.team].css;
+  row.append(a, m, b);
+  feedEl.prepend(row);
+  while (feedEl.children.length > 4) feedEl.lastChild.remove();
+  setTimeout(() => row.classList.add('gone'), 5000);
+  setTimeout(() => row.remove(), 5600);
+}
+// Watch a teammate still standing once you're out (Next: the next one).
+function spectate(step) {
+  const mates = enemies.filter((e) => e.team === 'blue' && !e.dead);
+  if (!mates.length) { spec = null; specEl.classList.add('hidden'); return; }
+  specI = (((specI + step) % mates.length) + mates.length) % mates.length;
+  const was = spec;
+  spec = mates[specI];
+  if (spec !== was) specCam.copy(camera.position);
+  specEl.querySelector('b').textContent = spec.name;
+  specEl.classList.remove('hidden');
+  document.exitPointerLock?.();
+}
+specEl.querySelector('button').addEventListener('click', (ev) => { ev.stopPropagation(); spectate(1); });
+const specCam = new THREE.Vector3(), _sl = new THREE.Vector3(), _sd = new THREE.Vector3(), _sw = new THREE.Vector3();
+function spectateCamera(dt) {
+  const p = spec.root.position, f = spec.ctl.facing;
+  _sl.set(p.x, p.y + 1.5, p.z);
+  _sw.set(p.x - Math.sin(f) * 3.4, p.y + 2.3, p.z - Math.cos(f) * 3.4);
+  _sd.subVectors(_sw, _sl);
+  const len = _sd.length();
+  _sd.divideScalar(len);
+  _sw.copy(_sl).addScaledVector(_sd, Math.max(0.6, Math.min(len, solids.ray(_sl, _sd, len, 'cam') - 0.25))); // (walls bring it in)
+  specCam.lerp(_sw, 1 - Math.exp(-6 * dt));
+  camera.position.copy(specCam);
+  camera.lookAt(_sl);
+}
+// Every frame of a team match: each soldier picks who to go for, then moves; the count and the end.
+function updateTeams(dt) {
+  const play = mode === 'play' && !teamOver;
+  const all = [meCb, ...enemies.map((e) => e.cb)];
+  for (const e of enemies) {
+    if (!e.dead && !e.ctl.sky) {
+      e.pickT -= dt;
+      if (e.pickT <= 0 || !e.target?.alive) {
+        e.pickT = TEAM.pick * rand(0.8, 1.2);
+        const grudge = e.hitBy && e.hitByT < TEAM.grudge && e.hitBy.team !== e.team ? e.hitBy : null;
+        e.target = pickTarget(solids, e.root.position, all.filter((c) => c.team !== e.team), grudge, e.ctl.crouched);
+      }
+    }
+    // Far from the camera: animated less often and no shadow.
+    const d = camera.position.distanceTo(e.root.position);
+    e.lod = d > TEAM.far[1] ? 2 : d > TEAM.far[0] ? 1 : 0;
+    const cast = e.lod === 0;
+    if (e._cast !== cast) { e._cast = cast; e.c.model.traverse((o) => { if (o.isMesh) { o.userData.cast0 ??= o.castShadow; o.castShadow = cast && o.userData.cast0; } }); }
+    if (e.tag) e.tag.visible = e.team === 'blue' && !e.dead;
+    e.update(dt, e.target?.alive ? e.target : NOBODY, play);
+  }
+  if (spec?.dead) spectate(1); // (the one you were watching is out: the next)
+  if (!play) return;
+  const { left, winner } = standing(all);
+  teamHudEl.classList.remove('hidden');
+  for (const t of ['blue', 'red']) { const v = String(left[t]); if (teamOut[t].textContent !== v) teamOut[t].textContent = v; }
+  if (winner) endTeamMatch(winner, all);
+}
+function endTeamMatch(winner, all) {
+  teamOver = true;
+  const standingNow = all.filter((c) => !c.out && c.team === winner);
+  const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, team: c.team, out: c.out }))
+    .sort((a, b) => b.kills - a.kills || (a.team === winner ? -1 : 0) - (b.team === winner ? -1 : 0));
+  const title = winner === 'none' ? 'Nobody left standing' : winner === 'blue' ? 'Blue team wins!' : 'Red team wins';
+  const who = standingNow.length === 1 ? `Last one standing: ${standingNow[0].name}` : standingNow.length ? `${standingNow.length} left standing: ${standingNow.map((c) => c.name).join(', ')}` : '';
+  const note = [who, winner === 'blue' ? 'Your team won.' : winner === 'red' ? 'Your team lost.' : ''].filter(Boolean).join(' · ');
+  setTimeout(() => {
+    if (!teamOver || mode !== 'play') return;
+    resetInput();
+    document.exitPointerLock?.();
+    teamHudEl.classList.add('hidden');
+    specEl.classList.add('hidden');
+    showResults({ title, note, rows, teams: TEAMS, onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+  }, 1800);
+}
+// A CPU soldier's shot at another (a team match): rolled for a hit as at you; a hit takes 9-13 hp off it.
+const _bt = new THREE.Vector3();
+function botShot(e, from, dir) {
+  const tg = e.target, foe = tg.bot;
+  if (e.team !== 'blue') sense.gunfire(from, 'e' + enemies.indexOf(e));
+  const dist = from.distanceTo(foe.chest(_bt));
+  const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (tg.moving ? 0.7 : 1) * (tg.prone ? 0.55 : tg.crouched ? 0.8 : 1);
+  const hit = mode === 'play' && !teamOver && Math.random() < chance;
+  _eDir.copy(dir);
+  if (!hit) {
+    _eSide.crossVectors(_eDir, UP_V).normalize();
+    _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
+  }
+  let t = solids.ray(from, _eDir, 300, 'shot');
+  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
+  if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
+  let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
+  const onIt = hit && t > dist - 0.7 && !foe.dead;
+  if (onIt) {
+    at = foe.chest(_eHit);
+    if (foe.damage(rand(9, 13), from.clone(), e.cb)) killed(e.cb, foe.cb, 'tommy');
+  }
+  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onIt });
   play('gun', { volume: 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
 }
 
@@ -2038,6 +2306,10 @@ function toggleHolster() {
 let skyCam = 0; // how much further back the camera is in the drop (eased)
 let rollDip = 0; // a roll's hardest contacts: the camera dips a little (and comes back)
 let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
+// On a ladder the camera comes in closer behind (LADDER_CAM.in m), nearer the middle, and turns gently round behind
+// the climber, still free to look round (estimated values, chosen to look right).
+const LADDER_CAM = { in: 0.55, side: 0.6, turn: 1.6, up: -0.1, down: 0.25 }; // (pitch: + looks down)
+let ladderCam = 0; // 0..1: on a ladder
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 const DODGE_CAM = { back: 1.5, up: -0.75 }; // m (down: the body is low, so the view looks lower to keep it in the middle)
 const skyBtn = document.getElementById('skyBtn');
@@ -2087,7 +2359,7 @@ const skyDropOn = () => !online && settings.skyDrop !== false;
 // A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
 // run, unless it's already flying) and it jumps out a moment later, skydives, lands in a roll and runs for a gun.
 // Where a CPU soldier comes down: round the middle, clear of the furniture (with room for the gun it lands near).
-const landingSpot = () => freeSpot(() => { const a = Math.random() * Math.PI * 2, r = OPEN_MAP ? 3 + Math.random() * 22 : (3 + Math.random() * 6) * ROOM_K; return OPEN_MAP ? [Math.sin(a) * r, Math.cos(a) * r] : [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r]; }, 3);
+const landingSpot = () => freeSpot(() => { const a = Math.random() * Math.PI * 2, r = OPEN_MAP ? 3 + Math.random() * 22 * (DESSERT_MAP ? DESSERT.halfW / 30 : 1) : (3 + Math.random() * 6) * ROOM_K; return OPEN_MAP ? [Math.sin(a) * r, Math.cos(a) * r] : [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r]; }, 3);
 function enemyDropIn(e) {
   if (!skyDropOn() || ctl?.sky) { e.spawn(); return; } // (no drop; or you're in it yourself: back at its house)
   if (!skyDrop.flying || skyDrop.done) skyDrop.start(0, 0, ROOM_BOUNDS + 0.3, PLANE_RUN);
@@ -2592,6 +2864,7 @@ function updatePlay(dt) {
   inp.walk = keys.has('AltLeft') || keys.has('AltRight');
   inp.jumpHeld = keys.has('Space') || jumpTouch;
   inp.jetHeld = keys.has('KeyF') || jetTouch;
+  inp.crouchHeld = keys.has('KeyC') || keys.has('ControlLeft') || crouchTouch; // (on a ladder: slide down)
   inp.peek = peek;
   if (bench?.running) driveBench(dt, inp);
   if (ctl.sky) updateDrop(dt);
@@ -2640,7 +2913,8 @@ function updatePlay(dt) {
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
   { const hk = ctl.move?.kind === 'hang' || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back; // lying down: a little further back, to see over the body
+  { const lk = ctl.move?.kind === 'ladder' && ctl.move.phase !== 'off'; ladderCam += ((lk ? 1 : 0) - ladderCam) * (1 - Math.exp(-(lk ? 4 : 2.5) * dt)); }
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back - ladderCam * LADDER_CAM.in; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -2662,7 +2936,7 @@ function updatePlay(dt) {
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += ((CAM.side + aim * 0.3) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * 0.3) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) * (1 - LADDER_CAM.side * ladderCam) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
@@ -2730,6 +3004,9 @@ function updatePlay(dt) {
   const swapTo = hero.backGun?.userData.gun === 'pistol' ? 'Pistol' : 'Thompson';
   if (swapLbl && swapLbl.textContent !== swapTo) swapLbl.textContent = swapTo;
   gearDrops?.update(vitals.hp <= 0);
+  // Ladders: walking into one climbs it unless Settings > Ladders is Button only; the Ladder button shows by one.
+  ctl.autoLadder = settings.autoLadder !== false;
+  updateLadderBtn(vitals.hp <= 0);
   // The jetpack: flames and roar while it thrusts, and its fuel gauge while it's worn.
   const pack = gearDrops?.worn.jetpack?.mesh;
   ctl.jetpack = !!pack;
@@ -2811,14 +3088,15 @@ function fire(inp) {
   if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
   const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
   let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
-  for (const e of enemies) { const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
+  for (const e of enemies) { if (!hurtsMate(e)) continue; const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
   for (const r of remotes.values()) { const h = r.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
   if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
   // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
   let onLand = null;
   if (!online && eh) {
     const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
-    const kill = who.damage(amount, muzzlePos.clone());
+    const kill = who.damage(amount, muzzlePos.clone(), meCb);
+    if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
     const at = hit.clone(), dir = shotDir.clone();
     onLand = () => hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
     hitMark(1, { head, kill });
@@ -3252,7 +3530,7 @@ function tick(dt, render = true) {
   hitFx.update(dt, camera);
   if (mode === 'play' && hero) {
     senseSrc.length = 0;
-    enemies.forEach((e, i) => senseSrc.push({ key: 'e' + i, pos: e.root.position, dead: e.dead }));
+    enemies.forEach((e, i) => { if (!isMate(e)) senseSrc.push({ key: 'e' + i, pos: e.root.position, dead: e.dead }); });
     for (const [id, r] of remotes) senseSrc.push({ key: 'r' + id, pos: r.root.position, dead: !!r.dead });
     sense.update(dt, senseSrc, hero.root.position);
   }
@@ -3276,6 +3554,12 @@ function tick(dt, render = true) {
       yaw += wrapAngle(ctl.facing - Math.PI - yaw) * e;
       pitch += ((am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
     }
+    const lm = ctl?.move?.kind === 'ladder' && ctl.move.phase === 'on' && !freeLook ? ctl.move : null;
+    if (lm) { // (on a ladder: round behind the climber, gently)
+      const e = 1 - Math.exp(-LADDER_CAM.turn * dt);
+      yaw += wrapAngle(Math.atan2(lm.l.dir.x, lm.l.dir.z) - Math.PI - yaw) * e * 0.5;
+      pitch += (((lm.auto ?? 0) < 0 ? LADDER_CAM.down : LADDER_CAM.up) - pitch) * e * 0.15; // (a little up the ladder, or down it going down)
+    }
     const hm = ctl?.move?.kind === 'hang' || ctl?.move?.kind === 'wall' ? ctl.move : null;
     if (hm) {
       const e = 1 - Math.exp(-HANG_CAM.turn * dt);
@@ -3296,16 +3580,20 @@ function tick(dt, render = true) {
       orbit.update();
     }
     hero.update(dt);
-    if (enemies.length) {
+    if (teamOn() && enemies.length) updateTeams(dt);
+    else if (enemies.length) {
       const ip = ctl.input;
-      enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead && !ctl.sky; // (they don't go for you in the air) enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
+      enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead && !ctl.sky; // (they don't go for you in the air)
+      enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
       enemyView.moving = Math.hypot(ip.moveX, ip.moveY) > 0.15;
       for (const e of enemies) e.update(dt, enemyView, mode === 'play'); // (they drop in too: ai/enemy.js)
     }
     if (online) updateOnline(dt);
     if (navBuild) stepNav();
+    if (dessert && (detailT -= dt) <= 0) { detailT = 0.4; dessert.detail(camera.position); } // (the town: near detail only)
     if (mode === 'play') placeCamera();
-    field.follow(hero.root.position);
+    if (spec && mode === 'play') spectateCamera(dt);
+    field.follow(spec ? spec.root.position : hero.root.position);
     fill.target.position.copy(hero.root.position);
     const h = hero.root.position.y;
     const gy = solids.groundAt(hero.root.position.x, hero.root.position.z, h + 0.3); // (hills, floors)
@@ -3331,6 +3619,7 @@ createSettingsMenu({
   resolution: { options: resolutionOptions, apply: applyResolution },
   onPeekMode: () => { peek = 0; },
   onBots: (n) => setEnemyCount(n),
+  onTeam: () => { setupBots(); if (mode === 'play' && !online) newTeamOrSolo(); },
   onOpen: () => {
     document.exitPointerLock?.();
     if (ctl) resetInput();
@@ -3338,4 +3627,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

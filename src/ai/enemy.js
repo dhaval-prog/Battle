@@ -62,11 +62,16 @@ export class Enemy {
     this.ctl.vitals = this.ammo;
     this.hp = ENEMY_HP;
     this.yaw = 0; // where it looks (a character yaw)
+    this.followOff = new THREE.Vector3(rand(-3, 3), 0, rand(-3, 3));
     this.goal = new THREE.Vector3();
     this.lastSeen = new THREE.Vector3();
     this.drop = null; // in the drop: { at (s into the plane's run it jumps), x, z (where it heads) }
     this.loot = null; // landed with nothing: { x, z, model } the gun on the ground it goes for
     this.ctl.onSky = (what) => { if (what === 'landed') this._landed(); };
+    // A team match (main.js, ai/teams.js): its side, its name, whoever hit it last (by: the shooter, for a few
+    // seconds), no coming back once killed, and a leader (you) it keeps loosely near.
+    this.team = null; this.name = 'Enemy'; this.noRespawn = false; this.leader = null; this.hitBy = null; this.hitByT = 0;
+    this.lod = 0; this._animN = 0; this._animDt = 0; // (far away: animated every lod+1 frames)
     this.spawn();
   }
 
@@ -109,6 +114,7 @@ export class Enemy {
     this.duckT = 0; // s ducked after a hit while peeking
     this.coverAgain = 0; // s before it looks for cover again
     this.hitT = 0; // s since it was last hit
+    this.hitBy = null; this.following = false;
   }
 
   // The start of a match: into the plane (o.skyDrop), with nothing in its hands; it jumps out `at` s into the
@@ -164,10 +170,11 @@ export class Enemy {
   }
 
   // Took damage (from: where it came from). Returns true if that killed it.
-  damage(amount, from = null) {
+  damage(amount, from = null, by = null) {
     if (this.dead) return false;
     this.hp -= amount;
     this.hitT = 0;
+    if (by) { this.hitBy = by; this.hitByT = 0; }
     if (this.peekT > 0) this.duckT = COVER.duck;
     if (from) {
       this.lastSeen.copy(from); this.know = 2.5; this.alerted = 2; // it turns to the shooter
@@ -208,7 +215,7 @@ export class Enemy {
     Object.assign(inp, { moveX: 0, moveY: 0, aim: false, fire: false, sprint: false, walk: false, jump: false });
     if (ctl.dead) {
       this.deadT += dt;
-      if (this.deadT > RESPAWN && active) { if (this.o.respawn) this.o.respawn(this); else this.spawn(); } // (main.js: in by the plane)
+      if (this.deadT > RESPAWN && active && !this.noRespawn) { if (this.o.respawn) this.o.respawn(this); else this.spawn(); } // (main.js: in by the plane)
     } else if (ctl.sky) this._skyThink(dt);
     else if (this.loot) {
       // Landed with nothing: run to the gun and pick it up.
@@ -225,7 +232,10 @@ export class Enemy {
       _d.copy(this._aimAt).sub(_m).normalize();
       this.o.onShot?.(this, _m, _d);
     }
-    this.c.update(dt);
+    this.hitByT += dt;
+    // (Far from the camera, animated every 2nd or 3rd frame with the time saved up.)
+    this._animDt += dt;
+    if (++this._animN > this.lod) { this.c.update(this._animDt); this._animDt = 0; this._animN = 0; }
   }
 
   // In the drop: seated in the plane until its moment, then out; falling, it turns and dives towards its spot,
@@ -334,6 +344,14 @@ export class Enemy {
     this.c.aimDir = null;
     this._crouch(false);
     this.goal.copy(this._los ? player.pos : this.lastSeen);
+    // A teammate strays no further than a set distance from you: out of sight of the enemy, it comes back
+    // towards you (until it's close again).
+    const L = this.leader;
+    if (L?.alive && !this._los) {
+      const ld = Math.hypot(L.pos.x - p.x, L.pos.z - p.z);
+      if (ld > L.far) this.following = true; else if (ld < L.near) this.following = false;
+      if (this.following) this.goal.set(L.pos.x + this.followOff.x, L.pos.y, L.pos.z + this.followOff.z);
+    } else this.following = false;
     const gx = this.goal.x - p.x, gz = this.goal.z - p.z, gd = Math.hypot(gx, gz);
     if (this.alerted > 0 && !this._los) { this.yaw = Math.atan2(gx, gz); inp.aim = true; return; }
     if (gd < 2) { this.yaw = Math.atan2(gx, gz); return; } // there, and you're not: look round

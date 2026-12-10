@@ -3,7 +3,7 @@
 import { settings, saveSettings, SCOPE_MATCH, cleanName } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
-export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolution } = {}) {
+export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam, resolution } = {}) {
   const btn = document.getElementById('settingsBtn');
   const sheet = document.getElementById('settings');
   const opts = sheet.querySelectorAll('[data-graphics]');
@@ -86,6 +86,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
   };
   toggle('btnlook', 'buttonLook'); // turning the camera with a finger that holds a button
   toggle('lookaccel', 'lookAccel'); // quick flicks turn further (ui/touchmath.js)
+  toggle('autoladder', 'autoLadder'); // walking into a ladder climbs it (player/controller.js autoLadder)
   const lsens = sheet.querySelector('#lookSens'), lsensVal = sheet.querySelector('#lookSensVal');
   const showLook = () => { lsens.value = Math.round(settings.lookSens * 100); lsensVal.textContent = `${lsens.value}%`; };
   showLook();
@@ -100,11 +101,30 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
     settings.map = o.dataset.map; saveSettings(); markMap();
     setTimeout(() => location.reload(), 150);
   });
+  // Dessert size: the village, or the town round it (world/dessert/town.js; built at load: the page loads again).
+  const sizes = sheet.querySelectorAll('[data-dsize]');
+  const markSize = () => sizes.forEach((o) => o.classList.toggle('active', o.dataset.dsize === settings.dessertSize));
+  markSize();
+  for (const o of sizes) o.addEventListener('click', () => {
+    if (o.dataset.dsize === settings.dessertSize) return;
+    settings.dessertSize = o.dataset.dsize; saveSettings(); markSize();
+    if (settings.map === 'dessert') setTimeout(() => location.reload(), 150);
+  });
   // Enemy soldiers: how many come for you (applied straight away).
   const bots = sheet.querySelectorAll('[data-bots]');
   const markBots = () => bots.forEach((o) => o.classList.toggle('active', Number(o.dataset.bots) === settings.bots));
   markBots();
   for (const o of bots) o.addEventListener('click', () => { settings.bots = Number(o.dataset.bots); saveSettings(); markBots(); onBots?.(settings.bots); });
+  // Mode (Solo, Team 3v3, Team 5v5), how a team match starts, friendly fire (ai/teams.js).
+  const pick = (attr, key, after) => {
+    const btns = sheet.querySelectorAll(`[data-${attr}]`);
+    const mark = () => btns.forEach((o) => o.classList.toggle('active', o.dataset[attr] === settings[key]));
+    mark();
+    for (const o of btns) o.addEventListener('click', () => { if (settings[key] === o.dataset[attr]) return; settings[key] = o.dataset[attr]; saveSettings(); mark(); after?.(); });
+  };
+  pick('gamemode', 'mode', () => onTeam?.());
+  pick('teamstart', 'teamStart');
+  toggle('ff', 'friendlyFire');
   // Peek: tap on / tap off, or lean only while held.
   const peeks = sheet.querySelectorAll('[data-peek]');
   const markPeek = () => peeks.forEach((o) => o.classList.toggle('active', o.dataset.peek === settings.peekMode));

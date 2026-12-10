@@ -12,9 +12,10 @@
 import * as THREE from 'three';
 import * as P from './masterplan.js';
 import { cutWellHoles } from './holes.js';
+import { townOn } from './town.js';
 
 export const BASE = 2.8; // the base's thickness under the ground (m): sheets 04-07
-const RINGS = 64; // ground rings from the middle to the edge
+const RINGS_VILLAGE = 64; // ground rings from the middle to the edge (the town: 1.5x, its rings 1.33x as far apart)
 const SPOKES = 400; // round the edge (about 0.45 m apart)
 const EDGE_IN = 0.6; // how far inside the edge you are kept (m)
 
@@ -104,7 +105,7 @@ function levelMask(scaleName) {
     ...P.BUILDINGS.map((b) => ({ at: P.placed(b, scaleName), rot: b.rot, w: b.w, d: b.d, pad: 1.0, ease: 2.5 })),
     ...P.SPACES.filter((s) => s.id !== 'COURT_B05').map((s) => ({ at: P.placed(s, scaleName), rot: s.rot, w: s.w, d: s.d, pad: 0.3, ease: 2.0 })),
   ].map((r) => ({ ...r, c: Math.cos((-r.rot * Math.PI) / 180), s: Math.sin((-r.rot * Math.PI) / 180) }));
-  const lanes = P.LANES.flatMap((l) => P.lanePaths(l, scaleName).map((p) => ({ pts: p, half: l.width[1] / 2 + 0.3 })));
+  const lanes = [...P.LANES, ...P.ALLEYS].flatMap((l) => P.lanePaths(l, scaleName).map((p) => ({ pts: p, half: l.width[1] / 2 + 0.3 })));
   const wells = P.WELLS.map((w) => ({ at: P.toWorld(w.px, P.SCALES[scaleName]), r: w.dia / 2 + 1.2 }));
   return (x, y) => {
     let m = 1;
@@ -199,6 +200,7 @@ export function buildTerrain({ scaleName = P.SITE.use } = {}) {
   };
 
   // The ground: rings out to the edge.
+  const RINGS = townOn() ? Math.round(RINGS_VILLAGE * 1.5) : RINGS_VILLAGE;
   const pos = [], col = [], idx = [];
   const tint = new THREE.Color(), dark = new THREE.Color(0xb59b70), light = new THREE.Color(0xfff6e4);
   const vert = (x, y) => {
