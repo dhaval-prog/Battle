@@ -25,18 +25,19 @@ import { GRADE, lightFor } from './grade.js';
 
 export const SKY = {
   // the atmosphere (Sky.js): dusty air (high turbidity, strong forward Mie glow round the sun)
-  turbidity: 4.2,
-  rayleigh: 2.4,
-  mieCoefficient: 0.005,
-  mieDirectionalG: 0.84,
+  // late afternoon: a pale, warm, hazy sky (little blue: low Rayleigh, dusty high turbidity)
+  turbidity: 9,
+  rayleigh: 0.85,
+  mieCoefficient: 0.007,
+  mieDirectionalG: 0.8,
   exposure: 0.5,      // the sky's brightness, as light (graded on screen with everything else)
-  clouds: { coverage: 0.3, density: 0.32, scale: 0.00013, elevation: 0.9 }, // thin, high, sparse
+  clouds: { coverage: 0.14, density: 0.16, scale: 0.00013, elevation: 0.9 }, // very faint, high, sparse
   // the haze: its colour (a screen colour: the fog and the sky's horizon band), how thick it is, and how far up
   // the sky the band reaches (as the sine of the elevation)
-  haze: { color: 0xe3d4ba, density: 0.0055, top: 0.16, power: 1.6 }, // (color: the screen colour the far haze ends as)
+  haze: { color: 0xebe2c4, density: 0.0058, top: 0.85, power: 0.75 }, // (color: the screen colour the far haze ends as)
   // the light from the sky: how strong, and the fill light (look.js LIGHT.sky) turned down to make room for it
-  environment: 0.2,
-  fill: 0.45,
+  environment: 0.15,
+  fill: 0.55,
   cube: 512, // the sky's cube (pixels a side)
 };
 

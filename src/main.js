@@ -835,6 +835,8 @@ if (DESSERT_MAP) applyDessertLight(field, scene, renderer);
 // pass grades a buffer of light; otherwise each material grades itself).
 if (DESSERT_MAP) { applyDessertGrade(renderer); addDessertVignette(renderer.domElement); }
 if (DESSERT_MAP) applyDessertSky(scene, renderer, sunDirection(), { fill: field.hemi, post: !!composer });
+// (the Dessert's afternoon: a bright, hazy sky round a low sun; bloom kept gentle, so nothing glows)
+if (DESSERT_MAP && bloomPass) Object.assign(bloomPass, { strength: 0.25, threshold: 1.8 });
 // phase 8 step 5 (air.js): ground fog in the fog code (every setting); on High, light shafts after the ambient
 // occlusion, from its depth and the sun's shadow map (on and off with it)
 if (DESSERT_MAP && composer && aoPass) {

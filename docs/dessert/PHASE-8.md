@@ -357,4 +357,4 @@ Step 6 (wind sway, blowing sand, birds and a dust-storm weather in `wind.js`) wa
 
 ## Phase 8: done
 
-All six steps of the realism roadmap are in: sky and haze, tone and grade, sand, mud and wet ground, the air, and the birds (the wind and weather of step 6 were later taken out).
+All six steps of the realism roadmap are in: sky and haze, tone and grade, sand, mud and wet ground, the air, and the birds (the wind and weather of step 6 were later taken out). The light is now a late afternoon: see `CHANGES-1.md`.
