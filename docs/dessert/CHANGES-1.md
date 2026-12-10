@@ -60,3 +60,36 @@ Previews (`docs/dessert/previews/afternoon-*.jpg`, before | after):
 - The animations slow down with the pace. Each clip's playback rate is its pace divided by the pace the clip was made for, times the gun share. The stride stays the same length and the feet don't slide.
 - At the same stick input, the cadence drops by the same share as the speed: walk 0.82, run 0.81, sprint 0.74 of the room's.
 - Test: `tests/locomotion.test.mjs`, "the Dessert's paces".
+
+## 6. Every building can be gone into and up
+
+A new module, `src/world/dessert/interior.js` (`interiorise(design)`, run at the end of `design()` in architecture.js), adds the insides. `buildings.js` builds them into a new `INTERIOR` component, beside each building's other components. No footprint, height or wall moved. Every value is an estimate *(est.)*.
+
+- **Doors:** every door and gate is open. Its leaves are swung back into the room against the reveal (seen only), with the step and lintel as before.
+- **Doorways between blocks:** 0.9 x 2.1 m, added wherever a block had no door of its own, until every room is reached. 20 in all. A window or slit in that stretch of the wall gives way to the doorway.
+- **Roof-top blocks:** a door is added to any raised block on a roof that had none and is tall enough to walk into.
+- **Upper floors:** the two-storey blocks get a 0.2 m slab at each storey (B01, B02, B03, B19, U08, U14, U19). The upper doors and balconies are now reached from inside.
+- **Ways up:** every storey of every roofed room gets one, and the last goes onto the roof.
+  - **A straight stair** along a wall where the room is long enough: 0.9 m wide, rises of 0.22 m or less, 0.27 m treads, a 0.75 m landing at the top, and a rail. The upper slab is cut away over the flight, leaving 2 m of headroom. 6 stairs.
+  - **Otherwise a wooden ladder** up the wall, through a 0.9 x 1.0 m hatch (0.7 x 0.75 m in a room under 1.7 m), off at the top beside the hatch. The rails stand 0.9 m above the roof. They are climbed with the controller's ladder climbing (`dessert.ladders()` goes into `solids.ladders` in main.js). 52 ladders.
+  - **Placement:** each way up is kept clear of the doors (1 m in front), of what stands on the roof (raised blocks, huts and the ground in front of their doors, jars, vents), and of the hole below it. Walls of its own are preferred, and walls with windows avoided.
+- **Not given a way up of their own:**
+  - small annexes and same-height wings whose roofs are reached from the main roof next to them: B16B store, B20, U01, U07 front and notch, U11, U22;
+  - the 1.2 m shed U06;
+  - U13, whose roof is filled by its raised block;
+  - B19's turret above its first floor;
+  - B06's raised wall.
+  The ground-level rooms of all of these can still be walked into.
+- **Tests:** `tests/dessert-interior.test.mjs` uses the game's own `Solids`:
+  - every door and doorway can be walked through;
+  - every stair can be walked up, a step at a time, to its floor or roof;
+  - every ladder has its foot on the floor, an open hatch above it, a floor where it lets you off, and the wall behind it;
+  - 36 of 42 buildings have a way onto the roof, and every upper floor has a way up to it.
+- **Two problems the walk tests found and fixed:**
+  - a 2 cm seam between the top step and the slab, which you dropped through;
+  - stairs steeper than the body can climb (0.26 m rises caught the body on the riser two steps up).
+- **Test and budget changes:**
+  - The phase 6 "no geometry changed" check now leaves the buildings out, since they were rebuilt on purpose.
+  - The triangle budget rises from 320 k to 380 k.
+
+Previews: `docs/dessert/previews/inside-roofs.jpg` (hatches and ladders on the roofs) and `inside-ladder.jpg` (a ladder up to its hatch, inside).

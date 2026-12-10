@@ -16,7 +16,7 @@ import * as P from './masterplan.js';
 import { design, sideLine, SIDES } from './architecture.js';
 
 const GRID = 1.4; // wall faces are also cut every GRID metres along, so the unevenness shows
-const COMPONENTS = ['WALLS', 'ROOF', 'PARAPET', 'DOORS', 'WINDOWS', 'STAIRS', 'DETAILS'];
+const COMPONENTS = ['WALLS', 'ROOF', 'PARAPET', 'DOORS', 'WINDOWS', 'STAIRS', 'DETAILS', 'INTERIOR'];
 
 function hash(ix, iy, iz, seed) {
   let h = (ix * 374761393 + iy * 668265263 + iz * 2147483647 + seed * 1442695041) | 0;
@@ -238,6 +238,26 @@ function lathe(points, segs, x, y, z) {
   return g;
 }
 
+// A slab (rect [x0, x1, y0, y1], from z0 to z1) with rectangular holes cut out: boxes in strips between the holes'
+// edges.
+function slabBoxes(rect, holes, z0, z1) {
+  const hs = holes.map((h) => [Math.max(h[0], rect[0]), Math.min(h[1], rect[1]), Math.max(h[2], rect[2]), Math.min(h[3], rect[3])]).filter((h) => h[1] > h[0] + 1e-3 && h[3] > h[2] + 1e-3);
+  if (!hs.length) return [boxGeo(rect[0], rect[1], rect[2], rect[3], z0, z1)].filter(Boolean);
+  const ys = [...new Set([rect[2], rect[3], ...hs.flatMap((h) => [h[2], h[3]])])].sort((a, c) => a - c);
+  const xs = [...new Set([rect[0], rect[1], ...hs.flatMap((h) => [h[0], h[1]])])].sort((a, c) => a - c);
+  const out = [];
+  for (let j = 0; j < ys.length - 1; j++) {
+    const ym = (ys[j] + ys[j + 1]) / 2;
+    let run = null;
+    for (let i = 0; i < xs.length - 1; i++) {
+      const xm = (xs[i] + xs[i + 1]) / 2, solid = !hs.some((h) => xm > h[0] && xm < h[1] && ym > h[2] && ym < h[3]);
+      if (solid && run === null) run = xs[i];
+      if ((!solid || i === xs.length - 2) && run !== null) { out.push(boxGeo(run, solid ? xs[i + 1] : xs[i], ys[j], ys[j + 1], z0, z1)); run = null; }
+    }
+  }
+  return out.filter(Boolean);
+}
+
 // ---- Building one building -----------------------------------------------------------------------------------
 
 // Builds building b (a masterplan entry) and returns its group (plan frame turned into place).
@@ -319,7 +339,19 @@ export function buildBuilding(b, { scaleName = P.SITE.use, weather = true } = {}
       for (const h of holes) {
         const r = (h.t1 - h.t0) / 2, inner = h.kind === 'door' || h.kind === 'gate' ? T * 0.45 : T * 0.6;
         if (h.arch) add('WALLS', 'plaster', sideExtrude(F, spandrelShape(h.t0, h.t1, h.z1 - r), 0, T, 10));
-        if (h.open) continue;
+        if (h.open && !h.leaf) continue;
+        if (h.leaf) {
+          // an open door: its leaves swung back into the room against the reveal (seen only: you walk past
+          // them), with the step and the lintel
+          const leaves = h.leaves ?? 1, lw = (h.t1 - h.t0) / leaves, top = h.arch ? h.z1 - (h.t1 - h.t0) / 2 : h.z1;
+          for (let k = 0; k < leaves; k++) {
+            const tt = k === 0 ? h.t0 + 0.01 : h.t1 - 0.08;
+            add('DOORS', 'wood', sideBox(F, tt, tt + 0.07, inner, inner + lw - 0.02, h.z0 + 0.02, top - 0.02), true);
+          }
+          if (h.z0 === zb) add('DOORS', 'plaster', sideBox(F, h.t0 - 0.12, h.t1 + 0.12, -0.22, inner, zb, zb + 0.07), true);
+          if (!h.arch) add('DOORS', 'wood', sideBox(F, h.t0 - 0.18, h.t1 + 0.18, -0.04, T * 0.5, h.z1, h.z1 + 0.16), true);
+          continue;
+        }
         if (h.kind === 'door' || h.kind === 'gate') {
           // the door: planks set back in the opening (two leaves for a wide one), a stone step, a lintel
           const leaves = h.leaves ?? 1, lw = (h.t1 - h.t0) / leaves;
@@ -357,10 +389,10 @@ export function buildBuilding(b, { scaleName = P.SITE.use, weather = true } = {}
         add('ROOF', 'wood', g);
       } else if (bl.eave) {
         const o = 0.08;
-        add('ROOF', 'roof', boxGeo(bl.x0 - (W.W ? o : 0), bl.x1 + (W.E ? o : 0), bl.y0 - (W.S ? o : 0), bl.y1 + (W.N ? o : 0), bl.h - bl.slab, bl.h));
+        for (const g of slabBoxes([bl.x0 - (W.W ? o : 0), bl.x1 + (W.E ? o : 0), bl.y0 - (W.S ? o : 0), bl.y1 + (W.N ? o : 0)], D.roofHoles?.[bi] ?? [], bl.h - bl.slab, bl.h)) add('ROOF', 'roof', g);
       } else {
         const inset = (s) => (W[s] && runs[bi][s].length ? T - 0.06 : 0);
-        add('ROOF', 'roof', boxGeo(bl.x0 + inset('W'), bl.x1 - inset('E'), bl.y0 + inset('S'), bl.y1 - inset('N'), bl.h - bl.slab, bl.h + 0.012));
+        for (const g of slabBoxes([bl.x0 + inset('W'), bl.x1 - inset('E'), bl.y0 + inset('S'), bl.y1 - inset('N')], D.roofHoles?.[bi] ?? [], bl.h - bl.slab, bl.h + 0.012)) add('ROOF', 'roof', g);
       }
     }
 
@@ -455,10 +487,40 @@ export function buildBuilding(b, { scaleName = P.SITE.use, weather = true } = {}
     }
   }
 
+  // ---- Inside: the upper floors, stairs and ladders (interior.js) ----
+  const ladders = [];
+  for (const s of D.slabs ?? []) for (const g of slabBoxes(s.rect, s.holes, s.z - s.th, s.z)) add('INTERIOR', 'roof', g);
+  for (const a of D.access ?? []) {
+    const bl = D.blocks[a.b], F = sideFrame(bl, a.side), T = bl.T;
+    if (a.kind === 'stair') {
+      // solid steps from the floor, each a block up to its tread, along the wall
+      for (let i = 0; i < a.n; i++) {
+        // (each step runs 3 cm on under the next, and the top one 6 cm under the slab's edge: no seam to drop through)
+        const s0 = a.dir > 0 ? a.lo + i * a.tread : a.hi - (i + 1) * a.tread, more = i === a.n - 1 ? 0.06 : 0.03;
+        add('INTERIOR', 'plaster', sideBox(F, s0 - (a.dir < 0 ? more : 0), s0 + a.tread + (a.dir > 0 ? more : 0), T, T + a.width, a.zf, a.zf + (i + 1) * a.rise));
+      }
+      // a rail on the open side, from the third step up (seen only)
+      for (let i = 2; i < a.n; i++) {
+        const s0 = a.dir > 0 ? a.lo + i * a.tread : a.hi - (i + 1) * a.tread, z = a.zf + (i + 1) * a.rise;
+        add('INTERIOR', 'wood', sideBox(F, s0, s0 + a.tread, T + a.width - 0.06, T + a.width, z + 0.8, z + 0.86), true);
+        if (i % 3 === 2) add('INTERIOR', 'wood', sideBox(F, s0 + 0.1, s0 + 0.15, T + a.width - 0.06, T + a.width - 0.01, z, z + 0.8), true);
+      }
+    } else {
+      // a wooden ladder up the wall, its rails standing 0.9 m above the hatch (seen only: climbed, not walked into)
+      const half = a.width / 2, w0 = T + 0.04, w1 = T + a.off, top = a.zt + 0.9;
+      for (const t of [a.t - half, a.t + half - 0.05]) add('INTERIOR', 'wood', sideBox(F, t, t + 0.05, w0, w1, a.zf, top), true);
+      for (let z = a.zf + a.rung; z < top - 0.1; z += a.rung) add('INTERIOR', 'wood', sideBox(F, a.t - half + 0.05, a.t + half - 0.05, w1 - 0.05, w1, z - 0.02, z + 0.02), true);
+      // for the controller (world/ladder.js ladderEntry), in the group's own three.js frame (x, z up, -y)
+      const th = (p, z) => [p[0], z, -p[1]];
+      const front = F(a.t, w1), stand = F(a.t, w1 + 0.38), into = F(a.t, w1 - 1).map((v, i) => i < 2 ? v - front[i] : 0);
+      ladders.push({ front: [[0, front[0], -front[1]]], dir: [into[0], 0, -into[1]], y0: a.zf, rung: a.rung, top: a.zt, via: [th(stand, a.zt + 0.95)], exit: th(F(a.exit[0], a.exit[1]), a.zt) });
+    }
+  }
+
   // ---- Merge, weather and place ----
   const group = new THREE.Group();
   group.name = b.id;
-  group.userData = { id: b.id, name: b.name, labelled: b.id.startsWith('B'), w: b.w, d: b.d, h: b.h, measured: b.measured, type: b.type, building: true };
+  group.userData = { id: b.id, name: b.name, labelled: b.id.startsWith('B'), w: b.w, d: b.d, h: b.h, measured: b.measured, type: b.type, building: true, ladders };
   const tint = tintOf(b.id);
   const batter = Math.max(...D.blocks.map((q) => q.batter ?? 0));
   const seed = [...b.id].reduce((a, c) => a + c.charCodeAt(0), 0);

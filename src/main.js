@@ -778,7 +778,11 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
     }
   }).catch((e) => console.warn('map model', url, e)));
 }
-if (dessert) solids.add(dessert.solid);
+if (dessert) {
+  solids.add(dessert.solid);
+  // the ladders up to the upper floors and the roofs (dessert/interior.js)
+  for (const l of dessert.ladders()) solids.ladders.push(l);
+}
 if (!OPEN_MAP) mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   // The fourth wall (the model leaves the front open): a side wall and its skirting turned across the front.
   for (const [name, at] of [['left_wall', [0, 1.4, 2.45]], ['skirting_left', [0, 0.04, 2.39]]]) {

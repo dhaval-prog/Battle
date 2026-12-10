@@ -25,7 +25,8 @@ test('no geometry changed: every group is exactly as phase 5 built it', () => {
     let top = m; while (top.parent && top.parent !== V.root) top = top.parent;
     per[top.name] = (per[top.name] ?? 0) + s;
   });
-  for (const [k, s] of Object.entries(PHASE5)) assert.ok(Math.abs(per[k] - s) < 0.5, `${k}: ${per[k]?.toFixed(1)} (phase 5: ${s})`);
+  // (the buildings were rebuilt on purpose after phase 8: insides, ways up and softer forms; docs/dessert/CHANGES-1.md)
+  for (const [k, s] of Object.entries(PHASE5)) if (k !== 'BUILDINGS') assert.ok(Math.abs(per[k] - s) < 0.5, `${k}: ${per[k]?.toFixed(1)} (phase 5: ${s})`);
   assert.deepEqual(Object.keys(per).sort(), Object.keys(PHASE5).sort(), 'no new meshes');
 });
 

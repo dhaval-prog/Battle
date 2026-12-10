@@ -17,6 +17,7 @@
 //     LIGHTING (phase 6: the daylight preset, and with { rig } its sun and sky), CAMERAS (phase 6: CAM_ISO, CAM_TOP,
 //       CAM_NORTH, CAM_SOUTH, CAM_EAST, CAM_WEST, each fitted to the whole settlement; look.js)
 // (In the game the lights are its own, set from the same preset: look.js applyLight.)
+import { ladderEntry } from '../ladder.js';
 import * as THREE from 'three';
 import * as P from './masterplan.js';
 import { buildTerrain, BASE } from './terrain.js';
@@ -117,6 +118,8 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
     // pebbles) is marked userData.ghost, which the game's Solids skips.
     solid: root,
     keepIn: terrain.keepIn,
+    // The ladders inside the buildings, for the controller (world/solids.js ladders; interior.js), in world space.
+    ladders: () => Object.values(buildings.groups).flatMap((g) => (g.userData.ladders ?? []).map((l) => ladderEntry(g, l))),
     // Clear for loot and landings: inside the edge, off the buildings, the market's stalls, the wells, the
     // trunks, poles, walls and objects.
     free: (x, z, pad = 1.2) => terrain.inside(x, -z, pad) && !buildings.inFootprint(x, -z, pad) && !publicSpaces.blocks(x, -z, pad) && !landscape.blocks(x, -z, pad),
