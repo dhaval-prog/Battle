@@ -101,16 +101,18 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
   // The model on the ground: its largest side SIZE, on the ground (a helmet or vest upright, a gun on its
   // side), a random turn.
   // (y: a height to look down from for the floor, so loot in a low compartment isn't put on the shelf above.)
-  const putDown = (it, x, z, y) => {
+  // (base: the height it lies at, instead of the floor under it, and yaw: its turn, instead of a random one: in a
+  // loot box, world/lootbox.js.)
+  const putDown = (it, x, z, y, base = null, yaw = null) => {
     const g = it.gear.clone(), kind = it.def.kind;
     g.position.set(0, 0, 0); g.scale.setScalar(1);
-    g.quaternion.setFromEuler(new THREE.Euler(0, Math.random() * Math.PI * 2, kind === 'gun' ? Math.PI / 2 : 0, 'YXZ'));
+    g.quaternion.setFromEuler(new THREE.Euler(0, yaw ?? Math.random() * Math.PI * 2, kind === 'gun' ? Math.PI / 2 : 0, 'YXZ'));
     g.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(g), s = box.getSize(new THREE.Vector3());
     g.scale.setScalar((it.def.size ?? SIZE[kind]) / Math.max(s.x, s.y, s.z));
     // (helmets and armour stand on their own origin; the jetpack and the guns have theirs in the middle)
     const lift = kind === 'jetpack' || kind === 'gun' || kind === 'supply' ? -box.min.y * g.scale.x : 0;
-    g.position.set(x, groundAt(x, z, y) + 0.01 + lift, z);
+    g.position.set(x, (base ?? groundAt(x, z, y)) + 0.01 + lift, z);
     g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.visible = o.visible && o.name !== 'flame'; } });
     scene.add(g);
     it.ground = g;
@@ -199,6 +201,22 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
           putDown(it, x, z, y);
         }).catch((e) => console.warn('loot', id, e));
       }
+    },
+    // Item id put down at (x, z), lying at height base, turned yaw (a gun or supplies): resolves to the item.
+    place(id, x, z, base, yaw) {
+      const def = DEF(id);
+      if (!def) return Promise.reject(new Error('no item ' + id));
+      return loadGear(loader, id).then((gear) => { const it = { def, gear, ground: null, at: null }; items.push(it); putDown(it, x, z, undefined, base, yaw); return it; });
+    },
+    // Takes item `it` off the ground without anyone wearing it (a CPU soldier took it from a loot box).
+    take(it) {
+      const i = items.indexOf(it);
+      if (i < 0) return false;
+      if (it.ground) scene.remove(it.ground);
+      it.ground = null;
+      items.splice(i, 1);
+      if (near === it) { near = null; button.classList.remove('show'); }
+      return true;
     },
     wearId(id) { const it = items.find((x) => x.def.id === id && x.ground); if (it) wear(it); return !!it; },
     // Shows the Pick up button for the nearest item within reach.

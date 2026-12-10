@@ -22,6 +22,23 @@ export const TEAM = {
   sight: 70, // m: as far as a soldier sees (ai/enemy.js SIGHT)
   follow: [22, 10], // m: a teammate this far from you comes back towards you (until this close)
 };
+// Which body each CPU soldier wears (n of them, from `bodies`): at random, drawn from a shuffled bag of all of
+// them (refilled when empty), so with two or more bodies to choose from they're never all the same.
+export function botLineup(n, bodies, rnd = Math.random) {
+  const out = [];
+  let bag = [];
+  while (out.length < n && bodies.length) {
+    if (!bag.length) {
+      bag = bodies.slice();
+      for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+    }
+    out.push(bag.pop());
+  }
+  // (shuffled again across the bags, so a team isn't always one of each in turn)
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+}
+
 // Made-up call signs.
 export const NAMES = {
   blue: ['Ravi', 'Sami', 'Tariq', 'Noor'],

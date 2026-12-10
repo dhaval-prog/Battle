@@ -92,7 +92,8 @@ export class Grenades {
 
   // Take `mesh` (currently in a hand) and launch it. `from` overrides the
   // start point (so it follows the previewed arc exactly).
-  throw(mesh, velocity, { fuse = FUSE, from = null } = {}) {
+  // `by`: who threw it, handed on to onExplode(at, by) (null: the player).
+  throw(mesh, velocity, { fuse = FUSE, from = null, by = null } = {}) {
     this.scene.attach(mesh); // keep its world position/rotation
     if (from) mesh.position.copy(from);
     this.live.push({
@@ -101,6 +102,7 @@ export class Grenades {
       vel: velocity.clone(),
       spin: new THREE.Vector3(8 + Math.random() * 6, Math.random() * 4, Math.random() * 4),
       fuse,
+      by,
       acc: 0,
     });
   }
@@ -126,7 +128,7 @@ export class Grenades {
         this.scene.remove(g.mesh);
         const at = g.pos.clone().setY(Math.max(g.pos.y, 0.05));
         this.effects.explode(at, camera);
-        this.onExplode?.(at); // damage
+        this.onExplode?.(at, g.by); // damage
         this.live.splice(i, 1);
         continue;
       }

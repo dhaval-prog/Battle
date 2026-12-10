@@ -124,7 +124,9 @@ export class SkyDrop {
   }
 
   // A new run: straight across near the middle (cx, cz), from a random side.
-  start(cx = 0, cz = 0, half = 11.5, { back = half, alt = DROP.alt } = {}) {
+  // (speed: m/s, DROP.speed unless given: a bigger map can fly it faster, to keep the ride short)
+  start(cx = 0, cz = 0, half = 11.5, { back = half, alt = DROP.alt, speed = DROP.speed } = {}) {
+    this.speed = speed;
     const a = Math.random() * Math.PI * 2;
     this.dir.set(Math.sin(a), 0, Math.cos(a));
     const off = (Math.random() - 0.5) * 2 * DROP.side; // passes a little to the side of the middle
@@ -140,14 +142,14 @@ export class SkyDrop {
     this._place(0);
   }
 
-  get length() { return this.run / DROP.speed; } // seconds
+  get length() { return this.run / (this.speed ?? DROP.speed); } // seconds
   get done() { return this.t >= this.length; }
-  velocity(out) { return out.copy(this.dir).multiplyScalar(DROP.speed); }
+  velocity(out) { return out.copy(this.dir).multiplyScalar(this.speed ?? DROP.speed); }
   // Where you sit (and drop from): under the middle of the plane.
   seat(out) { return out.copy(this.plane.position).y -= DROP.plane * 0.08; }
 
   _place(dt) {
-    this.plane.position.copy(this.from).addScaledVector(this.dir, this.t * DROP.speed);
+    this.plane.position.copy(this.from).addScaledVector(this.dir, this.t * (this.speed ?? DROP.speed));
     this.plane.position.y += Math.sin(this.t * 1.4) * 0.12; // riding the air
     this.plane.rotation.set(Math.sin(this.t * 0.9) * 0.02, Math.atan2(this.dir.x, this.dir.z), Math.sin(this.t * 0.5) * 0.04, 'YXZ');
   }
