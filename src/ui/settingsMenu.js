@@ -86,30 +86,10 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
   };
   toggle('btnlook', 'buttonLook'); // turning the camera with a finger that holds a button
   toggle('lookaccel', 'lookAccel'); // quick flicks turn further (ui/touchmath.js)
-  toggle('autoladder', 'autoLadder'); // walking into a ladder climbs it (player/controller.js autoLadder)
   const lsens = sheet.querySelector('#lookSens'), lsensVal = sheet.querySelector('#lookSensVal');
   const showLook = () => { lsens.value = Math.round(settings.lookSens * 100); lsensVal.textContent = `${lsens.value}%`; };
   showLook();
   lsens.addEventListener('input', () => { settings.lookSens = lsens.value / 100; saveSettings(); showLook(); });
-  // Map: the room or the Dessert (built at load: the page loads again).
-  const maps = sheet.querySelectorAll('[data-map]');
-  const mapNow = () => (settings.map === 'dessert' ? 'dessert' : 'room');
-  const markMap = () => maps.forEach((o) => o.classList.toggle('active', o.dataset.map === mapNow()));
-  markMap();
-  for (const o of maps) o.addEventListener('click', () => {
-    if (o.dataset.map === mapNow()) return;
-    settings.map = o.dataset.map; saveSettings(); markMap();
-    setTimeout(() => location.reload(), 150);
-  });
-  // Dessert size: the village, or the town round it (world/dessert/town.js; built at load: the page loads again).
-  const sizes = sheet.querySelectorAll('[data-dsize]');
-  const markSize = () => sizes.forEach((o) => o.classList.toggle('active', o.dataset.dsize === settings.dessertSize));
-  markSize();
-  for (const o of sizes) o.addEventListener('click', () => {
-    if (o.dataset.dsize === settings.dessertSize) return;
-    settings.dessertSize = o.dataset.dsize; saveSettings(); markSize();
-    if (settings.map === 'dessert') setTimeout(() => location.reload(), 150);
-  });
   // Enemy soldiers: how many come for you (applied straight away).
   const bots = sheet.querySelectorAll('[data-bots]');
   const markBots = () => bots.forEach((o) => o.classList.toggle('active', Number(o.dataset.bots) === settings.bots));

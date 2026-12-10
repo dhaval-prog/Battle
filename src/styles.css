@@ -664,18 +664,6 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 #pickBtn .pk-txt b { font-weight: 600; font-size: 14px; }
 #pickBtn .pk-txt small { font-size: 11px; opacity: .75; letter-spacing: .04em; text-transform: uppercase; }
 body.ads #pickBtn { display: none; }
-/* Ladder: shows beside the crosshair (below Pick up) by a ladder's foot or its top, and while on one. */
-#ladderBtn { position: fixed; left: 58%; top: 60%; z-index: 6; display: none; align-items: center; gap: 10px; padding: 7px 16px 7px 8px;
-  border-radius: 14px; border: 1px solid rgba(255,255,255,.35); background: rgba(20,24,30,.62); color: #fff; font: 500 13px/1.15 system-ui, -apple-system, sans-serif;
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 4px 14px rgba(0,0,0,.3); pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; }
-#ladderBtn.show { display: flex; }
-#ladderBtn:active { background: rgba(60,70,84,.75); }
-#ladderBtn .pk-ico { width: 38px; height: 38px; border-radius: 10px; background: rgba(255,255,255,.12); display: grid; place-items: center; }
-#ladderBtn .pk-ico svg { width: 26px; height: 26px; }
-#ladderBtn .pk-txt { display: flex; flex-direction: column; align-items: flex-start; }
-#ladderBtn .pk-txt b { font-weight: 600; font-size: 14px; }
-#ladderBtn .pk-txt small { font-size: 11px; opacity: .75; letter-spacing: .04em; text-transform: uppercase; }
-body.ads #ladderBtn { display: none; }
 /* The drop from the plane (body.sky): one big button (Jump; then only the height, falling) and nothing to
    fight with. */
 #skyBtn { width: 76px; height: 76px; z-index: 7; --fade: .9; left: calc(100% - 150px); top: calc(100% - 150px); cursor: pointer; }

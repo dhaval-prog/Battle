@@ -78,9 +78,6 @@ function buildGraph() {
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
   buffers.winch = make(1.1, winch);
   buffers.clamp = make(0.18, clamp);
-  // A ladder (the Dessert's wooden ones): the rung creaking under the weight, and the boot on the rung.
-  buffers.creak = [0, 1, 2].map((i) => make(0.4, (d, sr) => creak(d, sr, i)));
-  buffers.rungStep = [0, 1, 2].map((i) => make(0.15, (d, sr) => rungStep(d, sr, i)));
   // Rolling (the Roll button): the body meeting the ground (a deep, soft thump and the cloth scraping), the gear
   // on it rattling, and a short breath pushed out.
   buffers.rollThud = [0, 1, 2].map((i) => make(0.4, (d, sr) => rollThud(d, sr, i)));
@@ -349,34 +346,6 @@ function clamp(d, sr) {
     let v = 0;
     for (const [at, f] of [[0, 2300], [0.055, 3100]]) if (t >= at) { const u = t - at; v += Math.sin(u * f * Math.PI * 2) * Math.exp(-u * 70) * 0.6 + (rnd() * 2 - 1) * Math.exp(-u * 400) * 0.4; }
     d[i] = v;
-  }
-}
-
-// A wooden rung creaking as the weight comes on: stick-slip, a train of little clicks whose rate wanders (the
-// pitch of the groan), each ringing the wood's resonance; swelling and dying away.
-function creak(d, sr, variant) {
-  let seed = 53 + variant * 11, next = 0, y1 = 0, y2 = 0;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const f0 = 620 + variant * 140, r = Math.exp(-Math.PI * 90 / sr), w = 2 * Math.PI * f0 / sr;
-  const a1 = 2 * r * Math.cos(w), a2 = -r * r, T = 0.18 + variant * 0.06;
-  for (let i = 0; i < d.length; i++) {
-    const t = i / sr, env = Math.sin(Math.PI * Math.min(1, t / T)) ** 1.5 * (t < T ? 1 : 0);
-    let x = 0;
-    if (i >= next) { x = (0.6 + rnd() * 0.4) * env; const rate = 55 + 45 * Math.sin(t * 17 + variant) + rnd() * 12; next = i + Math.max(1, Math.round(sr / rate)); }
-    const y = x + a1 * y1 + a2 * y2; y2 = y1; y1 = y;
-    d[i] = y * 0.35;
-  }
-}
-
-// A boot on a wooden rung: a short knock, the wood's thud under a little scuff.
-function rungStep(d, sr, variant) {
-  let seed = 71 + variant * 5, ph = 0, lp = 0;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < d.length; i++) {
-    const t = i / sr, n = rnd() * 2 - 1;
-    lp += (n - lp) * 0.3;
-    ph += 2 * Math.PI * (210 + variant * 25 + 160 * Math.exp(-t / 0.008)) / sr;
-    d[i] = Math.sin(ph) * Math.exp(-t / 0.03) * 0.9 + lp * Math.exp(-t / 0.012) * 0.5;
   }
 }
 

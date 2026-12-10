@@ -15,7 +15,7 @@
 //  - The map (map.js, the game's own collision; optional, so the rules can be tested without it): a shot
 //    stops at the first wall, as in the game, and can't start on the far side of a wall from its shooter;
 //    a move may not pass through a wall too high to climb, or leave the ground for longer, or higher, than
-//    a jump, a climb or a fall can (ladders aside); a move that does is put back ('fix'). Without a map the
+//    a jump, a climb or a fall can (climbs aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
@@ -205,10 +205,10 @@ export class Room {
   _mapMove(p, m, dt) {
     const M = this.map, np = m.p.map(Number);
     if (np[1] < -2) return p.lastGround; // (under the field)
-    // On or by a ladder, climbers go up walls, over edges and through the hatches in floors: only the speed
+    // On or by a climb (an ascender), climbers go up walls, over edges and through the hatches in floors: only the speed
     // counts there.
-    // (A ladder counts as standing where you are on it: what a climber does next is measured from there.)
-    if (M.nearLadder(p.pos) || M.nearLadder(np)) { p.air = 0; p.groundY = np[1]; p.lastGround = np; return null; }
+    // (A climb counts as standing where you are on it: what a climber does next is measured from there.)
+    if (M.nearPath(p.pos) || M.nearPath(np)) { p.air = 0; p.groundY = np[1]; p.lastGround = np; return null; }
     // Through a wall: one that stops the body (at its height), and a climb couldn't have gone over.
     const k = m.k === POSTURE.prone || m.k === POSTURE.crouch ? m.k : POSTURE.stand, h = CHEST[k];
     const line = (y) => M.clear([p.pos[0], p.pos[1] + y, p.pos[2]], [np[0], np[1] + y, np[2]], 'body');

@@ -14,11 +14,11 @@ export class MapCollision {
   constructor(bytes) {
     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     this.hash = mapHash(u8);
-    const { pos, see, ladders } = unpackMap(u8);
+    const { pos, see, paths } = unpackMap(u8);
     this.solids = new Solids();
     this.solids.addTriangles(pos, see);
     this.triangles = see.length;
-    this.ladders = ladders; // [[[x, y, z], ...]]: the ways up and down the ladders
+    this.paths = paths; // [[[x, y, z], ...]]: the ways up and down the climbs (the ascenders)
   }
 
   // How far a shot from `from` along dir ([x, y, z], length 1) goes before a wall or the ground, as the
@@ -43,9 +43,9 @@ export class MapCollision {
   // The floor under (x, z): the highest at most a step above y (0, the field, if none), as the game's.
   ground(x, z, y) { return this.solids.ground(x, z, y); }
 
-  // Within r of a ladder's way up (where a climber is off the ground and goes up and over edges)?
-  nearLadder(p, r = 1.5) {
-    for (const path of this.ladders) {
+  // Within r of a climb's way up (where a climber is off the ground and goes up and over edges)?
+  nearPath(p, r = 1.5) {
+    for (const path of this.paths) {
       for (let i = 0; i < path.length; i++) {
         const a = path[i], b = path[Math.min(i + 1, path.length - 1)];
         if (segDist(p, a, b) < r) return true;

@@ -134,12 +134,7 @@ const HANG_HANDS = {
   pressFrom: -0.12, pressTo: 0.18, heel: 0.03, turnIn: 0.65, pressCurl: 0.12,
   plantFrom: 0.08, plantTo: 0.45, plantArc: 0.08, peel: 0.07, palmBack: 0.5,
 };
-// The body on a ladder (_updateClimb; degrees, estimated: chosen to look right): straight and square to it, the
-// chest in towards the rungs and the hips back (lean, hips); the head up the ladder climbing, down it coming down
-// (lookUp, lookDown); each rung a small pull in (bob) and a rock to the side of the reaching hand (sway); sliding
-// down (Crouch held), leaning back off straight arms, the feet out on the rails.
-const LADDER_POSE = { lean: 9, hips: 6, lookUp: 24, lookDown: 26, bob: 4, sway: 3, slideBack: 10, grip: 0.85 };
-const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // on a ladder: as before (only a straightening guard)
+const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // climbing: the joint limits (only a straightening guard)
 // Looping gaits whose cycles line up (each starts on the same foot): blending from one to another keeps
 // the step's phase, so the legs don't pass through each other mid-blend.
 const GAIT = /^(walk|run|sprint)_|^walk_crouching_/;
@@ -223,7 +218,7 @@ const ROLL_SKIN = [['Head', 0.11], ['Neck', 0.06], ['Spine2', 0.13], ['Spine1', 
   ['LeftArm', 0.07], ['RightArm', 0.07], ['LeftForeArm', 0.05], ['RightForeArm', 0.05], ['LeftHand', 0.04], ['RightHand', 0.04],
   ['LeftUpLeg', 0.09], ['RightUpLeg', 0.09], ['LeftLeg', 0.06], ['RightLeg', 0.06], ['LeftFoot', 0.05], ['RightFoot', 0.05]];
 const _rq = new THREE.Quaternion(), _rp = new THREE.Vector3(), _ra = new THREE.Vector3(), _v6 = new THREE.Vector3();
-const _cl = { up: new THREE.Vector3(), side: new THREE.Vector3(), rail: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), sh: new THREE.Vector3(), a: new THREE.Vector3(), f: new THREE.Vector3(), n: new THREE.Vector3() };
+const _cl = { up: new THREE.Vector3(), side: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), sh: new THREE.Vector3(), a: new THREE.Vector3(), f: new THREE.Vector3(), n: new THREE.Vector3() };
 
 export class Character {
   // opts.gun: a gun model (barrel +Z, origin at the pistol grip, 'muzzle' child).
@@ -799,7 +794,7 @@ export class Character {
   // the knees mostly straightened so the feet rest on the ground instead of hanging in the air.
   _fixLegs() {
     const n = this.currentName ?? '';
-    if (/^death/.test(n) || (this._climbW ?? 0) > 0.05) return;
+    if (/^death/.test(n)) return;
     const lying = this.prone && /^prone_/.test(n);
     if (!lying && !this.prone) this.model.updateMatrixWorld(true);
     for (const L of this._legs) {
@@ -1188,7 +1183,7 @@ export class Character {
       this._yawLag = damp(this._yawLag, THREE.MathUtils.clamp(-vel * 0.045, -0.18, 0.18), 10, dt);
     }
     this._lastYaw = yaw;
-    if (this.prone || (this._climbW ?? 0) > 0.05) return;
+    if (this.prone) return;
     const B = this.bones;
     if (Math.abs(this._land) > 1e-3 && B.Spine1) {
       const ry = this.root.rotation.y, side = _v4.set(Math.cos(ry), 0, -Math.sin(ry)); // body's right
@@ -1905,59 +1900,11 @@ export class Character {
 
   // ---- climbing: hands and feet where they hold on -----------------------------------------
   // climbPose (set every frame by the controller while climbing, else null):
-  //   { kind: 'ladder', foot, dir, y0, rung }  on a ladder: the hands take the rungs in turn, a hand
-  //                                      and the foot on the other side moving together, two rungs a go;
   //   { kind: 'climb' | 'vault', edge, dir, s }  over a ledge or through a window: the hands (or,
   //                                      vaulting, the free hand) on the top.
   _updateClimb(dt) {
     const c = this.climbPose;
-    this._climbW = damp(this._climbW ?? 0, c?.kind === 'ladder' ? 1 : 0, 10, dt);
-    if (c?.kind === 'ladder') this._lastLadder = c;
     const B = this.bones, up = _cl.up.set(0, 1, 0);
-    if (this._climbW > 0.01 && this._lastLadder) {
-      const l = this._lastLadder, w = this._climbW, p = this.root.position, R = l.rung, P = LADDER_POSE;
-      const side = _cl.side.set(-l.dir.z, 0, l.dir.x); // the climber's right
-      const s = (p.y - l.y0) / R;
-      // The body: square and straight (no standing clip's cocked hips), the chest in and the hips back, the head
-      // up (or down), a pull in and a rock to the side each rung; sliding, leaning back off the arms.
-      const slide = this._ladSlide = damp(this._ladSlide ?? 0, l.slide ?? 0, 12, dt), v = l.v ?? 0;
-      this._ladLook = damp(this._ladLook ?? 0, v < 0 || slide > 0.5 ? -1 : 1, 3, dt);
-      this._squareSpine(w);
-      const beat = Math.abs(Math.sin(Math.PI * s)), rock = Math.sin(Math.PI * s);
-      if (B.Hips) rotateWorld(B.Hips, _q1.setFromAxisAngle(side, P.hips * DEG * w * (1 - slide)));
-      const lean = ((P.lean + P.hips + P.bob * beat) * (1 - slide) - P.slideBack * slide) * DEG * w;
-      for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -lean * share));
-      const roll = P.sway * rock * (1 - slide) * DEG * w;
-      if (Math.abs(roll) > 1e-5) for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(l.dir, roll * share));
-      const look = this._ladLook, nod = (look > 0 ? P.lookUp * look : P.lookDown * look) * DEG * w;
-      for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, nod * share));
-      // Height of a hand or foot: on a rung (y0 + a whole number of rungs), moving up two rungs once
-      // every two rungs climbed (`off` puts the two sides half a cycle apart).
-      const hold = (off, base) => {
-        const u = (s + off) / 2, n = Math.floor(u), e = smooth(0.5, 1, u - n);
-        return { y: l.y0 + R * (2 * (n + e) - off + base), lift: Math.sin(Math.PI * e) };
-      };
-      this.model.updateMatrixWorld(true);
-      // The front of the rungs at a height (a ladder can lean, or step out round an eave).
-      const railAt = (y) => (l.footAt ? l.footAt(y, _cl.rail) : _cl.rail.copy(l.foot)).addScaledVector(l.dir, -0.07);
-      this.model.updateMatrixWorld(true);
-      for (const [sd, off, A, F, H] of [[-1, 0, B.LeftArm, B.LeftForeArm, B.LeftHand], [1, 1, B.RightArm, B.RightForeArm, B.RightHand]]) {
-        const h = hold(off, 4);
-        const t = _cl.t.copy(railAt(h.y)).addScaledVector(side, sd * 0.2).addScaledVector(l.dir, -0.04 - h.lift * 0.08).setY(h.y + 0.02);
-        // (sliding: both hands on the rails, out at the sides, level, the body hanging back off them)
-        if (slide > 0.01) t.lerp(_cl.a.copy(railAt(p.y + 1.45)).addScaledVector(side, sd * 0.24).addScaledVector(l.dir, -0.02).setY(p.y + 1.45), slide);
-        const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(up, -0.6).addScaledVector(l.dir, -0.4).normalize();
-        this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
-        this._curlHand(sd > 0 ? 'Right' : 'Left', P.grip * (1 - 0.6 * h.lift * (1 - slide)), w);
-      }
-      for (const [sd, off, U, L, F] of [[-1, 1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, 0, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
-        const h = hold(off, 1);
-        const t = _cl.t.copy(railAt(h.y)).addScaledVector(side, sd * 0.14).addScaledVector(l.dir, -0.13 - h.lift * 0.1).setY(h.y + 0.08 + h.lift * 0.05);
-        if (slide > 0.01) t.lerp(_cl.a.copy(railAt(p.y + 0.3)).addScaledVector(side, sd * 0.25).addScaledVector(l.dir, -0.1).setY(p.y + 0.3), slide);
-        const pole = _cl.pole.copy(l.dir).addScaledVector(side, sd * 0.3).addScaledVector(up, 0.2).normalize();
-        this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
-      }
-    }
     // On an ascender (world/ascender.js): the right hand on its handle, the left on the cable below it, both
     // elbows out; the legs hang together under the body, a little bent, trailing a little at speed. c: { grip, dir, w (hands on: 0..1), sway, v (m/s, + up) }.
     this._ascW = damp(this._ascW ?? 0, c?.kind === 'ascend' ? c.w : 0, 14, dt);
@@ -2001,7 +1948,7 @@ export class Character {
     this._hangW = damp(this._hangW ?? 0, c?.kind === 'hang' ? 1 : 0, c?.kind === 'hang' ? 18 : 7, dt);
     if (c?.kind === 'hang') this._lastHang = c;
     if (this._hangW > 0.01 && this._lastHang) this._hangPose(this._lastHang, this._hangW);
-    if (c && c.kind !== 'ladder' && c.kind !== 'ascend' && c.kind !== 'hang' && c.kind !== 'wall') {
+    if (c && c.kind !== 'ascend' && c.kind !== 'hang' && c.kind !== 'wall') {
       // On for most of the way up, letting go as the body comes over.
       const w = smooth(0.02, 0.15, c.s) * (1 - smooth(c.kind === 'vault' ? 0.5 : 0.62, c.kind === 'vault' ? 0.8 : 0.9, c.s));
       if (w < 0.01) return;
@@ -2128,8 +2075,8 @@ export class Character {
   }
 
   // Two-bone IK with an elbow direction (pole), blended by w.
-  // maxReach, fold: the joint limits (default the arms'; climbing passes looser ones: on a ladder a hand
-  // stretches up to the next rung and a knee folds tight for a high step).
+  // maxReach, fold: the joint limits (default the arms'; climbing passes looser ones: a hand
+  // stretches up to a grip and a knee folds tight for a high step).
   // ---- falling: the legs reach down for the ground ----------------------------------------
   // The jump clip keeps the knees tucked up all the way down, which looks odd over a long drop (off a sofa: a
   // second or so). Once past the top of a jump or off an edge (fallT: seconds coming down, from the
@@ -2255,7 +2202,7 @@ export class Character {
     if (this._dipAt && hips.position.equals(this._dipAt)) hips.position.sub(this._dipBy);
     this._dipAt = null;
     const dip = Math.min(LAND.max, Math.max(0, -this._land) * LAND.depth) * (this._landMoving ? LAND.moving : 1);
-    if (dip < 0.004 || this.prone || this.rollPose || this.climbPose || (this._climbW ?? 0) > 0.05 || (this._fallW ?? 0) > 0.05) return;
+    if (dip < 0.004 || this.prone || this.rollPose || this.climbPose || (this._fallW ?? 0) > 0.05) return;
     this.model.updateMatrixWorld(true);
     const feet = [B.LeftFoot, B.RightFoot].map((f, i) => f?.getWorldPosition(_ld.feet[i]));
     const before = _ld.a.copy(hips.position), h = hips.getWorldPosition(_ld.h);

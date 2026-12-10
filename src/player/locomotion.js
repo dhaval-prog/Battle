@@ -55,19 +55,9 @@ export function pickDir(prev, ang) {
 // The walk, run and sprint clips were made for 1.9, 4.6 and 6.6 m/s (run_empty, running with nothing in the
 // hands, 6); the paces are SPEED in controller.js.
 export const SPEED = { walk: 1.71, run: 4.2, sprint: 7.6, crouch: 1.7 };
-// The paces per map (m/s). 'standard': the room's (game paces, quick). 'dessert': lower, nearer real people
-// (est.: a walk about 1.4 m/s, a jog 3.4, a sprint in boots and kit 5.6), and a gun in the hands slows every gait
-// a little more (`armed`, a share). The clips are played slower to match (clipScale), so the feet don't slide.
-export const PACES = {
-  standard: { walk: 1.71, run: 4.2, sprint: 7.6, crouch: 1.7, armed: 1 },
-  dessert: { walk: 1.4, run: 3.4, sprint: 5.6, crouch: 1.25, armed: 0.92 },
-};
-export const PACE = { name: 'standard', armed: 1 };
-export function setPace(name) {
-  const p = PACES[name] ?? PACES.standard;
-  Object.assign(SPEED, { walk: p.walk, run: p.run, sprint: p.sprint, crouch: p.crouch });
-  Object.assign(PACE, { name: PACES[name] ? name : 'standard', armed: p.armed });
-}
+// A gun in the hands slows every gait by this share (1: not at all). The clips are played slower to match
+// (clipScale), so the feet don't slide.
+export const PACE = { armed: 1 };
 // A gait's pace with or without a gun in the hands.
 export const paceFor = (gait, handsEmpty) => SPEED[gait] * (handsEmpty ? 1 : PACE.armed);
 const CLIP_SPEED = { walk: 1.9, run: 4.6, sprint: 6.6 };

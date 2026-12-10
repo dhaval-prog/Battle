@@ -76,13 +76,6 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // rifle stance is ~50° sideways; the upper body still aims at the crosshair).
 const STANCE = 25 * Math.PI / 180;
 
-const LADDER_SPEED = 1.3; // m/s up or down a ladder
-// The way on and off a ladder and the moves on it (estimated, chosen to look right): step: s to step onto the
-// bottom rung; out: from this far below the top (feet, m) the climb out through the hatch begins (hands onto the
-// floor up there, push up, a knee onto it, stand), taking outT s; slide: m/s down holding Crouch (hands and feet
-// on the rails); push: m/s backwards jumping off, hop: m/s up.
-const LADDER = { step: 0.4, out: 1.15, outT: 2.0, slide: 3.4, push: 2.2, hop: 1.6 };
-const LADDER_NEAR = 1.0; // m: how close to a ladder's foot (or where it lets you off at the top) the Ladder button shows
 // The ascenders (world/ascender.js): hands this far above the feet, hanging this far behind the cable; up at up
 // to `up` m/s (gathering speed at `acc`, easing at the top), down at up to `down`; the swing off onto the
 // platform and back over its edge onto the cable take `off` and `onto` s.
@@ -175,12 +168,9 @@ export class PlayerController {
   // bounds: how far from the middle you can go, either way along x and z. roof: the highest the feet go (under
   // a ceiling: a jetpack flight stops there). skyTop: falling from above this height the bounds open out
   // (SKY.funnel metres a metre higher), so a jump from the plane well off to the side slides in as it comes down.
-  // keepIn(position): for a map whose edge isn't square (the Dessert's rounded site), moves a position back
-  // inside it; called after every move along the ground (and in the fall, once below skyTop).
-  constructor(character, { bounds = 190, roof = Infinity, skyTop = Infinity, skyK = 1, keepIn = null } = {}) {
+  constructor(character, { bounds = 190, roof = Infinity, skyTop = Infinity, skyK = 1 } = {}) {
     this.c = character;
     this.bounds = bounds;
-    this.keepIn = keepIn;
     this.roof = roof;
     this.skyTop = skyTop;
     this.skyK = skyK; // the fall's speeds (SKY) times this: slower in a small room, so the fall is seen
@@ -198,8 +188,6 @@ export class PlayerController {
     this.vitals = null; // ammo (set by the game); without it the rifle never runs dry
     this._peakY = 0; // highest point of the current jump or fall
     this.jetpack = false; // wearing one (set by whoever puts it on)
-    // Walking into a ladder climbs it (Settings > Ladders: Auto). Off: only the Ladder button (or L) does.
-    this.autoLadder = true;
     this.fuel = 1; // its fuel, 0-1
     this.thrust = 0; // thrusting now, 0-1 (the flames)
     this._jetHeld = 0; // how long Jump has been held
@@ -209,7 +197,7 @@ export class PlayerController {
     this.exert = 0; // 0..1, out of breath after sprinting
     this._turning = false;
     this.solids = null; // houses: walls stop the player, floors and stairs carry them (world/solids.js)
-    this.move = null; // climbing a ladder, over a ledge or out of a window, on an ascender: { kind, ... } (scripted)
+    this.move = null; // climbing over a ledge or out of a window, on an ascender: { kind, ... } (scripted)
     this.ascenders = []; // (world/ascender.js; the player's only) { foot, top, dir, exit, deck, rig }
     // The drop at the start of a match: { phase: 'plane' | 'fall' | 'roll', vel }, null once on your feet.
     // 'plane': riding in it (the game puts you at its seat); 'fall': face down; 'roll': landing, rolling over.
@@ -285,7 +273,6 @@ export class PlayerController {
     root.position.x = THREE.MathUtils.clamp(root.position.x + v.x * dt, -r, r);
     root.position.z = THREE.MathUtils.clamp(root.position.z + v.z * dt, -r, r);
     root.position.y += v.y * dt;
-    if (root.position.y < this.skyTop) this.keepIn?.(root.position);
     const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y + 0.5) : 0;
     const h = root.position.y - floor;
     // Close to the ground: flare (out of the dive, slowing hard) and start the roll as the feet come down.
@@ -396,7 +383,6 @@ export class PlayerController {
     if (stick && d.carry) step = Math.max(step, d.carry * ROLL_RUN.k * dt); // (going on: the speed kept)
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(d.way) * step, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(d.way) * step, -this.bounds, this.bounds);
-    this.keepIn?.(root.position);
     this.solids?.push(root.position, true, true);
     if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3 + (d.below ?? 0));
     if (d.below) root.position.y -= d.below * (1 - smooth01(d.t / MANTLE_ROLL.rise)); // (rolling up onto the top from below its edge)
@@ -473,7 +459,6 @@ export class PlayerController {
     const sp = SKY.rollSpeed * (s.len ? (go ? 1 : THREE.MathUtils.clamp((s.len + 0.2 - s.t) / 0.5, 0.3, 1)) : 0);
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, -this.bounds, this.bounds);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, -this.bounds, this.bounds);
-    this.keepIn?.(root.position);
     this.solids?.push(root.position, true, true);
     root.rotation.y = this.facing;
     if (root.position.y > floor + 0.05 || (s.t < s.len && !(s.t >= (s.free ?? s.len) && go))) return;
@@ -756,62 +741,6 @@ export class PlayerController {
     this.onClimb?.(l.kind);
   }
 
-  // A ladder to get on from here, given the way you're moving (wx, wz): { l, down } or null.
-  _ladderAt(wx, wz) {
-    const p = this.c.root.position;
-    for (const l of this.solids?.ladders ?? []) {
-      // At the bottom, walking into it.
-      if (wx * l.dir.x + wz * l.dir.z > 0.6 && Math.abs(p.y - l.y0) < 0.5 && Math.hypot(p.x - l.stand.x, p.z - l.stand.z) < 0.6) return { l, down: false };
-      // At the top, walking from where it lets you off back towards it.
-      const st = l.standTop ?? l.stand, tx = st.x - l.exit.x, tz = st.z - l.exit.z, tl = Math.hypot(tx, tz);
-      if ((wx * tx + wz * tz) / tl > 0.6 && Math.abs(p.y - l.top) < 0.5 && Math.hypot(p.x - l.exit.x, p.z - l.exit.z) < 0.6) return { l, down: true };
-    }
-    return null;
-  }
-
-  _startLadder({ l, down }) {
-    const p = this.c.root.position;
-    this.move = { kind: 'ladder', l, phase: down ? 'onto' : 'step', t: 0, from: p.clone(), rung: p.y };
-    if (down) this.c.climbPose = null;
-    this.busy = 'ladder';
-    this.crouched = false;
-    this.vy = 0;
-    this.facing = Math.atan2(l.dir.x, l.dir.z);
-    // Both hands for the rungs: the gun goes onto the back, and comes back when you're off.
-    this._drawAfter = this.c.armed && this.c.holster(true);
-    // A still body under the climb (the arms and legs are put on the rungs: character.js _updateClimb).
-    this.c.play('idle', { fade: 0.2 });
-  }
-
-  // The ladder the Ladder button would take from here, whichever way you face or move: standing by its foot (up)
-  // or by where it lets you off at the top (down). { l, down } or null. On a ladder: that one, and the way the
-  // button would send you (up unless already going up on its own).
-  ladderNear() {
-    const m = this.move;
-    if (m?.kind === 'ladder') return m.phase === 'on' ? { l: m.l, down: m.auto > 0, on: true } : null;
-    if (!this.grounded || this.busy || this.dead || this.prone || this.sky) return null;
-    const p = this.c.root.position;
-    let best = null, bd = LADDER_NEAR;
-    for (const l of this.solids?.ladders ?? []) {
-      const db = Math.abs(p.y - l.y0) < 0.5 ? Math.hypot(p.x - l.stand.x, p.z - l.stand.z) : Infinity;
-      const dt = Math.abs(p.y - l.top) < 0.5 ? Math.hypot(p.x - l.exit.x, p.z - l.exit.z) : Infinity;
-      if (db < bd) { bd = db; best = { l, down: false }; }
-      if (dt < bd) { bd = dt; best = { l, down: true }; }
-    }
-    return best;
-  }
-
-  // The Ladder button: by a ladder, on and all the way up (or down) on its own; on it, the other way (or on up
-  // if you stopped). The stick takes over whenever it's pushed. true if it did something.
-  climbLadder() {
-    const near = this.ladderNear();
-    if (!near) return false;
-    if (near.on) { this.move.auto = near.down ? -1 : 1; return true; }
-    this._startLadder(near);
-    this.move.auto = near.down ? -1 : 1;
-    return true;
-  }
-
   // An ascender to take from here, given the way you're moving (wx, wz): { a, down } or null. At the foot,
   // walking into the cable; up on its platform, near where it lets you off, walking back towards the cable.
   _ascenderAt(wx, wz) {
@@ -917,148 +846,35 @@ export class PlayerController {
     if (m.kind === 'ascend') return this._updateAscend(dt);
     if (m.kind === 'hang') return this._updateHang(dt);
     if (m.kind === 'wall') return this._updateWallClimb(dt);
-    if (m.kind !== 'ladder') {
-      m.t += dt;
-      const s = Math.min(1, m.t / m.T), k = 0.55; // up to the top by k of the way, then over
-      this.c.climbPose = { kind: m.kind, edge: m.edge, dir: m.dir, s };
-      if (s < k) {
-        const e = ease(s / k);
-        p.x = m.from.x + (m.face.x - m.from.x) * e;
-        p.z = m.from.z + (m.face.z - m.from.z) * e;
-        p.y = m.from.y + (m.over - m.from.y) * Math.sin(e * Math.PI / 2);
-      } else {
-        const e = ease((s - k) / (1 - k));
-        p.x = m.face.x + (m.to.x - m.face.x) * e;
-        p.z = m.face.z + (m.to.z - m.face.z) * e;
-        // Out of a window with a long drop below: over the sill, then a real fall.
-        if (m.kind === 'vault' && m.over - m.to.y > 1.2) {
-          p.y = m.over + 0.05 * Math.sin(e * Math.PI);
-          if (s >= 0.8) {
-            this.move = null; this.busy = null; this.grounded = false; this.vy = 0; this._peakY = p.y;
-            const v = 2.2 / Math.max(0.05, m.T * (1 - k)); // keep going out
-            this._fling = { x: m.dir.x * Math.min(v, 2.5), z: m.dir.z * Math.min(v, 2.5), t: 0.35 };
-            return false;
-          }
-        } else p.y = m.over + (m.to.y - m.over) * (m.kind === 'vault' ? e * e : e);
-      }
-      if (s >= 1) {
-        p.y = w.groundAt(p.x, p.z, p.y + STEP_UP);
-        this._endMove();
-        if (m.kind === 'vault' && m.from.y - p.y > 0.6) this.onLand?.(Math.max(0, m.over - p.y));
-        return false;
-      }
-      return true;
+    m.t += dt;
+    const s = Math.min(1, m.t / m.T), k = 0.55; // up to the top by k of the way, then over
+    this.c.climbPose = { kind: m.kind, edge: m.edge, dir: m.dir, s };
+    if (s < k) {
+      const e = ease(s / k);
+      p.x = m.from.x + (m.face.x - m.from.x) * e;
+      p.z = m.from.z + (m.face.z - m.from.z) * e;
+      p.y = m.from.y + (m.over - m.from.y) * Math.sin(e * Math.PI / 2);
+    } else {
+      const e = ease((s - k) / (1 - k));
+      p.x = m.face.x + (m.to.x - m.face.x) * e;
+      p.z = m.face.z + (m.to.z - m.face.z) * e;
+      // Out of a window with a long drop below: over the sill, then a real fall.
+      if (m.kind === 'vault' && m.over - m.to.y > 1.2) {
+        p.y = m.over + 0.05 * Math.sin(e * Math.PI);
+        if (s >= 0.8) {
+          this.move = null; this.busy = null; this.grounded = false; this.vy = 0; this._peakY = p.y;
+          const v = 2.2 / Math.max(0.05, m.T * (1 - k)); // keep going out
+          this._fling = { x: m.dir.x * Math.min(v, 2.5), z: m.dir.z * Math.min(v, 2.5), t: 0.35 };
+          return false;
+        }
+      } else p.y = m.over + (m.to.y - m.over) * (m.kind === 'vault' ? e * e : e);
     }
-    // Ladder. On it you face the wall; forward climbs, back goes down, Jump lets go (pushing off backwards),
-    // Crouch held slides down.
-    const l = m.l, exitY = l.top + l.over;
-    inp.crouch = false; // (Crouch on a ladder slides; it doesn't crouch you once off)
-    const pose = (extra) => { this.c.climbPose = { kind: 'ladder', foot: l.foot, footAt: l.footAt, dir: l.dir, y0: l.y0, rung: l.rung, top: l.top, ...extra }; };
-    // Where the climber is: in front of the rungs (a ladder that leans or steps out follows its rungs up).
-    const st = l.standAt ? l.standAt(m.phase === 'onto' ? exitY : p.y, _t) : l.stand, bx = st.x, bz = st.z;
-    if (m.phase === 'step') { // at the foot: a step in and up onto the bottom rung
-      m.t += dt / LADDER.step;
-      const e = ease(Math.min(1, m.t));
-      p.x = m.from.x + (bx - m.from.x) * e; p.z = m.from.z + (bz - m.from.z) * e; p.y = m.from.y + (l.y0 - m.from.y) * e;
-      pose({ v: 0, on: e });
-      if (m.t >= 1) { m.phase = 'on'; m.rung = p.y; this.onRung?.('step'); }
-      return true;
-    }
-    if (m.phase === 'onto') { // from the top: back over onto the rungs
-      m.t += dt / 1.1;
-      const e = ease(Math.min(1, m.t));
-      along(p, m.from, l.via.filter((v) => v.y < l.top + 0.3).reverse(), _o.set(bx, exitY - 0.2, bz), e); // (straight in, not up over the rails)
-      if (m.t >= 1) { m.phase = 'on'; m.rung = p.y; this.onRung?.('step'); }
-      pose({ v: -1, on: e });
-      return true;
-    }
-    if (m.phase === 'off') { // stepping off at the top (a short ladder, or one with no floor in front at the top)
-      m.t += dt / 1.1;
-      const e = ease(Math.min(1, m.t));
-      along(p, m.from, l.via, l.exit, e);
-      if (m.t >= 1) { p.y = w.groundAt(p.x, p.z, p.y + STEP_UP); this._endMove(); return false; }
-      return true;
-    }
-    if (m.phase === 'out') { // out through the hatch: turned to the floor, hands on it, push up, a knee on it, stand
-      m.t += dt / LADDER.outT;
-      // the hands onto the floor (the body still on the rungs), the push up (the hips up level with the floor), the
-      // knee onto it (the body forward over the edge), and up and on to where it lets you off
-      const t = Math.min(1, m.t), y0 = m.from.y;
-      if (t < 0.25) { const e = ease(t / 0.25); p.x = m.from.x + (m.upAt.x - m.from.x) * e; p.z = m.from.z + (m.upAt.z - m.from.z) * e; p.y = y0 + 0.05 * e; }
-      else if (t < 0.55) { const e = ease((t - 0.25) / 0.3); p.x = m.upAt.x; p.z = m.upAt.z; p.y = y0 + 0.05 + (exitY - 0.75 - y0 - 0.05) * e; }
-      else if (t < 0.78) { const e = ease((t - 0.55) / 0.23); _t.copy(m.edge).addScaledVector(m.out, 0.22); p.x = m.upAt.x + (_t.x - m.upAt.x) * e; p.z = m.upAt.z + (_t.z - m.upAt.z) * e; p.y = exitY - 0.75 + 0.75 * e; }
-      else { _t.copy(m.edge).addScaledVector(m.out, 0.22).setY(exitY); along(p, _t, m.via, l.exit, ease((t - 0.78) / 0.22)); }
-      // turned round to face the way out, early on
-      const want = Math.atan2(m.out.x, m.out.z), d = Math.atan2(Math.sin(want - this.facing), Math.cos(want - this.facing));
-      this.facing += d * Math.min(1, dt * 7);
-      this.c.climbPose = { kind: 'hang', edge: m.edge, dir: m.out, top: l.top, grip: 1 - smooth01((t - 0.8) / 0.18), lift: 1, over: smooth01((t - 0.5) / 0.28), up: smooth01((t - 0.74) / 0.24), press: smooth01((t - 0.2) / 0.3), knee: m.knee, hands: m.hands, phase: 'press', t: 9 };
-      if (!m.slap && t > 0.2) { m.slap = true; for (const sd of [1, -1]) this.onHang?.('hand', sd); }
-      if (!m.planted && t > 0.66) { m.planted = true; this.onHang?.('plant', m.knee); }
-      if (t >= 1) { p.y = w.groundAt(p.x, p.z, p.y + STEP_UP); this._endMove(); return false; }
-      return true;
-    }
-    if (inp.jump) { // let go, pushing off backwards
-      inp.jump = false;
-      p.x -= l.dir.x * 0.12; p.z -= l.dir.z * 0.12;
+    if (s >= 1) {
+      p.y = w.groundAt(p.x, p.z, p.y + STEP_UP);
       this._endMove();
-      this.grounded = false; this.vy = p.y - l.y0 > 0.4 ? LADDER.hop : 0; this._peakY = p.y;
-      this._fling = { x: -l.dir.x * LADDER.push, z: -l.dir.z * LADDER.push, t: 0.4 };
+      if (m.kind === 'vault' && m.from.y - p.y > 0.6) this.onLand?.(Math.max(0, m.over - p.y));
       return false;
     }
-    if (Math.abs(inp.moveY) > 0.3) m.auto = 0; // (the stick takes over from the Ladder button)
-    const slide = inp.crouchHeld && p.y > l.y0;
-    const v = slide ? -LADDER.slide : Math.abs(inp.moveY) > 0.3 ? Math.sign(inp.moveY) * LADDER_SPEED : (m.auto ?? 0) * LADDER_SPEED;
-    if (slide) m.auto = 0;
-    p.x += (bx - p.x) * Math.min(1, dt * 12); p.z += (bz - p.z) * Math.min(1, dt * 12);
-    p.y += v * dt;
-    pose({ v, slide: slide ? 1 : 0, on: 1 });
-    if (!slide && Math.abs(p.y - m.rung) >= l.rung) { m.rung = p.y; this.onRung?.(v > 0 ? 'up' : 'down'); }
-    if (slide) m.rung = p.y;
-    // Near the top with a floor up there in front (a hatch): out through it; else, level with where it lets you
-    // off: off you go.
-    if (v > 0 && p.y >= exitY - LADDER.out && exitY - l.y0 > 1.6 && this._hatchOut(m)) {
-      m.phase = 'out'; m.t = 0; m.from = p.clone();
-    } else if (v > 0 && p.y >= exitY) {
-      m.phase = 'off'; m.t = 0; m.from = p.clone();
-    } else if (p.y <= l.y0 && v < 0) {
-      p.y = l.y0;
-      if (slide) this.onLand?.(0.6);
-      this._endMove();
-      return false;
-    }
-    return true;
-  }
-
-  // The climb out through a hatch at the top of ladder m.l: which way the floor up there is (towards where the
-  // ladder lets you off: often behind or beside the climber, who turns to it), where its edge is, where the hands
-  // go on it (each on the floor as it is under it), and which knee comes up first. false if there's no floor there
-  // to push up on (then it's the plain step off).
-  _hatchOut(m) {
-    const l = m.l, w = this.solids;
-    if (!w || m.hatch === false) return false;
-    if (m.hatch) return true;
-    const st = l.standTop ?? l.stand, top = l.top;
-    const ox = l.exit.x - st.x, oz = l.exit.z - st.z, ol = Math.hypot(ox, oz);
-    const out = ol > 0.2 ? new THREE.Vector3(ox / ol, 0, oz / ol) : l.dir.clone();
-    const side = new THREE.Vector3(-out.z, 0, out.x);
-    const floorAt = (q) => { const g = w.groundAt(q.x, q.z, top + 0.3); return g != null && Math.abs(g - top) < 0.12 ? g : null; };
-    // where the floor starts, going out from where the climber is (the hatch's edge)
-    let lip = null;
-    for (let d = 0.1; d <= Math.max(0.4, ol) && lip == null; d += 0.04) if (floorAt(_o.set(st.x, top, st.z).addScaledVector(out, d)) != null) lip = d;
-    if (lip == null) { m.hatch = false; return false; }
-    const edge = new THREE.Vector3(st.x, top, st.z).addScaledVector(out, lip);
-    const spot = (sd, inn) => {
-      const q = edge.clone().addScaledVector(out, inn).addScaledVector(side, sd * 0.24);
-      const g = floorAt(q);
-      return g != null ? q.setY(g) : null;
-    };
-    const hands = [1, -1].map((sd) => { const press = spot(sd, 0.1), plant = spot(sd, 0.25); return press && plant && { sd, hook: press.clone(), press, plant, tc: -1, hit: true }; });
-    if (!hands[0] || !hands[1]) { m.hatch = false; return false; }
-    Object.assign(m, { hatch: true, hands, edge, out, knee: Math.random() < 0.5 ? 1 : -1 });
-    // the body comes up a little in from the edge (the hands within reach), then on to where it lets you off
-    // (without the climb up over the rails the plain step off takes)
-    m.upAt = edge.clone().addScaledVector(out, -0.38);
-    m.via = l.via.filter((v) => v.y < top + 0.3);
     return true;
   }
 
@@ -1094,7 +910,7 @@ export class PlayerController {
     if (this.move) {
       if (this._updateMove(dt)) {
         root.rotation.y = this.facing;
-        Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: this.move.kind === 'ladder' || this.move.kind === 'ascend' || this.move.kind === 'hang' || this.move.kind === 'wall' ? 0 : 1, head: 0.5 });
+        Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: this.move.kind === 'ascend' || this.move.kind === 'hang' || this.move.kind === 'wall' ? 0 : 1, head: 0.5 });
         c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0;
         this.state = this.move.kind;
         return;
@@ -1219,10 +1035,6 @@ export class PlayerController {
         const asc = this._ascenderAt(wx, wz);
         if (asc) { this._startAscend(asc); return; }
       }
-      if (this.autoLadder && this.grounded && !this.busy && this.solids?.ladders.length) {
-        const lad = this._ladderAt(wx, wz);
-        if (lad) { this._startLadder(lad); return; }
-      }
       // Direction relative to where the character faces -> which 8-way clip.
       const ang = Math.atan2(mx, my) + (this.facing - camYaw);
       this._dirIdx = pickDir(this._dirIdx ?? null, Math.atan2(Math.sin(ang), Math.cos(ang)));
@@ -1233,7 +1045,6 @@ export class PlayerController {
       const x0 = root.position.x, z0 = root.position.z;
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
-      this.keepIn?.(root.position);
       this.solids?.push(root.position, this.crouched, true);
       // How much of the move a wall let through (eased): pushing into it, the legs don't run on the spot.
       const free = speed * dt > 1e-5 ? Math.hypot(root.position.x - x0, root.position.z - z0) / (speed * dt) : 1;
@@ -1464,7 +1275,6 @@ export class PlayerController {
       const v = crawl * PRONE.crawl * (this.healing ? 0.5 : 1) * dt;
       root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * v, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * v, -this.bounds, this.bounds);
-      this.keepIn?.(root.position);
       this.solids?.push(root.position, true, true);
     } else crawl = 0;
     return { crawl, turn: !crawl && Math.abs(dd) > 0.02 ? Math.sign(dd) : 0 };

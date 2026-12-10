@@ -47,14 +47,14 @@ const _e = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3
 
 export class Enemy {
   // gltf: { scene (a copy of the player's character, with its own materials), animations }; gear: { gun, look (Character options) }.
-  // opts: { solids, home: { x, z, facing }, bounds, keepIn (PlayerController), nav (ai/navgrid.js, shared by all the soldiers; used once ready),
+  // opts: { solids, home: { x, z, facing }, bounds, nav (ai/navgrid.js, shared by all the soldiers; used once ready),
   //         onShot(enemy, from, dir): its gun went off (the game rolls for the hit and does the effects),
   //         onDeath(enemy) }.
   constructor(gltf, gear, opts) {
     this.o = opts;
     this.c = new Character(gltf, { gun: gear.gun, quality: 'low', ...gear.look });
     this.c.root.name = 'enemy';
-    this.ctl = new PlayerController(this.c, { bounds: opts.bounds, roof: opts.roof, skyTop: opts.skyTop, skyK: opts.skyK, keepIn: opts.keepIn });
+    this.ctl = new PlayerController(this.c, { bounds: opts.bounds, roof: opts.roof, skyTop: opts.skyTop, skyK: opts.skyK });
     this.ctl.solids = opts.solids;
     this.ctl.fireInterval = 0.12;
     // Its ammo (what PlayerController reads and counts down): a full drum after each reload.

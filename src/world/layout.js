@@ -10,7 +10,7 @@ export const HOUSES = [
   { x: 4.25, z: 0, deg: 0, flag: 0x1f63ff },      // south end of the road, door to the road; blue
   { x: 10.55, z: -109.7, deg: 180, flag: 0xe02424 }, // north end, door to the road; red
 ];
-// The house's footprint in its own space (balcony, ladder and awnings included).
+// The house's footprint in its own space (balcony and awnings included).
 const HOUSE_BOX = { x0: -6.45, x1: 8.55, z0: -6.3, z1: 6.6 };
 // The middle of the forest's dirt road, from its south end (by the blue house) to its north end (by the red one):
 // traced on the forest's aerial photo (tools/pack-forest.html) and turned into world metres with the photo's fit
@@ -21,7 +21,7 @@ export const ROAD = ROAD_UV.map(([u, w]) => {
   const { u: a, v: b } = FIT, det = a[0] * b[1] - a[1] * b[0], du = u - a[2], dv = w - b[2];
   return [FOREST.x + (du * b[1] - a[1] * dv) / det, FOREST.z + (a[0] * dv - du * b[0]) / det];
 });
-// Towers in the forest (towers.js), where they are marked on the map: the radio mast in the middle, two wooden
+// Towers in the forest, where they are marked on the map (not built at present): the radio mast in the middle, two wooden
 // watch towers and four water towers.
 export const TOWERS = [
   { kind: 'radio', x: -9.75, z: -53.97 },

@@ -21,10 +21,10 @@ test('mapdata: packs to centimetres, the same bytes whatever the order, and back
   assert.throws(() => packMap({ pos: [400, 0, 0, 0, 0, 0, 0, 1, 0], see: [0] }), /out of range/);
 });
 
-test('mapdata: ladders as paths, and only the triangles a Solids still uses', () => {
-  const ladders = [{ y0: 0, top: 2.5, over: 0, stand: { x: 1, z: 2 }, via: [{ x: 1, y: 3, z: 2.5 }], exit: { x: 1, y: 2.5, z: 3 } }];
-  const u = unpackMap(packMap({ pos: TRIS.flat(), see: [0, 0, 0], ladders }));
-  assert.deepEqual(u.ladders, [[[1, 0, 2], [1, 2.5, 2], [1, 3, 2.5], [1, 2.5, 3]]]);
+test('mapdata: climb paths, and only the triangles a Solids still uses', () => {
+  const paths = [{ y0: 0, top: 2.5, over: 0, stand: { x: 1, z: 2 }, via: [{ x: 1, y: 3, z: 2.5 }], exit: { x: 1, y: 2.5, z: 3 } }];
+  const u = unpackMap(packMap({ pos: TRIS.flat(), see: [0, 0, 0], paths }));
+  assert.deepEqual(u.paths, [[[1, 0, 2], [1, 2.5, 2], [1, 3, 2.5], [1, 2.5, 3]]]);
   const s = new Solids();
   const mesh = (i) => new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(TRIS[i], 3)));
   const m1 = mesh(1);
