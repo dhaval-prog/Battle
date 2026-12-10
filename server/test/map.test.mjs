@@ -27,14 +27,14 @@ test('map: a body is stopped by walls and grilles, not by glass or floors; a gun
   assert.equal(M.clear([0, 1, -9.8], [0, 1, -10.2], 'wall'), false);
 });
 
-test('map: the floor under a point, and the ladders', () => {
+test('map: the floor under a point, and the climb paths', () => {
   const M = scene();
   assert.equal(M.ground(12, 0, 3), 3);
   assert.equal(M.ground(12, 0, 2.6), 3); // (a step below it: stepped up onto)
   assert.equal(M.ground(12, 0, 1), 0); // under it
   assert.equal(M.ground(30, 0, 5), 0);
-  assert.equal(M.nearLadder([20, 3, 0.4]), true);
-  assert.equal(M.nearLadder([25, 3, 0]), false);
+  assert.equal(M.nearPath([20, 3, 0.4]), true);
+  assert.equal(M.nearPath([25, 3, 0]), false);
 });
 
 test('map: the real map file loads and matches its fingerprint; the room\'s furniture and walls stop shots', () => {
@@ -45,7 +45,7 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   const ms = performance.now() - t0;
   assert.equal(M.hash, info.hash);
   assert.equal(M.triangles, info.triangles);
-  assert.equal(M.ladders.length, info.ladders);
+  assert.equal(M.paths.length, info.paths);
   assert.ok(ms < 2000, `loaded in ${ms} ms`);
   // (The map is the room, about 8x: from its middle a level shot ahead stops at the sofa along the back wall,
   // one to the right at the TV unit, one behind at the front wall; a shot down stops at the tile floor, about
@@ -58,11 +58,11 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   near(M.ground(3, 0, 1), 0.1, 0.05);
   assert.equal(M.shotRange([0, 1.4, 0], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, 0], [0, 1, -1], 'body'), true);
-  // The ascender cables are ladders to the server: half way up the one at the back sofa (foot near -7.2, -8.6),
+  // The ascender cables are climb paths to the server: half way up the one at the back sofa (foot near -7.2, -8.6),
   // and on the TV unit's top where it lets you off, a climber is near one; in the middle of the room, not.
-  assert.equal(M.nearLadder([-7.2, 2, -8.6]), true);
-  assert.equal(M.nearLadder([17.1, 4, -9.3]), true);
-  assert.equal(M.nearLadder([0, 2, 0]), false);
+  assert.equal(M.nearPath([-7.2, 2, -8.6]), true);
+  assert.equal(M.nearPath([17.1, 4, -9.3]), true);
+  assert.equal(M.nearPath([0, 2, 0]), false);
 });
 
 test('map + room: a shot through a wall and a walk through it are refused', async () => {

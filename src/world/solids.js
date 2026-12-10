@@ -31,8 +31,7 @@ export class Solids {
     this.lastNormal = new THREE.Vector3(0, 1, 0); // of the face the last ray() hit
     this.lastId = -1;
     this.panesHit = []; // [{ pane, t }] from the last 'shot' ray
-    this.ladders = []; // { foot, dir, y0, rung, top, over, exit, stand, footAt? } in world space (see main.js MAP)
-    this.ascents = []; // ascender rides as ladder-shaped paths { stand, y0, top, exit }, for the server map only
+    this.ascents = []; // ascender rides as climb paths { stand, y0, top, exit }, for the server map only
     this.ranges = new Map(); // mesh -> [first, last + 1] of its triangles, for remove()
     this._last = new WeakMap(); // where each body was at its last push (push: sweeps a long move)
     this.blockers = []; // other things the body can't pass, each { push(pos, radius) -> touched } (the forest's trees)

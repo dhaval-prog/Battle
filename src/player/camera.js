@@ -22,7 +22,7 @@ export const HEIGHT = {
 
 // The camera's height is the feet's plus an offset that eases back to 0. Of each frame's movement of the
 // feet, a share goes straight to the camera and the rest becomes offset: none on the ground (a step up is
-// eased), most of a jump's rise, and all of a fall and a ladder (no lag: a landing is crisp, and climbing
+// eased), most of a jump's rise, and all of a fall and a climb (no lag: a landing is crisp, and climbing
 // stays with the hands).
 export class CameraHeight {
   constructor(y = 0) { this.reset(y); }

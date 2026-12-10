@@ -143,7 +143,7 @@ test('room: bandages heal, one at a time, 5 a life, never over full', () => {
   assert.equal(a.bandages, 0);
 });
 
-// ---- with a map (server/test/scene.mjs: a wall across z = -10, a platform 3 m up at x 10..14, a ladder at x 20)
+// ---- with a map (server/test/scene.mjs: a wall across z = -10, a platform 3 m up at x 10..14, a climb path at x 20)
 import { scene } from './scene.mjs';
 function mroom() {
   let t = 1000;
@@ -175,7 +175,7 @@ test('room + map: a wall stops the shot (whatever the shooter says), and a gun t
   assert.equal(b.hp, 100 - GUN.tommy.damage); // (unchanged)
 });
 
-test('room + map: a move through a wall, into a floor, or up into the air is put back; a ladder is climbed', () => {
+test('room + map: a move through a wall, into a floor, or up into the air is put back; a climb path is climbed', () => {
   const r = mroom(), p = r.join().player;
   mput(r, p.id, 0, 0, -9.6);
   const move = (pos, o) => { r.tick(50); return r.receive(p.id, st(pos, o)).reply[0]; };
@@ -206,7 +206,7 @@ test('room + map: a move through a wall, into a floor, or up into the air is put
   let fixed = null;
   for (let i = 0; i < 100 && !fixed; i++) fixed = move([30, 1, 0]);
   assert.ok(fixed && r.now() > 4000);
-  // Up the ladder (6 m) and off at the top: fine.
+  // Up the climb (6 m) and off at the top: fine.
   mput(r, p.id, 20, 0, 0);
   for (let y = 0.05; y <= 6; y += 0.06) assert.equal(move([20, y, 0]), undefined);
   assert.equal(move([20, 6, 0.5]), undefined);

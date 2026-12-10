@@ -44,7 +44,7 @@ Tick each one, and note anything that feels wrong, with the phone and browser it
 - [ ] **Looking:** drag on the right side. Slow drags aim finely, quick flicks turn further. Try Settings → Look sensitivity.
 - [ ] **Two thumbs at once:** move and look together, and move while holding Fire.
 - [ ] **Buttons:** Fire, Aim (red dot and 4x scope), Crouch, Prone, Jump, Reload, Grenade (hold, aim, let go), Bandage, Change gun, Shoulder switch, Peek. Each does what it says, first time.
-- [ ] **Climbing:** a ladder (a house or a water tower) and the watchtower stairs.
+- [ ] **Climbing:** the ascender rides and the watchtower stairs.
 - [ ] **Sound** starts after the first tap.
 - [ ] **Sound after a call:** switch to another app, or take a call, then come back. Sound should come back after the next tap. This was fixed in this phase for iPhone; check it.
 - [ ] **Switching away mid-move:** switch app while holding the stick or Fire. Coming back, nothing should still be held.

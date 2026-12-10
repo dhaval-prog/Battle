@@ -67,7 +67,7 @@ test('a teleport (respawn) snaps, no easing', () => {
   assert.equal(h.update(DT, 12), 12);
 });
 
-test('ladders: the camera keeps up closely', () => {
+test('climbing: the camera keeps up closely', () => {
   const h = new CameraHeight(0);
   let y = 0;
   for (let i = 0; i < 60; i++) { y += 1 * DT; h.update(DT, y, { grounded: false, climbing: true }); }
