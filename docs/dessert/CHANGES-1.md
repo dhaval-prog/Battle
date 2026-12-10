@@ -120,4 +120,3 @@ Tests:
   - Low: deploys and walks, Deploy to first frame 32.8 s (31.3 s before).
   - High: about 1.2 to 1.5 s a frame (1.1 to 1.9 s before).
   - `docs/dessert/previews/changes-in-game.png` shows High.
-EOF
