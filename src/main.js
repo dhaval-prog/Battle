@@ -955,6 +955,12 @@ Promise.all([
     if (what === 'hand') { play('rollSlap', { volume: 0.55, rate: rand(1.05, 1.2), pos: at, camera, wet: 0.05, echo: 0.02 }); buzz(12); }
     else play('rollSlap', { volume: 0.3, rate: rand(1.1, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 });
   };
+  // A ladder: each rung the boot knocks on the wood and now and then a rung creaks under the weight; stepping on.
+  ctl.onRung = (what) => {
+    const at = hero.root.position, o = { pos: at, camera, wet: 0.08, echo: 0.03 };
+    play('rungStep', { ...o, volume: what === 'step' ? 0.5 : 0.38, rate: rand(0.92, 1.08) });
+    if (what !== 'step' && Math.random() < 0.35) play('creak', { ...o, volume: 0.22, rate: rand(0.85, 1.15) });
+  };
   ctl.ascenders = ascenders; // (filled once the room is in)
   ctl.onAscend = (what) => {
     const at = hero.root.position;
@@ -1484,10 +1490,12 @@ function scopeFireTick(dt) {
 // Crouch: a tap crouches (or stands up; from lying down, comes up to a crouch); held for a moment,
 // the player lies down (a ring fills round the button while it waits).
 const CROUCH_HOLD = 450; // ms
-let crouchTimer = 0, crouchLong = false;
+let crouchTimer = 0, crouchLong = false, crouchTouch = false; // crouchTouch: the Crouch button held (on a ladder: slide down)
 function crouchDown(btn) {
   crouchLong = false;
   clearTimeout(crouchTimer);
+  crouchTouch = true;
+  if (ctl.busy === 'ladder') return; // (on a ladder: held, it slides down; no lying down)
   if (ctl.prone) return; // (lying down: the tap gets up to a crouch, on lift)
   btn.classList.add('holding');
   crouchTimer = setTimeout(() => {
@@ -1498,6 +1506,7 @@ function crouchDown(btn) {
 }
 function crouchUp(btn, cancelled) {
   clearTimeout(crouchTimer);
+  crouchTouch = false;
   btn.classList.remove('holding');
   if (!crouchLong && !cancelled) ctl.input.crouch = true;
   crouchLong = false;
@@ -2053,6 +2062,10 @@ function toggleHolster() {
 let skyCam = 0; // how much further back the camera is in the drop (eased)
 let rollDip = 0; // a roll's hardest contacts: the camera dips a little (and comes back)
 let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
+// On a ladder the camera comes in closer behind (LADDER_CAM.in m), nearer the middle, and turns gently round behind
+// the climber, still free to look round (estimated values, chosen to look right).
+const LADDER_CAM = { in: 0.55, side: 0.6, turn: 1.6, up: -0.1, down: 0.25 }; // (pitch: + looks down)
+let ladderCam = 0; // 0..1: on a ladder
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 const DODGE_CAM = { back: 1.5, up: -0.75 }; // m (down: the body is low, so the view looks lower to keep it in the middle)
 const skyBtn = document.getElementById('skyBtn');
@@ -2607,6 +2620,7 @@ function updatePlay(dt) {
   inp.walk = keys.has('AltLeft') || keys.has('AltRight');
   inp.jumpHeld = keys.has('Space') || jumpTouch;
   inp.jetHeld = keys.has('KeyF') || jetTouch;
+  inp.crouchHeld = keys.has('KeyC') || keys.has('ControlLeft') || crouchTouch; // (on a ladder: slide down)
   inp.peek = peek;
   if (bench?.running) driveBench(dt, inp);
   if (ctl.sky) updateDrop(dt);
@@ -2655,7 +2669,8 @@ function updatePlay(dt) {
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
   { const hk = ctl.move?.kind === 'hang' || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back; // lying down: a little further back, to see over the body
+  { const lk = ctl.move?.kind === 'ladder' && ctl.move.phase !== 'off'; ladderCam += ((lk ? 1 : 0) - ladderCam) * (1 - Math.exp(-(lk ? 4 : 2.5) * dt)); }
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back - ladderCam * LADDER_CAM.in; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -2677,7 +2692,7 @@ function updatePlay(dt) {
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += ((CAM.side + aim * 0.3) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * 0.3) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) * (1 - LADDER_CAM.side * ladderCam) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
@@ -3293,6 +3308,12 @@ function tick(dt, render = true) {
       const e = 1 - Math.exp(-ASC_CAM.turn * dt);
       yaw += wrapAngle(ctl.facing - Math.PI - yaw) * e;
       pitch += ((am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
+    }
+    const lm = ctl?.move?.kind === 'ladder' && ctl.move.phase === 'on' && !freeLook ? ctl.move : null;
+    if (lm) { // (on a ladder: round behind the climber, gently)
+      const e = 1 - Math.exp(-LADDER_CAM.turn * dt);
+      yaw += wrapAngle(Math.atan2(lm.l.dir.x, lm.l.dir.z) - Math.PI - yaw) * e * 0.5;
+      pitch += (((lm.auto ?? 0) < 0 ? LADDER_CAM.down : LADDER_CAM.up) - pitch) * e * 0.15; // (a little up the ladder, or down it going down)
     }
     const hm = ctl?.move?.kind === 'hang' || ctl?.move?.kind === 'wall' ? ctl.move : null;
     if (hm) {
