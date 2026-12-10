@@ -461,7 +461,7 @@ const DESSERT_MAP = settings.map === 'dessert' && !ROOM_AT_START && !onlineNext;
 setPace(DESSERT_MAP ? 'dessert' : 'standard');
 const OPEN_MAP = DESSERT_MAP; // (built here, open to the sky)
 if (DESSERT_MAP) installDessertFog(); // (before anything is drawn: phase 8 step 5's ground fog, air.js)
-const dessert = DESSERT_MAP ? buildDessert(scene) : null;
+const dessert = DESSERT_MAP ? buildDessert(scene, { scans: FULL ? 'hi' : 'lo' }) : null; // (Low: the half-size photographed textures)
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
 const ROOM_BOUNDS = DESSERT_MAP ? DESSERT.halfW : ROOM.half * ROOM.scale - 0.35, ROOM_TOP = OPEN_MAP ? 40 : ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = OPEN_MAP ? Infinity : ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)

@@ -33,6 +33,7 @@ import { buildDust } from './air.js';
 import { buildBirds } from './birds.js';
 import { lookMaterials } from './look.js';
 import { materials as buildingMaterials } from './buildings.js';
+import { scanVillage } from './scans.js';
 
 export { BASE };
 // The site's size (m) at the chosen scale: half its width and depth, for the game's bounds and the drop.
@@ -44,7 +45,7 @@ const toThree = ([x, y], h = 0) => new THREE.Vector3(x, h, -y);
 // opts: { rig } (add the preset's own sun and sky: for a viewer with no lights of its own), { aspect } (of the
 // presentation cameras' frames), { sand: false } (without phase 8's sand and mud), { mud: false } (without its mud), { air: false } (without its dust
 // and birds): for comparison.
-export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSand = true, mud: withMud = true, air: withAir = true } = {}) {
+export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSand = true, mud: withMud = true, air: withAir = true, scans: scanQ = 'hi' } = {}) {
   const root = new THREE.Group();
   root.name = 'DESERT_VILLAGE';
   const terrain = buildTerrain();
@@ -70,6 +71,9 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
   const sand = withSand ? sandVillage(root, { terrain, roads, buildings, publicSpaces, roofMaterial: buildingMaterials().roof.mat, skip: ['cloth0', 'cloth1', 'cloth2'].map((k) => buildingMaterials()[k].mat) }) : null;
   // phase 8 step 4: wet ground, puddles and mud tracks round the wells, damp at the foot of things (mud.js)
   const mud = sand && withMud ? mudVillage({ root, terrain, roads, sand, finishes: lookMaterials(buildingMaterials()) }) : null;
+  // the photographed materials (walls, roofs, doors, sand, lanes), the fallen plaster, rain streaks and footprints
+  // (scans.js); scans: 'hi' | 'lo' (Low: half-size copies) | false (the painted textures)
+  const scans = scanQ ? scanVillage({ M: lookMaterials(buildingMaterials()), base: buildingMaterials(), ground: terrain.ground.material, lane: Object.values(roads.meshes).flat()[0]?.material }, { quality: scanQ }) : null;
   // phase 8 step 5: dust motes drifting on the wind (TERRAIN > AIR_DUST; the ground fog and the light shafts are
   // the renderer's: air.js)
   const dust = withAir ? buildDust() : null;
@@ -112,6 +116,7 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
     shadows,
     sand,
     mud,
+    scans,
     dust,
     birds,
     // Everything solid (walked on, stops you and shots): the whole village; what's only seen (the cliff, rocks,

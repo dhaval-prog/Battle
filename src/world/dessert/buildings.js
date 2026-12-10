@@ -572,9 +572,18 @@ export function buildBuilding(b, { scaleName = P.SITE.use, weather = true } = {}
       const Pp = g.attributes.position, N = g.attributes.normal, n = Pp.count;
       const uv = new Float32Array(n * 2), col = new Float32Array(n * 3), tile = M[mat].tile;
       const stone = weather && (mat === 'plaster' || mat === 'roof');
+      // (the walls: how far each point is above the floor and below the top of its wall, for the fallen plaster
+      // and the rain streaks: scans.js)
+      const wall = mat === 'plaster' ? new Float32Array(n * 2) : null;
       for (let i = 0; i < n; i++) {
         let x = Pp.getX(i), y = Pp.getY(i);
         const z = Pp.getZ(i);
+        if (wall) {
+          let top = 0, base = 0;
+          for (const bl of D.blocks) if (x >= bl.x0 - 0.15 && x <= bl.x1 + 0.15 && y >= bl.y0 - 0.15 && y <= bl.y1 + 0.15) { const t = bl.h + (bl.parapet || 0); if (t > top) { top = t; base = bl.zb || 0; } }
+          if (!top) top = Math.max(...D.blocks.map((bl) => bl.h + (bl.parapet || 0)));
+          wall[i * 2] = Math.max(0, z - base); wall[i * 2 + 1] = Math.max(0, top - z);
+        }
         // UVs from position (so the texture is even whatever a piece's size)
         const ax = Math.abs(N.getX(i)), ay = Math.abs(N.getY(i)), az = Math.abs(N.getZ(i));
         if (az > 0.6) { uv[i * 2] = x / tile; uv[i * 2 + 1] = y / tile; } else if (ax > ay) { uv[i * 2] = y / tile; uv[i * 2 + 1] = z / tile; } else { uv[i * 2] = x / tile; uv[i * 2 + 1] = z / tile; }
@@ -613,6 +622,7 @@ export function buildBuilding(b, { scaleName = P.SITE.use, weather = true } = {}
       if (stone) g.computeVertexNormals(); // (each face's own, now the walls are uneven)
       g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      if (wall) g.setAttribute('scanWall', new THREE.BufferAttribute(wall, 2));
       g.rotateX(-Math.PI / 2); // plan (x, y, z up) -> three.js (x, y up, -z north)
       g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, M[mat].mat);

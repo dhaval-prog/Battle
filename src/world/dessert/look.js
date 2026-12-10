@@ -304,6 +304,7 @@ function dressGround(terrain, roads, base) {
   const rects = P.BUILDINGS.map((b) => { const [cx, cy] = P.placed(b), a = (b.rot * Math.PI) / 180; return { b, cx, cy, c: Math.cos(a), s: Math.sin(a), hw: b.w / 2, hd: b.d / 2, doors: doorsOf(b) }; });
   // (vertex colours multiply the sand texture: set as plain factors, not as sRGB colours)
   const dust = new THREE.Color().setRGB(1.08, 1.05, 0.99), worn = new THREE.Color().setRGB(0.8, 0.73, 0.62), c = new THREE.Color();
+  const walked = new Float32Array(pos.count); // (where it is walked most: the footprints, scans.js)
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = -pos.getZ(i);
     let dWall = Infinity, wornK = 0;
@@ -318,8 +319,10 @@ function dressGround(terrain, roads, base) {
     if (dWall < 0.8) c.lerp(dust, 0.3 * (1 - dWall / 0.8));
     if (wornK > 0) c.lerp(worn, 0.35 * wornK);
     col.setXYZ(i, c.r, c.g, c.b);
+    walked[i] = Math.min(1, wornK * 1.4);
   }
   col.needsUpdate = true;
+  g.geometry.setAttribute('scanWorn', new THREE.BufferAttribute(walked, 1));
 }
 
 // Dresses the village (index.js calls it once everything is built). parts: { terrain, roads, buildings }.

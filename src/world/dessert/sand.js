@@ -24,7 +24,7 @@ export const SAND = {
   tiling: { turn: 30, macro: 0.035, macroStrength: 0.32, detail: 1.7, detailStrength: 0.7 }, // (per m)
   glint: { cells: 40, share: 0.08, strength: 8, far: 16 }, // cells per m; the share of grains that glint
   drift: { height: 0.3, reach: 0.95, corner: 1.5, step: 0.33, facing: 0.15 }, // (m); facing: how square into the wind
-  dust: { up: 0.55, base: 0.15, amount: 0.5, roof: 0.16, color: [0.86, 0.75, 0.55] }, // sand colour (sRGB)
+  dust: { up: 0.55, base: 0.24, amount: 0.5, roof: 0.16, color: [0.86, 0.75, 0.55] }, // sand colour (sRGB)
   open: [1.0, 2.6], // the ripples start this far from walls and wells (m)
 };
 

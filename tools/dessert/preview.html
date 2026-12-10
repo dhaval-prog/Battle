@@ -79,6 +79,7 @@ if (q.get('ao') !== '0') {
   c.addPass(new OutputPass());
   draw = () => c.render();
 }
+await v.scans?.ready; // (the photographed textures in: scans.js)
 draw();
 window.ready = true;
 </script></body></html>
