@@ -86,6 +86,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, resolu
   };
   toggle('btnlook', 'buttonLook'); // turning the camera with a finger that holds a button
   toggle('lookaccel', 'lookAccel'); // quick flicks turn further (ui/touchmath.js)
+  toggle('autoladder', 'autoLadder'); // walking into a ladder climbs it (player/controller.js autoLadder)
   const lsens = sheet.querySelector('#lookSens'), lsensVal = sheet.querySelector('#lookSensVal');
   const showLook = () => { lsens.value = Math.round(settings.lookSens * 100); lsensVal.textContent = `${lsens.value}%`; };
   showLook();

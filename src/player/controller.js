@@ -77,6 +77,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const STANCE = 25 * Math.PI / 180;
 
 const LADDER_SPEED = 1.3; // m/s up or down a ladder
+const LADDER_NEAR = 1.0; // m: how close to a ladder's foot (or where it lets you off at the top) the Ladder button shows
 // The ascenders (world/ascender.js): hands this far above the feet, hanging this far behind the cable; up at up
 // to `up` m/s (gathering speed at `acc`, easing at the top), down at up to `down`; the swing off onto the
 // platform and back over its edge onto the cable take `off` and `onto` s.
@@ -192,6 +193,8 @@ export class PlayerController {
     this.vitals = null; // ammo (set by the game); without it the rifle never runs dry
     this._peakY = 0; // highest point of the current jump or fall
     this.jetpack = false; // wearing one (set by whoever puts it on)
+    // Walking into a ladder climbs it (Settings > Ladders: Auto). Off: only the Ladder button (or L) does.
+    this.autoLadder = true;
     this.fuel = 1; // its fuel, 0-1
     this.thrust = 0; // thrusting now, 0-1 (the flames)
     this._jetHeld = 0; // how long Jump has been held
@@ -774,6 +777,35 @@ export class PlayerController {
     this.c.play('walk_forward', { fade: 0.15 });
   }
 
+  // The ladder the Ladder button would take from here, whichever way you face or move: standing by its foot (up)
+  // or by where it lets you off at the top (down). { l, down } or null. On a ladder: that one, and the way the
+  // button would send you (up unless already going up on its own).
+  ladderNear() {
+    const m = this.move;
+    if (m?.kind === 'ladder') return m.phase === 'on' ? { l: m.l, down: m.auto > 0, on: true } : null;
+    if (!this.grounded || this.busy || this.dead || this.prone || this.sky) return null;
+    const p = this.c.root.position;
+    let best = null, bd = LADDER_NEAR;
+    for (const l of this.solids?.ladders ?? []) {
+      const db = Math.abs(p.y - l.y0) < 0.5 ? Math.hypot(p.x - l.stand.x, p.z - l.stand.z) : Infinity;
+      const dt = Math.abs(p.y - l.top) < 0.5 ? Math.hypot(p.x - l.exit.x, p.z - l.exit.z) : Infinity;
+      if (db < bd) { bd = db; best = { l, down: false }; }
+      if (dt < bd) { bd = dt; best = { l, down: true }; }
+    }
+    return best;
+  }
+
+  // The Ladder button: by a ladder, on and all the way up (or down) on its own; on it, the other way (or on up
+  // if you stopped). The stick takes over whenever it's pushed. true if it did something.
+  climbLadder() {
+    const near = this.ladderNear();
+    if (!near) return false;
+    if (near.on) { this.move.auto = near.down ? -1 : 1; return true; }
+    this._startLadder(near);
+    this.move.auto = near.down ? -1 : 1;
+    return true;
+  }
+
   // An ascender to take from here, given the way you're moving (wx, wz): { a, down } or null. At the foot,
   // walking into the cable; up on its platform, near where it lets you off, walking back towards the cable.
   _ascenderAt(wx, wz) {
@@ -938,7 +970,8 @@ export class PlayerController {
       return false;
     }
     this.c.climbPose = { kind: 'ladder', foot: l.foot, footAt: l.footAt, dir: l.dir, y0: l.y0, rung: l.rung }; // hands and feet on the rungs
-    const v = Math.abs(inp.moveY) > 0.3 ? Math.sign(inp.moveY) * LADDER_SPEED : 0;
+    if (Math.abs(inp.moveY) > 0.3) m.auto = 0; // (the stick takes over from the Ladder button)
+    const v = Math.abs(inp.moveY) > 0.3 ? Math.sign(inp.moveY) * LADDER_SPEED : (m.auto ?? 0) * LADDER_SPEED;
     p.x += (bx - p.x) * Math.min(1, dt * 12); p.z += (bz - p.z) * Math.min(1, dt * 12);
     p.y += v * dt;
     const a = this.c.actions?.walk_forward;
@@ -1112,7 +1145,7 @@ export class PlayerController {
         const asc = this._ascenderAt(wx, wz);
         if (asc) { this._startAscend(asc); return; }
       }
-      if (this.grounded && !this.busy && this.solids?.ladders.length) {
+      if (this.autoLadder && this.grounded && !this.busy && this.solids?.ladders.length) {
         const lad = this._ladderAt(wx, wz);
         if (lad) { this._startLadder(lad); return; }
       }

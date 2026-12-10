@@ -1220,8 +1220,23 @@ const PEEK_CAM = { side: 0.72, tilt: 0.3 };
 // The one Peek button (Settings: Peek buttons, Joined): flick the finger left or right on it (`dist` px) to lean that
 // way, and it stays leaning; tap it to stand up straight again.
 const PEEK_FLICK = { dist: 22 };
+// The Ladder button (and L): by a ladder's foot it climbs all the way up on its own, by its top all the way
+// down; on the ladder it turns you round (the stick takes over whenever it's pushed). Its label says which way.
+const ladderBtn = document.getElementById('ladderBtn'), ladderLbl = ladderBtn.querySelector('.pk-name');
+let ladderShown = null;
+function updateLadderBtn(dead) {
+  const n = !dead && !paused && mode === 'play' && ctl ? ctl.ladderNear() : null;
+  const text = n ? (n.down ? 'Climb down' : 'Climb up') : null;
+  if (text === ladderShown) return;
+  ladderShown = text;
+  ladderBtn.classList.toggle('show', !!n);
+  if (text) ladderLbl.textContent = text;
+}
+const ladderPress = () => { if (ctl && !ctl.dead && ctl.climbLadder()) { buzz(10); ladderShown = null; } };
+ladderBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); ladderPress(); });
 addEventListener('keydown', (e) => {
   if (mode !== 'play' || !ctl || paused) return;
+  if (!keys.has(e.code) && e.code === 'KeyL') ladderPress();
   if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
   // In the drop only moving, looking and Space (jump out) do anything.
   if (ctl.sky) { if (!keys.has(e.code) && e.code === 'Space') skyAct(); keys.add(e.code); return; }
@@ -2730,6 +2745,9 @@ function updatePlay(dt) {
   const swapTo = hero.backGun?.userData.gun === 'pistol' ? 'Pistol' : 'Thompson';
   if (swapLbl && swapLbl.textContent !== swapTo) swapLbl.textContent = swapTo;
   gearDrops?.update(vitals.hp <= 0);
+  // Ladders: walking into one climbs it unless Settings > Ladders is Button only; the Ladder button shows by one.
+  ctl.autoLadder = settings.autoLadder !== false;
+  updateLadderBtn(vitals.hp <= 0);
   // The jetpack: flames and roar while it thrusts, and its fuel gauge while it's worn.
   const pack = gearDrops?.worn.jetpack?.mesh;
   ctl.jetpack = !!pack;
