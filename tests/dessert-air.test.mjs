@@ -36,6 +36,11 @@ test('dust motes: one Points object, seen only, wrapped round the camera, no vil
   assert.equal(d.material.depthWrite, false);
   const hits = []; d.raycast(new THREE.Raycaster(), hits); assert.equal(hits.length, 0, 'not picked');
   assert.match(d.material.vertexShader, /mod\(/, 'wrapped round the camera');
+  // light catching the dust: a narrow glint towards the sun, twinkling, with a hot core (the values filled in)
+  assert.ok(AIR.dust.glint > 0 && AIR.dust.twinkle > 0 && AIR.dust.twinkle < 1);
+  assert.match(d.material.vertexShader, /float glint = [0-9.]+ \* pow\( max\( c, 0\.0 \)/, 'glint towards the sun');
+  assert.doesNotMatch(d.material.vertexShader, /GLINT|TWINKLE|SHADE|SUN\b/, 'every value filled in');
+  assert.match(d.material.fragmentShader, /vSpark/, 'a hot core on a glinting mote');
   // without the air: no dust, and the same meshes
   const W = buildDessert(new THREE.Scene(), { air: false });
   assert.equal(W.dust, null);

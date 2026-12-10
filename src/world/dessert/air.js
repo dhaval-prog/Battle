@@ -5,7 +5,8 @@
 //     a few instructions a pixel and no pass;
 //   - dust motes: fine dust drifting on the wind round you (TERRAIN > AIR_DUST, one draw: points that wrap round the
 //     camera, so there is always dust near you and never a hard edge), faint in shade and bright when you look
-//     towards the sun (light scattered forwards), fading out near and far;
+//     towards the sun (light scattered forwards), the motes near the line to the sun glinting and twinkling so the
+//     air sparkles, fading out near and far;
 //   - light shafts (High only, a post pass after the ambient occlusion): marching along each view ray through the
 //     sun's shadow map, the light the dusty air scatters towards you where the sun reaches it and none where a
 //     building shades it, so beams show between the buildings and stop at walls.
@@ -17,7 +18,7 @@ import { windTo } from './sand.js';
 
 export const AIR = {
   fog: { density: 0.011, height: 0.9, base: 0.0, cap: 9, patch: 0.45 }, // per m at the base; thins by e per `height` m; cap: x at most below
-  dust: { count: 2600, box: [26, 7, 26], size: 0.007, speed: 0.55, shade: 0.12, sun: 1.0, color: [1.0, 0.92, 0.78], opacity: 0.55 },
+  dust: { count: 2600, box: [26, 7, 26], size: 0.007, speed: 0.55, shade: 0.12, sun: 1.0, glint: 4.0, twinkle: 0.7, color: [1.0, 0.92, 0.78], opacity: 0.55 },
   shafts: { steps: 28, far: 42, strength: 0.1, g: 0.55, color: [1.0, 0.9, 0.74] },
 };
 
@@ -66,7 +67,7 @@ const DUST_VERT = /* glsl */ `
 uniform float uTime, uSize, uSpeed, uRes;
 uniform vec3 uBox, uWind, uSun;
 attribute vec4 seed;
-varying float vA;
+varying float vA, vSpark;
 void main() {
   // each mote: its place in the box, carried by the wind (with its own wander), wrapped round the camera
   vec3 drift = uWind * uTime * uSpeed * ( 0.6 + 0.8 * seed.w ) + vec3( sin( uTime * 0.7 + seed.w * 40.0 ), sin( uTime * 0.5 + seed.x * 30.0 ) * 0.4, cos( uTime * 0.6 + seed.z * 35.0 ) ) * 0.35;
@@ -75,21 +76,27 @@ void main() {
   vec4 mv = viewMatrix * vec4( p, 1.0 );
   gl_Position = projectionMatrix * mv;
   float d = -mv.z;
-  gl_PointSize = max( 1.0, uSize * projectionMatrix[ 1 ][ 1 ] * 0.5 * uRes / d );
-  // forward scattering: bright towards the sun
+  // forward scattering: bright towards the sun (a broad Henyey-Greenstein lobe), and a narrow glint for motes
+  // close to the line to the sun (the air sparkles when you look towards it), each mote twinkling as it turns
   vec3 v = normalize( p - cameraPosition );
   float g = 0.7, c = dot( v, uSun ), hg = ( 1.0 - g * g ) / pow( 1.0 + g * g - 2.0 * g * c, 1.5 ) * 0.08;
-  vA = ( ${'SHADE'} + ${'SUN'} * hg ) * smoothstep( 0.4, 1.5, d ) * ( 1.0 - smoothstep( uBox.x * 0.3, uBox.x * 0.5, d ) ) * ( 0.5 + seed.w );
+  float tw = 1.0 - ${'TWINKLE'} * ( 0.5 + 0.5 * sin( uTime * ( 2.0 + 5.0 * seed.x ) + seed.z * 60.0 ) );
+  float glint = ${'GLINT'} * pow( max( c, 0.0 ), 8.0 ) * tw * step( 0.55, seed.y );
+  vSpark = clamp( glint, 0.0, 1.0 );
+  gl_PointSize = max( 1.0, uSize * ( 1.0 + vSpark * 1.6 ) * projectionMatrix[ 1 ][ 1 ] * 0.5 * uRes / d );
+  vA = ( ${'SHADE'} + ${'SUN'} * hg * ( 0.75 + 0.25 * tw ) + glint ) * smoothstep( 0.4, 1.5, d ) * ( 1.0 - smoothstep( uBox.x * 0.3, uBox.x * 0.5, d ) ) * ( 0.5 + seed.w );
 }`;
 const DUST_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uOpacity;
-varying float vA;
+varying float vA, vSpark;
 void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0;
   float r = dot( q, q );
   if ( r > 1.0 ) discard;
-  gl_FragColor = vec4( uColor * vA * uOpacity * ( 1.0 - r ), 1.0 );
+  // a soft disc; a glinting mote gets a hot, whiter core
+  float core = vSpark * exp( - r * 9.0 );
+  gl_FragColor = vec4( ( uColor * ( 1.0 - r ) + vec3( 1.0, 0.97, 0.9 ) * core ) * vA * uOpacity, 1.0 );
 }`;
 
 // The dust: a Points object (seen only: ghost, no shadows, not picked).
@@ -109,7 +116,7 @@ export function buildDust(A = AIR) {
   };
   const m = new THREE.ShaderMaterial({
     uniforms: u,
-    vertexShader: DUST_VERT.replace('SHADE', f(D.shade)).replace('SUN', f(D.sun)),
+    vertexShader: DUST_VERT.replace('SHADE', f(D.shade)).replace('SUN', f(D.sun)).replace('GLINT', f(D.glint)).replace('TWINKLE', f(D.twinkle)),
     fragmentShader: DUST_FRAG,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   });
