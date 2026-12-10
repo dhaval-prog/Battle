@@ -52,7 +52,7 @@ export class Enemy {
   //         onDeath(enemy) }.
   constructor(gltf, gear, opts) {
     this.o = opts;
-    this.c = new Character(gltf, { gun: gear.gun, quality: 'low', ...gear.look });
+    this.c = new Character(gltf, { gun: gear.gun, quality: 'low', sharedFlash: true, ...gear.look });
     this.c.root.name = 'enemy';
     this.ctl = new PlayerController(this.c, { bounds: opts.bounds, roof: opts.roof, skyTop: opts.skyTop, skyK: opts.skyK });
     this.ctl.solids = opts.solids;

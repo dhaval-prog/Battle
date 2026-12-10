@@ -12,6 +12,7 @@ import { dualQuatSkinning } from './dqskin.js';
 import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
 import { GUN_STYLE } from '../fx/style.js';
+import { flashLights } from '../fx/flashlights.js';
 import { PRONE_TOSS } from './prone.js';
 import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
 
@@ -39,6 +40,7 @@ const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_ro
 // `offset` is where in `clip` the left foot is furthest forward less where it is in `legs` (cycle fractions).
 const ARMS_RUN = { clip: 'run_empty', legs: 'run_forward', offset: 0.234 - 0.328, fade: 10 };
 const _m1 = new THREE.Matrix4();
+const _flashP = new THREE.Vector3();
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const _lg = { axis: new THREE.Vector3(), k: new THREE.Vector3(), t: new THREE.Vector3(), w: new THREE.Vector3() };
 const TWIST_SHARE = 0.6; // how much of the hand's twist the forearm takes (a real forearm takes most of it)
@@ -229,8 +231,10 @@ export class Character {
   // opts.bandage: the roll used when healing.
   // opts.head: names of the meshes hidden in first person (inside the head);
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
-  // opts.style: 'cartoon' (player/cartoon.js), 'outline' (the model's own look with the thin outline) or 'real'.
-  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, bandage = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null } = {}) {
+  // opts.style: 'cartoon' (player/cartoon.js), 'outline' (the model's own look with the thin outline) or 'real';
+  // opts.sharedFlash: the muzzle flash lights the room with one of the lights shared by all (fx/flashlights.js), not its own.
+  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, bandage = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, sharedFlash = false } = {}) {
+    this.sharedFlash = sharedFlash;
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
     this.root.add(this.model);
@@ -694,14 +698,18 @@ export class Character {
   }
 
   // ---- per frame -------------------------------------------------------------------------
+  // lite (a CPU soldier far away or out of view, main.js): the fine touches nobody could see from there are
+  // left out (the knees' fix, breathing, the head turning the way it goes, the follow-through, the fingers round
+  // the grip, the hair, the forearm twist).
   update(dt) {
+    const lite = !!this.lite;
     if (this._rollSave) { this.model.quaternion.copy(this._rollSave.q); this.model.position.copy(this._rollSave.p); this._rollSave = null; }
     this._applyBlend(dt);
     this.mixer.update(dt);
     this._updateArmsRun(dt);
     this._updateJumpGun(dt);
     this._updateUpper(dt);
-    this._fixLegs(dt);
+    if (!lite) this._fixLegs(dt);
     this._skyBody(dt);
     const w = this.aimW, t = this.aimTarget;
     for (const k in w) w[k] = damp(w[k], t[k], 8, dt);
@@ -714,9 +722,11 @@ export class Character {
 
     // Breathing: chest rises and falls a little.
     this._breath += dt * this.breathRate * Math.PI * 2;
-    const b = Math.sin(this._breath) * (0.012 + 0.02 * Math.min(1, (this.breathRate - 0.28) * 2));
-    if (this.bones.Spine1) this.bones.Spine1.rotateX(-b * 0.5);
-    if (this.bones.Spine2) this.bones.Spine2.rotateX(-b);
+    if (!lite) {
+      const b = Math.sin(this._breath) * (0.012 + 0.02 * Math.min(1, (this.breathRate - 0.28) * 2));
+      if (this.bones.Spine1) this.bones.Spine1.rotateX(-b * 0.5);
+      if (this.bones.Spine2) this.bones.Spine2.rotateX(-b);
+    }
 
     this.model.updateMatrixWorld(true);
     if (this.aimDir && this.rifleHand === 'right') {
@@ -736,7 +746,7 @@ export class Character {
     // ...and the head looks the way you are going (not while aiming or shooting): turned the rest of
     // the way from wherever the aim left it, by the neck and the head.
     this._headTravel = damp(this._headTravel ?? 0, this.headTravelTarget ?? 0, 8, dt);
-    if (this._headTravel > 0.01 && Math.abs(this.hipTwist) > 1e-3 && this.bones.Head) {
+    if (!lite && this._headTravel > 0.01 && Math.abs(this.hipTwist) > 1e-3 && this.bones.Head) {
       this.bones.Head.getWorldQuaternion(_q1).multiply(_q2.copy(this._restHead).invert());
       const f = _v3.set(0, 0, 1).applyQuaternion(_q1);
       // Only part of the way (a glance, not the whole 45°), about the neck's own length.
@@ -744,7 +754,8 @@ export class Character {
       for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(this._turnAxis(this.bones[n]), dy * share));
       this.model.updateMatrixWorld(true);
     }
-    this._settle(dt);
+    if (!lite) this._settle(dt);
+    else { this._lastYaw = null; this._land = this._landV = 0; if (this._hair) this._hair.p = null; } // (picked up afresh when back to full)
     // Peek: tilt the spine sideways about the way the body faces.
     this.peek = damp(this.peek, this.peekTarget, 10, dt);
     if (Math.abs(this.peek) > 1e-3) {
@@ -754,17 +765,17 @@ export class Character {
     }
     this._applyRecoil(dt);
     this._holdPistol(dt);
-    if (w.ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(w.ik); this._curlLeft(w.ik); }
+    if (w.ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(w.ik); if (!lite) this._curlLeft(w.ik); }
     this._updateBandage(dt);
     this._updateSway(dt);
     this._updateHolster(dt);
     this._showRifle();
     this._carryLeft(dt);
-    this._updateHair(dt);
+    if (!lite) this._updateHair(dt);
     this._updateClimb(dt);
     this._updateFall(dt);
     this._updateLand();
-    this._spreadTwist();
+    if (!lite) this._spreadTwist();
     this._skyLate();
 
     this._sinceFlash = (this._sinceFlash ?? 9) + dt;
@@ -772,13 +783,17 @@ export class Character {
       this.flashTime -= dt;
       this.flash.tick(dt);
       this.flash.group.visible = this.flashTime > 0;
-      this.flashLight.intensity = this.flashTime > FLASH_TIME * (GUN_STYLE.softLight ? 0.7 : 0.5) ? this._flashI ?? 8 : 0; // (the light only for the first frames)
-      if (this.flashLight.intensity > 0) this.muzzle.localToWorld(this.flashLight.position.set(0, 0, 0.05));
+      const i = this.flashTime > FLASH_TIME * (GUN_STYLE.softLight ? 0.7 : 0.5) ? this._flashI ?? 8 : 0; // (the light only for the first frames)
+      if (this.sharedFlash) { if (i > 0) flashLights.flash(this, this.muzzle.localToWorld(_flashP.set(0, 0, 0.05)), i); }
+      else {
+        this.flashLight.intensity = i;
+        if (i > 0) this.muzzle.localToWorld(this.flashLight.position.set(0, 0, 0.05));
+      }
     }
     // The flash's light lives in the scene, not on the gun: a gun hidden (holstered, put away, in the plane) would
     // take its light with it, and a light coming or going has every material compiled again (a long stall).
     const host = this.root.parent;
-    if (host && this.flashLight.parent !== host) host.add(this.flashLight);
+    if (this.flashLight && host && this.flashLight.parent !== host) host.add(this.flashLight);
   }
 
   // Current barrel direction (world): the bore runs along the rifle's +Z.
@@ -2330,7 +2345,7 @@ export class Character {
 
     // Muzzle flash (hidden until firing).
     this.flash = createMuzzleFlash();
-    this.flashLight = new THREE.PointLight(0xffb060, 0, 6, 1.5);
+    this.flashLight = this.sharedFlash ? null : new THREE.PointLight(0xffb060, 0, 6, 1.5);
     this.muzzle.add(this.flash.group); // (the light goes into the scene: update)
     this.flashTime = 0;
   }
