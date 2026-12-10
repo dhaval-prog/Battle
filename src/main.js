@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
+import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
@@ -19,7 +20,8 @@ import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
-import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing } from './ai/teams.js';
+import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing, botLineup, canSee } from './ai/teams.js';
+import { TACTICS, planSquad } from './ai/tactics.js';
 import { NavGrid, solidsSampler } from './ai/navgrid.js';
 import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -52,7 +54,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { play, jetSound, skySound, soundLog } from './fx/audio.js';
-import { SkyDrop } from './world/skydrop.js';
+import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
 import { setFlames } from './world/jetpack.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
@@ -444,19 +446,24 @@ let heldGrenade = null;
 // Each is solid (walls stop you and shots, floors are walked on; glass breaks).
 const MAP = [];
 // The room (models/room.glb, from tools/pack-room.mjs): a play mat on a tile floor, walls 2.8 m high in its own
-// metres, made big enough that a character (about 1.75 m) stands 0.22 m against them: scale 1.75 / 0.22. You play
+// metres, made big enough that a character (about 1.75 m) stands 0.132 m against them: scale 1.75 / 0.132. (It was
+// 0.22 m; the characters were made 40% shorter against the map, CHARACTER_SIZE, by making the room bigger round
+// them, so they still move, climb and shoot as they always did: steps, ledges, jumps, the camera, the server's
+// checks are all in a character's own metres.) You play
 // on its tile floor (half: its half size, in the room's metres, a 4.8 m square round the middle), so the bounds
 // keep you off the open side and the balcony past the glass door. Its ceiling is only seen, not solid: taken
 // away while anyone is in the sky (the drop comes in from above), and nobody flies up into it (roof).
-const ROOM = { url: '/models/room.glb', scale: 1.75 / 0.22, half: 2.4, ceiling: 2.8 };
+const CHARACTER_SIZE = 0.6; // a character's height against the map, from what it was (40% shorter)
+const ROOM_GROW = 1 / CHARACTER_SIZE; // the room that much bigger round them (as net/protocol.js ROOM_GROW, for the online spawns)
+const ROOM = { url: '/models/room.glb', scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8 };
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
 const ROOM_BOUNDS = ROOM.half * ROOM.scale - 0.35, ROOM_TOP = ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
 const CAM_TOP = ROOM_TOP - 0.4; // (the camera, in play)
 // The plane flies at the height of the curtain rod (2.48 m in the room's metres), wall to wall, its run kept
 // short of the beam along the top of the back wall (its underside lower than the plane's top).
-const PLANE_RUN = { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4 };
-const ROOM_SKY = 0.35; // the drop's fall at this speed (SKY in player/controller.js): about 2 s from the plane, so it's seen
+const PLANE_RUN = { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4, speed: DROP.speed * ROOM_GROW }; // (as quick a ride over the bigger room)
+const ROOM_SKY = 0.35 * ROOM_GROW; // the drop's fall at this speed (SKY in player/controller.js): about 2 s from the plane, so it's seen
 // Seen only: nothing stops at them (with the furniture's small parts, named *_detail_* by tools/pack-room.mjs:
 // the TV's vents, ports and cable, the unit's handles and the remote; the sofas, the TV unit and the TV are solid).
 const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)|_detail_|^(sofa_|tv_unit_)|^tv_set_(?!tv_screen)/;
@@ -881,7 +888,8 @@ Promise.all([
     if (templates.has(b)) return b;
     if (!loading.has(b)) {
       loading.add(b);
-      loader.loadAsync(bodyUrl(b)).then((g) => { joinVertices(g.scene); templates.set(b, g.scene); }, () => templates.set(b, templates.get(BODY)));
+      // (Another body on a phone: the light textures; it's mostly a CPU soldier across the room.)
+      loader.loadAsync(b !== BODY && isTouch ? `/models/${b}-lite.glb` : bodyUrl(b)).then((g) => { joinVertices(g.scene); templates.set(b, g.scene); bodyLoaded(); }, () => templates.set(b, templates.get(BODY)));
     }
     return null;
   };
@@ -962,13 +970,18 @@ Promise.all([
   };
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
-  makeEnemy = (home) => new Enemy({ scene: bodyCopy(BODY), animations: gltf.animations }, { gun, look: bodyLook(BODY) }, {
+  makeEnemy = (home, b = BODY) => new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, bandage, look: bodyLook(b) }, {
     solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, nav, scene, skyDrop, gunModel: gun, free: roomFree,
+    lootBoxes: () => lootBoxes,
+    makeGrenade: () => grenades.makeMesh(),
+    throwGrenade: (e, mesh, vel, from) => grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }),
+    friendsNear: (e, at, r) => [meCbIf(e.team), ...enemies.filter((o) => o.team === e.team && o !== e).map(botCb)].some((c) => c?.alive && Math.hypot(c.pos.x - at.x, c.pos.z - at.z) < r),
     onShot: enemyShot,
     respawn: enemyDropIn,
-    onDeath: () => teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${home.name} in a few seconds.`, 3500),
+    onDeath: (e) => teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500),
   });
   setupBots();
+  for (const b of BODIES) bodyFor(b); // (every body, for the CPU soldiers: each one a different character at random)
   makeRemote = (id, name, b) => new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b), body: b, load: (gid) => loadGear(loader, gid), plane: () => skyDrop.copy() }, id, name);
   // Helmets and body armour lying around the start (world/gearDrops.js): walk up to one and tap Pick up.
   // Two rings round the start, helmets nearer, armour a little further out.
@@ -978,16 +991,27 @@ Promise.all([
     swap: jetSwap,
     places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]), // (the jetpack: just ahead)
   });
+  // The loot boxes (world/lootbox.js): put out for each match (emptyHanded); opened by whoever walks up.
+  lootBoxes = createLootBoxes({ scene, solids, gearDrops, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
+  for (const id of new Set([...LOOT_BOX.guns, 'grenades', 'bandages'])) loadGear(loader, id).catch(() => {}); // (ready before the first box is opened: it fills at once)
   if (pendingRoom) { const code = pendingRoom; pendingRoom = null; startOnline(code); } // (an invite link, or Play online pressed while loading)
-  grenades.onExplode = (at) => {
-    if (online) online.send({ t: 'boom', at: [at.x, at.y, at.z].map((n) => Math.round(n * 100) / 100) }); // (the server works out who it hurts)
-    blast(at);
+  // by: who threw it (a CPU soldier's combatant, ai/enemy.js), or null (you). With friendly fire off it spares
+  // the thrower's own side (never the thrower).
+  grenades.onExplode = (at, by = null) => {
+    if (online && !by) online.send({ t: 'boom', at: [at.x, at.y, at.z].map((n) => Math.round(n * 100) / 100) }); // (the server works out who it hurts)
+    const thrower = by ?? meCb;
+    const sameSide = (c) => (by ? c !== by && (teamOn() ? c.team === by.team : c !== meCb) : !!c.bot && isMate(c.bot));
+    const spared = (c) => sameSide(c) && settings.friendlyFire !== true;
+    if (!spared(meCb)) blast(at, by);
     for (const e of enemies) {
-      if (e.dead || !hurtsMate(e)) continue;
+      if (e.dead) continue;
+      const cb = botCb(e);
+      if (spared(cb)) continue;
       const d = blastDamage(e.chest(_hitV).distanceTo(at));
-      if (d > 0 && e.damage(d, at.clone(), meCb)) killed(meCb, e.cb, 'grenade');
+      if (d > 0 && e.damage(d, at.clone(), thrower)) killed(thrower, cb, 'grenade');
     }
   };
+
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
   // (With the rifle on the back it comes to the hands first; with no rifle the right hand just throws.)
   ctl.onGrenadeStart = () => {
@@ -1685,6 +1709,8 @@ function blowUpInHand() {
 const vitals = new Vitals();
 const hud = createHud();
 let gearDrops = null; // helmets and armour on the ground (world/gearDrops.js)
+let lootBoxes = null; // the loot boxes (world/lootbox.js)
+const boxPeople = [];
 let jetFx = 0; // the jetpack's flames, easing after the thrust (0-1)
 // Picking up. A gun goes into an empty weapon slot (into the hands if they're empty); with both slots full it
 // takes the place of the gun in the hands, which goes down on the ground. The jetpack takes a weapon slot the
@@ -1781,11 +1807,12 @@ const WHY = {
 const _hitV = new THREE.Vector3();
 
 // A grenade went off at `at`: full damage within 2 m, none past 7 m.
-function blast(at) {
+function blast(at, by = null) {
   if (!ctl || ctl.dead || mode !== 'play' || online) return; // (online: the server's 'hit')
   const chest = hero.root.position.clone().setY(hero.root.position.y + (ctl.prone ? 0.3 : ctl.crouched ? 0.7 : 1.1));
   const d = blastDamage(chest.distanceTo(at));
   if (d > 0) hurt(d, { why: 'grenade', from: at });
+  if (by && ctl.dead) killed(by, meCb, 'grenade'); // (a CPU soldier's grenade)
 }
 
 // Take damage (from a point, if known): health bar, red flash, which-way arc, flinch or death,
@@ -1830,8 +1857,25 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
 // The CPU soldier fired from `from` along dir (straight at you): rolled for a hit, less likely the further
 // away you are, moving, crouched or lying down; a miss goes a little wide. Walls and trees stop it either way.
 const enemies = []; // those in the game (1 to 3, Settings)
-const enemyPool = []; // made so far (one taken out of the game is kept for later)
+const enemyPool = []; // made so far (one taken out of the game is kept for later), every body
+const enemyPools = new Map(); // body -> its soldiers made so far
 let makeEnemy = null;
+// n soldiers, each wearing a body at random (ai/teams.js botLineup: never all the same while there's a choice),
+// from those loaded (the others load in the background: bodyLoaded).
+function pickBots(n) {
+  const ready = BODIES.filter((b) => bodyFor?.(b) === b), used = new Map();
+  return botLineup(n, ready.length ? ready : [BODY]).map((b) => {
+    const pool = enemyPools.get(b) ?? enemyPools.set(b, []).get(b), k = used.get(b) ?? 0;
+    used.set(b, k + 1);
+    if (!pool[k]) { pool[k] = makeEnemy(ENEMY_HOMES[0], b); pool[k].body = b; enemyPool.push(pool[k]); }
+    return pool[k];
+  });
+}
+// Another body loaded: the CPU soldiers are picked again with it, unless a match is on (the next one has it).
+function bodyLoaded() {
+  if (!makeEnemy || online || (mode === 'play' && enemies.some((e) => !e.dead))) return;
+  if (mode !== 'play') setupBots();
+}
 // Where each starts (and comes back): across the room ahead of where you start, facing you.
 const ENEMY_HOMES = [
   { x: 0, z: -5 * ROOM_K, facing: 0, name: 'straight ahead' }, // (in front of the sofa along the back wall)
@@ -1842,15 +1886,18 @@ function setEnemyCount(n) {
   if (teamOn()) return setupBots();
   n = online ? 0 : Math.max(0, Math.min(ENEMY_HOMES.length, n | 0)); // (0: None, free roam; online: no CPU soldiers yet)
   if (!makeEnemy) return;
-  while (enemies.length > n) scene.remove(enemies.pop().root);
-  while (enemies.length < n) {
-    const i = enemies.length, e = enemyPool[i] ?? (enemyPool[i] = makeEnemy(ENEMY_HOMES[i]));
+  for (const e of enemies) scene.remove(e.root);
+  enemies.length = 0;
+  pickBots(n).forEach((e, i) => {
+    e.team = null; e.noRespawn = false; e.leader = null; e.lod = 0; e.bands?.set(null);
+    if (e.tag) e.tag.visible = false;
+    e.o.home = ENEMY_HOMES[i];
     e.o.nav = nav;
     e.spawn();
     enemies.push(e);
     scene.add(e.root);
-    warmSoon();
-  }
+  });
+  warmSoon();
 }
 // Where the soldiers can walk (ai/navgrid.js): worked out once the map is in place, a little each frame
 // (NAV_BUDGET ms) so nothing stalls; until it's ready they run straight at you, as before.
@@ -1937,8 +1984,11 @@ const meCb = {
   get out() { return !ctl || ctl.dead; }, // (out of the match)
   get crouched() { return ctl.crouched; }, get prone() { return ctl.prone; },
   get moving() { return Math.hypot(ctl.input.moveX, ctl.input.moveY) > 0.15; },
+  get hp() { return vitals.hp; }, armed: true,
 };
 // Your teammates keep loosely near you (ai/enemy.js leader): back towards you past `far` m, until `near`.
+const meCbIf = (team) => (teamOn() ? (team === 'blue' ? meCb : null) : null); // (you, if you're on that side)
+const BOT_FUSE = 2.4; // s: a CPU soldier's grenade (it pulls the pin as it winds up)
 const leaderView = { get pos() { return hero.root.position; }, get alive() { return !!ctl && !ctl.dead && !ctl.sky; }, far: TEAM.follow[0], near: TEAM.follow[1] };
 const NOBODY = { alive: false, pos: new THREE.Vector3() };
 const isMate = (e) => teamOn() && e.team === 'blue';
@@ -1952,6 +2002,7 @@ function botCb(e) {
     get out() { return e.dead; },
     get crouched() { return e.ctl.crouched; }, get prone() { return e.ctl.prone; },
     get moving() { return Math.hypot(e.ctl.input.moveX, e.ctl.input.moveY) > 0.15; },
+    get hp() { return e.hp; }, get armed() { return e.armed; },
   });
 }
 let heroBands = null, heroBandsOf = null;
@@ -1965,21 +2016,16 @@ function heroBandsSet(team) {
 function setupBots() {
   if (!makeEnemy) return;
   if (!teamOn()) {
-    enemyPool.forEach((e, i) => {
-      e.team = null; e.noRespawn = false; e.leader = null; e.lod = 0; e.bands?.set(null);
-      if (e.tag) e.tag.visible = false;
-      if (ENEMY_HOMES[i]) e.o.home = ENEMY_HOMES[i];
-    });
     heroBandsSet(null);
-    for (let i = enemies.length - 1; i >= 0; i--) if (!ENEMY_HOMES[i]) scene.remove(enemies.pop().root);
     setEnemyCount(settings.bots);
     return;
   }
   const [nb, nr] = TEAM_SIZES[settings.mode];
   for (const e of enemies) scene.remove(e.root);
   enemies.length = 0;
+  const picked = pickBots(nb + nr);
   for (let i = 0; i < nb + nr; i++) {
-    const e = enemyPool[i] ?? (enemyPool[i] = makeEnemy(ENEMY_HOMES[i % ENEMY_HOMES.length]));
+    const e = picked[i];
     const team = i < nb ? 'blue' : 'red';
     e.o.nav = nav;
     e.team = team; e.name = NAMES[team][team === 'blue' ? i : i - nb];
@@ -2084,16 +2130,39 @@ function spectateCamera(dt) {
   camera.lookAt(_sl);
 }
 // Every frame of a team match: each soldier picks who to go for, then moves; the count and the end.
+// Each side's squad plan (ai/tactics.js), a few times a second: the enemy it goes for, each soldier's part, the
+// stance. sides: [[its CPU soldiers, its foes, everyone on it], ...].
+const squadState = new Map(); // side name -> planSquad's state
+let squadT = 0;
+function planSquads(dt, sides) {
+  squadT -= dt;
+  if (squadT > 0) return;
+  squadT = TACTICS.every;
+  for (const [name, squad, foes, mates] of sides) {
+    if (!squadState.has(name)) squadState.set(name, {});
+    planSquad(squad, foes, mates, solids, squadState.get(name), TACTICS.every);
+  }
+}
 function updateTeams(dt) {
   const play = mode === 'play' && !teamOver;
   const all = [meCb, ...enemies.map((e) => e.cb)];
+  if (play) {
+    const blue = enemies.filter((e) => e.team === 'blue'), red = enemies.filter((e) => e.team === 'red');
+    const blueAll = all.filter((c) => c.team === 'blue'), redAll = all.filter((c) => c.team === 'red');
+    planSquads(dt, [['blue', blue, redAll, blueAll], ['red', red, blueAll, redAll]]);
+  }
   for (const e of enemies) {
     if (!e.dead && !e.ctl.sky) {
       e.pickT -= dt;
       if (e.pickT <= 0 || !e.target?.alive) {
         e.pickT = TEAM.pick * rand(0.8, 1.2);
+        // Who it goes for: whoever just hit it; else an enemy right on top of it it can see; else its side's
+        // focus (ai/tactics.js); else the nearest it can see, else the nearest.
         const grudge = e.hitBy && e.hitByT < TEAM.grudge && e.hitBy.team !== e.team ? e.hitBy : null;
-        e.target = pickTarget(solids, e.root.position, all.filter((c) => c.team !== e.team), grudge, e.ctl.crouched);
+        const foes = all.filter((c) => c.team !== e.team);
+        const near = pickTarget(solids, e.root.position, foes, grudge, e.ctl.crouched);
+        const focus = e.tac?.focus?.alive ? e.tac.focus : null;
+        e.target = grudge ?? (near && near !== focus && Math.hypot(near.pos.x - e.root.position.x, near.pos.z - e.root.position.z) < 12 && canSee(solids, e.root.position, near.pos, e.ctl.crouched) ? near : focus ?? near);
       }
     }
     if (e.tag) e.tag.visible = e.team === 'blue' && !e.dead;
@@ -2243,16 +2312,31 @@ function placeSkyBtn() {
   const r = document.querySelector('[data-act="jump"]')?.getBoundingClientRect();
   if (isTouch && r?.width) { skyBtn.style.left = r.x + r.width / 2 + 'px'; skyBtn.style.top = r.y + r.height / 2 + 'px'; }
 }
-// A new match starts with nothing: both guns, grenades and bandages lie on the ground round the middle of the
-// map (LOOT, a few metres apart, each spot turned at random), and what was worn is back where it started.
-// Five of each lot: 5 Thompsons, 5 pistols, 15 lots of grenades and 15 of bandages, all over the tile floor.
-const LOOT = Array.from({ length: 5 }, () => ['tommy', 'pistol', 'grenades', 'grenades', 'grenades', 'bandages', 'bandages', 'bandages']).flat();
-// And some put where they tell a story, to draw players into the furniture (room metres, scaled; y: a height,
-// in room metres, to look down from for the floor): a Thompson left on the sofa's cushions (up the ascender),
-// bandages in an open drawer of the TV unit and a pistol stashed in the other (crouch in), grenades hidden
-// behind the TV (up on the unit, along the gap behind it).
-const STORY_LOOT = [['tommy', -1.09, -1.6, 0.6], ['bandages', 2.17, -0.57, 0.2], ['pistol', 2.17, 0.32, 0.2], ['grenades', 2.345, -0.45, 0.65]];
-const storyLoot = () => STORY_LOOT.map(([id, x, z, y]) => [id, x * ROOM.scale, z * ROOM.scale, y * ROOM.scale]);
+// A new match starts with nothing: every gun, grenade and bandage is in a loot box (world/lootbox.js: two guns at
+// random, two lots of grenades, two of bandages each), LOOT_BOXES of them spread over the tile floor at least
+// BOX_GAP apart and clear of the furniture, and what was worn is back where it started.
+const LOOT_BOXES = 9, BOX_GAP = 8; // (m)
+// And one where it tells a story, to draw players into the furniture (room metres, scaled; y: a height, in room
+// metres, to look down from for its floor; yaw): on the back sofa's cushions, up the ascender.
+const STORY_BOXES = [[-1.09, -1.6, 0.6, 0]];
+const storyBoxes = () => STORY_BOXES.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y * ROOM.scale, yaw]);
+// Spots for the floor's boxes: at random, BOX_GAP apart, clear of the furniture (with room round the box), not
+// right on top of where you start or where the jetpack lies.
+function boxSpots(n) {
+  const out = [], lim = ROOM_BOUNDS - 2, jet = [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5];
+  for (let i = 0; i < n; i++) {
+    let best = null, bd = -1;
+    for (let k = 0; k < 60; k++) {
+      const x = rand(-lim, lim), z = rand(-lim, lim);
+      if (!roomFree(x, z, 2) || Math.hypot(x - jet[0], z - jet[1]) < 3 || Math.hypot(x - SPAWN.x, z - SPAWN.z) < 4) continue;
+      const d = Math.min(...out.map(([a, b]) => Math.hypot(x - a, z - b)), 99);
+      if (d >= BOX_GAP) { best = [x, z]; break; }
+      if (d > bd) { bd = d; best = [x, z]; } // (no room for the gap: the furthest from the others)
+    }
+    if (best) out.push([best[0], best[1], undefined, undefined]);
+  }
+  return out;
+}
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
   for (const g of ['tommy', 'pistol']) hero.dropGun(g);
@@ -2263,21 +2347,10 @@ function emptyHanded() {
   vitals.grenades = vitals.bandages = 0;
   gunInHands = null;
   hud.reset();
+  squadState.clear(); for (const e of enemies) e.tac = null; // (a new match: the squads plan afresh)
   gearDrops?.reset();
-  gearDrops?.scatter([...lootSpots(LOOT), ...storyLoot()]);
-}
-// A spot on the floor for each item: at random, at least 2 m from any other and from where the jetpack lies.
-function lootSpots(ids) {
-  const out = [], lim = ROOM_BOUNDS - 1, jet = [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5];
-  for (const id of ids) {
-    let x = 0, z = 0;
-    for (let k = 0; k < 40; k++) {
-      x = rand(-lim, lim); z = rand(-lim, lim);
-      if (roomFree(x, z) && Math.hypot(x - jet[0], z - jet[1]) > 2 && out.every(([, a, b]) => Math.hypot(x - a, z - b) > 2)) break;
-    }
-    out.push([id, x, z]);
-  }
-  return out;
+  lootBoxes?.clear();
+  lootBoxes?.place([...boxSpots(LOOT_BOXES), ...storyBoxes()], (x, z, y) => solids.groundAt(x, z, y));
 }
 const skyDropOn = () => !online && settings.skyDrop !== false;
 // A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
@@ -2354,6 +2427,7 @@ function respawn() {
   sense.reset();
   if (!ctl?.dead) return;
   ctl.revive();
+  if (!teamOn()) setEnemyCount(settings.bots); // (a new match: the soldiers picked again, new faces)
   if (mode === 'play' && settings.skyDrop !== false) startDrop(); // (offline a respawn is a new match: back in the plane)
 }
 document.getElementById('respawnBtn').addEventListener('click', respawn);
@@ -2926,6 +3000,12 @@ function updatePlay(dt) {
   const swapTo = hero.backGun?.userData.gun === 'pistol' ? 'Pistol' : 'Thompson';
   if (swapLbl && swapLbl.textContent !== swapTo) swapLbl.textContent = swapTo;
   gearDrops?.update(vitals.hp <= 0);
+  if (lootBoxes) { // (opened by whoever walks up: you, a CPU soldier)
+    boxPeople.length = 0;
+    if (!ctl.dead && !ctl.sky) boxPeople.push({ pos: hero.root.position });
+    for (const e of enemies) if (!e.dead && !e.ctl.sky) boxPeople.push({ pos: e.root.position });
+    lootBoxes.update(dt, boxPeople);
+  }
   // The jetpack: flames and roar while it thrusts, and its fuel gauge while it's worn.
   const pack = gearDrops?.worn.jetpack?.mesh;
   ctl.jetpack = !!pack;
@@ -3528,6 +3608,8 @@ function tick(dt, render = true) {
       enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead && !ctl.sky; // (they don't go for you in the air)
       enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
       enemyView.moving = Math.hypot(ip.moveX, ip.moveY) > 0.15;
+      enemyView.hp = vitals.hp;
+      if (mode === 'play') planSquads(dt, [['solo', enemies, [enemyView], enemies.map(botCb)]]); // (all of them against you, as one squad)
       for (const e of enemies) e.update(dt, enemyView, mode === 'play'); // (they drop in too: ai/enemy.js)
     }
     if (online) updateOnline(dt);
@@ -3569,4 +3651,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

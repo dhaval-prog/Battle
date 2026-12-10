@@ -47,21 +47,21 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   assert.equal(M.triangles, info.triangles);
   assert.equal(M.paths.length, info.paths);
   assert.ok(ms < 2000, `loaded in ${ms} ms`);
-  // (The map is the room, about 8x: from its middle a level shot ahead stops at the sofa along the back wall,
+  // (The map is the room, about 13x (8x, then 1/0.6 more: the characters 40% smaller in it): from its middle a level shot ahead stops at the sofa along the back wall,
   // one to the right at the TV unit, one behind at the front wall; a shot down stops at the tile floor, about
-  // 0.1 m up; the ceiling is only seen, so a shot straight up flies free.)
+  // 0.16 m up; the ceiling is only seen, so a shot straight up flies free.)
   const near = (v, want, tol = 0.5) => assert.ok(Math.abs(v - want) < tol, `${v} vs ${want}`);
-  near(M.shotRange([0, 1.4, 0], [0, 0, -1]).t, 9.2); // (the seat made deeper: DEEP in tools/pack-room.mjs)
-  near(M.shotRange([0, 1.4, 0], [1, 0, 0]).t, 15.6);
-  near(M.shotRange([0, 1.4, 0], [0, 0, 1]).t, 19.1);
-  near(M.shotRange([0, 1.5, 0], [0, -0.6, -0.8]).t, 2.34, 0.05);
-  near(M.ground(3, 0, 1), 0.1, 0.05);
+  near(M.shotRange([0, 1.4, 0], [0, 0, -1]).t, 15.3); // (the seat made deeper: DEEP in tools/pack-room.mjs)
+  near(M.shotRange([0, 1.4, 0], [1, 0, 0]).t, 26);
+  near(M.shotRange([0, 1.4, 0], [0, 0, 1]).t, 31.8);
+  near(M.shotRange([0, 1.5, 0], [0, -0.6, -0.8]).t, 2.23, 0.05);
+  near(M.ground(3, 0, 1), 0.16, 0.05);
   assert.equal(M.shotRange([0, 1.4, 0], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, 0], [0, 1, -1], 'body'), true);
-  // The ascender cables are climb paths to the server: half way up the one at the back sofa (foot near -7.2, -8.6),
+  // The ascender cables are climb paths to the server: half way up the one at the back sofa (foot near -12, -14.3),
   // and on the TV unit's top where it lets you off, a climber is near one; in the middle of the room, not.
-  assert.equal(M.nearPath([-7.2, 2, -8.6]), true);
-  assert.equal(M.nearPath([17.1, 4, -9.3]), true);
+  assert.equal(M.nearPath([-12, 3.3, -14.3]), true);
+  assert.equal(M.nearPath([28.5, 6.7, -15.5]), true);
   assert.equal(M.nearPath([0, 2, 0]), false);
 });
 

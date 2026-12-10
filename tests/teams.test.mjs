@@ -39,3 +39,22 @@ test('who a soldier goes for: whoever hit it, else the nearest it can see, else 
   near.alive = false; far.alive = false;
   assert.equal(pickTarget(openField, at, [far, near]), null);
 });
+
+test('bot lineup: random bodies, never all the same while there is a choice', async () => {
+  const { botLineup } = await import('../src/ai/teams.js');
+  const bodies = ['cyborg', 'sayan', 'nini'];
+  for (let k = 0; k < 200; k++) {
+    for (const n of [2, 3, 5, 9]) {
+      const l = botLineup(n, bodies);
+      assert.equal(l.length, n);
+      assert.ok(new Set(l).size >= Math.min(n, 2), l.join());
+      assert.ok(l.every((b) => bodies.includes(b)));
+      // each body at most one more than any other (drawn from full bags)
+      const c = bodies.map((b) => l.filter((x) => x === b).length);
+      assert.ok(Math.max(...c) - Math.min(...c) <= 1, l.join());
+    }
+  }
+  assert.deepEqual(botLineup(3, ['cyborg']), ['cyborg', 'cyborg', 'cyborg']);
+  const seen = new Set(Array.from({ length: 50 }, () => botLineup(3, bodies).join()));
+  assert.ok(seen.size > 3, 'different orders from match to match');
+});

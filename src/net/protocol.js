@@ -69,10 +69,12 @@ export const BODY = { radius: 0.3, proneRadius: 0.45, height: [1.78, 1.25, 0.5],
 // network jitter), and a jump or fall may move this much more in one message.
 export const MOVE = { speed: 10.5, slack: 1.5 };
 // Where players start and come back (x, z): spread out round the room.
-// (In the room, on the tile floor, clear of the furniture: checked with the game's roomFree.)
+// (In the room, on the tile floor, clear of the furniture: checked with the game's roomFree. Set for the room
+// as it was, and spread out with it now it's bigger round the characters: ROOM_GROW, CHARACTER_SIZE in main.js.)
+export const ROOM_GROW = 1 / 0.6;
 export const SPAWNS = [
   [0, 6.4], [0, 14], [10, 12], [12, 2], [-6, -4], [6, -4], [0, -7.5], [-8.7, -6.4], [11, -8.5], [14, 15], [3, 0],
-];
+].map(([x, z]) => [Math.round(x * ROOM_GROW * 100) / 100, Math.round(z * ROOM_GROW * 100) / 100]);
 
 const sq = (x) => x * x;
 

@@ -14,7 +14,7 @@
 
 export const NAV = {
   cell: 0.5, // m
-  up: 0.6, // m: the highest step from one cell to the next (the body steps up 0.55)
+  up: 0.65, // m: the highest step from one cell to the next (the body steps up 0.6)
   down: 2.0, // m: the deepest drop it will walk off
   nearCost: 1.5, // extra cost of a cell beside a wall or a trunk (paths keep off them, through the middle of doors)
   maxExpand: 60000, // cells A* looks at before it gives up

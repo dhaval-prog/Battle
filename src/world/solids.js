@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 
 const CELL = 2; // grid cell, metres
-const STEP = 0.55; // anything lower than this under the feet is stepped up onto (two stair steps; not the 0.7 m concrete base)
+const STEP = 0.6; // anything lower than this under the feet is stepped up onto (a step of the stairs in the sofa, 0.56 m in the room as it is now; not the 0.7 m concrete base)
 const RADIUS = 0.26; // the player's body (slim, so stairways about 0.9 m wide feel roomy)
 const BODY = [0.45, 0.95, 1.45]; // heights of the body spheres above the feet
 

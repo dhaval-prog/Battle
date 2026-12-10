@@ -16,13 +16,21 @@
 //  - hit: it turns to where the shot came from. Killed, it falls, and comes back at its house after
 //    RESPAWN seconds.
 //  - the drop: at the start of a match it rides in the plane with you (board), with nothing; it jumps out at
-//    its own moment, skydives towards a spot near the middle, lands in a roll, then runs to a Thompson lying
-//    near where it came down and picks it up. Only then does it fight.
+//    its own moment, skydives towards a spot near the middle, lands in a roll, then runs to the nearest loot box
+//    with a gun in it (world/lootbox.js) and takes a gun, grenades and bandages (or, with no box near, to a
+//    Thompson lying near where it came down). Only then does it fight.
+//  - its squad (ai/tactics.js sets .tac): the enemy its side goes for, its part (assault: closes in; flank: goes
+//    round the side; support: hangs back and shoots) and the side's stance (push, hold, regroup); it keeps the
+//    range its part calls for, and regroups with the others when its side is losing;
+//  - thinking for itself: hurt and out of sight, it crouches and puts a bandage on (if it has one); an enemy
+//    gone behind cover not far off gets a grenade lobbed at it (if it has one, and none of its own side is near
+//    there); low on grenades or bandages with nobody about, it goes to a loot box near it for more.
 // The game (main.js) gives it what it needs: see options below.
 import * as THREE from 'three';
 import { Character } from '../player/character.js';
 import { PlayerController } from '../player/controller.js';
 import { GUN_AMMO } from '../player/vitals.js';
+import { TACTICS, flankPoint, lobVelocity } from './tactics.js';
 
 export const ENEMY_HP = 100;
 const SIGHT = 70; // m: it can see you this far
@@ -40,6 +48,7 @@ const COVER = {
   again: 7, // s at least between one trip to cover and the next
   maxR: 14, // m: how far it looks for cover
 };
+const BAG = { heal: 3.2, healHp: 42, reach: 1.5, box: 32, resupply: 20 }; // s a bandage takes, hp it gives back; m to a box to loot it, m it looks for a box after landing / for more
 const PATH = { every: [2.5, 3.5], moved: 3, reach: 0.7 }; // s between new paths, m the goal moves before one, m at a point
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -52,7 +61,7 @@ export class Enemy {
   //         onDeath(enemy) }.
   constructor(gltf, gear, opts) {
     this.o = opts;
-    this.c = new Character(gltf, { gun: gear.gun, quality: 'low', sharedFlash: true, ...gear.look });
+    this.c = new Character(gltf, { gun: gear.gun, bandage: gear.bandage ?? null, quality: 'low', sharedFlash: true, ...gear.look });
     this.c.root.name = 'enemy';
     this.ctl = new PlayerController(this.c, { bounds: opts.bounds, roof: opts.roof, skyTop: opts.skyTop, skyK: opts.skyK });
     this.ctl.solids = opts.solids;
@@ -68,6 +77,21 @@ export class Enemy {
     this.drop = null; // in the drop: { at (s into the plane's run it jumps), x, z (where it heads) }
     this.loot = null; // landed with nothing: { x, z, model } the gun on the ground it goes for
     this.ctl.onSky = (what) => { if (what === 'landed') this._landed(); };
+    this.bag = { grenades: 0, bandages: 0 }; // what it has picked up (from loot boxes)
+    this.armed = true; // (false from boarding the plane until it has picked up a gun)
+    this.tac = null; // its part in its squad's plan (ai/tactics.js), or null (on its own)
+    this.ctl.onHealDone = () => { this.bag.bandages = Math.max(0, this.bag.bandages - 1); this.hp = Math.min(ENEMY_HP, this.hp + BAG.healHp); };
+    // Its grenade throw: the controller's toss (as yours), the grenade into the right hand, let go at the top.
+    this.ctl.onGrenadeStart = () => { this.c.handsBusy = true; if (!this.c.rifleGone) { this.c.drawNow?.(); this.c.rifleTo('left'); } };
+    this.ctl.onGrenadeGrab = () => { this._held = this.o.makeGrenade?.() ?? null; if (this._held) this.c.holdInRightHand(this._held); };
+    this.ctl.onGrenadeRelease = () => {
+      const m = this._held; this._held = null;
+      if (!m || !this._nadeAt) { m?.removeFromParent(); return; }
+      const from = this.c.root.localToWorld(this.c.throwOrigin.clone());
+      const v = lobVelocity(from, this._nadeAt);
+      this.o.throwGrenade?.(this, m, new THREE.Vector3(v.x, v.y, v.z), from);
+    };
+    this.ctl.onGrenadeEnd = () => { this.c.handsBusy = false; if (!this.c.rifleGone) this.c.rifleTo('right'); if (this._held) { this._held.removeFromParent(); this._held = null; } };
     // A team match (main.js, ai/teams.js): its side, its name, whoever hit it last (by: the shooter, for a few
     // seconds), no coming back once killed, and a leader (you) it keeps loosely near.
     this.team = null; this.name = 'Enemy'; this.noRespawn = false; this.leader = null; this.hitBy = null; this.hitByT = 0;
@@ -115,6 +139,12 @@ export class Enemy {
     this.coverAgain = 0; // s before it looks for cover again
     this.hitT = 0; // s since it was last hit
     this.hitBy = null; this.following = false;
+    this.armed = true;
+    this.bag.grenades = 0; this.bag.bandages = 0;
+    this.nadeT = rand(2, 5); // s before its first grenade
+    this.supplyT = 0; // s before it looks for a box for more again
+    this.lostT = 1e9; // s since it last had its target in sight
+    this.ctl.healing = null;
   }
 
   // The start of a match: into the plane (o.skyDrop), with nothing in its hands; it jumps out `at` s into the
@@ -124,11 +154,43 @@ export class Enemy {
     this.ctl.boardPlane();
     this.c.root.visible = false;
     this.c.hideRifle(true);
+    this.armed = false;
     this.drop = { at, x, z };
   }
 
+  // The nearest loot box within r m with something it wants (want(stock): true), or null.
+  _nearBox(r, want) {
+    const L = this.o.lootBoxes?.(), p = this.c.root.position;
+    if (!L) return null;
+    let best = null, bd = r;
+    for (const b of L.boxes) {
+      if (Math.abs(b.pos.y - p.y) > 3) continue; // (not one up on the furniture)
+      const d = Math.hypot(b.pos.x - p.x, b.pos.z - p.z);
+      if (d < bd && want(L.stock(b))) { bd = d; best = b; }
+    }
+    return best;
+  }
+  // At a box: opens it and takes a gun (if it hasn't one), grenades and bandages. Returns true if it got a gun
+  // (or already had one).
+  _raid(b) {
+    const L = this.o.lootBoxes?.();
+    if (!L) return this.armed;
+    if (!b.opened) L.openBox(b);
+    if (!this.armed && (L.take(b, 'tommy') || L.take(b, 'pistol'))) this._arm();
+    if (this.bag.grenades < 2 && L.take(b, 'grenades')) this.bag.grenades += 2;
+    if (this.bag.bandages < 2 && L.take(b, 'bandages')) this.bag.bandages += 2;
+    return this.armed;
+  }
+  _arm() { this.armed = true; this.c.hideRifle(false); this.ammo.mag = MAG; }
+
   _landed() {
-    // A Thompson lies a few metres away, the way it was going.
+    // The nearest loot box with a gun in it, if there's one not far off...
+    const box = this._nearBox(BAG.box, (s) => s.tommy + s.pistol > 0);
+    if (box) { this.loot = { box, x: box.pos.x, z: box.pos.z, model: null }; return; }
+    this._gunNear();
+  }
+  _gunNear() {
+    // ...else a Thompson lies a few metres away, the way it was going.
     // (Not inside the furniture: o.free(x, z), if given; another way round if it is.)
     const p = this.c.root.position, at = () => {
       const a = this.ctl.facing + rand(-0.8, 0.8) + (k > 8 ? rand(-Math.PI, Math.PI) : 0), d = rand(5, 9);
@@ -176,6 +238,7 @@ export class Enemy {
     this.hitT = 0;
     if (by) { this.hitBy = by; this.hitByT = 0; }
     if (this.peekT > 0) this.duckT = COVER.duck;
+    if (this.ctl.healing && this.hp - amount > 0 && amount > 4) { this.ctl.cancelHeal(); this.c.cancelBandage?.(); } // (hit: it stops to fight back)
     if (from) {
       this.lastSeen.copy(from); this.know = 2.5; this.alerted = 2; // it turns to the shooter
     }
@@ -217,14 +280,19 @@ export class Enemy {
       this.deadT += dt;
       if (this.deadT > RESPAWN && active && !this.noRespawn) { if (this.o.respawn) this.o.respawn(this); else this.spawn(); } // (main.js: in by the plane)
     } else if (ctl.sky) this._skyThink(dt);
-    else if (this.loot) {
-      // Landed with nothing: run to the gun and pick it up.
-      _runTo: {
-        const l = this.loot;
-        if (Math.hypot(l.x - p.x, l.z - p.z) < 1.1) { this._dropLoot(); this.c.hideRifle(false); this.ammo.mag = MAG; break _runTo; }
-        this._runTo(dt, l.x, l.z, 1);
-      }
-    } else if (active && player.alive) this._think(dt, player);
+    else if (!this.armed && !this.loot && !ctl.move && ctl.grounded) this._landed(); // (down without a gun and nothing to go for: find one)
+    else if (this.loot && !(this.armed && active && player.alive && this._checkLos(dt, player))) {
+      // Landed with nothing (or out for more): to the box (or the gun on the ground) and take it. (Armed, it
+      // drops that the moment an enemy shows up.)
+      const l = this.loot, d = Math.hypot(l.x - p.x, l.z - p.z);
+      if (l.box) {
+        if (d < BAG.reach || (d < 2.4 && this.stuckT > 0.8)) {
+          this.loot = null;
+          if (!this._raid(l.box)) this._landed(); // (no gun left in it: the next box, or one on the ground)
+        } else this._goTo(dt, l.x, l.y ?? p.y, l.z, d);
+      } else if (d < 1.1) { this._dropLoot(); this._arm(); }
+      else this._runTo(dt, l.x, l.z, 1);
+    } else if (active && player.alive) { if (this.loot && this.armed) this.loot = null; this._think(dt, player); }
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {
       ctl.shotFired = false;
@@ -300,28 +368,88 @@ export class Enemy {
     return nav.findCover(p.x, p.z, eye.x, eye.z, hidden, { maxR: COVER.maxR, fy: p.y });
   }
 
-  _think(dt, player) {
-    const ctl = this.ctl, inp = ctl.input, p = this.c.root.position;
+  // Its target in sight? (Checked 8 times a second; also sets _aimAt, the point on it to shoot at.)
+  _checkLos(dt, player) {
     const tgt = (this._aimAt ??= new THREE.Vector3()).copy(player.pos);
     tgt.y += player.prone ? 0.3 : player.crouched ? 0.85 : 1.25;
-    // Line of sight, 8 times a second.
     this._losT -= dt;
     if (this._losT <= 0) { this._losT = 0.125; this._los = this._sees(tgt); }
+    return this._los;
+  }
+
+  // Run to the goal (x, y, z), gd m away: along the path (once the grid is ready), else straight at it; stuck
+  // (hardly moved for a second while running), it steps aside for a moment, tries a jump and finds the way again.
+  _goTo(dt, x, y, z, gd, speed = 0.9) {
+    const ctl = this.ctl, inp = ctl.input, p = this.c.root.position;
+    let fresh = false;
+    this.stuckT += dt;
+    if (this.stuckT > 1) {
+      if (p.distanceTo(this._last) < 0.6 && !ctl.move) { this.dodge = Math.random() < 0.5 ? -1 : 1; this.dodgeT = rand(0.8, 1.6); inp.jump = true; fresh = true; }
+      this._last.copy(p); this.stuckT = 0;
+    }
+    const w = this._waypoint(dt, _t.set(x, y, z), fresh);
+    let want = w ? Math.atan2(w.x - p.x, w.z - p.z) : Math.atan2(x - p.x, z - p.z);
+    if (this.dodgeT > 0) { this.dodgeT -= dt; want += this.dodge * 1.2; }
+    const off = wrap(want - this.yaw);
+    this.yaw += off * Math.min(1, dt * (w ? 7 : 6));
+    inp.moveY = w && Math.abs(off) > 1 ? 0.4 : speed; // (slowing for a sharp corner on the path)
+    if (gd < 2.5) inp.moveY = Math.min(inp.moveY, 0.5);
+  }
+
+  _think(dt, player) {
+    const ctl = this.ctl, inp = ctl.input, p = this.c.root.position, tac = this.tac;
+    const tgt = this._aimAt ??= new THREE.Vector3();
+    this._checkLos(dt, player);
     const dist = Math.hypot(player.pos.x - p.x, player.pos.z - p.z);
-    if (this._los) { this.seen += dt; this.lastSeen.copy(player.pos); this.know = 3; }
-    else this.seen = Math.max(0, this.seen - dt * 0.5);
-    // Where you are, roughly, every few seconds (so it always comes for you).
+    if (this._los) { this.seen += dt; this.lastSeen.copy(player.pos); this.know = 3; this.lostT = 0; }
+    else { this.seen = Math.max(0, this.seen - dt * 0.5); this.lostT += dt; }
+    // Where the enemy is: what its side saw last (ai/tactics.js: shared eyes), else roughly, every few seconds
+    // (so it always comes for you).
     this.know -= dt;
     if (this.know <= 0) {
       this.know = rand(3, 5);
-      this.lastSeen.set(player.pos.x + rand(-6, 6), player.pos.y, player.pos.z + rand(-6, 6));
+      if (tac?.seenAt && tac.focus === player && tac.seenAgo < 6) this.lastSeen.set(tac.seenAt.x, tac.seenAt.y, tac.seenAt.z);
+      else { const r = tac ? 9 : 6; this.lastSeen.set(player.pos.x + rand(-r, r), player.pos.y, player.pos.z + rand(-r, r)); }
     }
     this.alerted = Math.max(0, this.alerted - dt);
-    this.hitT += dt; this.coverAgain -= dt;
+    this.hitT += dt; this.coverAgain -= dt; this.nadeT -= dt; this.supplyT -= dt;
+    const role = tac?.role ?? 'assault', stance = tac?.stance ?? 'hold';
 
-    // Cover: hurt badly or low on ammo in a fight, it looks for somewhere out of your sight.
+    // Bandaging (crouched, still): it finishes unless the enemy turns up close.
+    if (ctl.healing) {
+      if (this._los && dist < 14) { ctl.cancelHeal(); this.c.cancelBandage?.(); }
+      else { this.c.aimDir = null; this._crouch(true); this.yaw = Math.atan2(this.lastSeen.x - p.x, this.lastSeen.z - p.z); return; }
+    }
+    // Hurt, out of sight, a bandage in its bag: it stops and puts it on.
+    if (this.bag.bandages > 0 && this.hp < TACTICS.heal && !this._los && this.lostT > 1 && this.hitT > 1.5 && !ctl.busy && !ctl.reloading && !ctl.move && ctl.grounded) {
+      if (ctl.startHeal(BAG.heal)) { this.c.startBandage(BAG.heal); this._crouch(true); this.cover = null; return; }
+    }
+    // A grenade: at an enemy gone behind cover (seen not long ago, not too near or far), or one crouched or
+    // lying behind something low in sight. Never where its own side is.
+    if (this.bag.grenades > 0 && this.nadeT <= 0 && !ctl.busy && !ctl.reloading && !ctl.move && ctl.grounded && !this.cover) {
+      let at = null;
+      const seenAt = tac?.focus === player && tac.seenAt && tac.seenAgo < TACTICS.nade.seen ? tac.seenAt : this.lostT < TACTICS.nade.seen ? this.lastSeen : null;
+      if (!this._los && seenAt) at = seenAt;
+      else if (this._los && (player.crouched || player.prone) && dist > 9 && dist < 20 && Math.random() < dt * 0.4) at = player.pos;
+      if (at) {
+        const d = Math.hypot(at.x - p.x, at.z - p.z);
+        if (d > TACTICS.nade.min && d < TACTICS.nade.max && !this.o.friendsNear?.(this, at, 6)) {
+          (this._nadeAt ??= new THREE.Vector3()).set(at.x, this.o.solids.groundAt(at.x, at.z, (at.y ?? p.y) + 1.5) + 0.2, at.z);
+          this._crouch(false);
+          this.yaw = Math.atan2(at.x - p.x, at.z - p.z);
+          this.c.aimDir = null;
+          if (ctl.startGrenade()) { this.bag.grenades--; this.nadeT = TACTICS.nade.again * rand(0.8, 1.3); return; }
+        }
+        this.nadeT = 1.5; // (not now: it looks again in a moment)
+      }
+    }
+    if (ctl.busy === 'toss_grenade' || ctl.busy === 'run_throw_grenade' || ctl.busy === 'prone_throw_grenade') return;
+
+    // Cover: hurt badly or low on ammo in a fight, it looks for somewhere out of your sight. (Regrouping, sooner;
+    // with a bandage and badly hurt, without waiting to be hit again.)
+    const hurtCover = stance === 'regroup' ? COVER.hurt + 20 : COVER.hurt;
     if (!this.cover && this._los && dist < FIGHT && this.coverAgain <= 0 && !ctl.move &&
-        ((this.hitT < 0.5 && this.hp < COVER.hurt) || this.ammo.mag <= COVER.lowMag)) {
+        ((this.hitT < 0.5 && this.hp < hurtCover) || this.ammo.mag <= COVER.lowMag || (this.hp < TACTICS.heal - 20 && this.bag.bandages > 0))) { // (badly hurt with a bandage: out of sight to put it on)
       this.coverAgain = COVER.again; // (found or not: it doesn't look again straight away)
       const eye = _e.copy(player.pos);
       eye.y += player.prone ? 0.4 : player.crouched ? 1.05 : 1.55;
@@ -331,19 +459,35 @@ export class Enemy {
     if (this.cover && this._takeCover(dt, player, tgt)) return;
 
     if (this._los && dist < FIGHT && !ctl.move) {
-      // Fight: face you, aim, short bursts with pauses; a little side to side; closer if far, back if near.
-      this._crouch(false);
+      // Fight: face the enemy, aim, short bursts with pauses; a little side to side; it keeps the range its
+      // part calls for (assault and flank close in, support hangs back; regrouping, everyone hangs back).
+      const band = TACTICS.band[stance === 'regroup' ? 'support' : role];
+      this._crouch(role === 'support' && stance !== 'push' && dist > band[0] + 4); // (hanging back: crouched, a smaller target, steadier)
       this.strafeT -= dt;
-      if (this.strafeT <= 0) { this.strafeT = rand(0.8, 2); this.strafe = Math.random() < 0.35 ? 0 : Math.sign(Math.random() - 0.5) * rand(0.35, 0.6); }
-      inp.moveX = this.strafe;
-      inp.moveY = dist > 24 ? 0.45 : dist < 7 ? -0.45 : 0;
+      if (this.strafeT <= 0) { this.strafeT = rand(0.8, 2); this.strafe = Math.random() < 0.35 ? 0 : Math.sign(Math.random() - 0.5) * rand(0.35, 0.6) * (role === 'assault' && stance === 'push' ? 1.3 : 1); }
+      inp.moveX = ctl.crouched ? 0 : this.strafe;
+      inp.moveY = dist > band[1] ? 0.45 : dist < band[0] ? -0.45 : 0;
       this._shoot(dt, tgt);
       return;
     }
-    // Hunt: run to where it thinks you are (or turn to a shot that hit it).
+    // Hunt: to where it thinks the enemy is (or turn to a shot that hit it), as its part has it.
     this.c.aimDir = null;
     this._crouch(false);
     this.goal.copy(this._los ? player.pos : this.lastSeen);
+    if (tac && !this._los) {
+      if (stance === 'regroup' && Math.hypot(tac.rally.x - p.x, tac.rally.z - p.z) > 5) this.goal.set(tac.rally.x, p.y, tac.rally.z); // (back together)
+      else if (stance === 'regroup') { this.yaw = Math.atan2(this.lastSeen.x - p.x, this.lastSeen.z - p.z); this._crouch(true); inp.aim = true; return; } // (and wait for them, watching)
+      else if (role === 'flank' && Math.hypot(this.goal.x - p.x, this.goal.z - p.z) > TACTICS.flank.until) {
+        const f = flankPoint(this.goal, tac.rally, tac.flank);
+        if (!this.o.free || this.o.free(f.x, f.z)) this.goal.set(f.x, this.goal.y, f.z); // (round the side)
+      }
+    }
+    // Low on grenades or bandages with nobody about: a box near it for more.
+    if (!this._los && this.lostT > 4 && this.supplyT <= 0 && (this.bag.grenades === 0 || this.bag.bandages === 0)) {
+      this.supplyT = 6;
+      const b = this._nearBox(BAG.resupply, (st) => (this.bag.grenades === 0 && st.grenades > 0) || (this.bag.bandages === 0 && st.bandages > 0));
+      if (b) { this.loot = { box: b, x: b.pos.x, y: b.pos.y, z: b.pos.z, model: null }; return; }
+    }
     // A teammate strays no further than a set distance from you: out of sight of the enemy, it comes back
     // towards you (until it's close again).
     const L = this.leader;
@@ -354,22 +498,9 @@ export class Enemy {
     } else this.following = false;
     const gx = this.goal.x - p.x, gz = this.goal.z - p.z, gd = Math.hypot(gx, gz);
     if (this.alerted > 0 && !this._los) { this.yaw = Math.atan2(gx, gz); inp.aim = true; return; }
-    if (gd < 2) { this.yaw = Math.atan2(gx, gz); return; } // there, and you're not: look round
-    // Stuck (hardly moved for a second while running): step aside for a moment, try a jump, and find the
-    // way again.
-    let fresh = false;
-    this.stuckT += dt;
-    if (this.stuckT > 1) {
-      if (p.distanceTo(this._last) < 0.6 && !ctl.move) { this.dodge = Math.random() < 0.5 ? -1 : 1; this.dodgeT = rand(0.8, 1.6); inp.jump = true; fresh = true; }
-      this._last.copy(p); this.stuckT = 0;
-    }
-    // The way there: along the path (once the grid is ready), else straight at it.
-    const w = this._waypoint(dt, this.goal, fresh);
-    let want = w ? Math.atan2(w.x - p.x, w.z - p.z) : Math.atan2(gx, gz);
-    if (this.dodgeT > 0) { this.dodgeT -= dt; want += this.dodge * 1.2; }
-    const off = wrap(want - this.yaw);
-    this.yaw += off * Math.min(1, dt * (w ? 7 : 6));
-    inp.moveY = w && Math.abs(off) > 1 ? 0.4 : 0.9; // run (slowing for a sharp corner on the path)
+    if (gd < 2) { this.yaw = Math.atan2(this.lastSeen.x - p.x, this.lastSeen.z - p.z); return; } // there, and they're not: look round
+    this._goTo(dt, this.goal.x, this.goal.y, this.goal.z, gd);
+    if (stance === 'push' && gd > 18 && role !== 'support') inp.sprint = true; // (ahead: it hurries)
   }
 
   // Aim at tgt and fire short bursts with pauses (once it has had you in sight a moment).

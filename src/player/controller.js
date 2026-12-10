@@ -151,7 +151,7 @@ const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can'
 // Walking into a wall: below `stand` of the move let through (eased at `ease`), the legs stand still; below
 // `walk`, a run slows to a walk.
 const BLOCKED = { stand: 0.15, walk: 0.5, ease: 10 };
-const STEP_UP = 0.55; // as world/solids.js
+const STEP_UP = 0.6; // as world/solids.js
 // Stairs ahead (_stairs): the floor looked at `near` and `far` m ahead; each a step up (or down) of more than `min`
 // and less than `step` m.
 const STAIR_LOOK = { near: 0.45, far: 0.9, min: 0.06, step: 0.5, hold: 0.18 };
