@@ -44,3 +44,19 @@ Previews (`docs/dessert/previews/afternoon-*.jpg`, before | after):
 - `afternoon-market.jpg`: over the market;
 - `afternoon-iso.jpg`: the long shadows from above;
 - `afternoon-sky.jpg`: the pale cream sky away from the sun.
+
+## 5. Lower, more realistic movement on the Dessert
+
+- `src/player/locomotion.js`: each map now has its own set of paces (`PACES`), chosen by `setPace(name)`. `src/main.js` sets `'dessert'` on the Dessert and `'standard'` elsewhere. The CPU soldiers use the same controller, so they move at the same paces.
+- With a gun in the hands, every gait is a little slower again (`armed`).
+
+| m/s | room (unchanged) | Dessert, empty hands *(est.)* | Dessert, gun in hands *(est.)* |
+|---|---|---|---|
+| walk | 1.71 | 1.40 | 1.29 |
+| run (jog) | 4.2 | 3.4 | 3.13 |
+| sprint | 7.6 | 5.6 | 5.15 |
+| crouch | 1.7 | 1.25 | 1.15 |
+
+- The animations slow down with the pace. Each clip's playback rate is its pace divided by the pace the clip was made for, times the gun share. The stride stays the same length and the feet don't slide.
+- At the same stick input, the cadence drops by the same share as the speed: walk 0.82, run 0.81, sprint 0.74 of the room's.
+- Test: `tests/locomotion.test.mjs`, "the Dessert's paces".

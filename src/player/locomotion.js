@@ -55,10 +55,25 @@ export function pickDir(prev, ang) {
 // The walk, run and sprint clips were made for 1.9, 4.6 and 6.6 m/s (run_empty, running with nothing in the
 // hands, 6); the paces are SPEED in controller.js.
 export const SPEED = { walk: 1.71, run: 4.2, sprint: 7.6, crouch: 1.7 };
+// The paces per map (m/s). 'standard': the room's (game paces, quick). 'dessert': lower, nearer real people
+// (est.: a walk about 1.4 m/s, a jog 3.4, a sprint in boots and kit 5.6), and a gun in the hands slows every gait
+// a little more (`armed`, a share). The clips are played slower to match (clipScale), so the feet don't slide.
+export const PACES = {
+  standard: { walk: 1.71, run: 4.2, sprint: 7.6, crouch: 1.7, armed: 1 },
+  dessert: { walk: 1.4, run: 3.4, sprint: 5.6, crouch: 1.25, armed: 0.92 },
+};
+export const PACE = { name: 'standard', armed: 1 };
+export function setPace(name) {
+  const p = PACES[name] ?? PACES.standard;
+  Object.assign(SPEED, { walk: p.walk, run: p.run, sprint: p.sprint, crouch: p.crouch });
+  Object.assign(PACE, { name: PACES[name] ? name : 'standard', armed: p.armed });
+}
+// A gait's pace with or without a gun in the hands.
+export const paceFor = (gait, handsEmpty) => SPEED[gait] * (handsEmpty ? 1 : PACE.armed);
 const CLIP_SPEED = { walk: 1.9, run: 4.6, sprint: 6.6 };
 const EMPTY_RUN = 5.97;
 // Played slower to match the pace, so the feet don't slide.
-export const clipScale = (clip) => { const k = clip.split('_')[0]; return CLIP_SPEED[k] && !clip.includes('crouch') ? SPEED[k] / CLIP_SPEED[k] : 1; };
+export const clipScale = (clip) => { const k = clip.split('_')[0]; return CLIP_SPEED[k] && !clip.includes('crouch') ? SPEED[k] / CLIP_SPEED[k] : clip.includes('crouch') ? SPEED.crouch / 1.7 : 1; };
 // Walking straight sideways while aiming or shooting: the shouldered strafes, at a slower pace. The clips
 // step 1.41 m/s (left) and 0.76 m/s (right); played at the pace's speed.
 // The sprint's clip in the air (a jump on the sprint) at this share of its pace: the strides long and slow.
@@ -108,6 +123,6 @@ export function locomotionClip(s) {
     if (s.gait === 'run' && s.handsEmpty && fwd && s.has('run_empty') && clip === 'run_forward') return { clip, timeScale: clipScale(clip), arms: true };
     if (s.gait === 'walk' && (s.aim || s.fire) && (s.dir === 'left' || s.dir === 'right') && s.has('strafe_aim_' + s.dir)) clip = 'strafe_aim_' + s.dir;
   }
-  const timeScale = clip.startsWith('strafe_aim_') ? AIM_STRAFE.speed / AIM_STRAFE[clip.slice(11)] : s.moving ? clipScale(clip) : clip.startsWith('walk') ? 1.15 : 1;
+  const timeScale = clip.startsWith('strafe_aim_') ? AIM_STRAFE.speed / AIM_STRAFE[clip.slice(11)] : s.moving ? clipScale(clip) * (s.handsEmpty ? 1 : PACE.armed) : clip.startsWith('walk') ? 1.15 : 1;
   return { clip, timeScale };
 }

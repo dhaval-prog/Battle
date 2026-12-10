@@ -22,6 +22,7 @@ import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
+import { setPace } from './player/locomotion.js';
 import { Enemy } from './ai/enemy.js';
 import { NavGrid, solidsSampler } from './ai/navgrid.js';
 import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -455,6 +456,9 @@ const ROOM = { url: '/models/room.glb', scale: 1.75 / 0.22, half: 2.4, ceiling: 
 // above the desert floor, open to the sky; you are kept inside its rounded edge (dessert.keepIn). Offline only:
 // online play is in the room (the multiplayer server's map), so an invite link or Play online loads the room.
 const DESSERT_MAP = settings.map === 'dessert' && !ROOM_AT_START && !onlineNext;
+// The Dessert's paces: lower, nearer real people, and a little slower with a gun (locomotion.js PACES; the
+// CPU soldiers move with the same controller, so they take them too).
+setPace(DESSERT_MAP ? 'dessert' : 'standard');
 const OPEN_MAP = DESSERT_MAP; // (built here, open to the sky)
 if (DESSERT_MAP) installDessertFog(); // (before anything is drawn: phase 8 step 5's ground fog, air.js)
 const dessert = DESSERT_MAP ? buildDessert(scene) : null;
