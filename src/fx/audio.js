@@ -78,7 +78,7 @@ function buildGraph() {
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
   buffers.winch = make(1.1, winch);
   buffers.clamp = make(0.18, clamp);
-  // A ladder (the Dessert's wooden ones): the rung creaking under the weight, and the boot on the rung.
+  // A ladder: the rung creaking under the weight, and the boot on the rung.
   buffers.creak = [0, 1, 2].map((i) => make(0.4, (d, sr) => creak(d, sr, i)));
   buffers.rungStep = [0, 1, 2].map((i) => make(0.15, (d, sr) => rungStep(d, sr, i)));
   // Rolling (the Roll button): the body meeting the ground (a deep, soft thump and the cloth scraping), the gear

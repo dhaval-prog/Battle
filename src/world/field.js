@@ -39,10 +39,7 @@ export function createField(scene, { size = 3000, shadowSize = 2048, shadowExten
     ground,
     shade, // (the shadows laid over it: moved with it)
     sun, // (its shadow map size is changed by the PerformanceManager)
-    hemi, // (the fill: a map can set its colours, as the Dessert does)
     sunDir: sunOffset.clone().normalize(), // towards the sun
-    // Moves the sun (a map's own daylight: the Dessert's): v is towards it, its length how far.
-    setSunOffset(v) { sunOffset.copy(v); this.sunDir.copy(v).normalize(); },
     // Keep the shadow area centred on the player.
     follow(pos) {
       sun.position.copy(pos).add(sunOffset);

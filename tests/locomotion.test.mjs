@@ -1,8 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pickGait, pickDir, locomotionClip, DIRS, GAIT_EDGE } from '../src/player/locomotion.js';
-import { readFileSync } from 'node:fs';
-const main = () => readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 
 const base = { amount: 0, aim: false, walk: false, sprint: false, crouched: false, prone: false, fire: false, forward: 1, busy: false, peek: 0, handsEmpty: false, runToss: false };
 const g = (prev, o) => pickGait(prev, { ...base, ...o });
@@ -76,24 +74,4 @@ test('clips: standing, moving, aiming, turning, in the air', () => {
   assert.ok(Math.abs(locomotionClip({ ...s, moving: true, gait: 'run' }).timeScale - 4.2 / 4.6) < 1e-9);
   assert.ok(Math.abs(locomotionClip({ ...s, moving: true, gait: 'walk', dir: 'left', aim: true }).timeScale - 1.3 / 1.41) < 1e-9);
   assert.equal(locomotionClip({ ...s, moving: true, gait: 'crouch' }).timeScale, 1);
-});
-
-test('the Dessert\'s paces: lower than the room\'s, slower again with a gun, the clips slowed to match', async () => {
-  const L = await import('../src/player/locomotion.js');
-  const has = () => true;
-  const room = { ...L.SPEED };
-  L.setPace('dessert');
-  try {
-    for (const g of ['walk', 'run', 'sprint', 'crouch']) assert.ok(L.SPEED[g] < room[g], `${g}: ${L.SPEED[g]} < ${room[g]}`);
-    assert.ok(L.SPEED.walk >= 1.2 && L.SPEED.walk <= 1.5, 'a real walk');
-    assert.ok(L.SPEED.sprint >= 5 && L.SPEED.sprint <= 6.5, 'a sprint in kit');
-    for (const g of ['walk', 'run', 'sprint']) assert.ok(L.paceFor(g, false) < L.paceFor(g, true), `${g}: slower with a gun`);
-    // the legs' clip slows with the pace, with the gun's share too: a stride the same length, no sliding
-    const at = (gait, handsEmpty) => L.locomotionClip({ grounded: true, moving: true, gait, dir: 'forward', has, handsEmpty: !!handsEmpty, current: '' });
-    const armed = at('run', false), room0 = (() => { L.setPace('standard'); const r = at('run', false); L.setPace('dessert'); return r; })();
-    assert.ok(armed.timeScale < room0.timeScale);
-    assert.ok(Math.abs(armed.timeScale / room0.timeScale - L.paceFor('run', false) / room.run) < 1e-9, 'played in step with the pace');
-    assert.ok(main().includes("setPace(DESSERT_MAP ? 'dessert' : 'standard')"), 'the game sets it');
-  } finally { L.setPace('standard'); }
-  assert.deepEqual({ ...L.SPEED }, room, 'back to the room\'s');
 });
