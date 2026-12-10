@@ -21,7 +21,6 @@ export const TEAM = {
   grudge: 3, // s it keeps going for whoever hit it last
   sight: 70, // m: as far as a soldier sees (ai/enemy.js SIGHT)
   follow: [22, 10], // m: a teammate this far from you comes back towards you (until this close)
-  far: [35, 60], // m from the camera: beyond these a soldier is animated every 2nd / 3rd frame, and casts no shadow
 };
 // Made-up call signs.
 export const NAMES = {

@@ -17,6 +17,8 @@ import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
+import { detail, DETAIL } from './player/soldierlod.js';
+import { flashLights } from './fx/flashlights.js';
 import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing } from './ai/teams.js';
 import { NavGrid, solidsSampler } from './ai/navgrid.js';
 import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -120,6 +122,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 
 const scene = new THREE.Scene();
+flashLights.attach(scene); // (the CPU soldiers' shared muzzle-flash lights: in from the start, so no material is compiled again for them)
 const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 1500);
 // Portrait phones are narrow: widen the view so the whole player fits.
 const baseFov = () => (camera.aspect < 1 ? 72 : 55);
@@ -2093,11 +2096,6 @@ function updateTeams(dt) {
         e.target = pickTarget(solids, e.root.position, all.filter((c) => c.team !== e.team), grudge, e.ctl.crouched);
       }
     }
-    // Far from the camera: animated less often and no shadow.
-    const d = camera.position.distanceTo(e.root.position);
-    e.lod = d > TEAM.far[1] ? 2 : d > TEAM.far[0] ? 1 : 0;
-    const cast = e.lod === 0;
-    if (e._cast !== cast) { e._cast = cast; e.c.model.traverse((o) => { if (o.isMesh) { o.userData.cast0 ??= o.castShadow; o.castShadow = cast && o.userData.cast0; } }); }
     if (e.tag) e.tag.visible = e.team === 'blue' && !e.dead;
     e.update(dt, e.target?.alive ? e.target : NOBODY, play);
   }
@@ -3443,6 +3441,35 @@ function updateSteps(dt) {
   }
 }
 
+// Each CPU soldier drawn and worked out only in as much detail as can be seen (player/soldierlod.js DETAIL):
+// by its distance from the camera and whether it is in view, the light body, face and gun; animated every
+// 2nd to 4th frame, without the fine touches; the cartoon outline; a shadow only for the nearest few. The one
+// you watch once you're out (spectating) is always in full.
+const _frus = new THREE.Frustum(), _pv = new THREE.Matrix4(), _sph = new THREE.Sphere(), _casters = [];
+function soldierDetail() {
+  const L = DETAIL, cam = camera.position;
+  _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); // (last frame's view: near enough)
+  _frus.setFromProjectionMatrix(_pv);
+  _casters.length = 0;
+  for (const e of enemies) {
+    const p = e.root.position;
+    _sph.center.set(p.x, p.y + 0.9, p.z); _sph.radius = 1.3;
+    const seen = e.root.visible && _frus.intersectsSphere(_sph), d = cam.distanceTo(_sph.center), full = spec === e;
+    e.lod = full ? 0 : !seen ? 3 : d > L.far ? 2 : d > L.mid ? 1 : 0;
+    e.c.lite = !full && e.lod > 0;
+    (e.detail ??= detail(e.c.model)).set(!full && d > L.low);
+    const line = full || (seen && d < L.outline);
+    if (e._line !== line) { e._line = line; e.c.model.traverse((o) => { if (o.userData.outline) o.visible = line; }); }
+    if (!e.dead && d < L.shadow) _casters.push(e);
+    e._d = d;
+  }
+  _casters.sort((a, b) => a._d - b._d);
+  for (const e of enemies) {
+    const i = _casters.indexOf(e), cast = spec === e || (i >= 0 && i < L.shadows);
+    if (e._cast !== cast) { e._cast = cast; e.c.model.traverse((o) => { if (o.isMesh) { o.userData.cast0 ??= o.castShadow; o.castShadow = cast && o.userData.cast0; } }); }
+  }
+}
+
 const _skyAt = new THREE.Vector3(), _skyV = new THREE.Vector3();
 const enemyView = { pos: null, alive: true, crouched: false, prone: false, moving: false };
 function tick(dt, render = true) {
@@ -3494,6 +3521,7 @@ function tick(dt, render = true) {
       orbit.update();
     }
     hero.update(dt);
+    if (enemies.length) soldierDetail();
     if (teamOn() && enemies.length) updateTeams(dt);
     else if (enemies.length) {
       const ip = ctl.input;
@@ -3514,6 +3542,7 @@ function tick(dt, render = true) {
     blob.material.opacity = Math.max(0, 1 - (h - gy) * 0.8);
   }
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
+  flashLights.update(dt, camera.position); // (the CPU soldiers' muzzle flashes share a few lights)
   if (!render) return;
   if (composer) composer.render();
   else renderer.render(scene, camera);
