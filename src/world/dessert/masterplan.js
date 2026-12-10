@@ -77,6 +77,10 @@ export const PLACEMENT_FIXES = {
     // square to the grid, 0.4 m inside the edge, 0.3 m off the lanes and 1 m off the doorways)
     W02: { at: [-9.64, -24.99], rot: 0, was: [-5.87, -21.55], phase: 5, why: 'across the Main Road\'s end and the South-West Passage' },
     C01: { at: [-21.48, -14.38], was: [-20.85, -14.08], phase: 5, why: 'in BLDG 11\'s wall' },
+    // Alleys (docs/dessert/CHANGES-3.md): where two buildings faced each other along a wall with a gap too narrow
+    // to walk (or none), one was moved straight away from the other until the gap is 1.5 m, clear of every other
+    // building, lane, open space, well and trunk (tools/dessert/alleys.mjs, which writes these). Nothing removed.
+    B16B: { at: [15.49, -21.85], was: [15.23, -21.06], phase: 'alleys', why: 'an alley to U26 (the gap was 0.67 m)' },
   },
 };
 // An item's turn (degrees): its fix's, if it was turned, or as drawn.
@@ -86,6 +90,7 @@ export function placedRot(item, scaleName = SITE.use) {
 // A lane's centre lines in metres: fitted, or as drawn. Lanes that meet share their meeting point.
 export const PLACEMENT_IDS = new Set(Object.keys(PLACEMENT[SITE.use] ?? {}));
 export function lanePaths(lane, scaleName = SITE.use) {
+  if (lane.m) return lane.m; // (an alley: in metres already)
   return PLACEMENT[scaleName]?.lanes?.[lane.id] ?? lane.paths.map((p) => p.map((q) => toWorld(q, SCALES[scaleName])));
 }
 export function metresPerPixel(scale = SCALES[SITE.use]) {
@@ -169,6 +174,20 @@ export const LANES = [
   { id: 'LANE5', name: 'West Alley', width: [1.8, 2.2], measured: true, paths: [[[630, 935], [760, 880], [870, 810], [950, 745]]] },
   { id: 'PERIM', name: 'Perimeter Circulation Path', width: [1.8, 1.8], measured: true, paths: [[[1985, 300], [2030, 420], [2050, 560], [2060, 720], [2058, 880], [2045, 1000], [2050, 1120], [2035, 1240]]] },
   { id: 'WELLPATH', name: 'Well Access Path', width: [2.0, 2.0], measured: true, paths: [[[1680, 1110], [1740, 1070], [1830, 1110], [1930, 1112], [1990, 1115], [2050, 1120]]] },
+];
+
+// ALLEYS between buildings (tools/dessert/alleys.mjs writes these): a centre line down the middle of each gap,
+// in metres (m), stopping short of the buildings round its ends; the width never more than the gap leaves. Built,
+// levelled and walked like the lanes (roads.js, terrain.js), but kept out of LANES: they are not the plan's
+// road network, and a building's doors don't turn to face them.
+export const ALLEYS = [
+  { id: 'AL01', name: 'Alley (B06 | B21)', width: [1.2, 1.80], measured: false, between: ['B06','B21'], gap: 2.79, paths: [], m: [[[20.19,0.13],[19.26,5.45]]] },
+  { id: 'AL02', name: 'Alley (B11 | U23)', width: [1.2, 1.80], measured: false, between: ['B11','U23'], gap: 2.56, paths: [], m: [[[-14.69,-13.01],[-15.35,-8.33]]] },
+  { id: 'AL03', name: 'Alley (B12 | U26)', width: [1.2, 1.80], measured: false, between: ['B12','U26'], gap: 2.49, paths: [], m: [[[6.43,-19],[5.84,-16.27]]] },
+  { id: 'AL04', name: 'Alley (B16B | U26)', width: [1.2, 1.30], measured: false, between: ['B16B','U26'], gap: 1.5, paths: [], m: [[[15.52,-18.32],[10.84,-19.84]]] },
+  { id: 'AL05', name: 'Alley (U04 | U08)', width: [1.2, 1.24], measured: false, between: ['U04','U08'], gap: 1.44, paths: [], m: [[[-25.57,5.56],[-19.8,7.66]]] },
+  { id: 'AL06', name: 'Alley (U08 | U09)', width: [1.2, 1.80], measured: false, between: ['U08','U09'], gap: 3.39, paths: [], m: [[[-17.97,4.39],[-18.58,7.26]]] },
+  { id: 'AL07', name: 'Alley (U18 | U27)', width: [1.2, 1.80], measured: false, between: ['U18','U27'], gap: 3.3, paths: [], m: [[[13.14,-6.68],[17.19,-5.82]]] },
 ];
 
 // PUBLIC SPACES: open ground kept clear of buildings (market stalls go in the market in phase 4).

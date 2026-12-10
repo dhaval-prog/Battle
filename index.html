@@ -31,6 +31,9 @@
         <span title="Players in the room"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="4.5" fill="#fff"/><path d="M3.5 21c.6-5 4.2-7.5 8.5-7.5s7.9 2.5 8.5 7.5z" fill="#fff"/></svg><b data-m="players">1</b></span>
         <span title="Your kills"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/></svg><b data-m="kills">0</b></span>
       </div>
+      <div id="teamHud" class="hidden" title="Still standing on each team"><span class="th-b">Blue <b data-t="blue">5</b></span><span class="th-r"><b data-t="red">5</b> Red</span></div>
+      <div id="killFeed" aria-live="polite"></div>
+      <div id="specBar" class="hidden">You're out · watching <b></b> <button type="button">Next ›</button></div>
       <div id="coords" title="Where you stand: X, height Y, Z (metres) and the way you face (0° = +Z, 90° = +X). Tap to copy."></div>
       <!-- First, so the buttons and HUD stay on top of the sight picture. -->
       <div id="sightBlur" aria-hidden="true"></div>
@@ -133,6 +136,29 @@
           <button data-map="dessert">Dessert<small>The desert village on its base, rebuilt from the drawings</small></button>
         </div>
         <div class="note">The game reloads to apply the change. Online play is in the room.</div>
+        <div class="label">Dessert size</div>
+        <div class="seg">
+          <button data-dsize="village">Village<small>The village from the drawings: 60 x 52.5 m, 42 buildings</small></button>
+          <button data-dsize="town">Town<small>Twice as wide and long (about 120 x 105 m): the village in the middle and four new quarters round it (houses, the fort quarter, farmsteads, a ruined edge). Heavier for phones</small></button>
+        </div>
+        <div class="note">The game reloads to apply the change.</div>
+        <div class="label">Mode</div>
+        <div class="seg">
+          <button data-gamemode="solo">Solo<small>The CPU soldiers come for you (how many: Enemy soldiers below); they come back after a while</small></button>
+          <button data-gamemode="team3">Team 3v3<small>You and 2 CPU teammates (Blue) against 3 (Red). Nobody comes back: the last team standing wins. Lighter for phones</small></button>
+          <button data-gamemode="team5">Team 5v5<small>You and 4 CPU teammates (Blue) against 5 (Red). Nobody comes back: the last team standing wins</small></button>
+        </div>
+        <div class="note">Offline only. Changing it starts a new match.</div>
+        <div class="label">Team start</div>
+        <div class="seg">
+          <button data-teamstart="plane">By plane<small>Everyone jumps from the plane and lands where they choose</small></button>
+          <button data-teamstart="sides">Own side<small>Blue starts at the south end, Red at the far side; no plane</small></button>
+        </div>
+        <div class="label">Friendly fire</div>
+        <div class="seg">
+          <button data-ff="off">Off<small>Your shots and grenades pass your teammates</small></button>
+          <button data-ff="on">On<small>Your shots and grenades hurt your teammates too</small></button>
+        </div>
         <div class="label">Enemy soldiers</div>
         <div class="seg">
           <button data-bots="0">None<small>No CPU soldiers: the room to yourself, to look round or practise</small></button>
@@ -140,6 +166,7 @@
           <button data-bots="2">Two<small>A second one comes from the far side of the forest</small></button>
           <button data-bots="3">Three<small>Three at once, from three sides; harder, and a little more work for the phone</small></button>
         </div>
+        <div class="note">In Solo mode.</div>
         <div class="label">Camera</div>
         <div class="seg">
           <button data-camera="pubg">Classic<small>Battle-royale style: high and back, player low left of the crosshair</small></button>

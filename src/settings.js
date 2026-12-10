@@ -14,10 +14,13 @@ const KEY = 'battle.settings';
 // lookAccel: on phones, quick flicks turn further than slow drags (ui/touchmath.js); scopeSens: turning speed
 // looking down the 4x scope (share of the normal speed; null = matched to the zoom, see SCOPE_MATCH).
 // autoLadder: walking into a ladder climbs it (off: only the Ladder button, or L, does).
+// dessertSize: 'village' (the drawings' 60 x 52.5 m) or 'town' (2x: world/dessert/town.js).
+// mode: 'solo' (the CPU soldiers come for you) or a team match, 'team3' / 'team5' (ai/teams.js; offline only).
+// friendlyFire: your shots and grenades hurt your teammates. teamStart: 'plane' (everyone jumps) or 'sides'.
 // bots: how many CPU soldiers come for you (0, none, to 3). map: where you play offline ('room' or 'dessert'). name: your name online.
 // The 4x scope's sensitivity until the player sets their own (scopeSens: null): the aim sensitivity times this.
 export const SCOPE_MATCH = 0.45;
-const defaults = { graphics: 'high', resolution: 'auto', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', peekButtons: 'joined', jumpRoll: 'separate', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, map: 'room', autoLadder: true, snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+const defaults = { graphics: 'high', resolution: 'auto', camera: 'pubg', buttonLook: true, vibrate: true, peekMode: 'tap', peekButtons: 'joined', jumpRoll: 'separate', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, map: 'room', autoLadder: true, mode: 'solo', friendlyFire: false, teamStart: 'plane', dessertSize: 'village', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.

@@ -726,3 +726,18 @@ body:not(.has-jet) .act.jet { display: none !important; }
 #results tr.win td:nth-child(2) { color: #ffd76e; font-weight: 800; }
 #results .rs-home { align-self: center; display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 10px 26px; border-radius: 12px; border: 0; background: #fff; color: #1d2333; font: 800 16px system-ui, sans-serif; cursor: pointer; }
 #results .rs-home svg { width: 22px; height: 22px; }
+
+/* The team match (ai/teams.js): how many still stand on each side, the kill feed, watching a teammate once you're out. */
+#teamHud { position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 50%; transform: translateX(-50%); z-index: 12; display: flex; gap: 2px; font: 800 15px system-ui, sans-serif; pointer-events: none; }
+#teamHud span { padding: 4px 12px; background: rgba(10,14,24,.6); color: #fff; }
+#teamHud .th-b { border-radius: 10px 0 0 10px; box-shadow: inset 0 -3px 0 #4a95ff; }
+#teamHud .th-r { border-radius: 0 10px 10px 0; box-shadow: inset 0 -3px 0 #ff5a4a; }
+#teamHud .th-b b { color: #8cc0ff; } #teamHud .th-r b { color: #ff9b8f; }
+#killFeed { position: fixed; top: calc(env(safe-area-inset-top) + 44px); right: 12px; z-index: 12; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font: 700 13px system-ui, sans-serif; pointer-events: none; }
+#killFeed div { background: rgba(10,14,24,.6); color: #ddd; padding: 3px 9px; border-radius: 7px; transition: opacity .5s; }
+#killFeed div.gone { opacity: 0; }
+#specBar { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 22%); transform: translateX(-50%); z-index: 26; background: rgba(10,14,24,.72); color: #fff; padding: 8px 10px 8px 16px; border-radius: 12px; font: 600 15px system-ui, sans-serif; display: flex; align-items: center; gap: 8px; }
+#specBar b { color: #8cc0ff; }
+#specBar button { background: #4a95ff; color: #fff; font-weight: 800; padding: 8px 14px; border-radius: 9px; }
+#results .rs-out { text-decoration: line-through; opacity: .7; }
+#results .rs-again { font: 800 16px system-ui, sans-serif; padding: 12px; border-radius: 12px; background: #ffd76e; color: #1b1b12; }

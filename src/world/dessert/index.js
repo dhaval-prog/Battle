@@ -34,10 +34,13 @@ import { buildBirds } from './birds.js';
 import { lookMaterials } from './look.js';
 import { materials as buildingMaterials } from './buildings.js';
 import { scanVillage } from './scans.js';
+import { buildSabats } from './sabats.js';
+import { useTown, townOn, TOWN } from './town.js';
 
 export { BASE };
 // The site's size (m) at the chosen scale: half its width and depth, for the game's bounds and the drop.
-export const DESSERT = { halfW: P.SCALES[P.SITE.use].w / 2, halfD: P.SCALES[P.SITE.use].d / 2, base: BASE };
+// (The town, if on, doubles them: world/dessert/town.js.)
+export const DESSERT = { get halfW() { return (P.SCALES[P.SITE.use].w / 2) * (townOn() ? TOWN.k : 1); }, get halfD() { return (P.SCALES[P.SITE.use].d / 2) * (townOn() ? TOWN.k : 1); }, base: BASE };
 
 // A plan point (x east, y north) as a three.js position on the ground.
 const toThree = ([x, y], h = 0) => new THREE.Vector3(x, h, -y);
@@ -45,7 +48,8 @@ const toThree = ([x, y], h = 0) => new THREE.Vector3(x, h, -y);
 // opts: { rig } (add the preset's own sun and sky: for a viewer with no lights of its own), { aspect } (of the
 // presentation cameras' frames), { sand: false } (without phase 8's sand and mud), { mud: false } (without its mud), { air: false } (without its dust
 // and birds): for comparison.
-export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSand = true, mud: withMud = true, air: withAir = true, scans: scanQ = 'hi' } = {}) {
+export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSand = true, mud: withMud = true, air: withAir = true, scans: scanQ = 'hi', town = false } = {}) {
+  if (town) useTown(); // (first: its quarters go into the masterplan's lists before anything is built)
   const root = new THREE.Group();
   root.name = 'DESERT_VILLAGE';
   const terrain = buildTerrain();
@@ -62,6 +66,8 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
   }
   const roads = buildRoads(root.getObjectByName('ROAD_NETWORK'), terrain);
   const buildings = buildBuildings(root.getObjectByName('BUILDINGS'));
+  // covered passages over a few alleys (sabats.js; CHANGES-3)
+  const sabats = buildSabats(root.getObjectByName('BUILDINGS'), terrain.heightAt, { plaster: buildingMaterials().plaster.mat, wood: buildingMaterials().wood.mat });
   const publicSpaces = buildPublic(root, terrain);
   const landscape = buildLandscape(root, terrain);
   // phase 6: materials, lighting and the presentation cameras (look.js); a rebuilt building is dressed again
@@ -104,9 +110,36 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
     { ...spot(lane5[1]), name: 'the west alley' },
     { ...spot(perim[Math.floor(perim.length / 2)]), name: 'the east path' },
   ];
+  // The town: the soldiers start out in the new quarters (half way along a road out), the north one first (the
+  // far side in a team match).
+  if (townOn()) {
+    const out = (id, name) => { const pts = lane(id)?.[0]; return pts ? { ...spot(pts[Math.floor(pts.length / 2)]), name } : null; };
+    homes.unshift(...[out('ROAD_NA', 'the north quarter'), out('ROAD_EB', 'the fort quarter'), out('ROAD_WA', 'the ruined edge'), out('ROAD_SB', 'the farmsteads')].filter(Boolean));
+  }
+
+  // The town is four times the ground: a building's inside and small details are drawn only near the camera,
+  // and only the near ones cast shadows (phones). Called by the game every half second or so; the village alone
+  // stays as it was (always all of it).
+  const DETAIL = { inside: 30, details: 48, shadow: 42 }; // m (estimated: past these they're a few pixels)
+  const far = townOn() ? Object.values(buildings.groups).map((g) => {
+    const parts = {}; for (const c of g.children) if (c.userData.component) parts[c.userData.component] = c;
+    const casters = []; g.traverse((m) => { if (m.isMesh && m.castShadow) casters.push(m); });
+    return { g, x: g.position.x, z: g.position.z, inside: parts.INTERIOR, details: parts.DETAILS, casters, near: null };
+  }) : [];
+  const detail = (cam) => {
+    for (const f of far) {
+      const d = Math.hypot(cam.x - f.x, cam.z - f.z), near = d < DETAIL.inside ? 2 : d < DETAIL.shadow ? 1 : d < DETAIL.details ? 0 : -1;
+      if (near === f.near) continue;
+      f.near = near;
+      if (f.inside) f.inside.visible = near >= 2;
+      if (f.details) f.details.visible = near >= 0;
+      for (const m of f.casters) m.castShadow = near >= 1;
+    }
+  };
 
   return {
     root,
+    detail,
     terrain,
     roads,
     buildings,
@@ -117,6 +150,7 @@ export function buildDessert(scene, { rig = false, aspect = 16 / 9, sand: withSa
     sand,
     mud,
     scans,
+    sabats,
     dust,
     birds,
     // Everything solid (walked on, stops you and shots): the whole village; what's only seen (the cliff, rocks,

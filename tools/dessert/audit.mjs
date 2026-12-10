@@ -187,7 +187,7 @@ export function runAudit() {
   const count = (name) => root.getObjectByName(name).children.length;
   out.counts = {
     buildings: { labelled: count('LABELLED_BUILDINGS'), unlabelled: count('UNLABELLED_BUILDINGS'), plan: P.BUILDINGS.length },
-    lanes: { built: Object.values(roads.meshes).flat().length, plan: P.LANES.reduce((s, l) => s + l.paths.length, 0) },
+    lanes: { built: Object.values(roads.meshes).flat().length, plan: P.LANES.reduce((s, l) => s + l.paths.length, 0) + P.ALLEYS.length },
     stalls: out.spaces.reduce((s, q) => s + q.stalls, 0),
     marketItems: out.spaces.filter((s) => s.id.startsWith('MARKET')).reduce((s, q) => s + q.items, 0),
     trees: count('TREES'), poles: P.POLES.filter((p) => root.getObjectByName(p.id)).length, wires: count('WIRES'),

@@ -20,11 +20,12 @@ test('all five lanes, the perimeter path and the well path are there', () => {
     assert.ok(S[id]?.length && S[id].every((s) => s.length > 10), id);
   }
   const g = new THREE.Group(), R = buildRoads(g, T);
-  assert.equal(g.children.length, P.LANES.reduce((n, l) => n + l.paths.length, 0));
+  const plan = P.LANES.reduce((n, l) => n + l.paths.length, 0) + P.ALLEYS.length; // (and one mesh per alley: CHANGES-3)
+  assert.equal(g.children.length, plan);
   for (const m of g.children) assert.ok(m.name.startsWith(m.userData.lane), m.name);
   // each lane rebuilds on its own (editable one at a time)
   R.rebuild('LANE3');
-  assert.equal(g.children.length, P.LANES.reduce((n, l) => n + l.paths.length, 0));
+  assert.equal(g.children.length, plan);
 });
 
 test('widths are kept', () => {

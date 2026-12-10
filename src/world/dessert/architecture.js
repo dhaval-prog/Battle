@@ -52,7 +52,7 @@ export function coveredBy(design, bi, side, t, minH) {
 
 // ---- The site: where each building's sides face (for doors and windows) --------------------------------------
 
-const outline = P.SITE_OUTLINE_PX.map((p) => P.toWorld(p));
+let outline = null; // (worked out when first used: the town, if on, has moved the edge out by then)
 function insidePoly([x, y], poly) {
   let c = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -82,7 +82,7 @@ function site() {
       const dx = x - r.cx, dy = y - r.cy, u = dx * r.c + dy * r.s, v = -dx * r.s + dy * r.c;
       return Math.abs(u) < r.hw + pad && Math.abs(v) < r.hd + pad;
     }),
-    inside: (p) => insidePoly(p, outline),
+    inside: (p) => insidePoly(p, outline ??= P.SITE_OUTLINE_PX.map((q) => P.toWorld(q))),
     laneDist: (p) => Math.min(...lanes.flatMap((path) => path.slice(1).map((q, i) => segDist(p, path[i], q)))),
   };
   return _site;
@@ -324,6 +324,23 @@ const RECIPES = {
 
 function generic(b, r, d) {
   const hw = b.w / 2, hd = b.d / 2, f = b.features.join(' ').toLowerCase(), type = b.type.toLowerCase(), roofWords = b.roof.toLowerCase();
+  // Open, roofless ones (the town's quarters): a walled yard or granary is one open enclosure with a gate; a ruin
+  // is two open shells whose walls have come down to two heights, with a gap for a doorway.
+  if (roofWords.startsWith('open')) {
+    const crenel = roofWords.includes('crenellated'), T = round2(type === 'ruin' ? 0.42 : crenel ? 0.55 : 0.32);
+    if (type === 'ruin') {
+      const alongX = b.w >= b.d, k = round2(0.42 + r() * 0.2), low = round2(Math.max(1.1, b.h * (0.45 + r() * 0.15)));
+      const o = { open: true, T, batter: 0.012 };
+      if (alongX) { const cut = round2(-hw + b.w * k); d.blocks.push(block('shell', -hw, cut, -hd, hd, b.h, o), block('fallen', cut, hw, -hd, hd, low, o)); }
+      else { const cut = round2(-hd + b.d * k); d.blocks.push(block('shell', -hw, hw, -hd, cut, b.h, o), block('fallen', -hw, hw, cut, hd, low, o)); }
+      const outer = alongX ? [['S', 'N', 'W'], ['S', 'N', 'E']] : [['W', 'E', 'S'], ['W', 'E', 'N']]; // (not the side they share)
+      for (let bi = 0; bi < 2; bi++) addDoor(d, bi, doorSide(b, d, null, outer[bi], true), (r() - 0.5) * 0.6, { w: 1.1, z1: Math.min(2.1, d.blocks[bi].h + 0.4), kind: 'gate', open: true });
+    } else {
+      d.blocks.push(block('yard', -hw, hw, -hd, hd, b.h, { open: true, T, crenel, batter: 0.012 }));
+      addDoor(d, 0, doorSide(b, d, 'S', SIDES, true), (r() - 0.5) * 0.6, { w: 1.4, z1: Math.min(2.3, b.h + 0.4), kind: 'gate', open: true });
+    }
+    return;
+  }
   const style = roofStyle(b, r);
   const small = b.w * b.d < 6;
   const T = small ? 0.3 : round2(0.4 + r() * 0.12);

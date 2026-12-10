@@ -26,7 +26,9 @@ test('no geometry changed: every group is exactly as phase 5 built it', () => {
     per[top.name] = (per[top.name] ?? 0) + s;
   });
   // (the buildings were rebuilt on purpose after phase 8: insides, ways up and softer forms; docs/dessert/CHANGES-1.md)
-  for (const [k, s] of Object.entries(PHASE5)) if (k !== 'BUILDINGS') assert.ok(Math.abs(per[k] - s) < 0.5, `${k}: ${per[k]?.toFixed(1)} (phase 5: ${s})`);
+  // (and the alleys, CHANGES-3: new alley meshes in the road network, the ground levelled under them and round
+  // BLDG 16B, moved 0.83 m to open one)
+  for (const [k, s] of Object.entries(PHASE5)) if (!['BUILDINGS', 'TERRAIN', 'ROAD_NETWORK', 'LANDSCAPING'].includes(k)) assert.ok(Math.abs(per[k] - s) < 0.5, `${k}: ${per[k]?.toFixed(1)} (phase 5: ${s})`);
   assert.deepEqual(Object.keys(per).sort(), Object.keys(PHASE5).sort(), 'no new meshes');
 });
 

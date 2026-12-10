@@ -193,7 +193,8 @@ export function buildRoads(group, terrain, { scaleName = P.SITE.use } = {}) {
     });
   };
   for (const lane of P.LANES) build(lane);
-  return { meshes, sections, rebuild: (id) => build(P.LANES.find((l) => l.id === id)) };
+  for (const alley of P.ALLEYS) build(alley); // (the alleys between buildings: the same earth, narrower)
+  return { meshes, sections, rebuild: (id) => build([...P.LANES, ...P.ALLEYS].find((l) => l.id === id)) };
 }
 
 export { clearance };
