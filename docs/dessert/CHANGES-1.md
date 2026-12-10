@@ -93,3 +93,22 @@ A new module, `src/world/dessert/interior.js` (`interiorise(design)`, run at the
   - The triangle budget rises from 320 k to 380 k.
 
 Previews: `docs/dessert/previews/inside-roofs.jpg` (hatches and ladders on the roofs) and `inside-ladder.jpg` (a ladder up to its hatch, inside).
+
+## 7. Less boxy buildings
+
+The buildings keep their footprints, heights, blocks and openings. Only their surfaces change, in `buildings.js` (`FORM`), all *(est.)*:
+
+- **Rounded corners:** every outside corner of a block is worn round, where both of its walls stand and no other block of the building butts against it. The curve runs through the walls, parapet, coping and roof edge.
+  - Each building has its own radius, 0.17 to 0.32 m, never more than its wall thickness less 5 cm.
+  - The walls, parapets and copings are cut along the curve, both along the wall and through its thickness, so the corner is a true quarter circle.
+  - The coping is now built like the parapet, so it follows the curve.
+- **Sagging parapets and copings:** they dip by up to 6 cm here and there, like hand-laid mud, so no roof line is ruler-straight.
+- **Wall faces:** they bulge by up to 6.5 cm (was 5 cm), on top of the batter they already had.
+
+With item 6, the open doors, ladders above the roofs and roof hatches also break up the plain boxes.
+
+Previews (`docs/dessert/previews/forms-*.jpg`, before | after): `forms-street.jpg`, `forms-market.jpg` and `forms-iso.jpg`.
+
+Tests:
+- `tests/dessert-buildings.test.mjs`: the "no two alike" signature now includes a sum of each building's vertex positions. The old signature (triangle, block and opening counts) collided once by chance.
+- The triangle budget rises to 400 k.

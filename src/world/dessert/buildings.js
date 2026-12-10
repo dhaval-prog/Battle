@@ -16,6 +16,9 @@ import * as P from './masterplan.js';
 import { design, sideLine, SIDES } from './architecture.js';
 
 const GRID = 1.4; // wall faces are also cut every GRID metres along, so the unevenness shows
+// The hand-built look (estimates): outside corners worn round (a radius per building between these, m), parapets and
+// copings sagging up to `sag` m, and the walls' faces bulging up to `bulge` m.
+export const FORM = { corner: [0.17, 0.32], sag: 0.06, bulge: 0.065 };
 const COMPONENTS = ['WALLS', 'ROOF', 'PARAPET', 'DOORS', 'WINDOWS', 'STAIRS', 'DETAILS', 'INTERIOR'];
 
 function hash(ix, iy, iz, seed) {
@@ -149,7 +152,9 @@ function boxGeo(x0, x1, y0, y1, z0, z1) {
 // faces (the inner one only between `inner`'s ends), and the faces round its ends and openings (reveals). Corners shared exactly between cells. Faces
 // buried in other masonry (an end against another wall: `hideEnd(end, z)`; a top under a parapet:
 // `hideTop(t)`) are left out: they would share an edge with the face you see and show along it.
-function gridWall(F, tc, zc, w0, w1, solid, { bottom = true, hideEnd = () => false, hideTop = () => false, inner = [-Infinity, Infinity] } = {}) {
+function gridWall(F, tc, zc, w0, w1, solid, { bottom = true, hideEnd = () => false, hideTop = () => false, inner = [-Infinity, Infinity], ws = [] } = {}) {
+  // (ws: cuts through the thickness, for the faces across it: a corner rounded through them keeps its shape)
+  const WS = [w0, ...ws.filter((w) => w > w0 + 1e-4 && w < w1 - 1e-4), w1];
   const pos = [], nor = [];
   const o = F(0, 0, 0), et = F(1, 0, 0).map((v, i) => v - o[i]), eo = F(0, -1, 0).map((v, i) => v - o[i]);
   const quad = (a, b, c, d, n) => {
@@ -167,10 +172,13 @@ function gridWall(F, tc, zc, w0, w1, solid, { bottom = true, hideEnd = () => fal
     quad(F(t0, w0, z0), F(t1, w0, z0), F(t1, w0, z1), F(t0, w0, z1), eo); // outer face
     if (t0 >= inner[0] - 1e-6 && t1 <= inner[1] + 1e-6) quad(F(t0, w1, z0), F(t1, w1, z0), F(t1, w1, z1), F(t0, w1, z1), neg(eo)); // inner face (not where it runs into a side wall)
     const zm = (z0 + z1) / 2;
-    if ((i === 0 && !hideEnd(0, zm)) || (i > 0 && !S[i - 1][j])) quad(F(t0, w0, z0), F(t0, w1, z0), F(t0, w1, z1), F(t0, w0, z1), neg(et));
-    if ((i === nt - 1 && !hideEnd(1, zm)) || (i < nt - 1 && !S[i + 1][j])) quad(F(t1, w0, z0), F(t1, w1, z0), F(t1, w1, z1), F(t1, w0, z1), et);
-    if ((j === 0 && bottom && z0 > 1e-6) || (j > 0 && !S[i][j - 1])) quad(F(t0, w0, z0), F(t1, w0, z0), F(t1, w1, z0), F(t0, w1, z0), [0, 0, -1]);
-    if ((j === nz - 1 && !hideTop((t0 + t1) / 2)) || (j < nz - 1 && !S[i][j + 1])) quad(F(t0, w0, z1), F(t1, w0, z1), F(t1, w1, z1), F(t0, w1, z1), [0, 0, 1]);
+    for (let k = 0; k < WS.length - 1; k++) {
+      const a = WS[k], b = WS[k + 1];
+      if ((i === 0 && !hideEnd(0, zm)) || (i > 0 && !S[i - 1][j])) quad(F(t0, a, z0), F(t0, b, z0), F(t0, b, z1), F(t0, a, z1), neg(et));
+      if ((i === nt - 1 && !hideEnd(1, zm)) || (i < nt - 1 && !S[i + 1][j])) quad(F(t1, a, z0), F(t1, b, z0), F(t1, b, z1), F(t1, a, z1), et);
+      if ((j === 0 && bottom && z0 > 1e-6) || (j > 0 && !S[i][j - 1])) quad(F(t0, a, z0), F(t1, a, z0), F(t1, b, z0), F(t0, b, z0), [0, 0, -1]);
+      if ((j === nz - 1 && !hideTop((t0 + t1) / 2)) || (j < nz - 1 && !S[i][j + 1])) quad(F(t0, a, z1), F(t1, a, z1), F(t1, b, z1), F(t0, b, z1), [0, 0, 1]);
+    }
   }
   if (!pos.length) return null;
   const g = new THREE.BufferGeometry();
@@ -278,6 +286,31 @@ export function buildBuilding(b, { scaleName = P.SITE.use, weather = true } = {}
   };
   const hasWall = D.blocks.map((bl, bi) => Object.fromEntries(SIDES.map((s) => [s, !covers(bi, s, bl.h, true).every(Boolean)])));
 
+  // Rounded corners (no two buildings alike: a radius of their own): each outside corner of a block where both its
+  // walls stand and no other block of the building butts against it is worn round, through its walls, parapet,
+  // coping and roof edge (in the merge below). The walls are cut at the curve, along and through.
+  const R0 = FORM.corner[0] + (noise3(b.w * 3.1, b.d * 2.3, b.h, [...b.id].reduce((a, c) => a + c.charCodeAt(0), 0)) * (FORM.corner[1] - FORM.corner[0]));
+  const inOther = (bi, x, y) => D.blocks.some((o, oi) => oi !== bi && x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1);
+  const corners = []; // { cx, cy, sx, sy, R, z0, z1 }
+  const roundAt = {}; // block+side -> [round at its a0 end, at its a1 end]
+  D.blocks.forEach((bl, bi) => {
+    const R = Math.min(R0, bl.T - 0.05);
+    if (R < 0.08 || bl.slope) return;
+    for (const [cx, cy, sx, sy, s1, s2] of [[bl.x0, bl.y0, 1, 1, 'W', 'S'], [bl.x1, bl.y0, -1, 1, 'E', 'S'], [bl.x0, bl.y1, 1, -1, 'W', 'N'], [bl.x1, bl.y1, -1, -1, 'E', 'N']]) {
+      if (!hasWall[bi][s1] || !hasWall[bi][s2] || inOther(bi, cx - sx * 0.1, cy + sy * 0.3) || inOther(bi, cx + sx * 0.3, cy - sy * 0.1)) continue;
+      corners.push({ cx, cy, sx, sy, R, z0: (bl.zb ?? 0) - 0.01, z1: bl.h + (bl.parapet || 0) + 0.7 });
+      ((roundAt[`${bi}${s2}`] ??= [0, 0])[sx > 0 ? 0 : 1] = R);
+    }
+  });
+  const roundCuts = (bi, side, a0, a1) => {
+    const r = roundAt[`${bi}${side}`];
+    if (!r) return [];
+    const out = [];
+    for (const k of [1, 2, 3]) { if (r[0]) out.push(key(a0 + (r[0] * k) / 3)); if (r[1]) out.push(key(a1 - (r[1] * k) / 3)); }
+    return out;
+  };
+  const roundWs = (bi, side) => { const r = roundAt[`${bi}${side}`]; const R = r ? Math.max(r[0], r[1]) : 0; return R ? [R / 3, (2 * R) / 3, R].map(key) : []; };
+
   // Every wall and parapet face is one grid of cells, cut at heights the whole building shares (each floor,
   // sill, lintel, arch spring, roof and parapet height) and, along it, at its openings' edges, its parapet's
   // ends and every GRID metres. Faces that meet then share their corners exactly (no T-junctions, which
@@ -325,6 +358,7 @@ export function buildBuilding(b, { scaleName = P.SITE.use, weather = true } = {}
       const inner = side === 'S' || side === 'N' ? [key(a0 + (hasWall[bi].W ? T : 0)), key(a1 - (hasWall[bi].E ? T : 0))] : [a0, a1];
       const tc = [...new Set([a0, a1, ...inner, ...holes.flatMap((h) => [h.t0, h.t1]), ...runs[bi][side].flat()].map(key))].filter((t) => t >= a0 - 1e-6 && t <= a1 + 1e-6);
       for (let k = Math.ceil(a0 / GRID + 1e-6); k * GRID < a1 - 1e-6; k++) if (!inArch(k * GRID)) tc.push(key(k * GRID));
+      tc.push(...roundCuts(bi, side, a0, a1));
       const T_ = [...new Set(tc)].sort((p, q) => p - q), Z_ = zCuts(zb, top);
       wallCuts[`${bi}${side}`] = T_;
       // (an end is buried when it runs into this block's S or N wall, or into another block's masonry)
@@ -335,7 +369,7 @@ export function buildBuilding(b, { scaleName = P.SITE.use, weather = true } = {}
         return D.blocks.some((o, oi) => oi !== bi && !o.open && (o.zb ?? 0) <= zm && o.h >= zm && x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1);
       };
       const hideTop = (tm) => runs[bi][side].some(([r0, r1]) => tm > r0 && tm < r1) && !bl.open && bl.parapet > 0;
-      add('WALLS', 'plaster', gridWall(F, T_, Z_, 0, T, (tm, zm) => !holes.some((h) => tm > h.t0 && tm < h.t1 && zm > h.z0 && zm < h.z1), { hideEnd, hideTop, inner }));
+      add('WALLS', 'plaster', gridWall(F, T_, Z_, 0, T, (tm, zm) => !holes.some((h) => tm > h.t0 && tm < h.t1 && zm > h.z0 && zm < h.z1), { hideEnd, hideTop, inner, ws: roundWs(bi, side) }));
       for (const h of holes) {
         const r = (h.t1 - h.t0) / 2, inner = h.kind === 'door' || h.kind === 'gate' ? T * 0.45 : T * 0.6;
         if (h.arch) add('WALLS', 'plaster', sideExtrude(F, spandrelShape(h.t0, h.t1, h.z1 - r), 0, T, 10));
@@ -412,9 +446,12 @@ export function buildBuilding(b, { scaleName = P.SITE.use, weather = true } = {}
           const L = sideLine(bl, side);
           // (a W or E parapet's ends meet the S and N parapets' inner faces where those stand)
           const hideEnd = (end) => we && runOn(end === 0 ? 'S' : 'N', side === 'W' ? L.fixed + T / 2 : L.fixed - T / 2) && Math.abs((end === 0 ? r0 : r1) - (end === 0 ? L.a0 + T : L.a1 - T)) < 1e-6;
-          add('PARAPET', 'plaster', gridWall(F, [...new Set(tc)].sort((a, c) => a - c), zCuts(bl.h, z0), 0, T, () => true, { bottom: false, hideEnd }));
+          add('PARAPET', 'plaster', gridWall(F, [...new Set(tc)].sort((a, c) => a - c), zCuts(bl.h, z0), 0, T, () => true, { bottom: false, hideEnd, ws: roundWs(bi, side) }));
         }
-        add('PARAPET', 'plaster', sideBox(F, r0 - (we ? -0.03 : 0.03), r1 + (we ? -0.03 : 0.03), -0.03, T + 0.03, z0, z0 + 0.06));
+        // the coping, cut where the parapet is (so it follows a rounded corner)
+        const c0 = r0 - (we ? -0.03 : 0.03), c1 = r1 + (we ? -0.03 : 0.03);
+        const ctc = [c0, c1, ...(wallCuts[`${bi}${side}`] ?? []).filter((t) => t > c0 + 1e-3 && t < c1 - 1e-3)];
+        add('PARAPET', 'plaster', gridWall(F, [...new Set(ctc)].sort((a, c) => a - c), [z0, z0 + 0.06], -0.03, T + 0.03, () => true, { ws: roundWs(bi, side) }));
         if (bl.crenel) {
           const zc = z0 + 0.06, mw = 0.45, gap = 0.4, len = r1 - r0, n = Math.max(1, Math.floor((len + gap) / (mw + gap)));
           const used = n * mw + (n - 1) * gap, s0 = r0 + (len - used) / 2;
@@ -543,10 +580,28 @@ export function buildBuilding(b, { scaleName = P.SITE.use, weather = true } = {}
         if (az > 0.6) { uv[i * 2] = x / tile; uv[i * 2 + 1] = y / tile; } else if (ax > ay) { uv[i * 2] = y / tile; uv[i * 2 + 1] = z / tile; } else { uv[i * 2] = x / tile; uv[i * 2 + 1] = z / tile; }
         // the walls lean in as they rise, and bulge a little here and there (masonry, plaster)
         if (stone) {
+          // rounded corners: a point near a corner, on or just outside its faces, onto the quarter circle
+          for (const C of corners) {
+            if (z < C.z0 || z > C.z1) continue;
+            const a = (x - C.cx) * C.sx, c = (y - C.cy) * C.sy, o = Math.min(a, c);
+            if (o < -0.12 || o > 0.06 || a > C.R + 1e-6 || c > C.R + 1e-6) continue;
+            const p = c <= a ? C.R - a : C.R - o + (c - o), th = (p / (2 * (C.R - o))) * (Math.PI / 2);
+            x = C.cx + C.sx * (C.R - (C.R - o) * Math.sin(th)); y = C.cy + C.sy * (C.R - (C.R - o) * Math.cos(th));
+            break;
+          }
+          // parapets and copings sag a little here and there (hand-laid mud), lowest mid-run
+          for (const bl of D.blocks) {
+            const top = bl.h + (bl.parapet || 0);
+            if (z < bl.h + 0.04 || z > top + 0.7 || x < bl.x0 - 0.12 || x > bl.x1 + 0.12 || y < bl.y0 - 0.12 || y > bl.y1 + 0.12) continue;
+            if (x > bl.x0 + bl.T + 0.05 && x < bl.x1 - bl.T - 0.05 && y > bl.y0 + bl.T + 0.05 && y < bl.y1 - bl.T - 0.05) continue; // (inside the ring: a hut, jars)
+            const k = Math.min(1, (z - bl.h) / Math.max(0.1, bl.parapet || 0.1));
+            Pp.setZ(i, z - k * FORM.sag * noise3(x * 0.55, y * 0.55, 0.5, seed + 11));
+            break;
+          }
           const k = batter * Math.max(0, z), ox = x, oy = y;
           x -= (ox / hw) * k; y -= (oy / hd) * k;
-          x += (noise3(ox * 0.6, oy * 0.6, z * 0.6, seed) - 0.5) * 0.05;
-          y += (noise3(ox * 0.6 + 9, oy * 0.6, z * 0.6, seed + 3) - 0.5) * 0.05;
+          x += (noise3(ox * 0.6, oy * 0.6, z * 0.6, seed) - 0.5) * FORM.bulge;
+          y += (noise3(ox * 0.6 + 9, oy * 0.6, z * 0.6, seed + 3) - 0.5) * FORM.bulge;
           Pp.setXY(i, x, y);
         }
         // colour: the building's tint for plaster, darker near the ground, patchy

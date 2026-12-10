@@ -67,9 +67,9 @@ test('a draw budget: few meshes, shared materials, small textures', () => {
   assert.ok(all.length <= 660, `${all.length} meshes`);
   assert.ok(all.filter((m) => m.castShadow).length <= 580, 'shadow casters');
   assert.ok(mats.size <= 33, `${mats.size} materials`); // (32, and the birds' shader)
-  // the triangles of one plain frame (no shadow pass): under 380 k for the whole village (320 k before the
+  // the triangles of one plain frame (no shadow pass): under 400 k for the whole village (320 k before the
   // buildings got their insides, stairs, ladders and rounded corners: CHANGES-1.md)
   const tris = all.reduce((s, m) => s + ((m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3) * (m.isInstancedMesh ? m.count : 1), 0);
-  assert.ok(tris < 380000, `${Math.round(tris)} triangles`);
+  assert.ok(tris < 400000, `${Math.round(tris)} triangles`);
   for (const m of mats) for (const k of ['map', 'bumpMap']) if (m[k]?.image?.width) assert.ok(m[k].image.width <= 512, `${k} ${m[k].image.width}`);
 });
