@@ -112,3 +112,12 @@ Previews (`docs/dessert/previews/forms-*.jpg`, before | after): `forms-street.jp
 Tests:
 - `tests/dessert-buildings.test.mjs`: the "no two alike" signature now includes a sum of each building's vertex positions. The old signature (triangle, block and opening counts) collided once by chance.
 - The triangle budget rises to 400 k.
+
+## Checks
+
+- `npm test`: 158 tests pass (the five new ones are in `tests/dessert-interior.test.mjs`). `npm run build` succeeds.
+- In the game (software renderer), with no page errors:
+  - Low: deploys and walks, Deploy to first frame 32.8 s (31.3 s before).
+  - High: about 1.2 to 1.5 s a frame (1.1 to 1.9 s before).
+  - `docs/dessert/previews/changes-in-game.png` shows High.
+EOF
