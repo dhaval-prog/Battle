@@ -27,21 +27,21 @@ test('plain ACES (the comparison) is three.js\'s ACES exactly', () => {
   assert.ok(gradeColor([1e4, 1e4, 1e4], PLAIN_ACES).every((x) => x > 0.99), 'white is white');
 });
 
-test('the grade: black lifted, white held, cool shadows, warm highlights, more contrast and colour', () => {
+test('the grade: black lifted, white held, neutral-to-warm shadows, warm highlights, gentle contrast, muted colour', () => {
   const black = screen(gradeColor([0, 0, 0])), white = screen(gradeColor([1e4, 1e4, 1e4]));
-  assert.ok(black.every((x) => x < 0.04) && black[2] > 0.01 && black[2] >= black[0], `black: lifted, a little teal: ${black}`);
+  assert.ok(black.every((x) => x < 0.04) && black[0] > 0.01 && black[0] >= black[2], `black: lifted, not blue: ${black}`);
   assert.ok(white.every((x) => x > 0.95), `white: ${white}`);
   const dark = screen(gradeColor([0.03, 0.03, 0.03])), bright = screen(gradeColor([1.2, 1.2, 1.2]));
-  assert.ok(dark[2] > dark[0], `shadows lean blue: ${dark}`);
+  assert.ok(dark[0] >= dark[2], `shadows neutral to warm, no teal: ${dark}`);
   assert.ok(bright[0] > bright[2], `highlights lean warm: ${bright}`);
   // contrast: a dark grey darker, a light grey lighter than plain ACES gives them (exposure aside)
   const plain = { ...PLAIN_ACES, exposure: GRADE.exposure };
   const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
   assert.ok(lum(screen(gradeColor([0.06, 0.06, 0.06]))) < lum(screen(gradeColor([0.06, 0.06, 0.06], plain))) + 0.012, 'darks no lighter');
   assert.ok(lum(screen(gradeColor([0.6, 0.6, 0.6]))) > lum(screen(gradeColor([0.6, 0.6, 0.6], plain))), 'lights lighter');
-  // colour: sand more saturated than plain
+  // colour: naturally warm, not an orange filter: sand no more saturated than plain ACES gives it (a little warmth aside)
   const sat = (c) => Math.max(...c) - Math.min(...c);
-  assert.ok(sat(screen(gradeColor([0.5, 0.36, 0.2]))) > sat(screen(gradeColor([0.5, 0.36, 0.2], plain))), 'more colour');
+  assert.ok(sat(screen(gradeColor([0.5, 0.36, 0.2]))) < sat(screen(gradeColor([0.5, 0.36, 0.2], plain))) + 0.03, 'muted');
 });
 
 test('lightFor inverts the grade (the haze\'s light)', () => {

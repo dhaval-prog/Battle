@@ -16,12 +16,12 @@ import * as THREE from 'three';
 export const GRADE = {
   curve: 'aces', // 'aces' (punchy, warm: kept) or 'agx' (neutral, but it greys the sand and plaster: tried, see PHASE-8)
   exposure: 0.88, // (a little under 1: the sunlit plaster off the curve's shoulder, where ACES bleaches it white)
-  contrast: 0.22, // 0: none; the S-curve's share (round mid grey, in screen values)
-  saturation: 1.14,
-  shadows: [-0.02, 0.004, 0.024], // added to the dark tones: a cool teal
-  highlights: [0.03, 0.012, -0.026], // added to the bright tones: warm sunlight
-  lift: 0.012, // the black point raised a little (dust in the air never lets shade go fully black)
-  vignette: { strength: 0.32, size: 0.62, color: '40, 26, 12' }, // (CSS overlay: rgba of the corners, where the darkening starts)
+  contrast: 0.17, // 0: none; the S-curve's share (round mid grey, in screen values)
+  saturation: 0.97, // (muted: naturally warm, no heavy orange)
+  shadows: [0.008, 0.004, -0.004], // added to the dark tones: neutral to warm (no teal)
+  highlights: [0.024, 0.014, -0.012], // added to the bright tones: warm cream sunlight
+  lift: 0.018, // the black point raised a little (dust in the air never lets shade go fully black)
+  vignette: { strength: 0.22, size: 0.62, color: '40, 26, 12' }, // (CSS overlay: rgba of the corners, where the darkening starts)
 };
 
 // The step-1 look, for comparison: three.js's ACES filmic alone (no grade, no vignette).

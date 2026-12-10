@@ -15,7 +15,6 @@ import { LIGHT, sunDirection } from '../../src/world/dessert/look.js';
 import { applySky } from '../../src/world/dessert/sky.js';
 import { applyGrade, addVignette, PLAIN_ACES, GRADE } from '../../src/world/dessert/grade.js';
 import { installGroundFog, LightShaftsPass } from '../../src/world/dessert/air.js';
-import { weatherFor, setWindClock } from '../../src/world/dessert/wind.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -28,12 +27,8 @@ r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = LIGHT.expos
 document.body.appendChild(r.domElement);
 const s = new THREE.Scene(); s.background = new THREE.Color(LIGHT.background);
 // phase 8 step 5 (air.js): the ground fog (with the haze: perspective views), and below, the light shafts; &air=0: without
-// phase 8 step 6 (wind.js): &weather=storm a dust storm; &wind=0 still (nothing moves, no blowing sand, no birds);
-// &t=seconds the wind's clock (fixed, so two frames compare); &frames=n&dt=s draws n frames dt apart into window.shots
-const WX = weatherFor(q.get('weather') ?? 'clear');
-if (q.get('t') || q.get('frames')) setWindClock(() => +(q.get('t') ?? 0));
-if (q.get('air') !== '0') installGroundFog(WX.air);
-const v = buildDessert(s, { rig: true, aspect: W / H, sand: q.get('sand') !== '0', mud: q.get('mud') !== '0', air: q.get('air') !== '0', wind: q.get('wind') !== '0', weather: WX.name });
+if (q.get('air') !== '0') installGroundFog();
+const v = buildDessert(s, { rig: true, aspect: W / H, sand: q.get('sand') !== '0', mud: q.get('mud') !== '0', air: q.get('air') !== '0' });
 // The desert floor round the base.
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), new THREE.MeshStandardMaterial({ color: 0xc9ad7c, roughness: 1 }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -DESSERT.base; floor.receiveShadow = true; s.add(floor);
@@ -67,7 +62,7 @@ if (q.get('cam')) {
 // phase 8 step 2: the curve and grade (grade.js) and the vignette; &grade=0: plain ACES, as step 1 was
 const G = { ...(q.get('grade') === '0' ? PLAIN_ACES : GRADE), ...(q.get('curve') ? { curve: q.get('curve') } : {}) }; // (&curve=agx|aces)
 applyGrade(r, G); addVignette(r.domElement, G);
-if (q.get('sky') !== '0') applySky(s, r, sunDirection(), { fill: v.root.getObjectByName('SKY'), fog: !!cam.isPerspectiveCamera, post: q.get('ao') !== '0' }, WX.sky, G);
+if (q.get('sky') !== '0') applySky(s, r, sunDirection(), { fill: v.root.getObjectByName('SKY'), fog: !!cam.isPerspectiveCamera, post: q.get('ao') !== '0' }, undefined, G);
 // (window.stats: the draw calls and triangles of one plain frame, shadows included, for the phase 7 audit)
 r.info.autoReset = false; r.info.reset(); r.render(s, cam);
 window.stats = { calls: r.info.render.calls, triangles: r.info.render.triangles, geometries: r.info.memory.geometries, textures: r.info.memory.textures };
@@ -80,18 +75,10 @@ if (q.get('ao') !== '0') {
   ao.updateGtaoMaterial({ radius: LIGHT.ao.radius, distanceExponent: LIGHT.ao.distanceExponent, thickness: LIGHT.ao.thickness, scale: LIGHT.ao.scale });
   ao.blendIntensity = LIGHT.ao.blend;
   c.addPass(ao);
-  if (q.get('air') !== '0' && cam.isPerspectiveCamera) { const sh = new LightShaftsPass(cam, v.root.getObjectByName('SUN'), ao.depthTexture, WX.air); if (q.get('shafts')) sh.material.uniforms.strength.value *= +q.get('shafts'); c.addPass(sh); }
+  if (q.get('air') !== '0' && cam.isPerspectiveCamera) { const sh = new LightShaftsPass(cam, v.root.getObjectByName('SUN'), ao.depthTexture); if (q.get('shafts')) sh.material.uniforms.strength.value *= +q.get('shafts'); c.addPass(sh); }
   c.addPass(new OutputPass());
   draw = () => c.render();
 }
 draw();
-if (q.get('frames')) {
-  window.shots = [];
-  for (let i = 0; i < +q.get('frames'); i++) {
-    setWindClock(() => +(q.get('t') ?? 0) + i * +(q.get('dt') ?? 0.1));
-    draw();
-    window.shots.push(r.domElement.toDataURL('image/png'));
-  }
-}
 window.ready = true;
 </script></body></html>

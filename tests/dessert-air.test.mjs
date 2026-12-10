@@ -39,8 +39,8 @@ test('dust motes: one Points object, seen only, wrapped round the camera, no vil
   // without the air: no dust, and the same meshes
   const W = buildDessert(new THREE.Scene(), { air: false });
   assert.equal(W.dust, null);
-  const meshes = (r) => { let n = 0; r.traverse((o) => { if (o.isMesh) n++; }); return n; };
-  assert.equal(meshes(V.root), meshes(W.root), 'no mesh added');
+  const meshes = (r) => { let n = 0; r.traverse((o) => { if (o.isMesh && o.name !== 'BIRDS') n++; }); return n; };
+  assert.equal(meshes(V.root), meshes(W.root), 'no mesh added (the birds aside)');
   assert.equal(W.root.getObjectByName('AIR_DUST'), undefined);
 });
 
@@ -59,9 +59,9 @@ test('light shafts: a pass that marches the sun\'s shadow map along each view ra
 
 test('wired into the game: fog before the village, shafts after the ambient occlusion and only with it', () => {
   const m = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(m, /if \(DESSERT_MAP\) installDessertFog\(DESSERT_WEATHER\.air\);/);
-  assert.ok(m.indexOf('installDessertFog(DESSERT_WEATHER.air);') < m.indexOf('buildDessert(scene'), 'the fog code is in before anything compiles');
-  assert.match(m, /new LightShaftsPass\(camera, field\.sun, aoPass\.depthTexture, DESSERT_WEATHER\.air\)/);
+  assert.match(m, /if \(DESSERT_MAP\) installDessertFog\(\);/);
+  assert.ok(m.indexOf('installDessertFog();') < m.indexOf('buildDessert(scene'), 'the fog code is in before anything compiles');
+  assert.match(m, /new LightShaftsPass\(camera, field\.sun, aoPass\.depthTexture\)/);
   assert.match(m, /insertPass\(shafts, composer\.passes\.indexOf\(aoPass\) \+ 1\)/);
   assert.match(m, /get: \(\) => aoPass\.enabled/);
 });

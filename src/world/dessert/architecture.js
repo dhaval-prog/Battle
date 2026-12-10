@@ -16,6 +16,7 @@
 // their masterplan entry (type, roof, features, height) with a seeded random choice for what the drawing
 // doesn't show (window style, parapet height, slab thickness), so no two come out the same.
 import * as P from './masterplan.js';
+import { interiorise } from './interior.js';
 
 export const SIDES = ['S', 'N', 'W', 'E'];
 export const DOOR = { w: 1.0, h: 2.15 };
@@ -414,6 +415,8 @@ export function design(b) {
     const bl = d.blocks.find((q) => !q.open && q.parapet && !q.zb);
     d.extras.push({ kind: 'jars', z: bl.h, pts: [[round2(bl.x0 + bl.T + 0.4), round2(bl.y1 - bl.T - 0.4)], ...(r() < 0.5 ? [[round2(bl.x0 + bl.T + 0.9), round2(bl.y1 - bl.T - 0.35)]] : [])] });
   }
+  // every building gone into and up: open doors, doorways between its blocks, upper floors, stairs and ladders
+  interiorise(d);
   _designs.set(b.id, d);
   return d;
 }

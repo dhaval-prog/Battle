@@ -78,8 +78,8 @@ test('heights: each as tall as given, B03 the tallest, and no two buildings alik
     const box = new THREE.Box3().setFromObject(B.groups[b.id]);
     tops[b.id] = box.max.y;
     assert.ok(box.max.y >= b.h - 0.05 && box.max.y < b.h + 3.2, `${b.id} top ${box.max.y.toFixed(2)}`);
-    let tris = 0; B.groups[b.id].traverse((m) => { if (m.isMesh) tris += m.geometry.attributes.position.count / 3; });
-    sigs.add(`${tris}:${d.blocks.length}:${d.openings.length}`);
+    let tris = 0, sum = 0; B.groups[b.id].traverse((m) => { if (m.isMesh) { const p = m.geometry.attributes.position; tris += p.count / 3; for (let i = 0; i < p.count; i += 7) sum += p.getX(i) * 1.7 + p.getY(i) + p.getZ(i) * 0.6; } });
+    sigs.add(`${tris}:${d.blocks.length}:${d.openings.length}:${sum.toFixed(2)}`);
   }
   assert.ok(Object.entries(tops).every(([id, t]) => id === 'B03' || t < tops.B03 - 1), 'B03 is visibly taller than every other building');
   assert.equal(sigs.size, P.BUILDINGS.length, 'every building is its own design');

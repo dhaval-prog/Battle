@@ -29,11 +29,12 @@ import { BASE } from './terrain.js';
 // Natural warm daylight. The sun comes from the north-east, high (the reference draws every shadow falling to
 // the south-west); soft shadows; a warm sky fill and sand-coloured bounce light from below; no fog, no bloom.
 export const LIGHT = {
-  sun: { from: 50, elevation: 52, color: 0xfff0d6, intensity: 2.7 }, // from: compass bearing (degrees, clockwise from north)
-  sky: { color: 0xfdf3e2, ground: 0xb99c72, intensity: 1.15 },
-  background: 0xece3d3, // pale haze, like the paper of the drawings
+  // late afternoon (about 4:30 pm): a low, warm pale-gold sun from the west-south-west, long soft shadows
+  sun: { from: 245, elevation: 27, color: 0xffe6c2, intensity: 3.2 }, // from: compass bearing (degrees, clockwise from north)
+  sky: { color: 0xf8e9d0, ground: 0xb4905f, intensity: 1.2 },
+  background: 0xefe6cf, // pale warm cream haze
   exposure: 1.0,
-  shadow: { radius: 3, bias: -0.0004, normalBias: 0.02 },
+  shadow: { radius: 4.5, bias: -0.0005, normalBias: 0.025 }, // (softer edges for the long low-sun shadows)
   ao: { radius: 0.5, distanceExponent: 1.5, thickness: 1, scale: 1, blend: 0.85 }, // (ambient occlusion and contact shadows)
 };
 // Towards the sun, in three.js axes (x east, y up, z south).

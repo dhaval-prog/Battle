@@ -20,7 +20,7 @@ import { sunDirection, doorsOf } from './look.js';
 
 export const SAND = {
   wind: { from: 30 }, // compass bearing the prevailing wind blows from (north-north-east: near the sun's, so the ripples' faces catch the light)
-  ripple: { wavelength: 0.38, height: 0.04, warp: 0.55, patch: 0.14, far: 45 }, // (m)
+  ripple: { wavelength: 0.38, height: 0.028, warp: 0.55, patch: 0.14, far: 45 }, // (m)
   tiling: { turn: 30, macro: 0.035, macroStrength: 0.32, detail: 1.7, detailStrength: 0.7 }, // (per m)
   glint: { cells: 40, share: 0.08, strength: 8, far: 16 }, // cells per m; the share of grains that glint
   drift: { height: 0.3, reach: 0.95, corner: 1.5, step: 0.33, facing: 0.15 }, // (m); facing: how square into the wind

@@ -25,7 +25,8 @@ test('no geometry changed: every group is exactly as phase 5 built it', () => {
     let top = m; while (top.parent && top.parent !== V.root) top = top.parent;
     per[top.name] = (per[top.name] ?? 0) + s;
   });
-  for (const [k, s] of Object.entries(PHASE5)) assert.ok(Math.abs(per[k] - s) < 0.5, `${k}: ${per[k]?.toFixed(1)} (phase 5: ${s})`);
+  // (the buildings were rebuilt on purpose after phase 8: insides, ways up and softer forms; docs/dessert/CHANGES-1.md)
+  for (const [k, s] of Object.entries(PHASE5)) if (k !== 'BUILDINGS') assert.ok(Math.abs(per[k] - s) < 0.5, `${k}: ${per[k]?.toFixed(1)} (phase 5: ${s})`);
   assert.deepEqual(Object.keys(per).sort(), Object.keys(PHASE5).sort(), 'no new meshes');
 });
 
@@ -40,11 +41,11 @@ test('the scene has its LIGHTING and CAMERAS, each camera named for its view', (
   assert.ok(sun.position.clone().normalize().distanceTo(sunDirection()) < 1e-6);
 });
 
-test('one warm sun from the north-east, high enough that every detail reads, shadows soft', () => {
+test('one warm late-afternoon sun, low in the west, long soft shadows', () => {
   const d = sunDirection();
-  assert.ok(d.x > 0 && d.z < 0, 'from the north-east (shadows fall south-west, as the reference draws them)');
+  assert.ok(d.x < 0, 'from the west (late afternoon: shadows fall east)');
   const el = (Math.asin(d.y) * 180) / Math.PI;
-  assert.ok(el > 40 && el < 65, `elevation ${el.toFixed(0)}°`);
+  assert.ok(el > 18 && el < 35, `low but not near the horizon: elevation ${el.toFixed(0)}°`);
   const c = new THREE.Color(LIGHT.sun.color);
   assert.ok(c.r >= c.g && c.g > c.b, 'warm');
   assert.ok(LIGHT.shadow.radius >= 2, 'soft shadows');
