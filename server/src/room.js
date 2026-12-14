@@ -17,6 +17,7 @@
 //    a move may not pass through a wall too high to climb, or leave the ground for longer, or higher, than
 //    a jump, a climb or a fall can (climbs aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
+import { findHole, BLAST } from '../../src/world/blastHole.js';
 import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
@@ -43,6 +44,7 @@ export class Room {
     this.now = now;
     this.random = random;
     this.map = map; // map.js MapCollision, or null
+    this.holes = []; // where grenades went off since the match started (the holes they blew in the furniture)
     this.players = new Map(); // id -> player
     this.nextId = 1;
   }
@@ -72,7 +74,7 @@ export class Room {
     if (!this.mode) this.mode = MODES[mode] ? mode : 'time';
     if (this.owner == null) this.owner = id;
     if (this.match) p.drop = this.now() + DROP_MS;
-    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills]) } };
+    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills]), holes: this.holes } };
   }
 
   // The match as the players are told it: { mode, in, left } (ms from now) and its start and end on the server's
@@ -98,6 +100,7 @@ export class Room {
     const now = this.now();
     this.match = { mode: this.mode, start: now, end: now + MODES[this.mode].ms };
     for (const q of this.players.values()) { q.kills = 0; q.drop = now + DROP_MS; }
+    this.map?.solids?.uncarve(); this.holes = []; // (the furniture whole again)
     const go = { t: 'go', match: this.matchInfo() };
     out.all.push(go); out.reply.push(go);
   }
@@ -282,6 +285,9 @@ export class Room {
     if (Math.hypot(m.at[0] - p.pos[0], m.at[2] - p.pos[2]) > 45) return; // (further than a throw goes)
     p.grenades--;
     out.all.push({ t: 'boom', id: p.id, at: m.at.map(r2) });
+    // The furniture it breaks into: holes you can go into from now on (as each player's game cuts them).
+    this.holes.push(m.at.map(r2)); // (for those who join later)
+    if (this.map?.solids) { const h = findHole(this.map.solids, m.at.map(r2)); if (h) this.map.solids.carve(h.c, h.r, BLAST.grain, h.bump); }
     for (const q of this.players.values()) {
       if (!q.alive || q.sky === 1) continue;
       const chest = [q.pos[0], q.pos[1] + (q.k === POSTURE.prone ? 0.3 : q.k === POSTURE.crouch ? 0.7 : 1.1), q.pos[2]];

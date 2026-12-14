@@ -1,12 +1,13 @@
 // A shipping container standing on the room's floor (made in code, no model file): green corrugated steel,
 // darker corner posts and rails, a plank floor a step up, one door leaf shut (its locking rods and handles on
 // it) and the other folded right back against the side, so you can walk in through the open half and hide
-// inside. Its roof is flat and solid, low enough (3.5 m) to catch its edge from a jump and climb up.
+// inside. Its roof is flat and solid, low enough (2.6 m) to catch its edge from a
+// standing jump and climb up. A real 20-foot container's size (2.5 x 6.1 x 2.6 m), against a 1.78 m body.
 //   buildContainer(scene, solids, { x, z, w, l, h, door }) -> THREE.Box3 (its footprint, for roomFree)
 // x, z: the middle of its footprint; w: across (x), l: along (z), h: high; the doors are at the +z end.
 import * as THREE from 'three';
 
-export const CONTAINER = { x: 25.3, z: 25.0, w: 4.6, l: 8.2, h: 3.5 }; // (m, game metres: where it was marked on the map)
+export const CONTAINER = { x: 25.3, z: 25.0, w: 2.5, l: 6.1, h: 2.6 }; // (m, game metres: its middle where it was marked on the map)
 
 const GREEN = '#2f7f45', DARK = '#1f5a30', LIGHT = '#3c9654';
 
@@ -86,13 +87,13 @@ export function buildContainer(scene, solids, { x, z, w, l, h } = CONTAINER) {
   box([x1 - t, 0, z0], [x1, h, z1], [side, sideIn, post, post, post, post]); // east side
   box([x0 + t, 0, z0], [x1 - t, h, z0 + t], [post, post, post, post, end, end]); // the closed end (north)
   box([x0, h - t, z0], [x1, h, z1], [post, post, roof, end, post, post]); // the roof
-  box([x0, h - 0.45, z1 - 0.18], [x1, h, z1], post); // the header over the doors
+  box([x0, h - 0.3, z1 - 0.18], [x1, h, z1], post); // the header over the doors
   // Corner posts (proud of the walls) and the rails along the top and bottom of the sides.
   const p = 0.22, o = 0.04;
   for (const cx of [x0 - o, x1 - p + o]) for (const cz of [z0 - o, z1 - p + o]) box([cx, 0, cz], [cx + p, h + 0.02, cz + p], post);
   for (const [a0, a1] of [[x0 - o, x0], [x1, x1 + o]]) for (const [y0, y1] of [[0, 0.22], [h - 0.18, h]]) box([a0, y0, z0], [a1, y1, z1], post, true);
   // The doors: the east leaf shut (flush with the end), the west one folded right back against the west side.
-  const leaf = x - (x0 + t) - 0.02, dh = h - 0.45 - floor;
+  const leaf = x - (x0 + t) - 0.02, dh = h - 0.3 - floor; // (the doorway 2 m high)
   box([x, floor, z1 - 0.1], [x1 - t, floor + dh, z1], [post, post, post, post, door, end]);
   box([x0 - o - 0.1, floor, z1 - leaf], [x0 - o, floor + dh, z1], [end, door, post, post, post, post]);
   // Its rods (two, top to bottom), the cams at their ends and the handles: seen only.

@@ -11,8 +11,7 @@ import { SNAP_HZ } from '../../src/net/protocol.js';
 
 const ROOM = /^\/room\/([A-Za-z0-9]{3,16})$/;
 const MAX_MSG = 2048; // bytes: anything longer isn't one of ours
-let map = null; // loaded once for all the rooms this server runs (about 50 ms)
-const theMap = () => (map ??= new MapCollision(MAP_FILE));
+// (each room its own copy of the map: grenades blow holes in its furniture, room by room)
 
 export default {
   async fetch(req, env) {
@@ -35,7 +34,7 @@ export class RoomObject {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
-    this.room = new Room({ map: theMap() });
+    this.room = new Room({ map: new MapCollision(MAP_FILE) });
     this.sockets = new Map(); // id -> WebSocket
     this.timer = null;
     this.bytesOut = 0; // (bytes sent, for measuring)

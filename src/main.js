@@ -7,6 +7,7 @@ import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer } from './world/container.js';
+import { BlastMarks } from './fx/blastMarks.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
@@ -436,6 +437,9 @@ gunFx.surfaceAt = (p, dir) => {
   return { normal, kind };
 };
 gunFx.floorAt = (x, z, y) => solids.groundAt(x, z, y);
+// What a grenade does to the furniture: a scorched hole and debris, the TV's screen shattered (fx/blastMarks.js).
+const blastMarks = new BlastMarks(scene, { get solids() { return solids; }, impacts: gunFx.impacts, surfaceAt: gunFx.surfaceAt,
+  pieces: () => fades.flatMap((f) => f.meshes.map((mesh, i) => ({ mesh, material: f.plain[i] })).filter((p) => !p.mesh.userData.tvScreen)) });
 const hitFx = new HitFx(gunFx.pops, document.body, gunFx.smoke); // (how someone shows a hit: fx/hits.js)
 const sense = createSense(camera); // (hits on you, gunfire and footsteps round you: ui/sense.js)
 let grenades = null;
@@ -1001,7 +1005,8 @@ Promise.all([
   // by: who threw it (a CPU soldier's combatant, ai/enemy.js), or null (you). With friendly fire off it spares
   // the thrower's own side (never the thrower).
   grenades.onExplode = (at, by = null) => {
-    if (online && !by) online.send({ t: 'boom', at: [at.x, at.y, at.z].map((n) => Math.round(n * 100) / 100) }); // (the server works out who it hurts)
+    if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
+    blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
     const thrower = by ?? meCb;
     const sameSide = (c) => (by ? c !== by && (teamOn() ? c.team === by.team : c !== meCb) : !!c.bot && isMate(c.bot));
     const spared = (c) => sameSide(c) && settings.friendlyFire !== true;
@@ -1694,6 +1699,9 @@ function updateGrenadeAim(dt) {
   }
 }
 
+// A point to the cm (as it's sent online: a grenade's blast worked out the same here as everywhere).
+const roundCm = (v) => v.set(Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100);
+
 // Held too long: the grenade explodes in the hand, which nobody survives.
 function blowUpInHand() {
   const at = new THREE.Vector3();
@@ -1705,6 +1713,8 @@ function blowUpInHand() {
   ctl.input.grenadeHeld = false;
   vitals.grenades = Math.max(0, vitals.grenades - 1);
   effects.explode(at, camera);
+  if (online) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (those near it are hurt too)
+  blastMarks.blast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
 
@@ -2338,6 +2348,7 @@ function emptyHanded() {
   hero.setBackCarried(false);
   vitals.reset();
   vitals.grenades = vitals.bandages = 0;
+  blastMarks.clear(); // (the furniture as new for the next match)
   gunInHands = null;
   hud.reset();
   squadState.clear(); for (const e of enemies) e.tac = null; // (a new match: the squads plan afresh)
@@ -3271,7 +3282,8 @@ let mapChecked = false;
 function checkMap() {
   if (mapChecked || !online?.serverMap || !loadMarks.world) return;
   mapChecked = true;
-  const mine = mapHash(packMap({ pos: solids.pos, see: solids.see, live: liveIds(solids), paths: solids.ascents }));
+  if (solids.carved) return; // (holes blown in it this match: not the map as it loads; checked another time)
+  const mine = mapHash(packMap({ pos: solids.pos, see: solids.see, furn: solids.furn, live: liveIds(solids), paths: solids.ascents }));
   if (mine !== online.serverMap) {
     console.warn(`The multiplayer server's map (${online.serverMap}) isn't this game's (${mine}): run tools/export-map.cjs and deploy the server.`);
     toast('The server’s map is out of date: walls may not match on it.', 5000);
@@ -3280,7 +3292,7 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; checkMap(); placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'over': {
       if (inLobby()) break; // (someone left during the lobby's countdown: keep waiting for players)
       const rows = m.board.map(([id, name, kills]) => ({ name, kills, me: id === me }));
@@ -3322,7 +3334,7 @@ function netMessage(m) {
       play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
-    case 'boom': effects.explode(new THREE.Vector3(...m.at), camera); break;
+    case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); blastMarks.blast(at); break; }
     case 'spawn': if (m.id === me) { placeAt(m.spawn); if (mode === 'play') startDrop(); } break; // (back by plane)
     case 'fix': hero.root.position.set(...m.p); ctl.vy = 0; break;
     case 'hp': vitals.hp = m.hp; break;
@@ -3502,7 +3514,10 @@ function updateSteps(dt) {
   // sprint: heavier and quicker, the gear jumping (fx/audio.js foleyStep).
   const gait = ctl.prone || ctl.crouched || speed < 3 ? 'step_' : speed > 5.8 ? 'sprint_' : 'run_';
   const vol = gait === 'sprint_' ? 0.85 : gait === 'run_' ? 0.6 + (speed - 3) * 0.05 : Math.min(1, 0.2 + speed * 0.09) * (ctl.prone ? 0.25 : ctl.crouched ? 0.45 : 0.6);
-  play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: 0.04, echo: 0.02 }); // crawling: a soft, low shuffle
+  const hollow = blastMarks.inHollow(p); // (in a hole blown in the furniture: dull, boomy)
+  play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: hollow ? 0.5 : 0.04, echo: hollow ? 0.3 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
+  const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
+  if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
   if (kind === 'sand' && speed > 4.5) {
     for (let i = 0; i < 2; i++) {
       effects.smoke.spawn({
@@ -3561,6 +3576,7 @@ function tick(dt, render = true) {
     effects.update(dt, camera);
     shards.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
+    blastMarks.update(dt);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     for (const f of flags) f.update(dt);
@@ -3644,4 +3660,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { blastMarks, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

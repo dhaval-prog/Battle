@@ -14,9 +14,9 @@ export class MapCollision {
   constructor(bytes) {
     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     this.hash = mapHash(u8);
-    const { pos, see, paths } = unpackMap(u8);
+    const { pos, see, furn, paths } = unpackMap(u8);
     this.solids = new Solids();
-    this.solids.addTriangles(pos, see);
+    this.solids.addTriangles(pos, see, furn);
     this.triangles = see.length;
     this.paths = paths; // [[[x, y, z], ...]]: the ways up and down the climbs (the ascenders)
   }
