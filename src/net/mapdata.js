@@ -10,7 +10,8 @@
 //   u32 'BGM1'; u32 triangles; u32 paths
 //   i16 x 9 per triangle: its corners in centimetres (the map is well within ±327 m)
 //   u8 per triangle: 0 solid, 1 see-through grille (shots and the view pass), 2 glass (shots pass; breaks);
-//     + 4 if it's the furniture's (a grenade breaks into it: world/blastHole.js, Solids.carve)
+//     + 4 x what the furniture's made of, if it's the furniture's (1 a sofa's fabric and foam, 2 wood, 3 the
+//     TV's plastic: a grenade breaks into it, each its own way: world/blastHole.js, Solids.carve)
 //   per path: u16 points, then i16 x 3 per point (cm): the path a climber takes, foot to top to the way off
 // Triangles are in a fixed order (sorted by their numbers), so the same map always packs the same, whatever
 // order its pieces loaded in.
@@ -45,7 +46,7 @@ export function packMap({ pos, see, furn = null, live, paths = [] }) {
   for (let k = 0; k < n; k++) {
     const id = ids[k];
     for (let j = 0; j < 9; j++) Q[k * 9 + j] = q(pos[id * 9 + j]);
-    S[k] = (see[id] >= 2 ? 2 : see[id]) | (furn?.[id] ? 4 : 0);
+    S[k] = (see[id] >= 2 ? 2 : see[id]) | ((furn?.[id] ?? 0) & 3) << 2;
   }
   // The fixed order.
   const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
@@ -82,7 +83,7 @@ export function unpackMap(bytes) {
   const pos = new Float32Array(n * 9), see = new Uint8Array(n), furn = new Uint8Array(n);
   let o = 12;
   for (let i = 0; i < n * 9; i++, o += 2) pos[i] = dv.getInt16(o, true) / CM;
-  for (let i = 0; i < n; i++) { const b = dv.getUint8(o++); see[i] = b & 3; furn[i] = (b >> 2) & 1; }
+  for (let i = 0; i < n; i++) { const b = dv.getUint8(o++); see[i] = b & 3; furn[i] = (b >> 2) & 3; }
   const paths = [];
   for (let k = 0; k < nl; k++) {
     const m = dv.getUint16(o, true); o += 2;

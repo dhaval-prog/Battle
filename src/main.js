@@ -821,6 +821,19 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   if (ctl) ctl.ascenders = ascenders;
   scene.add(m);
   solids.add(m);
+  // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
+  // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
+  // grenade breaks each its own way: world/blastHole.js).
+  const drawn = fades.flatMap((f) => f.meshes.map((o) => ({ box: new THREE.Box3().setFromObject(o).expandByScalar(0.4), mat: /^tv_set/.test(o.name) ? 3 : /sofa_fabric|sofa_foam|sofa_thread/.test(o.name) ? 1 : 2, key: f.key })));
+  drawn.forEach((d) => { const v = d.box.getSize(new THREE.Vector3()); d.vol = v.x * v.y * v.z; });
+  const [f0, f1] = solids.ranges.get(collideMesh) ?? [0, 0], cv = new THREE.Vector3();
+  for (let id = f0; id < f1; id++) {
+    const P = solids.pos, o = id * 9;
+    cv.set((P[o] + P[o + 3] + P[o + 6]) / 3, (P[o + 1] + P[o + 4] + P[o + 7]) / 3, (P[o + 2] + P[o + 5] + P[o + 8]) / 3);
+    let best = null;
+    for (const d of drawn) if (d.box.containsPoint(cv) && (!best || d.vol < best.vol)) best = d;
+    solids.furn[id] = best ? best.mat : 1;
+  }
 }).catch((e) => console.warn('room', e)));
 // Under the room's floor: the field (its tiles sit at 0).
 field.ground.position.y = -0.4;

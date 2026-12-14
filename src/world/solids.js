@@ -232,7 +232,8 @@ export class Solids {
   // hollow's wall (9 numbers a triangle, facing into the hollow), for the game to draw. uncarve() puts it all back.
   // bump(u, v, w): how much further than r the wall is that way out from the middle (world/blastHole.js
   // holeBump: lumps), at most bump.max.
-  carve(c, r, grain = 0.35, bump = null) {
+  // mat: what the hollow's wall is made of (solids.furn's numbers).
+  carve(c, r, grain = 0.35, bump = null, mat = 1) {
     const C = [c.x, c.y, c.z], P = this.pos, B = bump ?? (() => 1), Rm = r * (bump?.max ?? 1), R2 = Rm * Rm;
     const rad = (x, y, z) => r * B(x - C[0], z - C[2], y - C[1]); // (its radius towards x y z; bump's w is up)
     // The furniture's faces round it, as they are now (for the inside test and the cutting).
@@ -288,9 +289,16 @@ export class Solids {
     const mid = (u, v) => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2, (u[2] + v[2]) / 2];
     const in2 = (q) => (q[0] - C[0]) ** 2 + (q[1] - C[1]) ** 2 + (q[2] - C[2]) ** 2;
     const pieces = [];
+    let from = 1; // (what the face being split is made of)
     const split = (a, b, e, depth) => {
       const t = [...a, ...b, ...e];
-      if (boxDist2(t) > R2) { pieces.push(t); return; }
+      if (boxDist2(t) > R2) { pieces.push(t, from); return; }
+      const inq = (q) => { const r1 = rad(q[0], q[1], q[2]); return in2(q) < r1 * r1 * 0.98; };
+      if (inq(a) && inq(b) && inq(e)) return; // (wholly inside the hole: gone, no need to cut it up)
+      // (its nearest point to the middle outside the hole that way, with room for the lumps between: whole)
+      _a.fromArray(t, 0); _b.fromArray(t, 3); _c.fromArray(t, 6);
+      const cq = closestOnTri(_v1.set(C[0], C[1], C[2]), _a, _b, _c, _v2), qr = rad(cq.x, cq.y, cq.z);
+      if (cq.distanceToSquared(_v1) > (qr * 1.12) ** 2) { pieces.push(t, from); return; }
       const d2 = (u, v) => (u[0] - v[0]) ** 2 + (u[1] - v[1]) ** 2 + (u[2] - v[2]) ** 2, l = Math.max(d2(a, b), d2(b, e), d2(e, a));
       if (depth < 9 && l > g2) {
         const ab = mid(a, b), be = mid(b, e), ea = mid(e, a);
@@ -298,21 +306,23 @@ export class Solids {
         return;
       }
       const x = (a[0] + b[0] + e[0]) / 3, y = (a[1] + b[1] + e[1]) / 3, z = (a[2] + b[2] + e[2]) / 3, q = rad(x, y, z);
-      if (in2([x, y, z]) > q * q) pieces.push(t); // (outside the hole: kept)
+      if (in2([x, y, z]) > q * q) pieces.push(t, from); // (outside the hole: kept)
     };
     for (let k = 0; k < near.length; k++) {
       const t = nearTris[k];
       if (boxDist2(t) > R2) continue;
       cut.push(near[k]);
+      from = this.furn[near[k]];
       split(t.slice(0, 3), t.slice(3, 6), t.slice(6, 9), 0);
     }
     if (!cut.length && !wall.length) return [];
     for (const id of cut) this._unlist(id);
-    for (const t of pieces) { _a.fromArray(t, 0); _b.fromArray(t, 3); _c.fromArray(t, 6); this._addTri(_a, _b, _c, 0, 1); }
-    for (let i = 0; i < wall.length; i += 9) { _a.fromArray(wall, i); _b.fromArray(wall, i + 3); _c.fromArray(wall, i + 6); this._addTri(_a, _b, _c, 0, 1); }
+    for (let i = 0; i < pieces.length; i += 2) { const t = pieces[i]; _a.fromArray(t, 0); _b.fromArray(t, 3); _c.fromArray(t, 6); this._addTri(_a, _b, _c, 0, pieces[i + 1]); }
+    for (let i = 0; i < wall.length; i += 9) { _a.fromArray(wall, i); _b.fromArray(wall, i + 3); _c.fromArray(wall, i + 6); this._addTri(_a, _b, _c, 0, mat); }
     this._stamp = new Uint32Array(this.kind.length);
-    this.carved ??= { base, removed: [] };
+    this.carved ??= { base, removed: [], holes: [] };
     this.carved.removed.push(...cut);
+    this.carved.holes.push({ c: c.clone(), r }); // (the furniture round it weakened: world/blastHole.js)
     return wall;
   }
 
@@ -418,6 +428,29 @@ export class Solids {
 
 const _m1 = new THREE.Vector3(), _m2 = new THREE.Vector3(), _mh = new THREE.Vector3(), _ms = new THREE.Vector3(), _mq = new THREE.Vector3();
 // Möller–Trumbore, both faces; distance along dir or null.
+// The point of triangle a b c nearest p (into out).
+const _ab = new THREE.Vector3(), _ac = new THREE.Vector3(), _ap = new THREE.Vector3(), _bp = new THREE.Vector3(), _cp = new THREE.Vector3();
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
+function closestOnTri(p, a, b, c, out) {
+  _ab.subVectors(b, a); _ac.subVectors(c, a); _ap.subVectors(p, a);
+  const d1 = _ab.dot(_ap), d2 = _ac.dot(_ap);
+  if (d1 <= 0 && d2 <= 0) return out.copy(a);
+  _bp.subVectors(p, b);
+  const d3 = _ab.dot(_bp), d4 = _ac.dot(_bp);
+  if (d3 >= 0 && d4 <= d3) return out.copy(b);
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return out.copy(a).addScaledVector(_ab, d1 / (d1 - d3));
+  _cp.subVectors(p, c);
+  const d5 = _ab.dot(_cp), d6 = _ac.dot(_cp);
+  if (d6 >= 0 && d5 <= d6) return out.copy(c);
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return out.copy(a).addScaledVector(_ac, d2 / (d2 - d6));
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return out.copy(b).addScaledVector(_bp.subVectors(c, b), (d4 - d3) / (d4 - d3 + (d5 - d6)));
+  const den = 1 / (va + vb + vc);
+  return out.copy(a).addScaledVector(_ab, vb * den).addScaledVector(_ac, vc * den);
+}
+
 function rayTri(o, d, a, b, c) {
   _m1.subVectors(b, a); _m2.subVectors(c, a);
   _mh.crossVectors(d, _m2);

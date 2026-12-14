@@ -1,32 +1,34 @@
 // What a grenade does to the furniture (the sofas, the TV unit, the TV; never the room's walls or floor, nor the
 // shipping container). Where it breaks it, and how, is world/blastHole.js (findHole: the same on the
-// multiplayer server): a hole you can walk into, a smaller one right through a board, or further off a shallow
-// dent. The furniture's collision is carved out to it (Solids.carve: a lumpy hollow you can stand in), and here
+// multiplayer server; how big by the blast's physics and what it's made of; shaped by how it hit): a hole you
+// can walk into, one right through a board, or a shallow dent. The furniture's collision is carved out to it (Solids.carve: a lumpy hollow you can stand in), and here
 // what you see: the same hole cut out of the furniture's meshes, a little raggedly; its insides
 // (fx/blastInsides.js: the scorched foam or chipboard of its wall, the torn edge with flaps of fabric or
 // splinters, a sofa's broken frame slats and springs, embers dying away); a sofa's top over it sagging; the bits
 // cut out flying off as chunks, with crumbs of foam or splinters and in a sofa tufts of stuffing floating down,
-// all left lying where they fall; a burnt rim round the opening; smoke curling out of it for a while; a burst
-// of what it's made of, dust and smoke, a few shrapnel pocks round it, and the TV's screen shattered if it's
-// close. Put back as new for the next match (clear()).
+// all left lying where they fall; a burnt rim round the opening and rips running out from it; smoke curling out
+// of it for a while; a burst of what it's made of, dust and smoke, the fragments' pocks all round, and the TV's
+// screen shattered if it's close. Put back as new for the next match (clear()).
 //   new BlastMarks(scene, { solids, impacts, surfaceAt, pieces }) -> { blast(at, quiet), update(dt), clear(),
 //   inHollow(p), debrisAt(p) }
 //   surfaceAt(p, dir) -> { normal, kind } ('fabric' a sofa, 'wood' the TV unit or the TV); pieces() -> [{ mesh,
 //   material }] the furniture's meshes (not the TV's glass) and their own (unfaded) materials.
 import * as THREE from 'three';
 import { findHole, BLAST as HOLE, BLAST_DIRS } from '../world/blastHole.js';
-import { wallMesh, rim, innards, embers, insideColor } from './blastInsides.js';
+import { wallMesh, rim, rips, innards, embers, insideColor } from './blastInsides.js';
 
 export const BLAST = {
   grain: 0.22, // m: the meshes are cut into triangles this small round the hole (a clean ragged edge)
   chunks: 9, keep: 90, // lumps flying off a blast; how many are left lying about (the oldest go)
-  crumbs: { fabric: 26, wood: 30, cap: 500 }, // crumbs of foam or splinters thrown out; how many lie about
+  crumbs: { fabric: 26, wood: 30, plastic: 16, cap: 500 }, // crumbs of foam, splinters, shards thrown out; how many lie about
   fluff: { hole: 40, dent: 12, cap: 300 }, // tufts of stuffing floating down from a sofa
   sag: 0.28, // m: a sofa's top over a hole sinks this much
   smoke: { life: 16, every: 0.45 }, // s: smoke curls out of a hole this long, a wisp every so often
-  pocks: 5, reach2: 4, // shrapnel pocks, on furniture this near
+  shrapnel: { rays: 90, reach: 7, near: 1.4, most: 30 }, // fragments: looked for this many ways, out to this far; every one
+  // nearer than `near` m leaves a pock, further fewer (as 1 / distance^2); at most this many
+  reach2: 5.2, // m: the TV's screen and pocks looked for this far
   max: 48, // marks kept (the oldest go first)
-  debris: { fabric: 6, wood: 5 }, // bursts of bits (fx/impacts.js hits) round the hole
+  debris: { fabric: 6, wood: 5, plastic: 4 }, // bursts of bits (fx/impacts.js hits) round the hole
 };
 
 // The scorched hole: a ragged black middle, a charred frayed rim, soot fading out round it.
@@ -89,6 +91,8 @@ function carve(g, c, edge, reach, grain) {
     let dd = 0;
     for (let k = 0; k < 3; k++) { const lo = Math.min(pa[k], pb[k], pe[k]), hi = Math.max(pa[k], pb[k], pe[k]); const q = c[k] < lo ? lo - c[k] : c[k] > hi ? c[k] - hi : 0; dd += q * q; }
     if (dd > reach * reach) { keep(a, b, e); return; }
+    const inside = (q) => { const x = q[0] - c[0], y = q[1] - c[1], z = q[2] - c[2]; return Math.hypot(x, y, z) < edge(x, y, z) * 0.98; };
+    if (inside(pa) && inside(pb) && inside(pe)) { cut++; cutP.push(...pa, ...pb, ...pe); if (ni >= 0) cutN.push(...a[ni], ...b[ni], ...e[ni]); else cutN.push(0, 1, 0, 0, 1, 0, 0, 1, 0); return; } // (wholly inside: gone whole)
     if (depth < 8 && Math.max(d2(pa, pb), d2(pb, pe), d2(pe, pa)) > g2) {
       const ab = mid(a, b), be = mid(b, e), ea = mid(e, a);
       tri(a, ab, ea, depth + 1); tri(ab, b, be, depth + 1); tri(ea, be, e, depth + 1); tri(ab, be, ea, depth + 1);
@@ -189,8 +193,8 @@ function basisOf(n) {
 const lumpMats = {};
 function lump(kind, color, size) {
   let geo;
-  if (kind === 'wood') {
-    geo = new THREE.BoxGeometry(1, 0.12, 0.6, 3, 1, 2).toNonIndexed();
+  if (kind !== 'fabric') {
+    geo = new THREE.BoxGeometry(1, kind === 'plastic' ? 0.06 : 0.12, 0.6, 3, 1, 2).toNonIndexed();
     const p = geo.attributes.position;
     for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) > 0.45) p.setX(i, p.getX(i) * (0.6 + Math.random() * 0.5)); // (splintered ends)
   } else {
@@ -205,8 +209,8 @@ function lump(kind, color, size) {
     }
   }
   geo.scale(size, size, size);
-  const p = geo.attributes.position, col = [], top = kind === 'wood' ? 0.05 * size : 0.12 * size;
-  const cover = kind === 'wood' ? new THREE.Color(0.16, 0.11, 0.08) : color, inside = insideColor[kind];
+  const p = geo.attributes.position, col = [], top = kind !== 'fabric' ? 0.02 * size : 0.12 * size;
+  const cover = kind === 'wood' ? new THREE.Color(0.16, 0.11, 0.08) : kind === 'plastic' ? new THREE.Color(0.05, 0.05, 0.055) : color, inside = insideColor[kind];
   for (let i = 0; i < p.count; i += 3) { // (a face up top: the cover; the rest: what's inside)
     const c = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3 > top ? cover : inside;
     for (let k = 0; k < 3; k++) col.push(c.r, c.g, c.b);
@@ -216,7 +220,7 @@ function lump(kind, color, size) {
   const m = new THREE.Mesh(geo, (lumpMats.m ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true })));
   m.castShadow = m.receiveShadow = true;
   geo.computeBoundingBox();
-  m.userData.lift = size * (kind === 'wood' ? 0.06 : 0.3); // (resting: its middle this high)
+  m.userData.lift = size * (kind !== 'fabric' ? 0.06 : 0.3); // (resting: its middle this high)
   return m;
 }
 
@@ -241,13 +245,14 @@ export class BlastMarks {
     this.crumbs = { // (crumbs of foam; splinters; tufts of stuffing)
       fabric: new Bits(scene, new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: insideColor.fabric, roughness: 1, flatShading: true }), BLAST.crumbs.cap),
       wood: new Bits(scene, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: insideColor.wood, roughness: 0.9 }), BLAST.crumbs.cap),
+      plastic: new Bits(scene, new THREE.TetrahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: insideColor.plastic, roughness: 0.5, flatShading: true }), 200),
       fluff: new Bits(scene, new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xf3ecd6, roughness: 1, transparent: true, opacity: 0.85 }), BLAST.fluff.cap),
     };
   }
 
   // A grenade went off at `at` (quiet: only what it left, nothing thrown about; a blast from before you joined).
   blast(at, quiet = false) {
-    const S = this.o.solids, hits = [];
+    const S = this.o.solids;
     if (!S) return;
     let tv = null;
     for (const dir of BLAST_DIRS) {
@@ -255,14 +260,13 @@ export class BlastMarks {
       if (t === Infinity || !S.furn[S.lastId]) continue;
       const pane = S.paneOf(S.lastId);
       if (pane) { if (t < HOLE.tv && !pane.broken && (!tv || t < tv.t)) tv = { pane, t, dir }; continue; }
-      hits.push({ t, dir });
     }
     if (tv) S.breakPane(tv.pane, at.clone().addScaledVector(tv.dir, tv.t), tv.dir);
     // The hole (the same as everyone's: the collision carved out to it, then the meshes).
     const h = findHole(S, at);
     if (h) {
-      const sf = this.o.surfaceAt(h.p, h.n.clone().negate()), kind = sf?.kind === 'wood' ? 'wood' : 'fabric', dent = h.kind === 'dent';
-      const wall = S.carve(h.c, h.r, HOLE.grain, h.bump);
+      const kind = h.mat === 2 ? 'wood' : h.mat === 3 ? 'plastic' : 'fabric', dent = h.kind === 'dent', hit = kind === 'plastic' ? 'wood' : kind;
+      const wall = S.carve(h.c, h.r, HOLE.grain, h.bump, h.mat);
       const color = this._break(h, wall, kind, at, quiet);
       this._mark(h.p, h.n, h.r * MARK * 2 * (dent ? 0.8 : 1));
       if (!quiet) {
@@ -271,20 +275,28 @@ export class BlastMarks {
         for (let i = 0; i < BLAST.debris[kind] * (dent ? 0.5 : 1); i++) {
           _q.setFromUnitVectors(Z, h.n);
           _d.set(Math.cos(i * 2.4), Math.sin(i * 2.4), 0).multiplyScalar(size * 0.4 * Math.random()).applyQuaternion(_q);
-          this.o.impacts.hit(_p.copy(h.p).add(_d), h.n, kind, null, false);
+          this.o.impacts.hit(_p.copy(h.p).add(_d), h.n, hit, null, false);
         }
         this.o.impacts.smoke.spawn({ pos: h.p.clone().addScaledVector(h.n, 0.1), vel: h.n.clone().multiplyScalar(0.25).setY(0.35), drag: 0.8, size: size * 0.8, life: 3.5, tile: 0, spin: 0.3, color: [0.18, 0.17, 0.16], alpha: 0.45, grow: 2 });
         this._throw(h, kind, color);
       }
     }
-    if (quiet || !hits.length) return;
-    hits.sort((a, b) => a.t - b.t);
-    // Shrapnel pocks: a few more faces of furniture further round.
+    if (!quiet) this._shrapnel(at);
+  }
+
+  // The fragments: small pocks on whatever's round it (the furniture, the walls, the floor), every way out
+  // from it, thick near it and thinning out with distance (fewer the further: as 1 / distance^2).
+  _shrapnel(at) {
+    const S = this.o.solids, X = BLAST.shrapnel, d = new THREE.Vector3(), spin = Math.random() * 6.283;
     let n = 0;
-    for (let i = 1; i < hits.length && n < BLAST.pocks; i += 1 + ((hits.length / BLAST.pocks) | 0)) {
-      const k = hits[i], p = at.clone().addScaledVector(k.dir, k.t), sf = this.o.surfaceAt(p, k.dir);
-      if (!sf || (sf.kind !== 'fabric' && sf.kind !== 'wood')) continue;
-      this.o.impacts.hit(p, sf.normal, sf.kind, k.dir, true);
+    for (let i = 0; i < X.rays && n < X.most; i++) {
+      const y = 1 - (2 * (i + 0.5)) / X.rays, r = Math.sqrt(1 - y * y), a = i * 2.399963 + spin;
+      d.set(Math.cos(a) * r, y, Math.sin(a) * r);
+      const t = S.ray(at, d, X.reach, 'solid');
+      if (t === Infinity || t < 0.3 || Math.random() > (X.near / t) ** 2) continue;
+      const p = at.clone().addScaledVector(d, t), sf = this.o.surfaceAt(p, d);
+      if (!sf) continue;
+      this.o.impacts.hit(p, sf.normal, sf.kind, d.clone(), true);
       n++;
     }
   }
@@ -324,6 +336,7 @@ export class BlastMarks {
     const parts = [];
     if (wall.length) parts.push(wallMesh(wall, h, kind));
     parts.push(rim(h, kind, color, (x, z, y) => this.o.solids.groundAt(x, z, y)));
+    parts.push(rips(h, kind, (o, d) => this.o.solids.ray(o, d, 1.2, 'solid')));
     if (kind === 'fabric' && h.kind === 'hole') parts.push(innards(h));
     if (!quiet && wall.length) parts.push(embers(wall, h));
     for (const m of parts) this.scene.add(m);
@@ -348,7 +361,7 @@ export class BlastMarks {
 
   // Crumbs of what it's made of thrown out of the hole, and in a sofa tufts of stuffing floating down.
   _throw(h, kind, color) {
-    const N = BLAST.crumbs[kind] * (h.kind === 'dent' ? 0.35 : 1), small = h.r / 1.9;
+    const N = BLAST.crumbs[kind] * (h.kind === 'dent' ? 0.35 : 1), small = Math.min(1.3, h.r / 1.9);
     const [e1, e2] = [new THREE.Vector3(), new THREE.Vector3()];
     e1.set(0, 1, 0).cross(h.n); if (e1.lengthSq() < 1e-4) e1.set(1, 0, 0); e1.normalize(); e2.copy(h.n).cross(e1);
     for (let i = 0; i < N; i++) {
@@ -358,6 +371,7 @@ export class BlastMarks {
       vel.y += 1 + Math.random() * 2.5;
       const s = (0.04 + Math.random() * 0.1) * small;
       if (kind === 'wood') this.crumbs.wood.add(pos, vel, new THREE.Vector3(s * 0.35, s * 0.25, s * (2 + Math.random() * 3)));
+      else if (kind === 'plastic') this.crumbs.plastic.add(pos, vel, new THREE.Vector3(s, s * 0.3, s * 1.2));
       else this.crumbs.fabric.add(pos, vel, new THREE.Vector3(s, s * 0.7, s * 0.9));
     }
     if (kind !== 'fabric') return;
@@ -436,7 +450,7 @@ export class BlastMarks {
   inHollow(p) { return this.holes.some(({ h }) => h.kind !== 'dent' && _d.set(p.x, p.y + 0.9, p.z).distanceTo(h.c) < h.r * 1.05); }
   // On bits of it lying about? 'fabric' (foam crumbs, chunks of sofa), 'wood' (splinters, chunks of board) or null.
   debrisAt(p, r = 0.45) {
-    if (this.crumbs.wood.near(p, r)) return 'wood';
+    if (this.crumbs.wood.near(p, r) || this.crumbs.plastic.near(p, r)) return 'wood';
     if (this.crumbs.fabric.near(p, r) || this.chunks.some((c) => c.rest && c.mesh.position.distanceTo(p) < r + 0.2)) return 'fabric';
     return null;
   }

@@ -1,13 +1,16 @@
 // What a hole blown in the furniture shows of its insides (fx/blastMarks.js makes the hole): only to be seen,
 // none of it is in the way (the collision is the hollow's wall, Solids.carve).
-//  - the hollow's wall: a sofa's foam (yellowish, full of pores) or a board's chipboard (pressed chips),
+//  - the hollow's wall: a sofa's foam (yellowish, full of pores), a board's chipboard (pressed chips) or the
+//    TV's plastic,
 //    sooty and dark at the opening and paler further in, in uneven patches (scorched by the blast);
 //  - round the opening: the cover's edge (a band of the sofa's fabric, or the board's chipboard) and, torn,
-//    flaps of fabric hanging in, or splinters of the board sticking out;
+//    flaps of fabric hanging in, or splinters of the board (shards of plastic) bent the way the blast went:
+//    in on the side it hit, peeled out on a board's far side;
 //  - in a sofa: two broken frame slats across the top of the hollow and a few springs poking out of the back;
 //  - embers glowing on the wall for a few seconds, flickering and dying away.
-//   wallMesh(wall, h, kind) / rim(h, kind, color, floorAt) / innards(h) / embers(wall, h) -> Object3D
-//   h: world/blastHole.js findHole's; kind: 'fabric' or 'wood'; wall: Solids.carve's triangles.
+//  - rips running out over the face from the opening: tears in the cover, cracks in a board.
+//   wallMesh(wall, h, kind) / rim(h, kind, color, floorAt) / rips(h, kind, rayAt) / innards(h) / embers(wall, h)
+//   -> Object3D; h: world/blastHole.js findHole's; kind: 'fabric', 'wood' or 'plastic'; wall: Solids.carve's.
 import * as THREE from 'three';
 
 // A seeded random (the same pieces for the same blast, here and for whoever else sees it).
@@ -47,11 +50,11 @@ const board = () => canvasTexture('board', (g, S, rnd) => {
     g.save(); g.translate(rnd() * S, rnd() * S); g.rotate(rnd() * 3.14); g.fillRect(0, 0, 2 + rnd() * 7, 1 + rnd() * 3); g.restore();
   }
 });
-export const insideColor = { fabric: new THREE.Color(0.85, 0.78, 0.55), wood: new THREE.Color(0.66, 0.52, 0.32) }; // (crumbs, splinters)
+export const insideColor = { fabric: new THREE.Color(0.85, 0.78, 0.55), wood: new THREE.Color(0.66, 0.52, 0.32), plastic: new THREE.Color(0.16, 0.16, 0.17) }; // (crumbs, splinters, shards)
 
 const mats = {};
 function mat(kind) {
-  return (mats[kind] ??= new THREE.MeshStandardMaterial({ map: kind === 'wood' ? board() : foam(), vertexColors: true, roughness: 1, side: THREE.DoubleSide }));
+  return (mats[kind] ??= new THREE.MeshStandardMaterial({ map: kind === 'wood' ? board() : kind === 'fabric' ? foam() : null, color: kind === 'plastic' ? 0x3c3e42 : 0xffffff, vertexColors: true, roughness: kind === 'plastic' ? 0.6 : 1, side: THREE.DoubleSide }));
 }
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _n = new THREE.Vector3(), _v = new THREE.Vector3();
@@ -93,39 +96,73 @@ function basis(n) {
   const e1 = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0).cross(n).normalize() : new THREE.Vector3(1, 0, 0).cross(n).normalize();
   return [e1, n.clone().cross(e1).normalize()];
 }
-function edgeAt(h, d, extra = 1.05) {
-  const b = _v.subVectors(h.p, h.c).dot(h.n); // (the middle this far out from the face: below 0, behind it)
+// fp, fn: a face's point and outward normal (the face the blast met, or the far side of a board).
+function edgeAt(h, d, extra = 1.05, fp = h.p, fn = h.n) {
+  const b = _v.subVectors(fp, h.c).dot(fn); // (the middle this far out from the face: below 0, behind it)
   let R = h.r;
   for (let i = 0; i < 3; i++) {
     const rho = Math.sqrt(Math.max(0.01, R * R - b * b));
-    _a.copy(d).multiplyScalar(rho).addScaledVector(h.n, b);
+    _a.copy(d).multiplyScalar(rho).addScaledVector(fn, b);
     R = h.r * h.bump(_a.x, _a.z, _a.y) * extra;
   }
   return Math.sqrt(Math.max(0.01, R * R - b * b));
 }
 
-// The cover's edge round the opening and what's torn off it: fabric flaps hanging in, or splinters.
+// The cover's edge round the opening and what's torn off it: fabric flaps hanging in, or splinters (of the
+// board, or shards of the TV's plastic) bent the way the blast went: on the side it hit, into the hole; on a
+// board's far side, out and away (the back breaks away, peeling open).
 export function rim(h, kind, color, floorAt) {
-  const g = new THREE.Group(), rnd = seeded(h.seed * 5.7), [e1, e2] = basis(h.n), N = 40, small = h.r / 1.9;
+  const g = new THREE.Group(), rnd = seeded(h.seed * 5.7), N = 40, small = Math.min(1.3, h.r / 1.9), hard = kind !== 'fabric';
   const through = h.kind === 'through', T = through ? 2 * _v.subVectors(h.p, h.c).dot(h.n) : 0;
-  const lipD = kind === 'wood' ? (through ? T : 0.05) : 0.07; // (how deep the edge shows)
-  const ring = [];
-  for (let i = 0; i <= N; i++) {
-    const a = (i / N) * Math.PI * 2, d = e1.clone().multiplyScalar(Math.cos(a)).addScaledVector(e2, Math.sin(a));
-    const q = h.p.clone().addScaledVector(d, edgeAt(h, d));
-    const fl = floorAt(q.x + h.n.x * 0.5, q.z + h.n.z * 0.5, q.y + 2);
-    ring.push({ q, d, ok: q.y > fl + 0.02 });
+  const lipMat = new THREE.MeshStandardMaterial({ color: hard ? insideColor[kind] : color.clone().multiplyScalar(0.55), map: kind === 'wood' ? board() : null, roughness: 1, side: THREE.DoubleSide });
+  const bitMat = hard ? new THREE.MeshStandardMaterial({ color: insideColor[kind].clone().multiplyScalar(0.9), roughness: 1, side: THREE.DoubleSide }) : lipMat;
+  const faces = [{ fp: h.p, fn: h.n, exit: false }];
+  if (through) faces.push({ fp: h.p.clone().addScaledVector(h.n, -T), fn: h.n.clone().negate(), exit: true });
+  const down = new THREE.Vector3(0, -1, 0), pos = [], bits = [];
+  for (const { fp, fn, exit } of faces) {
+    const [e1, e2] = basis(fn), ring = [];
+    const lipD = through ? T / 2 : hard ? 0.05 : 0.07; // (how deep the edge shows)
+    for (let i = 0; i <= N; i++) {
+      const a = (i / N) * Math.PI * 2, d = e1.clone().multiplyScalar(Math.cos(a)).addScaledVector(e2, Math.sin(a));
+      const q = fp.clone().addScaledVector(d, edgeAt(h, d, 1.05, fp, fn));
+      const fl = floorAt(q.x + fn.x * 0.5, q.z + fn.z * 0.5, q.y + 2);
+      ring.push({ q, d, ok: q.y > fl + 0.02 });
+    }
+    // The band: from the face in to lipD, facing the middle.
+    for (let i = 0; i < N; i++) {
+      const A = ring[i], B = ring[i + 1];
+      if (!A.ok || !B.ok) continue;
+      const a0 = A.q.clone().addScaledVector(fn, 0.004), b0 = B.q.clone().addScaledVector(fn, 0.004);
+      const a1 = A.q.clone().addScaledVector(fn, -lipD), b1 = B.q.clone().addScaledVector(fn, -lipD);
+      pos.push(...a0.toArray(), ...b0.toArray(), ...b1.toArray(), ...a0.toArray(), ...b1.toArray(), ...a1.toArray());
+    }
+    if (!hard) {
+      // Flaps: a tongue of the cover from the edge, folded in and drooping, in two bends.
+      for (let i = 0; i < N; i += 2 + Math.floor(rnd() * 3)) {
+        const A = ring[i], B = ring[Math.min(N, i + 1 + Math.floor(rnd() * 2))];
+        if (!A.ok || !B.ok || rnd() < 0.25) continue;
+        const len = (0.12 + rnd() * 0.3) * small, mid = A.q.clone().lerp(B.q, 0.5);
+        const inward = mid.clone().sub(fp).normalize().negate();
+        const way1 = inward.clone().multiplyScalar(0.6).addScaledVector(fn, -0.5).addScaledVector(down, 0.3).normalize();
+        const way2 = way1.clone().addScaledVector(down, 0.9).normalize();
+        const m1 = mid.clone().addScaledVector(way1, len * 0.55), tip = m1.clone().addScaledVector(way2, len * 0.5).addScaledVector(inward.clone().cross(fn), (rnd() - 0.5) * 0.08);
+        const a1 = A.q.clone().lerp(m1, 0.5), b1 = B.q.clone().lerp(m1, 0.5);
+        bits.push(A.q, B.q, b1, A.q, b1, a1, a1, b1, tip);
+      }
+      continue;
+    }
+    // Splinters: long thin wedges from the edge, bent the way the blast went (-h.n): into the hole on the
+    // side it hit, peeled out and away on the far side.
+    for (let i = 0; i < N; i++) {
+      const A = ring[i];
+      if (!A.ok || rnd() < (exit ? 0.3 : 0.5)) continue;
+      const len = (0.08 + rnd() * (exit ? 0.45 : 0.3)) * small, w = (kind === 'plastic' ? 0.03 : 0.015) + rnd() * 0.035;
+      const side = A.d.clone().cross(fn).normalize().multiplyScalar(w);
+      const way = h.n.clone().multiplyScalar(-(0.6 + rnd() * 0.3)).addScaledVector(A.d, exit ? 0.5 + rnd() * 0.4 : -0.2 - rnd() * 0.3).normalize();
+      const base = A.q.clone().addScaledVector(fn, -rnd() * lipD), tip = base.clone().addScaledVector(way, len);
+      bits.push(base.clone().sub(side), base.clone().add(side), tip, base.clone().add(side), base.clone().addScaledVector(fn, -0.02), tip);
+    }
   }
-  // The band: from the face in to lipD, facing the middle.
-  const pos = [];
-  for (let i = 0; i < N; i++) {
-    const A = ring[i], B = ring[i + 1];
-    if (!A.ok || !B.ok) continue;
-    const a0 = A.q.clone().addScaledVector(h.n, 0.004), b0 = B.q.clone().addScaledVector(h.n, 0.004);
-    const a1 = A.q.clone().addScaledVector(h.n, -lipD), b1 = B.q.clone().addScaledVector(h.n, -lipD);
-    pos.push(...a0.toArray(), ...b0.toArray(), ...b1.toArray(), ...a0.toArray(), ...b1.toArray(), ...a1.toArray());
-  }
-  const lipMat = new THREE.MeshStandardMaterial({ color: kind === 'wood' ? insideColor.wood : color.clone().multiplyScalar(0.55), map: kind === 'wood' ? board() : null, roughness: 1, side: THREE.DoubleSide });
   if (pos.length) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -134,41 +171,42 @@ export function rim(h, kind, color, floorAt) {
     geo.computeVertexNormals();
     g.add(new THREE.Mesh(geo, lipMat));
   }
-  // Torn bits round it.
-  const bits = [];
-  const down = new THREE.Vector3(0, -1, 0);
-  if (kind === 'fabric') {
-    // Flaps: a tongue of the cover from the edge, folded in and drooping, in two bends.
-    for (let i = 0; i < N; i += 2 + Math.floor(rnd() * 3)) {
-      const A = ring[i], B = ring[Math.min(N, i + 1 + Math.floor(rnd() * 2))];
-      if (!A.ok || !B.ok || rnd() < 0.25) continue;
-      const len = (0.12 + rnd() * 0.3) * small, mid = A.q.clone().lerp(B.q, 0.5);
-      const inward = mid.clone().sub(h.p).normalize().negate();
-      const way1 = inward.clone().multiplyScalar(0.6).addScaledVector(h.n, -0.5).addScaledVector(down, 0.3).normalize();
-      const way2 = way1.clone().addScaledVector(down, 0.9).normalize();
-      const m1 = mid.clone().addScaledVector(way1, len * 0.55), tip = m1.clone().addScaledVector(way2, len * 0.5).addScaledVector(inward.clone().cross(h.n), (rnd() - 0.5) * 0.08);
-      const a1 = A.q.clone().lerp(m1, 0.5), b1 = B.q.clone().lerp(m1, 0.5);
-      bits.push(A.q, B.q, b1, A.q, b1, a1, a1, b1, tip);
-    }
-  } else {
-    // Splinters: long thin wedges of the board from the edge, bent in or out.
-    for (let i = 0; i < N; i++) {
-      const A = ring[i];
-      if (!A.ok || rnd() < 0.45) continue;
-      const len = (0.08 + rnd() * 0.32) * small, w = 0.015 + rnd() * 0.035;
-      const side = A.d.clone().cross(h.n).normalize().multiplyScalar(w);
-      const way = A.d.clone().multiplyScalar(-0.4 + rnd() * 0.3).addScaledVector(h.n, rnd() < 0.6 ? -0.8 : 0.7).normalize();
-      const base = A.q.clone().addScaledVector(h.n, -rnd() * lipD), tip = base.clone().addScaledVector(way, len);
-      bits.push(base.clone().sub(side), base.clone().add(side), tip, base.clone().add(side), base.clone().addScaledVector(h.n, -0.02), tip);
-    }
-  }
   if (bits.length) {
     const geo = new THREE.BufferGeometry().setFromPoints(bits);
     geo.computeVertexNormals();
-    g.add(new THREE.Mesh(geo, kind === 'wood' ? new THREE.MeshStandardMaterial({ color: insideColor.wood.clone().multiplyScalar(0.9), roughness: 1, side: THREE.DoubleSide }) : lipMat));
+    g.add(new THREE.Mesh(geo, bitMat));
   }
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   return g;
+}
+
+// Rips running out from the opening over the face: in a sofa's cover, ragged tears 0.3 to 1 m long, gaping
+// near the hole and closing to nothing; in a board or the TV's plastic, thinner cracks. Each laid on the
+// surface (rayAt(from, dir): how far to it, or Infinity) a little off it, zigzagging.
+const ripMat = new THREE.MeshBasicMaterial({ color: 0x0c0907, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+export function rips(h, kind, rayAt) {
+  const rnd = seeded(h.seed * 4.4), [e1, e2] = basis(h.n), pts = [], hard = kind !== 'fabric';
+  const n = h.kind === 'dent' ? 3 + Math.floor(rnd() * 2) : hard ? 8 + Math.floor(rnd() * 4) : 6 + Math.floor(rnd() * 3);
+  const back = h.n.clone().negate(), o = new THREE.Vector3();
+  const onFace = (q) => { o.copy(q).addScaledVector(h.n, 0.5); const t = rayAt(o, back); return t < 1 ? o.addScaledVector(back, t - 0.012).clone() : null; };
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2 + rnd() * 0.6, d = e1.clone().multiplyScalar(Math.cos(a)).addScaledVector(e2, Math.sin(a));
+    const len = (hard ? 0.2 + rnd() * 0.5 : 0.3 + rnd() * 0.7) * Math.min(1.3, h.r / 1.5), w0 = hard ? 0.012 + rnd() * 0.012 : 0.04 + rnd() * 0.04, steps = 7;
+    let q = h.p.clone().addScaledVector(d, edgeAt(h, d, 1.0) * 0.98), dir = d.clone(), prev = null;
+    for (let i = 0; i <= steps; i++) {
+      const w = w0 * (1 - i / steps), side = dir.clone().cross(h.n).normalize().multiplyScalar(w);
+      const L = onFace(q.clone().add(side)), R = onFace(q.clone().sub(side));
+      if (!L || !R) break;
+      if (prev) pts.push(prev[0], prev[1], R, prev[0], R, L);
+      prev = [L, R];
+      dir.addScaledVector(dir.clone().cross(h.n), (rnd() - 0.5) * 1.1).normalize(); // (zigzag)
+      q.addScaledVector(dir, len / steps);
+    }
+  }
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  const m = new THREE.Mesh(geo, ripMat);
+  m.renderOrder = 2;
+  return m;
 }
 
 // In a sofa: its frame, two slats broken across the top of the hollow, and springs out of the back.
