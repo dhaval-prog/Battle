@@ -8,7 +8,7 @@ import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
-import { buildTown, TOWN } from './world/town.js';
+import { buildTown } from './world/town.js';
 import { Flag } from './world/flag.js';
 import { makeLadder, ladderEntry } from './world/ladder.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
@@ -450,14 +450,14 @@ const ROOM = { url: '/models/room.glb', scale: 1.75 / 0.22, half: 2.4, ceiling: 
 // Or the desert town (Settings > Map; world/town.js), built here, open to the sky. Offline only: online play is
 // in the room (the multiplayer server's map), so an invite link or Play online loads the room.
 const TOWN_MAP = settings.map === 'town' && !ROOM_AT_START && !onlineNext;
-let town = null;
+const town = TOWN_MAP ? buildTown(scene) : null;
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
-const ROOM_BOUNDS = TOWN_MAP ? TOWN.half - 0.6 : ROOM.half * ROOM.scale - 0.35, ROOM_TOP = TOWN_MAP ? 40 : ROOM.ceiling * ROOM.scale;
+const ROOM_BOUNDS = TOWN_MAP ? town.bounds : ROOM.half * ROOM.scale - 0.35, ROOM_TOP = TOWN_MAP ? 40 : ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = TOWN_MAP ? Infinity : ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
 const CAM_TOP = TOWN_MAP ? 80 : ROOM_TOP - 0.4; // (the camera, in play)
 // The plane flies at the height of the curtain rod (2.48 m in the room's metres), wall to wall, its run kept
 // short of the beam along the top of the back wall (its underside lower than the plane's top).
-const PLANE_RUN = TOWN_MAP ? { alt: 70, back: TOWN.half } : { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4 };
+const PLANE_RUN = TOWN_MAP ? { alt: 60, back: town.bounds + 2 } : { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4 };
 const ROOM_SKY = TOWN_MAP ? 0.7 : 0.35; // the drop's fall at this speed (SKY in player/controller.js): about 2 s from the plane, so it's seen
 // Seen only: nothing stops at them (with the furniture's small parts, named *_detail_* by tools/pack-room.mjs:
 // the TV's vents, ports and cable, the unit's handles and the remote; the sofas, the TV unit and the TV are solid).
@@ -681,7 +681,7 @@ const roomFree = (x, z, pad = 1.2) => (!town || town.free(x, z, pad)) && furnitu
 // A spot from gen() (-> [x, z]) clear of the furniture (the last one tried if none is).
 function freeSpot(gen, pad) { let p = gen(); for (let k = 0; k < 40 && !roomFree(p[0], p[1], pad); k++) p = gen(); return p; }
 // Where you start (the soldiers start round it: ENEMY_HOMES).
-const SPAWN = TOWN_MAP ? { x: 0, z: 26, facing: Math.PI } : { x: 0, z: 4 * ROOM_K, facing: Math.PI };
+const SPAWN = TOWN_MAP ? town.spawn : { x: 0, z: 4 * ROOM_K, facing: Math.PI };
 const flags = []; // waving, on roofs
 const solids = new Solids();
 const UP_V = new THREE.Vector3(0, 1, 0);
@@ -768,7 +768,6 @@ for (const [url, x, y, z, deg, open = [], ladders = [], flagColor = null] of MAP
   }).catch((e) => console.warn('map model', url, e)));
 }
 if (TOWN_MAP) {
-  town = buildTown(scene);
   solids.add(town.solid);
   for (const d of town.ascenders) {
     const dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]);
@@ -779,7 +778,7 @@ if (TOWN_MAP) {
     ascenders.push({ foot, top: rig.top, dir, deck: d.deck, exit: exit.setY(d.deck), rig });
     solids.ascents.push({ stand: foot, y0: foot.y, top: d.deck + 0.2, exit });
   }
-  // The field round it: sand to the horizon, a little darker than the town's.
+  // The field round it: the desert, down at the foot of the plateau's cliffs.
   field.ground.material.color.set(0xc9ad7c);
 }
 if (!TOWN_MAP) mapLoads.push(mapModel(ROOM.url, []).then((m) => {
@@ -830,7 +829,7 @@ if (!TOWN_MAP) mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   solids.add(m);
 }).catch((e) => console.warn('room', e)));
 // Under the room's floor: the field (its tiles sit at 0).
-field.ground.position.y = -0.4;
+field.ground.position.y = town ? town.groundY : -0.4;
 Promise.allSettled(mapLoads).then(() => startNav());
 
 // A flag on the house's roof: on the highest point near its middle.
@@ -1847,11 +1846,7 @@ const enemies = []; // those in the game (1 to 3, Settings)
 const enemyPool = []; // made so far (one taken out of the game is kept for later)
 let makeEnemy = null;
 // Where each starts (and comes back): across the room ahead of where you start, facing you.
-const ENEMY_HOMES = TOWN_MAP ? [
-  { x: -1.5, z: -28, facing: 0, name: 'the north street' },
-  { x: -16, z: 0, facing: Math.PI / 2, name: 'the west street' },
-  { x: 16, z: 0, facing: -Math.PI / 2, name: 'the east street' },
-] : [
+const ENEMY_HOMES = TOWN_MAP ? town.homes : [
   { x: 0, z: -5 * ROOM_K, facing: 0, name: 'straight ahead' }, // (in front of the sofa along the back wall)
   { x: -5.5 * ROOM_K, z: -4 * ROOM_K, facing: Math.atan2(8, 10), name: 'the left' }, // (in front of the sofas' corner)
   { x: 8 * ROOM_K, z: -6 * ROOM_K, facing: Math.atan2(-8, 10), name: 'the right' },
@@ -2070,7 +2065,7 @@ const skyDropOn = () => !online && settings.skyDrop !== false;
 // A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
 // run, unless it's already flying) and it jumps out a moment later, skydives, lands in a roll and runs for a gun.
 // Where a CPU soldier comes down: round the middle, clear of the furniture (with room for the gun it lands near).
-const landingSpot = () => freeSpot(() => { const a = Math.random() * Math.PI * 2, r = TOWN_MAP ? 3 + Math.random() * 22 : (3 + Math.random() * 6) * ROOM_K; return TOWN_MAP ? [Math.sin(a) * r, Math.cos(a) * r] : [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r]; }, 3);
+const landingSpot = () => freeSpot(() => { const a = Math.random() * Math.PI * 2, r = TOWN_MAP ? 3 + Math.random() * (town.bounds - 4) : (3 + Math.random() * 6) * ROOM_K; return TOWN_MAP ? [Math.sin(a) * r, Math.cos(a) * r] : [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r]; }, 3);
 function enemyDropIn(e) {
   if (!skyDropOn() || ctl?.sky) { e.spawn(); return; } // (no drop; or you're in it yourself: back at its house)
   if (!skyDrop.flying || skyDrop.done) skyDrop.start(0, 0, ROOM_BOUNDS + 0.3, PLANE_RUN);
