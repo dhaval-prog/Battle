@@ -12,6 +12,7 @@ import { BlastMarks } from './fx/blastMarks.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
+import { toonify, outlineShell, applyLook } from './world/look.js';
 import { Flag } from './world/flag.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
 import { createTouchControls } from './ui/touch.js';
@@ -334,6 +335,7 @@ const blob = (() => {
 // Soft light from the camera side so the player's front is never in shadow.
 const fill = new THREE.DirectionalLight(0xffffff, 1.1);
 scene.add(fill, fill.target);
+applyLook({ scene, renderer, fill }); // (the late-afternoon light: world/look.js)
 
 // ---- viewer camera ---------------------------------------------------------------
 const orbit = new OrbitControls(camera, canvas);
@@ -446,7 +448,7 @@ gunFx.surfaceAt = (p, dir) => {
 gunFx.floorAt = (x, z, y) => solids.groundAt(x, z, y);
 // What a grenade does to the furniture: a scorched hole and debris, the TV's screen shattered (fx/blastMarks.js).
 const blastMarks = new BlastMarks(scene, { get solids() { return solids; }, impacts: gunFx.impacts, surfaceAt: gunFx.surfaceAt,
-  pieces: () => fades.flatMap((f) => f.meshes.map((mesh, i) => ({ mesh, material: f.plain[i] })).filter((p) => !p.mesh.userData.tvScreen)) });
+  pieces: () => fades.flatMap((f) => f.meshes.map((mesh, i) => ({ mesh, material: f.plain[i] })).filter((p) => !p.mesh.userData.tvScreen && !p.mesh.userData.outline)) });
 const hitFx = new HitFx(gunFx.pops, document.body, gunFx.smoke); // (how someone shows a hit: fx/hits.js)
 const sense = createSense(camera); // (hits on you, gunfire and footsteps round you: ui/sense.js)
 let grenades = null;
@@ -604,7 +606,9 @@ function makeFades(model, boxes) {
 }
 function fadeMaterial(src, u) {
   const m = src.clone();
-  m.onBeforeCompile = (sh) => {
+  const before = src.onBeforeCompile, key = src.customProgramCacheKey === THREE.Material.prototype.customProgramCacheKey ? '' : src.customProgramCacheKey();
+  m.onBeforeCompile = (sh, r) => {
+    before.call(m, sh, r); // (an outline's push outwards: world/look.js)
     Object.assign(sh.uniforms, fadeU, { uFade: u });
     sh.vertexShader = 'varying vec4 vFadeClip;\nvarying float vFadeY;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vFadeClip = gl_Position;\n  vFadeY = (modelMatrix * vec4(transformed, 1.0)).y;');
     sh.fragmentShader = 'uniform float uFade, uRad, uAspect, uFeet;\nuniform vec3 uPlayer;\nvarying vec4 vFadeClip;\nvarying float vFadeY;\n' + sh.fragmentShader.replace('void main() {', `void main() {
@@ -621,7 +625,7 @@ function fadeMaterial(src, u) {
     if (t > keep) discard;
   }`);
   };
-  m.customProgramCacheKey = () => 'fade3';
+  m.customProgramCacheKey = () => 'fade3' + key;
   return m;
 }
 // Which pieces are between the camera and the player this frame (rays from the head and the chest to the
@@ -795,8 +799,9 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   m.scale.setScalar(ROOM.scale);
   m.traverse((o) => {
     if (!o.isMesh) return;
-    // The room casts no shadows (its walls darkened half the floor): only what's in it does, onto its floor.
-    o.castShadow = false;
+    // The low sun: the walls and furniture throw their long shadows across the room (not the floor, the ceiling,
+    // the sky past the balcony or the dust, which would only cost).
+    o.castShadow = !/^(ceiling|floor|tile|balcony_sky|play_mat)/.test(o.name) && !o.material?.transparent;
     o.receiveShadow = true;
     if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
     // The furniture's collision: plain boxes (tools/pack-room.mjs COLLIDE), solid but never drawn.
@@ -806,15 +811,23 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
     if (/^ceiling/.test(o.name)) roomCeiling.push(o);
   });
   m.updateMatrixWorld(true);
+  // In the characters' style (world/look.js): toon materials, and a dark outline round the furniture (before
+  // the fades are made: an outline fades with its piece).
+  toonify(m, { skip: (o) => o === collideMesh }); // (the collision boxes keep their own, never-drawn material)
+  const outlined = [];
+  m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
+  for (const o of outlined) outlineShell(o);
   const boxes = new Map();
   m.traverse((o) => {
-    const k = o.isMesh && o.name.match(FURNITURE)?.[1];
+    const k = o.isMesh && !o.userData.outline && o.name.match(FURNITURE)?.[1];
     if (k) (boxes.get(k) ?? boxes.set(k, new THREE.Box3()).get(k)).expandByObject(o);
   });
   furniture.push(...boxes.values());
   makeFades(m, boxes);
   // The shipping container on the floor in the front right corner (world/container.js): solid, kept clear of.
+  const before = scene.children.length;
   furniture.push(buildContainer(scene, solids, { ...CONTAINER, x: CONTAINER.room[0] * ROOM.scale, z: CONTAINER.room[1] * ROOM.scale }));
+  for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
   for (const d of ASCENDERS) {
     const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
     const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
@@ -829,7 +842,11 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   scene.add(m);
   solids.add(m);
   // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
+  const nb = scene.children.length;
   for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
+  for (const c of scene.children.slice(nb)) toonify(c);
+  // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge.
+  field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, 0), ROOM.half * ROOM.scale * 1.5);
   // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
   // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
   // grenade breaks each its own way: world/blastHole.js).
@@ -1992,7 +2009,7 @@ function warmUp() {
   const gunM = enemies[0]?.o.gunModel;
   if (gunM) { const g = gunM.clone(); g.position.copy(hero.root.position); scene.add(g); extra.push(g); }
   scene.traverse((o) => {
-    if (!o.visible) { o.visible = true; shown.push(o); }
+    if (!o.visible && o !== collideMesh) { o.visible = true; shown.push(o); } // (not the collision boxes: never drawn)
     if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); }
   });
   try { renderer.compile(scene, camera); renderer.render(scene, camera); } catch (e) { console.warn('warm up', e); }

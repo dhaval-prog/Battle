@@ -1,26 +1,28 @@
-// The empty battlefield: a plain grey floor under a plain grey backdrop, no sky, sun or haze. Lit by a
-// soft fill from all round and one white key light from above (it casts the shadows).
+// The empty battlefield: a plain grey floor under a plain grey backdrop, no sky or haze. Lit by a cool fill
+// from all round and a warm, low sun (it casts the shadows): world/look.js LOOK.sun and LOOK.sky.
 import * as THREE from 'three';
+import { LOOK } from './look.js';
 
 export function createField(scene, { size = 3000, shadowSize = 2048, shadowExtent = 15, material = null } = {}) {
   scene.background = new THREE.Color(0xc8c8c8);
   scene.fog = null;
-  const hemi = new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 1.3);
+  const hemi = new THREE.HemisphereLight(LOOK.sky.color, LOOK.sky.ground, LOOK.sky.intensity);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffffff, 2.2); // (the key light: called sun for the code that moves its shadow)
+  const sun = new THREE.DirectionalLight(LOOK.sun.color, LOOK.sun.intensity); // (the key light)
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(shadowSize);
-  sun.shadow.radius = 3;
+  sun.shadow.radius = 1.5;
   const sc = sun.shadow.camera;
   // The shadows cover this far round the player.
   sc.left = sc.bottom = -shadowExtent;
   sc.right = sc.top = shadowExtent;
   sc.near = 1;
   sc.far = 80;
-  sun.shadow.bias = -0.0005;
+  sun.shadow.bias = -0.0003;
   sun.shadow.normalBias = 0.02;
   scene.add(sun, sun.target);
-  const sunOffset = new THREE.Vector3(18, 30, 12);
+  const sunDir = new THREE.Vector3(...LOOK.sun.offset).normalize();
+  let cover = null; // { center, extent }: the shadows cover this area, wherever the player is (cover())
 
   // The floor: one flat grey, unlit (the same everywhere, out to the horizon), with the shadows laid over it.
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size), material ?? new THREE.MeshBasicMaterial({ color: 0x9a9a9a, toneMapped: false }));
@@ -39,11 +41,22 @@ export function createField(scene, { size = 3000, shadowSize = 2048, shadowExten
     ground,
     shade, // (the shadows laid over it: moved with it)
     sun, // (its shadow map size is changed by the PerformanceManager)
-    sunDir: sunOffset.clone().normalize(), // towards the sun
-    // Keep the shadow area centred on the player.
+    hemi,
+    sunDir, // towards the sun
+    // The shadows over the whole of an area (the room: every wall's long shadow is in, with no edge to them as
+    // you move), not round the player. (extent: half the shadow map's side, m)
+    cover(center, extent) {
+      cover = { center: center.clone(), extent };
+      sc.left = sc.bottom = -extent;
+      sc.right = sc.top = extent;
+      sc.far = extent * 4;
+      sc.updateProjectionMatrix();
+    },
+    // Keep the shadow area centred on the player (or on the area covered).
     follow(pos) {
-      sun.position.copy(pos).add(sunOffset);
-      sun.target.position.copy(pos);
+      const c = cover ? cover.center : pos, d = cover ? cover.extent * 2 : 30;
+      sun.position.copy(c).addScaledVector(sunDir, d);
+      sun.target.position.copy(c);
     },
   };
 }
