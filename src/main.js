@@ -13,6 +13,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
 import { toonify, outlineShell, applyLook } from './world/look.js';
+import { decorateRoom } from './world/decor.js';
 import { Flag } from './world/flag.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
 import { createTouchControls } from './ui/touch.js';
@@ -538,6 +539,7 @@ function makeSilhouette(model) {
 // The character (and what it holds: a gun picked up later too) drawn after its silhouette.
 function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 'silhouette') o.renderOrder = Math.max(o.renderOrder, 2); }); }
 let heroOrderT = 0;
+let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
 let collideMesh = null; // the furniture's collision boxes (12 faces each, in order: hullOf)
 // Big blockers (BIG): the camera isn't left inside furniture, or shut in a pocket of it (a compartment of the
 // TV unit: dark all round), or right behind it (within `gap` m: it would fill the view): it comes in in front of
@@ -839,6 +841,8 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
     solids.ascents.push({ stand: foot, y0: foot.y, top: deck + 0.2, exit });
   }
   if (ctl) ctl.ascenders = ascenders;
+  // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
+  decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale });
   scene.add(m);
   solids.add(m);
   // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
@@ -3663,6 +3667,7 @@ function tick(dt, render = true) {
     shards.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
     laserFx.update(dt, camera);
+    decor?.update(dt, camera, renderer);
     beamSound(paused || mode !== 'play' ? 0 : laserFx.isOn(hero.rifle) ? 1 : 0); // (the beam's hum while it's on)
     updateCannons(dt, camera, renderer); // (the energy cannons' glows, steam and sparks)
     blastMarks.update(dt);
