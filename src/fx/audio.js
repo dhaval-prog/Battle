@@ -75,6 +75,18 @@ function buildGraph() {
   buffers.rackBack = make(0.16, (d, sr) => rack(d, sr, 0));
   buffers.rackFwd = make(0.14, (d, sr) => rack(d, sr, 1));
   buffers.shellIn = make(0.1, shellIn);
+  // Reloads (weapons/gunAnim.js): the Thompson's drum out, in, and dropped; the pistol's slide and cells; the
+  // laser's vent, cells and power-up; and a gun drawn (picked up or changed to).
+  buffers.magOut = make(0.32, (d, sr) => metal(d, sr, [[0, 0.5, 2600], [0.05, 0.25, 0, 0.16], [0.21, 0.9, 1900]]));
+  buffers.magIn = make(0.28, (d, sr) => metal(d, sr, [[0, 0.3, 0, 0.06], [0.07, 1, 1500], [0.085, 0.8, 3100]], 140));
+  buffers.magDrop = [0, 1].map((i) => make(0.35, (d, sr) => metal(d, sr, [[0, 1, 700 + i * 160], [0.05 + i * 0.02, 0.35, 900]], 90, 0.04)));
+  buffers.slideBack = make(0.2, (d, sr) => metal(d, sr, [[0, 0.4, 0, 0.07], [0.07, 0.9, 2800]]));
+  buffers.cellOut = make(0.4, (d, sr) => { metal(d, sr, [[0, 0.7, 2400]]); zap(d, sr, 0.02, 0.3, 1400, 300, 0.35); });
+  buffers.cellIn = make(0.45, (d, sr) => { metal(d, sr, [[0, 1, 2900], [0.015, 0.6, 1700]], 120); zap(d, sr, 0.05, 0.38, 300, 1500, 0.3); });
+  buffers.ventOpen = make(1.1, (d, sr) => { metal(d, sr, [[0, 0.8, 1200]], 110); hiss(d, sr, 0.04, 1, 0.9); });
+  buffers.ventClose = make(0.4, (d, sr) => metal(d, sr, [[0, 1, 900], [0.012, 0.7, 2100]], 80, 0.05));
+  buffers.powerUp = make(0.7, (d, sr) => zap(d, sr, 0, 0.65, 180, 1400, 1));
+  buffers.draw = make(0.4, (d, sr) => { hiss(d, sr, 0, 0.22, 0.35, 900); metal(d, sr, [[0.2, 0.8, 2300], [0.23, 0.4, 1400]], 0); });
   buffers.shotgun = [0, 1, 2].map((i) => make(2.2, (d, sr) => shotgunBlast(d, sr, i)));
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
@@ -234,6 +246,50 @@ function roomImpulse() {
 }
 
 const noise = () => Math.random() * 2 - 1;
+
+// Metal parts meeting (added to d): hits [[at s, loudness, ring Hz (0: a scrape of that length instead), scrape s]],
+// a low thunk under the first (Hz, 0 none), the ring's length (s).
+function metal(d, sr, hits, thunk = 0, ring = 0.025) {
+  let hp = 0, prev = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = noise();
+    hp = 0.85 * (hp + n - prev); prev = n;
+    let v = 0;
+    for (const [at, a, f, len = 0] of hits) {
+      const u = t - at;
+      if (u < 0) continue;
+      if (!f) { if (u < len) v += hp * a * 0.5 * Math.sin(Math.PI * u / len) * (0.6 + 0.4 * Math.sin(u * 900)); continue; }
+      v += hp * a * Math.exp(-u / 0.0012); // (the click)
+      v += (Math.sin(2 * Math.PI * f * u) * 0.5 + Math.sin(2 * Math.PI * f * 2.7 * u) * 0.25) * a * Math.exp(-u / ring);
+    }
+    if (thunk && t > hits[0][0]) { const u = t - hits[0][0]; v += Math.sin(2 * Math.PI * thunk * u) * Math.exp(-u / 0.05) * 0.8; }
+    d[i] += v;
+  }
+}
+// A rush of steam (added to d): from `at` for `len` s, loudness a; lp: how dull (Hz-ish, lower is duller).
+function hiss(d, sr, at, len, a, lp = 5000) {
+  let y = 0, prev = 0, hp = 0;
+  const k = Math.min(1, lp / sr * 6);
+  for (let i = Math.floor(at * sr); i < d.length; i++) {
+    const u = i / sr - at;
+    if (u > len) break;
+    const n = noise();
+    y += (n - y) * k; hp = 0.9 * (hp + y - prev); prev = y;
+    d[i] += hp * a * Math.min(1, u / 0.03) * Math.pow(1 - u / len, 1.5);
+  }
+}
+// An electric whine sliding from f0 to f1 Hz (added to d), with a buzz on it.
+function zap(d, sr, at, len, f0, f1, a) {
+  let ph = 0;
+  for (let i = Math.floor(at * sr); i < d.length; i++) {
+    const u = i / sr - at;
+    if (u > len) break;
+    const k = u / len, f = f0 + (f1 - f0) * k * k;
+    ph += f / sr;
+    const env = Math.min(1, u / 0.02) * (1 - Math.pow(k, 3));
+    d[i] += (Math.sin(ph * Math.PI * 2) * 0.6 + ((ph * 3) % 1 - 0.5) * 0.3) * env * a;
+  }
+}
 const softClip = (x, k) => Math.tanh(x * k) / Math.tanh(k);
 
 // The Tommy gun's .45: a heavy round going slower than sound, so no supersonic crack. A hard pressure pop, a deep,

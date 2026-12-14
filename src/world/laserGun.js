@@ -241,6 +241,18 @@ function puff(C, heat) {
     s.s = rnd(0.7, 1.2);
   }
 }
+// A gush of steam out of the right side's cooling vent (its flap opened for a reload: weapons/gunAnim.js).
+export function laserSteam(gun, n = 12) {
+  const C = gun?.userData.cannon;
+  if (!C) return;
+  const free = C.steam.filter((s) => s.t >= s.life), v = VENTS[0];
+  for (let i = 0; i < Math.min(n, free.length); i++) {
+    const s = free[i];
+    s.p.set(v.p[0] + rnd(-0.04, 0.04), v.p[1] + rnd(-0.03, 0.03), v.p[2] + 0.03);
+    s.v.set(rnd(-0.06, 0.06), rnd(0.05, 0.16), rnd(0.14, 0.32));
+    s.t = -i * 0.035; s.life = rnd(1.2, 2); s.s = rnd(1.1, 1.7);
+  }
+}
 function sparks(C, heat) {
   const free = C.sparks.filter((s) => s.t >= s.life);
   const n = Math.min(free.length, 5 + ((Math.random() * 5) | 0) + (heat > 0.5 ? 3 : 0));

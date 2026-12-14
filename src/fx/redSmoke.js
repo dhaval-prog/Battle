@@ -9,6 +9,7 @@ import { smokeHiss } from './audio.js';
 
 export const RED_SMOKE = {
   burn: 16, // s it pours out
+  residue: { radius: 2.6, keep: 30 }, // m round where it poured out the floor is left red, for this long (s) after it starts
   rate: 38, // puffs a second at first (fewer as it runs out)
   life: [9, 13], // s each puff lasts
   size: [3.2, 5.2], // m: a puff's size when fully grown
@@ -27,18 +28,30 @@ export class RedSmoke {
     this.world = world;
     this.p = new Particles(scene, { map, max: 1200, soft: 0.35, renderOrder: 2 });
     this.list = [];
+    this.spots = []; // where it poured out, and when: the red residue on the floor (residueAt)
+    this.time = 0;
   }
 
   start(at, can = null, camera = null) {
-    this.list.push({ at: at.clone(), can, t: 0, acc: 0, swirl: rand(0, Math.PI * 2) });
+    const s = { at: at.clone(), can, t: 0, acc: 0, swirl: rand(0, Math.PI * 2) };
+    this.list.push(s);
+    this.spots.push({ s, at: s.at, t0: this.time });
     smokeHiss(at, camera, RED_SMOKE.burn);
   }
 
   // Everything going on stops (a new match).
-  clear() { this.list.length = 0; this.p.list.length = 0; }
+  clear() { this.list.length = 0; this.p.list.length = 0; this.spots.length = 0; }
+
+  // On the red residue it leaves on the floor round where it poured out (p: the feet)?
+  residueAt(p) {
+    const R = RED_SMOKE.residue;
+    return this.spots.some(({ at, t0 }) => this.time - t0 > 1 && Math.abs(p.y - at.y) < 0.6 && Math.hypot(p.x - at.x, p.z - at.z) < R.radius);
+  }
 
   update(dt, camera) {
     const C = RED_SMOKE;
+    this.time += dt;
+    for (let i = this.spots.length - 1; i >= 0; i--) if (this.time - this.spots[i].t0 > C.residue.keep) this.spots.splice(i, 1);
     for (let i = this.list.length - 1; i >= 0; i--) {
       const s = this.list[i];
       s.t += dt;

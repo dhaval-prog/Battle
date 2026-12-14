@@ -779,3 +779,18 @@ body:not(.has-jet) .act.jet { display: none !important; }
 #elimBanner span { color: #ff3b30; }
 #elimBanner.show { animation: elimIn 1.6s ease-out forwards; }
 @keyframes elimIn { 0% { opacity: 0; transform: translateX(-50%) scale(1.35); } 10% { opacity: 1; transform: translateX(-50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) translateY(-6px); } }
+
+/* A gun picked up: its name card (main.js equipFeel), in the HUD's look, the bar in the gun's rarity colour. */
+#gunCard { position: fixed; left: 50%; bottom: calc(150px + env(safe-area-inset-bottom)); z-index: 6; display: flex; align-items: baseline; gap: 8px;
+  padding: 6px 18px 6px 16px; transform: translateX(-50%) skewX(-10deg); background: var(--hud-bg); border: 1px solid var(--hud-line); border-radius: 6px;
+  box-shadow: var(--hud-sh); color: #fff; font-family: var(--hud-font); font-style: italic; font-weight: 800; letter-spacing: .04em; pointer-events: none;
+  opacity: 0; visibility: hidden; --rar: #e9505a; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+#gunCard[data-rar="legendary"] { --rar: #f5b70a; } #gunCard[data-rar="epic"] { --rar: #a855f7; } #gunCard[data-rar="rare"] { --rar: #3b9bff; }
+#gunCard .gc-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; border-radius: 6px 0 0 6px; background: var(--rar); box-shadow: 0 0 12px var(--rar); }
+#gunCard .gc-name { font-size: 24px; text-shadow: 0 0 10px var(--rar), 0 2px 0 rgba(0,0,0,.35); }
+#gunCard .gc-dot { font-size: 22px; opacity: .7; }
+#gunCard .gc-rds { font-size: 18px; opacity: .9; }
+#gunCard.on { visibility: visible; animation: gunCard 2.2s ease-out forwards; }
+@keyframes gunCard { 0% { opacity: 0; transform: translateX(-50%) skewX(-10deg) translateY(14px) scale(.9); } 10% { opacity: 1; transform: translateX(-50%) skewX(-10deg) translateY(0) scale(1.04); }
+  16% { transform: translateX(-50%) skewX(-10deg) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) skewX(-10deg) translateY(-6px); } }
+body.sky #gunCard { display: none; }

@@ -23,6 +23,7 @@ export const ACTIONS = [
   { id: 'slot1', name: 'Gun 1', group: 'Fight', keys: ['Digit1'] },
   { id: 'slot2', name: 'Gun 2', group: 'Fight', keys: ['Digit2'] },
   { id: 'swap', name: 'Other gun', group: 'Fight', keys: ['Digit3'] },
+  { id: 'inspect', name: 'Inspect gun (or double-tap its 1 / 2)', group: 'Fight', keys: ['KeyI'] },
   { id: 'grenade', name: 'Grenade (hold to aim, let go to throw)', group: 'Fight', keys: ['KeyG'] },
   { id: 'quickNade', name: 'Quick throw grenade', group: 'Fight', keys: ['Digit4'] },
   { id: 'nadeSwitch', name: 'Frag / Red Smoke', group: 'Fight', keys: ['KeyB'] },

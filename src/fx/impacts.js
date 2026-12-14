@@ -24,7 +24,7 @@ export const CHUNKS = {
     { n: 7, size: [[0.09, 0.09, 0.09], [0.22, 0.2, 0.2]], cols: [[0.95, 0.87, 0.55], [1, 0.95, 0.76]], speed: 4.2 },
   ] },
 };
-const BITS = 400, HOLES = 120, FLASHES = 8;
+const BITS = 400, HOLES = 120, FLASHES = 8, GLOWS = 40, GLOW_LIFE = 1.4;
 const HOLE_LIFE = 25, HOLE_FADE = 5, BIT_LIFE = 1.4, CHUNK_LIFE = 2.6, FLASH_LIFE = 0.06;
 const rand = (a, b) => a + Math.random() * (b - a);
 const _sc = new THREE.Color(), srgb = (c) => { _sc.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); return [_sc.r, _sc.g, _sc.b]; }; // (CHUNKS' colours as seen)
@@ -88,6 +88,14 @@ export class Impacts {
     scene.add(this.holeMesh);
     this.holes = [];
     // Flashes: a tiny hot glow for a frame or two.
+    // Glowing holes (glow): a hot spot where a round went in, in the gun's colour, cooling off in GLOW_LIFE s.
+    this.glowMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }), GLOWS);
+    this.glowMesh.setColorAt(0, _c.setRGB(1, 1, 1));
+    this.glowMesh.count = 0;
+    this.glowMesh.frustumCulled = false;
+    this.glowMesh.renderOrder = 3;
+    scene.add(this.glowMesh);
+    this.glows = [];
     const fm = new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
     this.flashes = Array.from({ length: FLASHES }, () => { const s = new THREE.Sprite(fm); s.visible = false; s.userData.age = 9; scene.add(s); return s; });
     this._fi = 0;
@@ -95,7 +103,8 @@ export class Impacts {
 
   // A hit at p on a face with normal n (unit, facing the shooter), of surface `kind`; dir: the bullet's way.
   // small: a buckshot pellet (less of everything).
-  hit(p, n, kind = 'wall', dir = null, small = false) {
+  // chunky: the Thompson's heavy .45, throwing big jagged splinters of what it hit as well.
+  hit(p, n, kind = 'wall', dir = null, small = false, { chunky = false } = {}) {
     const K = IMPACT[kind] ?? IMPACT.wall, k = small ? 0.5 : 1;
     const out = _p.copy(n);
     // Glancing shots throw their dust partly on along the way the bullet went (reflected).
@@ -123,6 +132,14 @@ export class Impacts {
       const s = rand(0.012, 0.03) * (kind === 'fabric' ? 0.7 : 1);
       this.bits.push({ pos: at.clone(), vel: v, q: new THREE.Quaternion().random(), spin: new THREE.Vector3(rand(-20, 20), rand(-20, 20), rand(-20, 20)), s: new THREE.Vector3(s, s * rand(0.3, 0.8), s * rand(0.5, 1)), col: K.bits, age: 0, life: BIT_LIFE, rest: false, floor: p.y - 3 });
     }
+    // The Thompson's: a handful of big, flat, jagged splinters of the surface flung out hard.
+    if (chunky && !small) for (let i = 0; i < 5; i++) {
+      if (this.bits.length >= BITS) this.bits.shift();
+      const v = out.clone().multiplyScalar(rand(2.5, 5)).add(_u.set(rand(-1.6, 1.6), rand(1, 2.6), rand(-1.6, 1.6)));
+      const s = rand(0.045, 0.08) * (kind === 'fabric' ? 0.6 : 1);
+      const col = K.bits.map((c) => Math.min(1, c * rand(1.1, 1.5)));
+      this.bits.push({ pos: at.clone(), vel: v, q: new THREE.Quaternion().random(), spin: new THREE.Vector3(rand(-16, 16), rand(-16, 16), rand(-16, 16)), s: new THREE.Vector3(s, s * rand(0.15, 0.3), s * rand(1.2, 2.2)), col, age: 0, life: BIT_LIFE * 1.6, rest: false, floor: p.y - 3 });
+    }
     // The furniture's splinters, scraps and crumbs (CHUNKS), and its sawdust or fluff.
     const C = CHUNKS[kind];
     if (C) {
@@ -145,7 +162,26 @@ export class Impacts {
     this.holes.push({ m: new THREE.Matrix4().compose(p.clone().addScaledVector(n, 0.004), _q.clone(), new THREE.Vector3(r, r, 1)), age: 0 });
   }
 
+  // A glowing hole at p (normal n): color [r, g, b], size m. Cools off and goes in GLOW_LIFE s.
+  glow(p, n, color, size = 0.12) {
+    if (this.glows.length >= GLOWS) this.glows.shift();
+    _q.setFromUnitVectors(Z, n);
+    this.glows.push({ m: new THREE.Matrix4().compose(p.clone().addScaledVector(n, 0.006), _q.clone(), new THREE.Vector3(size, size, 1)), c: color, age: 0 });
+  }
+
+  clearGlows() { this.glows.length = 0; this.glowMesh.count = 0; }
+
   update(dt, floorAt) {
+    const G = this.glows;
+    for (let i = G.length - 1; i >= 0; i--) if ((G[i].age += dt) > GLOW_LIFE) G.splice(i, 1);
+    for (let i = 0; i < G.length; i++) {
+      const k = 1 - G[i].age / GLOW_LIFE, w = k * k; // (white hot at first, cooling to the colour, then gone)
+      this.glowMesh.setMatrixAt(i, G[i].m);
+      this.glowMesh.setColorAt(i, _c.setRGB(G[i].c[0] * w + w * w * 0.6, G[i].c[1] * w + w * w * 0.6, G[i].c[2] * w + w * w * 0.6));
+    }
+    this.glowMesh.count = G.length;
+    this.glowMesh.instanceMatrix.needsUpdate = true;
+    if (this.glowMesh.instanceColor) this.glowMesh.instanceColor.needsUpdate = true;
     for (const f of this.flashes) if (f.visible && (f.userData.age += dt) > FLASH_LIFE) f.visible = false;
     // Bits: fly, fall and come to rest on the floor (floorAt(x, z, y) where given, else where they started less 3 m).
     const B = this.bits;
