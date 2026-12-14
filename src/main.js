@@ -55,7 +55,7 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { makeLaserGun } from './world/laserGun.js';
+import { makeLaserGun, loadLaserGun } from './world/laserGun.js';
 import { LaserFx } from './weapons/laserfx.js';
 import { play, jetSound, skySound, soundLog } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
@@ -888,6 +888,8 @@ Promise.all([
   loader.loadAsync('/models/climb.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/zip.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
+  // The laser machine gun, the energy cannon (world/laserGun.js): ready before anyone picks one up.
+  loadLaserGun(loader).catch(() => null),
 ]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips]) => {
   joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
@@ -3083,7 +3085,7 @@ const GUNS = {
   // of a shake while it fires (weapons/laserfx.js, world/laserGun.js).
   laser: { interval: GUN.laser.interval, climb: 0.7, kick: 0.6, sound: 'laser', rate: 1, volume: 0.6, low: 15, damage: GUN.laser.damage, plasma: true, laser: true, shake: 0.05 },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', laser: 'Laser MG' };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', laser: 'Energy Cannon' };
 const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.tommy;
 // Keep the ammo, fire rate and sight in step with the gun in the hands.
 let gunInHands = null, gunKey = null; // (null: set on the first frame)
