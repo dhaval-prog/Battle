@@ -3514,7 +3514,10 @@ function updateSteps(dt) {
   // sprint: heavier and quicker, the gear jumping (fx/audio.js foleyStep).
   const gait = ctl.prone || ctl.crouched || speed < 3 ? 'step_' : speed > 5.8 ? 'sprint_' : 'run_';
   const vol = gait === 'sprint_' ? 0.85 : gait === 'run_' ? 0.6 + (speed - 3) * 0.05 : Math.min(1, 0.2 + speed * 0.09) * (ctl.prone ? 0.25 : ctl.crouched ? 0.45 : 0.6);
-  play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: 0.04, echo: 0.02 }); // crawling: a soft, low shuffle
+  const hollow = blastMarks.inHollow(p); // (in a hole blown in the furniture: dull, boomy)
+  play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: hollow ? 0.5 : 0.04, echo: hollow ? 0.3 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
+  const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
+  if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
   if (kind === 'sand' && speed > 4.5) {
     for (let i = 0; i < 2; i++) {
       effects.smoke.spawn({

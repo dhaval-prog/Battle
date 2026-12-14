@@ -230,11 +230,14 @@ export class Solids {
   // can walk in and stand in it. The faces it cuts through are split into pieces about `grain` long and those
   // inside it taken out. Only the furniture (furn), and only solid faces of it (not glass). Returns the
   // hollow's wall (9 numbers a triangle, facing into the hollow), for the game to draw. uncarve() puts it all back.
-  carve(c, r, grain = 0.35) {
-    const C = [c.x, c.y, c.z], R2 = r * r, P = this.pos;
+  // bump(u, v, w): how much further than r the wall is that way out from the middle (world/blastHole.js
+  // holeBump: lumps), at most bump.max.
+  carve(c, r, grain = 0.35, bump = null) {
+    const C = [c.x, c.y, c.z], P = this.pos, B = bump ?? (() => 1), Rm = r * (bump?.max ?? 1), R2 = Rm * Rm;
+    const rad = (x, y, z) => r * B(x - C[0], z - C[2], y - C[1]); // (its radius towards x y z; bump's w is up)
     // The furniture's faces round it, as they are now (for the inside test and the cutting).
     const near = [];
-    this._near(c.x, c.z, r + 12, (id) => { if (this.furn[id] && this.see[id] === 0 && this.bot[id] < c.y + r + 12 && this.top[id] > c.y - r - 12) near.push(id); });
+    this._near(c.x, c.z, Rm + 12, (id) => { if (this.furn[id] && this.see[id] === 0 && this.bot[id] < c.y + Rm + 12 && this.top[id] > c.y - Rm - 12) near.push(id); });
     if (!near.length) return [];
     const tri = (id) => P.slice(id * 9, id * 9 + 9);
     const boxDist2 = (t) => { let d = 0; for (let k = 0; k < 3; k++) { const lo = Math.min(t[k], t[k + 3], t[k + 6]), hi = Math.max(t[k], t[k + 3], t[k + 6]); const q = C[k] < lo ? lo - C[k] : C[k] > hi ? C[k] - hi : 0; d += q * q; } return d; };
@@ -263,8 +266,11 @@ export class Solids {
       return votes >= 4;
     };
     // The hollow's wall: the sphere, in rings, its triangles kept where their middle is inside the furniture.
-    const wall = [], seg = Math.max(12, Math.round((2 * Math.PI * r) / grain / 1.5)), rings = Math.max(8, seg >> 1);
-    const pt = (i, j) => { const th = (i / rings) * Math.PI, ph = (j / seg) * Math.PI * 2; return [C[0] + r * Math.sin(th) * Math.cos(ph), C[1] + r * Math.cos(th), C[2] + r * Math.sin(th) * Math.sin(ph)]; };
+    const wall = [], seg = Math.max(12, Math.round((2 * Math.PI * Rm) / grain / 1.5)), rings = Math.max(8, seg >> 1);
+    const pt = (i, j) => {
+      const th = (i / rings) * Math.PI, ph = (j / seg) * Math.PI * 2, x = Math.sin(th) * Math.cos(ph), y = Math.cos(th), z = Math.sin(th) * Math.sin(ph), q = r * B(x, z, y);
+      return [C[0] + q * x, C[1] + q * y, C[2] + q * z];
+    };
     const keepWall = (a, b, e) => {
       if (!inside((a[0] + b[0] + e[0]) / 3, (a[1] + b[1] + e[1]) / 3, (a[2] + b[2] + e[2]) / 3)) return;
       // (facing in: towards the middle)
@@ -291,7 +297,8 @@ export class Solids {
         split(a, ab, ea, depth + 1); split(ab, b, be, depth + 1); split(ea, be, e, depth + 1); split(ab, be, ea, depth + 1);
         return;
       }
-      if (in2([(a[0] + b[0] + e[0]) / 3, (a[1] + b[1] + e[1]) / 3, (a[2] + b[2] + e[2]) / 3]) > R2) pieces.push(t); // (outside the hole: kept)
+      const x = (a[0] + b[0] + e[0]) / 3, y = (a[1] + b[1] + e[1]) / 3, z = (a[2] + b[2] + e[2]) / 3, q = rad(x, y, z);
+      if (in2([x, y, z]) > q * q) pieces.push(t); // (outside the hole: kept)
     };
     for (let k = 0; k < near.length; k++) {
       const t = nearTris[k];

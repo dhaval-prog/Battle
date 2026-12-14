@@ -95,6 +95,8 @@ function buildGraph() {
     buffers['run_' + kind] = [0, 1, 2, 3, 4].map((i) => make(0.3, (d, sr) => foleyStep(d, sr, kind, i, false)));
     buffers['sprint_' + kind] = [0, 1, 2, 3, 4].map((i) => make(0.3, (d, sr) => foleyStep(d, sr, kind, i, true)));
   }
+  // Treading on what a grenade blew out of the furniture: foam crumbs squashing, or splinters cracking.
+  for (const kind of ['fabric', 'wood']) buffers['crunch_' + kind] = [0, 1, 2].map((i) => make(0.25, (d, sr) => crunch(d, sr, kind, i)));
   // Trees that are shot or blown down: the trunk splitting, then the crash of branches on the ground; and a
   // bullet knocking into one.
 }
@@ -102,7 +104,8 @@ function buildGraph() {
 // ---- playback ------------------------------------------------------------------------------
 // opts: volume, rate, pos (world) + camera for pan/distance, wet (reverb), echo
 export const soundLog = { on: false, names: [] }; // (for tests: which sounds were asked for)
-export function play(name, { volume = 1, rate = 1, pos = null, camera = null, wet = 0.35, echo = 0.3 } = {}) {
+// muffle: a cutoff (Hz) for the sound's high end (in a hollow in the furniture: dull).
+export function play(name, { volume = 1, rate = 1, pos = null, camera = null, wet = 0.35, echo = 0.3, muffle = 0 } = {}) {
   if (soundLog.on) soundLog.names.push(name);
   if (!ctx || ctx.state !== 'running') return;
   let buf = buffers[name];
@@ -125,7 +128,7 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
   // Far sounds lose their high end.
   const lp = ctx.createBiquadFilter();
   lp.type = 'lowpass';
-  lp.frequency.value = 18000 / (1 + dist * 0.05);
+  lp.frequency.value = Math.min(18000 / (1 + dist * 0.05), muffle || 18000);
   let node = src.connect(lp).connect(g);
   if (ctx.createStereoPanner) {
     const p = ctx.createStereoPanner();
@@ -143,6 +146,23 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
 }
 
 // ---- synthesis -------------------------------------------------------------------------------
+// A crunch underfoot: a run of tiny cracks, close together (splinters: sharp, bright; foam crumbs: soft,
+// squashy, low).
+function crunch(d, sr, kind, v) {
+  let s = 977 + v * 131;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const wood = kind === 'wood', n = wood ? 14 : 9;
+  let lp = 0;
+  for (let k = 0; k < n; k++) {
+    const at = Math.floor((0.005 + rnd() * 0.16) * sr), len = Math.floor((wood ? 0.004 + rnd() * 0.01 : 0.01 + rnd() * 0.025) * sr), amp = 0.3 + rnd() * 0.7;
+    for (let i = 0; i < len && at + i < d.length; i++) {
+      const e = Math.exp(-i / (len * 0.3)) * amp, x = rnd() * 2 - 1;
+      lp += (x - lp) * (wood ? 0.7 : 0.12);
+      d[at + i] += (wood ? x - lp * 0.5 : lp) * e;
+    }
+  }
+}
+
 function make(seconds, fill) {
   const sr = ctx.sampleRate;
   const buf = ctx.createBuffer(1, Math.ceil(seconds * sr), sr);
