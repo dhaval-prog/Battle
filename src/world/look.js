@@ -21,7 +21,7 @@ export const LOOK = {
 };
 
 let ramp = null;
-function toonRamp() {
+export function toonRamp() {
   if (ramp) return ramp;
   const d = new Uint8Array(LOOK.ramp.length * 4);
   LOOK.ramp.forEach((v, i) => d.set([v, v, v, 255], i * 4));
