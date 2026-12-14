@@ -115,22 +115,45 @@ test('map + room: a grenade blows a hole in the furniture you can go into; the n
   assert.deepEqual(r.holes, []);
 });
 
-test('map: further off a grenade only dents the furniture; a board it goes right through, big enough to get through', async () => {
+test("map: how big a grenade's hole is goes by the blast: distance, the floor, what it hits; and its shape by how it hit", async () => {
   const { findHole, BLAST } = await import('../../src/world/blastHole.js');
   const M = new MapCollision(readFileSync(new URL('../map/collision.bin', import.meta.url)));
-  const dent = findHole(M.solids, [-5, 1.2, -12.03]); // (3.3 m from the back sofa)
-  assert.equal(dent.kind, 'dent');
-  assert.ok(dent.c.distanceTo(dent.p) < dent.r); // (its middle out in front: a shallow scoop)
-  const board = findHole(M.solids, [24.96, 1.5, -14]); // (1 m from the TV unit's cabinet door)
-  assert.equal(board.kind, 'through');
-  assert.ok(board.r >= BLAST.thin[0]);
-  const sofa = findHole(M.solids, [-10, 0.6, -14.3]);
-  assert.equal(sofa.kind, 'hole');
-  // The same lumps for the same blast, never inside the hole's radius; the floor smooth.
-  const again = findHole(M.solids, [-10, 0.6, -14.3]);
-  for (const [u, v, w] of [[1, 0, 0], [0, 0, 1], [0.3, -0.2, 0.9], [0, 0, -1]]) {
-    assert.equal(sofa.bump(u, v, w), again.bump(u, v, w));
-    assert.ok(sofa.bump(u, v, w) >= 1 && sofa.bump(u, v, w) <= sofa.bump.max);
-  }
-  assert.equal(sofa.bump(0.2, 0.1, -0.9), 1);
+  const S = M.solids, face = -15.33; // (the back sofa's front, at x -10)
+  const at = (d, y = 1) => findHole(S, [-10, y, face + d]);
+  // Smaller the further off: a hole close up, the smallest you can walk into further, then dents, then nothing.
+  const sizes = [0.3, 1, 1.5, 2, 3.5, 5].map((d) => at(d));
+  for (let i = 1; i < sizes.length; i++) assert.ok(sizes[i].rp < sizes[i - 1].rp, `${i}`);
+  assert.equal(sizes[0].kind, 'hole');
+  assert.ok(sizes[0].r > 2.2 && sizes[0].r <= BLAST.most);
+  assert.equal(sizes[3].kind, 'hole');
+  assert.equal(sizes[3].r, BLAST.walk);
+  assert.equal(sizes[4].kind, 'dent');
+  assert.ok(sizes[4].c.distanceTo(sizes[4].p) < sizes[4].r); // (its middle out in front: a shallow scoop)
+  assert.equal(findHole(S, [-10, 1, face + 7]), null);
+  // Close up, narrow and deep; further off, its middle nearer the face (wide and shallower).
+  const depth = (h) => -h.c.clone().sub(h.p).dot(h.n) / h.r;
+  assert.ok(depth(sizes[0]) > depth(sizes[2]) && depth(sizes[2]) > depth(sizes[3]));
+  // On the floor the blast's thrown back up: bigger.
+  assert.ok(at(1, 0.25).rp > at(1).rp * 1.15);
+  // Wood holds better than a sofa's foam: the TV unit's door is only dented from 1 m, and holed right through
+  // from close (big enough to get through), wider on its far side.
+  const door = (d) => findHole(S, [26.01 - d, 1.5, -14]);
+  assert.equal(door(1).mat, 2);
+  assert.equal(door(1).kind, 'dent');
+  assert.ok(door(1).rp < at(1).rp * 0.6);
+  const through = door(0.3);
+  assert.equal(through.kind, 'through');
+  assert.ok(through.r >= BLAST.thin[0]);
+  const n = through.n;
+  assert.ok(through.bump(-n.x, -n.z, -n.y) > through.bump(n.x, n.z, n.y));
+  // Deeper straight on from the blast than off to the side; the same shape for the same blast; the floor flat.
+  const h = sizes[1], again = at(1), d = h.dir;
+  assert.ok(h.bump(d.x, d.z, d.y) > h.bump(d.z, -d.x, 0) * 0.98); // (straight on vs level off to the side)
+  for (const [u, v, w] of [[1, 0, 0], [0, 0, 1], [0.3, -0.2, 0.9], [0, 1, -0.2]]) assert.equal(h.bump(u, v, w), again.bump(u, v, w));
+  const down = h.bump(0, 0, -1) * h.r;
+  assert.ok(Math.abs(h.c.y - down - h.floorY) < 0.02, `${h.c.y - down} vs ${h.floorY}`);
+  // Near a hole already blown the furniture gives way more.
+  S.carve(h.c, h.r, BLAST.grain, h.bump, h.mat);
+  const near = findHole(S, [-6.5, 1, face + 2]), far = findHole(new MapCollision(readFileSync(new URL('../map/collision.bin', import.meta.url))).solids, [-6.5, 1, face + 2]);
+  assert.ok(near.rp > far.rp * 1.2, `${near.rp} vs ${far.rp}`);
 });
