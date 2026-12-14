@@ -1599,6 +1599,7 @@ export class Character {
     if (this._aura) {
       const b = this._band, A = INJ.at;
       const want = b && b.abortT < 0 && b.t >= A.in * b.dur && b.t < (A.out + 0.12) * b.dur ? 1 : 0;
+      if (b && b.abortT < 0 && !b.pulsed && b.t >= A.in * b.dur) { b.pulsed = true; this._aura.pulse(); } // (the medicine going in)
       const k = this._aura.level;
       this._aura.set(want > k ? Math.min(1, k + dt / 0.15) : Math.max(0, k - dt / 0.7));
       this._aura.update(dt);

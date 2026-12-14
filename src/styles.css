@@ -736,3 +736,9 @@ body:not(.has-jet) .act.jet { display: none !important; }
 #specBar button { background: #4a95ff; color: #fff; font-weight: 800; padding: 8px 14px; border-radius: 9px; }
 #results .rs-out { text-decoration: line-through; opacity: .7; }
 #results .rs-again { font: 800 16px system-ui, sans-serif; padding: 12px; border-radius: 12px; background: #ffd76e; color: #1b1b12; }
+
+/* Healing: the health bar shimmers in the medicine's green (a bright band sweeping along it), its frame glowing. */
+.vitals.healing .v-fill { background: linear-gradient(100deg, #19d47f 0%, #19d47f 35%, #d9ffe9 50%, #19d47f 65%, #19d47f 100%); background-size: 300% 100%; animation: hpShimmer .9s linear infinite; }
+.vitals.healing .v-hp { border-color: #6dffb0; box-shadow: 0 0 9px rgba(30,230,140,.85); }
+.vitals.healing .v-num { color: #e6fff1; }
+@keyframes hpShimmer { from { background-position: 100% 0; } to { background-position: -50% 0; } }

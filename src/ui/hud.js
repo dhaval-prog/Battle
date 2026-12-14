@@ -50,6 +50,7 @@ export function createHud() {
   const ghost = vit.querySelector('.v-ghost');
   const ring = (b, p) => { b.querySelector('.ring circle:not(.track)').style.strokeDashoffset = 100 - p * 100; };
   let shown = MAX_HP; // the white part (rises smoothly when healing, drops at once)
+  let healGlowT = 0; // s the green shimmer stays on
   let lostHp = MAX_HP; // the red "just lost" part, drains after a moment
   let lostWait = 0, flashT = 0, glow = 0;
   const last = {};
@@ -76,7 +77,7 @@ export function createHud() {
       setTimeout(() => el.parentNode?.removeChild(el), 1400);
     },
     reset() {
-      shown = lostHp = MAX_HP;
+      shown = lostHp = MAX_HP; healGlowT = 0;
       glow = 0;
       hitDirs.textContent = '';
     },
@@ -91,6 +92,9 @@ export function createHud() {
       // While injecting: a light green part showing the HP it will add.
       ghost.style.width = s.healP != null ? `${(Math.min(MAX_HP, v.hp + (s.healAdd || 0)) / MAX_HP) * 100}%` : '0%';
       text('.vitals .v-num', String(Math.ceil(v.hp)));
+      // Healing (injecting, or the bar still filling up from it): the bar shimmers in the medicine's green.
+      if (s.healP != null || shown < v.hp - 0.05) healGlowT = 0.4; // (shown only lags behind when rising)
+      vit.classList.toggle('healing', (healGlowT -= dt) > 0);
       vit.classList.toggle('mid', v.hp <= 50 && v.hp > 25);
       vit.classList.toggle('low', v.hp <= 25);
       vit.classList.toggle('flash', (flashT -= dt) > 0);
