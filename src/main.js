@@ -53,6 +53,7 @@ import { showResults } from './ui/results.js';
 import { MP_SERVER } from './net/config.js';
 import { showCharacterSelect, CHARACTERS } from './ui/charSelect.js';
 import { deployWipe } from './ui/deployWipe.js';
+import { actionsOf, held, keyLabel, keysOf, keyName, openKeysEditor } from './ui/keybinds.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
 import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
 import { characterMeshes } from './player/fitprofile.js';
@@ -1155,6 +1156,8 @@ let freeLook = false, freeYaw = 0, freePitch = 0, freeK = 0;
 function setMode(m) {
   jetSound(0);
   if (!hero) return;
+  if (m === 'play' && mode !== 'play') { soloKills = 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
+  if (m !== 'play') { showScores(false); controlsCard(false); clearMark(); }
   mode = m;
   document.body.classList.toggle('playing', m === 'play');
   setPaused(false);
@@ -1223,8 +1226,9 @@ const pauseEl = document.getElementById('pause');
 const exitBtn = document.getElementById('exitBtn');
 const exitNote = document.getElementById('exitNote');
 let exitArmed = 0;
+let pausedAt = 0;
 function setPaused(on) {
-  if (on) jetSound(0);
+  if (on) { jetSound(0); pausedAt = performance.now(); }
   paused = on;
   pauseEl.classList.toggle('hidden', !on);
   document.getElementById('pauseOnline').hidden = !!online;
@@ -1283,42 +1287,71 @@ function setFreeLook(on) {
   document.body.classList.toggle('freelook', on);
   document.querySelector('[data-act="eye"]')?.classList.toggle('on', on);
 }
-const press = { Space: 'jump', KeyC: 'crouch', ControlLeft: 'crouch', KeyZ: 'prone', KeyR: 'reload' };
-const PEEK_KEYS = { KeyQ: -1, KeyE: 1 }; // hold to peek
+// The keyboard by action (ui/keybinds.js: Settings > Key bindings moves any of them).
+const press = { jump: 'jump', crouch: 'crouch', prone: 'prone', reload: 'reload' };
+const PEEK_KEYS = { peekL: -1, peekR: 1 }; // hold to peek
 // Peeking (a 37° lean: character.js PEEK_ANGLE), the camera goes with the head: `side` m to that side over the
 // shoulder, and through the sight the view tilts `tilt` rad (about 17°).
 const PEEK_CAM = { side: 0.72, tilt: 0.3 };
 // The one Peek button (Settings: Peek buttons, Joined): flick the finger left or right on it (`dist` px) to lean that
 // way, and it stays leaning; tap it to stand up straight again.
 const PEEK_FLICK = { dist: 22 };
+// Double-tap a move key (Settings > Key bindings) to roll that way: the second press within TAP_ROLL s.
+const TAP_ROLL = 0.25;
+const tapAt = {};
+const MOVES = ['forward', 'back', 'left', 'right'];
 addEventListener('keydown', (e) => {
-  if (mode !== 'play' || !ctl || paused) return;
-  if (e.code === 'AltLeft' || e.code === 'Space') e.preventDefault();
-  // In the drop only moving, looking and Space (jump out) do anything.
-  if (ctl.sky) { if (!keys.has(e.code) && e.code === 'Space') skyAct(); keys.add(e.code); return; }
-  if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
-  if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
-  if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
-  if (!keys.has(e.code) && e.code === 'KeyB' && mode === 'play') nadeSwitch(); // frag <-> Red Smoke
-  if (!keys.has(e.code) && e.code === 'KeyN') ctl.input.dodge = 'roll'; // roll the way you're moving
-  if (!keys.has(e.code) && e.code === 'KeyV') swapSight();
-  if (!keys.has(e.code) && e.code === 'KeyT') switchShoulder();
-  if (!keys.has(e.code) && e.code === 'KeyX') setFreeLook(true); // hold X to look around
-  if (!keys.has(e.code) && e.code === 'Digit1') slotTap(0);
-  if (!keys.has(e.code) && e.code === 'Digit2') slotTap(1);
-  if (!keys.has(e.code) && e.code === 'Digit3') changeGun(); // the other gun
-  if (PEEK_KEYS[e.code] && !keys.has(e.code)) {
-    const d = PEEK_KEYS[e.code];
+  if (e.code === 'Tab' && mode === 'play') e.preventDefault(); // (Tab: the scores, not the next button)
+  if (mode !== 'play' || !ctl) return;
+  // Esc on the pause menu plays on (not the Esc that paused: the mouse let go on it, a moment ago).
+  if (paused) { if (e.code === 'Escape' && !e.repeat && performance.now() - pausedAt > 400 && settingsSheet.classList.contains('hidden') && !document.getElementById('keysEditor')) document.getElementById('resumeBtn').click(); return; }
+  if (e.code === 'AltLeft' || e.code === 'Space' || e.code === 'F1' || e.code === 'Slash' || e.ctrlKey) e.preventDefault(); // (Ctrl rolls: not the browser's Ctrl+S, Ctrl+D, ...)
+  const fresh = !keys.has(e.code);
+  keys.add(e.code);
+  if (!fresh) return;
+  for (const act of actionsOf(e.code)) keyAction(act);
+});
+function keyAction(act) {
+  if (act === 'score') return showScores(true);
+  if (act === 'help') return controlsCard(true);
+  // In the drop only moving, looking and Jump (jump out) do anything.
+  if (ctl.sky) { if (act === 'jump') skyAct(); return; }
+  if (press[act]) ctl.input[press[act]] = true;
+  if (MOVES.includes(act) && settings.tapRoll !== false) {
+    const now = performance.now() / 1000;
+    if (now - (tapAt[act] ?? -9) < TAP_ROLL) { ctl.input.dodge = 'roll'; tapAt[act] = -9; } else tapAt[act] = now;
+  }
+  if (act === 'grenade') grenadeDown(); // hold to aim, let go to throw
+  if (act === 'quickNade' && grenadeDown()) grenadeUp(false); // a throw straight ahead, no aiming
+  if (act === 'heal') toggleHeal();
+  if (act === 'nadeSwitch') nadeSwitch(); // frag <-> Red Smoke
+  if (act === 'roll') ctl.input.dodge = 'roll'; // roll the way you're moving
+  if (act === 'sight') swapSight();
+  if (act === 'shoulder') switchShoulder();
+  if (act === 'freeLook') setFreeLook(true); // hold to look around
+  if (act === 'slot1') slotTap(0);
+  if (act === 'slot2') slotTap(1);
+  if (act === 'swap') changeGun(); // the other gun
+  if (act === 'pickup') pickUp();
+  if (PEEK_KEYS[act] !== undefined) {
+    const d = PEEK_KEYS[act];
     peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; // hold: lean while held; tap: on / off
   }
-  keys.add(e.code);
-});
+}
 addEventListener('keyup', (e) => {
   keys.delete(e.code);
-  if (e.code === 'KeyG' && mode === 'play') grenadeUp(false);
-  if (e.code === 'KeyX') setFreeLook(false);
-  if (settings.peekMode === 'hold' && PEEK_KEYS[e.code] && peek === PEEK_KEYS[e.code]) peek = keys.has('KeyQ') ? -1 : keys.has('KeyE') ? 1 : 0;
+  for (const act of actionsOf(e.code)) {
+    if (act === 'grenade' && mode === 'play') grenadeUp(false);
+    if (act === 'freeLook') setFreeLook(false);
+    if (act === 'score') showScores(false);
+    if (settings.peekMode === 'hold' && PEEK_KEYS[act] !== undefined && peek === PEEK_KEYS[act]) peek = held(keys, 'peekL') ? -1 : held(keys, 'peekR') ? 1 : 0;
+  }
 });
+// Pick up / use (F): what the Pick up button offers (the nearest helmet, armour, gun, ... in reach).
+function pickUp() {
+  const b = document.getElementById('pickBtn');
+  if (b?.classList.contains('show') && !ctl.dead) b.click();
+}
 // The page put away (another app, a call, the notification shade, a locked screen): let everything go, as a
 // finger lifted then may never be reported, which would leave the stick pushed or a button held.
 const letGo = () => { keys.clear(); touch.reset(); resetInput(); };
@@ -1332,6 +1365,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (mode !== 'play' || isTouch || paused) return;
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
   if (e.button === 2 && gren.down) { grenadeUp(true); return; } // right click cancels the grenade
+  if (e.button === 1) { e.preventDefault(); markSpot(); return; } // middle click: mark the spot you're aiming at
   if (e.button === 0 && handsEmpty()) { toggleHolster(); return; }
   if (ctl.dead) return;
   if (e.button === 0) ctl.input.fire = true;
@@ -1343,6 +1377,106 @@ addEventListener('mouseup', (e) => {
   if (e.button === 2 && aimHold()) ctl.input.aim = false;
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// The mouse wheel changes gun (either way: there are two), not too fast.
+let wheelAt = 0;
+addEventListener('wheel', (e) => {
+  if (mode !== 'play' || isTouch || paused || !ctl || ctl.sky || document.pointerLockElement !== canvas) return;
+  e.preventDefault();
+  const now = performance.now();
+  if (Math.abs(e.deltaY) < 4 || now - wheelAt < 220) return;
+  wheelAt = now;
+  changeGun();
+}, { passive: false });
+
+// ---- Middle click: a marked spot (where you aim), a diamond with its distance, for 8 s ----
+const MARK = { life: 8, max: 250 };
+let mark = null;
+const _mk = new THREE.Vector3(), _mkDir = new THREE.Vector3();
+function markSpot() {
+  camera.getWorldDirection(_mkDir);
+  let t = solids.ray(camera.position, _mkDir, MARK.max);
+  if (_mkDir.y < -1e-3) t = Math.min(t, -camera.position.y / _mkDir.y);
+  if (!(t < MARK.max)) return;
+  clearMark();
+  const el = document.createElement('div');
+  el.className = 'markPin';
+  el.innerHTML = '<i></i><span></span>';
+  document.body.appendChild(el);
+  mark = { at: camera.position.clone().addScaledVector(_mkDir, t), t: MARK.life, el, txt: el.querySelector('span') };
+  play('click', { volume: 0.5, rate: 1.6, wet: 0.05, echo: 0 });
+}
+function clearMark() { mark?.el.remove(); mark = null; }
+function updateMark() {
+  if (!mark) return;
+  if ((mark.t -= camDt || 1 / 60) <= 0 || mode !== 'play') { clearMark(); return; }
+  _mk.copy(mark.at).project(camera);
+  const behind = _mk.z > 1;
+  const x = THREE.MathUtils.clamp((_mk.x * 0.5 + 0.5) * innerWidth, 20, innerWidth - 20), y = THREE.MathUtils.clamp((-_mk.y * 0.5 + 0.5) * innerHeight, 30, innerHeight - 10);
+  mark.el.style.transform = `translate(${behind ? innerWidth - x : x}px, ${behind ? innerHeight - 10 : y}px) translate(-50%, -100%)`;
+  mark.el.classList.toggle('off', behind || mark.t < 1);
+  const d = Math.round(mark.at.distanceTo(hero.root.position));
+  if (mark.d !== d) { mark.d = d; mark.txt.textContent = d + ' m'; }
+}
+
+// ---- Hold Tab: the scores (online: the room's table; a team match: both teams; on your own: you and them) ----
+let soloKills = 0, scoresEl = null;
+function showScores(on) {
+  if (!on) { scoresEl?.remove(); scoresEl = null; return; }
+  scoresEl?.remove();
+  const el = scoresEl = document.createElement('div');
+  el.id = 'scoreBoard';
+  let title, sub, rows;
+  if (online) {
+    title = 'Match'; sub = `Room ${online.room}`;
+    rows = online.board().map((r) => ({ name: r.me ? 'You' : r.name, kills: r.kills, me: r.me, col: r.me ? '#ffc94a' : '#ff6b5a', state: '' }));
+  } else if (teamOn()) {
+    const all = [meCb, ...enemies.map((e) => e.cb)];
+    title = 'Team match'; sub = 'Blue vs Red';
+    rows = all.map((c) => ({ name: c === meCb ? 'You' : c.name, kills: teamKills.get(c) ?? 0, me: c === meCb, col: TEAMS[c.team]?.css ?? '#fff', out: c.out, state: c.out ? 'Out' : 'In' }))
+      .sort((a, b) => (a.col === b.col ? b.kills - a.kills : a.col < b.col ? -1 : 1));
+  } else {
+    title = 'Solo'; sub = `${enemies.filter((e) => !e.dead).length} left`;
+    rows = [{ name: 'You', kills: soloKills, me: true, col: '#ffc94a', out: ctl?.dead, state: ctl?.dead ? 'Out' : 'Alive' },
+      ...enemies.map((e) => ({ name: e.name, kills: '', col: '#ff6b5a', out: e.dead, state: e.dead ? 'Out' : 'Alive' }))];
+  }
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  el.innerHTML = `<h3>${esc(title)}<small>${esc(sub)}</small></h3><div class="sb-row sb-head"><span></span><span>Name</span><b>Kills</b><em></em></div>`
+    + rows.map((r) => `<div class="sb-row${r.me ? ' me' : ''}${r.out ? ' out' : ''}"><i style="background:${r.col}"></i><span>${esc(r.name)}</span><b>${r.kills}</b><em>${esc(r.state)}</em></div>`).join('');
+  document.body.appendChild(el);
+}
+
+// ---- The controls card: the main keys (as bound), on the first match for a moment, and on / (or F1) ----
+let cardEl = null, cardT = 0;
+function controlsCard(on, secs = 0) {
+  clearTimeout(cardT);
+  if (!on || cardEl) { cardEl?.remove(); cardEl = null; if (!on) return; if (!secs) return; }
+  const k = (id) => `<kbd>${keysOf(id).map(keyName).join('</kbd><kbd>') || '—'}</kbd>`;
+  const one = (id) => `<kbd>${keyLabel(id)}</kbd>`;
+  const items = [
+    [`${one('forward')}${one('left')}${one('back')}${one('right')}`, 'Move'], [one('sprint'), 'Sprint'], [one('jump'), 'Jump / fly'],
+    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'],
+    ['<kbd>LMB</kbd>', 'Fire'], ['<kbd>RMB</kbd>', 'Aim'], [one('reload'), 'Reload'],
+    [`${one('slot1')}${one('slot2')}<kbd>Wheel</kbd>`, 'Guns'], [one('grenade'), 'Grenade (hold)'], [one('quickNade'), 'Quick grenade'],
+    [one('pickup'), 'Pick up'], [one('heal'), 'Med inject'], [`${one('peekL')}${one('peekR')}`, 'Peek'],
+    ['<kbd>MMB</kbd>', 'Mark spot'], [one('score'), 'Scores'], ['<kbd>Esc</kbd>', 'Pause'],
+  ];
+  cardEl = document.createElement('div');
+  cardEl.id = 'controlsCard';
+  cardEl.innerHTML = `<h4>Controls</h4><div class="cc-grid">${items.map(([a, b]) => `<div>${a}${b}</div>`).join('')}</div>
+    <div class="cc-foot">${one('help')} shows this again · change any key in Settings › Key bindings</div>`;
+  document.body.appendChild(cardEl);
+  if (secs) cardT = setTimeout(() => { cardEl?.classList.add('gone'); cardT = setTimeout(() => { cardEl?.remove(); cardEl = null; }, 450); }, secs * 1000);
+}
+// The key shown on the Pick up button and in the hint line, as bound.
+function keyLabels() {
+  const pk = document.querySelector('#pickBtn .pk-key');
+  if (pk) pk.textContent = keyLabel('pickup');
+  const h = document.getElementById('keysHint');
+  if (h) h.textContent = `${keyLabel('help')} controls · ${keyLabel('score')} scores · Esc pause`;
+}
+keyLabels();
+document.getElementById('keysEdit')?.addEventListener('click', () => openKeysEditor({ onClose: keyLabels }));
+document.getElementById('keysCard')?.addEventListener('click', () => { document.getElementById('settings').classList.add('hidden'); controlsCard(true, 12); });
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   // Esc on desktop releases the mouse: that pauses the game.
@@ -2202,6 +2336,7 @@ function killed(by, who, how) {
   const team = teamOn();
   if (!by || !who || (!team && by !== meCb && who !== meCb)) return;
   if (team && by !== who && by.team !== who.team) teamKills.set(by, (teamKills.get(by) ?? 0) + 1);
+  if (!team && by === meCb && who !== meCb) soloKills++;
   const row = document.createElement('div'), a = document.createElement('b'), m = document.createElement('span'), b = document.createElement('b');
   const name = (c) => (c === meCb ? 'YOU' : c.name);
   const col = (c) => (team ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : '#ff6b5a');
@@ -2969,10 +3104,10 @@ function updatePlay(dt) {
   if (hero.holstered || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground
   // Keyboard or joystick -> camera-relative move input.
   let mx = 0, my = 0;
-  if (keys.has('KeyW') || keys.has('ArrowUp')) my += 1;
-  if (keys.has('KeyS') || keys.has('ArrowDown')) my -= 1;
-  if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
+  if (held(keys, 'forward')) my += 1;
+  if (held(keys, 'back')) my -= 1;
+  if (held(keys, 'right')) mx += 1;
+  if (held(keys, 'left')) mx -= 1;
   if (mx || my) {
     const l = Math.hypot(mx, my) / 0.9; // keyboard = run; Shift sprints, Alt walks
     mx /= l; my /= l;
@@ -2982,10 +3117,10 @@ function updatePlay(dt) {
   }
   inp.moveX = mx;
   inp.moveY = my;
-  inp.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-  inp.walk = keys.has('AltLeft') || keys.has('AltRight');
-  inp.jumpHeld = keys.has('Space') || jumpTouch;
-  inp.jetHeld = keys.has('KeyF') || jetTouch;
+  inp.sprint = held(keys, 'sprint');
+  inp.walk = held(keys, 'walk');
+  inp.jumpHeld = held(keys, 'jump') || jumpTouch; // (held in the air: the jetpack flies)
+  inp.jetHeld = jetTouch;
   inp.peek = peek;
   if (bench?.running) driveBench(dt, inp);
   if (ctl.sky) updateDrop(dt);
@@ -3744,6 +3879,7 @@ function tick(dt, render = true) {
       if (t < 300) { const at = _scAt.copy(_scFrom).addScaledVector(_scDir, t), sf = gunFx.surfaceAt(at, _scDir); if (sf) scorch.mark(at, sf.normal); }
     }
     decor?.update(dt, camera, renderer);
+    updateMark();
     beamSound(paused || mode !== 'play' ? 0 : laserFx.isOn(hero.rifle) ? 1 : 0); // (the beam's hum while it's on)
     updateCannons(dt, camera, renderer); // (the energy cannons' glows, steam and sparks)
     blastMarks.update(dt);
