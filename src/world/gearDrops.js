@@ -7,6 +7,7 @@ import { fitGear, characterMeshes, headUnderHelmet } from '../player/fitprofile.
 import { useDualQuatSkinning } from '../player/dqskin.js';
 import { makeJetpack, attachJetpack } from './jetpack.js';
 import { makeInjector } from './injector.js';
+import { makeSmokeGrenade } from '../weapons/smokeGrenade.js';
 import { makeLaserGun, loadLaserGun } from './laserGun.js';
 
 export const GEAR = [
@@ -27,6 +28,7 @@ export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', 
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
   grenades: { id: 'grenades', kind: 'supply', name: 'Grenades', give: 'grenades', n: 2, model: 'grenade', size: 0.2 },
+  smokes: { id: 'smokes', kind: 'supply', name: 'Red Smoke', give: 'smokes', n: 2, model: 'smoke', size: 0.16 }, // (built in code: weapons/smokeGrenade.js)
   bandages: { id: 'bandages', kind: 'supply', name: 'Med injects', give: 'bandages', n: 2, model: 'injector', size: 0.2 }, // (built in code: world/injector.js)
 };
 const DEF = (id) => GEAR_BY_ID[id] ?? GUN_ITEMS[id] ?? SUPPLY[id];
@@ -38,6 +40,7 @@ const models = new Map();
 export function loadGear(loader, id) {
   if (!models.has(id) && id === 'laser') models.set(id, loadLaserGun(loader).then(() => makeLaserGun()));
   if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
+  if (!models.has(id) && SUPPLY[id]?.model === 'smoke') models.set(id, Promise.resolve(makeSmokeGrenade()));
   if (!models.has(id) && SUPPLY[id]?.model === 'injector') models.set(id, Promise.resolve(makeInjector()));
   if (!models.has(id) && SUPPLY[id]) { const m = SUPPLY[id].model; models.set(id, loader.loadAsync(`/models/${m}.glb`).then((g) => g.scene.getObjectByName(m) || g.scene)); }
   if (!models.has(id) && id === 'jetpack') models.set(id, Promise.resolve(makeJetpack()));

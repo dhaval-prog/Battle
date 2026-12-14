@@ -795,6 +795,31 @@ export function beamSound(level) {
   beam.gain.gain.setTargetAtTime(level * 0.45, ctx.currentTime, level ? 0.02 : 0.05);
 }
 
+// A smoke grenade pouring out (fx/redSmoke.js): a loud hiss that settles, sputters and dies away over `dur`
+// seconds; quieter and duller the further it is from the camera.
+export function smokeHiss(pos, camera, dur) {
+  if (!ctx || ctx.state !== 'running') return;
+  const dist = camera ? camera.position.distanceTo(pos) : 8, att = 1 / (1 + dist * 0.08);
+  const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0, b = 0; i < n; i++) { b = 0.6 * b + 0.4 * (Math.random() * 2 - 1); d[i] = b; } // (slightly softened noise)
+  const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+  const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 3200; bp.Q.value = 0.6;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9000 / (1 + dist * 0.05);
+  const g = ctx.createGain(), t = ctx.currentTime;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.5 * att, t + 0.06); // (the pop as it lights)
+  g.gain.exponentialRampToValueAtTime(0.24 * att, t + 0.8);
+  g.gain.setValueAtTime(0.24 * att, t + dur * 0.6);
+  g.gain.linearRampToValueAtTime(0.0001, t + dur);
+  bp.frequency.setValueAtTime(3200, t + dur * 0.6);
+  bp.frequency.linearRampToValueAtTime(1800, t + dur); // (lower as it runs out)
+  src.connect(bp).connect(lp).connect(g);
+  g.connect(master);
+  const send = ctx.createGain(); send.gain.value = 0.3; g.connect(send).connect(reverbIn);
+  src.start(t);
+  src.stop(t + dur + 0.1);
+}
+
 // The drop (world/skydrop.js): the plane's engines (a low drone, engine 0-1) and the wind rushing past
 // (wind 0-1: louder and brighter the faster you fall).
 let sky = null;

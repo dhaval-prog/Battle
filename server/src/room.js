@@ -140,6 +140,7 @@ export class Room {
       case 'st': this._state(p, msg, out); break;
       case 'shot': this._shot(p, msg, out); break;
       case 'boom': this._boom(p, msg, out); break;
+      case 'smoke': this._smoke(p, msg, out); break;
       case 'self': this._self(p, msg, out); break;
       case 'heal': this._heal(p, out); break;
       case 'respawn': this._respawn(p, out); break;
@@ -278,6 +279,16 @@ export class Room {
     if (!hit) return;
     const head = !!m.head && hit.head !== false && at.k !== POSTURE.prone;
     this._damage(q, gun.damage * (head ? HEAD_MULT : 1), p, { head, from: m.from }, out);
+  }
+
+  // A Red Smoke grenade went off: nobody is hurt, everyone else sees the smoke. (At most one every 2 s each.)
+  _smoke(p, m, out) {
+    if (!isVec(m.at) || !p.alive) return;
+    if (Math.hypot(m.at[0] - p.pos[0], m.at[2] - p.pos[2]) > 45) return; // (further than a throw goes)
+    const now = this.now();
+    if (now - (p.smokedAt ?? -1e9) < 2000) return;
+    p.smokedAt = now;
+    out.all.push({ t: 'smoke', id: p.id, at: m.at.map(r2) });
   }
 
   _boom(p, m, out) {
