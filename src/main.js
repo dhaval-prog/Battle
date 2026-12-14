@@ -6,6 +6,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
+import { CONTAINER, buildContainer } from './world/container.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
@@ -475,6 +476,8 @@ const ASCENDERS = [
   { foot: [-0.9, -1.08], dir: [0, -1], deck: 0.425, edge: 0.076, exit: 0.3 }, // the sofa along the back wall
   { foot: [-1.343, 0.47], dir: [-1, 0], deck: 0.428, edge: 0.076, exit: 0.3 }, // the sofa along the left wall
   { foot: [1.872, -1.17], dir: [1, 0], deck: 0.555, edge: 0.075, exit: 0.2 }, // the TV unit, past the TV's end
+  // the shipping container's roof, from in front of its closed end (world/container.js)
+  { foot: [CONTAINER.x / ROOM.scale, (CONTAINER.z - CONTAINER.l / 2 - 1) / ROOM.scale], dir: [0, 1], deck: CONTAINER.h / ROOM.scale, edge: 1 / ROOM.scale, exit: 1.6 / ROOM.scale },
 ];
 const ascenders = [];
 // The furniture standing on the room's floor (the two sofas, the TV unit with the TV): one box each on the
@@ -801,6 +804,8 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   });
   furniture.push(...boxes.values());
   makeFades(m, boxes);
+  // The shipping container on the floor in the front right corner (world/container.js): solid, kept clear of.
+  furniture.push(buildContainer(scene, solids));
   for (const d of ASCENDERS) {
     const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
     const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
@@ -2313,30 +2318,20 @@ function placeSkyBtn() {
   if (isTouch && r?.width) { skyBtn.style.left = r.x + r.width / 2 + 'px'; skyBtn.style.top = r.y + r.height / 2 + 'px'; }
 }
 // A new match starts with nothing: every gun, grenade and bandage is in a loot box (world/lootbox.js: two guns at
-// random, two lots of grenades, two of bandages each), LOOT_BOXES of them spread over the tile floor at least
-// BOX_GAP apart and clear of the furniture, and what was worn is back where it started.
-const LOOT_BOXES = 9, BOX_GAP = 8; // (m)
-// And one where it tells a story, to draw players into the furniture (room metres, scaled; y: a height, in room
-// metres, to look down from for its floor; yaw): on the back sofa's cushions, up the ascender.
-const STORY_BOXES = [[-1.09, -1.6, 0.6, 0]];
-const storyBoxes = () => STORY_BOXES.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y * ROOM.scale, yaw]);
-// Spots for the floor's boxes: at random, BOX_GAP apart, clear of the furniture (with room round the box), not
-// right on top of where you start or where the jetpack lies.
-function boxSpots(n) {
-  const out = [], lim = ROOM_BOUNDS - 2, jet = [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5];
-  for (let i = 0; i < n; i++) {
-    let best = null, bd = -1;
-    for (let k = 0; k < 60; k++) {
-      const x = rand(-lim, lim), z = rand(-lim, lim);
-      if (!roomFree(x, z, 2) || Math.hypot(x - jet[0], z - jet[1]) < 3 || Math.hypot(x - SPAWN.x, z - SPAWN.z) < 4) continue;
-      const d = Math.min(...out.map(([a, b]) => Math.hypot(x - a, z - b)), 99);
-      if (d >= BOX_GAP) { best = [x, z]; break; }
-      if (d > bd) { bd = d; best = [x, z]; } // (no room for the gap: the furthest from the others)
-    }
-    if (best) out.push([best[0], best[1], undefined, undefined]);
-  }
-  return out;
-}
+// random, two lots of grenades, two of bandages each), at the spots marked on the map (BOX_SPOTS), the same every
+// match, and what was worn is back where it started.
+// Each spot in room metres (scaled): x, z, a height to look down from for what it stands on (undefined: the
+// floor), and its yaw (undefined: at random). Round the floor: by the curtains, beside the back sofa's end, past
+// the TV unit's end, beside the left sofa's end, and the two front corners; up on the furniture: the back sofa's
+// cushions and the left sofa's seat (each up an ascender), and two on the TV unit (one in front of the TV, one
+// past its end).
+const BOX_SPOTS = [
+  [-0.192, -2.232, undefined, 0], [0.309, -1.305], [2.262, -1.342, undefined, 0], [-2.262, -1.056, undefined, 0],
+  [-2.232, 2.217], [2.232, 2.217],
+  [-1.09, -1.6, 0.6, 0], [-1.893, 0.784, 0.6, Math.PI / 2],
+  [2.149, -0.611, 0.75, Math.PI / 2], [2.308, 0.46, 0.75, Math.PI / 2],
+];
+const boxSpots = () => BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]);
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
   for (const g of ['tommy', 'pistol']) hero.dropGun(g);
@@ -2350,7 +2345,7 @@ function emptyHanded() {
   squadState.clear(); for (const e of enemies) e.tac = null; // (a new match: the squads plan afresh)
   gearDrops?.reset();
   lootBoxes?.clear();
-  lootBoxes?.place([...boxSpots(LOOT_BOXES), ...storyBoxes()], (x, z, y) => solids.groundAt(x, z, y));
+  lootBoxes?.place(boxSpots(), (x, z, y) => solids.groundAt(x, z, y));
 }
 const skyDropOn = () => !online && settings.skyDrop !== false;
 // A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
