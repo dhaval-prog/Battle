@@ -201,7 +201,21 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
       .catch((e) => console.warn('drop', id, e));
   }
 
-  const pickNear = () => { if (!near) return false; const it = near; near = null; button.classList.remove('show'); wear(it); return true; };
+  // The nearest item in reach (the button's), or, from the key, the nearest a little further off (reach m).
+  const pickNear = (reach = 0) => {
+    let it = near;
+    if (!it && reach) {
+      const p = hero.root.position;
+      let bd = reach * reach;
+      for (const x of items) {
+        if (!x.ground || !x.at || Math.abs(x.ground.position.y - p.y) > 1.5) continue;
+        const d = (x.at.x - p.x) ** 2 + (x.at.y - p.z) ** 2;
+        if (d < bd) { bd = d; it = x; }
+      }
+    }
+    if (!it) return false;
+    near = null; button.classList.remove('show'); wear(it); return true;
+  };
   button.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); pickNear(); });
 
   const label = button.querySelector('.pk-name'), icon = button.querySelector('.pk-ico');

@@ -151,10 +151,10 @@ const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can'
 // Walking into a wall: below `stand` of the move let through (eased at `ease`), the legs stand still; below
 // `walk`, a run slows to a walk.
 const BLOCKED = { stand: 0.15, walk: 0.5, ease: 10 };
-const STEP_UP = 0.6; // as world/solids.js
+const STEP_UP = 0.68; // as world/solids.js (the sofa stairwell's steps are 0.63 m)
 // Stairs ahead (_stairs): the floor looked at `near` and `far` m ahead; each a step up (or down) of more than `min`
 // and less than `step` m.
-const STAIR_LOOK = { near: 0.45, far: 0.9, min: 0.06, step: 0.5, hold: 0.18 };
+const STAIR_LOOK = { near: 0.5, far: 1.15, min: 0.06, step: 0.72, hold: 0.25 }; // (far: two of the sofa stairwell's 0.63 m deep steps)
 const ease = (x) => x * x * (3 - 2 * x);
 const smooth01 = (x) => ease(Math.min(1, Math.max(0, x)));
 // Along the points a, ...via, b (e 0..1, the same time for each leg).
@@ -1058,7 +1058,8 @@ export class PlayerController {
     // On a floor: up a step, down a step, or off the edge.
     if (this.grounded && this.solids) {
       const g = this.solids.ground(root.position.x, root.position.z, root.position.y);
-      if (g >= root.position.y - 0.3) root.position.y = g;
+      // (going down stairs: down each step, not a little fall off every one)
+      if (g >= root.position.y - (this._stairOn === 'down' ? STEP_UP + 0.05 : 0.3)) root.position.y = g;
       else { this.grounded = false; this.vy = 0; this._peakY = root.position.y; }
     }
     if (this._fling) { // carried on out of a window
