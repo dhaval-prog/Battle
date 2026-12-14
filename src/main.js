@@ -58,11 +58,12 @@ import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { makeLaserGun, loadLaserGun, updateCannons } from './world/laserGun.js';
 import { LaserFx } from './weapons/laserfx.js';
-import { play, jetSound, skySound, soundLog } from './fx/audio.js';
+import { play, jetSound, skySound, beamSound, soundLog } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
 import { setFlames } from './world/jetpack.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
+import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx } from './weapons/gunfx.js';
 import { createSense } from './ui/sense.js';
@@ -421,6 +422,7 @@ function toast(text, ms = 7000) {
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 500); }, ms);
 }
 const effects = new Effects(scene);
+const redSmoke = new RedSmoke(scene, effects.smoke.uniforms.map.value, { get solids() { return solids; } }); // (the Red Smoke grenade's cloud: fx/redSmoke.js)
 effects.extras.world = { get solids() { return solids; } }; // (the blast's dust ring, scorch and fragments meet the furniture)
 effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
@@ -1027,7 +1029,7 @@ Promise.all([
   });
   // The loot boxes (world/lootbox.js): put out for each match (emptyHanded); opened by whoever walks up.
   lootBoxes = createLootBoxes({ scene, solids, gearDrops, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
-  for (const id of new Set([...LOOT_BOX.guns, 'grenades', 'bandages'])) loadGear(loader, id).catch(() => {}); // (ready before the first box is opened: it fills at once)
+  for (const id of new Set([...LOOT_BOX.guns, 'grenades', 'smokes', 'bandages'])) loadGear(loader, id).catch(() => {}); // (ready before the first box is opened: it fills at once)
   if (pendingRoom) { const code = pendingRoom; pendingRoom = null; startOnline(code); } // (an invite link, or Play online pressed while loading)
   // by: who threw it (a CPU soldier's combatant, ai/enemy.js), or null (you). With friendly fire off it spares
   // the thrower's own side (never the thrower).
@@ -1047,6 +1049,12 @@ Promise.all([
     }
   };
 
+  // A Red Smoke grenade's fuse done: red smoke pours out of the canister (no harm done). Online, everyone sees it.
+  grenades.onSmoke = (at, can, by = null) => {
+    redSmoke.start(at, can, camera);
+    if (online && !by) { roundCm(at); online.send({ t: 'smoke', at: at.toArray() }); }
+  };
+
   // Grenade throw: rifle to the left hand, grenade in the right, let go at the top of the swing.
   // (With the rifle on the back it comes to the hands first; with no rifle the right hand just throws.)
   ctl.onGrenadeStart = () => {
@@ -1056,7 +1064,7 @@ Promise.all([
     hero.rifleTo('left');
   };
   ctl.onGrenadeGrab = () => {
-    heldGrenade = grenades.makeMesh();
+    heldGrenade = grenades.makeMesh(gren.kind);
     hero.holdInRightHand(heldGrenade);
   };
   ctl.onGrenadeRelease = () => {
@@ -1065,8 +1073,8 @@ Promise.all([
     if (!gren.thrown) throwVelocity(gren.vel);
     const from = hero.root.localToWorld(hero.throwOrigin.clone());
     // The fuse has been burning since the pin came out.
-    grenades.throw(heldGrenade, gren.vel, { fuse: Math.max(0.3, GREN_MAX - gren.cook), from });
-    vitals.grenades = Math.max(0, vitals.grenades - 1);
+    grenades.throw(heldGrenade, gren.vel, { fuse: Math.max(0.3, GREN_MAX - gren.cook), from, kind: gren.kind });
+    vitals[NADE[gren.kind]] = Math.max(0, vitals[NADE[gren.kind]] - 1);
     gren.thrown = false;
     gren.active = false;
     heldGrenade = null;
@@ -1251,6 +1259,7 @@ addEventListener('keydown', (e) => {
   if (!keys.has(e.code) && press[e.code]) ctl.input[press[e.code]] = true;
   if (!keys.has(e.code) && e.code === 'KeyG') grenadeDown(); // hold G to aim, let go to throw
   if (!keys.has(e.code) && e.code === 'KeyH') toggleHeal();
+  if (!keys.has(e.code) && e.code === 'KeyB' && mode === 'play') nadeSwitch(); // frag <-> Red Smoke
   if (!keys.has(e.code) && e.code === 'KeyN') ctl.input.dodge = 'roll'; // roll the way you're moving
   if (!keys.has(e.code) && e.code === 'KeyV') swapSight();
   if (!keys.has(e.code) && e.code === 'KeyT') switchShoulder();
@@ -1592,7 +1601,8 @@ for (const el of document.querySelectorAll('#inv .slot')) {
     if (!ctl || ctl.dead || paused || mode !== 'play') return;
     lastButtonTouch = performance.now();
     if (k === 'heal') toggleHeal();
-    else if (k !== 'grenade' && !slotTap(+k)) return;
+    else if (k === 'grenade') { if (!nadeSwitch()) return; }
+    else if (!slotTap(+k)) return;
     el.classList.remove('tapped'); void el.offsetWidth; el.classList.add('tapped');
     buzz(10);
   };
@@ -1617,7 +1627,7 @@ for (const el of document.querySelectorAll('#inv .slot')) {
 function dropSlot(k) {
   if (!ctl || ctl.dead || paused || mode !== 'play' || !gearDrops || ctl.busy || ctl.reloading || gren.active) return false;
   if (k === 'grenade' || k === 'heal') {
-    const give = k === 'grenade' ? 'grenades' : 'bandages', n = vitals[give];
+    const give = k === 'grenade' ? NADE[nadeKind] : 'bandages', n = vitals[give];
     if (!n) return false;
     if (k === 'heal' && ctl.healing) toggleHeal();
     vitals[give] = 0;
@@ -1658,7 +1668,21 @@ cancelBtn.addEventListener('mousedown', (e) => { e.stopPropagation(); grenadeUp(
 const GREN_LONG = 0.3; // s before a press counts as a long press
 const GREN_MAX = 5; // s of fuse from pulling the pin
 const GREN_SPEED = 16; // m/s
-const gren = { active: false, down: false, aiming: false, thrown: false, t: 0, cook: 0, vel: new THREE.Vector3() };
+const gren = { active: false, down: false, aiming: false, thrown: false, t: 0, cook: 0, kind: 'frag', vel: new THREE.Vector3() };
+// Two kinds share the grenade button: frag grenades and Red Smoke (weapons/smokeGrenade.js, fx/redSmoke.js).
+// Tapping the grenade slot (or B) switches between them; with none of one kind left, the other is picked.
+const NADE = { frag: 'grenades', smoke: 'smokes' }; // kind -> its count in vitals
+let nadeKind = 'frag';
+const nadeLeft = (k = nadeKind) => vitals[NADE[k]] ?? 0;
+const otherNade = () => (nadeKind === 'frag' ? 'smoke' : 'frag');
+function nadeSwitch() {
+  if (gren.active || nadeLeft(otherNade()) <= 0) return false;
+  nadeKind = otherNade();
+  toast(nadeKind === 'smoke' ? 'Red Smoke' : 'Frag grenade', 1200);
+  return true;
+}
+// (run each frame: none of the chosen kind left, the other is picked)
+function nadeAuto() { if (!gren.active && nadeLeft() <= 0 && nadeLeft(otherNade()) > 0) nadeKind = otherNade(); }
 const trajectory = new Trajectory(scene);
 const arcPts = [];
 const timerEl = document.getElementById('grenadeTimer');
@@ -1692,9 +1716,10 @@ function showAimUi(on) {
   document.body.classList.toggle('grenade-aim', on);
 }
 function grenadeDown() {
-  if (mode !== 'play' || !ctl || gren.down || ctl.dead || vitals.grenades <= 0) return false;
+  nadeAuto();
+  if (mode !== 'play' || !ctl || gren.down || ctl.dead || nadeLeft() <= 0) return false;
   if (!ctl.startGrenade()) return false;
-  Object.assign(gren, { active: true, down: true, aiming: false, thrown: false, t: 0, cook: 0 });
+  Object.assign(gren, { active: true, down: true, aiming: false, thrown: false, t: 0, cook: 0, kind: nadeKind });
   ctl.input.grenadeHeld = true;
   return true;
 }
@@ -1712,7 +1737,8 @@ function updateGrenadeAim(dt) {
   if (!gren.active) return;
   if (!ctl._toss) { Object.assign(gren, { active: false, down: false }); showAimUi(false); return; } // interrupted
   gren.cook += dt;
-  if (gren.cook >= GREN_MAX) { blowUpInHand(); return; }
+  if (gren.cook >= GREN_MAX && gren.kind !== 'smoke') { blowUpInHand(); return; }
+  if (gren.cook >= GREN_MAX && gren.down) { grenadeUp(false); return; } // (a smoke held too long: thrown as it is)
   if (!gren.down) return;
   gren.t += dt;
   if (!gren.aiming && gren.t >= GREN_LONG) showAimUi(true);
@@ -2377,7 +2403,8 @@ function emptyHanded() {
   inv.s = [null, null]; inv.a = null;
   hero.setBackCarried(false);
   vitals.reset();
-  vitals.grenades = vitals.bandages = 0;
+  vitals.grenades = vitals.bandages = vitals.smokes = 0;
+  redSmoke.clear();
   blastMarks.clear(); // (the furniture as new for the next match)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
@@ -3058,11 +3085,13 @@ function updatePlay(dt) {
   if (gearDrops?.worn.jetpack && ctl.fuel <= 0 && !ctl.dead) { gearDrops.discard('jetpack'); toast('Jetpack empty', 2000); }
   // (the jetpack taken off some other way: its slot is free)
   if (!gearDrops?.worn.jetpack) { const j = inv.s.indexOf('jet'); if (j >= 0) inv.s[j] = null; }
+  nadeAuto();
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
     reloadP: ctl.reloading === 'prone_reloading' ? Math.min(1, hero.actions.prone_reloading.time / hero.clips.prone_reloading.duration) : ctl.reloading && up ? Math.min(1, up.action.time / up.action.getClip().duration) : null,
     cook: gren.active && !gren.thrown ? Math.max(0, GREN_MAX - gren.cook) : null,
+    nade: { kind: nadeKind, n: nadeLeft() },
     aimOn: inp.aim,
     crouchOn: ctl.crouched,
     proneOn: ctl.prone,
@@ -3086,7 +3115,7 @@ const GUNS = {
   pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, plasma: true },
   // Laser machine gun: heavy, a fast stream of red bolts with a zap each, little climb (its weight), a low hum
   // of a shake while it fires (weapons/laserfx.js, world/laserGun.js).
-  laser: { interval: GUN.laser.interval, climb: 0.7, kick: 0.6, sound: 'laser', rate: 1, volume: 0.6, low: 15, damage: GUN.laser.damage, plasma: true, laser: true, shake: 0.05 },
+  laser: { interval: GUN.laser.interval, climb: 0.12, kick: 0.1, sound: 'laser', rate: 1.15, volume: 0.45, low: 15, damage: GUN.laser.damage, plasma: true, laser: true, shake: 0.012 }, // (a beam: hardly any kick, a zap as it switches on, then its hum)
 };
 const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', laser: 'Energy Cannon' };
 const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.tommy;
@@ -3140,7 +3169,8 @@ function fire(inp) {
     hitMark(1, { head, kill });
   }
   gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: !G.laser, plasma: !!G.plasma, laser: !!G.laser, body: !!eh, onLand });
-  if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t);
+  const beamOn = G.laser && laserFx.isOn(hero.rifle); // (the beam's already on: its hum, not a new zap)
+  if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t, { local: true });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
     const v = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
@@ -3149,7 +3179,7 @@ function fire(inp) {
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
   if (G.buzz) buzz(G.buzz);
-  play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate, pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
+  if (!beamOn) play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate, pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
   const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb;
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
@@ -3367,11 +3397,13 @@ function netMessage(m) {
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
       gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma, smoke: false, plasma: !!G.plasma, laser: !!G.laser });
+      const beamOn = G.laser && laserFx.isOn(r.c.rifle);
       if (G.laser) laserFx.shot(r.c.rifle, r.c.muzzle, dir, m.end);
-      play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
+      if (!beamOn) play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
     case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); blastMarks.blast(at); break; }
+    case 'smoke': redSmoke.start(new THREE.Vector3(...m.at), null, camera); break; // (someone's Red Smoke)
     case 'spawn': if (m.id === me) { placeAt(m.spawn); if (mode === 'play') startDrop(); } break; // (back by plane)
     case 'fix': hero.root.position.set(...m.p); ctl.vy = 0; break;
     case 'hp': vitals.hp = m.hp; break;
@@ -3614,10 +3646,12 @@ function tick(dt, render = true) {
     shards.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
     laserFx.update(dt, camera);
+    beamSound(paused || mode !== 'play' ? 0 : laserFx.isOn(hero.rifle) ? 1 : 0); // (the beam's hum while it's on)
     updateCannons(dt, camera, renderer); // (the energy cannons' glows, steam and sparks)
     blastMarks.update(dt);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
+    redSmoke.update(dt, camera);
     for (const f of flags) f.update(dt);
     for (const a of ascenders) a.rig.update(dt); // (the cables: hanging, swinging, held)
     // On an ascender the camera swings round behind the rider, on the room's side of the cable, looking a
@@ -3699,4 +3733,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { blastMarks, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

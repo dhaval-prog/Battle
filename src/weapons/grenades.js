@@ -2,6 +2,8 @@
 // bounce and roll on the ground (and off house walls and floors), then explode when the fuse runs out.
 // predict() runs exactly the same physics to draw the aiming arc.
 import * as THREE from 'three';
+import { makeSmokeGrenade } from './smokeGrenade.js';
+import { RED_SMOKE } from '../fx/redSmoke.js';
 
 export const GRAVITY = 9.81;
 const DRAG = 0.04; // per second, light air resistance
@@ -78,8 +80,13 @@ export class Grenades {
     this.live = [];
   }
 
-  // A grenade object to hold in a hand (simple ball if no model loaded).
-  makeMesh() {
+  // A grenade object to hold in a hand (simple ball if no model loaded). kind: 'frag' or 'smoke' (Red Smoke).
+  makeMesh(kind = 'frag') {
+    if (kind === 'smoke') {
+      const g = makeSmokeGrenade();
+      g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      return g;
+    }
     if (this.model) {
       const g = this.model.clone();
       g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
@@ -93,7 +100,9 @@ export class Grenades {
   // Take `mesh` (currently in a hand) and launch it. `from` overrides the
   // start point (so it follows the previewed arc exactly).
   // `by`: who threw it, handed on to onExplode(at, by) (null: the player).
-  throw(mesh, velocity, { fuse = FUSE, from = null, by = null } = {}) {
+  // kind 'smoke': when the fuse runs out it doesn't explode, it starts pouring red smoke (onSmoke(at, mesh, by)),
+  // still rolling, and the empty canister goes a little after the smoke stops.
+  throw(mesh, velocity, { fuse = FUSE, from = null, by = null, kind = 'frag' } = {}) {
     this.scene.attach(mesh); // keep its world position/rotation
     if (from) mesh.position.copy(from);
     this.live.push({
@@ -103,6 +112,8 @@ export class Grenades {
       spin: new THREE.Vector3(8 + Math.random() * 6, Math.random() * 4, Math.random() * 4),
       fuse,
       by,
+      kind,
+      lit: false,
       acc: 0,
     });
   }
@@ -124,7 +135,10 @@ export class Grenades {
     for (let i = this.live.length - 1; i >= 0; i--) {
       const g = this.live[i];
       g.fuse -= dt;
-      if (g.fuse <= 0) {
+      if (g.kind === 'smoke' && g.fuse <= 0) {
+        if (!g.lit) { g.lit = true; this.onSmoke?.(g.pos.clone().setY(Math.max(g.pos.y, 0.05)), g.mesh, g.by); }
+        if (g.fuse < -(RED_SMOKE.burn + 4)) { this.scene.remove(g.mesh); this.live.splice(i, 1); continue; }
+      } else if (g.fuse <= 0) {
         this.scene.remove(g.mesh);
         const at = g.pos.clone().setY(Math.max(g.pos.y, 0.05));
         this.effects.explode(at, camera);
@@ -137,6 +151,7 @@ export class Grenades {
         g.acc -= STEP;
         stepBody(g, STEP);
       }
+      if (g.kind === 'smoke' && g.vel.lengthSq() < 0.04) g.spin.multiplyScalar(Math.exp(-4 * dt)); // (lying still: it stops turning)
       g.mesh.rotation.x += g.spin.x * dt;
       g.mesh.rotation.y += g.spin.y * dt;
       g.mesh.rotation.z += g.spin.z * dt;

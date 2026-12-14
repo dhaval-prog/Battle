@@ -53,6 +53,7 @@ export function createHud() {
   let healGlowT = 0; // s the green shimmer stays on
   let lostHp = MAX_HP; // the red "just lost" part, drains after a moment
   let lostWait = 0, flashT = 0, glow = 0;
+  let nadeShown = 'frag';
   const last = {};
   const text = (sel, v) => {
     if (last[sel] === v) return;
@@ -105,7 +106,16 @@ export function createHud() {
 
       text('[data-mag]', String(v.mag));
       text('[data-reserve]', `/${v.reserve}`);
-      text('[data-gcount]', String(v.grenades));
+      const nade = s.nade ?? { kind: 'frag', n: v.grenades };
+      text('[data-gcount]', String(nade.n));
+      // The grenade button and slot show the kind picked (frag or Red Smoke).
+      if (nade.kind !== nadeShown) {
+        nadeShown = nade.kind;
+        const src = nade.kind === 'smoke' ? '/icons/red-smoke.svg' : '/icons/grenade.png';
+        qa('.gren-img, #inv .slot.nade .art').forEach((e) => { e.src = src; });
+        grenBtn.classList.toggle('smoke', nade.kind === 'smoke');
+        slots.grenade?.classList.toggle('smoke', nade.kind === 'smoke');
+      }
       text('[data-bcount]', String(v.bandages));
       ammoHud.classList.toggle('empty', v.mag === 0);
       if (arc) {
@@ -120,7 +130,7 @@ export function createHud() {
       reloadBtn.classList.toggle('low', v.mag > 0 && v.mag <= (v.magSize ?? MAG) * 0.3);
       reloadBtn.classList.toggle('empty', v.mag === 0);
       reloadBtn.classList.toggle('used-up', v.reserve === 0 && s.reloadP == null);
-      grenBtn.classList.toggle('used-up', v.grenades === 0 && s.cook == null);
+      grenBtn.classList.toggle('used-up', nade.n === 0 && s.cook == null);
       healBtn.classList.toggle('used-up', v.bandages === 0 || (v.hp >= MAX_HP && s.healP == null));
 
       // Progress rings and the grenade countdown on the buttons.
@@ -157,7 +167,7 @@ export function createHud() {
           el.classList.toggle('dry', !!a && a.mag + a.reserve === 0);
           el.classList.toggle('low', !!a && 's' + i === v.key && v.mag > 0 && v.mag <= v.magSize * 0.3);
         }
-        slots.grenade.classList.toggle('dry', v.grenades === 0);
+        slots.grenade.classList.toggle('dry', nade.n === 0);
         slots.grenade.classList.toggle('sel', s.cook != null);
         slots.heal.classList.toggle('dry', v.bandages === 0);
         slots.heal.classList.toggle('sel', s.healP != null);

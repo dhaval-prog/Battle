@@ -1,4 +1,4 @@
-// Loot boxes: a crate on the floor with two guns, two lots of grenades and two of bandages inside, chosen at
+// Loot boxes: a crate on the floor with two guns, grenades, Red Smoke and two lots of bandages inside, chosen at
 // random (the guns from every gun in the game, so a box can hold two Thompsons, two pistols or one of each).
 // It's made in code (a dark green box with steel corners, a hinged lid and a glowing band round it, so it reads
 // as loot from across the room). Anyone walking up to it (you or a CPU soldier) opens it: the lid swings back
@@ -16,10 +16,10 @@ export const LOOT_BOX = {
   guns: ['tommy', 'pistol', 'laser'], // every gun there is (world/gearDrops.js GUN_ITEMS)
   wall: 0.05, // m: the sides' thickness
 };
-// What a box holds: two guns at random, two lots of grenades, two of bandages.
+// What a box holds: two guns at random, a lot of grenades, a lot of Red Smoke, two of bandages.
 export function boxContents(rnd = Math.random) {
   const g = LOOT_BOX.guns, gun = () => g[Math.floor(rnd() * g.length) % g.length];
-  return [gun(), gun(), 'grenades', 'grenades', 'bandages', 'bandages'];
+  return [gun(), gun(), 'grenades', 'smokes', 'bandages', 'bandages'];
 }
 // Where each of the six lies inside, in the box's own frame (x along its length, z across), and which way.
 const SLOTS = [[-0.17, -0.13, 'gun'], [-0.17, 0.13, 'gun'], [0.36, -0.14], [0.36, 0.14], [0.53, -0.14], [0.53, 0.14]];
@@ -128,9 +128,9 @@ export function createLootBoxes({ scene, solids, gearDrops, onOpen = () => {} })
       }
     },
     openBox(b) { if (b.opened) return; b.opened = true; fill(b); onOpen(b); },
-    // What's left in a box: { tommy, pistol, laser, grenades, bandages } (counts).
+    // What's left in a box: { tommy, pistol, laser, grenades, smokes, bandages } (counts).
     stock(b) {
-      const s = { tommy: 0, pistol: 0, laser: 0, grenades: 0, bandages: 0 };
+      const s = { tommy: 0, pistol: 0, laser: 0, grenades: 0, smokes: 0, bandages: 0 };
       for (const c of b.contents) if (left(c)) s[c.id]++;
       return s;
     },

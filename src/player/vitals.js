@@ -23,6 +23,7 @@ export class Vitals {
     this.cash = 4000;
     this.bandages = 5;
     this.grenades = 4;
+    this.smokes = 2; // Red Smoke grenades
     this.gun = 'tommy'; // the gun whose rounds mag/reserve are
     this.key = 's0'; // and its inventory slot ('s0' / 's1'); the other slot's rounds wait in `stash`
     this.magSize = MAG;

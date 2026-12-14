@@ -506,7 +506,8 @@ body.touch #inv .slot .key { display: none; }
 #inv .slot.jet.jlow .jfuel .fuel { stroke: #e53935; filter: drop-shadow(0 0 2px rgba(229,57,53,.8)); }
 #inv .slot.tapped { animation: slotTap .18s ease-out; }
 @keyframes slotTap { 50% { transform: translateY(-2px) scale(.92); } }
-#inv .slot.nade { cursor: default; }
+#inv .slot.nade { cursor: pointer; } /* (a tap switches frag <-> Red Smoke) */
+#inv .slot.nade.smoke .n, .act.grenade.smoke .badge { color: #ff8a8a; }
 /* The health bar steps down to make room. */
 .vitals { bottom: calc(5px + env(safe-area-inset-bottom)); }
 body.ads #inv { opacity: .55; }

@@ -273,3 +273,15 @@ test('match: the owner Ready starts it (2+ players), kills count, it ends on tim
   assert.ok(r.match);
   assert.equal(r.leave(c.player.id).find((m) => m.t === 'over').why, 'alone');
 });
+
+test('room: a Red Smoke is passed on to everyone else, hurts nobody, at most one every 2 s', () => {
+  const r = room(), a = r.join().player, b = r.join().player;
+  put(r, a.id, 0, 0); put(r, b.id, 3, 0);
+  const out = r.receive(a.id, { t: 'smoke', at: [1.5, 0.05, 0] });
+  assert.ok(out.all.some((m) => m.t === 'smoke' && m.id === a.id && m.at[0] === 1.5));
+  assert.ok(a.hp === 100 && b.hp === 100);
+  assert.equal(r.receive(a.id, { t: 'smoke', at: [1, 0, 0] }).all.length, 0); // too soon
+  assert.equal(r.receive(b.id, { t: 'smoke', at: [400, 0, 0] }).all.length, 0); // out of reach
+  r.tick(2100);
+  assert.equal(r.receive(a.id, { t: 'smoke', at: [1, 0, 0] }).all.length, 1);
+});
