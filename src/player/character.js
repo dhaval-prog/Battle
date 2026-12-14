@@ -13,6 +13,8 @@ import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
 import { GUN_STYLE } from '../fx/style.js';
 import { makeInjector, setDose, INJECTOR } from '../world/injector.js';
+import { createHealAura } from '../fx/healAura.js';
+import { makeLaserGun } from '../world/laserGun.js';
 import { flashLights } from '../fx/flashlights.js';
 import { PRONE_TOSS } from './prone.js';
 import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
@@ -222,6 +224,7 @@ const BAND = {
 const _b1 = new THREE.Vector3(), _b2 = new THREE.Vector3(), _b3 = new THREE.Vector3(), _b4 = new THREE.Vector3(), _b5 = new THREE.Vector3();
 const _b6 = new THREE.Vector3(), _b7 = new THREE.Vector3(), _b8 = new THREE.Vector3(), _b9 = new THREE.Vector3();
 const _bq = new THREE.Vector3(), _bx = new THREE.Vector3(), _by = new THREE.Vector3(), _bz = new THREE.Vector3(), _bw = new THREE.Vector3(), _bv = new THREE.Vector3(), _bu = new THREE.Vector3(), _bt = new THREE.Vector3(), _bs = new THREE.Vector3();
+let _dropMat = null, _dropGeo = null;
 const _bm = new THREE.Matrix4(), _qi = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion(), _qd = new THREE.Quaternion(), _qe = new THREE.Quaternion();
 const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
@@ -355,6 +358,8 @@ export class Character {
     if (gun && scope4x) this._attachScope4x(scope4x);
     this._setupInject();
     this.setBackGun(pistol);
+    this._guns = { [this.rifle.userData.gun]: this.rifle }; // every gun's model by kind (gunObj)
+    if (this.backGun?.children.length) this._guns[this.backGun.userData.gun] = this.backGun;
     this._measureHang();
     this._measureThrow();
     // High graphics: sharp textures at glancing angles (cloth).
@@ -365,6 +370,7 @@ export class Character {
       });
     }
     if (style === 'cartoon' || style === 'outline') cartoon(this.root, { cel: style === 'cartoon' });
+    if (style === 'cartoon' || style === 'outline') this.cartoonGun = (g) => cartoon(g, { cel: style === 'cartoon', keep: /^glow/ });
     if (pants) tintPants(this.root, pants); // (opts.pants: player/pants.js)
     // Hair, lashes and other cut-out cards: soft edges instead of stair-steps (where the picture is
     // smoothed with several samples a pixel, which is most of the time; elsewhere it changes nothing).
@@ -1440,6 +1446,11 @@ export class Character {
   }
 
   muzzleFlash() {
+    if (this.rifle.userData.gun === 'laser') { // (no flame: the gun lights up red and blue, weapons/laserfx.js)
+      this.rifle.userData.heat = 1;
+      this.recoil = Math.min(1.4, this.recoil + 0.8);
+      return;
+    }
     const first = (this._sinceFlash ?? 9) > 0.25;
     this._sinceFlash = 0;
     this.flashTime = FLASH_TIME;
@@ -1568,6 +1579,7 @@ export class Character {
     this.rifleHand = 'sling';
     this._band = { t: 0, dur, abortT: -1, hissed: false, legR: null, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
     setDose(this.injector, 1);
+    this._aura ??= createHealAura(this); // (made the first time it's needed)
   }
   // Stopped part way (fire pressed, cancelled, hit): the injector goes back, the gun comes back quickly.
   cancelInject() {
@@ -1582,6 +1594,15 @@ export class Character {
 
   _updateInject(dt) {
     this._updateSpent(dt);
+    this._updateDrops(dt);
+    // The green glow: up while the medicine goes in, then fading.
+    if (this._aura) {
+      const b = this._band, A = INJ.at;
+      const want = b && b.abortT < 0 && b.t >= A.in * b.dur && b.t < (A.out + 0.12) * b.dur ? 1 : 0;
+      const k = this._aura.level;
+      this._aura.set(want > k ? Math.min(1, k + dt / 0.15) : Math.max(0, k - dt / 0.7));
+      this._aura.update(dt);
+    }
     if (!this._band) return;
     const b = this._band;
     b.t += dt;
@@ -1650,6 +1671,13 @@ export class Character {
       setDose(this.injector, 1 - ss(at('in'), at('out') - 0.04 * D, T));
     }
     this.injector.visible = holding;
+    // Drops of medicine: a squirt off the needle as it's readied, and drips off it when it comes out.
+    if (holding) {
+      const tipW = () => this.injector.localToWorld(_bs.copy(INJECTOR.tip));
+      if (T > at('grab') + 0.05 * D && !b.primed) { b.primed = true; for (let i = 0; i < 2; i++) this._drop(tipW(), 0.25 + i * 0.12); }
+      if (T > at('pull') && (b.drips ?? 0) < 3 && T > at('pull') + (b.drips ?? 0) * 0.025 * D) { b.drips = (b.drips ?? 0) + 1; this._drop(tipW(), 0.02); }
+    }
+    if (!aborting && T > at('out') && !b.bled) { b.bled = true; this._drop(skin.clone(), 0.05); }
     if (!aborting && !b.hissed && T >= at('in')) { b.hissed = true; this.onInject?.(); }
     // Flicked away: it leaves the hand and falls.
     if (!aborting && !b.tossed && T >= at('toss')) {
@@ -1683,6 +1711,39 @@ export class Character {
     ray.far = 0.6;
     const hit = ray.intersectObjects(this._skinMeshes, false)[0];
     return hit ? THREE.MathUtils.clamp(0.6 - hit.distance, 0.03, 0.3) : null;
+  }
+
+  // A drop of medicine from `at` (world), thrown a little (speed, m/s, mostly forward and up): it falls
+  // to the floor under the character, stretching as it goes, and is gone.
+  _drop(at, speed) {
+    this._drops ??= [];
+    if (this._drops.length > 12) return;
+    let top = this.model;
+    while (top.parent) top = top.parent;
+    _dropMat ??= new THREE.MeshStandardMaterial({ color: 0x0bbf6e, emissive: 0x08a35d, emissiveIntensity: 0.7, roughness: 0.1, transparent: true, opacity: 0.9 });
+    _dropGeo ??= new THREE.SphereGeometry(0.013, 8, 6);
+    const m = new THREE.Mesh(_dropGeo, _dropMat);
+    m.position.copy(at);
+    top.add(m);
+    const fwd = _bt.set(0, 0, 1).transformDirection(this.model.matrixWorld);
+    const v = new THREE.Vector3((Math.random() - 0.5) * 0.3, 0.6, 0).addScaledVector(fwd, 1).multiplyScalar(speed);
+    this._drops.push({ m, v, floor: this.model.getWorldPosition(_bs).y + 0.004, t: 0 });
+  }
+  _updateDrops(dt) {
+    const d = this._drops;
+    if (!d) return;
+    for (let i = d.length - 1; i >= 0; i--) {
+      const x = d[i];
+      x.t += dt;
+      if (x.m.position.y > x.floor) {
+        x.v.y -= 9.8 * dt;
+        x.m.position.addScaledVector(x.v, dt);
+        const s = Math.min(2.2, 1 + Math.abs(x.v.y) * 0.4); // (stretched as it falls)
+        x.m.scale.set(1 / Math.sqrt(s), s, 1 / Math.sqrt(s));
+        if (x.m.position.y <= x.floor) { x.m.position.y = x.floor; x.m.scale.set(2.2, 0.2, 2.2); x.landed = x.t; } // a splat
+      }
+      if (x.landed != null && x.t - x.landed > 1.5 || x.t > 4) { x.m.removeFromParent(); d.splice(i, 1); }
+    }
   }
 
   // The used injector, thrown from the hand: a copy falls, spinning, onto the floor under the character
@@ -1798,6 +1859,56 @@ export class Character {
     this._poseBackGun();
     return this.holster(false); // draw it from the back
   }
+  // ---- more kinds of gun than the two models: the laser gun ------------------------------------
+  // Each kind of gun has one model (made the first time it's needed); the hands' place (this.rifle) and the
+  // back's (this.backGun) each take whichever the inventory needs. gunObj(kind): that model (null if none).
+  gunObj(kind) {
+    if (this._guns?.[kind]) return this._guns[kind];
+    if (kind !== 'laser' || !this.bones.Spine2) return null;
+    const g = new THREE.Group(); // its frame: grip at the origin, barrel +Z, top +Y (as the rifle)
+    const m = makeLaserGun();
+    m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    g.add(m);
+    for (const n of ['muzzle']) { const mk = new THREE.Object3D(); mk.name = n; mk.position.copy(m.getObjectByName(n).position); g.add(mk); }
+    m.getObjectByName('muzzle').name = 'muzzle-mark'; // (the group's own is the one used)
+    g.userData.gun = 'laser';
+    g.userData.gripL = m.getObjectByName('gripL').position.clone();
+    g.userData.eye = m.getObjectByName('eye').position.clone();
+    g.userData.model = m;
+    g.visible = false;
+    this.bones.Spine2.add(g);
+    if (this.cartoonGun) this.cartoonGun(g); // (the same look as the rest: main.js)
+    this._guns.laser = g;
+    return g;
+  }
+  // Puts the model of `kind` in the hands' place ('hand': only with the hands' gun on the ground, it
+  // then comes back with setRifleCarried) or the back's ('back'). False if it can't.
+  setGunKind(where, kind) {
+    const obj = this.gunObj(kind);
+    if (!obj) return false;
+    if (where === 'hand') {
+      if (this.rifle === obj) return true;
+      if (!this.rifleGone || this._band || this._hol || this.backGun === obj) return false;
+      this.rifle.visible = false;
+      this.model.updateMatrixWorld(true);
+      if (obj.parent !== this.bones.Spine2) this.bones.Spine2.attach(obj);
+      this.rifle = obj;
+      obj.visible = false;
+      this.rifleHand = 'holster';
+      this._useGun();
+      return true;
+    }
+    if (this.backGun === obj) return true;
+    if (this.rifle === obj) return false;
+    if (this.backGun) this.backGun.visible = false;
+    this.model.updateMatrixWorld(true);
+    if (obj.parent !== this.bones.Spine2) this.bones.Spine2.attach(obj);
+    this.backGun = obj;
+    this._stow = null;
+    this._poseBackGun();
+    return true;
+  }
+
   // Muzzle flash, left hand and sight line follow the gun in the hands.
   _useGun() {
     const r = this.rifle;

@@ -55,6 +55,8 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
+import { makeLaserGun } from './world/laserGun.js';
+import { LaserFx } from './weapons/laserfx.js';
 import { play, jetSound, skySound, soundLog } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
@@ -420,6 +422,7 @@ function toast(text, ms = 7000) {
 const effects = new Effects(scene);
 effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
+const laserFx = new LaserFx(scene); // (the laser gun's bolts)
 // What a bullet hit, for its hit (fx/impacts.js): the face's normal (towards the shooter) and the surface:
 // the sofas' fabric, the TV unit's wood, the floor or a wall.
 const _sfFrom = new THREE.Vector3();
@@ -2266,17 +2269,20 @@ const handsEmpty = () => (hero.holstered && !hero.rifleGone) || (hero.rifleGone 
 // the other, carried (and hidden: put away) when the other slot holds the other kind of gun. A second gun of the
 // same kind needs no model of its own (it's put away): changing to it only changes the rounds (vitals, per slot).
 const inv = { s: ['tommy', 'pistol'], a: 0 };
-const isGun = (x) => x === 'tommy' || x === 'pistol';
+const isGun = (x) => x === 'tommy' || x === 'pistol' || x === 'laser';
 const busyHands = () => !ctl || ctl.dead || ctl.busy || ctl.reloading || ctl.healing || gren.active;
 // The body's second gun carried or not, to match the slots.
 function invSync() {
   const a = inv.a, o = a === null ? null : 1 - a;
-  hero.setBackCarried(a !== null && isGun(inv.s[o]) && inv.s[o] !== inv.s[a]);
+  const want = a !== null && isGun(inv.s[o]) && inv.s[o] !== inv.s[a];
+  if (want && hero.backGun?.userData.gun !== inv.s[o]) hero.setGunKind('back', inv.s[o]); // (its model onto the back)
+  hero.setBackCarried(want);
 }
 // With the hands' slot empty, the gun of slot i into the hands (from the back, or straight in).
 function gunIn(i) {
   const g = inv.s[i];
   if (!isGun(g) || inv.a !== null) return false;
+  if (hero.rifle.userData.gun !== g && hero.backGun?.userData.gun !== g) hero.setGunKind('hand', g); // (neither model is that gun: the hands' takes it)
   if (hero.rifle.userData.gun === g) { if (!hero.setRifleCarried(true)) return false; }
   else { hero.setBackCarried(true); if (!hero.swapGuns()) { hero.setBackCarried(false); return false; } }
   inv.a = i;
@@ -2360,7 +2366,7 @@ const BOX_SPOTS = [
 const boxSpots = () => BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]);
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
-  for (const g of ['tommy', 'pistol']) hero.dropGun(g);
+  for (const g of ['tommy', 'pistol', 'laser']) hero.dropGun(g);
   hero.rifleHand = 'holster';
   inv.s = [null, null]; inv.a = null;
   hero.setBackCarried(false);
@@ -2500,7 +2506,7 @@ const SIGHTS = {
   iron: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
 };
 // The sight in use: the Thompson's red dot or 4x, or the pistol's own sights.
-const viewSight = () => (hero?.rifle.userData.gun === 'pistol' ? 'iron' : sight);
+const viewSight = () => (hero?.rifle.userData.gun === 'pistol' || hero?.rifle.userData.gun === 'laser' ? 'iron' : sight); // (the laser gun: the sights on its handle)
 
 // ---- aiming through the sight ----------------------------------------------------------------
 // ads: 0 = normal camera, 1 = looking through the red dot (eased). The camera
@@ -3019,7 +3025,7 @@ function updatePlay(dt) {
   updateGrenadeAim(dt);
   const up = hero.upper;
   // The Change gun button names the gun it changes to.
-  const swapTo = hero.backGun?.userData.gun === 'pistol' ? 'Pistol' : 'Thompson';
+  const swapTo = GUN_NAME[hero.backGun?.userData.gun] ?? 'Thompson';
   if (swapLbl && swapLbl.textContent !== swapTo) swapLbl.textContent = swapTo;
   gearDrops?.update(vitals.hp <= 0);
   if (lootBoxes) { // (opened by whoever walks up: you, a CPU soldier)
@@ -3071,7 +3077,11 @@ const GUNS = {
   tommy: { interval: GUN.tommy.interval, climb: 1.15, kick: 1.1, sound: 'gun', rate: 1, volume: 0.85, low: 12, damage: GUN.tommy.damage },
   // Plasma pistol: a bright, sharp bolt, a hard kick in one hand.
   pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, plasma: true },
+  // Laser machine gun: heavy, a fast stream of red bolts with a zap each, little climb (its weight), a low hum
+  // of a shake while it fires (weapons/laserfx.js, world/laserGun.js).
+  laser: { interval: GUN.laser.interval, climb: 0.7, kick: 0.6, sound: 'laser', rate: 1, volume: 0.6, low: 15, damage: GUN.laser.damage, plasma: true, laser: true, shake: 0.05 },
 };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', laser: 'Laser MG' };
 const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.tommy;
 // Keep the ammo, fire rate and sight in step with the gun in the hands.
 let gunInHands = null, gunKey = null; // (null: set on the first frame)
@@ -3122,7 +3132,8 @@ function fire(inp) {
     onLand = () => hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
     hitMark(1, { head, kill });
   }
-  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: true, plasma: !!G.plasma, body: !!eh, onLand });
+  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: !G.laser, plasma: !!G.plasma, laser: !!G.laser, body: !!eh, onLand });
+  if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t);
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
     const v = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
@@ -3348,7 +3359,8 @@ function netMessage(m) {
       sense.gunfire(from, 'r' + m.id);
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
-      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma, smoke: false, plasma: !!G.plasma });
+      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma, smoke: false, plasma: !!G.plasma, laser: !!G.laser });
+      if (G.laser) laserFx.shot(r.c.rifle, r.c.muzzle, dir, m.end);
       play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
@@ -3594,6 +3606,7 @@ function tick(dt, render = true) {
     effects.update(dt, camera);
     shards.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
+    laserFx.update(dt, camera);
     blastMarks.update(dt);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
@@ -3678,4 +3691,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { blastMarks, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { blastMarks, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

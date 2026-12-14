@@ -141,8 +141,8 @@ export function createHud() {
       if (inv && s.inv) {
         // The two weapon slots: either gun (or the jetpack) in each.
         for (let i = 0; i < 2; i++) {
-          const el = slots[i], g = s.inv.slots[i], gun = g === 'tommy' || g === 'pistol', jet = g === 'jet';
-          if (el.dataset.gun !== (gun ? g : '')) { el.dataset.gun = gun ? g : ''; el.dataset.rar = g === 'tommy' ? 'epic' : g === 'pistol' ? 'rare' : jet ? 'common' : 'common'; }
+          const el = slots[i], g = s.inv.slots[i], gun = g === 'tommy' || g === 'pistol' || g === 'laser', jet = g === 'jet';
+          if (el.dataset.gun !== (gun ? g : '')) { el.dataset.gun = gun ? g : ''; el.dataset.rar = g === 'laser' ? 'legendary' : g === 'tommy' ? 'epic' : g === 'pistol' ? 'rare' : jet ? 'common' : 'common'; }
           const a = gun ? v.ammo('s' + i, g) : null;
           text(`[data-ammo="${i}"]`, a ? String(a.mag + a.reserve) : '');
           el.classList.toggle('sel', gun && s.inv.hand === i);

@@ -462,6 +462,7 @@ body.ads #ammoArc, body.freelook #ammoArc { opacity: 0; }
   background: linear-gradient(180deg, rgba(18,22,28,.72) 0%, rgba(18,22,28,.6) 45%, color-mix(in srgb, var(--rar) 55%, transparent) 100%);
   border: 1.5px solid rgba(255,255,255,.22); box-shadow: 0 2px 6px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.12), inset 0 -3px 0 var(--rar);
   transition: transform .12s, border-color .12s, box-shadow .12s, height .12s, opacity .2s; color: #fff; }
+#inv .slot[data-rar="legendary"] { --rar: #f5b70a; }
 #inv .slot[data-rar="epic"] { --rar: #a855f7; }
 #inv .slot[data-rar="rare"] { --rar: #3b9bff; }
 #inv .slot[data-rar="uncommon"] { --rar: #44c95a; }
@@ -470,7 +471,8 @@ body.ads #ammoArc, body.freelook #ammoArc { opacity: 0; }
 #inv .slot .art .mag, #inv .slot .art .guard { fill: #b9c2cc; }
 /* A weapon slot holds either gun (data-gun): only that gun's picture shows. */
 #inv .slot.gun .art { display: none; }
-#inv .slot.gun[data-gun="tommy"] .art-tommy, #inv .slot.gun[data-gun="pistol"] .art-pistol { display: block; }
+#inv .slot.gun[data-gun="tommy"] .art-tommy, #inv .slot.gun[data-gun="pistol"] .art-pistol, #inv .slot.gun[data-gun="laser"] .art-laser { display: block; }
+#inv .slot .art-laser .glow { fill: #ff5a3a; }
 #inv .slot .art .guard { fill: none; stroke: #eef2f6; stroke-width: 1.6; }
 #inv .slot.nade .art { width: 24px; height: 24px; top: 42%; object-fit: contain; filter: drop-shadow(0 0 .5px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
 #inv .slot.med .art { width: 26px; height: 20px; }

@@ -89,6 +89,10 @@ export class RemotePlayer {
       } else {
         if (!this.alive) { this.alive = true; this.clip = null; }
         // Empty hands (in the drop, or no gun picked up yet): the gun goes, the arms hang; back when they have one.
+        // Which gun: the laser gun shows as itself, any other as the Thompson.
+        const kind = s.g === 'laser' ? 'laser' : 'tommy';
+        const want = s.g && this.c.rifle.userData.gun !== kind && this.c.gunObj(kind);
+        if (want && this.c.backGun !== want && this.c.setRifleCarried(false) && this.c.setGunKind('hand', kind)) this.c.setRifleCarried(true);
         if (!s.g && this.c.rifleHand === 'right') this.c.holster(true);
         else if (s.g && this.c.rifleHand === 'holster') this.c.holster(false);
         const roll = ROLL_CLIP.exec(s.c);
