@@ -420,6 +420,7 @@ function toast(text, ms = 7000) {
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 500); }, ms);
 }
 const effects = new Effects(scene);
+effects.extras.world = { get solids() { return solids; } }; // (the blast's dust ring, scorch and fragments meet the furniture)
 effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
 const laserFx = new LaserFx(scene); // (the laser gun's bolts)
@@ -2373,6 +2374,7 @@ function emptyHanded() {
   vitals.reset();
   vitals.grenades = vitals.bandages = 0;
   blastMarks.clear(); // (the furniture as new for the next match)
+  effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
   hud.reset();
   squadState.clear(); for (const e of enemies) e.tac = null; // (a new match: the squads plan afresh)

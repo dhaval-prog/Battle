@@ -1,12 +1,14 @@
 // Effects shared by everything that bangs or burns: the particle systems
 // (fire + smoke flipbooks), marks on the ground, and the grenade explosion
 // itself: the cartoon blast (fx/cartoonBlast.js: star flash, puffy cloud,
-// breaking into puffs and crescents), scorch mark, light burst, camera shake
-// and sound.
+// breaking into puffs and crescents), light burst, camera shake and sound, and
+// what it leaves round it (fx/blastExtras.js: dust ring, star-shaped scorch,
+// hot fragments and embers, lingering smoke).
 import * as THREE from 'three';
 import { Particles, Decals } from './particles.js';
 import { play } from './audio.js';
 import { CartoonBlasts } from './cartoonBlast.js';
+import { BlastExtras } from './blastExtras.js';
 
 export { unlockAudio } from './audio.js';
 
@@ -68,6 +70,9 @@ export class Effects {
     this.scorch = new Decals(scene, { map: SCORCH_TEX, max: 12, life: 30, fade: 6 });
     this.holes = new Decals(scene, { map: HOLE_TEX, max: 150, life: 20, fade: 4 });
     this.blasts = new CartoonBlasts(scene);
+    // Dust ring, star scorch, hot fragments and embers, lingering smoke and haze (fx/blastExtras.js).
+    // extras.world = { solids } is set once the map's solids exist (main.js).
+    this.extras = new BlastExtras(scene, this.smoke, null);
     this.items = []; // short-lived meshes/lights: { obj, life, age, update(age, dt) }
     this.shake = 0; // camera shake amount, decays
     this.onShockwave = null; // (pos) => void, for the screen ripple
@@ -104,7 +109,7 @@ export class Effects {
     this._add(glow, 1.1, (a) => { if (this._lightGen === owner) glow.intensity = 25 * Math.pow(1 - a / 1.1, 1.5); },
       () => { if (this._lightGen === owner) glow.intensity = 0; });
 
-    this.scorch.add(pos, rand(3, 3.8));
+    this.extras.blast(pos); // (its scorch replaces the old round one: this.scorch, kept for other marks)
 
     // Shake + sound fall off with distance from the camera.
     const dist = camera ? camera.position.distanceTo(pos) : 10;
@@ -126,6 +131,7 @@ export class Effects {
       }
     }
     this.blasts.update(dt);
+    this.extras.update(dt, camera);
     this.fire.update(dt, camera);
     this.smoke.update(dt, camera);
     this.scorch.update(dt);
