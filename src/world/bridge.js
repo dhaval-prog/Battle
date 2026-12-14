@@ -1,4 +1,4 @@
-// A rope bridge high across the room, from the top of the TV unit (beside the TV) to the arm of the back sofa:
+// Rope bridges high across the room, from the top of the TV unit (beside the TV) to the arms of the sofas:
 // wooden planks on a gentle sag, rope hand rails with a rope net down to the deck, a carved post at each corner
 // and a landing board at each end. Made in code, no model file.
 //   buildBridge(scene, solids, { a, b }) -> the bridge's group
@@ -8,8 +8,13 @@
 // solids (not drawn); the side walls are grilles (userData.see), so shots and the view pass through the ropes.
 import * as THREE from 'three';
 
-// Its ends in the room's own metres (x, z): the TV unit's top beside the TV, and the back sofa's right arm.
-export const BRIDGE = { a: [1.9686, -1.2015], b: [0.1358, -1.6292], width: 2.6, sag: 1.4, rail: 1.5 };
+// The bridges' ends in the room's own metres (x, z), from the TV unit's top on either side of the TV: one to
+// the back sofa's right arm, a long one (twice as long, a deeper sag) across the room to the left sofa's front arm.
+export const BRIDGE = { width: 2.6, sag: 1.4, rail: 1.5 };
+export const BRIDGES = [
+  { a: [1.9686, -1.2015], b: [0.1358, -1.6292] },
+  { a: [1.9687, 0.4956], b: [-1.4663, 1.8736], sag: 2.4 },
+];
 
 function woodTexture() {
   const cv = document.createElement('canvas');
@@ -37,7 +42,9 @@ export function buildBridge(scene, solids, { a, b, width: W = BRIDGE.width, sag 
   B.y = solids.groundAt(B.x, B.z, 40);
   const dir = B.clone().sub(A).setY(0).normalize(), side = new THREE.Vector3(-dir.z, 0, dir.x);
   const len = A.distanceTo(B);
-  const at = (t, lift = 0, sagK = 1) => A.clone().lerp(B, t).add(new THREE.Vector3(0, -sag * sagK * 4 * t * (1 - t) + lift, 0));
+  const LEVEL = 1.5; // (m at each end kept level with the furniture's top, so you step straight on)
+  const dip = (t) => { const u = Math.min(1, Math.max(0, (t * len - LEVEL) / (len - 2 * LEVEL))); return 4 * u * (1 - u); };
+  const at = (t, lift = 0, sagK = 1) => A.clone().lerp(B, t).add(new THREE.Vector3(0, -sag * sagK * dip(t) + lift, 0));
   const curve = (off, lift, sagK = 1) => new THREE.CatmullRomCurve3(Array.from({ length: 31 }, (_, i) => at(i / 30, lift, sagK).addScaledVector(side, off)));
 
   let s = 9;
