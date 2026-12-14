@@ -300,9 +300,11 @@ export function updateCannons(dt, camera, renderer) {
       else if (x.tip) x.mat.color.copy(heatColor(x.col, C.tip, _hc)).multiplyScalar(k * (1 + (BARREL_HEAT.bright - 1) * C.tip));
       else x.mat.color.copy(x.col).multiplyScalar(k);
     }
-    // Puffs of steam and bursts of sparks: now and then idle, often as it fires.
-    if ((C.puff -= dt) <= 0) { puff(C, heat); C.puff = heat > 0.2 ? rnd(0.25, 0.6) : rnd(1.6, 3.6); }
-    if ((C.spark -= dt) <= 0) { sparks(C, heat); C.spark = heat > 0.5 ? rnd(0.12, 0.3) : rnd(2.5, 5.5); }
+    // Puffs of steam and bursts of sparks: often as it fires, now and then while it cools after.
+    // (only once it has fired and while it cools: an unfired gun, in the hands or on the ground, doesn't smoke)
+    const warm = heat > 0.05 || C.tip > 0.02;
+    if ((C.puff -= dt) <= 0) { if (warm) puff(C, heat); C.puff = heat > 0.2 ? rnd(0.25, 0.6) : rnd(1.6, 3.6); }
+    if ((C.spark -= dt) <= 0) { if (warm) sparks(C, heat); C.spark = heat > 0.5 ? rnd(0.12, 0.3) : rnd(2.5, 5.5); }
     const geo = C.fx.geometry, P = geo.attributes.position.array, S = geo.attributes.aSize.array, A = geo.attributes.aCol.array;
     let i = 0;
     for (const h of HALOS) {

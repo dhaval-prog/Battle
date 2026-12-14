@@ -1311,14 +1311,21 @@ const MOVES = ['forward', 'back', 'left', 'right'];
 addEventListener('keydown', (e) => {
   if (e.code === 'Tab' && mode === 'play') e.preventDefault(); // (Tab: the scores, not the next button)
   if (mode !== 'play' || !ctl) return;
+  if (e.target?.matches?.('input, textarea, select') && e.target.offsetParent) return; // (typing in a field that's on screen)
   // Esc on the pause menu plays on (not the Esc that paused: the mouse let go on it, a moment ago).
   if (paused) { if (e.code === 'Escape' && !e.repeat && performance.now() - pausedAt > 400 && settingsSheet.classList.contains('hidden') && !document.getElementById('keysEditor')) document.getElementById('resumeBtn').click(); return; }
   if (e.code === 'AltLeft' || e.code === 'Space' || e.code === 'F1' || e.code === 'Slash' || e.ctrlKey) e.preventDefault(); // (Ctrl rolls: not the browser's Ctrl+S, Ctrl+D, ...)
-  const fresh = !keys.has(e.code);
-  keys.add(e.code);
+  const code = keyCode(e);
+  const fresh = !keys.has(code);
+  keys.add(code);
   if (!fresh) return;
-  for (const act of actionsOf(e.code)) keyAction(act);
-});
+  for (const act of actionsOf(code)) keyAction(act);
+}, true); // (capture: a field or button left focused from the menus can't swallow the keys mid-match)
+// The key's code; from the letter when the browser gives none (some virtual and remote keyboards).
+function keyCode(e) {
+  if (e.code && e.code !== 'Unidentified') return e.code;
+  return /^[a-z]$/i.test(e.key ?? '') ? 'Key' + e.key.toUpperCase() : /^\d$/.test(e.key ?? '') ? 'Digit' + e.key : e.key ?? '';
+}
 // 1 / 2: that gun into the hands; on the gun already in them, put it away, unless a second press comes within
 // TAP_INSPECT s: then it's shown off instead (an inspect).
 const TAP_INSPECT = 0.28;
@@ -1379,8 +1386,9 @@ function keyAction(act) {
   }
 }
 addEventListener('keyup', (e) => {
-  keys.delete(e.code);
-  for (const act of actionsOf(e.code)) {
+  const code = keyCode(e);
+  keys.delete(code);
+  for (const act of actionsOf(code)) {
     if (act === 'grenade' && mode === 'play') grenadeUp(false);
     if (act === 'freeLook') setFreeLook(false);
     if (act === 'score') showScores(false);
@@ -1388,10 +1396,12 @@ addEventListener('keyup', (e) => {
   }
 });
 // Pick up / use (F): what the Pick up button offers (the nearest helmet, armour, gun, ... in reach).
+// (straight to the items, not through the button: it answers pointerdown, not click, and is hidden while
+// aiming; and a little further than the button shows, so a press just out of its reach still picks up)
+const PICK_KEY_REACH = 2.4;
 function pickUp() {
-  const b = document.getElementById('pickBtn');
-  if (b?.classList.contains('show') && !ctl.dead) return gearDrops?.pickNear(); // (the button itself answers pointerdown, not click)
-  return false;
+  if (!ctl || ctl.dead || ctl.sky) return false;
+  return gearDrops?.pickNear(PICK_KEY_REACH) ?? false;
 }
 // The page put away (another app, a call, the notification shade, a locked screen): let everything go, as a
 // finger lifted then may never be reported, which would leave the stick pushed or a button held.
@@ -3416,7 +3426,7 @@ function fire(inp) {
     onLand = () => hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
     hitMark(1, { head, kill });
   }
-  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: !G.laser, plasma: !!G.plasma, laser: !!G.laser, body: !!eh, onLand });
+  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: !G.laser, plasma: !!G.plasma, laser: !!G.laser, body: !!eh, onLand, own: true });
   const beamOn = G.laser && laserFx.isOn(hero.rifle); // (the beam's already on: its hum, not a new zap)
   if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t, { local: true });
   if (online) {

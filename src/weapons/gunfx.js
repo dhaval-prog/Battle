@@ -141,12 +141,16 @@ export class GunFx {
   // by weapons/laserfx.js (no streak here; the beam lands at once, its hot spot instead of a bullet's), its hits green. body: it lands on someone ('me': on you).
   // onLand(): called when the bullet gets there (the hit's reaction: fx/hits.js).
   // gun: whose round it is ('tommy', 'pistol', 'laser'; by default from plasma / laser), for its own mark where it lands.
-  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, laser = false, body = false, onLand = null, gun = null } = {}) {
+  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, laser = false, body = false, onLand = null, gun = null, own = false } = {}) {
     gun ??= laser ? 'laser' : plasma ? 'pistol' : 'tommy';
-    if (casing || (pellet && smoke)) this.burst++;
-    this.heavy = pellet;
-    this.sinceShot = 0;
-    this.wisp = 0;
+    // (the barrel smoke after a burst is the player's own gun's: only their own shots count towards it, not
+    // the soldiers' or other players' - those used to set the player's barrel smoking when they hadn't fired)
+    if (own) {
+      if (casing || (pellet && smoke)) this.burst++;
+      this.heavy = pellet;
+      this.sinceShot = 0;
+      this.wisp = 0;
+    }
     const start = muzzle.getWorldPosition(new THREE.Vector3());
     // Tracer.
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
@@ -160,7 +164,7 @@ export class GunFx {
     // Smoke: a puff or two popping out of the muzzle; buckshot: a bigger cloud of them.
     if (pellet && smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 6, size: 0.3, speed: 2.2, up: 0.4, life: 1.4, color: SMOKE, alpha: 0.6, grow: 3, drift: dir.clone().multiplyScalar(1.2) });
     else if (smoke && GUN_STYLE.lightSmoke) { // one small puff, blown back past the shooter and up
-      if (this.burst % 2 === 1) this.smoke.puffs(start.clone().addScaledVector(dir, 0.1), { n: 1, size: 0.12, speed: 0.2, up: 0.35, life: 0.9, color: SMOKE, spread: 0.02, alpha: 0.5, grow: 3, drift: dir.clone().multiplyScalar(-0.9) });
+      if ((this.shots & 1) === 1) this.smoke.puffs(start.clone().addScaledVector(dir, 0.1), { n: 1, size: 0.12, speed: 0.2, up: 0.35, life: 0.9, color: SMOKE, spread: 0.02, alpha: 0.5, grow: 3, drift: dir.clone().multiplyScalar(-0.9) });
     } else if (smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.15), { n: 2, size: 0.14, speed: 0.6, up: 0.35, life: 1, color: SMOKE, spread: 0.04, alpha: 0.55, grow: 3, drift: dir.clone().multiplyScalar(0.8) });
     if (casing) this.eject(rifle, portAt);
   }
