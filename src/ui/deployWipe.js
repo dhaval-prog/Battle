@@ -1,0 +1,42 @@
+import './deployWipe.css';
+// From the character screen into the match: a quick slanted wipe in the screen's own style, a short
+// "DEPLOYING" title card while the match is got ready, then the wipe carries on off to the left and the game
+// shows behind it.
+//   deployWipe({ sub, covered(), ready() }) → the overlay (removed by itself at the end)
+//   sub: the line under the title (e.g. "SAYAN · THE ROOM · SOLO")
+//   covered(): called once the screen is covered (start the match then: its first frames are hidden)
+//   ready(): true once the game can be shown (polled; the card is held up until then, and at least WIPE.hold)
+export const WIPE = { in: 320, hold: 650, out: 420, max: 15000 }; // ms
+export function deployWipe({ sub = '', covered, ready = () => true } = {}) {
+  document.getElementById('deployWipe')?.remove();
+  const el = document.createElement('div');
+  el.id = 'deployWipe';
+  el.innerHTML = `<div class="dw-band"></div><div class="dw-band2"></div>
+    <div class="dw-card"><div class="dw-lines"></div><div class="dw-go">GO</div>
+      <div class="dw-title">DEPLOYING</div><div class="dw-sub"></div><div class="dw-bar"><i></i></div></div>`;
+  el.querySelector('.dw-sub').textContent = sub;
+  el.style.setProperty('--in', WIPE.in + 'ms');
+  el.style.setProperty('--out', WIPE.out + 'ms');
+  document.body.appendChild(el);
+  document.getElementById('charSelect')?.classList.add('cs-zoom');
+  const t0 = performance.now(), bar = el.querySelector('.dw-bar i');
+  requestAnimationFrame(() => el.classList.add('dw-in'));
+  setTimeout(() => {
+    el.classList.add('dw-card-on');
+    try { covered?.(); } catch (e) { console.error(e); }
+    const wait = () => {
+      const t = performance.now() - t0, ok = ready() || t > WIPE.max;
+      // (the bar fills over the hold; past it, waiting on the game, it creeps on towards the end)
+      const k = Math.min(1, (t - WIPE.in) / WIPE.hold);
+      bar.style.width = (ok && k >= 1 ? 100 : Math.min(92, k * 80 + Math.max(0, t - WIPE.in - WIPE.hold) / 120)) + '%';
+      if (!ok || k < 1) return requestAnimationFrame(wait);
+      // (a frame or two more: the first frames of the match, its shaders still being got ready, stay hidden)
+      setTimeout(() => {
+        el.classList.add('dw-out');
+        setTimeout(() => el.remove(), WIPE.out + 60);
+      }, 120);
+    };
+    wait();
+  }, WIPE.in);
+  return el;
+}

@@ -18,6 +18,7 @@ export const LOOK = {
   saturate: 1.15, // colours this much richer
   floor: 0.14, // the least a material's brightness may be as it looks (linear luminance; up to 30x brighter)
   outline: { color: 0x2a1c16, width: 0.025 }, // m
+  rim: { color: 0xffdb9e, power: 2.6, strength: 0.7 }, // the player's soft rim light (rimLight): the sun's colour round the edges
 };
 
 let ramp = null;
@@ -146,4 +147,31 @@ export function applyLook({ scene, renderer, fill }) {
   scene.environmentIntensity = LOOK.env;
   renderer.toneMappingExposure = LOOK.exposure;
   if (fill) { fill.color.set(LOOK.fill.color); fill.intensity = LOOK.fill.intensity; }
+}
+
+// A soft rim of warm light round the player's outline (the edges facing away from the camera), so the body
+// stands out against the bright room. Each of its meshes gets its own copy of its material, the rim added to
+// what it gives off (the CPU soldiers sharing the same materials stay as they are). Called again as things are
+// added (a gun picked up): what has it already is left alone.
+const rimmed = new WeakSet();
+export function rimLight(root, { skip = null } = {}) {
+  const { color, power, strength } = LOOK.rim, c = new THREE.Color(color);
+  const glsl = `{ float rimF = 1.0 - saturate(dot(normalize(normal), normalize(vViewPosition)));
+    totalEmissiveRadiance += vec3(${c.r.toFixed(3)}, ${c.g.toFixed(3)}, ${c.b.toFixed(3)}) * pow(rimF, ${power.toFixed(2)}) * ${strength.toFixed(2)}; }
+#include <lights_fragment_begin>`;
+  root.traverse((o) => {
+    if (!o.isMesh || skip?.(o)) return;
+    const one = (m) => {
+      if (!m || rimmed.has(m) || !('emissive' in m)) return m;
+      const n = m.clone(), prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+      n.onBeforeCompile = (sh, r) => {
+        prev?.call(n, sh, r);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>', glsl);
+      };
+      n.customProgramCacheKey = () => key.call(m) + '|rim';
+      rimmed.add(n);
+      return n;
+    };
+    o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material);
+  });
 }
