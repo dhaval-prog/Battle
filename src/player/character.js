@@ -192,6 +192,12 @@ const SWAY = { stiff: 150, damp: 9, gain: 0.006, max: 0.22 };
 // has the right hand (from the right shoulder joint, in the upper spine's frame: forward, in towards
 // the middle, up; metres), the elbows a little bent.
 const PISTOL_HOLD = { fwd: 0.5, inward: 0.13, up: 0.05 };
+// The energy cannon carried low (_holdCannon): its top handle this far in front of the hips, to the right and up
+// (m), and the barrel raised or lowered at most `pitch` (rad) with the aim.
+const CANNON_HOLD = { fwd: 0.24, right: 0.14, up: 0.1, pitch: 1.0 };
+const _c1 = new THREE.Vector3(), _c2 = new THREE.Vector3(), _c3 = new THREE.Vector3(), _c4 = new THREE.Vector3();
+const _c5 = new THREE.Vector3(), _c6 = new THREE.Vector3(), _c7 = new THREE.Vector3(), _c8 = new THREE.Vector3();
+const _cq1 = new THREE.Quaternion(), _cq2 = new THREE.Quaternion(), _cq3 = new THREE.Quaternion();
 // How far each joint of the left fingers bends round the gun's front grip (radians, joints 1-3).
 const FINGER_CURL = { Index: [0.75, 0.8, 0.5], Middle: [0.85, 0.85, 0.5], Ring: [0.9, 0.85, 0.5], Pinky: [0.95, 0.8, 0.5], Thumb: [0.1, 0.35, 0.3] };
 // Bandaging, in the upper spine's frame (metres; +X is the left side).
@@ -784,7 +790,8 @@ export class Character {
     }
     this._applyRecoil(dt);
     this._holdPistol(dt);
-    if (w.ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(w.ik); if (!lite) this._curlLeft(w.ik); }
+    const cannon = this._holdCannon(dt);
+    if (!cannon && w.ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(w.ik); if (!lite) this._curlLeft(w.ik); }
     this._updateInject(dt);
     this._updateSway(dt);
     this._updateHolster(dt);
@@ -1286,14 +1293,14 @@ export class Character {
   }
 
   // Two-bone IK: put the left palm on the rifle's front grip.
-  _leftHandIK(weight) {
+  _leftHandIK(weight, hold = this._leftGrip) {
     const { LeftArm: A, LeftForeArm: B, LeftHand: C } = this.bones;
-    if (!A || !B || !C || !this._leftGrip) return;
+    if (!A || !B || !C || !hold) return;
     // Where the hand should be, and how it should be turned (fixed relative to the rifle).
     const rq = this.rifle.getWorldQuaternion(new THREE.Quaternion());
-    const wantQ = rq.multiply(this._leftGrip.rel);
-    const grip = this.rifle.localToWorld(_v1.copy(this._leftGrip.point));
-    const palm = _v2.copy(this._leftGrip.palm).applyQuaternion(wantQ);
+    const wantQ = rq.multiply(hold.rel);
+    const grip = this.rifle.localToWorld(_v1.copy(hold.point));
+    const palm = _v2.copy(hold.palm).applyQuaternion(wantQ);
     const curC = C.getWorldPosition(new THREE.Vector3());
     const target = grip.sub(palm).lerp(curC, 1 - weight);
 
@@ -1350,6 +1357,64 @@ export class Character {
     this._armIK(R, this.bones.RightForeArm, hand, target, pole, 1);
     setWorldQuat(hand, handQ);
     this.rifle.updateMatrixWorld(true);
+  }
+
+  // The energy cannon (the laser gun) carried the way a heavy gun is: low in front of the hips, hung from both
+  // hands on its two handles on top - the right on the wrapped carry handle, the left on the red lamp's angled
+  // bracket - the arms down and the elbows out, whatever the clip does with the arms. The right arm (IK)
+  // puts the handle there, the hand turned so the barrel points where you aim (level when you don't; raised or
+  // lowered at most CANNON_HOLD.pitch); the left hand comes onto the bracket (IK), palm down, fingers over it.
+  // Returns whether it held it (then the rifle's own left-hand grip is left out).
+  _holdCannon(dt) {
+    const want = this.rifle.userData.gun === 'laser' && this.rifleHand === 'right' && this.rifle.parent === this.handR && !this._hol && !this.prone && !this.rollPose ? 1 : 0;
+    this._cannonW = damp(this._cannonW ?? 0, want, 8, dt);
+    const w = this._cannonW, B = this.bones, hand = B.RightHand;
+    if (w < 0.01 || !B.RightArm || !B.Hips || !this._rifleHome) return false;
+    // Which way the barrel points: where you aim (as far as the aim has taken over), else the way you face.
+    const ry = this.root.rotation.y;
+    const dir = _c1.set(Math.sin(ry), 0, Math.cos(ry));
+    const k = this.aimDir ? Math.max(this.aimW.yaw, this.aimW.pitch) : 0;
+    if (k > 0) dir.lerp(this.aimDir, k).normalize();
+    const pitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)), -CANNON_HOLD.pitch, CANNON_HOLD.pitch);
+    const flat = Math.hypot(dir.x, dir.z) || 1;
+    dir.set(dir.x / flat * Math.cos(pitch), Math.sin(pitch), dir.z / flat * Math.cos(pitch));
+    const x = _c2.crossVectors(UP, dir).normalize(), y = _c3.crossVectors(dir, x);
+    const qGun = _cq1.setFromRotationMatrix(_m1.makeBasis(x, y, dir));
+    // The hand's turn for that (the gun sits in the hand as it always does: its home, the recoil on top).
+    const home = this._rifleHome;
+    const qHand = _cq2.copy(qGun).multiply(_cq3.copy(home.quat).invert());
+    // The handle: in front of the hips, a little to the right, at the belt.
+    const f = _c4.set(dir.x, 0, dir.z).normalize(), r = _c5.crossVectors(f, UP);
+    const grip = B.Hips.getWorldPosition(_c6).addScaledVector(f, CANNON_HOLD.fwd).addScaledVector(r, CANNON_HOLD.right).addScaledVector(UP, CANNON_HOLD.up);
+    const off = _c7.copy(home.pos).multiplyScalar(hand.getWorldScale(_c8).x).applyQuaternion(qHand); // wrist -> handle
+    const target = grip.sub(off).lerp(hand.getWorldPosition(_c8), 1 - w);
+    const wantQ = hand.getWorldQuaternion(_cq3).slerp(qHand, w);
+    const pole = _c8.copy(r).addScaledVector(f, -0.6).addScaledVector(UP, -0.3).normalize(); // elbow out, back and down
+    this._armIK(B.RightArm, B.RightForeArm, hand, target, pole, 1);
+    setWorldQuat(hand, wantQ);
+    this.rifle.updateMatrixWorld(true);
+    this._leftHandIK(w, this._cannonGrip());
+    this._curlLeft(w);
+    return w > 0.5;
+  }
+  // The left hand's hold on the cannon: palm down on the lamp's bracket, the fingers over it to the gun's
+  // right side and down, the thumb side back towards you (from the hand's own bones: which way its fingers and
+  // its thumb side point).
+  _cannonGrip() {
+    if (!this._cGrip && this.handL && this._leftGrip) {
+      const pre = this.handL.name.replace(/LeftHand$/, ''), bn = (n) => this.handL.getObjectByName(`${pre}LeftHand${n}`);
+      const mid = bn('Middle1'), idx = bn('Index1'), pin = bn('Pinky1');
+      const fl = (mid?.position.clone() ?? new THREE.Vector3(0, 1, 0)).normalize();
+      const tl = idx && pin ? idx.position.clone().sub(pin.position) : new THREE.Vector3(1, 0, 0);
+      tl.addScaledVector(fl, -tl.dot(fl)).normalize();
+      const fw = new THREE.Vector3(-1, -0.6, 0.15).normalize(), tw = new THREE.Vector3(0, 0, -1);
+      tw.addScaledVector(fw, -tw.dot(fw)).normalize();
+      const Rl = new THREE.Matrix4().makeBasis(fl, tl, new THREE.Vector3().crossVectors(fl, tl));
+      const Rw = new THREE.Matrix4().makeBasis(fw, tw, new THREE.Vector3().crossVectors(fw, tw));
+      this._cGrip = { rel: new THREE.Quaternion().setFromRotationMatrix(Rw.multiply(Rl.transpose())), palm: this._leftGrip.palm, point: new THREE.Vector3() };
+    }
+    if (this._cGrip) this._cGrip.point.copy(this.rifle.userData.gripL ?? FRONT_GRIP);
+    return this._cGrip;
   }
 
   // The left fingers close round the gun's front grip (the clips hold that hand open, which on a gun reads
