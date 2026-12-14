@@ -58,7 +58,7 @@ import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { makeLaserGun, loadLaserGun, updateCannons } from './world/laserGun.js';
 import { LaserFx } from './weapons/laserfx.js';
-import { play, jetSound, skySound, soundLog } from './fx/audio.js';
+import { play, jetSound, skySound, beamSound, soundLog } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
 import { setFlames } from './world/jetpack.js';
@@ -3086,7 +3086,7 @@ const GUNS = {
   pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, plasma: true },
   // Laser machine gun: heavy, a fast stream of red bolts with a zap each, little climb (its weight), a low hum
   // of a shake while it fires (weapons/laserfx.js, world/laserGun.js).
-  laser: { interval: GUN.laser.interval, climb: 0.7, kick: 0.6, sound: 'laser', rate: 1, volume: 0.6, low: 15, damage: GUN.laser.damage, plasma: true, laser: true, shake: 0.05 },
+  laser: { interval: GUN.laser.interval, climb: 0.12, kick: 0.1, sound: 'laser', rate: 1.15, volume: 0.45, low: 15, damage: GUN.laser.damage, plasma: true, laser: true, shake: 0.012 }, // (a beam: hardly any kick, a zap as it switches on, then its hum)
 };
 const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', laser: 'Energy Cannon' };
 const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.tommy;
@@ -3140,7 +3140,8 @@ function fire(inp) {
     hitMark(1, { head, kill });
   }
   gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: !G.laser, plasma: !!G.plasma, laser: !!G.laser, body: !!eh, onLand });
-  if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t);
+  const beamOn = G.laser && laserFx.isOn(hero.rifle); // (the beam's already on: its hum, not a new zap)
+  if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t, { local: true });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
     const v = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
@@ -3149,7 +3150,7 @@ function fire(inp) {
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
   if (G.buzz) buzz(G.buzz);
-  play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate, pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
+  if (!beamOn) play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate, pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
   const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb;
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
@@ -3367,8 +3368,9 @@ function netMessage(m) {
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
       gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma, smoke: false, plasma: !!G.plasma, laser: !!G.laser });
+      const beamOn = G.laser && laserFx.isOn(r.c.rifle);
       if (G.laser) laserFx.shot(r.c.rifle, r.c.muzzle, dir, m.end);
-      play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
+      if (!beamOn) play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
     case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); blastMarks.blast(at); break; }
@@ -3614,6 +3616,7 @@ function tick(dt, render = true) {
     shards.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
     laserFx.update(dt, camera);
+    beamSound(paused || mode !== 'play' ? 0 : laserFx.isOn(hero.rifle) ? 1 : 0); // (the beam's hum while it's on)
     updateCannons(dt, camera, renderer); // (the energy cannons' glows, steam and sparks)
     blastMarks.update(dt);
     ripple?.update(dt, camera);

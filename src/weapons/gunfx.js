@@ -134,7 +134,7 @@ export class GunFx {
   // pellet: one buckshot pellet (no tracer, a small impact; the first one of a shot counts it,
   // makes the sound and the big cloud of smoke).
   // plasma: the plasma pistol's shot, a thicker blue bolt and no casing; laser (with plasma): the laser gun's, drawn
-  // by weapons/laserfx.js (no streak here), its hits red. body: it lands on someone ('me': on you).
+  // by weapons/laserfx.js (no streak here; the beam lands at once, its hot spot instead of a bullet's), its hits green. body: it lands on someone ('me': on you).
   // onLand(): called when the bullet gets there (the hit's reaction: fx/hits.js).
   shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, laser = false, body = false, onLand = null } = {}) {
     if (casing || (pellet && smoke)) this.burst++;
@@ -146,7 +146,7 @@ export class GunFx {
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
     const dist = hit ? hit.distanceTo(start) : 300;
     const every = Math.max(1, GUN_STYLE.tracerEvery | 0), short = !pellet && !plasma && (this.shots++ % every) !== 0;
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, loud: !pellet || smoke });
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: laser ? dist : 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, loud: !pellet || smoke });
     // Smoke: a puff or two popping out of the muzzle; buckshot: a bigger cloud of them.
     if (pellet && smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 6, size: 0.3, speed: 2.2, up: 0.4, life: 1.4, color: SMOKE, alpha: 0.6, grow: 3, drift: dir.clone().multiplyScalar(1.2) });
     else if (smoke && GUN_STYLE.lightSmoke) { // one small puff, blown back past the shooter and up
@@ -222,7 +222,7 @@ export class GunFx {
       const a = _v.copy(p).project(camera), b = _v2.copy(p).addScaledVector(dir, 0.5).project(camera);
       const ang = Math.atan2((b.y - a.y) * innerHeight, (b.x - a.x) * innerWidth);
       const out = p.clone().addScaledVector(dir, -0.12); // (on the near side, so the body doesn't hide it)
-      this.pops.spawn({ pos: out, size: 0.95, life: 0.16, tile: TILE.SPARK, rot: ang, pop: 0.35, hold: 0.5, color: plasma === 'laser' ? [1, 0.45, 0.35] : plasma ? [0.55, 0.85, 1] : [1, 1, 1] });
+      this.pops.spawn({ pos: out, size: 0.95, life: 0.16, tile: TILE.SPARK, rot: ang, pop: 0.35, hold: 0.5, color: plasma === 'laser' ? [0.45, 1, 0.5] : plasma ? [0.55, 0.85, 1] : [1, 1, 1] });
       for (let i = 0; i < 2; i++) {
         const v = dir.clone().multiplyScalar(rand(2, 3.5)).add(new THREE.Vector3(rand(-1, 1), rand(0.3, 1.5), rand(-1, 1)));
         this.pops.spawn({ pos: out, vel: v, drag: 5, size: 0.16, life: 0.24, tile: TILE.TWINKLE, rot: rand(0, 1), pop: 0.3, hold: 0.4 });
@@ -232,7 +232,7 @@ export class GunFx {
   }
 
   _words(p, plasma) {
-    this.pops.spawn({ pos: p, size: 0.6, life: 0.26, tile: TILE.STAR, rot: rand(0, 6), spin: rand(-3, 3), pop: 0.25, hold: 0.4, color: plasma === 'laser' ? [1, 0.45, 0.35] : plasma ? [0.55, 0.85, 1] : [1, 1, 1] });
+    this.pops.spawn({ pos: p, size: 0.6, life: 0.26, tile: TILE.STAR, rot: rand(0, 6), spin: rand(-3, 3), pop: 0.25, hold: 0.4, color: plasma === 'laser' ? [0.45, 1, 0.5] : plasma ? [0.55, 0.85, 1] : [1, 1, 1] });
     this.pops.spawn({ pos: p, size: 0.7, life: 0.2, tile: TILE.RING, pop: 0.5, hold: 0.55 });
     this.pops.spawn({
       pos: p.clone().add(new THREE.Vector3(rand(-0.15, 0.15), rand(0.25, 0.4), rand(-0.15, 0.15))), vel: new THREE.Vector3(0, 0.6, 0), drag: 3,
@@ -320,7 +320,7 @@ export class GunFx {
       if (!t.landed && t.traveled >= t.dist) {
         t.landed = true;
         t.onLand?.();
-        if (t.hit) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir);
+        if (t.hit && !(t.laser && !t.body)) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir);
       }
       // The streak slides into the impact point, then is gone.
       if (t.traveled - (t.pellet ? 0 : t.short ? SHORT_LEN : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);

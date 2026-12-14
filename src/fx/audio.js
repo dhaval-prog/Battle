@@ -766,6 +766,35 @@ export function jetSound(level) {
   jet.lp.frequency.setTargetAtTime(500 + level * 900, t, 0.08);
 }
 
+// The laser beam's hum while it's on (level 0-1): a low electric drone (two detuned saws, a little buzz) with a
+// thin high whine over it that wavers, and a crackle of noise. Quiet until called.
+let beam = null;
+export function beamSound(level) {
+  if (!ctx || ctx.state !== 'running') return;
+  if (!beam) {
+    if (!level) return;
+    const gain = ctx.createGain(); gain.gain.value = 0;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400; lp.Q.value = 0.8;
+    for (const [f, v, type] of [[118, 0.16, 'sawtooth'], [119.6, 0.16, 'sawtooth'], [236, 0.06, 'square']]) {
+      const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
+      const g = ctx.createGain(); g.gain.value = v; o.connect(g).connect(lp); o.start();
+    }
+    const whine = ctx.createOscillator(); whine.type = 'sine'; whine.frequency.value = 3100;
+    const wob = ctx.createOscillator(); wob.frequency.value = 7; const wobG = ctx.createGain(); wobG.gain.value = 40;
+    wob.connect(wobG).connect(whine.frequency); wob.start();
+    const wg = ctx.createGain(); wg.gain.value = 0.05; whine.connect(wg).connect(gain); whine.start();
+    const n = ctx.sampleRate, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() < 0.004 ? (Math.random() * 2 - 1) : (Math.random() * 2 - 1) * 0.08; // (crackle)
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1500;
+    const ng = ctx.createGain(); ng.gain.value = 0.35; src.connect(hp).connect(ng).connect(gain); src.start();
+    lp.connect(gain);
+    gain.connect(master); gain.connect(reverbIn);
+    beam = { gain };
+  }
+  beam.gain.gain.setTargetAtTime(level * 0.45, ctx.currentTime, level ? 0.02 : 0.05);
+}
+
 // The drop (world/skydrop.js): the plane's engines (a low drone, engine 0-1) and the wind rushing past
 // (wind 0-1: louder and brighter the faster you fall).
 let sky = null;
