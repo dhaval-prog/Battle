@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { fitGear, characterMeshes, headUnderHelmet } from '../player/fitprofile.js';
 import { useDualQuatSkinning } from '../player/dqskin.js';
 import { makeJetpack, attachJetpack } from './jetpack.js';
+import { makeInjector } from './injector.js';
 
 export const GEAR = [
   // (helmets 1, 3, 4, 5, 7 and 9 of the release were taken out; the ids of the others stay as they were)
@@ -24,7 +25,7 @@ export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', 
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
   grenades: { id: 'grenades', kind: 'supply', name: 'Grenades', give: 'grenades', n: 2, model: 'grenade', size: 0.2 },
-  bandages: { id: 'bandages', kind: 'supply', name: 'Bandages', give: 'bandages', n: 2, model: 'bandage', size: 0.16 },
+  bandages: { id: 'bandages', kind: 'supply', name: 'Med injects', give: 'bandages', n: 2, model: 'injector', size: 0.2 }, // (built in code: world/injector.js)
 };
 const DEF = (id) => GEAR_BY_ID[id] ?? GUN_ITEMS[id] ?? SUPPLY[id];
 const REACH = 1.7; // m: how close to an item the Pick up button shows
@@ -34,6 +35,7 @@ const SIZE = { helmet: 0.3, armor: 0.62, jetpack: 0.56 }; // m: the item's large
 const models = new Map();
 export function loadGear(loader, id) {
   if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
+  if (!models.has(id) && SUPPLY[id]?.model === 'injector') models.set(id, Promise.resolve(makeInjector()));
   if (!models.has(id) && SUPPLY[id]) { const m = SUPPLY[id].model; models.set(id, loader.loadAsync(`/models/${m}.glb`).then((g) => g.scene.getObjectByName(m) || g.scene)); }
   if (!models.has(id) && id === 'jetpack') models.set(id, Promise.resolve(makeJetpack()));
   if (!models.has(id)) models.set(id, loader.loadAsync(`/models/gear/${id}.glb`).then((g) => g.scene));

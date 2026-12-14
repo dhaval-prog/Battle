@@ -1,7 +1,7 @@
 // Play HUD: health bar (white / yellow / red, with the lost part flashing and
 // draining away), supply counts, ammo, the red low-health glow,
 // hit-direction arcs round the crosshair, and button states (reload and
-// bandage progress rings, grenade countdown).
+// med inject progress rings, grenade countdown).
 import { MAX_HP, MAG, GUN_AMMO } from '../player/vitals.js';
 
 export function createHud() {
@@ -88,7 +88,7 @@ export function createHud() {
       if ((lostWait -= dt) <= 0) lostHp = Math.max(shown, lostHp - 60 * dt);
       fill.style.width = `${(shown / MAX_HP) * 100}%`;
       lost.style.width = `${(lostHp / MAX_HP) * 100}%`;
-      // While bandaging: a light green part showing the HP it will add.
+      // While injecting: a light green part showing the HP it will add.
       ghost.style.width = s.healP != null ? `${(Math.min(MAX_HP, v.hp + (s.healAdd || 0)) / MAX_HP) * 100}%` : '0%';
       text('.vitals .v-num', String(Math.ceil(v.hp)));
       vit.classList.toggle('mid', v.hp <= 50 && v.hp > 25);

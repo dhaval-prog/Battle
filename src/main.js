@@ -43,7 +43,7 @@ import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
-import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START } from './net/protocol.js';
+import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { MP_SERVER } from './net/config.js';
@@ -863,8 +863,8 @@ Promise.all([
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
   // A red dot on the rifle (left off if it can't load).
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
-  // A 4x scope (switch with the sight button or V), and the bandage roll for healing.
-  ...['scope4x', 'bandage'].map((n) => loader.loadAsync(`/models/${n}.glb`).then((g) => g.scene.getObjectByName(n) || g.scene).catch(() => null)),
+  // A 4x scope (switch with the sight button or V). (The injector for healing is built in code: world/injector.js.)
+  loader.loadAsync('/models/scope4x.glb').then((g) => g.scene.getObjectByName('scope4x') || g.scene).catch(() => null), Promise.resolve(null),
   // The second gun, the plasma pistol (put away until you change to it).
   loader.loadAsync('/models/pistol.glb').then((g) => g.scene.getObjectByName('pistol') || g.scene).catch(() => null),
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
@@ -913,7 +913,7 @@ Promise.all([
     }
     return null;
   };
-  hero = new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, bandage, pistol, quality: FULL ? 'high' : 'low', ...bodyLook(BODY) });
+  hero = new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, pistol, quality: FULL ? 'high' : 'low', ...bodyLook(BODY) });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
@@ -928,7 +928,12 @@ Promise.all([
   ctl.solids = solids;
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
-  ctl.onHealCancel = () => hero.cancelBandage();
+  ctl.onHealCancel = () => hero.cancelInject();
+  const healGlow = document.getElementById('healGlow');
+  hero.onInject = () => { // (the needle in: a click and a hiss, and a green glow round the screen)
+    play('inject', { volume: 0.7, wet: 0.1, echo: 0.05 });
+    healGlow.classList.remove('on'); void healGlow.offsetWidth; healGlow.classList.add('on');
+  };
   ctl.onLand = (h) => {
     const d = fallDamage(h);
     if (d > 0) hurt(d, { why: 'fall', pierce: true });
@@ -990,7 +995,7 @@ Promise.all([
   };
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
-  makeEnemy = (home, b = BODY) => new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, bandage, look: bodyLook(b) }, {
+  makeEnemy = (home, b = BODY) => new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b) }, {
     solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     lootBoxes: () => lootBoxes,
     makeGrenade: () => grenades.makeMesh(),
@@ -1821,8 +1826,8 @@ function jetSmoke(pack, dt) {
   jet.was = on;
 }
 const jetBtn = document.querySelector('[data-act="jet"]'), jetRing = jetBtn.querySelector('.ring .fuel');
-const HEAL_TIME = 4; // s to put on a bandage
-const HEAL_HP = 15;
+const HEAL_TIME = HEAL.time; // s to take out an injector and inject (character.js _updateInject)
+const HEAL_HP = HEAL.hp;
 const deathEl = document.getElementById('death');
 const WHY = {
   hand: 'Your grenade went off in your hand.',
@@ -2244,12 +2249,12 @@ function botShot(e, from, dir) {
   play('gun', { volume: 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
 }
 
-// Bandage: tap to start (if hurt and you have one), tap again to stop.
+// Med inject: tap to start (if hurt and you have one), tap again to stop.
 function toggleHeal() {
   if (!ctl || ctl.dead || mode !== 'play') return;
   if (ctl.healing) { ctl.cancelHeal(); return; }
   if (vitals.bandages <= 0 || vitals.hp >= MAX_HP) return;
-  if (ctl.startHeal(HEAL_TIME)) hero.startBandage(HEAL_TIME);
+  if (ctl.startHeal(HEAL_TIME)) hero.startInject(HEAL_TIME);
 }
 
 // ---- the guns: one in the hands, the other put away (Change gun, or 1 / 2 / 3) --------------------

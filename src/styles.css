@@ -155,6 +155,10 @@ body.editing-layout #actions { visibility: hidden; }
 body:not(.touch) #playHud .help { bottom: 64px; }
 /* Low health: red glow round the screen edges; a quick flash on every hit. */
 #lowHp { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 90px 30px rgba(200,0,0,.75); transition: opacity .2s; }
+/* A med inject going in: a green glow round the edge, fading. */
+#healGlow { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 80px 22px rgba(40,230,150,.6); }
+#healGlow.on { animation: healGlow .9s ease-out; }
+@keyframes healGlow { 0% { opacity: 0; } 18% { opacity: 1; } 100% { opacity: 0; } }
 #lowHp.pulse { animation: lowPulse 1.1s ease-in-out infinite; }
 @keyframes lowPulse { 0%, 100% { opacity: .45; } 50% { opacity: .9; } }
 /* Which way a hit came from: red arcs round the crosshair. */
@@ -473,6 +477,7 @@ body.ads #ammoArc, body.freelook #ammoArc { opacity: 0; }
 #inv .slot.med .art .box { fill: #f2f4f6; }
 #inv .slot.med .art .handle { fill: none; stroke: #f2f4f6; stroke-width: 1.8; }
 #inv .slot.med .art .cross { fill: none; stroke: #e9505a; stroke-width: 3.2; stroke-linecap: round; }
+#inv .slot.med .art .vial { fill: #3ee6a6; }
 #inv .slot .n { position: absolute; right: 4px; bottom: 3px; font: 800 11px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000, 0 0 2px #000; }
 #inv .slot .key { position: absolute; left: 4px; top: 3px; font: 800 8px/1 system-ui, sans-serif; opacity: .6; }
 body.touch #inv .slot .key { display: none; }

@@ -97,6 +97,8 @@ function buildGraph() {
   }
   // Treading on what a grenade blew out of the furniture: foam crumbs squashing, or splinters cracking.
   for (const kind of ['fabric', 'wood']) buffers['crunch_' + kind] = [0, 1, 2].map((i) => make(0.25, (d, sr) => crunch(d, sr, kind, i)));
+  // A med inject going in: the spring's click, then the medicine hissing in.
+  buffers.inject = make(0.6, inject);
   // Trees that are shot or blown down: the trunk splitting, then the crash of branches on the ground; and a
   // bullet knocking into one.
 }
@@ -148,6 +150,21 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
 // ---- synthesis -------------------------------------------------------------------------------
 // A crunch underfoot: a run of tiny cracks, close together (splinters: sharp, bright; foam crumbs: soft,
 // squashy, low).
+function inject(d, sr) {
+  let s = 4211;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  // The click: a sharp knock with a short metal ring.
+  for (let i = 0; i < 0.03 * sr; i++) { const t = i / sr; d[i] += (Math.sin(t * 2 * Math.PI * 2300) * 0.6 + (rnd() * 2 - 1) * 0.8) * Math.exp(-t * 260); }
+  // The hiss: bright noise swelling in, then falling away, a little lower as it empties.
+  let a = 0, b = 0;
+  for (let i = Math.floor(0.02 * sr); i < d.length; i++) {
+    const t = i / sr - 0.02, env = Math.min(1, t / 0.04) * Math.exp(-t * 4.5) * 0.45;
+    const x = rnd() * 2 - 1;
+    a += (x - a) * (0.55 - t * 0.5); b += (a - b) * 0.5;
+    d[i] += (a - b) * env * 2;
+  }
+}
+
 function crunch(d, sr, kind, v) {
   let s = 977 + v * 131;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);

@@ -13,7 +13,7 @@
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone)
 //   { t: 'boom', at: [x, y, z] }                   your grenade went off there
 //   { t: 'self', dmg, why }                        you hurt yourself (a fall)
-//   { t: 'heal' }                                  you finished putting on a bandage
+//   { t: 'heal' }                                  you finished injecting a med inject
 //   { t: 'respawn' }                               you want to come back (after dying)
 //   { t: 'start' }                                 Ready (the room's owner): start the match
 //   { t: 'ping', c }                               (answered with pong straight away)
@@ -31,7 +31,7 @@
 //   { t: 'kill', target, by, head }
 //   { t: 'boom', id, at }                          someone's grenade (for the blast)
 //   { t: 'spawn', id, spawn: [x, z] }              back in the game there, with full health
-//   { t: 'hp', hp }                                your health now (after a bandage)
+//   { t: 'hp', hp }                                your health now (after a med inject)
 //   { t: 'fix', p: [x, y, z] }                     your position wasn't accepted: you're put back here
 //   { t: 'pong', c }
 
@@ -53,8 +53,9 @@ export const MAX_REWIND_MS = 250; // the server looks back at most this far to c
 export const RESPAWN_MS = 3000; // dead at least this long before coming back
 export const MAX_HP = 100;
 export const HEAD_MULT = 2.2;
-// Bandages: each heals HEAL.hp, at most HEAL.count a life, one at a time (they take 4 s to put on).
-export const HEAL = { hp: 15, count: 5, gap: 3500 };
+// Med injects (the field is still called bandages): each heals HEAL.hp, at most HEAL.count a life, one at a
+// time (HEAL.time s to take one out and inject; the server takes no more than one each HEAL.gap ms).
+export const HEAL = { hp: 15, count: 5, time: 2, gap: 1800 };
 // The guns: damage per hit and the shortest time between shots (s), as in the game (main.js GUNS).
 export const GUN = {
   tommy: { damage: 22, interval: 0.085 },
