@@ -1,0 +1,23 @@
+/* From the character screen into the match (ui/deployWipe.js): the screen's own orange and dark red, slanted. */
+#deployWipe { position: fixed; inset: 0; z-index: 400; pointer-events: none; overflow: hidden; font-family: 'Saira Condensed', sans-serif; color: #fff; }
+#deployWipe .dw-band, #deployWipe .dw-band2 { position: absolute; top: -10%; bottom: -10%; left: 0; width: 170%; transform: translateX(110vw) skewX(-14deg); will-change: transform; }
+#deployWipe .dw-band { background: linear-gradient(100deg, #f08a24 0%, #e0582a 38%, #c33a2a 70%, #8a2220 100%); box-shadow: -16px 0 0 #ffd27a, -28px 0 0 rgba(255,255,255,.85); }
+#deployWipe .dw-band2 { background: #2a0f12; }
+#deployWipe.dw-in .dw-band { transition: transform var(--in) cubic-bezier(.6,0,.2,1); transform: translateX(-20%) skewX(-14deg); }
+#deployWipe.dw-in .dw-band2 { transition: transform var(--in) cubic-bezier(.6,0,.2,1) 60ms; transform: translateX(-20%) skewX(-14deg); }
+#deployWipe.dw-card-on .dw-band2 { opacity: 0; transition: opacity .2s; }
+#deployWipe.dw-out .dw-band { transition: transform var(--out) cubic-bezier(.5,0,.8,.4); transform: translateX(-190%) skewX(-14deg); }
+#deployWipe .dw-card { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; }
+#deployWipe.dw-card-on .dw-card { opacity: 1; transition: opacity .15s; }
+#deployWipe .dw-title { font: italic 900 clamp(56px, 11vw, 128px)/0.9 'Saira Condensed', sans-serif; letter-spacing: .02em; text-shadow: 0 6px 0 rgba(60,10,10,.45);
+  transform: translateX(40px); transition: transform .45s cubic-bezier(.2,.8,.2,1); }
+#deployWipe.dw-card-on .dw-title { transform: none; }
+#deployWipe .dw-sub { margin-top: 14px; font: italic 800 clamp(16px, 2.2vw, 26px)/1 'Saira Condensed', sans-serif; letter-spacing: .18em; color: #ffe3b0; text-transform: uppercase; }
+#deployWipe .dw-bar { margin-top: 24px; width: min(380px, 60vw); height: 8px; background: rgba(0,0,0,.25); transform: skewX(-14deg); }
+#deployWipe .dw-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ffd27a, #fff); box-shadow: 0 0 12px rgba(255,220,140,.8); }
+#deployWipe .dw-lines { position: absolute; inset: 0; background: repeating-linear-gradient(100deg, rgba(255,255,255,.05) 0 2px, transparent 2px 9px); }
+#deployWipe .dw-go { position: absolute; right: -20px; bottom: -70px; font: italic 900 300px/1 'Saira Condensed', sans-serif; color: rgba(255,255,255,.06); }
+#deployWipe.dw-out .dw-card { transition: transform var(--out) cubic-bezier(.5,0,.8,.4), opacity var(--out); transform: translateX(-60%) scale(.9); opacity: 0; }
+/* The character screen pushes in a little and softens as the wipe comes over it. */
+#charSelect.cs-zoom { transform: scale(1.06); filter: blur(1.5px); transition: opacity .45s, transform .35s cubic-bezier(.4,0,.2,1), filter .35s; transform-origin: 35% 50%; }
+@media (prefers-reduced-motion: reduce) { #deployWipe .dw-band, #deployWipe .dw-band2, #deployWipe .dw-card, #deployWipe .dw-title { transition-duration: 1ms !important; } }

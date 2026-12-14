@@ -12,7 +12,7 @@ import { BlastMarks } from './fx/blastMarks.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
-import { toonify, outlineShell, applyLook } from './world/look.js';
+import { toonify, outlineShell, applyLook, rimLight } from './world/look.js';
 import { decorateRoom } from './world/decor.js';
 import { Scorch } from './fx/scorch.js';
 import { Flag } from './world/flag.js';
@@ -51,7 +51,8 @@ import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL } 
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { MP_SERVER } from './net/config.js';
-import { showCharacterSelect } from './ui/charSelect.js';
+import { showCharacterSelect, CHARACTERS } from './ui/charSelect.js';
+import { deployWipe } from './ui/deployWipe.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
 import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
 import { characterMeshes } from './player/fitprofile.js';
@@ -274,6 +275,17 @@ function goPlay() {
   resolveDeploy?.();
   if (hero && mode !== 'play') setMode('play');
 }
+// Deploy: a quick wipe and a "DEPLOYING" card in the character screen's style (ui/deployWipe.js); the match
+// starts under it and shows once it's running.
+function deployIn(kind) {
+  if (document.getElementById('deployWipe')) return;
+  const name = (CHARACTERS.find((c) => c.key === settings.character)?.name ?? settings.character).toUpperCase();
+  deployWipe({
+    sub: `${name}  ·  THE ROOM  ·  ${kind}`,
+    covered: () => { charSel?.close(); goPlay(); },
+    ready: () => mode === 'play',
+  });
+}
 function openCharSelect() {
   if (charSel?.isConnected && !charSel.classList.contains('cs-out')) return charSel;
   charSel = showCharacterSelect({
@@ -297,7 +309,7 @@ function openCharSelect() {
     onInvite: inviteRoom,
     onLeave: leaveOnline,
     onDeploy(key) {
-      if (key === settings.character) { goPlay(); return; }
+      if (key === settings.character) { deployIn('SOLO'); return 'keep'; }
       switchBody(key, DEPLOY_KEY);
       return false;
     },
@@ -538,9 +550,13 @@ function makeSilhouette(model) {
     silhouettes.push([c, o]);
   }
   heroOrder();
+  heroRim();
 }
 // The character (and what it holds: a gun picked up later too) drawn after its silhouette.
 function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 'silhouette') o.renderOrder = Math.max(o.renderOrder, 2); }); }
+// The player's soft warm rim light (world/look.js rimLight), so they stand out against the bright room: with
+// the order, again now and then (what's picked up later).
+function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
 let collideMesh = null; // the furniture's collision boxes (12 faces each, in order: hullOf)
@@ -679,7 +695,7 @@ function updateFades(cam, head, chest, dt, on, feet) {
   fadeU.uFeet.value = feet.y;
   hideUnseen(any, head, chest);
   for (const [c, o] of silhouettes) c.visible = o.visible && on; // (not in the sight, nor the drop)
-  if ((heroOrderT -= dt) < 0) { heroOrderT = 1; if (hero) heroOrder(); }
+  if ((heroOrderT -= dt) < 0) { heroOrderT = 1; if (hero) { heroOrder(); heroRim(); } }
 }
 // While anything is faded, an enemy is drawn only if the player could see them: from the player's head or chest
 // to their head, chest or feet, nothing in the way (the faded furniture counts). Seeing yourself through a
@@ -2414,6 +2430,10 @@ function toggleHolster() {
 let skyCam = 0; // how much further back the camera is in the drop (eased)
 let rollDip = 0; // a roll's hardest contacts: the camera dips a little (and comes back)
 let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
+// Sprinting the camera drops back a little and lower, the view a touch wider, and leans into the turns: eased in
+// and out (slower out), so the body pulls ahead as it gets going and the camera catches up as it stops.
+const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 5, lean: 0.022, leanMax: 0.05, in: 3, out: 2 };
+let sprintCam = 0, sprintLean = 0, lastYaw = 0;
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 const DODGE_CAM = { back: 1.5, up: -0.75 }; // m (down: the body is low, so the view looks lower to keep it in the middle)
 const skyBtn = document.getElementById('skyBtn');
@@ -3003,7 +3023,12 @@ function updatePlay(dt) {
   // Close over-the-shoulder camera; zooms in while aiming.
   const aim = inp.aim ? 1 : 0;
   camDt = dt;
-  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
+  { const on = inp.sprint && moving && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.crouched && !ctl.prone ? 1 : 0;
+    sprintCam += (on - sprintCam) * (1 - Math.exp(-(on ? SPRINT_CAM.in : SPRINT_CAM.out) * dt));
+    const turn = dt > 0 ? THREE.MathUtils.euclideanModulo(yaw - lastYaw + Math.PI, Math.PI * 2) - Math.PI : 0; lastYaw = yaw;
+    const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
+    sprintLean += (leanWant - sprintLean) * (1 - Math.exp(-5 * dt)); }
+  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + sprintCam * SPRINT_CAM.fov - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
@@ -3014,7 +3039,7 @@ function updatePlay(dt) {
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
   { const hk = ctl.move?.kind === 'hang' || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back; // lying down: a little further back, to see over the body
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -3023,7 +3048,7 @@ function updatePlay(dt) {
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
   pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up;
-  rollDip *= Math.exp(-7 * dt); pivot.y -= rollDip * 0.1; // (a roll's hard contact: a small dip)
+  rollDip *= Math.exp(-7 * dt); pivot.y -= rollDip * 0.1 + sprintCam * SPRINT_CAM.down; // (a roll's hard contact: a small dip)
   if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 0.8;
   // (From where the body is now, after this frame's move: falling 20-30 m/s, last frame's would leave it behind.)
   else if (sp === 'fall') pivot.copy(hero.root.position).y += 1.1; // (the body in the middle)
@@ -3078,6 +3103,7 @@ function updatePlay(dt) {
   // Standing rolls: the view leans a little with the body (into a roll to the side; a touch, forward or back).
   if (ctl.dodge?.kind === 'stand' || ctl.dodge?.kind === 'land' || ctl.dodge?.kind === 'mantle') { const d = ctl.dodge; camera.rotateZ(Math.sin(Math.PI * Math.min(1, d.t / d.len)) * (d.dir === 'l' ? 0.05 : d.dir === 'r' ? -0.05 : 0.02)); }
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
+  if (Math.abs(sprintLean) > 1e-4) camera.rotateZ(sprintLean); // (sprinting: into the turn)
   updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5, _feetAt.copy(hero.root.position));
   thirdPos.copy(camera.position);
   // Where the crosshair points: the ground, or far away into the sky (seen
@@ -3302,8 +3328,7 @@ function updateLobby() {
   const n = online.connected ? online.names.size : 0, room = `Room ${online.room}`;
   if (online.connected && online.match) { // (on: in you go)
     dropNext = true;
-    charSel.close();
-    goPlay();
+    deployIn('ONLINE');
     return;
   }
   let text, ready = null;
@@ -3601,6 +3626,24 @@ function surfaceAt(p) {
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
   return 'tile';
 }
+// Running and sprinting kick up a little dust off the floor and the play mat where each foot comes down: a
+// few soft puffs, pale, low and gone in under a second (more and bigger on the sprint).
+const STEP_DUST = { from: 4.5, sprint: 5.8, color: [0.76, 0.67, 0.54], color1: [0.88, 0.83, 0.74], alpha: 0.34, alphaSprint: 0.5 };
+const _dustFwd = new THREE.Vector3();
+function stepDust(p, foot, speed) {
+  const bone = foot ? hero.bones.RightFoot : hero.bones.LeftFoot;
+  const at = bone ? bone.getWorldPosition(_footP) : _footP.copy(p);
+  const sprint = speed > STEP_DUST.sprint;
+  _dustFwd.set(Math.sin(hero.root.rotation.y), 0, Math.cos(hero.root.rotation.y));
+  for (let i = 0, n = sprint ? 3 : 2; i < n; i++) {
+    effects.smoke.spawn({
+      pos: new THREE.Vector3(at.x + rand(-0.12, 0.12), p.y + 0.16, at.z + rand(-0.12, 0.12)), // (a little up: the soft edge fades a puff right on the floor)
+      vel: new THREE.Vector3(-_dustFwd.x * rand(0.15, 0.45) + rand(-0.35, 0.35), rand(0.2, 0.5), -_dustFwd.z * rand(0.15, 0.45) + rand(-0.35, 0.35)), // (a little back, out to the sides and up)
+      drag: 2.4, gravity: 0.03, size: rand(0.2, 0.3), size1: rand(0.7, sprint ? 1.2 : 0.9), grow: 0.5, life: rand(0.55, 0.9), frame0: 8, frame1: 50,
+      color: STEP_DUST.color, color1: STEP_DUST.color1, alpha: sprint ? STEP_DUST.alphaSprint : STEP_DUST.alpha, fadeIn: 0.05, fadeOut: 0.5, wind: 0.2, spin: rand(-0.8, 0.8),
+    });
+  }
+}
 function updateSteps(dt) {
   const p = hero.root.position;
   if (!stepAt) { stepAt = p.clone(); return; }
@@ -3608,14 +3651,14 @@ function updateSteps(dt) {
   stepAt.copy(p);
   if (!ctl.grounded || ctl.move || dt <= 0 || dist > 1.5) { for (const f of stepFeet) f.armed = false; return; }
   const speed = dist / dt;
-  let down = false;
+  let down = false, foot = 0;
   stepGap -= dt;
   for (const [i, bone] of [hero.bones.LeftFoot, hero.bones.RightFoot].entries()) {
     if (!bone) continue;
     const f = stepFeet[i], y = bone.getWorldPosition(_footP).y - p.y;
     f.m = Math.min(f.m + STEP.relax * dt, y); // (where it touches down, followed as the clips change)
     if (y > f.m + STEP.lift) f.armed = true;
-    else if (f.armed && y < f.m + STEP.contact) { f.armed = false; down = true; }
+    else if (f.armed && y < f.m + STEP.contact) { f.armed = false; down = true; foot = i; }
   }
   if (ctl.prone) { crawlAcc += dist; down = crawlAcc > 0.6 + speed * 0.11; } // (crawling: a shuffle every so far)
   if (!down || speed < 0.3 || stepGap > 0) return;
@@ -3630,6 +3673,7 @@ function updateSteps(dt) {
   play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: hollow ? 0.5 : 0.04, echo: hollow ? 0.3 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
   const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
   if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
+  if (kind !== 'sand' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed);
   if (kind === 'sand' && speed > 4.5) {
     for (let i = 0; i < 2; i++) {
       effects.smoke.spawn({

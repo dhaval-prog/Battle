@@ -3,7 +3,7 @@ import { qrSvg } from './qr.js';
 // Character select ("1A Arena Poster"): shown when the app opens. Pick a body, then Deploy (against the CPU) or Play online.
 // showCharacterSelect({ equipped, base, mode, onDeploy(key), onOnline(key), onJoin(code, key), onScan(key), onReady(), onMode(key),
 // onSwitch(key), onInvite(), onLeave(), onSettings() }) builds the screen in document.body and removes it when Deploy is pressed
-// (unless onDeploy returns false: then it stays, showing Loading…). Play online turns the screen into the online lobby of a new
+// (unless onDeploy returns false: then it stays, showing Loading…; or 'keep': the caller closes it). Play online turns the screen into the online lobby of a new
 // room: the buttons give way to one row (the room's QR code · Ready, only for the room's owner · Invite · Leave) under a status
 // line and Match Type; picking another card there calls onSwitch(key) (the game changes body, keeping the room). Join room asks
 // for a room: Scan QR (onScan) or its code typed in (onJoin). The game drives the lobby with el.lobby({ link, text, ready })
@@ -132,8 +132,9 @@ export function showCharacterSelect({ equipped = 'cyborg', base = '/charsel/', m
   }));
   el.querySelectorAll('.cs-gear').forEach((b) => b.addEventListener('click', () => onSettings?.()));
   el.querySelectorAll('.cs-cta').forEach((b) => b.addEventListener('click', () => {
-    if (onDeploy?.(CHARACTERS[view].key) === false) { el.querySelectorAll('.cs-cta').forEach((n) => { n.textContent = 'Loading…'; n.disabled = true; }); return; }
-    el.close();
+    const r = onDeploy?.(CHARACTERS[view].key);
+    if (r === false) { el.querySelectorAll('.cs-cta').forEach((n) => { n.textContent = 'Loading…'; n.disabled = true; }); return; }
+    if (r !== 'keep') el.close(); // ('keep': the caller closes it, under its own transition)
   }));
   // Play online (shown with the character equipped): this screen becomes the lobby of a new online room.
   el.querySelectorAll('.cs-online:not(.cs-join)').forEach((b) => b.addEventListener('click', () => {
