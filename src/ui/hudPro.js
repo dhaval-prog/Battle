@@ -12,6 +12,7 @@ const ICON = { tommy: '/hud/tommy.png', pistol: '/hud/pistol.png', laser: '/hud/
 const PORTRAIT = { cyborg: '/hud/portrait-cyborg.png', nini: '/hud/portrait-nini.png', sayan: '/hud/portrait-sayan.png' };
 const RARITY = { laser: '#f5b70a', tommy: '#a855f7', pistol: '#3b9bff' }; // guns on the minimap
 const BLUE = '#5fd3ff', RED = '#ff5a4a';
+const TEAM_SIZE = { team3: 3, team5: 5 }; // boxes a side in the top bar
 const SPAN = 44; // m across the minimap
 const DRAIN = { wait: 0.35, rate: 70 }; // the white "just lost" part: s before it drains, then hp per s
 
@@ -146,8 +147,11 @@ export function createHudPro(g) {
       // top: players left, the clock (an online match's time left), a box per player
       const enemies = g.enemies(), others = g.others(), team = teamMode();
       const meDead = !!ctl?.dead;
-      const mine = [{ dead: meDead }, ...(team ? enemies.filter((e) => e.team === 'blue') : [])];
-      const foes = [...(team ? enemies.filter((e) => e.team !== 'blue') : enemies), ...others.map((o) => ({ dead: !o.alive }))].slice(0, 6);
+      // (a team match: as many boxes a side as the mode's team size, 3v3 or 5v5; on your own, you and up to 6 others)
+      const size = team ? TEAM_SIZE[g.settings.mode] ?? null : null;
+      const fit = (list, n) => (n ? [...list.slice(0, n), ...Array.from({ length: Math.max(0, n - list.length) }, () => ({ dead: false }))] : list);
+      const mine = fit([{ dead: meDead }, ...(team ? enemies.filter((e) => e.team === 'blue') : [])], size);
+      const foes = fit([...(team ? enemies.filter((e) => e.team !== 'blue') : enemies), ...others.map((o) => ({ dead: !o.alive }))], size).slice(0, size ?? 6);
       const alive = (meDead ? 0 : 1) + enemies.filter((e) => !e.dead).length + others.filter((o) => o.alive).length;
       text('lb', out.lb, `${alive} PLAYER${alive === 1 ? '' : 'S'} LEFT`);
       const left = g.match()?.left;

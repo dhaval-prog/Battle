@@ -1078,7 +1078,7 @@ Promise.all([
     places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]), // (the jetpack: just ahead)
   });
   // The loot boxes (world/lootbox.js): put out for each match (emptyHanded); opened by whoever walks up.
-  lootBoxes = createLootBoxes({ scene, solids, gearDrops, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
+  lootBoxes = createLootBoxes({ scene, solids, gearDrops, loader, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
   for (const id of new Set([...LOOT_BOX.guns, 'grenades', 'smokes', 'bandages'])) loadGear(loader, id).catch(() => {}); // (ready before the first box is opened: it fills at once)
   if (pendingRoom) { const code = pendingRoom; pendingRoom = null; startOnline(code); } // (an invite link, or Play online pressed while loading)
   // by: who threw it (a CPU soldier's combatant, ai/enemy.js), or null (you). With friendly fire off it spares
