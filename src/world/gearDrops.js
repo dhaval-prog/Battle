@@ -101,6 +101,36 @@ export function createWearer(character, charId) {
 // scene, loader (GLTFLoader with KTX2), groundAt(x, z), hero (player/character.js), charId (its body),
 // places: [[x, z], ...] (one per item, in ON_GROUND's order), button: the Pick up button. swap(def): asked before
 // an item is picked up; false keeps it on the ground (the jetpack and the guns trade places in the hands' slot).
+// A gun on the ground glows in its rarity colour (a soft pool of light on the floor under it and a faint column
+// over it, pulsing) and, lying loose, turns slowly round, bobbing a little (spin(dt) each frame).
+const _up = new THREE.Vector3(0, 1, 0);
+export const GUN_RARITY = { laser: 0xf5b70a, tommy: 0xa855f7, pistol: 0x3b9bff };
+let glowTex = null;
+function glowTexture() {
+  if (glowTex) return glowTex;
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  return (glowTex = new THREE.CanvasTexture(c));
+}
+function gunGlow(g, id) {
+  const col = new THREE.Color(GUN_RARITY[id] ?? 0xffffff);
+  const mat = () => new THREE.MeshBasicMaterial({ map: glowTexture(), color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat());
+  pool.rotation.x = -Math.PI / 2;
+  const beam = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat());
+  beam.material.opacity = 0.35;
+  const o = new THREE.Group();
+  o.add(pool, beam);
+  o.userData = { pool, beam, ghost: true, t: Math.random() * 6 };
+  o.renderOrder = 3;
+  // (in the world, not under the gun: the gun is scaled and turned on its side)
+  g.parent?.add(o);
+  g.userData.glow = o;
+  return o;
+}
+
 export function createGearDrops({ scene, loader, groundAt, hero, charId, places, button, swap = () => true }) {
   const items = []; // { def, gear (its model), ground (its copy on the ground) or null when worn, at }
   const wearer = createWearer(hero, charId);
@@ -120,11 +150,13 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     g.scale.setScalar((it.def.size ?? SIZE[kind]) / Math.max(s.x, s.y, s.z));
     // (helmets and armour stand on their own origin; the jetpack and the guns have theirs in the middle)
     const lift = kind === 'jetpack' || kind === 'gun' || kind === 'supply' ? -box.min.y * g.scale.x : 0;
-    g.position.set(x, (base ?? groundAt(x, z, y)) + 0.01 + lift, z);
+    const floorY = base ?? groundAt(x, z, y);
+    g.position.set(x, floorY + 0.01 + lift, z);
     g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.visible = o.visible && o.name !== 'flame'; } });
     scene.add(g);
     it.ground = g;
     it.at = new THREE.Vector2(x, z);
+    if (kind === 'gun') { it.spin = base === null; it.glow = gunGlow(g, it.def.id); it.base = g.position.y; it.floorY = floorY; } // (in a loot box: it glows, but lies still)
   };
   // Something put down at the player's feet, a little to one side.
   const atFeet = (it) => {
@@ -169,14 +201,13 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
       .catch((e) => console.warn('drop', id, e));
   }
 
-  button.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); e.stopPropagation();
-    if (near) { const it = near; near = null; button.classList.remove('show'); wear(it); }
-  });
+  const pickNear = () => { if (!near) return false; const it = near; near = null; button.classList.remove('show'); wear(it); return true; };
+  button.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); pickNear(); });
 
   const label = button.querySelector('.pk-name'), icon = button.querySelector('.pk-ico');
   return {
     items,
+    pickNear, // (the Pick up key: the nearest item in reach, as the button does)
     worn: wearer.worn,
     // The ids worn now (for other players online): [helmet, armour], null for none.
     wornIds: () => [wearer.worn.helmet?.id ?? null, wearer.worn.armor?.id ?? null],
@@ -227,6 +258,26 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
       return true;
     },
     wearId(id) { const it = items.find((x) => x.def.id === id && x.ground); if (it) wear(it); return !!it; },
+    // The guns on the ground: turning, bobbing and glowing.
+    spin(dt, camera) {
+      for (const it of items) {
+        const g = it.ground, o = it.glow;
+        if (!g || !o) continue;
+        if (!g.parent) { o.removeFromParent(); it.glow = null; continue; }
+        if (o.parent !== g.parent) g.parent.add(o);
+        const u = (o.userData.t += dt);
+        if (it.spin) { g.rotateOnWorldAxis(_up, dt * 0.9); g.position.y = it.base + 0.04 + Math.sin(u * 2.2) * 0.03; }
+        const s = (it.def.size ?? 0.6) * 1.5, pulse = 0.75 + 0.25 * Math.sin(u * 3);
+        o.userData.pool.position.set(g.position.x, it.floorY + 0.02, g.position.z);
+        o.userData.pool.scale.setScalar(s * pulse);
+        o.userData.pool.material.opacity = 0.55 * pulse;
+        const b = o.userData.beam;
+        b.position.set(g.position.x, it.floorY + s * 0.45, g.position.z);
+        b.scale.set(s * 0.35, s * 0.9, 1);
+        if (camera) { b.rotation.y = Math.atan2(camera.position.x - b.position.x, camera.position.z - b.position.z); }
+        b.material.opacity = 0.22 * pulse;
+      }
+    },
     // Shows the Pick up button for the nearest item within reach.
     update(dead = false) {
       const p = hero.root.position;

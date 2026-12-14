@@ -27,6 +27,10 @@ const DEG = Math.PI / 180;
 const RIFLE_YAW = -12 * DEG;
 // The gun's front grip, in gun space (origin at the pistol grip, barrel +Z), if its model doesn't mark it ("gripL").
 const FRONT_GRIP = new THREE.Vector3(0, 0.01, 0.23);
+// The gun's kick you can see (each shot, x the gun's kick and less through the sight: main.js recoilScale): m back
+// into the hand and up, radians the muzzle rises, twists and rolls (each shot its own way), how fast it settles
+// (/s), and the laser's buzz while it fires (m).
+export const GUN_KICK = { back: 0.075, up: 0.014, pitch: 0.17, twist: 0.035, roll: 0.06, settle: 13, buzz: 0.0035 };
 const PEEK_ANGLE = 37 * Math.PI / 180; // sideways lean when peeking (at the chest and head)
 // How it's shared down the spine: more of it low, so a deep lean bends the whole back, not just the chest.
 const SPINE_SHARE = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
@@ -791,7 +795,8 @@ export class Character {
     this._applyRecoil(dt);
     this._holdPistol(dt);
     const cannon = this._holdCannon(dt);
-    if (!cannon && w.ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(w.ik); if (!lite) this._curlLeft(w.ik); }
+    const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)); // (an inspect or a draw: the left hand lets go)
+    if (!cannon && ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(ik); if (!lite) this._curlLeft(ik); }
     this._updateInject(dt);
     this._updateSway(dt);
     this._updateHolster(dt);
@@ -1281,14 +1286,22 @@ export class Character {
   }
 
   // Kick the rifle back and up after a shot, springing back quickly.
+  // The gun's own kick (GUN_KICK): back into the hand and up, with a little twist different every shot; the
+  // laser's buzz while its beam is on (vibrate 0..1); and its pose from weapons/gunAnim.js (gunPose: a reload's
+  // tilt, an inspect, a draw).
   _applyRecoil(dt) {
     if (!this._rifleHome || this.rifleHand !== 'right') return;
-    this.recoil *= Math.exp(-16 * dt);
-    const r = this.recoil * this.recoilScale;
+    this.recoil *= Math.exp(-GUN_KICK.settle * dt);
+    const r = this.recoil * this.recoilScale, K = GUN_KICK;
     const s = this.rifle.scale.x;
-    const home = this._rifleHome;
-    this.rifle.position.copy(home.pos).addScaledVector(_v1.set(0, 0, -1).applyQuaternion(home.quat), 0.035 * r * s);
-    this.rifle.quaternion.copy(home.quat).multiply(_q1.setFromAxisAngle(_v1.set(1, 0, 0), -0.07 * r));
+    const home = this._rifleHome, gp = this.gunPose;
+    _v1.set(0, K.up * r, -K.back * r);
+    const vib = this.vibrate ?? 0;
+    if (vib > 0) { const t = performance.now() * 0.001; _v1.x += Math.sin(t * 97) * K.buzz * vib; _v1.y += Math.sin(t * 131 + 1) * K.buzz * vib; _v1.z += Math.sin(t * 83 + 2) * K.buzz * 0.6 * vib; }
+    if (gp) _v1.add(gp.pos);
+    this.rifle.position.copy(home.pos).addScaledVector(_v1.applyQuaternion(home.quat), s);
+    this.rifle.quaternion.copy(home.quat).multiply(_q1.setFromEuler(_e1.set(-K.pitch * r + (vib > 0 ? Math.sin(performance.now() * 0.11) * 0.006 * vib : 0), K.twist * r * (this._kickSide ?? 0), K.roll * r * (this._kickSide ?? 0))));
+    if (gp) this.rifle.quaternion.multiply(gp.rot);
     this.rifle.updateMatrixWorld(true);
   }
 
@@ -1514,6 +1527,7 @@ export class Character {
     if (this.rifle.userData.gun === 'laser') { // (no flame: the gun lights up red and blue, weapons/laserfx.js)
       this.rifle.userData.heat = 1;
       this.recoil = Math.min(1.4, this.recoil + 0.8);
+      this._kickSide = Math.random() * 2 - 1;
       return;
     }
     const first = (this._sinceFlash ?? 9) > 0.25;
@@ -1522,6 +1536,7 @@ export class Character {
     this.flash.fire({ wide: false, first });
     this._flashI = GUN_STYLE.softLight ? 3 : 8; // (soft: a cartoon flash shouldn't light the shooter up)
     this.recoil = Math.min(1.4, this.recoil + 1);
+    this._kickSide = Math.random() * 2 - 1; // (each shot twists it a little its own way)
   }
 
   // Mixamo characters come without a gun. Put the rifle in the right hand,

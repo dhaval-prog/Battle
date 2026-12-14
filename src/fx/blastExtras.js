@@ -200,7 +200,7 @@ export class BlastExtras {
     m.position.set(pos.x, floor + 0.012, pos.z);
     m.renderOrder = 1;
     this.scene.add(m);
-    this.scorches.push({ m, t: 0 });
+    this.scorches.push({ m, t: 0, R });
     while (this.scorches.length > C.max) this._dropScorch(0);
   }
   _dropScorch(i) {
@@ -220,6 +220,12 @@ export class BlastExtras {
   _ember(p) {
     if (this.embers.length >= EXTRAS.embers.max) this.embers.shift();
     this.embers.push({ p: p.clone(), t: 0, life: rand(...EXTRAS.embers.life), size: rand(0.05, 0.1), ph: rand(0, 6) });
+  }
+
+  // Standing on a blast's scorch (p: the feet; not one nearly faded)?
+  scorchAt(p) {
+    const C = EXTRAS.scorch;
+    return this.scorches.some(({ m, t, R }) => t < C.life - C.fade && Math.abs(p.y - m.position.y) < 0.5 && Math.hypot(p.x - m.position.x, p.z - m.position.z) < R * 0.45);
   }
 
   // Everything gone (a new match).

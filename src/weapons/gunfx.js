@@ -14,7 +14,7 @@ const MAX_CASINGS = 60;
 const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
 const MAX_TRACERS = 32;
 const TRACER_SPEED = 220; // m/s (much slower than a real bullet so the eye can follow it)
-const TRACER_LEN = 1.2; // (a short, fat cartoon bullet)
+const TRACER_LEN = 0.9; // (a short, fat cartoon bullet)
 // Buckshot has no tracer: each pellet only shows as a faint 2.5 m blur out of the muzzle, flying
 // faster than a tracer round. Spent shotgun shells stay on the ground longer than rifle brass.
 const PELLET_SPEED = 400, PELLET_BLUR = 2.5;
@@ -25,13 +25,17 @@ const BURST_GAP = 0.18, HEAVY_GAP = 1;
 const EJECT_PORT = new THREE.Vector3(-0.028, 0.085, 0.07);
 // A spent 12 gauge shell: red hull on a brass head, scaled from the 5.56 casing (about 2 x 1.6 the size).
 const SHELL_SCALE = new THREE.Vector3(2.2, 1.55, 2.2);
-const BRASS = new THREE.Color(0xd2a24a), HULL = new THREE.Color(0xa8231c);
+const BRASS = new THREE.Color(0xe8b64c), HULL = new THREE.Color(0xa8231c);
 const rand = (a, b) => a + Math.random() * (b - a);
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3(1, 1, 1);
 const Y = new THREE.Vector3(0, 1, 0);
 const ROUND = [1, 0.72, 0], PLASMA = [0.08, 0.55, 1]; // bullet colours (a flat fill inside the ink outline)
 const DUST = [0.96, 0.88, 0.72], SMOKE = [1, 1, 1], DIRT = [0.62, 0.48, 0.33];
 const TOON_CASING = 1.4; // cartoon casings: this much bigger
+const BIG_BRASS = 1.55; // the brass drawn this much bigger than life (easy to see, cartoon-chunky)
+// Each gun's mark where its rounds go in: a glowing hole in its colour (fx/impacts.js glow).
+export const HIT_GLOW = { tommy: { c: [1, 0.45, 0.08], size: 0.11 }, pistol: { c: [0.2, 0.7, 1], size: 0.2 }, laser: { c: [0.35, 1, 0.4], size: 0.22 } };
+const LONG_BURST = 7; // shots: a burst this long leaves a curling wisp of smoke over the barrel
 const _ts = new THREE.Vector3();
 const SHORT_LEN = 0.45; // m: the bullets between two full streaks (GUN_STYLE.tracerEvery)
 const WORDS = [TILE.POW, TILE.BAM];
@@ -74,7 +78,7 @@ export class GunFx {
 
     // Brass casings (one instanced mesh).
     const geo = new THREE.CylinderGeometry(CASING_R, CASING_R, CASING_L, 8);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.85, roughness: 0.3 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.16, emissive: 0x4a3008 }); // (shiny brass: a glint even in the shade)
     this.casingMesh = new THREE.InstancedMesh(geo, mat, MAX_CASINGS);
     this._casingMats = { real: mat, toon: new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x3a2a08 }) };
     this.casingMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CASINGS * 3), 3); // brass, or a red shell
@@ -136,7 +140,9 @@ export class GunFx {
   // plasma: the plasma pistol's shot, a thicker blue bolt and no casing; laser (with plasma): the laser gun's, drawn
   // by weapons/laserfx.js (no streak here; the beam lands at once, its hot spot instead of a bullet's), its hits green. body: it lands on someone ('me': on you).
   // onLand(): called when the bullet gets there (the hit's reaction: fx/hits.js).
-  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, laser = false, body = false, onLand = null } = {}) {
+  // gun: whose round it is ('tommy', 'pistol', 'laser'; by default from plasma / laser), for its own mark where it lands.
+  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, laser = false, body = false, onLand = null, gun = null } = {}) {
+    gun ??= laser ? 'laser' : plasma ? 'pistol' : 'tommy';
     if (casing || (pellet && smoke)) this.burst++;
     this.heavy = pellet;
     this.sinceShot = 0;
@@ -145,8 +151,12 @@ export class GunFx {
     // Tracer.
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
     const dist = hit ? hit.distanceTo(start) : 300;
-    const every = Math.max(1, GUN_STYLE.tracerEvery | 0), short = !pellet && !plasma && (this.shots++ % every) !== 0;
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: laser ? dist : 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, loud: !pellet || smoke });
+    const every = Math.max(1, GUN_STYLE.tracerEvery | 0), n = (rifle.userData.tracerN = (rifle.userData.tracerN ?? -1) + 1);
+    this.shots++;
+    // (each gun counts its own rounds, so every third of yours streaks whatever the others fire)
+    const short = !pellet && !plasma && n % every !== 0;
+    const seen = !pellet && !short && (GUN_STYLE.tracerGuns ?? [gun]).includes(gun);
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: laser ? dist : 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, seen, loud: !pellet || smoke, gun });
     // Smoke: a puff or two popping out of the muzzle; buckshot: a bigger cloud of them.
     if (pellet && smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 6, size: 0.3, speed: 2.2, up: 0.4, life: 1.4, color: SMOKE, alpha: 0.6, grow: 3, drift: dir.clone().multiplyScalar(1.2) });
     else if (smoke && GUN_STYLE.lightSmoke) { // one small puff, blown back past the shooter and up
@@ -172,6 +182,9 @@ export class GunFx {
   // Firing stopped (or a pause in the burst): let the barrel smoke.
   _endBurst() {
     if (this.burst >= 3) this.wisp = this.heavy ? 2.2 : Math.min(1.6, 0.5 + this.burst * 0.06);
+    // A long burst: a thicker wisp that curls up off the hot barrel for a few seconds.
+    this.curl = !this.heavy && this.burst >= LONG_BURST ? Math.min(1, 0.55 + (this.burst - LONG_BURST) * 0.04) : 0;
+    if (this.curl) { this.wisp = 2.6 + this.curl * 1.4; this._curlT = Math.random() * 6; }
     this.burst = 0;
   }
 
@@ -186,8 +199,8 @@ export class GunFx {
   }
 
   // A bullet into the ground (or a wall): a ring of dust puffs popping out, a small star and a hole.
-  _impact(p, camera, dir) {
-    if (GUN_STYLE.realHits) { const k = this._realHit(p, dir, false); play('hit_' + k, { volume: 0.55, pos: p, camera, wet: 0.3, echo: 0.1 }); return; }
+  _impact(p, camera, dir, gun = 'tommy') {
+    if (GUN_STYLE.realHits) { const k = this._realHit(p, dir, false, gun); play('hit_' + k, { volume: 0.55, pos: p, camera, wet: 0.3, echo: 0.1 }); return; }
     const at = new THREE.Vector3(p.x, p.y + 0.1, p.z);
     if (GUN_STYLE.dirtChips) { // chips of dirt arcing out, one quick puff and a ring of dust
       for (let i = 0; i < 5; i++) {
@@ -206,10 +219,24 @@ export class GunFx {
     play('hit', { volume: 0.5, pos: p, camera, wet: 0.2, echo: 0.1 });
   }
 
-  _realHit(p, dir, small) {
+  // gun: its own mark on top (HIT_GLOW): the Thompson's chunky splinters, the pistol's plasma splash, a glowing hole.
+  _realHit(p, dir, small, gun = null) {
     const s = this.surfaceAt?.(p, dir) ?? { normal: new THREE.Vector3(0, 1, 0), kind: 'floor' };
-    this.impacts.hit(p, s.normal, s.kind, dir, small);
+    this.impacts.hit(p, s.normal, s.kind, dir, small, { chunky: gun === 'tommy' });
+    if (gun === 'pistol') this.plasmaSplash(p, s.normal);
+    if (gun && HIT_GLOW[gun] && !small) this.impacts.glow(p, s.normal, HIT_GLOW[gun].c, HIT_GLOW[gun].size * rand(0.85, 1.15));
     return s.kind; // (for its sound: audio.js hit_<kind>)
+  }
+
+  // The plasma pistol's bolt splashing on a surface: a flat ring of blue light and blobs of plasma flung out.
+  plasmaSplash(p, n) {
+    const at = p.clone().addScaledVector(n, 0.04), c = [0.35, 0.8, 1];
+    this.pops.spawn({ pos: at, size: 0.55, life: 0.22, tile: TILE.RING, color: c, pop: 0.5, hold: 0.5 });
+    this.pops.spawn({ pos: at, size: 0.35, life: 0.16, tile: TILE.STAR, rot: rand(0, 6), color: [0.7, 0.95, 1], pop: 0.3, hold: 0.4 });
+    for (let i = 0; i < 6; i++) {
+      const v = _v.randomDirection().addScaledVector(n, 1.4).normalize().multiplyScalar(rand(1.8, 3.2));
+      this.pops.spawn({ pos: at, vel: v.clone(), gravity: -6, drag: 1.5, size: rand(0.07, 0.11), life: rand(0.3, 0.45), tile: TILE.BALL, color: c, pop: 0.2, hold: 0.6 });
+    }
   }
 
   // A bullet into someone: a star bursting out with a ring and a "POW!" (or "BAM!", the plasma's "ZAP!")
@@ -252,11 +279,18 @@ export class GunFx {
     // Barrel smoke wisp: thin smoke curling up from the muzzle.
     if (this.wisp > 0 && muzzle) {
       this.wisp -= dt;
-      this._wispAcc = (this._wispAcc || 0) + dt * 12 * Math.min(1, this.wisp);
+      if (this.wisp <= 0) this.curl = 0;
+      this._wispAcc = (this._wispAcc || 0) + dt * (this.curl ? 16 : 12) * Math.min(1, this.wisp);
       const mp = muzzle.getWorldPosition(_v);
       while (this._wispAcc > 1) { // little puffs rising off the barrel
         this._wispAcc -= 1;
-        this.smoke.spawn({
+        if (this.curl) { // (a long burst: a thicker wisp, its puffs swung round and round so the column curls)
+          const a = (this._curlT += 0.55), r = 0.12 + 0.08 * Math.sin(a * 0.37);
+          this.smoke.spawn({
+            pos: mp.clone(), vel: new THREE.Vector3(Math.cos(a) * r, rand(0.3, 0.45), Math.sin(a) * r), drag: 0.6,
+            size: rand(0.07, 0.1) * (0.8 + this.curl * 0.4), life: rand(1.8, 2.4), tile: Math.floor(rand(0, 4)), spin: rand(-0.8, 0.8), color: [0.93, 0.93, 0.96], alpha: 0.42 + this.curl * 0.15, grow: 4.5,
+          });
+        } else this.smoke.spawn({
           pos: mp.clone(), vel: new THREE.Vector3(rand(-0.06, 0.06), rand(0.35, 0.6), rand(-0.06, 0.06)), drag: 0.8,
           size: rand(0.06, 0.09), life: rand(1.2, 1.7), tile: Math.floor(rand(0, 4)), spin: rand(-0.6, 0.6), color: [0.95, 0.95, 0.97], alpha: 0.4, grow: 4,
         });
@@ -273,19 +307,19 @@ export class GunFx {
       c.vel.y -= 9.8 * dt;
       c.pos.addScaledVector(c.vel, dt);
       c.q.multiply(_q.setFromEuler(new THREE.Euler(c.spin.x * dt, c.spin.y * dt, c.spin.z * dt))).normalize();
-      const r = (c.shell ? CASING_R * SHELL_SCALE.x : CASING_R) * (GUN_STYLE.toonCasings ? TOON_CASING * 1.45 : 1);
+      const r = (c.shell ? CASING_R * SHELL_SCALE.x : CASING_R * BIG_BRASS) * (GUN_STYLE.toonCasings ? TOON_CASING * 1.45 : 1);
       if (c.pos.y < r) {
         c.pos.y = r;
-        if (c.bounces < 3 && Math.abs(c.vel.y) > 0.5) {
+        if (c.bounces < 4 && Math.abs(c.vel.y) > 0.45) {
           if (c.shell) play('shellTap', { volume: Math.min(0.4, Math.abs(c.vel.y) * 0.14), rate: rand(0.92, 1.08), pos: c.pos, camera, wet: 0.12, echo: 0 }); // plastic: a dull tap
-          else play('tink', { volume: Math.min(0.4, Math.abs(c.vel.y) * 0.13) * (c.bounces ? 0.6 : 1), rate: rand(0.94, 1.08), pos: c.pos, camera, wet: 0.25, echo: 0 }); // brass on the tile
+          else play('tink', { volume: Math.min(0.5, Math.abs(c.vel.y) * 0.16) * (c.bounces ? 0.65 : 1), rate: rand(0.94, 1.08), pos: c.pos, camera, wet: 0.25, echo: 0 }); // brass on the tile
         }
         c.bounces++;
-        if (Math.abs(c.vel.y) > 0.6) {
-          c.vel.y = -c.vel.y * 0.35;
-          c.vel.x *= 0.5;
-          c.vel.z *= 0.5;
-          c.spin.multiplyScalar(0.5);
+        if (Math.abs(c.vel.y) > 0.55) {
+          c.vel.y = -c.vel.y * (c.shell ? 0.35 : 0.48); // (brass: a lively bounce or three on the mat)
+          c.vel.x *= c.shell ? 0.5 : 0.62;
+          c.vel.z *= c.shell ? 0.5 : 0.62;
+          c.spin.multiplyScalar(c.shell ? 0.5 : 0.7);
         } else {
           // Lie flat: cylinder axis horizontal, keep its heading.
           c.rest = true;
@@ -298,7 +332,7 @@ export class GunFx {
     const toon = GUN_STYLE.toonCasings;
     this.casingMesh.material = toon ? this._casingMats.toon : this._casingMats.real;
     for (let i = 0; i < cs.length; i++) {
-      _ts.copy(cs[i].shell ? SHELL_SCALE : _s).multiplyScalar(toon ? TOON_CASING : 1);
+      _ts.copy(cs[i].shell ? SHELL_SCALE : _s).multiplyScalar((toon ? TOON_CASING : 1) * (cs[i].shell ? 1 : BIG_BRASS));
       this.casingMesh.setMatrixAt(i, _m.compose(cs[i].pos, cs[i].q, _ts));
       if (toon) this.casingInk.setMatrixAt(i, _m);
       this.casingMesh.setColorAt(i, cs[i].shell ? HULL : BRASS);
@@ -320,7 +354,7 @@ export class GunFx {
       if (!t.landed && t.traveled >= t.dist) {
         t.landed = true;
         t.onLand?.();
-        if (t.hit && !(t.laser && !t.body)) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir);
+        if (t.hit && !(t.laser && !t.body)) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir, t.gun);
       }
       // The streak slides into the impact point, then is gone.
       if (t.traveled - (t.pellet ? 0 : t.short ? SHORT_LEN : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);
@@ -328,7 +362,7 @@ export class GunFx {
     for (const t of this.tracers) {
       // Buckshot: only a thin blur out of the muzzle, for the first two frames.
       if (t.pellet && (t.drawn = (t.drawn || 0) + 1) > 2) continue;
-      if (t.laser) continue; // (weapons/laserfx.js draws the bolt)
+      if (t.laser || !t.seen) continue; // (weapons/laserfx.js draws the bolt; unseen rounds only land)
       const reach = t.pellet ? Math.min(t.dist, PELLET_BLUR) : Math.min(t.traveled, t.dist);
       const head = _v.copy(t.start).addScaledVector(t.dir, reach);
       const tail = _v2.copy(t.start).addScaledVector(t.dir, t.pellet ? 0.4 : Math.min(t.dist, Math.max(0.5, t.traveled - (t.short ? SHORT_LEN : TRACER_LEN))));

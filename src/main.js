@@ -14,6 +14,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { createField } from './world/field.js';
 import { toonify, outlineShell, applyLook, rimLight } from './world/look.js';
 import { decorateRoom } from './world/decor.js';
+import { Footprints } from './fx/footprints.js';
 import { Scorch } from './fx/scorch.js';
 import { Flag } from './world/flag.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
@@ -42,7 +43,7 @@ import { settings, saveSettings, SCOPE_MATCH } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
-import { Vitals, blastDamage, fallDamage, MAX_HP } from './player/vitals.js';
+import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
@@ -61,7 +62,7 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { makeLaserGun, loadLaserGun, updateCannons } from './world/laserGun.js';
+import { makeLaserGun, loadLaserGun, updateCannons, laserSteam } from './world/laserGun.js';
 import { LaserFx } from './weapons/laserfx.js';
 import { play, jetSound, skySound, beamSound, soundLog } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
@@ -70,7 +71,8 @@ import { setFlames } from './world/jetpack.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
-import { GunFx } from './weapons/gunfx.js';
+import { GunFx, HIT_GLOW } from './weapons/gunfx.js';
+import { GunAnim } from './weapons/gunAnim.js';
 import { createSense } from './ui/sense.js';
 import { HitFx } from './fx/hits.js';
 import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
@@ -445,6 +447,7 @@ effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
 const laserFx = new LaserFx(scene); // (the laser gun's bolts)
 const scorch = new Scorch(scene); // (the burnt lines its beam leaves on what it sweeps across)
+const footprints = new Footprints(scene); // (prints left after walking through dust, a scorch or the Red Smoke's residue)
 const _scFrom = new THREE.Vector3(), _scDir = new THREE.Vector3(), _scAt = new THREE.Vector3();
 // What a bullet hit, for its hit (fx/impacts.js): the face's normal (towards the shooter) and the surface:
 // the sofas' fabric, the TV unit's wood, the floor or a wall.
@@ -975,6 +978,11 @@ Promise.all([
   hero.root.rotation.y = SPAWN.facing;
   hero.mixer.update(0);
   hero.getCenter(focus);
+  // The gun's own moving parts: reloads, the bolt with each shot, inspect, draw (weapons/gunAnim.js).
+  gunAnim = new GunAnim(hero, {
+    scene, play: (n, o = {}) => play(n, { wet: 0.08, echo: 0.02, ...o, pos: o.pos ?? null, camera: o.pos ? camera : null }),
+    floorAt: (x, z, y) => solids?.groundAt(x, z, y) ?? 0, steam: laserSteam,
+  });
   viewerHome();
   ctl = new PlayerController(hero, { bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY });
   ctl.solids = solids;
@@ -1311,6 +1319,37 @@ addEventListener('keydown', (e) => {
   if (!fresh) return;
   for (const act of actionsOf(e.code)) keyAction(act);
 });
+// 1 / 2: that gun into the hands; on the gun already in them, put it away, unless a second press comes within
+// TAP_INSPECT s: then it's shown off instead (an inspect).
+const TAP_INSPECT = 0.28;
+let slotTapAt = { i: -1, t: -9, timer: 0 };
+function slotKey(i) {
+  const now = performance.now() / 1000;
+  if (inv.a === i && hero.armed && !hero.holstered) {
+    if (slotTapAt.i === i && now - slotTapAt.t < TAP_INSPECT) { clearTimeout(slotTapAt.timer); slotTapAt.i = -1; inspectGun(); return; }
+    slotTapAt = { i, t: now, timer: setTimeout(() => { slotTapAt.i = -1; slotTap(i); }, TAP_INSPECT * 1000) };
+    return;
+  }
+  slotTap(i);
+}
+// The gun turned in the hand to show it off (not while firing, aiming, reloading or busy).
+function inspectGun() {
+  if (!gunAnim || !ctl || ctl.dead || mode !== 'play' || busyHands() || ctl.input.fire || ads > 0.3 || !hero.armed || hero.holstered || hero.rifleGone) return false;
+  return gunAnim.inspect();
+}
+// A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
+const gunCard = document.getElementById('gunCard');
+const RARITY = { laser: 'legendary', tommy: 'epic', pistol: 'rare' };
+function equipFeel(g, card = true) {
+  if (hero.rifle?.userData.gun === g && hero.armed) gunAnim?.draw();
+  if (!card || !gunCard) return;
+  const rds = inv.a !== null && inv.s[inv.a] === g ? vitals.mag : GUN_AMMO[g]?.mag ?? 0;
+  gunCard.querySelector('.gc-name').textContent = (GUN_NAME[g] ?? g).toUpperCase();
+  gunCard.querySelector('.gc-rds').textContent = rds + ' rds';
+  gunCard.dataset.rar = RARITY[g] ?? 'common';
+  gunCard.classList.remove('on'); void gunCard.offsetWidth; gunCard.classList.add('on');
+  clearTimeout(gunCard._t); gunCard._t = setTimeout(() => gunCard.classList.remove('on'), 2200);
+}
 function keyAction(act) {
   if (act === 'score') return showScores(true);
   if (act === 'help') return controlsCard(true);
@@ -1329,8 +1368,9 @@ function keyAction(act) {
   if (act === 'sight') swapSight();
   if (act === 'shoulder') switchShoulder();
   if (act === 'freeLook') setFreeLook(true); // hold to look around
-  if (act === 'slot1') slotTap(0);
-  if (act === 'slot2') slotTap(1);
+  if (act === 'slot1') slotKey(0);
+  if (act === 'slot2') slotKey(1);
+  if (act === 'inspect') inspectGun();
   if (act === 'swap') changeGun(); // the other gun
   if (act === 'pickup') pickUp();
   if (PEEK_KEYS[act] !== undefined) {
@@ -1350,7 +1390,8 @@ addEventListener('keyup', (e) => {
 // Pick up / use (F): what the Pick up button offers (the nearest helmet, armour, gun, ... in reach).
 function pickUp() {
   const b = document.getElementById('pickBtn');
-  if (b?.classList.contains('show') && !ctl.dead) b.click();
+  if (b?.classList.contains('show') && !ctl.dead) return gearDrops?.pickNear(); // (the button itself answers pointerdown, not click)
+  return false;
 }
 // The page put away (another app, a call, the notification shade, a locked screen): let everything go, as a
 // finger lifted then may never be reported, which would leave the stick pushed or a button held.
@@ -1968,7 +2009,7 @@ function jetSwap(def) {
     i = inv.a ?? inv.s.findIndex(isGun);
     if (i < 0) return false;
     const old = inv.s[i];
-    if (i === inv.a && old === item) { gearDrops.drop(old); vitals.fresh('s' + i, item); play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 }); return true; }
+    if (i === inv.a && old === item) { gearDrops.drop(old); vitals.fresh('s' + i, item); play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 }); equipFeel(item); return true; }
     ctl.input.aim = ctl.input.fire = false;
     if (i === inv.a) {
       if (!hero.dropGun(old)) return false;
@@ -1989,6 +2030,7 @@ function jetSwap(def) {
   if (inv.a === null) gunIn(i);
   else invSync();
   play('click', { volume: 0.4, rate: 0.85, wet: 0.05, echo: 0 });
+  equipFeel(item);
   return true;
 }
 // The jetpack's smoke (fx/explosion.js smoke: soft, lit puffs), white. While it thrusts, a thin trail from each
@@ -2535,6 +2577,7 @@ function slotTap(i) {
   syncGun();
   play('click', { volume: 0.4, rate: 0.75, wet: 0.05, echo: 0 });
   buzz(12);
+  gunAnim?.draw(); // (swung up into the hands)
   return true;
 }
 // A gun by name (tests, tools): the slot holding it (the hands' one first).
@@ -2602,6 +2645,8 @@ function emptyHanded() {
   vitals.reset();
   vitals.grenades = vitals.bandages = vitals.smokes = 0;
   redSmoke.clear();
+  footprints.clear();
+  gunAnim?.clear();
   blastMarks.clear(); // (the furniture as new for the next match)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
@@ -3292,7 +3337,7 @@ function updatePlay(dt) {
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
-    reloadP: ctl.reloading === 'prone_reloading' ? Math.min(1, hero.actions.prone_reloading.time / hero.clips.prone_reloading.duration) : ctl.reloading && up ? Math.min(1, up.action.time / up.action.getClip().duration) : null,
+    reloadP: reloadProgress(),
     cook: gren.active && !gren.thrown ? Math.max(0, GREN_MAX - gren.cook) : null,
     nade: { kind: nadeKind, n: nadeLeft() },
     aimOn: inp.aim,
@@ -3388,7 +3433,8 @@ function fire(inp) {
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
   recoilDebt += climb * 0.5;
   yaw += rand(-0.0025, 0.0025) * G.climb;
-  kick = Math.min(kick + 0.008 * G.kick, 0.03 * G.kick);
+  kick = Math.min(kick + 0.005 * G.kick, 0.018 * G.kick); // (the camera's jolt: small; the gun itself kicks, player/character.js GUN_KICK)
+  gunAnim?.fired();
 }
 
 // ---- online play (net/: a room on the multiplayer server, server/) ------------------------------------------
@@ -3754,7 +3800,8 @@ function frame() {
 // outside the room).
 const STEP = { contact: 0.022, lift: 0.032, relax: 0.05, gap: 0.16 }; // (gap: s at least between two steps)
 const stepFeet = [{ m: Infinity, armed: false }, { m: Infinity, armed: false }];
-let stepAt = null, crawlAcc = 0, stepGap = 0, stepCount = 0, stepKind = null; // (counted, for tests)
+let laserHoleT = 0, gunAnim = null;
+let stepAt = null, stepYaw = 0, crawlAcc = 0, stepGap = 0, stepCount = 0, stepKind = null; // (counted, for tests)
 const _stepDown = new THREE.Vector3(0, -1, 0), _stepP = new THREE.Vector3(), _footP = new THREE.Vector3();
 function surfaceAt(p) {
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
@@ -3779,11 +3826,19 @@ function stepDust(p, foot, speed) {
     });
   }
 }
+// How far through the reload clip (0..1), or null when not reloading.
+function reloadProgress() {
+  if (!ctl?.reloading) return null;
+  if (ctl.reloading === 'prone_reloading') return Math.min(1, hero.actions.prone_reloading.time / hero.clips.prone_reloading.duration);
+  const up = hero.upper;
+  return up?.action ? Math.min(1, up.action.time / up.action.getClip().duration) : null;
+}
 function updateSteps(dt) {
   const p = hero.root.position;
   if (!stepAt) { stepAt = p.clone(); return; }
-  const dist = Math.hypot(p.x - stepAt.x, p.z - stepAt.z);
+  const dx = p.x - stepAt.x, dz = p.z - stepAt.z, dist = Math.hypot(dx, dz);
   stepAt.copy(p);
+  if (dist > 1e-4) stepYaw = Math.atan2(dx, dz);
   if (!ctl.grounded || ctl.move || dt <= 0 || dist > 1.5) { for (const f of stepFeet) f.armed = false; return; }
   const speed = dist / dt;
   let down = false, foot = 0;
@@ -3809,6 +3864,13 @@ function updateSteps(dt) {
   const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
   if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
   if (kind !== 'sand' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed);
+  // A print where the foot came down, if the boots picked something up (fx/footprints.js).
+  if (!ctl.prone) {
+    const fb = foot ? hero.bones.RightFoot : hero.bones.LeftFoot, at = fb ? fb.getWorldPosition(_footP) : _footP.copy(p);
+    at.y = p.y;
+    const dirt = bits ? 'dust' : scorch.near(at) || effects.extras.scorchAt(at) ? 'scorch' : redSmoke.residueAt(at) ? 'red' : null;
+    footprints.step(at, stepYaw, foot, dirt);
+  }
   if (kind === 'sand' && speed > 4.5) {
     for (let i = 0; i < 2; i++) {
       effects.smoke.spawn({
@@ -3869,6 +3931,8 @@ function tick(dt, render = true) {
     gunFx.update(dt, camera, hero.muzzle);
     laserFx.update(dt, camera);
     scorch.update(dt);
+    footprints.update(dt);
+    gearDrops?.spin(dt, camera); // (the guns on the ground turning and glowing)
     // The laser's scorch line: each frame its beam is on, a point where it lands now (so a sweep draws a
     // smooth line, not a dot per shot).
     if (hero.rifle?.userData.gun === 'laser' && laserFx.isOn(hero.rifle) && ctl?.input.fire && !ctl.dead) {
@@ -3876,7 +3940,7 @@ function tick(dt, render = true) {
       _scDir.copy(ads > 0.5 ? dotPoint : aimPoint).sub(_scFrom).normalize();
       let t = solids.ray(_scFrom, _scDir, 300, 'shot');
       if (_scDir.y < -1e-3) t = Math.min(t, -_scFrom.y / _scDir.y);
-      if (t < 300) { const at = _scAt.copy(_scFrom).addScaledVector(_scDir, t), sf = gunFx.surfaceAt(at, _scDir); if (sf) scorch.mark(at, sf.normal); }
+      if (t < 300) { const at = _scAt.copy(_scFrom).addScaledVector(_scDir, t), sf = gunFx.surfaceAt(at, _scDir); if (sf) { scorch.mark(at, sf.normal); if ((laserHoleT -= dt) <= 0) { laserHoleT = 0.09; gunFx.impacts.glow(at, sf.normal, HIT_GLOW.laser.c, HIT_GLOW.laser.size); } } } // (and a glowing hole where it burns in)
     }
     decor?.update(dt, camera, renderer);
     updateMark();
@@ -3915,6 +3979,12 @@ function tick(dt, render = true) {
       orbit.target.x += dx; orbit.target.z += dz;
       camera.position.x += dx; camera.position.z += dz;
       orbit.update();
+    }
+    if (gunAnim) {
+      if (ctl.input.fire || ctl.reloading || ctl.busy || ads > 0.3 || ctl.dead) gunAnim.stopInspect(); // (an inspect stops for anything else)
+      gunAnim.update(dt, mode === 'play' ? reloadProgress() : null);
+      // The laser buzzing in the hands while its beam is on.
+      hero.vibrate = THREE.MathUtils.damp(hero.vibrate ?? 0, hero.rifle?.userData.gun === 'laser' && laserFx.isOn(hero.rifle) ? 1 : 0, 12, dt);
     }
     hero.update(dt);
     if (enemies.length) soldierDetail();
@@ -3967,4 +4037,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { scorch, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

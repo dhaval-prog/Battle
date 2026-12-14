@@ -102,6 +102,15 @@ export class Scorch {
     L.geo.setDrawRange(0, Math.max(0, n - 1) * 6);
   }
 
+  // On a laser scorch line on the floor (p: the feet), one not yet fading?
+  near(p, r = SCORCH.width + 0.1) {
+    for (const L of this.lines) for (let i = 0; i < L.pts.length; i++) {
+      const q = L.pts[i];
+      if (L.nrm[i].y > 0.6 && this.time - L.born[i] < SCORCH.life * 0.7 && Math.abs(q.y - p.y) < 0.4 && Math.hypot(q.x - p.x, q.z - p.z) < r) return true;
+    }
+    return false;
+  }
+
   update(dt) {
     this.time += dt;
     this.uniforms.uTime.value = this.time;

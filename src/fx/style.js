@@ -17,8 +17,9 @@ export const GUN_STYLE = {
   lightSmoke: false, // one small puff per shot, drifting back past you instead of hanging between you and the target
   softLight: false, // a weaker, shorter muzzle light (no glare on the shooter)
   toonCasings: false, // bigger casings with a black outline
-  tracers: false, // draw the bullets in flight (the yellow streaks; the plasma bolt): off, only the flash and the hit show
-  tracerEvery: 1, // every nth bullet draws the full fat streak; the others a short one (1: all full)
+  tracers: true, // draw the bullets in flight: a yellow streak with a dark outline
+  tracerEvery: 3, // only every nth round of a gun draws its streak (the others fly unseen; their hits still land)
+  tracerGuns: ['tommy'], // which guns' rounds draw streaks (the pistol's bolt and buckshot stay unseen)
   flashCycle: false, // the flash shapes in turn rather than at random, with a stretched first flash of a burst
   realHits: true, // hits on things done for real (fx/impacts.js: a flash, a jet of dust, bits, a hole) in place of the cartoon star and puffs
   dirtChips: false, // ground hits throw chips of dirt and a ring of dust instead of a cloud
