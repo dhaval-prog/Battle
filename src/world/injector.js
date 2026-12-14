@@ -20,13 +20,13 @@ function materials() {
     grey: new THREE.MeshStandardMaterial({ color: 0x8f969c, roughness: 0.3, metalness: 0.6 }),
     dark: new THREE.MeshStandardMaterial({ color: 0x3a3f45, roughness: 0.55, metalness: 0.2 }),
     red: new THREE.MeshStandardMaterial({ color: 0xd8232a, roughness: 0.45 }),
-    glass: new THREE.MeshStandardMaterial({ color: 0x8ff5d0, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.42, depthWrite: false }),
+    glass: new THREE.MeshStandardMaterial({ color: 0xd8fff0, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.18, depthWrite: false }),
     steel: new THREE.MeshStandardMaterial({ color: 0xdfe3e6, roughness: 0.15, metalness: 0.95 }),
   };
   return mats;
 }
 // The medicine: its own material for each injector (it glows a little, and drains).
-const medicine = () => new THREE.MeshStandardMaterial({ color: 0x27e39a, emissive: 0x0e8c5c, emissiveIntensity: 0.55, roughness: 0.25, transparent: true, opacity: 0.88 });
+const medicine = () => new THREE.MeshStandardMaterial({ color: 0x0bbf6e, emissive: 0x05894f, emissiveIntensity: 0.6, roughness: 0.25 });
 
 const along = (g, axis) => g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.clone().normalize()));
 
