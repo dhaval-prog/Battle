@@ -11,9 +11,23 @@ export const IMPACT = {
   floor: { flash: 0.18, dust: [0.86, 0.85, 0.82], bits: [0.5, 0.49, 0.47], n: 6, puff: 0.12, speed: 2.8, hole: 0.06, holeDark: 0.7 },
   wall: { flash: 0.18, dust: [0.9, 0.88, 0.84], bits: [0.55, 0.53, 0.5], n: 6, puff: 0.12, speed: 2.6, hole: 0.055, holeDark: 0.75 },
 };
-const BITS = 160, HOLES = 120, FLASHES = 8;
-const HOLE_LIFE = 25, HOLE_FADE = 5, BIT_LIFE = 1.4, FLASH_LIFE = 0.06;
+// The furniture's own bigger reaction on top (in metres, the furniture being giant): the TV unit throws wood
+// splinters (long thin sticks) and chunks with a puff of sawdust; a sofa throws scraps of its navy fabric and
+// crumbs of yellow foam with a little fluff. Each: [how many, size [min, max] as [x, y, z], colours, speed].
+export const CHUNKS = {
+  wood: { puff: [0.9, 0.81, 0.68], parts: [
+    { n: 7, size: [[0.05, 0.05, 0.45], [0.12, 0.1, 1.2]], cols: [[0.79, 0.54, 0.33], [0.89, 0.72, 0.53], [0.94, 0.81, 0.62]], speed: 5 },
+    { n: 4, size: [[0.14, 0.1, 0.14], [0.3, 0.22, 0.35]], cols: [[0.54, 0.35, 0.21], [0.79, 0.54, 0.33]], speed: 4 },
+  ] },
+  fabric: { puff: [0.96, 0.92, 0.82], parts: [
+    { n: 6, size: [[0.25, 0.025, 0.2], [0.6, 0.03, 0.45]], cols: [[0.17, 0.21, 0.33], [0.23, 0.27, 0.41]], speed: 3.5, flutter: true },
+    { n: 7, size: [[0.09, 0.09, 0.09], [0.22, 0.2, 0.2]], cols: [[0.95, 0.87, 0.55], [1, 0.95, 0.76]], speed: 4.2 },
+  ] },
+};
+const BITS = 400, HOLES = 120, FLASHES = 8;
+const HOLE_LIFE = 25, HOLE_FADE = 5, BIT_LIFE = 1.4, CHUNK_LIFE = 2.6, FLASH_LIFE = 0.06;
 const rand = (a, b) => a + Math.random() * (b - a);
+const _sc = new THREE.Color(), srgb = (c) => { _sc.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); return [_sc.r, _sc.g, _sc.b]; }; // (CHUNKS' colours as seen)
 
 // A hole: a dark, slightly ragged middle with a lighter crushed ring round it, soft at the edge.
 function holeTexture() {
@@ -107,7 +121,22 @@ export class Impacts {
       if (this.bits.length >= BITS) this.bits.shift();
       const v = out.clone().multiplyScalar(rand(1.5, 4) * (kind === 'fabric' ? 0.5 : 1)).add(_u.set(rand(-1.2, 1.2), rand(0.2, 1.6), rand(-1.2, 1.2)));
       const s = rand(0.012, 0.03) * (kind === 'fabric' ? 0.7 : 1);
-      this.bits.push({ pos: at.clone(), vel: v, q: new THREE.Quaternion().random(), spin: new THREE.Vector3(rand(-20, 20), rand(-20, 20), rand(-20, 20)), s: new THREE.Vector3(s, s * rand(0.3, 0.8), s * rand(0.5, 1)), col: K.bits, age: 0, rest: false, floor: p.y - 3 });
+      this.bits.push({ pos: at.clone(), vel: v, q: new THREE.Quaternion().random(), spin: new THREE.Vector3(rand(-20, 20), rand(-20, 20), rand(-20, 20)), s: new THREE.Vector3(s, s * rand(0.3, 0.8), s * rand(0.5, 1)), col: K.bits, age: 0, life: BIT_LIFE, rest: false, floor: p.y - 3 });
+    }
+    // The furniture's splinters, scraps and crumbs (CHUNKS), and its sawdust or fluff.
+    const C = CHUNKS[kind];
+    if (C) {
+      for (const P of C.parts) for (let i = 0; i < Math.round(P.n * k); i++) {
+        if (this.bits.length >= BITS) this.bits.shift();
+        const v = out.clone().multiplyScalar(P.speed * rand(0.5, 1.1)).add(_u.set(rand(-1.8, 1.8), rand(0.5, 3), rand(-1.8, 1.8)));
+        const [a, b] = P.size, f = rand(0, 1);
+        this.bits.push({ pos: at.clone().addScaledVector(out, 0.1), vel: v, q: new THREE.Quaternion().random(), spin: new THREE.Vector3(rand(-12, 12), rand(-12, 12), rand(-12, 12)),
+          s: new THREE.Vector3(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * rand(0, 1), a[2] + (b[2] - a[2]) * rand(0, 1)), col: srgb(P.cols[i % P.cols.length]), age: 0, life: CHUNK_LIFE * rand(0.8, 1.1), rest: false, floor: p.y - 8, flutter: !!P.flutter });
+      }
+      for (let i = 0; i < Math.round(4 * k); i++) {
+        const v = out.clone().multiplyScalar(rand(0.8, 2)).add(_u.set(rand(-0.6, 0.6), rand(0.2, 0.9), rand(-0.6, 0.6)));
+        this.smoke.spawn({ pos: at.clone().addScaledVector(out, 0.3), vel: v, drag: 2.2, size: rand(0.35, 0.6) * k, life: rand(1, 1.6), tile: Math.floor(rand(0, 4)), spin: rand(-0.6, 0.6), color: C.puff, alpha: 0.4, grow: 2.4 });
+      }
     }
     // The hole.
     if (this.holes.length >= HOLES) this.holes.shift();
@@ -122,17 +151,17 @@ export class Impacts {
     const B = this.bits;
     for (let i = B.length - 1; i >= 0; i--) {
       const b = B[i];
-      if ((b.age += dt) > BIT_LIFE) { B.splice(i, 1); continue; }
+      if ((b.age += dt) > b.life) { B.splice(i, 1); continue; }
       if (b.rest) continue;
-      b.vel.y -= 9.8 * dt;
-      b.vel.multiplyScalar(1 - 1.2 * dt);
+      b.vel.y -= (b.flutter ? 4 : 9.8) * dt; // (a scrap of cloth falls slower, drifting)
+      b.vel.multiplyScalar(1 - (b.flutter ? 2.5 : 1.2) * dt);
       b.pos.addScaledVector(b.vel, dt);
       b.q.multiply(_q.setFromEuler(new THREE.Euler(b.spin.x * dt, b.spin.y * dt, b.spin.z * dt))).normalize();
       const fl = floorAt ? floorAt(b.pos.x, b.pos.z, b.pos.y + 0.2) : b.floor;
       if (b.pos.y < fl) { b.pos.y = fl; if (b.vel.y < -1.2) { b.vel.y *= -0.3; b.vel.x *= 0.5; b.vel.z *= 0.5; b.spin.multiplyScalar(0.5); } else b.rest = true; }
     }
     for (let i = 0; i < B.length; i++) {
-      const b = B[i], shrink = Math.min(1, (BIT_LIFE - b.age) / 0.3);
+      const b = B[i], shrink = Math.min(1, (b.life - b.age) / 0.3);
       this.bitMesh.setMatrixAt(i, _m.compose(b.pos, b.q, _s.copy(b.s).multiplyScalar(shrink)));
       this.bitMesh.setColorAt(i, _c.setRGB(...b.col));
     }

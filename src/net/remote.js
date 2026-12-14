@@ -39,6 +39,7 @@ export class RemotePlayer {
   // load(id) → promise of a gear model, plane() → a copy of the drop's plane (or null while it loads) }.
   constructor(gltf, gear, id, name) {
     this.id = id;
+    this.name = name;
     this.c = new Character(gltf, { gun: gear.gun, quality: 'low', sharedFlash: true, ...gear.look });
     this.c.root.name = 'remote player';
     this.tag = nameTag(name);

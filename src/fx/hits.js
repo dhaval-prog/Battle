@@ -13,7 +13,7 @@ const FLASH_GAP = 0.2; // s: a full flash at most this often (no strobing under 
 const FLINCH = 0.18; // s
 const BAR_SHOW = 2.2; // s the bar stays after a hit
 const LAG_DELAY = 0.35; // s before the white part drains
-const STOP = 0.045; // s the game freezes on a kill
+const STOP = 0.033; // s the game freezes on a kill (two frames)
 const ARC_TIME = 0.55; // s the blue arc over the head stays
 const WHITE = new THREE.Color(1, 1, 1), GOLD = new THREE.Color(1, 0.86, 0.3);
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Vector3();

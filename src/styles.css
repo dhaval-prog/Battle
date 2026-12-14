@@ -743,3 +743,39 @@ body:not(.has-jet) .act.jet { display: none !important; }
 .vitals.healing .v-hp { border-color: #6dffb0; box-shadow: 0 0 9px rgba(30,230,140,.85); }
 .vitals.healing .v-num { color: #e6fff1; }
 @keyframes hpShimmer { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+
+/* ---- HUD look: one style for the buttons, slots and counters (a translucent dark fill, a thin light edge,
+   one soft shadow), the inactive buttons see-through, and the game's typeface (the menu's bold italic) on
+   the numbers, the kill feed, the damage numbers and the ELIMINATED banner. ---- */
+:root { --hud-bg: rgba(12,14,20,.38); --hud-line: rgba(255,255,255,.30); --hud-sh: 0 2px 10px rgba(0,0,0,.22); --hud-font: 'Saira Condensed', 'Arial Narrow', sans-serif; }
+.act, #inv .slot, #pauseBtn, .act.reload .ammo, #coords { background: var(--hud-bg); border: 1.5px solid var(--hud-line); box-shadow: var(--hud-sh), inset 0 1px 0 rgba(255,255,255,.10); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+#inv .slot, #pauseBtn { border-radius: 12px; }
+#inv .slot { box-shadow: var(--hud-sh), inset 0 -3px 0 var(--rar); }
+/* (untouched buttons at 42% of the player's opacity, Fire at 78%; pressed or on: full) */
+#actions .act:not(.on):not(.pressed):not(.fire):not(.used-up) { opacity: calc(var(--o, 1) * .42); }
+#actions .act.fire:not(.pressed):not(.on) { opacity: calc(var(--o, 1) * .78); }
+.act.fire { background: rgba(236,178,64,.55); border-color: rgba(255,240,200,.7); }
+.act.on { background: #d9c98f; border-color: #fff3c4; }
+.act.fire.on { background: #ffc94a; }
+#inv .slot:not(.sel):not(.gone):not(.dry) { opacity: .75; }
+.act.reload .ammo, #inv .slot, #vitals, #coords { font-family: var(--hud-font); font-style: italic; font-weight: 800; letter-spacing: .02em; }
+/* The kill marker: a white X edged in red with a red glow and a ring, sharper than a hit's. */
+#hitMark.toon.kill i { background: #fff; width: 5px; height: 16px; top: -6px; left: 12.5px; transform-origin: 2.5px 21px; border-radius: 1px; box-shadow: 0 0 0 2px #ff2d2d, 0 0 10px 2px rgba(255,45,45,.85); }
+#hitMark.toon.kill::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid rgba(255,255,255,.85); box-shadow: 0 0 12px rgba(255,60,60,.8); }
+/* The kill feed: top left, under the pause button. */
+#killFeed { top: calc(env(safe-area-inset-top) + 62px); right: auto; left: calc(env(safe-area-inset-left) + 12px); align-items: flex-start; gap: 4px;
+  font: italic 800 15px/1.3 var(--hud-font); letter-spacing: .03em; }
+#killFeed div { display: flex; align-items: center; gap: 7px; padding: 2px 14px 2px 10px; border-radius: 0; color: #fff; text-shadow: 0 1px 2px #000;
+  background: linear-gradient(270deg, rgba(12,14,20,0), rgba(12,14,20,.55) 18%); clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+#killFeed div.mine { background: linear-gradient(270deg, rgba(255,201,74,0), rgba(255,201,74,.35) 18%); }
+#killFeed .how svg { width: 26px; height: 11px; fill: #eef2f6; display: block; }
+/* The damage numbers: white (gold for a head shot, red for the kill) with a dark edge, in the game's type. */
+.dmgNum { font: italic 900 22px/1 var(--hud-font); letter-spacing: .01em; color: #fff; -webkit-text-stroke: 4px #1a1a1a; paint-order: stroke fill; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
+.dmgNum.head { color: #ffd60a; -webkit-text-stroke-color: #2a1c00; font-size: 28px; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
+.dmgNum.kill { color: #ff3b30; -webkit-text-stroke-color: #2a0806; font-size: 30px; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
+/* ELIMINATED, under the crosshair for a moment after your kill. */
+#elimBanner { position: fixed; left: 50%; top: 64%; transform: translateX(-50%); z-index: 12; pointer-events: none; opacity: 0;
+  font: italic 900 26px/1 var(--hud-font); letter-spacing: .04em; color: #fff; -webkit-text-stroke: 1.5px #1a1a1a; paint-order: stroke fill; white-space: nowrap; }
+#elimBanner span { color: #ff3b30; }
+#elimBanner.show { animation: elimIn 1.6s ease-out forwards; }
+@keyframes elimIn { 0% { opacity: 0; transform: translateX(-50%) scale(1.35); } 10% { opacity: 1; transform: translateX(-50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) translateY(-6px); } }

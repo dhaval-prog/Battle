@@ -14,6 +14,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { createField } from './world/field.js';
 import { toonify, outlineShell, applyLook } from './world/look.js';
 import { decorateRoom } from './world/decor.js';
+import { Scorch } from './fx/scorch.js';
 import { Flag } from './world/flag.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
 import { createTouchControls } from './ui/touch.js';
@@ -430,6 +431,8 @@ effects.extras.world = { get solids() { return solids; } }; // (the blast's dust
 effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
 const laserFx = new LaserFx(scene); // (the laser gun's bolts)
+const scorch = new Scorch(scene); // (the burnt lines its beam leaves on what it sweeps across)
+const _scFrom = new THREE.Vector3(), _scDir = new THREE.Vector3(), _scAt = new THREE.Vector3();
 // What a bullet hit, for its hit (fx/impacts.js): the face's normal (towards the shooter) and the surface:
 // the sofas' fabric, the TV unit's wood, the floor or a wall.
 const _sfFrom = new THREE.Vector3();
@@ -2177,18 +2180,36 @@ function endTeamScreens() {
   document.getElementById('results')?.remove();
 }
 // A kill, for the feed and the table (a teammate killed doesn't count).
+// In a match on your own, only the kills you're in show (you as YOU, gold; the others red).
+const FEED_GUN = '<svg viewBox="0 0 26 11"><path d="M0 3h17l2-2h5v3h2v3h-7l-2 4h-4l1-4H5L3 8H0z"/></svg>';
 function killed(by, who, how) {
-  if (!teamOn() || !by || !who) return;
-  if (by !== who && by.team !== who.team) teamKills.set(by, (teamKills.get(by) ?? 0) + 1);
+  const team = teamOn();
+  if (!by || !who || (!team && by !== meCb && who !== meCb)) return;
+  if (team && by !== who && by.team !== who.team) teamKills.set(by, (teamKills.get(by) ?? 0) + 1);
   const row = document.createElement('div'), a = document.createElement('b'), m = document.createElement('span'), b = document.createElement('b');
-  a.textContent = by.name; a.style.color = TEAMS[by.team].css;
-  m.textContent = how === 'grenade' ? ' ✸ ' : ' ▸ ';
-  b.textContent = who.name; b.style.color = TEAMS[who.team].css;
+  const name = (c) => (c === meCb ? 'YOU' : c.name);
+  const col = (c) => (team ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : '#ff6b5a');
+  a.textContent = name(by); a.style.color = col(by);
+  if (how === 'grenade') m.textContent = '✸'; else m.innerHTML = FEED_GUN;
+  m.className = 'how';
+  b.textContent = name(who); b.style.color = col(who);
   row.append(a, m, b);
+  if (by === meCb && who !== meCb) { row.classList.add('mine'); eliminated(who.name); }
   feedEl.prepend(row);
   while (feedEl.children.length > 4) feedEl.lastChild.remove();
   setTimeout(() => row.classList.add('gone'), 5000);
   setTimeout(() => row.remove(), 5600);
+}
+// Your kill: ELIMINATED and their name under the crosshair for a moment.
+const elimEl = document.createElement('div');
+elimEl.id = 'elimBanner';
+document.body.appendChild(elimEl);
+let elimT = 0;
+function eliminated(name) {
+  elimEl.innerHTML = 'ELIMINATED <span></span>';
+  elimEl.querySelector('span').textContent = String(name ?? '').toUpperCase();
+  elimEl.classList.remove('show'); void elimEl.offsetWidth; elimEl.classList.add('show');
+  clearTimeout(elimT); elimT = setTimeout(() => elimEl.classList.remove('show'), 1600);
 }
 // Watch a teammate still standing once you're out (Next: the next one).
 function spectate(step) {
@@ -3395,6 +3416,7 @@ function netMessage(m) {
       if (m.by === me && m.target !== me) {
         hitMark(1, { head: !!m.head, kill: m.hp === 0 });
         const r = remotes.get(m.target);
+        if (m.hp === 0) eliminated(r?.name ?? '');
         if (r?.c && typeof m.hp === 'number') {
           const at = r.c.root.position.clone().setY(r.c.root.position.y + (m.head ? 1.65 : 1.15)), dir = at.clone().sub(camera.position).normalize();
           hitFx.hit(r, { at, dir, head: !!m.head, amount: m.dmg ?? 0, hpBefore: m.hp + (m.dmg ?? 0), kill: m.hp === 0, camera });
@@ -3667,6 +3689,16 @@ function tick(dt, render = true) {
     shards.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
     laserFx.update(dt, camera);
+    scorch.update(dt);
+    // The laser's scorch line: each frame its beam is on, a point where it lands now (so a sweep draws a
+    // smooth line, not a dot per shot).
+    if (hero.rifle?.userData.gun === 'laser' && laserFx.isOn(hero.rifle) && ctl?.input.fire && !ctl.dead) {
+      hero.muzzle.getWorldPosition(_scFrom);
+      _scDir.copy(ads > 0.5 ? dotPoint : aimPoint).sub(_scFrom).normalize();
+      let t = solids.ray(_scFrom, _scDir, 300, 'shot');
+      if (_scDir.y < -1e-3) t = Math.min(t, -_scFrom.y / _scDir.y);
+      if (t < 300) { const at = _scAt.copy(_scFrom).addScaledVector(_scDir, t), sf = gunFx.surfaceAt(at, _scDir); if (sf) scorch.mark(at, sf.normal); }
+    }
     decor?.update(dt, camera, renderer);
     beamSound(paused || mode !== 'play' ? 0 : laserFx.isOn(hero.rifle) ? 1 : 0); // (the beam's hum while it's on)
     updateCannons(dt, camera, renderer); // (the energy cannons' glows, steam and sparks)
@@ -3755,4 +3787,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { scorch, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
