@@ -43,6 +43,7 @@ import { settings, saveSettings, SCOPE_MATCH } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
+import { createHudPro } from './ui/hudPro.js';
 import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
@@ -1570,6 +1571,16 @@ const touch = createTouchControls(canvas, {
 // Action buttons. FIRE (either one) is held; AIM and PEEK toggle; GRENADE is
 // held to aim (drag the same finger to aim, let go to throw); the rest are taps. Dragging a finger that is pressing any
 // button also turns the camera (if that's on in Settings).
+// The play HUD (match bar, minimap, portrait and health, ammo and item tiles); made before the layout places its
+// minimap and health block on phones.
+const hudPro = createHudPro({
+  THREE, settings,
+  get camera() { return camera; }, get vitals() { return vitals; },
+  hero: () => hero, ctl: () => ctl, solids: () => solids, enemies: () => enemies,
+  lootBoxes: () => lootBoxes, gearDrops: () => gearDrops, nadeKind: () => nadeKind,
+  match: () => (online && mode === 'play' && !matchDone ? { left: online.timeLeft ?? MODES.time.ms } : null),
+  others: () => [...remotes.values()].map((r) => ({ x: r.c.root.position.x, z: r.c.root.position.z, alive: r.alive })),
+});
 applyLayout(); // the player's saved button layout (or the default)
 const cancelBtn = document.getElementById('grenadeCancel');
 const overCancel = (x, y) => {
@@ -2661,6 +2672,7 @@ function emptyHanded() {
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
   hud.reset();
+  hudPro.reset();
   squadState.clear(); for (const e of enemies) e.tac = null; // (a new match: the squads plan afresh)
   gearDrops?.reset();
   lootBoxes?.clear();
@@ -2738,6 +2750,7 @@ function respawn() {
   vitals.reset();
   gunInHands = null; // (the refilled ammo is the Thompson's: matched to the gun in the hands next frame)
   hud.reset();
+  hudPro.reset();
   sense.reset();
   if (!ctl?.dead) return;
   ctl.revive();
@@ -3357,6 +3370,7 @@ function updatePlay(dt) {
     healAdd: HEAL_HP,
     inv: { hand: hero.holstered || hero.rifleGone ? null : inv.a, slots: inv.s, fuel: ctl.fuel },
   });
+  hudPro.update(dt);
   actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);
 }
 
@@ -3595,6 +3609,7 @@ function placeAt([x, z]) {
   vitals.reset();
   gunInHands = null;
   hud.reset();
+  hudPro.reset();
   if (ctl.dead) ctl.revive();
   hero.root.position.set(x, solids.groundAt(x, z, 60), z);
   ctl.vy = 0;
@@ -4047,4 +4062,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

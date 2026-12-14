@@ -35,8 +35,12 @@ const DEFAULTS = {
   // Not a button: the online match's time, players and kills (#matchHud), beside the pause button (raw: from the
   // screen's own safe edge, as the pause button is; wide: its width is its own, d its height).
   match: { l: 122, t: 18, d: 26, raw: true, wide: true },
+  // Not buttons either: the HUD's minimap (top right, beside Free look) and your portrait with the health bar (top
+  // left, beside the pause button); d: their height, w: their width.
+  map: { r: 112, t: 46, d: 104, hud: true },
+  hp: { l: 137, t: 22, d: 56, w: 254, hud: true },
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Med inject', peekL: 'Peek left', peekR: 'Peek right', peek: 'Peek', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun', match: 'Match info' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Med inject', peekL: 'Peek left', peekR: 'Peek right', peek: 'Peek', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun', match: 'Match info', map: 'Minimap', hp: 'Health' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {
@@ -60,7 +64,8 @@ export const PRESETS = {
     heal: { x: 0.69, y: 0.17, s: 1, o: 1 },
   },
 };
-const ITEMS = '#actions [data-act], #matchHud'; // what a layout places
+const ITEMS = '#actions [data-act], #matchHud, .hp-map, .hp-me'; // what a layout places
+const HUD_BOX = (el) => el.classList.contains('hp-map') || el.classList.contains('hp-me'); // (sized by their own CSS)
 const GRID = 16; // px, snapping grid
 const ALIGN = 10; // px, how close to another button's line before it lines up
 
@@ -76,7 +81,8 @@ function insets() {
 
 // Peek as one button or two (Settings: Peek buttons): the other kind isn't used at all (not shown, not in the editor).
 // Jump and Roll merged (Settings: Jump & Roll): the Roll button isn't used (Jump rolls when flicked).
-const unused = (act) => (settings.peekButtons === 'separate' ? act === 'peek' : act === 'peekL' || act === 'peekR') || (act === 'dodge' && settings.jumpRoll === 'merged');
+// The match info is shown in the play HUD's top bar instead, when that HUD is on.
+const unused = (act) => (act === 'match' && document.body.classList.contains('hudpro')) || (settings.peekButtons === 'separate' ? act === 'peek' : act === 'peekL' || act === 'peekR') || (act === 'dodge' && settings.jumpRoll === 'merged');
 
 // Centre (px), size multiplier, opacity and hidden flag of a button in a layout.
 function place(act, layout) {
@@ -84,20 +90,30 @@ function place(act, layout) {
   const c = layout?.[act];
   const W = innerWidth, H = innerHeight;
   const extra = { s: c?.s ?? 1, o: c?.o ?? 1, h: unused(act) || !!(c?.h ?? d.h), d: d.d };
-  if (c && typeof c.x === 'number') return { x: c.x * W, y: c.y * H, ...extra };
+  if (c && typeof c.x === 'number') {
+    if (!d.hud) return { x: c.x * W, y: c.y * H, ...extra };
+    const ry = (d.d * extra.s) / 2, rx = ((d.w ?? d.d) * extra.s) / 2;
+    return { x: Math.min(W - rx, Math.max(rx, c.x * W)), y: Math.min(H - ry, Math.max(ry, c.y * H)), ...extra };
+  }
   // (at least the margins of a phone with a notch, so the buttons keep the same spacing on every phone)
   const n = insets(), i = d.raw ? n : { t: n.t, l: Math.max(n.l, 44), r: Math.max(n.r, 44), b: Math.max(n.b, 18) };
   const x = d.fx !== undefined ? d.fx * W : d.c !== undefined ? W / 2 + d.c : d.l !== undefined ? 14 + i.l + d.l : W - 14 - i.r - d.r;
   const y = d.fy !== undefined ? d.fy * H : d.t !== undefined ? 14 + i.t + d.t : H - 14 - i.b - d.b;
   // (kept wholly on the screen: on a phone without a notch the edge buttons would otherwise hang off it)
-  const r = d.d / 2 + 4;
-  return { x: Math.min(W - r, Math.max(r, x)), y: Math.min(H - r, Math.max(r, y)), ...extra };
+  const k = d.hud ? extra.s : 1; // (the HUD boxes are scaled about their centre: their scaled size stays on)
+  const r = (d.d * k) / 2 + 4, rx = ((d.w ?? d.d) * k) / 2 + 4;
+  return { x: Math.min(W - rx, Math.max(rx, x)), y: Math.min(H - r, Math.max(r, y)), ...extra };
 }
 
 function style(el, p) {
+  // (the HUD's minimap and health block: placed by a layout only on phones; on a desktop their CSS places them)
+  if (HUD_BOX(el) && !document.body.classList.contains('touch')) {
+    el.style.left = el.style.top = ''; el.style.removeProperty('--s'); el.style.removeProperty('--o'); el.classList.remove('hidden-btn');
+    return;
+  }
   el.style.left = `${p.x}px`;
   el.style.top = `${p.y}px`;
-  if (!el.classList.contains('matchhud')) el.style.width = el.style.height = `${p.d}px`; // (the match info: its own size)
+  if (!el.classList.contains('matchhud') && !HUD_BOX(el)) el.style.width = el.style.height = `${p.d}px`; // (the match info: its own size)
   el.style.setProperty('--s', p.s);
   el.style.setProperty('--o', p.o);
   el.classList.toggle('hidden-btn', p.h);
@@ -145,6 +161,9 @@ export function openLayoutEditor({ onClose } = {}) {
     const el = src.cloneNode(true);
     el.classList.remove('on', 'hidden', 'pressed', 'busy', 'cooking', 'used-up');
     el.removeAttribute('id');
+    // (the minimap's picture: a canvas isn't copied with the element)
+    const c0 = src.querySelector('canvas'), c1 = el.querySelector('canvas');
+    if (c0 && c1) c1.getContext('2d').drawImage(c0, 0, 0);
     stage.appendChild(el);
     els[act] = el;
   }
