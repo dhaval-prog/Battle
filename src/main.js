@@ -7,6 +7,7 @@ import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER } from './world/container.js';
+import { buildBridge, BRIDGE } from './world/bridge.js';
 import { BlastMarks } from './fx/blastMarks.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -825,6 +826,8 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   if (ctl) ctl.ascenders = ascenders;
   scene.add(m);
   solids.add(m);
+  // The rope bridge from the TV unit to the back sofa's arm (world/bridge.js), on their tops: walked across.
+  buildBridge(scene, solids, { a: BRIDGE.a.map((v) => v * ROOM.scale), b: BRIDGE.b.map((v) => v * ROOM.scale) });
   // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
   // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
   // grenade breaks each its own way: world/blastHole.js).
