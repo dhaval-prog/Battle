@@ -14,7 +14,7 @@ const MAX_CASINGS = 60;
 const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
 const MAX_TRACERS = 32;
 const TRACER_SPEED = 220; // m/s (much slower than a real bullet so the eye can follow it)
-const TRACER_LEN = 1.2; // (a short, fat cartoon bullet)
+const TRACER_LEN = 0.9; // (a short, fat cartoon bullet)
 // Buckshot has no tracer: each pellet only shows as a faint 2.5 m blur out of the muzzle, flying
 // faster than a tracer round. Spent shotgun shells stay on the ground longer than rifle brass.
 const PELLET_SPEED = 400, PELLET_BLUR = 2.5;
@@ -151,8 +151,12 @@ export class GunFx {
     // Tracer.
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
     const dist = hit ? hit.distanceTo(start) : 300;
-    const every = Math.max(1, GUN_STYLE.tracerEvery | 0), short = !pellet && !plasma && (this.shots++ % every) !== 0;
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: laser ? dist : 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, loud: !pellet || smoke, gun });
+    const every = Math.max(1, GUN_STYLE.tracerEvery | 0), n = (rifle.userData.tracerN = (rifle.userData.tracerN ?? -1) + 1);
+    this.shots++;
+    // (each gun counts its own rounds, so every third of yours streaks whatever the others fire)
+    const short = !pellet && !plasma && n % every !== 0;
+    const seen = !pellet && !short && (GUN_STYLE.tracerGuns ?? [gun]).includes(gun);
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: laser ? dist : 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, seen, loud: !pellet || smoke, gun });
     // Smoke: a puff or two popping out of the muzzle; buckshot: a bigger cloud of them.
     if (pellet && smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 6, size: 0.3, speed: 2.2, up: 0.4, life: 1.4, color: SMOKE, alpha: 0.6, grow: 3, drift: dir.clone().multiplyScalar(1.2) });
     else if (smoke && GUN_STYLE.lightSmoke) { // one small puff, blown back past the shooter and up
@@ -358,7 +362,7 @@ export class GunFx {
     for (const t of this.tracers) {
       // Buckshot: only a thin blur out of the muzzle, for the first two frames.
       if (t.pellet && (t.drawn = (t.drawn || 0) + 1) > 2) continue;
-      if (t.laser) continue; // (weapons/laserfx.js draws the bolt)
+      if (t.laser || !t.seen) continue; // (weapons/laserfx.js draws the bolt; unseen rounds only land)
       const reach = t.pellet ? Math.min(t.dist, PELLET_BLUR) : Math.min(t.traveled, t.dist);
       const head = _v.copy(t.start).addScaledVector(t.dir, reach);
       const tail = _v2.copy(t.start).addScaledVector(t.dir, t.pellet ? 0.4 : Math.min(t.dist, Math.max(0.5, t.traveled - (t.short ? SHORT_LEN : TRACER_LEN))));

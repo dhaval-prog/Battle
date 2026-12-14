@@ -25,6 +25,16 @@ export const LASER_LOOK = {
 
 const RED = new THREE.Color(1, 0.16, 0.06), BLUE = new THREE.Color(0.3, 0.66, 1), STEAM = new THREE.Color(0.8, 0.85, 0.93);
 const SPARK = new THREE.Color(1, 0.55, 0.15), HAZE = new THREE.Color(1, 0.86, 0.74);
+// The barrel heating as you hold fire (C.tip 0..1): its tip ring and the glows at the muzzle go from their idle
+// red to the beam's green, then on to white-hot; cooling back the same way once you let go.
+export const BARREL_HEAT = { green: new THREE.Color(0.25, 1, 0.35), white: new THREE.Color(1, 1, 0.95), toGreen: 0.3, bright: 2.2, halos: 2 };
+const _hc = new THREE.Color();
+function heatColor(base, tip, out) {
+  const H = BARREL_HEAT;
+  out.copy(base).lerp(H.green, Math.min(1, tip / H.toGreen));
+  if (tip > H.toGreen) out.lerp(H.white, (tip - H.toGreen) / (1 - H.toGreen));
+  return out;
+}
 
 let template = null, loading = null;
 const waiting = [];
@@ -156,8 +166,8 @@ function fill(g) {
     const d = GLOWS[o.name];
     if (d) {
       const old = o.material;
-      const col = d.tip ? new THREE.Color(1, 1, 1) : old.emissive.clone();
-      const mat = new THREE.MeshBasicMaterial({ color: col.clone(), map: d.tip ? (old.emissiveMap ?? old.map) : null, toneMapped: false });
+      const col = d.tip ? RED.clone() : old.emissive.clone(); // (the tip: a flat colour, so it can heat to green and white)
+      const mat = new THREE.MeshBasicMaterial({ color: col.clone(), toneMapped: false });
       mat.name = old.name;
       o.material = mat;
       glow.push({ mat, col, ...d, phase: Math.random() * 6.3 });
@@ -283,10 +293,11 @@ export function updateCannons(dt, camera, renderer) {
     if (far) continue;
     const heat = C.heat;
     // The tip: heats up while it keeps firing, cools slowly after.
-    C.tip = heat > 0.4 ? Math.min(1, C.tip + dt * 0.7) : Math.max(0, C.tip - dt * 0.3);
+    C.tip = heat > 0.4 ? Math.min(1, C.tip + dt * 0.45) : Math.max(0, C.tip - dt * 0.3);
     for (const x of C.glow) {
       const k = x.base * (1 + x.pulse * Math.sin(T * x.speed + x.phase)) + x.add * (x.tip ? Math.max(heat * 0.5, C.tip) : heat);
       if (x.dome) x.mat.emissiveIntensity = k;
+      else if (x.tip) x.mat.color.copy(heatColor(x.col, C.tip, _hc)).multiplyScalar(k * (1 + (BARREL_HEAT.bright - 1) * C.tip));
       else x.mat.color.copy(x.col).multiplyScalar(k);
     }
     // Puffs of steam and bursts of sparks: now and then idle, often as it fires.
@@ -295,9 +306,11 @@ export function updateCannons(dt, camera, renderer) {
     const geo = C.fx.geometry, P = geo.attributes.position.array, S = geo.attributes.aSize.array, A = geo.attributes.aCol.array;
     let i = 0;
     for (const h of HALOS) {
-      const a = (h.a + h.add * heat) * (1 + 0.2 * Math.sin(T * 1.9 + i));
-      A[i * 4] = h.c.r; A[i * 4 + 1] = h.c.g; A[i * 4 + 2] = h.c.b; A[i * 4 + 3] = a;
-      S[i] = h.size * (1 + 0.25 * heat);
+      const hot = i < BARREL_HEAT.halos ? C.tip : 0; // (the muzzle's glows heat with the tip)
+      const a = (h.a + h.add * heat + 0.5 * hot) * (1 + 0.2 * Math.sin(T * 1.9 + i));
+      const c = hot > 0 ? heatColor(h.c, hot, _hc) : h.c;
+      A[i * 4] = c.r; A[i * 4 + 1] = c.g; A[i * 4 + 2] = c.b; A[i * 4 + 3] = a;
+      S[i] = h.size * (1 + 0.25 * heat + 0.35 * hot);
       i++;
     }
     // (the hot air: faint idle, strong as it fires and while the tip is hot)
