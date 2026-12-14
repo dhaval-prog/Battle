@@ -6,7 +6,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
-import { buildContainer } from './world/container.js';
+import { buildContainer, CONTAINER } from './world/container.js';
 import { BlastMarks } from './fx/blastMarks.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -456,13 +456,13 @@ let heldGrenade = null;
 const MAP = [];
 // The room (models/room.glb, from tools/pack-room.mjs): a play mat on a tile floor, walls 2.8 m high in its own
 // metres, made big enough that a character (about 1.75 m) stands 0.132 m against them: scale 1.75 / 0.132. (It was
-// 0.22 m; the characters were made 40% shorter against the map, CHARACTER_SIZE, by making the room bigger round
+// 0.22 m; the characters were made 46% shorter against the map, CHARACTER_SIZE, by making the room bigger round
 // them, so they still move, climb and shoot as they always did: steps, ledges, jumps, the camera, the server's
 // checks are all in a character's own metres.) You play
 // on its tile floor (half: its half size, in the room's metres, a 4.8 m square round the middle), so the bounds
 // keep you off the open side and the balcony past the glass door. Its ceiling is only seen, not solid: taken
 // away while anyone is in the sky (the drop comes in from above), and nobody flies up into it (roof).
-const CHARACTER_SIZE = 0.6; // a character's height against the map, from what it was (40% shorter)
+const CHARACTER_SIZE = 0.54; // a character's height against the map, from what it was (46% shorter)
 const ROOM_GROW = 1 / CHARACTER_SIZE; // the room that much bigger round them (as net/protocol.js ROOM_GROW, for the online spawns)
 const ROOM = { url: '/models/room.glb', scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8 };
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
@@ -811,7 +811,7 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   furniture.push(...boxes.values());
   makeFades(m, boxes);
   // The shipping container on the floor in the front right corner (world/container.js): solid, kept clear of.
-  furniture.push(buildContainer(scene, solids));
+  furniture.push(buildContainer(scene, solids, { ...CONTAINER, x: CONTAINER.room[0] * ROOM.scale, z: CONTAINER.room[1] * ROOM.scale }));
   for (const d of ASCENDERS) {
     const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
     const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
