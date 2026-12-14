@@ -438,7 +438,8 @@ gunFx.surfaceAt = (p, dir) => {
 };
 gunFx.floorAt = (x, z, y) => solids.groundAt(x, z, y);
 // What a grenade does to the furniture: a scorched hole and debris, the TV's screen shattered (fx/blastMarks.js).
-const blastMarks = new BlastMarks(scene, { get solids() { return solids; }, impacts: gunFx.impacts, surfaceAt: gunFx.surfaceAt });
+const blastMarks = new BlastMarks(scene, { get solids() { return solids; }, impacts: gunFx.impacts, surfaceAt: gunFx.surfaceAt,
+  pieces: () => fades.flatMap((f) => f.meshes.map((mesh, i) => ({ mesh, material: f.plain[i] })).filter((p) => !p.mesh.userData.tvScreen)) });
 const hitFx = new HitFx(gunFx.pops, document.body, gunFx.smoke); // (how someone shows a hit: fx/hits.js)
 const sense = createSense(camera); // (hits on you, gunfire and footsteps round you: ui/sense.js)
 let grenades = null;
@@ -3567,6 +3568,7 @@ function tick(dt, render = true) {
     effects.update(dt, camera);
     shards.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
+    blastMarks.update(dt);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     for (const f of flags) f.update(dt);
