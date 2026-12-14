@@ -10,8 +10,8 @@ export const FOOTPRINTS = {
   steps: 8, // prints the boots carry after stepping out of it
   max: 64, // prints at once (the oldest go first)
   size: [0.13, 0.27], // m: a print's width and length
-  color: { dust: [0.62, 0.55, 0.45], scorch: [0.07, 0.05, 0.04], red: [0.62, 0.06, 0.07] },
-  alpha: { dust: 0.55, scorch: 0.6, red: 0.6 },
+  color: { dust: [0.5, 0.42, 0.32], scorch: [0.07, 0.05, 0.04], red: [0.7, 0.05, 0.06] },
+  alpha: { dust: 0.75, scorch: 0.8, red: 0.85 },
 };
 
 // A boot's sole: the ball of the foot and the heel, with the tread across them (white: tinted per print).

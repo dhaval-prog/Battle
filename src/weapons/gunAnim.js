@@ -66,7 +66,7 @@ export class GunAnim {
     P.pos.set(0, 0, 0); P.rot.identity(); P.ikOff = 0;
     // Reload.
     if (reloadP !== null && reloadP !== undefined && kind) {
-      if (!this.reload || this.reload.kind !== kind || reloadP < this.reload.p - 0.2) this.reload = { kind, p: 0, next: 0, dropped: {} };
+      if (!this.reload || this.reload.kind !== kind || reloadP < this.reload.p - 0.2) this.reload = { kind, p: 0, next: 0 };
       const R = this.reload, steps = RELOAD_STEPS[kind] ?? [];
       R.p = reloadP;
       while (R.next < steps.length && steps[R.next].p <= reloadP) this._step(steps[R.next++], rifle, parts, kind);
@@ -120,7 +120,6 @@ export class GunAnim {
 
   // A part let go of: a copy of it falls from where it is, tumbling, and clunks on the floor.
   _drop(part, rifle) {
-    if (this.reload) this.reload.dropped[part.obj.name] = true;
     part.obj.updateMatrixWorld(true);
     const c = part.obj.clone(true);
     part.obj.matrixWorld.decompose(c.position, c.quaternion, c.scale);
@@ -161,7 +160,7 @@ export class GunAnim {
   // Where the parts are this frame: the reload's steps, and the shot's bolt cycle.
   _parts(parts, kind, rifle) {
     if (!parts) return;
-    const R = this.reload, p = R ? R.p : -1, dropped = R?.dropped ?? {};
+    const R = this.reload, p = R ? R.p : -1;
     const cyc = this.cycle < CYCLE ? Math.sin((this.cycle / CYCLE) * Math.PI) : 0; // (back and forward)
     if (kind === 'tommy') {
       const { mag, bolt } = parts;
@@ -169,13 +168,15 @@ export class GunAnim {
         // out (down), gone; a new one from below, pushed up, snapped in.
         let down = 0, show = true;
         if (p >= 0) {
-          if (p < 0.24) down = seg(p, 0.1, 0.24) * 0.12;
+          if (p < 0.24) down = seg(p, 0.1, 0.24) * 0.2;
           else if (p < 0.4) show = false;
-          else down = (1 - seg(p, 0.4, 0.56)) * 0.16;
-          if (p >= 0.24 && p < 0.4) show = false;
+          else down = (1 - seg(p, 0.4, 0.56)) * 0.24;
         }
-        mag.obj.visible = show && !(dropped[mag.obj.name] && p >= 0.24 && p < 0.4);
-        this._move(mag, rifle, 0, -down, -down * 0.15);
+        mag.obj.visible = show;
+        this._move(mag, rifle, 0, -down, -down * 0.2);
+        mag.rx ??= mag.obj.rotation.x;
+        mag.obj.rotation.x = mag.rx;
+        mag.obj.rotateX(-1.6 * down); // (tipped as it comes out and goes in)
       }
       if (bolt) {
         const back = (p >= 0 ? bump(p, 0.66, 0.72, 0.78) : 0) * 0.075 + cyc * 0.04;
@@ -195,7 +196,7 @@ export class GunAnim {
           else down = (1 - seg(p, 0.42, 0.56)) * 0.09;
         }
         cell.obj.visible = show;
-        this._move(cell, rifle, 0, -down, 0);
+        this._move(cell, rifle, 0, -down * 1.6, 0);
       }
     } else if (kind === 'laser') {
       const { vent, cell } = parts;

@@ -48,6 +48,15 @@ function holeTexture() {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+// A glowing hole: a hot core with a soft edge, white (tinted per gun).
+function holeGlowTexture() {
+  const S = 64, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d'), m = S / 2, r = g.createRadialGradient(m, m, 0, m, m, m);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.3, 'rgba(255,255,255,0.9)'); r.addColorStop(0.65, 'rgba(255,255,255,0.3)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, S, S);
+  return new THREE.CanvasTexture(c);
+}
 function glowTexture() {
   const S = 64, c = document.createElement('canvas');
   c.width = c.height = S;
@@ -89,7 +98,13 @@ export class Impacts {
     this.holes = [];
     // Flashes: a tiny hot glow for a frame or two.
     // Glowing holes (glow): a hot spot where a round went in, in the gun's colour, cooling off in GLOW_LIFE s.
-    this.glowMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }), GLOWS);
+    // (drawn over, not added: on the white floor added light would vanish. The instance colour's brightest channel is
+    // how much is left: the colour itself is that, brought back up to full.)
+    const gm = new THREE.MeshBasicMaterial({ map: holeGlowTexture(), transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
+    gm.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#ifdef USE_INSTANCING_COLOR\n float lv = max(vColor.r, max(vColor.g, vColor.b));\n diffuseColor.rgb *= vColor / max(lv, 1e-3);\n diffuseColor.a *= clamp(lv * 1.6, 0.0, 1.0);\n#endif');
+    };
+    this.glowMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), gm, GLOWS);
     this.glowMesh.setColorAt(0, _c.setRGB(1, 1, 1));
     this.glowMesh.count = 0;
     this.glowMesh.frustumCulled = false;
@@ -175,9 +190,10 @@ export class Impacts {
     const G = this.glows;
     for (let i = G.length - 1; i >= 0; i--) if ((G[i].age += dt) > GLOW_LIFE) G.splice(i, 1);
     for (let i = 0; i < G.length; i++) {
-      const k = 1 - G[i].age / GLOW_LIFE, w = k * k; // (white hot at first, cooling to the colour, then gone)
+      const k = 1 - G[i].age / GLOW_LIFE, hot = Math.max(0, k - 0.65) / 0.35; // (white hot at first, cooling to the colour, then gone)
+      const c = G[i].c, a = Math.min(1, k * 1.25);
       this.glowMesh.setMatrixAt(i, G[i].m);
-      this.glowMesh.setColorAt(i, _c.setRGB(G[i].c[0] * w + w * w * 0.6, G[i].c[1] * w + w * w * 0.6, G[i].c[2] * w + w * w * 0.6));
+      this.glowMesh.setColorAt(i, _c.setRGB((c[0] + (1 - c[0]) * hot * 0.8) * a, (c[1] + (1 - c[1]) * hot * 0.8) * a, (c[2] + (1 - c[2]) * hot * 0.8) * a));
     }
     this.glowMesh.count = G.length;
     this.glowMesh.instanceMatrix.needsUpdate = true;

@@ -201,14 +201,13 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
       .catch((e) => console.warn('drop', id, e));
   }
 
-  button.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); e.stopPropagation();
-    if (near) { const it = near; near = null; button.classList.remove('show'); wear(it); }
-  });
+  const pickNear = () => { if (!near) return false; const it = near; near = null; button.classList.remove('show'); wear(it); return true; };
+  button.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); pickNear(); });
 
   const label = button.querySelector('.pk-name'), icon = button.querySelector('.pk-ico');
   return {
     items,
+    pickNear, // (the Pick up key: the nearest item in reach, as the button does)
     worn: wearer.worn,
     // The ids worn now (for other players online): [helmet, armour], null for none.
     wornIds: () => [wearer.worn.helmet?.id ?? null, wearer.worn.armor?.id ?? null],
