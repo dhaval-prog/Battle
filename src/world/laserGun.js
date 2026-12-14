@@ -4,9 +4,9 @@
 // bracket, a sprung carry handle, canisters with blue lenses and straps on its sides, a rear frame of V-braced bars
 // with the wrapped grip, and at the front a bolted clamp, a cage round glowing blue coils and a muzzle ring with
 // a red window and a red-hot tip. About 1 m long.
-// Its frame is the held frame of the other guns (player/character.js): the right hand's grip (the rear grip) at
-// the origin, the barrel along +Z, the top +Y; marks: muzzle (where the bolts leave), gripL (the left hand, under
-// the tank), eye (behind and above it).
+// Its frame is the held frame of the other guns (player/character.js): the right hand's grip (the carry handle on top) at
+// the origin, the barrel along +Z, the top +Y; marks: muzzle (where the bolts leave), gripL (the left hand, on the
+// red lamp's bracket), eye (behind and above it).
 // Its cartoon look, its own (whatever the characters' style): banded (cel) shading with a dark outline, a red
 // and a blue rim light on its body, and, on each copy (updateCannons, each frame): a soft glow round the muzzle,
 // the crystal, the lamp, the lenses and the coils; the glowing parts slowly brightening and dimming; the tip
@@ -196,7 +196,7 @@ function fill(g) {
 }
 
 // The marks, in the held frame (tools/pack-cannon.mjs prints them).
-const MARKS = { muzzle: [0, 0.023, 0.96], gripL: [0.037, -0.197, 0.419], eye: [0, 0.481, -0.122] };
+const MARKS = { muzzle: [0.085, -0.28, 0.726], gripL: [0.09, 0, 0.231], eye: [-0.05, 0.6, -0.301] }; // (the eye: over the right shoulder - the gun is carried at the hips)
 
 export function makeLaserGun() {
   const g = new THREE.Group();

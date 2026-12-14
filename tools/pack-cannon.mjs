@@ -6,8 +6,8 @@
 //  - the parts are joined by material (216 draws -> one per material), and each joined mesh named after it;
 //    the glowing ones are named glow-* (left out of the cartoon look, and lit up when it fires: world/laserGun.js);
 //  - it goes under a node "laser" in the game's held frame (player/character.js, tools/pack-guns.mjs): the
-//    right hand's grip (the rear grip) at the origin, the barrel along +Z, the top +Y, its right side -X,
-//    scaled to SIZE m long; empty nodes mark the muzzle, the left hand's hold (under the tank) and the eye;
+//    right hand's grip (the carry handle on top) at the origin, the barrel along +Z, the top +Y, its right side -X,
+//    scaled to SIZE m long; empty nodes mark the muzzle, the left hand's hold (on the lamp's bracket) and the eye;
 //  - the three radiation stickers are put where they show (in the source they sit under the side canisters and
 //    under the dome's neck): rebuilt as curved patches on the tank, on each side above the vent and up on the
 //    left of the front, under the lamp;
@@ -26,11 +26,11 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
 
 const SIZE = 1.0; // m long
 // Points on the source (its own metres, barrel +X): the right hand's grip, and the marks.
-const GRIP = [-0.487, 0.215, 0]; // the rear grip, at the back of the frame
+const GRIP = [-0.232, 0.545, 0.093]; // the middle of the wrapped carry handle on top (it hangs below the hand, carried low)
 const MARKS = {
   muzzle: [0.56, 0.24, 0], // the mouth of the muzzle ring
-  gripL: [-0.03, 0.0, -0.04], // the left hand under the front of the tank (a forward grip)
-  eye: [-0.62, 0.74, 0], // behind and above the handle, looking along the barrel
+  gripL: [0.02, 0.545, -0.005], // the left hand on the red lamp's angled bracket (the second handle on top)
+  eye: [-0.56, 1.2, 0.148], // over the right shoulder (the gun hangs at the hips): above and behind the carry handle
 };
 const GLOW = { red_glow: 'glow-red', blue_glow: 'glow-blue', heated_iron: 'glow-heat', dome_glass: 'glow-dome', radiation_decal: 'glow-decal' }; // (decal and glass: no outline either)
 
