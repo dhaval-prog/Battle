@@ -90,3 +90,27 @@ test('map + room: a shot through a wall and a walk through it are refused', asyn
   const out = r.receive(a.id, { t: 'st', p: [0, 0, -10.4], f: 0, pi: 0, c: 'run_forward', u: null, k: 0, a: 0, g: 'tommy', rtt: 50 });
   assert.equal(out.reply[0]?.t, 'fix');
 });
+
+test('map + room: a grenade blows a hole in the furniture you can go into; the next match it is whole again', async () => {
+  const { Room } = await import('../src/room.js');
+  const M = new MapCollision(readFileSync(new URL('../map/collision.bin', import.meta.url)));
+  assert.ok(M.solids.furn.some(Boolean)); // (the file says which faces are furniture)
+  let t = 1000;
+  const r = new Room({ now: () => t, random: () => 0, map: M });
+  const a = r.join().player;
+  r.join();
+  Object.assign(a, { pos: [-10, 0, -11], placed: true });
+  // Level at knee height towards the back sofa, its front about 15.3 m back.
+  const depth = () => M.shotRange([-10, 0.9, -12], [0, 0, -1]).t;
+  const before = depth();
+  assert.ok(Math.abs(before - 3.33) < 0.1, `${before}`);
+  const out = r.receive(a.id, { t: 'boom', at: [-10, 0.6, -14.3] });
+  assert.ok(out.all.some((m) => m.t === 'boom'));
+  assert.ok(depth() > before + 1.5, `${depth()} after the blast`); // (into the hollow, to its back wall)
+  // A player who comes now is told where it went off (their game cuts the same hole).
+  assert.deepEqual(r.join().welcome.holes, [[-10, 0.6, -14.3]]);
+  // A new match: the furniture whole again.
+  r._start(a, { all: [], reply: [] });
+  assert.ok(Math.abs(depth() - before) < 1e-6);
+  assert.deepEqual(r.holes, []);
+});

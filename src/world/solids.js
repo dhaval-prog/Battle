@@ -62,12 +62,12 @@ export class Solids {
 
   // Triangles given as numbers (9 a triangle) with their see values (0 solid, 1 grille, 2 glass): the map as
   // the multiplayer server loads it (net/mapdata.js). The glass all counts as one pane, never broken.
-  addTriangles(pos, see) {
+  addTriangles(pos, see, furn = null) {
     if (!this.panes.length) this.panes.push({ mesh: null, broken: false, box: new THREE.Box3() });
     for (let i = 0; i < see.length; i++) {
       const o = i * 9;
       _a.set(pos[o], pos[o + 1], pos[o + 2]); _b.set(pos[o + 3], pos[o + 4], pos[o + 5]); _c.set(pos[o + 6], pos[o + 7], pos[o + 8]);
-      this._addTri(_a, _b, _c, see[i] >= 2 ? 2 : see[i]);
+      this._addTri(_a, _b, _c, see[i] >= 2 ? 2 : see[i], furn ? furn[i] : 0);
     }
     this._stamp = new Uint32Array(this.kind.length);
   }
@@ -225,6 +225,119 @@ export class Solids {
   }
 
   _gone(id) { const s = this.see[id]; return s >= 2 && this.panes[s - 2].broken; }
+  // A hole blown in the furniture (world/blastHole.js): everything of it inside the sphere (centre c, radius r)
+  // goes, and the sphere's own surface where it's inside the furniture is left as the hollow's wall, so you
+  // can walk in and stand in it. The faces it cuts through are split into pieces about `grain` long and those
+  // inside it taken out. Only the furniture (furn), and only solid faces of it (not glass). Returns the
+  // hollow's wall (9 numbers a triangle, facing into the hollow), for the game to draw. uncarve() puts it all back.
+  carve(c, r, grain = 0.35) {
+    const C = [c.x, c.y, c.z], R2 = r * r, P = this.pos;
+    // The furniture's faces round it, as they are now (for the inside test and the cutting).
+    const near = [];
+    this._near(c.x, c.z, r + 12, (id) => { if (this.furn[id] && this.see[id] === 0 && this.bot[id] < c.y + r + 12 && this.top[id] > c.y - r - 12) near.push(id); });
+    if (!near.length) return [];
+    const tri = (id) => P.slice(id * 9, id * 9 + 9);
+    const boxDist2 = (t) => { let d = 0; for (let k = 0; k < 3; k++) { const lo = Math.min(t[k], t[k + 3], t[k + 6]), hi = Math.max(t[k], t[k + 3], t[k + 6]); const q = C[k] < lo ? lo - C[k] : C[k] > hi ? C[k] - hi : 0; d += q * q; } return d; };
+    // Inside the furniture? Looking six ways, and along each counting the faces met: +1 from behind (going out:
+    // the furniture's faces face out), -1 from the front (going in). More than 0: inside that many of its
+    // boxes (they overlap). Inside at least four ways of the six.
+    const nearTris = near.map(tri), o = new THREE.Vector3(), d = new THREE.Vector3();
+    const lo = nearTris.map((t) => [0, 1, 2].map((k) => Math.min(t[k], t[k + 3], t[k + 6]))), hi = nearTris.map((t) => [0, 1, 2].map((k) => Math.max(t[k], t[k + 3], t[k + 6])));
+    const DIR6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    const inside = (x, y, z) => {
+      let votes = 0;
+      const q = [x, y, z];
+      for (const [dx, dy, dz] of DIR6) {
+        o.set(x, y, z); d.set(dx, dy, dz);
+        const ax = dx ? 0 : dy ? 1 : 2, sg = dx + dy + dz, u = (ax + 1) % 3, v = (ax + 2) % 3;
+        let w = 0;
+        for (let i = 0; i < nearTris.length; i++) {
+          const L = lo[i], H = hi[i], t = nearTris[i];
+          if (q[u] < L[u] || q[u] > H[u] || q[v] < L[v] || q[v] > H[v] || (sg > 0 ? H[ax] < q[ax] : L[ax] > q[ax])) continue; // (the line can't meet it)
+          _a.set(t[0], t[1], t[2]); _b.set(t[3], t[4], t[5]); _c.set(t[6], t[7], t[8]);
+          if (rayTri(o, d, _a, _b, _c) === null) continue;
+          w += _h.crossVectors(_e1.subVectors(_b, _a), _e2.subVectors(_c, _a)).dot(d) > 0 ? 1 : -1;
+        }
+        if (w > 0) votes++;
+      }
+      return votes >= 4;
+    };
+    // The hollow's wall: the sphere, in rings, its triangles kept where their middle is inside the furniture.
+    const wall = [], seg = Math.max(12, Math.round((2 * Math.PI * r) / grain / 1.5)), rings = Math.max(8, seg >> 1);
+    const pt = (i, j) => { const th = (i / rings) * Math.PI, ph = (j / seg) * Math.PI * 2; return [C[0] + r * Math.sin(th) * Math.cos(ph), C[1] + r * Math.cos(th), C[2] + r * Math.sin(th) * Math.sin(ph)]; };
+    const keepWall = (a, b, e) => {
+      if (!inside((a[0] + b[0] + e[0]) / 3, (a[1] + b[1] + e[1]) / 3, (a[2] + b[2] + e[2]) / 3)) return;
+      // (facing in: towards the middle)
+      _a.set(...a); _b.set(...b); _c.set(...e);
+      _h.crossVectors(_e1.subVectors(_b, _a), _e2.subVectors(_c, _a));
+      if (_h.x * (C[0] - a[0]) + _h.y * (C[1] - a[1]) + _h.z * (C[2] - a[2]) < 0) wall.push(...a, ...e, ...b); else wall.push(...a, ...b, ...e);
+    };
+    for (let i = 0; i < rings; i++) for (let j = 0; j < seg; j++) {
+      const a = pt(i, j), b = pt(i + 1, j), e = pt(i + 1, j + 1), f = pt(i, j + 1);
+      if (i > 0) keepWall(a, b, f);
+      if (i < rings - 1) keepWall(b, e, f);
+    }
+    // The faces it cuts: out of the grid, and back in pieces, those inside the sphere left out.
+    const base = this.kind.length, cut = [], g2 = grain * grain;
+    const mid = (u, v) => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2, (u[2] + v[2]) / 2];
+    const in2 = (q) => (q[0] - C[0]) ** 2 + (q[1] - C[1]) ** 2 + (q[2] - C[2]) ** 2;
+    const pieces = [];
+    const split = (a, b, e, depth) => {
+      const t = [...a, ...b, ...e];
+      if (boxDist2(t) > R2) { pieces.push(t); return; }
+      const d2 = (u, v) => (u[0] - v[0]) ** 2 + (u[1] - v[1]) ** 2 + (u[2] - v[2]) ** 2, l = Math.max(d2(a, b), d2(b, e), d2(e, a));
+      if (depth < 9 && l > g2) {
+        const ab = mid(a, b), be = mid(b, e), ea = mid(e, a);
+        split(a, ab, ea, depth + 1); split(ab, b, be, depth + 1); split(ea, be, e, depth + 1); split(ab, be, ea, depth + 1);
+        return;
+      }
+      if (in2([(a[0] + b[0] + e[0]) / 3, (a[1] + b[1] + e[1]) / 3, (a[2] + b[2] + e[2]) / 3]) > R2) pieces.push(t); // (outside the hole: kept)
+    };
+    for (let k = 0; k < near.length; k++) {
+      const t = nearTris[k];
+      if (boxDist2(t) > R2) continue;
+      cut.push(near[k]);
+      split(t.slice(0, 3), t.slice(3, 6), t.slice(6, 9), 0);
+    }
+    if (!cut.length && !wall.length) return [];
+    for (const id of cut) this._unlist(id);
+    for (const t of pieces) { _a.fromArray(t, 0); _b.fromArray(t, 3); _c.fromArray(t, 6); this._addTri(_a, _b, _c, 0, 1); }
+    for (let i = 0; i < wall.length; i += 9) { _a.fromArray(wall, i); _b.fromArray(wall, i + 3); _c.fromArray(wall, i + 6); this._addTri(_a, _b, _c, 0, 1); }
+    this._stamp = new Uint32Array(this.kind.length);
+    this.carved ??= { base, removed: [] };
+    this.carved.removed.push(...cut);
+    return wall;
+  }
+
+  // Every hole carved put back (a new match).
+  uncarve() {
+    const k = this.carved;
+    if (!k) return;
+    for (const [key2, list] of this.cells) {
+      const keep = list.filter((id) => id < k.base);
+      if (keep.length !== list.length) { if (keep.length) this.cells.set(key2, keep); else this.cells.delete(key2); }
+    }
+    for (const id of new Set(k.removed)) if (id < k.base) this._relist(id);
+    for (const a of [this.kind, this.see, this.furn, this.top, this.bot]) a.length = k.base;
+    this.pos.length = k.base * 9;
+    this._stamp = new Uint32Array(this.kind.length);
+    this.carved = null;
+  }
+
+  // A triangle out of the grid's cells (it stays in the lists), and back in.
+  _cellsOf(id, fn) {
+    const p = this.pos, o = id * 9;
+    const x0 = Math.floor(Math.min(p[o], p[o + 3], p[o + 6]) / CELL), x1 = Math.floor(Math.max(p[o], p[o + 3], p[o + 6]) / CELL);
+    const z0 = Math.floor(Math.min(p[o + 2], p[o + 5], p[o + 8]) / CELL), z1 = Math.floor(Math.max(p[o + 2], p[o + 5], p[o + 8]) / CELL);
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) fn(key(x, z));
+  }
+  _unlist(id) {
+    this._cellsOf(id, (k) => { const l = this.cells.get(k); if (!l) return; const i = l.indexOf(id); if (i >= 0) l.splice(i, 1); if (!l.length) this.cells.delete(k); });
+  }
+  _relist(id) {
+    this._cellsOf(id, (k) => { const l = this.cells.get(k) || this.cells.set(k, []).get(k); if (!l.includes(id)) l.push(id); });
+  }
+
   // The pane of glass a face belongs to, or null.
   paneOf(id) { const s = this.see[id]; return s >= 2 ? this.panes[s - 2] : null; }
   // Breaks a pane: it stops blocking (main.js hides it and throws the shards about).

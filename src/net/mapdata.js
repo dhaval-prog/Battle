@@ -9,7 +9,8 @@
 // The file (little-endian):
 //   u32 'BGM1'; u32 triangles; u32 paths
 //   i16 x 9 per triangle: its corners in centimetres (the map is well within ±327 m)
-//   u8 per triangle: 0 solid, 1 see-through grille (shots and the view pass), 2 glass (shots pass; breaks)
+//   u8 per triangle: 0 solid, 1 see-through grille (shots and the view pass), 2 glass (shots pass; breaks);
+//     + 4 if it's the furniture's (a grenade breaks into it: world/blastHole.js, Solids.carve)
 //   per path: u16 points, then i16 x 3 per point (cm): the path a climber takes, foot to top to the way off
 // Triangles are in a fixed order (sorted by their numbers), so the same map always packs the same, whatever
 // order its pieces loaded in.
@@ -37,14 +38,14 @@ export function climbPaths(paths) {
 
 // solids: a world/solids.js Solids (or { pos, see, live }: live = the triangle ids still in use).
 // Returns the file's bytes (Uint8Array).
-export function packMap({ pos, see, live, paths = [] }) {
+export function packMap({ pos, see, furn = null, live, paths = [] }) {
   const ids = live ?? Array.from({ length: see.length }, (_, i) => i);
   const n = ids.length;
   const Q = new Int16Array(n * 9), S = new Uint8Array(n);
   for (let k = 0; k < n; k++) {
     const id = ids[k];
     for (let j = 0; j < 9; j++) Q[k * 9 + j] = q(pos[id * 9 + j]);
-    S[k] = see[id] >= 2 ? 2 : see[id];
+    S[k] = (see[id] >= 2 ? 2 : see[id]) | (furn?.[id] ? 4 : 0);
   }
   // The fixed order.
   const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
@@ -72,16 +73,16 @@ export function liveIds(solids) {
   return [...s].sort((a, b) => a - b);
 }
 
-// The bytes back: { pos: Float32Array (9 per triangle, metres), see: Uint8Array, paths: [[[x, y, z], ...]] }.
+// The bytes back: { pos: Float32Array (9 per triangle, metres), see: Uint8Array, furn: Uint8Array, paths: [[[x, y, z], ...]] }.
 export function unpackMap(bytes) {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   if (dv.getUint32(0, true) !== MAP_MAGIC) throw new Error('not a map file');
   const n = dv.getUint32(4, true), nl = dv.getUint32(8, true);
-  const pos = new Float32Array(n * 9), see = new Uint8Array(n);
+  const pos = new Float32Array(n * 9), see = new Uint8Array(n), furn = new Uint8Array(n);
   let o = 12;
   for (let i = 0; i < n * 9; i++, o += 2) pos[i] = dv.getInt16(o, true) / CM;
-  for (let i = 0; i < n; i++) see[i] = dv.getUint8(o++);
+  for (let i = 0; i < n; i++) { const b = dv.getUint8(o++); see[i] = b & 3; furn[i] = (b >> 2) & 1; }
   const paths = [];
   for (let k = 0; k < nl; k++) {
     const m = dv.getUint16(o, true); o += 2;
@@ -89,7 +90,7 @@ export function unpackMap(bytes) {
     for (let i = 0; i < m; i++, o += 6) pts.push([dv.getInt16(o, true) / CM, dv.getInt16(o + 2, true) / CM, dv.getInt16(o + 4, true) / CM]);
     paths.push(pts);
   }
-  return { pos, see, paths };
+  return { pos, see, furn, paths };
 }
 
 // A fingerprint of the packed bytes (FNV-1a, 32 bits, as 8 hex digits).

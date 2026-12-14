@@ -1,26 +1,21 @@
 // What a grenade does to the furniture (the sofas, the TV unit, the TV; never the room's walls or floor, nor the
-// shipping container): it blows away the part of it nearest the blast, and no more. The nearest face of the
-// piece within BLAST.reach is broken open: a ragged round hole is cut out of its surface (BLAST.hole: 1.2 m
-// radius right next to it, 0.6 m at the edge of reach), the bits cut out fly off as chunks of it that
-// tumble and fall, and a charred rim is left round the hole; in a sofa you see the burnt hollow inside (a dark
-// cavity), through a board of the TV unit you see out the other side. With it a burst of what it's made of
-// (stuffing and fibres, or splinters), dust and smoke, a few shrapnel pocks round it, and the TV's screen
-// shatters if it's close. The collision stays (each piece's boxes are metres across, the hole a small part of
-// one): you still stand on and climb it. It's all worked out from where the grenade went off, so every player
-// online sees the same hole. Put back as new for the next match (clear()).
-//   new BlastMarks(scene, { solids, impacts, surfaceAt, pieces }) -> { blast(at), update(dt), clear() }
+// shipping container): it blows a hole in the part of it nearest the blast that you can walk into. Where the
+// hole is, and how big, is world/blastHole.js (findHole: the same on the multiplayer server); the furniture's
+// collision is carved out to it (Solids.carve: a hollow you can stand in), and here what you see is: the
+// same hole cut out of the furniture's meshes, the hollow's charred wall, the bits cut out flying off as
+// chunks that tumble and fall, a burnt rim round the opening, a burst of what it's made of (stuffing or
+// splinters), dust and smoke, a few shrapnel pocks round it, and the TV's screen shattered if it's close.
+// Put back as new for the next match (clear()).
+//   new BlastMarks(scene, { solids, impacts, surfaceAt, pieces }) -> { blast(at, quiet), update(dt), clear() }
 //   surfaceAt(p, dir) -> { normal, kind } ('fabric' a sofa, 'wood' the TV unit or the TV); pieces() -> [{ mesh,
 //   material }] the furniture's meshes (not the TV's glass) and their own (unfaded) materials.
 import * as THREE from 'three';
+import { findHole, BLAST as HOLE, BLAST_DIRS } from '../world/blastHole.js';
 
 export const BLAST = {
-  reach: 2.6, // m: furniture this near the blast is holed
-  hole: [1.2, 0.6], // m: the hole's radius right next to it, at `reach` (its edge ragged, up to 20% either way)
-  grain: 0.22, // m: the surface is cut into triangles this small round the hole (a clean ragged edge)
+  grain: 0.22, // m: the meshes are cut into triangles this small round the hole (a clean ragged edge)
   chunks: 7, life: 3.2, // pieces flying off; s they last (then shrink away)
   pocks: 5, reach2: 4, // shrapnel pocks, on furniture this near
-  tv: 3.2, // m: the TV's screen this near shatters
-  rays: 64, // directions looked along
   max: 48, // marks kept (the oldest go first)
   debris: { fabric: 6, wood: 5 }, // bursts of bits (fx/impacts.js hits) round the hole
 };
@@ -63,7 +58,7 @@ function scorchTexture() {
 const MARK = 1.5;
 
 // One vertex's value of attribute a (any item size).
-const read = (a, i, k) => (k === 0 ? a.getX(i) : k === 1 ? a.getY(i) : k === 2 ? a.getZ(i) : a.getW(i));
+const read = (a, i, k) => (a.isInterleavedBufferAttribute || a.normalized ? (k === 0 ? a.getX(i) : k === 1 ? a.getY(i) : k === 2 ? a.getZ(i) : a.getW(i)) : a.array[i * a.itemSize + k]);
 // Cuts the hole out of geometry g (local space: centre c, radius r, `grain` long edges at most, seed: the
 // ragged edge). Changes g in place (its copies share it), keeping its first state in g.userData.orig.
 // Returns the cut-out triangles' points and normals (local), 9 numbers a triangle, or null if none.
@@ -76,11 +71,11 @@ function carve(g, c, r, grain, seed) {
   const vert = (i) => A.map((a) => { const v = []; for (let k = 0; k < a.itemSize; k++) v.push(read(a, i, k)); return v; });
   const mid = (u, v) => u.map((x, j) => { const w = x.map((y, k) => (y + v[j][k]) / 2); if (j === ni) { const l = Math.hypot(w[0], w[1], w[2]) || 1; w[0] /= l; w[1] /= l; w[2] /= l; } return w; });
   const P = (v) => v[pi], d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
-  const reach = r * 1.25, g2 = grain * grain;
+  const reach = r * 1.3, g2 = grain * grain;
   const keep = (...vs) => { for (const v of vs) v.forEach((x, j) => out[j].push(...x)); };
   const edge = (x, y, z) => { // ragged: the hole's radius this way from the middle
     const l = Math.hypot(x, y, z) || 1, u = x / l, v = y / l, w = z / l;
-    return r * (1 + 0.2 * Math.sin(u * 5.3 + seed) * Math.cos(v * 4.1 - seed) + 0.1 * Math.sin(w * 9.7 + seed * 2.3));
+    return r * (1.12 + 0.08 * Math.sin(u * 5.3 + seed) * Math.cos(v * 4.1 - seed) + 0.04 * Math.sin(w * 9.7 + seed * 2.3)); // (1.0 to 1.24 r: never inside the hole you can go through)
   };
   let cut = 0;
   const tri = (a, b, e, depth) => {
@@ -100,8 +95,14 @@ function carve(g, c, r, grain, seed) {
     cutP.push(...pa, ...pb, ...pe);
     if (ni >= 0) cutN.push(...a[ni], ...b[ni], ...e[ni]); else cutN.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
   };
+  const PA = A[pi], R2 = reach * reach;
+  const copy = (i) => A.forEach((a, j) => { for (let k = 0; k < a.itemSize; k++) out[j].push(read(a, i, k)); });
   for (let t = 0; t < n; t += 3) {
-    const [i0, i1, i2] = idx ? [idx.getX(t), idx.getX(t + 1), idx.getX(t + 2)] : [t, t + 1, t + 2];
+    const i0 = idx ? idx.getX(t) : t, i1 = idx ? idx.getX(t + 1) : t + 1, i2 = idx ? idx.getX(t + 2) : t + 2;
+    // (most of the mesh is nowhere near: copied as it is)
+    let dd = 0;
+    for (let k = 0; k < 3; k++) { const a = read(PA, i0, k), b = read(PA, i1, k), e = read(PA, i2, k), lo = Math.min(a, b, e), hi = Math.max(a, b, e); const q = c[k] < lo ? lo - c[k] : c[k] > hi ? c[k] - hi : 0; dd += q * q; }
+    if (dd > R2) { copy(i0); copy(i1); copy(i2); continue; }
     tri(vert(i0), vert(i1), vert(i2), 0);
   }
   if (!cut) return null;
@@ -127,55 +128,52 @@ export class BlastMarks {
     scene.add(this.mesh);
     this.marks = [];
     this.chunks = []; // the bits blown off: { mesh, vel, spin, age }
-    this.cavities = []; // the burnt hollows in the sofas
+    this.cavities = []; // the hollows' charred walls
     this.cut = new Set(); // the geometries holed (to put back)
-    this.char = new THREE.MeshBasicMaterial({ color: 0x0b0806, side: THREE.BackSide }); // (unlit: a dark hollow, no shine)
+    this.char = new THREE.MeshStandardMaterial({ color: 0x24190f, roughness: 1, side: THREE.DoubleSide });
     this.scene = scene;
-    // The directions looked along from the blast (a Fibonacci sphere).
-    this.dirs = [];
-    for (let i = 0; i < BLAST.rays; i++) {
-      const y = 1 - (2 * (i + 0.5)) / BLAST.rays, r = Math.sqrt(1 - y * y), a = i * 2.399963;
-      this.dirs.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
-    }
   }
 
-  // A grenade went off at `at`.
-  blast(at) {
+  // A grenade went off at `at` (quiet: only the hole, no flying bits, smoke or pocks; a blast from before
+  // you joined).
+  blast(at, quiet = false) {
     const S = this.o.solids, hits = [];
+    if (!S) return;
     let tv = null;
-    for (const dir of this.dirs) {
+    for (const dir of BLAST_DIRS) {
       const t = S.ray(at, dir, BLAST.reach2, 'solid');
       if (t === Infinity || !S.furn[S.lastId]) continue;
       const pane = S.paneOf(S.lastId);
-      if (pane) { if (t < BLAST.tv && !pane.broken && (!tv || t < tv.t)) tv = { pane, t, dir }; continue; }
+      if (pane) { if (t < HOLE.tv && !pane.broken && (!tv || t < tv.t)) tv = { pane, t, dir }; continue; }
       hits.push({ t, dir });
     }
     if (tv) S.breakPane(tv.pane, at.clone().addScaledVector(tv.dir, tv.t), tv.dir);
-    if (!hits.length) return;
-    hits.sort((a, b) => a.t - b.t);
-    // The hole, on the nearest face within reach.
-    const near = hits[0];
-    if (near.t < BLAST.reach) {
-      const p = at.clone().addScaledVector(near.dir, near.t), sf = this.o.surfaceAt(p, near.dir);
-      if (sf && (sf.kind === 'fabric' || sf.kind === 'wood')) {
-        const k = near.t / BLAST.reach, r = BLAST.hole[0] + (BLAST.hole[1] - BLAST.hole[0]) * k, size = r * 2;
-        this._break(p, sf.normal, r, near.dir, sf.kind, at);
-        this._mark(p, sf.normal, r * MARK * 2);
+    // The hole (the same as everyone's: the collision carved out to it, then the meshes).
+    const h = findHole(S, at);
+    if (h) {
+      const sf = this.o.surfaceAt(h.p, h.n.clone().negate()), kind = sf?.kind === 'wood' ? 'wood' : 'fabric';
+      const wall = S.carve(h.c, h.r, HOLE.grain);
+      this._break(h, wall, kind, at, quiet);
+      this._mark(h.p, h.n, h.r * MARK * 2);
+      if (!quiet) {
         // What it's made of, flying out of it (a ring of hits round the hole), and a slow smoke over it.
-        for (let i = 0; i < BLAST.debris[sf.kind]; i++) {
-          _q.setFromUnitVectors(Z, sf.normal);
-          _d.set(Math.cos(i * 2.4), Math.sin(i * 2.4), 0).multiplyScalar(size * 0.25 * Math.random()).applyQuaternion(_q);
-          this.o.impacts.hit(_p.copy(p).add(_d), sf.normal, sf.kind, null, false);
+        const size = h.r * 1.7;
+        for (let i = 0; i < BLAST.debris[kind]; i++) {
+          _q.setFromUnitVectors(Z, h.n);
+          _d.set(Math.cos(i * 2.4), Math.sin(i * 2.4), 0).multiplyScalar(size * 0.4 * Math.random()).applyQuaternion(_q);
+          this.o.impacts.hit(_p.copy(h.p).add(_d), h.n, kind, null, false);
         }
-        this.o.impacts.smoke.spawn({ pos: p.clone().addScaledVector(sf.normal, 0.1), vel: sf.normal.clone().multiplyScalar(0.25).setY(0.35), drag: 0.8, size: size * 0.8, life: 3.5, tile: 0, spin: 0.3, color: [0.18, 0.17, 0.16], alpha: 0.45, grow: 2 });
+        this.o.impacts.smoke.spawn({ pos: h.p.clone().addScaledVector(h.n, 0.1), vel: h.n.clone().multiplyScalar(0.25).setY(0.35), drag: 0.8, size: size * 0.8, life: 3.5, tile: 0, spin: 0.3, color: [0.18, 0.17, 0.16], alpha: 0.45, grow: 2 });
       }
     }
+    if (quiet || !hits.length) return;
+    hits.sort((a, b) => a.t - b.t);
     // Shrapnel pocks: a few more faces of furniture further round.
     let n = 0;
     for (let i = 1; i < hits.length && n < BLAST.pocks; i += 1 + ((hits.length / BLAST.pocks) | 0)) {
-      const h = hits[i], p = at.clone().addScaledVector(h.dir, h.t), sf = this.o.surfaceAt(p, h.dir);
+      const k = hits[i], p = at.clone().addScaledVector(k.dir, k.t), sf = this.o.surfaceAt(p, k.dir);
       if (!sf || (sf.kind !== 'fabric' && sf.kind !== 'wood')) continue;
-      this.o.impacts.hit(p, sf.normal, sf.kind, h.dir, true);
+      this.o.impacts.hit(p, sf.normal, sf.kind, k.dir, true);
       n++;
     }
   }
@@ -189,27 +187,32 @@ export class BlastMarks {
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 
-  // The hole: cut out of every piece of furniture it reaches, the cut-out bits thrown off as chunks, and in a
-  // sofa a burnt hollow behind it.
-  _break(p, n, r, dir, kind, at) {
+  // The hole: cut out of every piece of furniture it reaches (h: findHole's), the hollow's charred wall
+  // (wall: Solids.carve's) put in, and the cut-out bits thrown off as chunks.
+  _break(h, wall, kind, at, quiet) {
+    const { c, n, r } = h, p = h.p;
     const seed = ((at.x * 12.9898 + at.z * 78.233) % 6.283) || 1, removed = [];
     for (const { mesh, material } of this.o.pieces()) {
       const g = mesh.geometry;
       if (!g.boundingSphere) g.computeBoundingSphere();
       const sc = mesh.getWorldScale(_d).x, wc = _p.copy(g.boundingSphere.center).applyMatrix4(mesh.matrixWorld);
-      if (wc.distanceTo(p) > g.boundingSphere.radius * sc + r * 1.3) continue;
-      const lc = mesh.worldToLocal(p.clone());
+      if (wc.distanceTo(c) > g.boundingSphere.radius * sc + r * 1.3) continue;
+      const lc = mesh.worldToLocal(c.clone());
       const got = carve(g, [lc.x, lc.y, lc.z], r / sc, BLAST.grain / sc, seed);
       if (!got) continue;
       this.cut.add(g);
       removed.push({ mesh, material, ...got });
     }
-    if (kind === 'fabric') { // (a hollow: only its inside's far wall shows, through the hole)
-      const c = new THREE.Mesh(new THREE.SphereGeometry(r * 0.95, 14, 10), this.char);
-      c.position.copy(p).addScaledVector(n, -r * 0.35);
-      this.scene.add(c);
-      this.cavities.push(c);
+    if (wall.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(wall, 3));
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, this.char);
+      m.receiveShadow = true;
+      this.scene.add(m);
+      this.cavities.push(m);
     }
+    if (quiet) return;
     // The chunks: the cut-out triangles in world space, shared out by their way round the middle.
     _q.setFromUnitVectors(Z, n);
     const inv = _q.clone().invert(), groups = Array.from({ length: BLAST.chunks }, () => ({ pos: [], nrm: [], mat: null }));
@@ -266,7 +269,8 @@ export class BlastMarks {
     this.marks.length = 0; this.mesh.count = 0;
     for (const g of this.cut) { const o = g.userData.orig; for (const k of Object.keys(g.attributes)) g.deleteAttribute(k); for (const [k, a] of Object.entries(o.attrs)) g.setAttribute(k, a); g.setIndex(o.index); g.computeBoundingBox(); g.computeBoundingSphere(); delete g.userData.orig; }
     this.cut.clear();
-    for (const c of this.cavities) this.scene.remove(c);
+    for (const c of this.cavities) { this.scene.remove(c); c.geometry.dispose(); }
+    this.o.solids?.uncarve();
     this.cavities.length = 0;
     for (const c of this.chunks) { this.scene.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose(); }
     this.chunks.length = 0;

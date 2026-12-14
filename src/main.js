@@ -1005,8 +1005,8 @@ Promise.all([
   // by: who threw it (a CPU soldier's combatant, ai/enemy.js), or null (you). With friendly fire off it spares
   // the thrower's own side (never the thrower).
   grenades.onExplode = (at, by = null) => {
-    blastMarks.blast(at);
-    if (online && !by) online.send({ t: 'boom', at: [at.x, at.y, at.z].map((n) => Math.round(n * 100) / 100) }); // (the server works out who it hurts)
+    if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
+    blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
     const thrower = by ?? meCb;
     const sameSide = (c) => (by ? c !== by && (teamOn() ? c.team === by.team : c !== meCb) : !!c.bot && isMate(c.bot));
     const spared = (c) => sameSide(c) && settings.friendlyFire !== true;
@@ -1699,6 +1699,9 @@ function updateGrenadeAim(dt) {
   }
 }
 
+// A point to the cm (as it's sent online: a grenade's blast worked out the same here as everywhere).
+const roundCm = (v) => v.set(Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100);
+
 // Held too long: the grenade explodes in the hand, which nobody survives.
 function blowUpInHand() {
   const at = new THREE.Vector3();
@@ -1710,6 +1713,7 @@ function blowUpInHand() {
   ctl.input.grenadeHeld = false;
   vitals.grenades = Math.max(0, vitals.grenades - 1);
   effects.explode(at, camera);
+  if (online) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (those near it are hurt too)
   blastMarks.blast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
@@ -3278,7 +3282,8 @@ let mapChecked = false;
 function checkMap() {
   if (mapChecked || !online?.serverMap || !loadMarks.world) return;
   mapChecked = true;
-  const mine = mapHash(packMap({ pos: solids.pos, see: solids.see, live: liveIds(solids), paths: solids.ascents }));
+  if (solids.carved) return; // (holes blown in it this match: not the map as it loads; checked another time)
+  const mine = mapHash(packMap({ pos: solids.pos, see: solids.see, furn: solids.furn, live: liveIds(solids), paths: solids.ascents }));
   if (mine !== online.serverMap) {
     console.warn(`The multiplayer server's map (${online.serverMap}) isn't this game's (${mine}): run tools/export-map.cjs and deploy the server.`);
     toast('The server’s map is out of date: walls may not match on it.', 5000);
@@ -3287,7 +3292,7 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; checkMap(); placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'over': {
       if (inLobby()) break; // (someone left during the lobby's countdown: keep waiting for players)
       const rows = m.board.map(([id, name, kills]) => ({ name, kills, me: id === me }));
