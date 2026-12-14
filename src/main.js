@@ -55,7 +55,7 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { makeLaserGun, loadLaserGun } from './world/laserGun.js';
+import { makeLaserGun, loadLaserGun, updateCannons } from './world/laserGun.js';
 import { LaserFx } from './weapons/laserfx.js';
 import { play, jetSound, skySound, soundLog } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
@@ -3611,6 +3611,7 @@ function tick(dt, render = true) {
     shards.update(dt);
     gunFx.update(dt, camera, hero.muzzle);
     laserFx.update(dt, camera);
+    updateCannons(dt, camera, renderer); // (the energy cannons' glows, steam and sparks)
     blastMarks.update(dt);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);

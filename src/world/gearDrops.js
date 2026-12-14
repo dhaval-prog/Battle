@@ -109,7 +109,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
   // (base: the height it lies at, instead of the floor under it, and yaw: its turn, instead of a random one: in a
   // loot box, world/lootbox.js.)
   const putDown = (it, x, z, y, base = null, yaw = null) => {
-    const g = it.gear.clone(), kind = it.def.kind;
+    const g = it.def.id === 'laser' ? makeLaserGun() : it.gear.clone(), kind = it.def.kind; // (the energy cannon: a copy of its own, its glows and steam going)
     g.position.set(0, 0, 0); g.scale.setScalar(1);
     g.quaternion.setFromEuler(new THREE.Euler(0, yaw ?? Math.random() * Math.PI * 2, kind === 'gun' ? Math.PI / 2 : 0, 'YXZ'));
     g.updateMatrixWorld(true);
