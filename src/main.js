@@ -6,7 +6,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
-import { CONTAINER, buildContainer } from './world/container.js';
+import { buildContainer } from './world/container.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
@@ -476,8 +476,6 @@ const ASCENDERS = [
   { foot: [-0.9, -1.08], dir: [0, -1], deck: 0.425, edge: 0.076, exit: 0.3 }, // the sofa along the back wall
   { foot: [-1.343, 0.47], dir: [-1, 0], deck: 0.428, edge: 0.076, exit: 0.3 }, // the sofa along the left wall
   { foot: [1.872, -1.17], dir: [1, 0], deck: 0.555, edge: 0.075, exit: 0.2 }, // the TV unit, past the TV's end
-  // the shipping container's roof, from in front of its closed end (world/container.js)
-  { foot: [CONTAINER.x / ROOM.scale, (CONTAINER.z - CONTAINER.l / 2 - 1) / ROOM.scale], dir: [0, 1], deck: CONTAINER.h / ROOM.scale, edge: 1 / ROOM.scale, exit: 1.6 / ROOM.scale },
 ];
 const ascenders = [];
 // The furniture standing on the room's floor (the two sofas, the TV unit with the TV): one box each on the

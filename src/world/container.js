@@ -1,12 +1,12 @@
 // A shipping container standing on the room's floor (made in code, no model file): green corrugated steel,
 // darker corner posts and rails, a plank floor a step up, one door leaf shut (its locking rods and handles on
 // it) and the other folded right back against the side, so you can walk in through the open half and hide
-// inside. Its roof is flat and solid: an ascender goes up onto it (main.js ASCENDERS).
+// inside. Its roof is flat and solid, low enough (3.5 m) to catch its edge from a jump and climb up.
 //   buildContainer(scene, solids, { x, z, w, l, h, door }) -> THREE.Box3 (its footprint, for roomFree)
 // x, z: the middle of its footprint; w: across (x), l: along (z), h: high; the doors are at the +z end.
 import * as THREE from 'three';
 
-export const CONTAINER = { x: 25.3, z: 25.0, w: 4.6, l: 8.2, h: 4.9 }; // (m, game metres: where it was marked on the map)
+export const CONTAINER = { x: 25.3, z: 25.0, w: 4.6, l: 8.2, h: 3.5 }; // (m, game metres: where it was marked on the map)
 
 const GREEN = '#2f7f45', DARK = '#1f5a30', LIGHT = '#3c9654';
 
