@@ -1,0 +1,51 @@
+/* Settings > Key bindings (ui/keybinds.js), in the settings sheet's colours. */
+#keysEditor { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+#keysEditor .ke-sheet { width: min(520px, 100%); max-height: 100%; overflow-y: auto; background: #1f2620; color: #eee; border-radius: 14px; padding: 16px; box-shadow: 0 10px 40px rgba(0,0,0,.5); display: flex; flex-direction: column; gap: 4px; }
+#keysEditor .ke-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; letter-spacing: .08em; color: #d9c98f; margin-bottom: 4px; }
+#keysEditor .ke-head button { padding: 4px 10px; min-height: 0; }
+#keysEditor .ke-note { font-size: 12px; opacity: .65; margin-bottom: 6px; line-height: 1.4; }
+#keysEditor .ke-group { font-size: 12px; opacity: .7; text-transform: uppercase; letter-spacing: .1em; margin: 10px 0 2px; }
+#keysEditor .ke-row { display: grid; grid-template-columns: 1fr 92px 92px; gap: 6px; align-items: center; font-size: 13px; padding: 2px 0; }
+#keysEditor .ke-key { min-height: 0; padding: 6px 4px; font: 700 13px/1.2 'Saira Condensed', system-ui, sans-serif; letter-spacing: .04em; text-align: center; border-radius: 6px; }
+#keysEditor .ke-key.empty { opacity: .45; }
+#keysEditor .ke-key.wait { background: #f2e33a; color: #222; opacity: 1; font-size: 11px; }
+#keysEditor .ke-opt { grid-template-columns: 1fr 92px; margin-top: 10px; }
+#keysEditor .ke-tap { min-height: 0; padding: 6px; font-weight: 700; }
+#keysEditor .ke-tap.on { background: #3f6b3a; }
+#keysEditor .ke-foot { margin-top: 12px; }
+#keysEditor .ke-reset { width: 100%; padding: 10px; font-weight: 700; }
+
+/* "[F] Pick up" on the Pick up button with a keyboard */
+#pickBtn .pk-key { display: none; }
+body:not(.touch) #pickBtn .pk-key { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,.9); color: #1a1a1a; font: 800 12px/1.3 'Saira Condensed', system-ui, sans-serif; vertical-align: 1px; }
+
+/* Hold Tab: the scores */
+#scoreBoard { position: fixed; left: 50%; top: 14%; transform: translateX(-50%) skewX(-6deg); z-index: 30; min-width: min(420px, 90vw); padding: 14px 18px 12px;
+  background: var(--hud-bg, rgba(14,16,20,.72)); border: 1px solid var(--hud-line, rgba(255,255,255,.18)); border-radius: 6px; color: #fff; pointer-events: none;
+  font: 600 15px/1.3 'Saira Condensed', system-ui, sans-serif; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
+#scoreBoard > * { transform: skewX(6deg); }
+#scoreBoard h3 { margin: 0 0 8px; font: italic 900 24px/1 'Saira Condensed', sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+#scoreBoard h3 small { font: 700 13px/1 'Saira Condensed', sans-serif; opacity: .7; margin-left: 10px; letter-spacing: .1em; }
+#scoreBoard .sb-row { display: grid; grid-template-columns: 18px 1fr 60px 50px; gap: 8px; padding: 3px 4px; border-top: 1px solid rgba(255,255,255,.08); text-transform: uppercase; }
+#scoreBoard .sb-row.sb-head { opacity: .55; font-size: 12px; letter-spacing: .1em; border-top: 0; }
+#scoreBoard .sb-row.me { color: #ffc94a; }
+#scoreBoard .sb-row.out { opacity: .45; text-decoration: line-through; }
+#scoreBoard .sb-row i { width: 10px; height: 10px; margin-top: 4px; border-radius: 2px; transform: skewX(-12deg); }
+#scoreBoard .sb-row b, #scoreBoard .sb-row em { text-align: right; font-style: normal; }
+
+/* The controls card: on the first match, and again on / (or F1) */
+#controlsCard { position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%); z-index: 30; padding: 12px 16px 10px; border-radius: 6px;
+  background: var(--hud-bg, rgba(14,16,20,.72)); border: 1px solid var(--hud-line, rgba(255,255,255,.18)); color: #fff; pointer-events: none;
+  font: 600 14px/1.25 'Saira Condensed', system-ui, sans-serif; box-shadow: 0 8px 30px rgba(0,0,0,.35); transition: opacity .4s; }
+#controlsCard.gone { opacity: 0; }
+#controlsCard h4 { margin: 0 0 8px; font: italic 900 18px/1 'Saira Condensed', sans-serif; letter-spacing: .06em; text-transform: uppercase; color: #ffd27a; }
+#controlsCard .cc-grid { display: grid; grid-template-columns: repeat(3, auto); gap: 5px 22px; }
+#controlsCard .cc-grid div { white-space: nowrap; }
+#controlsCard kbd { display: inline-block; min-width: 18px; margin-right: 6px; padding: 0 5px; border-radius: 4px; background: rgba(255,255,255,.92); color: #1a1a1a; text-align: center; font: 800 12px/1.45 'Saira Condensed', sans-serif; }
+#controlsCard .cc-foot { margin-top: 8px; font-size: 12px; opacity: .65; }
+
+/* Middle click: a marked spot */
+.markPin { position: fixed; left: 0; top: 0; z-index: 12; pointer-events: none; transform: translate(-50%, -100%); text-align: center; color: #ffd27a;
+  font: 800 12px/1 'Saira Condensed', sans-serif; text-shadow: 0 1px 2px rgba(0,0,0,.7); transition: opacity .3s; }
+.markPin i { display: block; width: 16px; height: 16px; margin: 0 auto 3px; background: #ffb43a; border: 2px solid #fff; transform: rotate(45deg); box-shadow: 0 0 10px rgba(255,180,60,.8); }
+.markPin.off { opacity: .35; }
