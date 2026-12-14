@@ -13,7 +13,7 @@ export const LOOT_BOX = {
   size: [1.3, 0.55, 0.62], // m: length, height, depth
   open: 2.2, // m: anyone this near (and level with it) opens it
   lid: 0.45, // s the lid takes to swing open
-  guns: ['tommy', 'pistol'], // every gun there is (world/gearDrops.js GUN_ITEMS)
+  guns: ['tommy', 'pistol', 'laser'], // every gun there is (world/gearDrops.js GUN_ITEMS)
   wall: 0.05, // m: the sides' thickness
 };
 // What a box holds: two guns at random, two lots of grenades, two of bandages.
@@ -128,9 +128,9 @@ export function createLootBoxes({ scene, solids, gearDrops, onOpen = () => {} })
       }
     },
     openBox(b) { if (b.opened) return; b.opened = true; fill(b); onOpen(b); },
-    // What's left in a box: { tommy, pistol, grenades, bandages } (counts).
+    // What's left in a box: { tommy, pistol, laser, grenades, bandages } (counts).
     stock(b) {
-      const s = { tommy: 0, pistol: 0, grenades: 0, bandages: 0 };
+      const s = { tommy: 0, pistol: 0, laser: 0, grenades: 0, bandages: 0 };
       for (const c of b.contents) if (left(c)) s[c.id]++;
       return s;
     },

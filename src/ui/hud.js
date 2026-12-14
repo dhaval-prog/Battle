@@ -1,7 +1,7 @@
 // Play HUD: health bar (white / yellow / red, with the lost part flashing and
 // draining away), supply counts, ammo, the red low-health glow,
 // hit-direction arcs round the crosshair, and button states (reload and
-// bandage progress rings, grenade countdown).
+// med inject progress rings, grenade countdown).
 import { MAX_HP, MAG, GUN_AMMO } from '../player/vitals.js';
 
 export function createHud() {
@@ -50,6 +50,7 @@ export function createHud() {
   const ghost = vit.querySelector('.v-ghost');
   const ring = (b, p) => { b.querySelector('.ring circle:not(.track)').style.strokeDashoffset = 100 - p * 100; };
   let shown = MAX_HP; // the white part (rises smoothly when healing, drops at once)
+  let healGlowT = 0; // s the green shimmer stays on
   let lostHp = MAX_HP; // the red "just lost" part, drains after a moment
   let lostWait = 0, flashT = 0, glow = 0;
   const last = {};
@@ -76,7 +77,7 @@ export function createHud() {
       setTimeout(() => el.parentNode?.removeChild(el), 1400);
     },
     reset() {
-      shown = lostHp = MAX_HP;
+      shown = lostHp = MAX_HP; healGlowT = 0;
       glow = 0;
       hitDirs.textContent = '';
     },
@@ -88,9 +89,12 @@ export function createHud() {
       if ((lostWait -= dt) <= 0) lostHp = Math.max(shown, lostHp - 60 * dt);
       fill.style.width = `${(shown / MAX_HP) * 100}%`;
       lost.style.width = `${(lostHp / MAX_HP) * 100}%`;
-      // While bandaging: a light green part showing the HP it will add.
+      // While injecting: a light green part showing the HP it will add.
       ghost.style.width = s.healP != null ? `${(Math.min(MAX_HP, v.hp + (s.healAdd || 0)) / MAX_HP) * 100}%` : '0%';
       text('.vitals .v-num', String(Math.ceil(v.hp)));
+      // Healing (injecting, or the bar still filling up from it): the bar shimmers in the medicine's green.
+      if (s.healP != null || shown < v.hp - 0.05) healGlowT = 0.4; // (shown only lags behind when rising)
+      vit.classList.toggle('healing', (healGlowT -= dt) > 0);
       vit.classList.toggle('mid', v.hp <= 50 && v.hp > 25);
       vit.classList.toggle('low', v.hp <= 25);
       vit.classList.toggle('flash', (flashT -= dt) > 0);
@@ -141,8 +145,8 @@ export function createHud() {
       if (inv && s.inv) {
         // The two weapon slots: either gun (or the jetpack) in each.
         for (let i = 0; i < 2; i++) {
-          const el = slots[i], g = s.inv.slots[i], gun = g === 'tommy' || g === 'pistol', jet = g === 'jet';
-          if (el.dataset.gun !== (gun ? g : '')) { el.dataset.gun = gun ? g : ''; el.dataset.rar = g === 'tommy' ? 'epic' : g === 'pistol' ? 'rare' : jet ? 'common' : 'common'; }
+          const el = slots[i], g = s.inv.slots[i], gun = g === 'tommy' || g === 'pistol' || g === 'laser', jet = g === 'jet';
+          if (el.dataset.gun !== (gun ? g : '')) { el.dataset.gun = gun ? g : ''; el.dataset.rar = g === 'laser' ? 'legendary' : g === 'tommy' ? 'epic' : g === 'pistol' ? 'rare' : jet ? 'common' : 'common'; }
           const a = gun ? v.ammo('s' + i, g) : null;
           text(`[data-ammo="${i}"]`, a ? String(a.mag + a.reserve) : '');
           el.classList.toggle('sel', gun && s.inv.hand === i);

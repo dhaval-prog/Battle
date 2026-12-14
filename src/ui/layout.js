@@ -12,8 +12,8 @@ import { settings, saveSettings, activeLayout } from '../settings.js';
 //
 // The player's own layout (measured from their phone): Fire low on the right with Jump and Aim round it,
 // Crouch and a small Reload below, the left fire button and Aim stacked at the right edge, peek top left.
-// Grenade, Bandage, Sight and Change gun are hidden by default: the inventory slots change gun and start
-// bandaging, and holding Aim picks the sight; a layout can show any of them again.
+// Grenade, Med inject, Sight and Change gun are hidden by default: the inventory slots change gun and start
+// injecting, and holding Aim picks the sight; a layout can show any of them again.
 const DEFAULTS = {
   fire: { r: 70, b: 74, d: 86 },
   aim: { r: 2, b: 139, d: 76 }, // hold: pick the sight (1x / 4x)
@@ -36,7 +36,7 @@ const DEFAULTS = {
   // screen's own safe edge, as the pause button is; wide: its width is its own, d its height).
   match: { l: 122, t: 18, d: 26, raw: true, wide: true },
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Bandage', peekL: 'Peek left', peekR: 'Peek right', peek: 'Peek', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun', match: 'Match info' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll', jet: 'Jetpack', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Med inject', peekL: 'Peek left', peekR: 'Peek right', peek: 'Peek', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun', match: 'Match info' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {

@@ -2,7 +2,7 @@
 export const MAX_HP = 100;
 export const MAG = 50;
 // Each gun's magazine and the rounds carried for it (the full load at the start).
-export const GUN_AMMO = { tommy: { mag: 50, reserve: 150 }, pistol: { mag: 12, reserve: 48 } };
+export const GUN_AMMO = { tommy: { mag: 50, reserve: 150 }, pistol: { mag: 12, reserve: 48 }, laser: { mag: 80, reserve: 160 } };
 
 // Grenade blast: full damage within 2 m, nothing beyond 7 m.
 export const BLAST = { full: 2, none: 7, damage: 180 };

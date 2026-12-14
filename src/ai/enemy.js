@@ -48,7 +48,7 @@ const COVER = {
   again: 7, // s at least between one trip to cover and the next
   maxR: 14, // m: how far it looks for cover
 };
-const BAG = { heal: 3.2, healHp: 42, reach: 1.5, box: 32, resupply: 20 }; // s a bandage takes, hp it gives back; m to a box to loot it, m it looks for a box after landing / for more
+const BAG = { heal: 2, healHp: 42, reach: 1.5, box: 32, resupply: 20 }; // s an injection takes, hp it gives back; m to a box to loot it, m it looks for a box after landing / for more
 const PATH = { every: [2.5, 3.5], moved: 3, reach: 0.7 }; // s between new paths, m the goal moves before one, m at a point
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -61,7 +61,7 @@ export class Enemy {
   //         onDeath(enemy) }.
   constructor(gltf, gear, opts) {
     this.o = opts;
-    this.c = new Character(gltf, { gun: gear.gun, bandage: gear.bandage ?? null, quality: 'low', sharedFlash: true, ...gear.look });
+    this.c = new Character(gltf, { gun: gear.gun, quality: 'low', sharedFlash: true, ...gear.look });
     this.c.root.name = 'enemy';
     this.ctl = new PlayerController(this.c, { bounds: opts.bounds, roof: opts.roof, skyTop: opts.skyTop, skyK: opts.skyK });
     this.ctl.solids = opts.solids;
@@ -238,7 +238,7 @@ export class Enemy {
     this.hitT = 0;
     if (by) { this.hitBy = by; this.hitByT = 0; }
     if (this.peekT > 0) this.duckT = COVER.duck;
-    if (this.ctl.healing && this.hp - amount > 0 && amount > 4) { this.ctl.cancelHeal(); this.c.cancelBandage?.(); } // (hit: it stops to fight back)
+    if (this.ctl.healing && this.hp - amount > 0 && amount > 4) { this.ctl.cancelHeal(); this.c.cancelInject?.(); } // (hit: it stops to fight back)
     if (from) {
       this.lastSeen.copy(from); this.know = 2.5; this.alerted = 2; // it turns to the shooter
     }
@@ -417,12 +417,12 @@ export class Enemy {
 
     // Bandaging (crouched, still): it finishes unless the enemy turns up close.
     if (ctl.healing) {
-      if (this._los && dist < 14) { ctl.cancelHeal(); this.c.cancelBandage?.(); }
+      if (this._los && dist < 14) { ctl.cancelHeal(); this.c.cancelInject?.(); }
       else { this.c.aimDir = null; this._crouch(true); this.yaw = Math.atan2(this.lastSeen.x - p.x, this.lastSeen.z - p.z); return; }
     }
     // Hurt, out of sight, a bandage in its bag: it stops and puts it on.
     if (this.bag.bandages > 0 && this.hp < TACTICS.heal && !this._los && this.lostT > 1 && this.hitT > 1.5 && !ctl.busy && !ctl.reloading && !ctl.move && ctl.grounded) {
-      if (ctl.startHeal(BAG.heal)) { this.c.startBandage(BAG.heal); this._crouch(true); this.cover = null; return; }
+      if (ctl.startHeal(BAG.heal)) { this.c.startInject(BAG.heal); this._crouch(true); this.cover = null; return; }
     }
     // A grenade: at an enemy gone behind cover (seen not long ago, not too near or far), or one crouched or
     // lying behind something low in sight. Never where its own side is.

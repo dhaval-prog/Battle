@@ -12,6 +12,9 @@ import { dualQuatSkinning } from './dqskin.js';
 import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
 import { GUN_STYLE } from '../fx/style.js';
+import { makeInjector, setDose, INJECTOR } from '../world/injector.js';
+import { createHealAura } from '../fx/healAura.js';
+import { makeLaserGun } from '../world/laserGun.js';
 import { flashLights } from '../fx/flashlights.js';
 import { PRONE_TOSS } from './prone.js';
 import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
@@ -192,23 +195,37 @@ const PISTOL_HOLD = { fwd: 0.5, inward: 0.13, up: 0.05 };
 // How far each joint of the left fingers bends round the gun's front grip (radians, joints 1-3).
 const FINGER_CURL = { Index: [0.75, 0.8, 0.5], Middle: [0.85, 0.85, 0.5], Ring: [0.9, 0.85, 0.5], Pinky: [0.95, 0.8, 0.5], Thumb: [0.1, 0.35, 0.3] };
 // Bandaging, in the upper spine's frame (metres; +X is the left side).
-const BAND = {
-  pouch: new THREE.Vector3(-0.17, -0.36, 0.0), // right hand down to a pouch on the right hip
+// Injecting (healing): see _updateInject. Spine2-frame metres; times are fractions of the whole.
+const INJ = {
+  at: { pouch: 0.16, grab: 0.2, ready: 0.36, jab: 0.4, in: 0.46, out: 0.66, pull: 0.72, toss: 0.75, rifle: 0.8 },
+  pouch: new THREE.Vector3(-0.2, -0.4, -0.05), // right hand back to a pouch on the right hip
   pouchPole: new THREE.Vector3(-1, 0, -0.6), // elbow out and back
-  front: new THREE.Vector3(-0.06, 0.0, 0.3), // roll in front of the chest
-  frontPole: new THREE.Vector3(-1, -0.9, -0.2), // elbow down and out
-  leftHand: new THREE.Vector3(-0.07, 0.04, 0.33), // left forearm across the chest
-  leftPole: new THREE.Vector3(1, -0.8, 0),
-  radius: 0.1, // the right wrist circles the forearm this far out
-  slingPos: new THREE.Vector3(-0.12, 0.08, -0.16), // the rifle is put away while bandaging (BACK_SLOT)
-  slingLean: new THREE.Vector3(0, 0, -0.04), // barrel straight up at the sky (world up), tipped a touch off the back
-  leftRest: new THREE.Vector3(0.2, -0.33, 0.06), // left hand down by the side while the right one reaches
-  leftRestPole: new THREE.Vector3(0.3, 0, -1),
+  pole: new THREE.Vector3(-1, 0.2, -0.6), // the right elbow while injecting: out and back
+  needle: new THREE.Vector3(0.45, -0.55, -0.7), // the needle's way: down into the front and outside of the right thigh
+  up: new THREE.Vector3(-0.2, 0.75, -0.6), // the vial up and back towards the hip (square to the needle)
+  onLeg: 0.38, // how far down the thigh (hip 0 .. knee 1)
+  legR: 0.08, // the thigh's thickness there if it can't be measured (m, bone to skin)
+  depth: 0.012, // how far the needle goes in
+  back: 0.17, // ready: this far off the skin
+  gripFingers: new THREE.Vector3(0.35, -0.15, 1), // a hand gripping the handle (injector's frame): fingers forward round it
+  gripThumb: new THREE.Vector3(0, 1, 0.1), // thumb up
+  wristBack: 0.07, // the wrist this far back from the grip along the fingers
+  palmOff: 0.03, // and this far off it, out from the palm
+  leftHand: new THREE.Vector3(0.3, -0.42, 0.04), // left hand down by the side, a little out
+  leftPole: new THREE.Vector3(0.5, 0, -1),
+  flick: new THREE.Vector3(-0.8, 0.1, 0.6), // thrown away out to the right and forward
+  flickSpeed: 2.2,
+  lie: 5, // s the empty injector lies on the floor
 };
-// The wrap's radius at the elbow and wrist end (metres).
-const WRAP = { rElbow: 0.041, rWrist: 0.034 };
+const BAND = {
+  slingPos: new THREE.Vector3(-0.12, 0.08, -0.16), // where the gun goes while injecting (BACK_SLOT)
+  slingLean: new THREE.Vector3(0, 0, -0.04), // barrel straight up at the sky (world up), tipped a touch off the back
+};
 const _b1 = new THREE.Vector3(), _b2 = new THREE.Vector3(), _b3 = new THREE.Vector3(), _b4 = new THREE.Vector3(), _b5 = new THREE.Vector3();
 const _b6 = new THREE.Vector3(), _b7 = new THREE.Vector3(), _b8 = new THREE.Vector3(), _b9 = new THREE.Vector3();
+const _bq = new THREE.Vector3(), _bx = new THREE.Vector3(), _by = new THREE.Vector3(), _bz = new THREE.Vector3(), _bw = new THREE.Vector3(), _bv = new THREE.Vector3(), _bu = new THREE.Vector3(), _bt = new THREE.Vector3(), _bs = new THREE.Vector3();
+let _dropMat = null, _dropGeo = null;
+const _bm = new THREE.Matrix4(), _qi = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion(), _qd = new THREE.Quaternion(), _qe = new THREE.Quaternion();
 const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
 
@@ -228,12 +245,11 @@ export class Character {
   // opts.scope: a
   // red-dot sight for the rifle's top rail (barrel along -X, centred).
   // opts.scope4x: a 4x scope for the same rail (barrel along -X, centred);
-  // opts.bandage: the roll used when healing.
   // opts.head: names of the meshes hidden in first person (inside the head);
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
   // opts.style: 'cartoon' (player/cartoon.js), 'outline' (the model's own look with the thin outline) or 'real';
   // opts.sharedFlash: the muzzle flash lights the room with one of the lights shared by all (fx/flashlights.js), not its own.
-  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, bandage = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, sharedFlash = false } = {}) {
+  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, sharedFlash = false } = {}) {
     this.sharedFlash = sharedFlash;
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
@@ -290,7 +306,7 @@ export class Character {
 
     const bone = (n) => this.model.getObjectByName('mixamorig1' + n);
     this.bones = {};
-    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) this.bones[n] = bone(n);
+    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1', 'RightHandThumb1', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) this.bones[n] = bone(n);
     this._restHead = this._restWorldQuat('Head');
     // Legs: hip, knee, ankle, toe per side, and the knee's rest turn (for lying down).
     this._legs = ['Left', 'Right'].map((s) => {
@@ -340,8 +356,10 @@ export class Character {
     this._attachRifle(gun);
     if (gun && scope) this._attachScope(scope);
     if (gun && scope4x) this._attachScope4x(scope4x);
-    this._setupBandage(bandage);
+    this._setupInject();
     this.setBackGun(pistol);
+    this._guns = { [this.rifle.userData.gun]: this.rifle }; // every gun's model by kind (gunObj)
+    if (this.backGun?.children.length) this._guns[this.backGun.userData.gun] = this.backGun;
     this._measureHang();
     this._measureThrow();
     // High graphics: sharp textures at glancing angles (cloth).
@@ -352,6 +370,7 @@ export class Character {
       });
     }
     if (style === 'cartoon' || style === 'outline') cartoon(this.root, { cel: style === 'cartoon' });
+    if (style === 'cartoon' || style === 'outline') this.cartoonGun = (g) => cartoon(g, { cel: style === 'cartoon', keep: /^glow/ });
     if (pants) tintPants(this.root, pants); // (opts.pants: player/pants.js)
     // Hair, lashes and other cut-out cards: soft edges instead of stair-steps (where the picture is
     // smoothed with several samples a pixel, which is most of the time; elsewhere it changes nothing).
@@ -766,7 +785,7 @@ export class Character {
     this._applyRecoil(dt);
     this._holdPistol(dt);
     if (w.ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(w.ik); if (!lite) this._curlLeft(w.ik); }
-    this._updateBandage(dt);
+    this._updateInject(dt);
     this._updateSway(dt);
     this._updateHolster(dt);
     this._showRifle();
@@ -1427,6 +1446,11 @@ export class Character {
   }
 
   muzzleFlash() {
+    if (this.rifle.userData.gun === 'laser') { // (no flame: the gun lights up red and blue, weapons/laserfx.js)
+      this.rifle.userData.heat = 1;
+      this.recoil = Math.min(1.4, this.recoil + 0.8);
+      return;
+    }
     const first = (this._sinceFlash ?? 9) > 0.25;
     this._sinceFlash = 0;
     this.flashTime = FLASH_TIME;
@@ -1513,146 +1537,251 @@ export class Character {
     s.visible = false;
   }
 
-  // ---- bandaging ------------------------------------------------------------------------
-  // The rifle goes on the back, the right hand reaches over the shoulder into
-  // the pouch on the right hip for a roll, the left forearm comes up and the roll is wound round
-  // it, then the rifle comes back to the hands. Arms are placed with IK on top
-  // of whatever the legs are doing. Targets are in the upper spine's frame
-  // (metres: +Y up, +Z out of the chest, +X to the left).
-  _setupBandage(model) {
+  // ---- injecting (healing) ---------------------------------------------------------------
+  // The gun goes on the back; the right hand takes the injector from the pouch on the right hip, holds it
+  // ready over the right thigh, jabs it into the front and outside of the thigh (where real auto-injectors
+  // go, through the trousers) and presses it in (the medicine drains from the vial, with a hiss), pulls it
+  // out and flicks it away (it falls and lies on the floor a while), and the gun comes back to the hands.
+  // The right arm is placed with IK on top of whatever the legs are doing (standing, crouched or walking),
+  // and the hand's turn is set too, so it grips the injector's handle. Targets are in the upper spine's frame
+  // (metres: +Y up, +Z out of the chest, +X to the left). Times are fractions of the whole (INJ.at).
+  _setupInject() {
     this._band = null;
-    const fa = this.bones.LeftForeArm, hand = this.bones.LeftHand;
-    if (!fa || !hand || !this.bones.RightArm || !this.bones.Spine2) return;
-    const roll = model ? model.clone() : new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.075, 16).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xeeeae0, roughness: 1 }));
-    roll.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-    roll.visible = false;
-    this.bandageRoll = roll;
-
-    // The wrap on the forearm: a white sleeve that grows from the wrist as it is wound on.
-    const sc = fa.getWorldScale(new THREE.Vector3()).x;
-    const handLocal = hand.position.clone().multiplyScalar(sc); // wrist, in metres along the forearm
-    const len = handLocal.length();
-    const g = new THREE.Group();
-    g.scale.setScalar(1 / sc);
-    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), handLocal.clone().normalize().negate()); // +Y: wrist -> elbow
-    g.position.copy(hand.position).multiplyScalar(0.94); // just above the wrist (bone units)
-    const c = document.createElement('canvas');
-    c.width = 64; c.height = 64;
-    const x = c.getContext('2d');
-    x.fillStyle = '#efebe2'; x.fillRect(0, 0, 64, 64);
-    x.strokeStyle = 'rgba(150,140,125,.55)'; x.lineWidth = 2;
-    for (let i = -64; i < 128; i += 16) { x.beginPath(); x.moveTo(i, 64); x.lineTo(i + 24, 0); x.stroke(); } // the turns of the bandage
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(3, 2);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const sleeve = new THREE.Mesh(
-      new THREE.CylinderGeometry(WRAP.rElbow, WRAP.rWrist, 1, 24, 1, true).translate(0, 0.5, 0),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 1, side: THREE.DoubleSide }),
-    );
-    sleeve.castShadow = true;
-    sleeve.visible = false;
-    g.add(sleeve);
-    fa.add(g);
-    this._wrap = { sleeve, len, hold: 0 };
+    this._spent = []; // thrown-away injectors: { mesh, v, spin, t, rest }
+    const h = this.bones.RightHand, mid = this.bones.RightHandMiddle1, th = this.bones.RightHandThumb1;
+    if (!h || !mid || !th || !this.bones.RightArm || !this.bones.Spine2 || !this.bones.RightUpLeg || !this.bones.RightLeg) return;
+    const inj = makeInjector();
+    inj.visible = false;
+    this.injector = inj;
+    // The hand's own frame: which way the fingers and thumb go (bone-local), and the same for a hand
+    // holding the injector (its frame): fingers forward round the handle, thumb up, palm on its right side.
+    const basis = (f, t) => {
+      f = f.clone().normalize();
+      t = t.clone().addScaledVector(f, -t.dot(f)).normalize();
+      const n = new THREE.Vector3().crossVectors(f, t).negate(); // (the palm's way, for a right hand)
+      return new THREE.Matrix4().makeBasis(f, t, n);
+    };
+    const handB = basis(mid.position, th.position);
+    const injB = basis(INJ.gripFingers, INJ.gripThumb);
+    this._inj = {
+      rel: new THREE.Quaternion().setFromRotationMatrix(injB.multiply(handB.clone().transpose())), // hand = injector * rel
+      fingers: INJ.gripFingers.clone().normalize(),
+      palm: new THREE.Vector3().crossVectors(INJ.gripFingers, INJ.gripThumb).negate().normalize(),
+    };
   }
 
-  // Start the animation; `dur` is how long the bandage takes (s).
-  startBandage(dur) {
-    if (!this._wrap || this._band || this._hol || (this.rifleHand !== 'right' && this.rifleHand !== 'holster')) return;
+  // Start; `dur` is how long it all takes (s).
+  startInject(dur) {
+    if (!this._inj || this._band || this._hol || (this.rifleHand !== 'right' && this.rifleHand !== 'holster')) return;
     const spine = this.bones.Spine2;
     this.model.updateMatrixWorld(true);
     spine.attach(this.rifle); // keeps its place; it now moves with the body (already there if on the back)
     this.rifleHand = 'sling';
-    const pouchAt = BAND.pouch, pouchPole = BAND.pouchPole;
-    this._band = { t: 0, dur, abortT: -1, pouchAt, pouchPole, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
-    this._wrap.sleeve.visible = false;
-    this._wrap.hold = 0;
+    this._band = { t: 0, dur, abortT: -1, hissed: false, legR: null, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
+    setDose(this.injector, 1);
+    this._aura ??= createHealAura(this); // (made the first time it's needed)
   }
-  // Stopped part way (fire pressed, cancelled, hit): put things back quickly.
-  cancelBandage() {
+  // Stopped part way (fire pressed, cancelled, hit): the injector goes back, the gun comes back quickly.
+  cancelInject() {
     const b = this._band;
     if (!b || b.abortT >= 0) return;
     b.abortT = b.t;
     b.abortFrom = { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() };
-    this.bandageRoll.visible = false;
-    this._wrap.sleeve.visible = false;
+    this.injector.visible = false;
   }
   get bandaging() { return !!this._band; }
+  get injecting() { return !!this._band; }
 
-  _updateBandage(dt) {
-    const wrap = this._wrap;
-    if (!wrap) return;
-    // A finished wrap stays on the arm for a while.
-    if (!this._band) {
-      if (wrap.hold > 0 && (wrap.hold -= dt) <= 0) wrap.sleeve.visible = false;
-      return;
+  _updateInject(dt) {
+    this._updateSpent(dt);
+    this._updateDrops(dt);
+    // The green glow: up while the medicine goes in, then fading.
+    if (this._aura) {
+      const b = this._band, A = INJ.at;
+      const want = b && b.abortT < 0 && b.t >= A.in * b.dur && b.t < (A.out + 0.12) * b.dur ? 1 : 0;
+      if (b && b.abortT < 0 && !b.pulsed && b.t >= A.in * b.dur) { b.pulsed = true; this._aura.pulse(); } // (the medicine going in)
+      const k = this._aura.level;
+      this._aura.set(want > k ? Math.min(1, k + dt / 0.15) : Math.max(0, k - dt / 0.7));
+      this._aura.update(dt);
     }
+    if (!this._band) return;
     const b = this._band;
     b.t += dt;
-    const T = b.t, D = b.dur;
+    const T = b.t, D = b.dur, A = INJ.at;
+    const at = (k) => A[k] * D;
     const ss = (a, c, v) => { const k = THREE.MathUtils.clamp((v - a) / (c - a), 0, 1); return k * k * (3 - 2 * k); };
     const spine = this.bones.Spine2;
     const sc = spine.getWorldScale(_b1).x;
     const P = (v, out) => spine.localToWorld(out.copy(v).divideScalar(sc)); // spine-frame metres -> world
     const Dir = (v, out) => out.copy(v).transformDirection(spine.matrixWorld);
     const aborting = b.abortT >= 0;
-    const fade = aborting ? 1 - ss(0, 0.3, T - b.abortT) : 1; // everything eases back when cancelled
+    const fade = aborting ? 1 - ss(0, 0.3, T - b.abortT) : 1;
 
-    // Key times (s): reach into the pouch, bring the roll round, wind, put the arms down.
-    const wrapStart = 1.3, wrapEnd = D - 0.65;
-    const wR = Math.min(ss(0.1, 0.45, T), 1 - ss(D - 0.55, D - 0.2, T)) * fade;
-    const wL = Math.min(ss(0.05, 0.35, T), 1 - ss(D - 0.55, D - 0.15, T)) * fade;
-    const p = ss(wrapStart, wrapEnd, T) ** 0.85; // how much is wound on
+    // Left arm: down by the side (off the gun's grip), a little out.
+    const wL = Math.min(ss(0.02 * D, 0.15 * D, T), 1 - ss(at('toss'), at('rifle') + 0.05 * D, T)) * fade;
+    this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, P(INJ.leftHand, _b4), Dir(INJ.leftPole, _b6).normalize(), wL);
 
-    // Left hand: down by the side once it lets go of the rifle, then the forearm comes up across the chest.
-    const lift = ss(0.75, 1.2, T);
-    const lt = _b4.lerpVectors(P(BAND.leftRest, _b2), P(BAND.leftHand, _b5), lift);
-    const lp = _b6.lerpVectors(Dir(BAND.leftRestPole, _b2), Dir(BAND.leftPole, _b5), lift).normalize();
-    this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, lt, lp, wL);
-
-    // Right hand: into the hip pouch, out to the front, then round and round the left forearm.
-    const reach = ss(0.8, 1.3, T);
-    const target = _b4.lerpVectors(P(b.pouchAt, _b2), P(BAND.front, _b5), reach);
-    const pole = _b6.lerpVectors(Dir(b.pouchPole, _b2), Dir(BAND.frontPole, _b5), reach).normalize();
-    const winding = ss(wrapStart - 0.15, wrapStart + 0.1, T) * (1 - ss(wrapEnd, wrapEnd + 0.2, T));
-    if (winding > 0) {
-      const e = this.bones.LeftForeArm.getWorldPosition(_b2), w = this.bones.LeftHand.getWorldPosition(_b5);
-      const u = _b7.subVectors(w, e).normalize();
-      const m = e.lerp(w, THREE.MathUtils.lerp(0.85, 0.4, p)); // works from the wrist up to the elbow
-      const e1 = Dir(_b8.set(0, 1, 0), _b8);
-      e1.addScaledVector(u, -e1.dot(u)).normalize();
-      const e2 = _b9.crossVectors(u, e1);
-      const phi = (T - wrapStart) * Math.PI * 2 * 1.6; // 1.6 turns a second
-      m.addScaledVector(e1, Math.cos(phi) * BAND.radius).addScaledVector(e2, Math.sin(phi) * BAND.radius);
-      target.lerp(m, winding);
-    }
+    // Right hand: down to the pouch, then the injector held up ready, the jab, held in, out, and the flick.
+    const wR = Math.min(ss(0.02 * D, at('pouch'), T), 1 - ss(at('toss') + 0.06 * D, at('rifle') + 0.05 * D, T)) * fade;
+    const holding = !aborting && T > at('grab') && T < at('toss');
+    // Where the injector is to be (its needle's point and which way it points), in world space.
+    const hip = this.bones.RightUpLeg.getWorldPosition(_b2), knee = this.bones.RightLeg.getWorldPosition(_b3);
+    const thigh = _b5.copy(hip).lerp(knee, INJ.onLeg); // a point on the thigh's bone
+    const dn = Dir(INJ.needle, _b7).normalize(); // the needle's way (into the thigh)
+    b.legR ??= this._skinDepth(thigh, dn) ?? INJ.legR; // (how far out the skin or trousers are that way: measured once)
+    const skin = _b8.copy(thigh).addScaledVector(dn, -b.legR); // the skin there
+    const inK = ss(at('jab'), at('in'), T) * (1 - ss(at('out'), at('pull'), T)); // 0 ready .. 1 in
+    const tip = _b9.copy(skin).addScaledVector(dn, THREE.MathUtils.lerp(-INJ.back, INJ.depth, inK ** 1.6)); // (the jab speeds up)
+    // The injector's turn: needle along dn, the vial up.
+    const up = Dir(INJ.up, _bq).normalize();
+    _bm.lookAt(_bz.set(0, 0, 0), _bx.copy(dn).negate(), up); // (lookAt points -Z at the target: flip)
+    const R = _qi.setFromRotationMatrix(_bm);
+    // Its grip, and the hand there (the wrist a little back along the fingers, off the palm).
+    const origin = _by.copy(INJECTOR.tip).applyQuaternion(R).negate().add(tip);
+    const grip = _bw.copy(INJECTOR.grip).applyQuaternion(R).add(origin);
+    const wrist = grip.clone().addScaledVector(_bv.copy(this._inj.fingers).applyQuaternion(R), -INJ.wristBack).addScaledVector(_bu.copy(this._inj.palm).applyQuaternion(R), -INJ.palmOff);
+    // Before it's in the hand: to the pouch; then from the pouch to the injector's place.
+    const pouch = P(INJ.pouch, new THREE.Vector3());
+    const toInj = ss(at('grab'), at('ready'), T);
+    const target = pouch.lerp(wrist, toInj);
+    const pole = Dir(INJ.pouchPole, new THREE.Vector3()).lerp(Dir(INJ.pole, _bt), toInj).normalize();
     this._armIK(this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand, target, pole, wR);
+    // The hand's turn: gripping the handle (eased in from the pouch).
+    const hand = this.bones.RightHand;
+    const want = _qb.copy(R).multiply(this._inj.rel);
+    const k = wR * toInj;
+    if (k > 0.001) {
+      hand.parent.getWorldQuaternion(_qc);
+      const cur = hand.getWorldQuaternion(_qd);
+      cur.slerp(want, k);
+      hand.quaternion.copy(_qc.invert().multiply(cur));
+      hand.updateMatrixWorld(true);
+    }
+    // The injector: in the hand, where the grip is (follows the hand as it really ended up).
+    if (holding) {
+      if (this.injector.parent !== hand) hand.add(this.injector);
+      const hs = hand.getWorldScale(_bs).x;
+      const hq = hand.getWorldQuaternion(_qc);
+      // Its turn relative to the hand, and its grip at the palm.
+      const q = _qd.copy(hq).invert().multiply(_qb.copy(hq).multiply(_qe.copy(this._inj.rel).invert()));
+      this.injector.quaternion.copy(q);
+      this.injector.scale.setScalar(1 / hs);
+      const palmAt = _bs.copy(this._inj.fingers).multiplyScalar(INJ.wristBack).addScaledVector(this._inj.palm, INJ.palmOff).sub(INJECTOR.grip).applyQuaternion(q); // grip->origin in hand-local metres
+      // (the wrist is the hand's origin: the grip is wristBack along the fingers and palmOff off the palm)
+      this.injector.position.copy(palmAt).divideScalar(hs);
+      setDose(this.injector, 1 - ss(at('in'), at('out') - 0.04 * D, T));
+    }
+    this.injector.visible = holding;
+    // Drops of medicine: a squirt off the needle as it's readied, and drips off it when it comes out.
+    if (holding) {
+      const tipW = () => this.injector.localToWorld(_bs.copy(INJECTOR.tip));
+      if (T > at('grab') + 0.05 * D && !b.primed) { b.primed = true; for (let i = 0; i < 2; i++) this._drop(tipW(), 0.25 + i * 0.12); }
+      if (T > at('pull') && (b.drips ?? 0) < 3 && T > at('pull') + (b.drips ?? 0) * 0.025 * D) { b.drips = (b.drips ?? 0) + 1; this._drop(tipW(), 0.02); }
+    }
+    if (!aborting && T > at('out') && !b.bled) { b.bled = true; this._drop(skin.clone(), 0.05); }
+    if (!aborting && !b.hissed && T >= at('in')) { b.hissed = true; this.onInject?.(); }
+    // Flicked away: it leaves the hand and falls.
+    if (!aborting && !b.tossed && T >= at('toss')) {
+      b.tossed = true;
+      this._toss(Dir(INJ.flick, new THREE.Vector3()).normalize());
+    }
 
-    // The roll: in the right hand from the pouch until it is used up.
-    const holding = !aborting && T > 0.78 && T < wrapEnd + 0.05;
-    if (holding && this.bandageRoll.parent !== this.handR) this.holdInRightHand(this.bandageRoll);
-    this.bandageRoll.visible = holding;
-    if (holding) this.bandageRoll.scale.setScalar((1 - 0.45 * p) / this.handR.getWorldScale(_b2).x);
-    // The wrap grows on the forearm.
-    wrap.sleeve.visible = !aborting && p > 0.01;
-    wrap.sleeve.scale.y = Math.max(0.001, p * wrap.len * 0.62);
-
-    // Rifle: onto the back at the start, back into the hands at the end.
+    // Gun: onto the back at the start, back into the hands at the end.
     const sling = this._slingPose(sc);
     if (aborting) this._poseRifle(b.abortFrom, this._rifleInHandPose(), ss(0, 0.3, T - b.abortT));
-    else if (T < D - 0.45) this._poseRifle(b.from, sling, ss(0, 0.4, T));
+    else if (T < D - 0.45) this._poseRifle(b.from, sling, ss(0, 0.3, T));
     else this._poseRifle(sling, this._rifleInHandPose(), ss(D - 0.45, D, T));
 
     if ((aborting && T - b.abortT >= 0.3) || T >= D) {
-      if (!aborting) wrap.hold = 12; // the wrap stays on for a while
       this._band = null;
-      this.bandageRoll.visible = false;
-      if (this.rifleGone) this.rifleHand = 'holster'; // no rifle to take back: hands stay empty
+      this.injector.visible = false;
+      if (this.rifleGone) this.rifleHand = 'holster'; // no gun to take back: hands stay empty
       else {
         this.rifleHand = 'left'; // so rifleTo puts it back in the right hand
         this.rifleTo('right');
       }
+    }
+  }
+
+  // How far out from a point inside the body the skin is, going back along -dir (m): a ray from outside
+  // onto the body's skinned meshes (as posed now). Null if it misses.
+  _skinDepth(at, dir) {
+    this._skinMeshes ??= (() => { const a = []; this.model.traverse((o) => { if (o.isSkinnedMesh && o.visible) a.push(o); }); return a; })();
+    const ray = (this._skinRay ??= new THREE.Raycaster());
+    ray.set(_bs.copy(at).addScaledVector(dir, -0.6), dir);
+    ray.far = 0.6;
+    const hit = ray.intersectObjects(this._skinMeshes, false)[0];
+    return hit ? THREE.MathUtils.clamp(0.6 - hit.distance, 0.03, 0.3) : null;
+  }
+
+  // A drop of medicine from `at` (world), thrown a little (speed, m/s, mostly forward and up): it falls
+  // to the floor under the character, stretching as it goes, and is gone.
+  _drop(at, speed) {
+    this._drops ??= [];
+    if (this._drops.length > 12) return;
+    let top = this.model;
+    while (top.parent) top = top.parent;
+    _dropMat ??= new THREE.MeshStandardMaterial({ color: 0x0bbf6e, emissive: 0x08a35d, emissiveIntensity: 0.7, roughness: 0.1, transparent: true, opacity: 0.9 });
+    _dropGeo ??= new THREE.SphereGeometry(0.013, 8, 6);
+    const m = new THREE.Mesh(_dropGeo, _dropMat);
+    m.position.copy(at);
+    top.add(m);
+    const fwd = _bt.set(0, 0, 1).transformDirection(this.model.matrixWorld);
+    const v = new THREE.Vector3((Math.random() - 0.5) * 0.3, 0.6, 0).addScaledVector(fwd, 1).multiplyScalar(speed);
+    this._drops.push({ m, v, floor: this.model.getWorldPosition(_bs).y + 0.004, t: 0 });
+  }
+  _updateDrops(dt) {
+    const d = this._drops;
+    if (!d) return;
+    for (let i = d.length - 1; i >= 0; i--) {
+      const x = d[i];
+      x.t += dt;
+      if (x.m.position.y > x.floor) {
+        x.v.y -= 9.8 * dt;
+        x.m.position.addScaledVector(x.v, dt);
+        const s = Math.min(2.2, 1 + Math.abs(x.v.y) * 0.4); // (stretched as it falls)
+        x.m.scale.set(1 / Math.sqrt(s), s, 1 / Math.sqrt(s));
+        if (x.m.position.y <= x.floor) { x.m.position.y = x.floor; x.m.scale.set(2.2, 0.2, 2.2); x.landed = x.t; } // a splat
+      }
+      if (x.landed != null && x.t - x.landed > 1.5 || x.t > 4) { x.m.removeFromParent(); d.splice(i, 1); }
+    }
+  }
+
+  // The used injector, thrown from the hand: a copy falls, spinning, onto the floor under the character
+  // (its feet's height) and lies there, then sinks away.
+  _toss(dir) {
+    let top = this.model;
+    while (top.parent) top = top.parent;
+    const m = makeInjector();
+    setDose(m, 0);
+    this.injector.getWorldPosition(m.position);
+    this.injector.getWorldQuaternion(m.quaternion);
+    top.add(m);
+    const floor = this.model.getWorldPosition(_bs).y;
+    this._spent.push({ mesh: m, v: dir.multiplyScalar(INJ.flickSpeed).add(_bt.set(0, 1.2, 0)), spin: new THREE.Vector3(8, 3, 5), t: 0, floor, rest: false });
+    if (this._spent.length > 3) this._dropSpent(this._spent.shift());
+  }
+  _dropSpent(s) { s.mesh.removeFromParent(); s.mesh.traverse((o) => o.geometry?.dispose()); }
+  _updateSpent(dt) {
+    for (let i = this._spent.length - 1; i >= 0; i--) {
+      const s = this._spent[i], m = s.mesh;
+      s.t += dt;
+      if (!s.rest) {
+        s.v.y -= 9.8 * dt;
+        m.position.addScaledVector(s.v, dt);
+        m.rotateX(s.spin.x * dt); m.rotateY(s.spin.y * dt); m.rotateZ(s.spin.z * dt);
+        if (m.position.y <= s.floor + 0.022) {
+          m.position.y = s.floor + 0.022;
+          if (s.v.y < -1.5) { s.v.y *= -0.3; s.v.x *= 0.5; s.v.z *= 0.5; s.spin.multiplyScalar(0.4); } // a bounce
+          else {
+            s.rest = true; // lies on its side
+            const yaw = new THREE.Euler().setFromQuaternion(m.quaternion, 'YXZ').y;
+            m.quaternion.setFromEuler(new THREE.Euler(0, yaw, Math.PI / 2, 'YXZ'));
+          }
+        }
+      }
+      if (s.t > INJ.lie) m.position.y -= dt * 0.05; // sinks away
+      if (s.t > INJ.lie + 1) { this._dropSpent(s); this._spent.splice(i, 1); }
     }
   }
 
@@ -1731,6 +1860,56 @@ export class Character {
     this._poseBackGun();
     return this.holster(false); // draw it from the back
   }
+  // ---- more kinds of gun than the two models: the laser gun ------------------------------------
+  // Each kind of gun has one model (made the first time it's needed); the hands' place (this.rifle) and the
+  // back's (this.backGun) each take whichever the inventory needs. gunObj(kind): that model (null if none).
+  gunObj(kind) {
+    if (this._guns?.[kind]) return this._guns[kind];
+    if (kind !== 'laser' || !this.bones.Spine2) return null;
+    const g = new THREE.Group(); // its frame: grip at the origin, barrel +Z, top +Y (as the rifle)
+    const m = makeLaserGun();
+    m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    g.add(m);
+    for (const n of ['muzzle']) { const mk = new THREE.Object3D(); mk.name = n; mk.position.copy(m.getObjectByName(n).position); g.add(mk); }
+    m.getObjectByName('muzzle').name = 'muzzle-mark'; // (the group's own is the one used)
+    g.userData.gun = 'laser';
+    g.userData.gripL = m.getObjectByName('gripL').position.clone();
+    g.userData.eye = m.getObjectByName('eye').position.clone();
+    g.userData.model = m;
+    g.visible = false;
+    this.bones.Spine2.add(g);
+    if (this.cartoonGun) this.cartoonGun(g); // (the same look as the rest: main.js)
+    this._guns.laser = g;
+    return g;
+  }
+  // Puts the model of `kind` in the hands' place ('hand': only with the hands' gun on the ground, it
+  // then comes back with setRifleCarried) or the back's ('back'). False if it can't.
+  setGunKind(where, kind) {
+    const obj = this.gunObj(kind);
+    if (!obj) return false;
+    if (where === 'hand') {
+      if (this.rifle === obj) return true;
+      if (!this.rifleGone || this._band || this._hol || this.backGun === obj) return false;
+      this.rifle.visible = false;
+      this.model.updateMatrixWorld(true);
+      if (obj.parent !== this.bones.Spine2) this.bones.Spine2.attach(obj);
+      this.rifle = obj;
+      obj.visible = false;
+      this.rifleHand = 'holster';
+      this._useGun();
+      return true;
+    }
+    if (this.backGun === obj) return true;
+    if (this.rifle === obj) return false;
+    if (this.backGun) this.backGun.visible = false;
+    this.model.updateMatrixWorld(true);
+    if (obj.parent !== this.bones.Spine2) this.bones.Spine2.attach(obj);
+    this.backGun = obj;
+    this._stow = null;
+    this._poseBackGun();
+    return true;
+  }
+
   // Muzzle flash, left hand and sight line follow the gun in the hands.
   _useGun() {
     const r = this.rifle;

@@ -63,6 +63,8 @@ function buildGraph() {
 
   buffers.gun = [0, 1, 2, 3].map((i) => make(0.4, (d, sr) => tommyShot(d, sr, i))); // (the Tommy gun's, the soldiers' too)
   buffers.pistol = [0, 1, 2].map((i) => make(0.35, (d, sr) => pistolShot(d, sr, i)));
+  // The laser gun: a bright zap falling in pitch, a buzz of electricity under it, a thump of its weight.
+  buffers.laser = [0, 1, 2].map((i) => make(0.22, (d, sr) => laserShot(d, sr, i)));
   buffers.boom = make(4, explosion);
   buffers.tink = [0, 1, 2, 3, 4].map((i) => make(0.25, (d, sr) => tink(d, sr, i)));
   buffers.hit = [0, 1, 2].map(() => make(0.15, impact));
@@ -97,6 +99,8 @@ function buildGraph() {
   }
   // Treading on what a grenade blew out of the furniture: foam crumbs squashing, or splinters cracking.
   for (const kind of ['fabric', 'wood']) buffers['crunch_' + kind] = [0, 1, 2].map((i) => make(0.25, (d, sr) => crunch(d, sr, kind, i)));
+  // A med inject going in: the spring's click, then the medicine hissing in.
+  buffers.inject = make(0.6, inject);
   // Trees that are shot or blown down: the trunk splitting, then the crash of branches on the ground; and a
   // bullet knocking into one.
 }
@@ -148,6 +152,39 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
 // ---- synthesis -------------------------------------------------------------------------------
 // A crunch underfoot: a run of tiny cracks, close together (splinters: sharp, bright; foam crumbs: soft,
 // squashy, low).
+function laserShot(d, sr, v) {
+  let s = 7919 + v * 104729;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  let ph = 0, ph2 = 0, lp = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    const f = 2600 * Math.exp(-t * 26) + 260 + v * 40; // the zap: down from high to low
+    ph += (2 * Math.PI * f) / sr;
+    ph2 += (2 * Math.PI * 95) / sr; // the buzz under it
+    const zap = Math.sin(ph + 2.2 * Math.sin(ph * 0.5)) * Math.exp(-t * 18);
+    const buzz = Math.sign(Math.sin(ph2)) * 0.25 * Math.exp(-t * 22);
+    const x = rnd() * 2 - 1;
+    lp += (x - lp) * 0.08;
+    const thump = Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t * 40) * 0.6 + lp * Math.exp(-t * 60) * 1.4;
+    d[i] += zap * 0.8 + buzz + thump;
+  }
+}
+
+function inject(d, sr) {
+  let s = 4211;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  // The click: a sharp knock with a short metal ring.
+  for (let i = 0; i < 0.03 * sr; i++) { const t = i / sr; d[i] += (Math.sin(t * 2 * Math.PI * 2300) * 0.6 + (rnd() * 2 - 1) * 0.8) * Math.exp(-t * 260); }
+  // The hiss: bright noise swelling in, then falling away, a little lower as it empties.
+  let a = 0, b = 0;
+  for (let i = Math.floor(0.02 * sr); i < d.length; i++) {
+    const t = i / sr - 0.02, env = Math.min(1, t / 0.04) * Math.exp(-t * 4.5) * 0.45;
+    const x = rnd() * 2 - 1;
+    a += (x - a) * (0.55 - t * 0.5); b += (a - b) * 0.5;
+    d[i] += (a - b) * env * 2;
+  }
+}
+
 function crunch(d, sr, kind, v) {
   let s = 977 + v * 131;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
