@@ -201,6 +201,8 @@ export class Room {
     // What they wear (the client fits it to its body): a helmet and an armour vest, each one of the set or none.
     p.hm = typeof m.hm === 'string' && HELMET.test(m.hm) ? m.hm : null;
     p.ar = typeof m.ar === 'string' && ARMOR.test(m.ar) ? m.ar : null;
+    // The scope on the gun in their hands (a loot box's 2x, 4x or 8x; 0 none): shown on it to the others.
+    p.o = m.o === 2 || m.o === 4 || m.o === 8 ? m.o : 0;
     if (Number.isFinite(m.rtt)) p.rtt = Math.max(0, Math.min(1000, m.rtt));
     p.history.push({ t: now, pos: p.pos.slice(), k: p.k });
     while (p.history.length && p.history[0].t < now - HISTORY_MS) p.history.shift();
@@ -255,7 +257,7 @@ export class Room {
     // No faster than the gun fires (over the last second, with a little slack for jitter).
     const now = this.now();
     p.shots = p.shots.filter((t) => t > now - 1000);
-    const per = gun.pellets ?? 1; // (a shotgun's pellets, a slingshot's let-go and hit: each a message)
+    const per = gun.pellets ?? 1; // (a shotgun's pellets: each a message)
     if (p.shots.length >= Math.ceil(per / gun.interval * 1.15) + per) return;
     p.shots.push(now);
     // How far it goes: with the map, to the first wall or the ground (nowhere, if the gun is through a wall
@@ -271,7 +273,6 @@ export class Room {
     }
     if (gun.range) { wall = Math.min(wall, gun.range); reach = Math.min(reach, gun.range + SLACK); }
     const sent = { t: 'shot', id: p.id, from: m.from.map(r2), dir: dir.map((v) => Math.round(v * 1e4) / 1e4), end: r2(wall), gun: m.g ?? m.gun };
-    if (m.late) sent.late = 1; // (a slingshot's stone that has hit: already seen flying)
     out.all.push(sent);
     if (reach < 0 || !(gun.damage > 0)) return;
     if (m.hit === null || m.hit === undefined) return;
@@ -368,7 +369,7 @@ export class Room {
   // Everyone's state, for the snapshot sent to all.
   snapshot() {
     const pl = [];
-    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky]);
+    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0]);
     return { t: 'snap', ts: this.now(), pl };
   }
 }

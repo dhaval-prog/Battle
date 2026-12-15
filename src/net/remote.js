@@ -91,9 +91,11 @@ export class RemotePlayer {
         if (!this.alive) { this.alive = true; this.clip = null; }
         // Empty hands (in the drop, or no gun picked up yet): the gun goes, the arms hang; back when they have one.
         // Which gun: the laser gun and the four built in code show as themselves, any other as the Thompson.
-        const kind = ['laser', 'shotgun', 'sniper', 'rocket', 'sling'].includes(s.g) ? s.g : 'tommy';
+        const kind = ['laser', 'shotgun', 'sniper', 'rocket'].includes(s.g) ? s.g : 'tommy';
         const want = s.g && this.c.rifle.userData.gun !== kind && this.c.gunObj(kind);
         if (want && this.c.backGun !== want && this.c.setRifleCarried(false) && this.c.setGunKind('hand', kind)) this.c.setRifleCarried(true);
+        // The scope on their gun (o: 2, 4 or 8; 0 none), as it is on theirs; on the Thompson, in place of the red dot.
+        if ((this.c.rifle.userData.opticMag ?? 0) !== (s.o || 0) || this._o !== s.o) { this._o = s.o; this.c.wantSight = s.o ? '4x' : 'red'; this.c.fitOptic(s.o || 0); if (kind === 'tommy') this.c.setSight(s.o ? '4x' : 'red'); }
         if (!s.g && this.c.rifleHand === 'right') this.c.holster(true);
         else if (s.g && this.c.rifleHand === 'holster') this.c.holster(false);
         const roll = ROLL_CLIP.exec(s.c);

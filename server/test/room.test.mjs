@@ -228,6 +228,19 @@ test('room: what a player wears is checked and shared in the snapshot', () => {
   assert.deepEqual(r.snapshot().pl[0].slice(13, 15), ['helmet8', null]);
 });
 
+test('room: the scope on a player\'s gun is checked and shared in the snapshot', () => {
+  const r = room(), { player: p } = r.join();
+  const s0 = [p.pos[0] + 1, 0, p.pos[2]];
+  r.receive(p.id, st(s0, { o: 8 }));
+  assert.equal(r.snapshot().pl[0][16], 8);
+  r.tick(50);
+  r.receive(p.id, st(s0, { o: 3 })); // (no such scope)
+  assert.equal(r.snapshot().pl[0][16], 0);
+  r.tick(50);
+  r.receive(p.id, st(s0, {}));
+  assert.equal(r.snapshot().pl[0][16], 0);
+});
+
 test('match: the owner Ready starts it (2+ players), kills count, it ends on time or when one is left', () => {
   const r = room();
   const a = r.join('Ann', 'cyborg', 'time').player;
@@ -286,7 +299,7 @@ test('room: a Red Smoke is passed on to everyone else, hurts nobody, at most one
   assert.equal(r.receive(a.id, { t: 'smoke', at: [1, 0, 0] }).all.length, 1);
 });
 
-test('room: the new guns - shotgun pellets each hit (to 26 m), the sniper hits hard, a rocket blasts, a stone hits late', () => {
+test('room: the new guns - shotgun pellets each hit (to 26 m), the sniper hits hard, a rocket blasts', () => {
   const r = room(), a = r.join().player, b = r.join().player, c = r.join().player;
   put(r, a.id, 0, 0); put(r, b.id, 0, -10); put(r, c.id, 0, -40);
   const shot = (o) => r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], wall: 300, head: false, ...o });
@@ -309,8 +322,4 @@ test('room: the new guns - shotgun pellets each hit (to 26 m), the sniper hits h
   const hp = b.hp;
   r.receive(a.id, { t: 'rocket', at: [0, 0.5, -15.5] }); // a second straight away: faster than the launcher reloads
   assert.equal(b.hp, hp);
-  r.tick(2000);
-  const late = shot({ g: 'sling', hit: b.id, late: 1 });
-  assert.equal(b.hp, hp - GUN.sling.damage);
-  assert.ok(late.all.some((m) => m.t === 'shot' && m.late === 1));
 });

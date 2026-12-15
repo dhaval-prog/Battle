@@ -24,16 +24,20 @@ export const LOOT_BOX = {
   size: [1.903 * CRATE_MODEL.scale, 0.777 * CRATE_MODEL.scale, 1.312 * CRATE_MODEL.scale], // m: length, height, depth
   open: 2.2, // m: anyone this near (and level with it) opens it
   lid: 0.45, // s the lid takes to swing open
-  guns: ['tommy', 'pistol', 'laser', 'shotgun', 'sniper', 'rocket', 'sling'], // every gun there is (world/gearDrops.js GUN_ITEMS)
+  guns: ['tommy', 'pistol', 'laser', 'shotgun', 'sniper', 'rocket'], // every gun there is (world/gearDrops.js GUN_ITEMS)
   wall: 0.05, // m: the sides' thickness
+  scope: 0.6, // the chance a box has a scope in it (world/newGuns.js makeScope)
 };
-// What a box holds: two guns at random, a lot of grenades, a lot of Red Smoke, two of bandages.
+// What a box holds: two guns at random, a lot of grenades, a lot of Red Smoke, two of bandages (and maybe a scope).
 export function boxContents(rnd = Math.random) {
   const g = LOOT_BOX.guns, gun = () => g[Math.floor(rnd() * g.length) % g.length];
-  return [gun(), gun(), 'grenades', 'smokes', 'bandages', 'bandages'];
+  const out = [gun(), gun(), 'grenades', 'smokes', 'bandages', 'bandages'];
+  // Most boxes have a scope too: a 2x often, a 4x sometimes, an 8x now and then.
+  if (rnd() < LOOT_BOX.scope) { const r = rnd(); out.push(r < 0.45 ? 'scope2' : r < 0.8 ? 'scope4' : 'scope8'); }
+  return out;
 }
 // Where each of the six lies inside, in the box's own frame (x along its length, z across), and which way.
-const SLOTS = [[-0.17, -0.13, 'gun'], [-0.17, 0.13, 'gun'], [0.36, -0.14], [0.36, 0.14], [0.53, -0.14], [0.53, 0.14]];
+const SLOTS = [[-0.17, -0.13, 'gun'], [-0.17, 0.13, 'gun'], [0.36, -0.14], [0.36, 0.14], [0.53, -0.14], [0.53, 0.14], [0.15, 0]];
 
 // The crate's model, loaded once and shared by every box (base, lid and the lining).
 let model = null;

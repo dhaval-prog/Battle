@@ -39,8 +39,6 @@ export const RELOAD_STEPS = {
   ],
   // The rocket launcher: the tube tipped off the shoulder, a new rocket slid in and clamped (weapons/heldPose.js).
   rocket: [{ p: 0.3, s: 'tubeSlide', v: 0.8 }, { p: 0.56, s: 'clamp', v: 0.9, jolt: 1 }],
-  // The slingshot: a handful of stones from the pouch at the hip, the band tried.
-  sling: [{ p: 0.3, s: 'gear', v: 0.5, rate: 1.4 }, { p: 0.7, s: 'stretch', v: 0.7 }],
 };
 const INSPECT = 2.4; // s
 const DRAW = 0.55; // s

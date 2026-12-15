@@ -5,7 +5,7 @@
 //  - legs stand less sideways when standing still
 //  - breathing, leaning into turns, bouncing hair, rifle recoil
 import * as THREE from 'three';
-import { makeNewGun, NEW_GUNS } from '../world/newGuns.js';
+import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8 } from '../world/newGuns.js';
 import { heldPose } from '../weapons/heldPose.js';
 import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
@@ -799,7 +799,7 @@ export class Character {
     const cannon = this._holdCannon(dt);
     const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)); // (an inspect or a draw: the left hand lets go)
     if (!cannon && ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(ik); if (!lite) this._curlLeft(ik); }
-    heldPose(this, dt); // (the launcher on the shoulder, the slingshot drawn: weapons/heldPose.js)
+    heldPose(this, dt); // (the launcher on the shoulder: weapons/heldPose.js)
     this._updateInject(dt);
     this._updateSway(dt);
     this._updateHolster(dt);
@@ -1527,7 +1527,6 @@ export class Character {
   }
 
   muzzleFlash() {
-    if (this.rifle.userData.gun === 'sling') return; // (a slingshot: no flame, no kick; its draw is weapons/heldPose.js)
     if (this.rifle.userData.gun === 'laser') { // (no flame: the gun lights up red and blue, weapons/laserfx.js)
       this.rifle.userData.heat = 1;
       this.recoil = Math.min(1.4, this.recoil + 0.8);
@@ -1549,15 +1548,71 @@ export class Character {
   // placed on its front grip by IK.
   // Looking through the sight: the eye sits behind the sight on its line
   // (rifle space, metres). Without the red dot, the rifle's own rear sight.
-  sightEye(out) { return this.rifle.localToWorld(out.copy(this.rifle.userData.eye ?? this._sightEye ?? IRON_EYE)); }
-  // Which sight is on the rail: 'red' (red dot) or '4x'. Returns the one in use.
+  // (useFit: looking through the scope fitted to it, fitOptic, rather than the gun's own sight.)
+  sightEye(out) { const ud = this.rifle.userData; return this.rifle.localToWorld(out.copy((this.useFit && ud.gun !== 'tommy' && ud.fitEye) || (ud.eye ?? this._sightEye ?? IRON_EYE))); }
+  // Which sight is on the Thompson's rail: 'red' (red dot) or '4x' (the scope fitted to it, fitOptic: a 2x, 4x
+  // or 8x; with none fitted, the red dot). Returns the one in use.
   setSight(name) {
-    if (name === '4x' && !this.scope4x) name = 'red';
+    this.wantSight = name;
+    const ud = this._tommy()?.userData ?? {}, mag = ud.opticMag ?? 0;
+    if (name === '4x' && !mag) name = 'red';
     this.sight = name;
     if (this.scope) this.scope.visible = name === 'red';
-    if (this.scope4x) this.scope4x.visible = name === '4x';
-    this._sightEye = name === '4x' ? this._scope4xEye : this.scope ? this._redEye : null;
+    if (this.scope4x) this.scope4x.visible = name === '4x' && mag === 4 && !ud.optic;
+    if (ud.optic) ud.optic.visible = name === '4x';
+    this._sightEye = name === '4x' ? ud.fitEye : this.scope ? this._redEye : null;
     return name;
+  }
+  // The Thompson's model (the one with the rail sights).
+  _tommy() { return this.scope?.parent ?? this.scope4x?.parent ?? (this.rifle.userData.gun === 'tommy' || !this.rifle.userData.gun ? this.rifle : null); }
+  // A scope found in a loot box (world/newGuns.js makeScope), on the gun in the hands: mag 2, 4 or 8 (0: none;
+  // one that doesn't suit the gun counts as none). The Thompson's goes on its rail (its 4x is the scope model the
+  // game already has), the shotgun's on top of its receiver; the sniper's own scope becomes a 4-8x. Each gun keeps
+  // its own (userData.opticMag), and its eye and lens for it (fitEye, fitLens: the gun's frame).
+  fitOptic(mag) {
+    const g = this.rifle, ud = g.userData, kind = ud.gun ?? 'tommy';
+    if (!scopeFits(kind, mag)) mag = 0;
+    if ((ud.opticMag ?? 0) === mag) return;
+    ud.opticMag = mag;
+    if (ud.optic) { ud.optic.removeFromParent(); ud.optic = null; }
+    ud.fitEye = ud.fitLens = null;
+    if (kind === 'sniper') { fitSniper8(g, mag === 8); return; }
+    if (mag) {
+      if (kind === 'tommy' && mag === 4 && this.scope4x) {
+        ud.fitEye = this._scope4xEye.clone();
+        ud.fitLens = this._scope4xEye.clone().setZ(this._scope4xEye.z + 0.2);
+      } else {
+        const s = makeScope(mag), rail = kind === 'tommy' ? this._rail() : new THREE.Vector3(0, 0.077, 0.29); // (the shotgun's: forward on the barrel, past its rear sight ring)
+        s.position.copy(rail).setY(rail.y - 0.002);
+        g.add(s);
+        ud.optic = s;
+        ud.fitEye = s.position.clone().add(s.getObjectByName('eye').position);
+        ud.fitLens = s.position.clone().add(s.getObjectByName('lens').position);
+      }
+    }
+    if (kind === 'tommy') { const w = this.wantSight ?? 'red'; this.setSight(w); this.wantSight = w; } // (kept: a scope fitted later is looked through)
+  }
+  // A glint off the scope's front lens (strength 0-1: 0 hides it): someone far off aiming a scoped gun your way.
+  glint(k) {
+    const ud = this.rifle.userData;
+    if (!this._glint) {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const x = c.getContext('2d'), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.18, 'rgba(255,250,220,.9)'); gr.addColorStop(0.5, 'rgba(255,220,150,.25)'); gr.addColorStop(1, 'rgba(255,200,120,0)');
+      x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+      x.fillStyle = 'rgba(255,255,240,.85)'; x.fillRect(0, 31, 64, 2); x.fillRect(31, 0, 2, 64); // (the four spikes)
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      this._glint = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, sizeAttenuation: false, toneMapped: false, fog: false }));
+      this._glint.renderOrder = 12;
+    }
+    const s = this._glint, lens = ud.fitLens ?? this.rifle.getObjectByName('lens')?.position;
+    if (!k || !lens || !this.rifle.visible) { s.visible = false; return; }
+    if (s.parent !== this.rifle) this.rifle.add(s);
+    s.position.copy(lens).setZ(lens.z + 0.03);
+    s.visible = true;
+    s.material.opacity = Math.min(1, k);
+    s.scale.setScalar(0.05 + 0.06 * k);
+    s.material.rotation = performance.now() * 0.0004;
   }
   // Looking down the 4x scope, the view is the scope picture: hide the rifle.
   hideRifle(on) { this._rifleHidden = on; this._showRifle(); }
@@ -1574,9 +1629,9 @@ export class Character {
     if (this.rifle.visible !== on) this.rifle.visible = on;
   }
   // Where the rifle points (world direction).
-  sightDir(out) { const a = this.rifle.userData.aimDir; return a ? out.copy(a) : out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); } // (aimDir: the launcher and slingshot, weapons/heldPose.js)
+  sightDir(out) { const a = this.rifle.userData.aimDir; return a ? out.copy(a) : out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); } // (aimDir: the launcher, weapons/heldPose.js)
   // Hide the head (face, eyes, hair) while the camera is inside it.
-  // Aiming a launcher or slingshot from the shoulder: the eye is among the arms, so everything but the gun
+  // Aiming a launcher from the shoulder: the eye is among the arms, so everything but the gun
   // in the hands is hidden (the meshes are found once per gun).
   hideBody(on) {
     if (this._bodyHidden === on && this._bodyGun === this.rifle) return;

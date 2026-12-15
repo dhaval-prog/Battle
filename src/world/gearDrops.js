@@ -9,7 +9,7 @@ import { makeJetpack, attachJetpack } from './jetpack.js';
 import { makeInjector } from './injector.js';
 import { makeSmokeGrenade } from '../weapons/smokeGrenade.js';
 import { makeLaserGun, loadLaserGun } from './laserGun.js';
-import { makeNewGun, NEW_GUNS } from './newGuns.js';
+import { makeNewGun, NEW_GUNS, makeScope, SCOPE_COLOUR } from './newGuns.js';
 
 export const GEAR = [
   // (helmets 1, 3, 4, 5, 7 and 9 of the release were taken out; the ids of the others stay as they were)
@@ -27,7 +27,7 @@ export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', 
   laser: { id: 'laser', kind: 'gun', name: 'Energy Cannon', size: 1.05 },
   // (built in code: world/newGuns.js)
   shotgun: { id: 'shotgun', kind: 'gun', name: 'Shotgun', size: 1.0 }, sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
-  rocket: { id: 'rocket', kind: 'gun', name: 'Rocket Launcher', size: 1.1 }, sling: { id: 'sling', kind: 'gun', name: 'Slingshot', size: 0.32 } }; // (laser: the energy cannon, world/laserGun.js)
+  rocket: { id: 'rocket', kind: 'gun', name: 'Rocket Launcher', size: 1.1 } }; // (laser: the energy cannon, world/laserGun.js)
 // Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
@@ -35,13 +35,20 @@ export const SUPPLY = {
   smokes: { id: 'smokes', kind: 'supply', name: 'Red Smoke', give: 'smokes', n: 2, model: 'smoke', size: 0.16 }, // (built in code: weapons/smokeGrenade.js)
   bandages: { id: 'bandages', kind: 'supply', name: 'Med injects', give: 'bandages', n: 2, model: 'injector', size: 0.2 }, // (built in code: world/injector.js)
 };
-const DEF = (id) => GEAR_BY_ID[id] ?? GUN_ITEMS[id] ?? SUPPLY[id];
+// Scopes (world/newGuns.js makeScope): fitted to a gun they suit when picked up (main.js), carried spare if none.
+export const SCOPE_ITEMS = {
+  scope2: { id: 'scope2', kind: 'scope', mag: 2, name: '2× Sight', size: 0.11 },
+  scope4: { id: 'scope4', kind: 'scope', mag: 4, name: '4× Scope', size: 0.16 },
+  scope8: { id: 'scope8', kind: 'scope', mag: 8, name: '8× Scope', size: 0.21 },
+};
+const DEF = (id) => GEAR_BY_ID[id] ?? GUN_ITEMS[id] ?? SUPPLY[id] ?? SCOPE_ITEMS[id];
 const REACH = 1.7; // m: how close to an item the Pick up button shows
 const SIZE = { helmet: 0.3, armor: 0.62, jetpack: 0.56 }; // m: the item's largest side, lying on the ground
 
 // Each item's model, loaded once (and shared by the ground copies and everyone who wears it).
 const models = new Map();
 export function loadGear(loader, id) {
+  if (!models.has(id) && SCOPE_ITEMS[id]) models.set(id, Promise.resolve(makeScope(SCOPE_ITEMS[id].mag)));
   if (!models.has(id) && NEW_GUNS.includes(id)) models.set(id, Promise.resolve(makeNewGun(id)));
   if (!models.has(id) && id === 'laser') models.set(id, loadLaserGun(loader).then(() => makeLaserGun()));
   if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
@@ -109,7 +116,7 @@ export function createWearer(character, charId) {
 // A gun on the ground glows in its rarity colour (a soft pool of light on the floor under it and a faint column
 // over it, pulsing) and, lying loose, turns slowly round, bobbing a little (spin(dt) each frame).
 const _up = new THREE.Vector3(0, 1, 0);
-export const GUN_RARITY = { laser: 0xf5b70a, tommy: 0xa855f7, pistol: 0x3b9bff, rocket: 0xf5b70a, sniper: 0xf5b70a, shotgun: 0xa855f7, sling: 0x3fd46b };
+export const GUN_RARITY = { laser: 0xf5b70a, tommy: 0xa855f7, pistol: 0x3b9bff, rocket: 0xf5b70a, sniper: 0xf5b70a, shotgun: 0xa855f7 };
 let glowTex = null;
 function glowTexture() {
   if (glowTex) return glowTex;
@@ -120,7 +127,7 @@ function glowTexture() {
   return (glowTex = new THREE.CanvasTexture(c));
 }
 function gunGlow(g, id) {
-  const col = new THREE.Color(GUN_RARITY[id] ?? 0xffffff);
+  const col = new THREE.Color(GUN_RARITY[id] ?? SCOPE_COLOUR[SCOPE_ITEMS[id]?.mag] ?? 0xffffff);
   const mat = () => new THREE.MeshBasicMaterial({ map: glowTexture(), color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat());
   pool.rotation.x = -Math.PI / 2;
@@ -154,14 +161,14 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     const box = new THREE.Box3().setFromObject(g), s = box.getSize(new THREE.Vector3());
     g.scale.setScalar((it.def.size ?? SIZE[kind]) / Math.max(s.x, s.y, s.z));
     // (helmets and armour stand on their own origin; the jetpack and the guns have theirs in the middle)
-    const lift = kind === 'jetpack' || kind === 'gun' || kind === 'supply' ? -box.min.y * g.scale.x : 0;
+    const lift = kind === 'jetpack' || kind === 'gun' || kind === 'supply' || kind === 'scope' ? -box.min.y * g.scale.x : 0;
     const floorY = base ?? groundAt(x, z, y);
     g.position.set(x, floorY + 0.01 + lift, z);
     g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.visible = o.visible && o.name !== 'flame'; } });
     scene.add(g);
     it.ground = g;
     it.at = new THREE.Vector2(x, z);
-    if (kind === 'gun') { it.spin = base === null; it.glow = gunGlow(g, it.def.id); it.base = g.position.y; it.floorY = floorY; } // (in a loot box: it glows, but lies still)
+    if (kind === 'gun' || kind === 'scope') { it.spin = base === null; it.glow = gunGlow(g, it.def.id); it.base = g.position.y; it.floorY = floorY; } // (in a loot box: it glows, but lies still)
   };
   // Something put down at the player's feet, a little to one side.
   const atFeet = (it) => {
@@ -180,7 +187,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
   function wear(it) {
     if (swap(it.def) === false) return;
     if (it.def.kind === 'gun') { scene.remove(it.ground); it.ground = null; items.splice(items.indexOf(it), 1); return; } // (back in the hands' slot: swap() did that)
-    if (it.def.kind === 'supply') { scene.remove(it.ground); it.ground = null; items.splice(items.indexOf(it), 1); return; } // (added by swap())
+    if (it.def.kind === 'supply' || it.def.kind === 'scope') { scene.remove(it.ground); it.ground = null; items.splice(items.indexOf(it), 1); return; } // (added by swap())
     const off = wearer.wear(it.def.id, it.gear);
     if (off === undefined) return;
     scene.remove(it.ground);
@@ -194,7 +201,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
   function drop(id, n = 0) {
     let def = DEF(id);
     if (!def) return;
-    if (def.kind === 'gun' || def.kind === 'supply') {
+    if (def.kind === 'gun' || def.kind === 'supply' || def.kind === 'scope') {
       if (n && def.kind === 'supply') def = { ...def, n };
       loadGear(loader, id).then((gear) => { const it = { def, gear, ground: null, at: null }; items.push(it); atFeet(it); }).catch((e) => console.warn('drop', id, e));
       return;
@@ -241,7 +248,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     reset() {
       for (const kind of Object.keys(wearer.worn)) wearer.take(kind);
       for (const it of items.slice()) {
-        if (it.def.kind === 'supply' || it.def.kind === 'gun') { if (it.ground) scene.remove(it.ground); items.splice(items.indexOf(it), 1); continue; }
+        if (it.def.kind === 'supply' || it.def.kind === 'gun' || it.def.kind === 'scope') { if (it.ground) scene.remove(it.ground); items.splice(items.indexOf(it), 1); continue; }
         const i = ON_GROUND.indexOf(it.def);
         if (i < 0) { if (it.ground) scene.remove(it.ground); it.ground = null; continue; }
         if (it.ground) scene.remove(it.ground);
