@@ -93,7 +93,7 @@ export function heldPose(c, dt) {
     placeAt(gun, body, world);
     const loaded = c.heldLoaded !== false && !(reload !== null && p < 0.55);
     for (const n of ['warhead', 'warhead2']) { const w = body.getObjectByName(n); if (w) w.visible = loaded; }
-    eyeAt(gun, new THREE.Vector3(-0.085, 0.175, -0.06).applyMatrix4(world));
+    eyeAt(gun, new THREE.Vector3(-0.12, 0.26, -0.06).applyMatrix4(world)); // (above the tube's side: the tube low in the view)
     return;
   }
   // ---- slingshot ----
@@ -123,7 +123,7 @@ export function heldPose(c, dt) {
   // the muzzle at the fork, along the aim; the eye at the cheek
   const mz = gun.getObjectByName('muzzle');
   mz.position.copy(gun.worldToLocal(V(wp(body, _p), 0.02, 0, 0.1)));
-  eyeAt(gun, V(cheek, -0.1, -0.06, 0.05));
+  eyeAt(gun, V(cheek, -0.1, -0.08, 0.05));
 }
 // A shot from the slingshot: the release, then the next stone loaded and drawn.
 export function heldShot(c) { if (c._held) c._held.since = 0; }

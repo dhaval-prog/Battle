@@ -44,7 +44,7 @@ import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { createHudPro } from './ui/hudPro.js';
-import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
+import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO, BLAST } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
@@ -1540,7 +1540,7 @@ const aimHold = () => (settings.aimMode ?? (isTouch ? 'tap' : 'hold')) === 'hold
 // Aiming: the aim sensitivity; looking down the 4x scope: the scope's own (Settings > Aiming), which by
 // default is the aim sensitivity slowed to match the zoom.
 const scopeSens = () => settings.scopeSens ?? settings.aimSens * SCOPE_MATCH;
-const lookScale = () => (settings.lookSens ?? 1) * (!ctl?.input.aim ? 1 : ads > 0.5 && viewSight() === '4x' ? scopeSens() : settings.aimSens * (ads > 0.5 ? SIGHTS[viewSight()].sens : 1));
+const lookScale = () => (settings.lookSens ?? 1) * (!ctl?.input.aim ? 1 : ads > 0.5 && viewSight() === '4x' ? scopeSens() : ads > 0.5 && SIGHTS[viewSight()].kind === 'sniper' ? scopeSens() * (sniperZoom === 'snipe8' ? 0.55 : 1) : settings.aimSens * (ads > 0.5 ? SIGHTS[viewSight()].sens : 1));
 // A finger turning the camera (the empty right side, or one holding a button): quick flicks turn further
 // than slow drags (Settings: look acceleration; ui/touchmath.js), each finger measured on its own.
 const fingerLook = () => {
@@ -1756,7 +1756,7 @@ const PICK_HOLD = 380; // ms
 const pickEl = document.getElementById('scopePick');
 const pickOpts = [...pickEl.querySelectorAll('.sp-opt')];
 const picker = { btn: null, timer: 0, hot: null, x0: 0, y0: 0, aimWas: false };
-const canPick = () => hero && !hero.holstered && !hero.rifleGone && viewSight() !== 'iron';
+const canPick = () => hero && !hero.holstered && !hero.rifleGone && hero.rifle.userData.gun === 'tommy'; // (the scope picker: the Thompson's red dot / 4x)
 function pickPress(act, btn, t) {
   clearTimeout(picker.timer);
   picker.x0 = t.clientX; picker.y0 = t.clientY;
@@ -2796,7 +2796,14 @@ const clock = new THREE.Clock();
 let sight = 'red';
 const sightBtnTxt = document.querySelector('#actions [data-act="sight"] .sw-txt');
 // The other sight, if it is in the backpack.
-function swapSight() { setSight(sight === 'red' ? '4x' : 'red'); }
+function swapSight() {
+  if (hero?.rifle.userData.gun === 'sniper') { // the sniper's scope: 4x / 8x
+    sniperZoom = sniperZoom === 'snipe4' ? 'snipe8' : 'snipe4';
+    if (mode === 'play') { play('click', { volume: 0.35, rate: 1.6, wet: 0.05, echo: 0 }); buzz(8); }
+    return;
+  }
+  setSight(sight === 'red' ? '4x' : 'red');
+}
 function setSight(name) {
   if (!hero) return;
   sight = hero.setSight(name === '4x' ? '4x' : 'red');
@@ -2804,19 +2811,27 @@ function setSight(name) {
   if (sightBtnTxt) sightBtnTxt.textContent = sight === '4x' ? '4×' : '1×';
   if (mode === 'play') { play('click', { volume: 0.35, rate: 1.3, wet: 0.05, echo: 0 }); buzz(8); }
 }
+// Each gun's sight. The view is always centred on the gun's own sight line (the camera at its eye, no
+// shoulder or head in the way). zoom: how much it magnifies; kind: what is drawn over the view (#sight,
+// data-k); scope: a lens picture that replaces the gun (and blurs everything round it).
 const SIGHTS = {
-  // A red dot barely magnifies; the eye also sits back, up and right of the sight, so the
-  // shoulder stays in view and the surroundings are easy to watch.
-  red: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
-  '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH },
-  // The pistol's own sights (the scopes are on the Thompson's receiver).
-  iron: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
+  red: { zoom: 1.3, sway: 1, sens: 1, kind: 'red' }, // the Thompson's red dot
+  '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 4x
+  snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
+  snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x
+  ring: { zoom: 1.15, sway: 1, sens: 1, kind: 'ring' }, // the shotgun's ring: the pellets' spread
+  iron: { zoom: 1.25, sway: 1, sens: 1, kind: 'dot' }, // the pistol's and the laser's glowing dot
+  sling: { zoom: 1.25, sway: 0.8, sens: 1, kind: 'arc' }, // the slingshot: where the stone will land
+  rocket: { zoom: 1.5, sway: 1.2, sens: 0.9, kind: 'rocket' }, // the launcher's range-finder
 };
-// The sight in use: the Thompson's red dot or 4x, or the pistol's own sights.
+let sniperZoom = 'snipe4';
+// The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
+// or the other guns' own sights.
+const GUN_SIGHT = { shotgun: 'ring', pistol: 'iron', laser: 'iron', sling: 'sling', rocket: 'rocket' };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun;
-  if (g === 'sniper') return '4x'; // (its own scope)
-  return g === 'pistol' || g === 'laser' || g === 'shotgun' || g === 'rocket' || g === 'sling' ? 'iron' : sight; // (the laser gun: the sights on its handle; the others their own sights)
+  if (g === 'sniper') return sniperZoom;
+  return GUN_SIGHT[g] ?? sight;
 };
 
 // ---- aiming through the sight ----------------------------------------------------------------
@@ -3039,20 +3054,76 @@ function clearView(eye, w) {
   clearPush.lerp(want, 1 - Math.exp(-CLEAR.ease * camDt));
   return clearPush;
 }
+// ---- the sights drawn over the view (#sight; section "Sights" in the README) ----
+const sightRingEl = sightEl.querySelector('.s-ring'), rktDistEl = sightEl.querySelector('.rk-d');
+const arcLineEl = sightEl.querySelector('.s-arc polyline'), arcEndEl = sightEl.querySelector('.s-arc circle');
+const breathEl = sightEl.querySelector('.s-breath i');
+let ringSpread = 0.02; // the shotgun's spread now (radians; set each frame from the aim, the move, the stance)
+const breath = { left: 3, tired: 0, holding: false }; // the sniper's held breath (Shift): 3 s steady, then shaky
+const focalPx = () => innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+const _arcP = new THREE.Vector3(), _arcV = new THREE.Vector3(), _arcD = new THREE.Vector3(), _arcS = new THREE.Vector3();
+// Where a stone aimed at `aimAt` is sent: up a little for its drop over the distance (to 45 m).
+function slingLaunch(aimAt, from, out) {
+  const d = Math.min(45, aimAt.distanceTo(from)), tf = d / STONE.speed;
+  return out.copy(aimAt).addScaledVector(_up, 0.5 * STONE.gravity * tf * tf).sub(from).normalize();
+}
+function drawSight(S) {
+  if (S.kind === 'ring') {
+    // The ring: as wide as the pellets spread (wider moving, tighter crouched or aimed).
+    sightEl.style.setProperty('--r', `${Math.max(12, Math.min(innerHeight * 0.45, Math.tan(ringSpread * 1.2) * focalPx())).toFixed(1)}px`);
+  } else if (S.kind === 'rocket') {
+    // The range to what the tube points at, and a box as wide as the blast at that distance (red: it would reach you).
+    const d = dotPoint.distanceTo(sightEye), far = d > 240;
+    const txt = far ? '--- m' : `${Math.round(d)} m`;
+    if (rktDistEl.textContent !== txt) rktDistEl.textContent = txt;
+    const r = far ? 16 : Math.max(14, Math.min(innerHeight * 0.42, Math.atan(BLAST.none / Math.max(d, 0.5)) * focalPx()));
+    sightEl.style.setProperty('--r', `${r.toFixed(1)}px`);
+    sightEl.classList.toggle('danger', !far && dotPoint.distanceTo(hero.root.position) < BLAST.none + 0.5);
+  } else if (S.kind === 'arc') drawArc();
+  else if (S.kind === 'sniper') {
+    breathEl.style.transform = `scaleX(${(breath.left / 3).toFixed(3)})`;
+    sightEl.classList.toggle('held', breath.holding);
+    sightEl.classList.toggle('tired', breath.tired > 0);
+  }
+}
+// The slingshot's guide: the stone's path from the fork (a dotted curve) and a ring where it lands.
+function drawArc() {
+  hero.muzzle.getWorldPosition(_arcP);
+  slingLaunch(ads > 0.5 ? dotPoint : aimPoint, _arcP, _arcV).multiplyScalar(STONE.speed);
+  const pts = [], step = 0.04;
+  let landed = false;
+  for (let i = 0; i < 70 && !landed; i++) {
+    _arcD.copy(_arcV).multiplyScalar(step);
+    const len = _arcD.length(); _arcD.normalize();
+    let t = solids.ray(_arcP, _arcD, len, 'shot');
+    if (_arcD.y < -1e-4 && _arcP.y + _arcD.y * len < 0) t = Math.min(t, -_arcP.y / _arcD.y);
+    if (t < len) { _arcP.addScaledVector(_arcD, t); landed = true; } else _arcP.addScaledVector(_arcD, len);
+    _arcV.y -= STONE.gravity * step;
+    _arcS.copy(_arcP).project(camera);
+    if (_arcS.z < 1 && i > 0) pts.push(`${((_arcS.x * 0.5 + 0.5) * innerWidth).toFixed(1)},${((-_arcS.y * 0.5 + 0.5) * innerHeight).toFixed(1)}`);
+  }
+  arcLineEl.setAttribute('points', pts.join(' '));
+  const end = pts.length ? pts[pts.length - 1].split(',') : null;
+  arcEndEl.style.display = landed && end ? '' : 'none';
+  if (end) { arcEndEl.setAttribute('cx', end[0]); arcEndEl.setAttribute('cy', end[1]); arcEndEl.setAttribute('r', Math.max(5, Math.min(40, Math.atan(0.3 / Math.max(1, _arcP.distanceTo(camera.position))) * focalPx())).toFixed(1)); }
+}
 function placeCamera() {
   const vs = viewSight(), S = SIGHTS[vs];
   // (Also when a wall has pushed the camera up against the head: rather than a view of the inside of the head.
   // A little apart to come back, so it doesn't flicker at the edge.)
   const near = thirdPos.distanceTo(headAt); // (from the head itself: squeezed, the camera rises over it)
   camHugsHead = ads < 0.3 && near < (camHugsHead ? TOO_CLOSE + 0.1 : TOO_CLOSE);
-  hero.setFirstPerson((ads > 0.55 && !S.back) || camHugsHead); // the red-dot view sits behind the head
-  // Looking down the 4x scope: the scope picture replaces the rifle.
-  const scoped = vs === '4x' && ads > 0.85;
+  hero.setFirstPerson((ads > 0.55 && !S.back) || camHugsHead); // (the head hidden: the view is at the sight)
+  // Looking down a scope: the scope picture replaces the rifle.
+  const scoped = !!S.scope && ads > 0.85;
   hero.hideRifle(scoped || !!ctl.sky); // (put away for the drop)
-  // The sniper's scope is the whole view: the body hidden too, so no hand or shoulder (however big) gets into it.
-  const scopeHide = scoped && gunInHands === 'sniper';
+  // A scope is the whole view: the body hidden too, so no hand or shoulder (however big) gets into it.
+  const scopeHide = scoped;
   if (hero.model.visible === scopeHide) hero.model.visible = !scopeHide;
-  sightEl.classList.toggle('x4', vs === '4x');
+  hero.hideBody(ads > 0.7 && (gunInHands === 'rocket' || gunInHands === 'sling'));
+  sightEl.classList.toggle('x4', !!S.scope);
+  if (sightEl.dataset.k !== S.kind) sightEl.dataset.k = S.kind;
+  sightBlurEl.classList.toggle('soft', !S.scope);
   hero.recoilScale = (1 - 0.6 * ads) * gunNow().kick;
   hero.rifle.updateMatrixWorld(true);
   hero.sightEye(sightEye);
@@ -3087,14 +3158,16 @@ function placeCamera() {
   dotY = (-dotNdc.y * 0.5 + 0.5) * innerHeight;
   const on = ads > 0.5;
   document.body.classList.toggle('ads', on);
-  sightEl.style.opacity = Math.max(0, Math.min(1, vs === '4x' ? (ads - 0.7) * 6 : (ads - 0.5) * 2.5));
+  sightEl.style.opacity = Math.max(0, Math.min(1, S.scope ? (ads - 0.7) * 6 : (ads - 0.5) * 2.5));
   sightEl.style.setProperty('--x', `${dotX}px`);
   sightEl.style.setProperty('--y', `${dotY}px`);
-  // 4x: everything outside the scope is blurred (more than the red dot's soft edge).
-  sightBlurEl.style.opacity = vs === '4x' ? sightEl.style.opacity : 0;
+  // Scopes: everything outside the lens is blurred; the other sights only soften the edges of the view.
+  sightBlurEl.style.opacity = S.scope ? sightEl.style.opacity : Math.max(0, Math.min(1, ads * 1.4 - 0.4)) * 0.8;
+  if (ads > 0.3) drawSight(S);
   sightBlurEl.style.setProperty('--x', `${dotX}px`);
   sightBlurEl.style.setProperty('--y', `${dotY}px`);
-  sightEl.style.setProperty('--dot', DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red);
+  sightEl.style.setProperty('--dot', S.kind === 'dot' ? (gunInHands === 'laser' ? '#45ff6a' : '#3fa9ff') : DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red); // (the pistol's and the laser's dot: their bolts' colours)
+  { const lbl = vs === 'snipe8' ? '8×' : S.scope ? '4×' : '1×'; if (sightBtnTxt && sightBtnTxt.textContent !== lbl) sightBtnTxt.textContent = lbl; }
   // Low ammo shows right under the dot, so you never look away from the sight.
   const m = vitals.mag;
   const txt = m === 0 ? 'RELOAD' : m <= gunNow().low ? String(m) : '';
@@ -3236,7 +3309,16 @@ function updatePlay(dt) {
   // Holding the rifle up: a slow breathing drift, steadier crouched, steadier still lying down, more when moving.
   swayT += dt;
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
-  const amp = (ctl.prone ? 0.0006 : ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * SIGHTS[viewSight()].sway;
+  // The sniper's scope: Shift holds the breath, the sway all but stops for 3 s; then it shakes for 2 s (and can't
+  // be held again until then and Shift let go).
+  const scopeS = SIGHTS[viewSight()];
+  breath.holding = scopeS.kind === 'sniper' && ads > 0.8 && inp.sprint && breath.tired <= 0 && breath.left > 0 && !breath.spent;
+  if (breath.holding) { breath.left -= dt; if (breath.left <= 0) { breath.tired = 2; breath.spent = true; play('huff', { volume: 0.5, wet: 0, echo: 0 }); } }
+  else { breath.left = Math.min(3, breath.left + dt * (breath.tired > 0 ? 0.5 : 0.9)); breath.tired = Math.max(0, breath.tired - dt); }
+  if (!inp.sprint) breath.spent = false;
+  const breathK = breath.holding ? 0.08 : breath.tired > 0 ? 2.2 : 1;
+  ringSpread = aimSpread(inp, moving) + (gunNow().cone ?? 0);
+  const amp = (ctl.prone ? 0.0006 : ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * scopeS.sway * breathK;
   const swayYaw = (Math.sin(swayT * 0.9) + 0.3 * Math.sin(swayT * 2.3)) * amp;
   const swayPitch = Math.sin(swayT * 1.3 + 1) * amp * 0.7;
 
@@ -3525,8 +3607,7 @@ const v3 = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
 function fireFlying(G, aimAt, spread) {
   shotDir.copy(_aimDir);
   if (G.flies === 'sling') {
-    const d = Math.min(45, aimAt.distanceTo(muzzlePos)), tf = d / STONE.speed; // (past ~45 m: aimed as if at 45 m; hold higher yourself)
-    shotDir.copy(aimAt).addScaledVector(_up, 0.5 * 9.8 * tf * tf).sub(muzzlePos).normalize();
+    slingLaunch(aimAt, muzzlePos, shotDir); // (past ~45 m: aimed as if at 45 m; hold higher yourself)
     heldShot(hero);
   }
   shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
@@ -4200,4 +4281,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { projectiles, hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { projectiles, hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

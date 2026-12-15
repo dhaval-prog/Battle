@@ -145,7 +145,7 @@ GUN.rocket = () => { const M = mats2(), G = new THREE.Group(); const cy = 0.13;
 
 // Marks for the hands and the eye, per gun (the muzzles are marked in the makers).
 const MARKS = {
-  shotgun: { gripL: [0, 0.0, 0.44], eye: [0, 0.095, -0.12] },
+  shotgun: { gripL: [0, 0.0, 0.44], eye: [0, 0.115, 0.56] },
   sniper: { gripL: [0, 0.0, 0.3], eye: [0, 0.118, -0.02] }, // (the eye at the scope itself: with 4x and the rifle hidden, nothing of the hands in the view)
   rocket: { gripL: [0, 0.02, 0.29], eye: [-0.085, 0.175, -0.04] },
   sling: { gripL: [0, 0, 0.3], eye: [0, 0.1, -0.2] },

@@ -1576,6 +1576,18 @@ export class Character {
   // Where the rifle points (world direction).
   sightDir(out) { const a = this.rifle.userData.aimDir; return a ? out.copy(a) : out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); } // (aimDir: the launcher and slingshot, weapons/heldPose.js)
   // Hide the head (face, eyes, hair) while the camera is inside it.
+  // Aiming a launcher or slingshot from the shoulder: the eye is among the arms, so everything but the gun
+  // in the hands is hidden (the meshes are found once per gun).
+  hideBody(on) {
+    if (this._bodyHidden === on && this._bodyGun === this.rifle) return;
+    for (const m of this._bodyHid ?? []) m.visible = true;
+    this._bodyHid = null; this._bodyHidden = on; this._bodyGun = this.rifle;
+    if (!on) return;
+    const keep = new Set(); this.rifle?.traverse((o) => keep.add(o));
+    this._bodyHid = [];
+    this.model.traverse((o) => { if ((o.isMesh || o.isLine || o.isPoints) && o.visible && !keep.has(o)) { o.visible = false; this._bodyHid.push(o); } });
+  }
+
   setFirstPerson(on) {
     if (this._fp === on) return;
     this._fp = on;
