@@ -1527,6 +1527,7 @@ export class Character {
   }
 
   muzzleFlash() {
+    if (this.rifle.userData.gun === 'sling') return; // (a slingshot: no flame, no kick; its draw is weapons/heldPose.js)
     if (this.rifle.userData.gun === 'laser') { // (no flame: the gun lights up red and blue, weapons/laserfx.js)
       this.rifle.userData.heat = 1;
       this.recoil = Math.min(1.4, this.recoil + 0.8);

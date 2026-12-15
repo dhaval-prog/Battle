@@ -50,10 +50,10 @@ function mats() {
   MAT.paintPlain = STD({ map: paintTex('#4b5233'), roughness: 0.7, metalness: 0.25 });
   MAT.warhead = STD({ map: paintTex('#3c4128'), roughness: 0.6, metalness: 0.3 });
   MAT.yellow = STD({ color: 0xd8b02a, roughness: 0.6 });
-  MAT.lens = new THREE.MeshPhysicalMaterial({ color: 0x1a2a55, metalness: 0.2, roughness: 0.05, clearcoat: 1, iridescence: 1, iridescenceIOR: 1.6, emissive: 0x0a1630, emissiveIntensity: 0.6 });
+  MAT.lens = new THREE.MeshPhysicalMaterial({ color: 0x1a2a55, metalness: 0.2, roughness: 0.05, clearcoat: 1, emissive: 0x0a1630, emissiveIntensity: 0.6 });
   MAT.redLens = STD({ color: 0x601010, emissive: 0xff2a10, emissiveIntensity: 0.7, roughness: 0.1 });
   MAT.leather = STD({ map: leatherTex(), roughness: 0.75, bumpMap: leatherTex(), bumpScale: 0.5 });
-  MAT.latex = new THREE.MeshPhysicalMaterial({ color: 0xd8a03a, roughness: 0.35, transmission: 0.2, thickness: 0.01, clearcoat: 0.6 });
+  MAT.latex = new THREE.MeshPhysicalMaterial({ color: 0xd8a03a, roughness: 0.35, clearcoat: 0.6 }); // (no transmission: that costs a whole extra render of the scene every frame)
   MAT.stone = STD({ map: stoneTex(), roughness: 0.9 });
   MAT.dark = STD({ color: 0x050505, roughness: 1 });
   return MAT;
@@ -146,7 +146,7 @@ GUN.rocket = () => { const M = mats2(), G = new THREE.Group(); const cy = 0.13;
 // Marks for the hands and the eye, per gun (the muzzles are marked in the makers).
 const MARKS = {
   shotgun: { gripL: [0, 0.0, 0.44], eye: [0, 0.095, -0.12] },
-  sniper: { gripL: [0, 0.0, 0.3], eye: [0, 0.118, -0.24] },
+  sniper: { gripL: [0, 0.0, 0.3], eye: [0, 0.118, -0.02] }, // (the eye at the scope itself: with 4x and the rifle hidden, nothing of the hands in the view)
   rocket: { gripL: [0, 0.02, 0.29], eye: [-0.085, 0.175, -0.04] },
   sling: { gripL: [0, 0, 0.3], eye: [0, 0.1, -0.2] },
 };
