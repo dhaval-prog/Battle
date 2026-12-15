@@ -7,6 +7,7 @@ import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER } from './world/container.js';
+import { buildSnowPeaks } from './world/snowPeak.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
 import { BlastMarks } from './fx/blastMarks.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -565,6 +566,7 @@ function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 's
 // the order, again now and then (what's picked up later).
 function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
+let snowPeaks = null; // the snow peak and the rock cliff in the middle of the room (world/snowPeak.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
 let collideMesh = null; // the furniture's collision boxes (12 faces each, in order: hullOf)
 // Big blockers (BIG): the camera isn't left inside furniture, or shut in a pocket of it (a compartment of the
@@ -875,6 +877,10 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   const nb = scene.children.length;
   for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
   for (const c of scene.children.slice(nb)) toonify(c);
+  // The snow peak and the rock cliff in the middle of the room (world/snowPeak.js): climbed by the peak's trail
+  // and the cliff's steps, kept clear of by loot and the soldiers' homes (furniture), a loot box on each.
+  snowPeaks = buildSnowPeaks({ scene, solids, at: (x, z) => [x * ROOM.scale, z * ROOM.scale], floorAt: (x, z) => solids.groundAt(x, z, 2), quality: GFX });
+  furniture.push(...snowPeaks.boxes);
   // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge.
   field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, 0), ROOM.half * ROOM.scale * 1.5);
   // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
@@ -2697,7 +2703,7 @@ const BOX_SPOTS = [
   [-1.09, -1.6, 0.6, 0], [-1.893, 0.784, 0.6, Math.PI / 2],
   [2.149, -0.611, 0.75, Math.PI / 2], [2.308, 0.46, 0.75, Math.PI / 2],
 ];
-const boxSpots = () => BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]);
+const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]), ...(snowPeaks?.spots ?? [])];
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
   for (const g of ['tommy', 'pistol', 'laser', ...NEW_GUNS]) hero.dropGun(g);
@@ -4222,6 +4228,7 @@ function tick(dt, render = true) {
       if (t < 300) { const at = _scAt.copy(_scFrom).addScaledVector(_scDir, t), sf = gunFx.surfaceAt(at, _scDir); if (sf) { scorch.mark(at, sf.normal); if ((laserHoleT -= dt) <= 0) { laserHoleT = 0.09; gunFx.impacts.glow(at, sf.normal, HIT_GLOW.laser.c, HIT_GLOW.laser.size); } } } // (and a glowing hole where it burns in)
     }
     decor?.update(dt, camera, renderer);
+    snowPeaks?.update(dt, renderer);
     updateMark();
     beamSound(paused || mode !== 'play' ? 0 : laserFx.isOn(hero.rifle) ? 1 : 0); // (the beam's hum while it's on)
     updateCannons(dt, camera, renderer); // (the energy cannons' glows, steam and sparks)
