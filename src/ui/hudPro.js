@@ -8,7 +8,7 @@
 // It only reads the game (vitals, hero, enemies, loot): hud.js still runs the old pieces it hides.
 import './hudPro.css';
 
-const ICON = { tommy: '/hud/tommy.png', pistol: '/hud/pistol.png', laser: '/hud/laser.png', shotgun: '/hud/shotgun.png', sniper: '/hud/sniper.png', rocket: '/hud/rocket.png', sling: '/hud/sling.png', heal: '/hud/heal.png', grenade: '/hud/grenade.png', jetpack: '/hud/jetpack.png', smoke: '/icons/red-smoke.svg' };
+const ICON = { tommy: '/hud/tommy.png', pistol: '/hud/pistol.png', laser: '/hud/laser.png', shotgun: '/hud/shotgun.png', sniper: '/hud/sniper.png', rocket: '/hud/rocket.png', heal: '/hud/heal.png', grenade: '/hud/grenade.png', jetpack: '/hud/jetpack.png', smoke: '/icons/red-smoke.svg' };
 const PORTRAIT = { cyborg: '/hud/portrait-cyborg.png', nini: '/hud/portrait-nini.png', sayan: '/hud/portrait-sayan.png' };
 const RARITY = { laser: '#f5b70a', tommy: '#a855f7', pistol: '#3b9bff' }; // guns on the minimap
 const BLUE = '#5fd3ff', RED = '#ff5a4a';

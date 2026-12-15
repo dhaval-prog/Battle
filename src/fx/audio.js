@@ -89,16 +89,13 @@ function buildGraph() {
   buffers.draw = make(0.4, (d, sr) => { hiss(d, sr, 0, 0.22, 0.35, 900); metal(d, sr, [[0.2, 0.8, 2300], [0.23, 0.4, 1400]], 0); });
   buffers.shotgun = [0, 1, 2].map((i) => make(2.2, (d, sr) => shotgunBlast(d, sr, i)));
   // The new guns (main.js GUNS): the sniper's heavy supersonic crack and long roll, the rocket's launch (a
-  // thump and a rushing hiss), the slingshot's rubber twang; and their reloads: the pump racked, a bolt worked,
-  // a rocket slid into the tube, a band stretched.
+  // thump and a rushing hiss); and their reloads: the pump racked, a bolt worked, a rocket slid into the tube.
   buffers.sniper = [0, 1].map((i) => make(2.6, (d, sr) => sniperShot(d, sr, i)));
   buffers.rocket = [0, 1].map((i) => make(1.6, (d, sr) => rocketLaunch(d, sr, i)));
-  buffers.sling = [0, 1, 2].map((i) => make(0.45, (d, sr) => slingTwang(d, sr, i)));
   buffers.pump = make(0.34, (d, sr) => metal(d, sr, [[0, 0.5, 0, 0.08], [0.09, 0.9, 1500], [0.17, 0.4, 0, 0.06], [0.24, 1, 1900]], 130));
   buffers.boltUp = make(0.3, (d, sr) => metal(d, sr, [[0, 0.7, 2200], [0.05, 0.35, 0, 0.1], [0.16, 0.9, 1700]], 120));
   buffers.boltDown = make(0.25, (d, sr) => metal(d, sr, [[0, 0.4, 0, 0.07], [0.08, 1, 2500], [0.1, 0.6, 1300]], 110));
   buffers.tubeSlide = make(0.7, (d, sr) => { hiss(d, sr, 0, 0.5, 0.4, 600); metal(d, sr, [[0.5, 1, 700], [0.52, 0.6, 1500]], 90, 0.04); });
-  buffers.stretch = make(0.5, (d, sr) => slingStretch(d, sr));
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
   buffers.winch = make(1.1, winch);
@@ -423,30 +420,6 @@ function rocketLaunch(d, sr, variant) {
     d[i] = softClip(thump + hissy + crackle, 1.4);
   }
 }
-// Slingshot: the bands snapping (a short rubber twang falling in pitch) and the pouch's slap.
-function slingTwang(d, sr, variant) {
-  let lp = 0, ph = 0;
-  for (let i = 0; i < d.length; i++) {
-    const t = i / sr;
-    const f = (210 + variant * 25) * (1 + 0.6 * Math.exp(-t / 0.03)) * (1 + 0.02 * Math.sin(2 * Math.PI * 28 * t));
-    ph += 2 * Math.PI * f / sr;
-    const tw = (Math.sin(ph) + 0.35 * Math.sin(2 * ph) + 0.15 * Math.sin(3 * ph)) * Math.exp(-t / 0.09);
-    lp += (noise() - lp) * 0.25;
-    const slap = lp * Math.exp(-t / 0.008) * 1.4;
-    d[i] = softClip(tw * 0.8 + slap, 1.2);
-  }
-}
-// A slingshot's band pulled back: a rising creak of the rubber.
-function slingStretch(d, sr) {
-  let ph = 0;
-  for (let i = 0; i < d.length; i++) {
-    const t = i / sr, f = 90 + 220 * (t / 0.5);
-    ph += 2 * Math.PI * f / sr;
-    const grain = (Math.sin(ph * 7) > 0.92 ? 1 : 0) * 0.5;
-    d[i] = (Math.sin(ph) * 0.2 + grain * noise()) * Math.min(1, t / 0.05) * (1 - t / 0.5) * 0.8;
-  }
-}
-
 // A spent plastic shotgun shell landing: a hollow, dull tap with a short low ring (no brass tink).
 function shellTap(d, sr, variant) {
   const f = 820 + variant * 140;

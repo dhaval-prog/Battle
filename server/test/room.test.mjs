@@ -299,7 +299,7 @@ test('room: a Red Smoke is passed on to everyone else, hurts nobody, at most one
   assert.equal(r.receive(a.id, { t: 'smoke', at: [1, 0, 0] }).all.length, 1);
 });
 
-test('room: the new guns - shotgun pellets each hit (to 26 m), the sniper hits hard, a rocket blasts, a stone hits late', () => {
+test('room: the new guns - shotgun pellets each hit (to 26 m), the sniper hits hard, a rocket blasts', () => {
   const r = room(), a = r.join().player, b = r.join().player, c = r.join().player;
   put(r, a.id, 0, 0); put(r, b.id, 0, -10); put(r, c.id, 0, -40);
   const shot = (o) => r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], wall: 300, head: false, ...o });
@@ -322,8 +322,4 @@ test('room: the new guns - shotgun pellets each hit (to 26 m), the sniper hits h
   const hp = b.hp;
   r.receive(a.id, { t: 'rocket', at: [0, 0.5, -15.5] }); // a second straight away: faster than the launcher reloads
   assert.equal(b.hp, hp);
-  r.tick(2000);
-  const late = shot({ g: 'sling', hit: b.id, late: 1 });
-  assert.equal(b.hp, hp - GUN.sling.damage);
-  assert.ok(late.all.some((m) => m.t === 'shot' && m.late === 1));
 });

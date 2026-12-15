@@ -257,7 +257,7 @@ export class Room {
     // No faster than the gun fires (over the last second, with a little slack for jitter).
     const now = this.now();
     p.shots = p.shots.filter((t) => t > now - 1000);
-    const per = gun.pellets ?? 1; // (a shotgun's pellets, a slingshot's let-go and hit: each a message)
+    const per = gun.pellets ?? 1; // (a shotgun's pellets: each a message)
     if (p.shots.length >= Math.ceil(per / gun.interval * 1.15) + per) return;
     p.shots.push(now);
     // How far it goes: with the map, to the first wall or the ground (nowhere, if the gun is through a wall
@@ -273,7 +273,6 @@ export class Room {
     }
     if (gun.range) { wall = Math.min(wall, gun.range); reach = Math.min(reach, gun.range + SLACK); }
     const sent = { t: 'shot', id: p.id, from: m.from.map(r2), dir: dir.map((v) => Math.round(v * 1e4) / 1e4), end: r2(wall), gun: m.g ?? m.gun };
-    if (m.late) sent.late = 1; // (a slingshot's stone that has hit: already seen flying)
     out.all.push(sent);
     if (reach < 0 || !(gun.damage > 0)) return;
     if (m.hit === null || m.hit === undefined) return;

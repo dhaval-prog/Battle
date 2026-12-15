@@ -74,8 +74,7 @@ import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx, HIT_GLOW } from './weapons/gunfx.js';
 import { GunAnim } from './weapons/gunAnim.js';
-import { createProjectiles, STONE } from './weapons/projectiles.js';
-import { heldShot } from './weapons/heldPose.js';
+import { createProjectiles } from './weapons/projectiles.js';
 import { NEW_GUNS, scopeFits } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
 import { HitFx } from './fx/hits.js';
@@ -1340,7 +1339,7 @@ function inspectGun() {
 }
 // A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
 const gunCard = document.getElementById('gunCard');
-const RARITY = { laser: 'legendary', tommy: 'epic', pistol: 'rare', shotgun: 'epic', sniper: 'legendary', rocket: 'legendary', sling: 'uncommon' };
+const RARITY = { laser: 'legendary', tommy: 'epic', pistol: 'rare', shotgun: 'epic', sniper: 'legendary', rocket: 'legendary' };
 function equipFeel(g, card = true) {
   if (hero.rifle?.userData.gun === g && hero.armed) gunAnim?.draw();
   if (!card || !gunCard) return;
@@ -2866,13 +2865,12 @@ const SIGHTS = {
   sg8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'x4', scope: true },
   ring: { zoom: 1.15, sway: 1, sens: 1, kind: 'ring' }, // the shotgun's ring: the pellets' spread
   iron: { zoom: 1.25, sway: 1, sens: 1, kind: 'dot' }, // the pistol's and the laser's glowing dot
-  sling: { zoom: 1.25, sway: 0.8, sens: 1, kind: 'arc' }, // the slingshot: where the stone will land
   rocket: { zoom: 1.5, sway: 1.2, sens: 0.9, kind: 'rocket' }, // the launcher's range-finder
 };
 let sniperZoom = 'snipe4';
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
-const GUN_SIGHT = { shotgun: 'ring', pistol: 'iron', laser: 'iron', sling: 'sling', rocket: 'rocket' };
+const GUN_SIGHT = { shotgun: 'ring', pistol: 'iron', laser: 'iron', rocket: 'rocket' };
 const OPTIC_SIGHT = { tommy: { 2: 't2', 4: '4x', 8: 't8' }, shotgun: { 2: 'sg2', 4: 'sg4', 8: 'sg8' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
@@ -3148,17 +3146,10 @@ function clearView(eye, w) {
 }
 // ---- the sights drawn over the view (#sight; section "Sights" in the README) ----
 const sightRingEl = sightEl.querySelector('.s-ring'), rktDistEl = sightEl.querySelector('.rk-d');
-const arcLineEl = sightEl.querySelector('.s-arc polyline'), arcEndEl = sightEl.querySelector('.s-arc circle');
 const breathEl = sightEl.querySelector('.s-breath i');
 let ringSpread = 0.02; // the shotgun's spread now (radians; set each frame from the aim, the move, the stance)
 const breath = { left: 3, tired: 0, holding: false }; // the sniper's held breath (Shift): 3 s steady, then shaky
 const focalPx = () => innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-const _arcP = new THREE.Vector3(), _arcV = new THREE.Vector3(), _arcD = new THREE.Vector3(), _arcS = new THREE.Vector3();
-// Where a stone aimed at `aimAt` is sent: up a little for its drop over the distance (to 45 m).
-function slingLaunch(aimAt, from, out) {
-  const d = Math.min(45, aimAt.distanceTo(from)), tf = d / STONE.speed;
-  return out.copy(aimAt).addScaledVector(_up, 0.5 * STONE.gravity * tf * tf).sub(from).normalize();
-}
 function drawSight(S) {
   if (S.kind === 'ring') {
     // The ring: as wide as the pellets spread (wider moving, tighter crouched or aimed).
@@ -3171,33 +3162,11 @@ function drawSight(S) {
     const r = far ? 16 : Math.max(14, Math.min(innerHeight * 0.42, Math.atan(BLAST.none / Math.max(d, 0.5)) * focalPx()));
     sightEl.style.setProperty('--r', `${r.toFixed(1)}px`);
     sightEl.classList.toggle('danger', !far && dotPoint.distanceTo(hero.root.position) < BLAST.none + 0.5);
-  } else if (S.kind === 'arc') drawArc();
-  else if (S.kind === 'sniper') {
+  } else if (S.kind === 'sniper') {
     breathEl.style.transform = `scaleX(${(breath.left / 3).toFixed(3)})`;
     sightEl.classList.toggle('held', breath.holding);
     sightEl.classList.toggle('tired', breath.tired > 0);
   }
-}
-// The slingshot's guide: the stone's path from the fork (a dotted curve) and a ring where it lands.
-function drawArc() {
-  hero.muzzle.getWorldPosition(_arcP);
-  slingLaunch(ads > 0.5 ? dotPoint : aimPoint, _arcP, _arcV).multiplyScalar(STONE.speed);
-  const pts = [], step = 0.04;
-  let landed = false;
-  for (let i = 0; i < 70 && !landed; i++) {
-    _arcD.copy(_arcV).multiplyScalar(step);
-    const len = _arcD.length(); _arcD.normalize();
-    let t = solids.ray(_arcP, _arcD, len, 'shot');
-    if (_arcD.y < -1e-4 && _arcP.y + _arcD.y * len < 0) t = Math.min(t, -_arcP.y / _arcD.y);
-    if (t < len) { _arcP.addScaledVector(_arcD, t); landed = true; } else _arcP.addScaledVector(_arcD, len);
-    _arcV.y -= STONE.gravity * step;
-    _arcS.copy(_arcP).project(camera);
-    if (_arcS.z < 1 && i > 0) pts.push(`${((_arcS.x * 0.5 + 0.5) * innerWidth).toFixed(1)},${((-_arcS.y * 0.5 + 0.5) * innerHeight).toFixed(1)}`);
-  }
-  arcLineEl.setAttribute('points', pts.join(' '));
-  const end = pts.length ? pts[pts.length - 1].split(',') : null;
-  arcEndEl.style.display = landed && end ? '' : 'none';
-  if (end) { arcEndEl.setAttribute('cx', end[0]); arcEndEl.setAttribute('cy', end[1]); arcEndEl.setAttribute('r', Math.max(5, Math.min(40, Math.atan(0.3 / Math.max(1, _arcP.distanceTo(camera.position))) * focalPx())).toFixed(1)); }
 }
 function placeCamera() {
   hero.fitOptic(opticNow()); // (the scope fitted to the gun in the hands shows on it)
@@ -3215,7 +3184,7 @@ function placeCamera() {
   // A scope is the whole view: the body hidden too, so no hand or shoulder (however big) gets into it.
   const scopeHide = scoped;
   if (hero.model.visible === scopeHide) hero.model.visible = !scopeHide;
-  hero.hideBody(ads > 0.7 && (gunInHands === 'rocket' || gunInHands === 'sling' || vs === 'sg2')); // (and the shotgun's 2x: its hands right under the sight)
+  hero.hideBody(ads > 0.7 && (gunInHands === 'rocket' || vs === 'sg2')); // (and the shotgun's 2x: its hands right under the sight)
   sightEl.classList.toggle('x4', !!S.scope);
   if (sightEl.dataset.k !== S.kind) sightEl.dataset.k = S.kind;
   sightBlurEl.classList.toggle('soft', !S.scope);
@@ -3591,10 +3560,8 @@ const GUNS = {
   sniper: { interval: GUN.sniper.interval, climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
   // Rocket launcher: a slow rocket with a smoke trail that goes off on whatever it meets (as a grenade does).
   rocket: { interval: GUN.rocket.interval, climb: 3, kick: 1.5, sound: 'rocket', rate: 1, volume: 1, low: 0, damage: 0, flies: 'rocket', shake: 0.025, punch: 3, buzz: 45 },
-  // Slingshot: a stone pulled back and let go, flying in an arc; quiet, no casing, no smoke.
-  sling: { interval: GUN.sling.interval, climb: 0.6, kick: 0.2, sound: 'sling', rate: 1, volume: 0.8, low: 3, damage: GUN.sling.damage, flies: 'sling' },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', laser: 'Energy Cannon', shotgun: 'Shotgun', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher', sling: 'Slingshot' };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', laser: 'Energy Cannon', shotgun: 'Shotgun', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher' };
 // Things done a moment after a shot (the shotgun's pump, the sniper's bolt): [seconds left, fn].
 const afterShot = [];
 const after = (sec, fn) => afterShot.push([sec, fn]);
@@ -3700,14 +3667,9 @@ function shootRound(G, spread, k, n) {
   return out;
 }
 const v3 = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
-// The rocket launcher and the slingshot: what they fire flies (weapons/projectiles.js). The stone is aimed a
-// little high, for its drop over the distance to the aim point.
+// The rocket launcher: its rocket flies (weapons/projectiles.js).
 function fireFlying(G, aimAt, spread) {
   shotDir.copy(_aimDir);
-  if (G.flies === 'sling') {
-    slingLaunch(aimAt, muzzlePos, shotDir); // (past ~45 m: aimed as if at 45 m; hold higher yourself)
-    heldShot(hero);
-  }
   shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
   shotDir.normalize();
   projectiles.spawn(G.flies, muzzlePos, shotDir, { owner: meCb });
@@ -3717,39 +3679,18 @@ function fireFlying(G, aimAt, spread) {
     if (back) { const b = back.getWorldPosition(new THREE.Vector3()); gunFx.smoke.puffs(b, { n: 8, size: 0.35, speed: 2.4, up: 0.3, life: 1.6, color: [0.92, 0.9, 0.86], alpha: 0.65, grow: 3.2, drift: shotDir.clone().multiplyScalar(-2.5) }); }
     gunFx.smoke.puffs(muzzlePos.clone().addScaledVector(shotDir, 0.3), { n: 4, size: 0.25, speed: 1.2, up: 0.3, life: 1.2, color: [0.95, 0.94, 0.9], alpha: 0.5, grow: 3 });
   }
-  // Online the others see it fly (their copy hurts nobody: the blast, or the stone's hit, is sent when it lands).
+  // Online the others see it fly (their copy hurts nobody: the blast is sent when it lands).
   if (online) online.send({ t: 'shot', from: v3(muzzlePos), dir: v3(shotDir), g: G.flies, wall: 0, hit: null, head: false });
 }
 const _up = new THREE.Vector3(0, 1, 0);
-// The rockets and stones in flight. Each checks the room, the floor, then the people it may hit (the CPU
+// The rockets in flight. Each checks the room, the floor, then the people it may hit (the CPU
 // soldiers it may hurt, and the other players online).
 const projectiles = createProjectiles({
   scene, get solids() { return solids; },
   targets: () => [...enemies.filter((e) => !e.dead && hurtsMate(e)), ...remotes.values()],
   puff: (at, o) => gunFx.smoke.puffs(at.clone(), o),
   onBoom: (at, p) => { if (!p.visual) rocketBlast(at); },
-  onHit: (who, at, head, p) => {
-    const dir = p.vel.clone().normalize();
-    play('hit', { volume: 0.6, rate: 0.8, pos: at, camera, wet: 0.1, echo: 0.1 });
-    if (online) {
-      // The stone's hit sent now (late: 1), along a straight line from where you are to where it hit.
-      hero.muzzle.getWorldPosition(_slFrom);
-      const d = _slDir.copy(at).sub(_slFrom), len = d.length(); d.normalize();
-      online.send({ t: 'shot', from: v3(_slFrom), dir: v3(d), g: 'sling', wall: Math.round((len + 0.6) * 100) / 100, hit: who.id ?? null, head, late: 1 });
-      return;
-    }
-    const hpBefore = who.hp, amount = head ? GUNS.sling.damage * HEAD_MULT : GUNS.sling.damage;
-    const kill = who.damage(amount, at.clone().addScaledVector(dir, -1), meCb);
-    if (kill && who.cb) killed(meCb, who.cb, 'sling');
-    hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
-    hitMark(1, { head, kill });
-  },
-  onLand: (at) => {
-    gunFx.smoke.puffs(at, { n: 2, size: 0.12, speed: 0.6, up: 0.6, life: 0.8, color: [0.96, 0.88, 0.72], spread: 0.04, alpha: 0.7, grow: 2.4 });
-    play('shellTap', { volume: 0.5, rate: 0.7, pos: at, camera, wet: 0.1, echo: 0.1 });
-  },
 });
-const _slFrom = new THREE.Vector3(), _slDir = new THREE.Vector3();
 // A rocket (yours, or a CPU soldier's... only yours for now) went off at `at`: the explosion, the marks, and
 // who it hurts, as a grenade.
 function rocketBlast(at, by = null) {
@@ -3970,10 +3911,8 @@ function netMessage(m) {
       sense.gunfire(from, 'r' + m.id);
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
-      if (m.late) break; // (a stone that already flew, and was seen to: only its hit, which the server tells)
-      if (G.flies) { // their rocket or stone: seen flying here (their game sends the blast)
+      if (G.flies) { // their rocket: seen flying here (their game sends the blast)
         projectiles.spawn(G.flies, from, dir, { visual: true });
-        if (G.flies === 'sling') heldShot(r.c);
         play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
         break;
       }
@@ -4323,7 +4262,7 @@ function tick(dt, render = true) {
       // The laser buzzing in the hands while its beam is on.
       hero.vibrate = THREE.MathUtils.damp(hero.vibrate ?? 0, hero.rifle?.userData.gun === 'laser' && laserFx.isOn(hero.rifle) ? 1 : 0, 12, dt);
     }
-    // The rocket launcher and slingshot poses (weapons/heldPose.js): how far a reload has got, and whether a rocket
+    // The rocket launcher's pose (weapons/heldPose.js): how far a reload has got, and whether a rocket
     // is in the tube.
     hero.heldReload = mode === 'play' ? reloadProgress() : null;
     hero.heldLoaded = vitals.mag > 0;

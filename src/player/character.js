@@ -799,7 +799,7 @@ export class Character {
     const cannon = this._holdCannon(dt);
     const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)); // (an inspect or a draw: the left hand lets go)
     if (!cannon && ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(ik); if (!lite) this._curlLeft(ik); }
-    heldPose(this, dt); // (the launcher on the shoulder, the slingshot drawn: weapons/heldPose.js)
+    heldPose(this, dt); // (the launcher on the shoulder: weapons/heldPose.js)
     this._updateInject(dt);
     this._updateSway(dt);
     this._updateHolster(dt);
@@ -1527,7 +1527,6 @@ export class Character {
   }
 
   muzzleFlash() {
-    if (this.rifle.userData.gun === 'sling') return; // (a slingshot: no flame, no kick; its draw is weapons/heldPose.js)
     if (this.rifle.userData.gun === 'laser') { // (no flame: the gun lights up red and blue, weapons/laserfx.js)
       this.rifle.userData.heat = 1;
       this.recoil = Math.min(1.4, this.recoil + 0.8);
@@ -1630,9 +1629,9 @@ export class Character {
     if (this.rifle.visible !== on) this.rifle.visible = on;
   }
   // Where the rifle points (world direction).
-  sightDir(out) { const a = this.rifle.userData.aimDir; return a ? out.copy(a) : out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); } // (aimDir: the launcher and slingshot, weapons/heldPose.js)
+  sightDir(out) { const a = this.rifle.userData.aimDir; return a ? out.copy(a) : out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); } // (aimDir: the launcher, weapons/heldPose.js)
   // Hide the head (face, eyes, hair) while the camera is inside it.
-  // Aiming a launcher or slingshot from the shoulder: the eye is among the arms, so everything but the gun
+  // Aiming a launcher from the shoulder: the eye is among the arms, so everything but the gun
   // in the hands is hidden (the meshes are found once per gun).
   hideBody(on) {
     if (this._bodyHidden === on && this._bodyGun === this.rifle) return;
