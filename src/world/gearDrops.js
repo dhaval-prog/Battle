@@ -37,7 +37,6 @@ export const SUPPLY = {
 };
 // Scopes (world/newGuns.js makeScope): fitted to a gun they suit when picked up (main.js), carried spare if none.
 export const SCOPE_ITEMS = {
-  scope2: { id: 'scope2', kind: 'scope', mag: 2, name: '2× Sight', size: 0.11 },
   scope4: { id: 'scope4', kind: 'scope', mag: 4, name: '4× Scope', size: 0.16 },
   scope8: { id: 'scope8', kind: 'scope', mag: 8, name: '8× Scope', size: 0.21 },
 };

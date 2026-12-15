@@ -20,12 +20,14 @@ export function createHud() {
     arcN = n; arcLit = -1;
     const NS = 'http://www.w3.org/2000/svg', step = (Math.PI / 2) / n;
     arcTicks.textContent = '';
+    // (A gun of one or two rounds, the rocket launcher: no curve; one tick as wide as the quarter circle is a blob.)
+    if (n <= 2) return;
     for (let i = 0; i < n; i++) {
       const a = Math.PI / 2 - (i + 0.5) * step, c = Math.cos(a), sn = Math.sin(a);
       const l = document.createElementNS(NS, 'line');
       l.setAttribute('x1', (c * 86).toFixed(2)); l.setAttribute('y1', (sn * 86).toFixed(2));
       l.setAttribute('x2', (c * 98).toFixed(2)); l.setAttribute('y2', (sn * 98).toFixed(2));
-      l.setAttribute('stroke-width', (92 * step * 0.5).toFixed(2));
+      l.setAttribute('stroke-width', Math.min(6, 92 * step * 0.5).toFixed(2));
       // (bright and full at the first rounds, fading toward the last, as the light runs out along the curve)
       l.style.setProperty('--f', (1 - (i / Math.max(1, n - 1)) * 0.62).toFixed(2));
       arcTicks.appendChild(l);
