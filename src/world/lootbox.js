@@ -15,7 +15,9 @@ import * as THREE from 'three';
 export const CRATE_MODEL = {
   url: '/models/supply-crate.glb',
   scale: 0.72,
-  hinge: [0, 0.589, -0.645], // the lid turns about the back edge of its seam
+  hinge: [0, 0.589, -0.652], // the lid turns about the back edge of its seam
+  outer: { x: 0.915, z: 0.615 }, // half length and depth of the walls at the seam (the rim's outer edge)
+  swing: 1.78, // rad the lid opens (a little past upright: it leans back on its hinge)
   lining: { x: 0.82, z: 0.53, y0: 0.08, y1: 0.585 }, // the dark inside: half length, half depth, floor and top
 };
 export const LOOT_BOX = {
@@ -49,7 +51,18 @@ function crateModel(loader) {
     under.material.side = THREE.DoubleSide;
     under.rotation.x = Math.PI / 2;
     under.position.y = y1 + 0.01;
-    return { base: part('base'), lid: part('lid'), lining, under };
+    // (a rim over the walls' tops, from the lining to the outer edge: the walls are thin shells, seen through from above)
+    const { outer } = CRATE_MODEL, rim = new THREE.Shape();
+    rim.moveTo(-outer.x, -outer.z); rim.lineTo(outer.x, -outer.z); rim.lineTo(outer.x, outer.z); rim.lineTo(-outer.x, outer.z); rim.closePath();
+    const hole = new THREE.Path();
+    hole.moveTo(-x, -z); hole.lineTo(-x, z); hole.lineTo(x, z); hole.lineTo(x, -z); hole.closePath();
+    rim.holes.push(hole);
+    const rimMesh = new THREE.Mesh(new THREE.ShapeGeometry(rim), new THREE.MeshStandardMaterial({ color: 0x2a3020, roughness: 0.9, side: THREE.DoubleSide }));
+    rimMesh.rotation.x = Math.PI / 2;
+    rimMesh.position.y = y1 + 0.002;
+    // (a strip along the lid's back edge, turning with it: it closes the gap at the hinge as the lid swings up)
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(2 * outer.x, 0.07, 0.08), lining.material.clone());
+    return { base: part('base'), lid: part('lid'), lining, under, rim: rimMesh, strip };
   });
   return model;
 }
@@ -62,11 +75,13 @@ function makeCrate(loader) {
   body.add(pivot);
   g.add(body);
   crateModel(loader).then((m) => {
-    body.add(m.base.clone(), m.lining.clone());
+    body.add(m.base.clone(), m.lining.clone(), m.rim.clone());
     const lid = m.lid.clone(), under = m.under.clone();
     lid.position.sub(pivot.position); // (its own offset, the floor at 0, kept: now about the hinge)
     under.position.sub(pivot.position);
-    pivot.add(lid, under);
+    const strip = m.strip.clone();
+    strip.position.set(0, 0.03, 0.035); // (just inside the hinge, from the seam up into the lid)
+    pivot.add(lid, under, strip);
   }).catch(() => {});
   return { group: g, lid: pivot };
 }
@@ -130,7 +145,7 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
         if (b.opened && b.open < 1) {
           b.open = Math.min(1, b.open + dt / LOOT_BOX.lid);
           const k = 1 - (1 - b.open) ** 3; // (eased out: it swings back and settles)
-          b.lid.rotation.x = -1.95 * k;
+          b.lid.rotation.x = -CRATE_MODEL.swing * k;
         }
       }
     },
