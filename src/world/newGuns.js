@@ -150,7 +150,7 @@ export const shellMaterials = () => ({ shell: mats().shell, brass: mats().brass 
 export const rocketMaterials = () => ({ ...mats2() , warhead: mats2().gunmetal });
 
 // ---- scopes found in loot boxes (fitted to the Thompson, the shotgun and the sniper) ------------------------
-// makeScope(mag): 2 (a holo sight), 4 or 8 (a tube scope), in the guns' frame: the lens end along +Z, the mount's
+// makeScope(mag): 2 (a holographic sight: holoSight), 4 or 8 (a tube scope), in the guns' frame: the lens end along +Z, the mount's
 // foot at y = 0, centred along z. Marks: eye (behind it, on its line of sight) and lens (its front glass, for
 // the glint). A coloured band says which it is (SCOPE_COLOUR), the same colour as its glow on the ground.
 export const SCOPE_MAGS = [2, 4, 8];
@@ -163,17 +163,7 @@ const band = (mag) => (bandMat[mag] ??= new THREE.MeshPhysicalMaterial({ color: 
 export function makeScope(mag) {
   const M = mats2(), G = new THREE.Group();
   G.name = 'scope' + mag;
-  if (mag === 2) {
-    add(G, Bx(0.03, 0.008, 0.075), M.blackMatte, [0, 0.004, 0]); // the foot on the rail
-    add(G, Bx(0.032, 0.02, 0.042), M.black, [0, 0.018, -0.014]); // the housing (battery, emitter)
-    add(G, Bx(0.0325, 0.006, 0.02), band(mag), [0, 0.018, -0.03]);
-    for (const s of [-1, 1]) add(G, Bx(0.0045, 0.042, 0.014), M.black, [s * 0.0165, 0.029, 0.021]); // the hood round the glass
-    add(G, Bx(0.037, 0.005, 0.016), M.black, [0, 0.051, 0.021]);
-    const glass = add(G, new THREE.PlaneGeometry(0.028, 0.036), new THREE.MeshPhysicalMaterial({ color: 0x8fd9ff, transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0.2, depthWrite: false, side: THREE.DoubleSide }), [0, 0.031, 0.021]);
-    glass.castShadow = false;
-    mark(G, 'eye', [0, 0.031, -0.19]); mark(G, 'lens', [0, 0.031, 0.03]); // (the red dot itself is drawn over the view: main.js #sight)
-    return G;
-  }
+  if (mag === 2) return holoSight();
   const L = mag === 8 ? 0.2 : 0.15, h = 0.036, ro = mag === 8 ? 0.027 : 0.021;
   add(G, Cy(0.0135, L * 0.62, 28), M.black, [0, h, 0], X90); // the tube
   add(G, lathe([[0.0135, 0], [ro, L * 0.18], [ro, L * 0.26], [ro - 0.002, L * 0.27]]), M.black, [0, h, L * 0.3]); // the objective bell
@@ -194,4 +184,84 @@ export function fitSniper8(gun, on) {
   let b = gun.getObjectByName('band8');
   if (on && !b) { b = add(gun.getObjectByName('body') ?? gun, Cy(0.0168, 0.02, 28), band(8), [0, 0.118, -0.06], X90); b.name = 'band8'; }
   if (b) b.visible = on;
+}
+
+// The 2x: a holographic sight, after the reference picture: a tall window with rounded top corners in a thin hood,
+// standing on a wider block; a big round knob (the battery cap) and the quick-release lever on its left, the
+// button housing on its right. Coated front glass, clear rear glass, and the reticle (only a small ring and a dot,
+// red) floating in the window, seen only from behind; aiming, main.js draws it flat over the view at its true
+// angular size (#sight .s-holo). In the guns' frame, the foot at y = 0; marks eye (behind it, the window's
+// middle) and lens (the front pane, for the glint).
+const HOLO = { w: 0.026, h: 0.031, rt: 0.0055, rb: 0.0018, wall: 0.0022, len: 0.05, y: 0.048, bw: 0.036, body: 0.07 };
+let holoMats = null;
+function holoMaterials() {
+  if (holoMats) return holoMats;
+  const tex = cv(128, 128, (x, w) => { // the reticle: only a small ring and a dot in it, glowing red
+    x.clearRect(0, 0, w, w); x.shadowColor = '#ff2a1a'; x.shadowBlur = 6; x.strokeStyle = '#ff4a32'; x.lineWidth = 4;
+    x.beginPath(); x.arc(64, 64, 26, 0, Math.PI * 2); x.stroke();
+    x.fillStyle = '#ff6a4a'; x.beginPath(); x.arc(64, 64, 5, 0, Math.PI * 2); x.fill();
+  });
+  holoMats = {
+    body: new THREE.MeshStandardMaterial({ color: 0x1e2023, roughness: 0.72, metalness: 0.2, envMapIntensity: 0.35 }), // matte black anodised
+    inner: new THREE.MeshStandardMaterial({ color: 0x0b0c0d, roughness: 0.95, metalness: 0, envMapIntensity: 0.1 }), // the hood's inside: flat black, no glare
+    edge: new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.45, metalness: 0.75 }), // the knob's rim, the lever, worn edges
+    accent: new THREE.MeshStandardMaterial({ color: 0x6b5a3c, roughness: 0.5, metalness: 0.6 }), // the bronze-tinted lever pin
+    front: new THREE.MeshPhysicalMaterial({ color: 0xc8d4e8, transparent: true, opacity: 0.32, roughness: 0.02, metalness: 0.1, iridescence: 0.8, iridescenceIOR: 1.5, iridescenceThicknessRange: [250, 480], depthWrite: false, side: THREE.DoubleSide }),
+    rear: new THREE.MeshPhysicalMaterial({ color: 0xeef3fa, transparent: true, opacity: 0.12, roughness: 0.02, depthWrite: false, side: THREE.DoubleSide }),
+    reticle: new THREE.MeshBasicMaterial({ map: tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.BackSide }),
+  };
+  return holoMats;
+}
+// A rectangle with its top corners rounded `rt` and its bottom ones `rb` (centred).
+function roundRect(w, h, rt, rb = rt) {
+  const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+  s.moveTo(x + rb, y); s.lineTo(x + w - rb, y); s.quadraticCurveTo(x + w, y, x + w, y + rb); s.lineTo(x + w, y + h - rt); s.quadraticCurveTo(x + w, y + h, x + w - rt, y + h);
+  s.lineTo(x + rt, y + h); s.quadraticCurveTo(x, y + h, x, y + h - rt); s.lineTo(x, y + rb); s.quadraticCurveTo(x, y, x + rb, y);
+  return s;
+}
+// A frame (shape `outer` with `inner`'s outline cut out) extruded `depth` along z, centred.
+function frameGeo(outer, inner, depth, bevel = 0) {
+  outer.holes.push(new THREE.Path(inner.getPoints(8).reverse()));
+  const g = new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.7, bevelSegments: 2, curveSegments: 8 });
+  g.translate(0, 0, -depth / 2); return g;
+}
+function holoSight() {
+  const M = holoMaterials(), H = HOLO, G = new THREE.Group();
+  G.name = 'scope2';
+  const yb = H.y - H.h / 2 - H.wall; // the body's top: the hood stands on it
+  const zc = 0.004; // (the hood's middle along the gun)
+  // The clamp on the rail, and the body: a tall block wider than the hood, its corners eased.
+  add(G, Bx(0.024, 0.006, H.body * 0.86), M.body, [0, 0.003, 0]);
+  const bodyGeo = new THREE.ExtrudeGeometry(roundRect(H.bw, yb - 0.005, 0.003, 0.002), { depth: H.body - 0.004, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.0015, bevelSegments: 2, curveSegments: 6 });
+  bodyGeo.translate(0, 0, -(H.body - 0.004) / 2);
+  add(G, bodyGeo, M.body, [0, (yb + 0.005) / 2, 0]);
+  // The hood: a thin frame round a tall window, its top corners well rounded, the bottom ones nearly square.
+  add(G, frameGeo(roundRect(H.w + H.wall * 2, H.h + H.wall * 2, H.rt + H.wall, H.rb), roundRect(H.w, H.h, H.rt, H.rb), H.len, 0.0008), M.body, [0, H.y, zc]);
+  add(G, frameGeo(roundRect(H.w, H.h, H.rt, H.rb), roundRect(H.w - 0.0008, H.h - 0.0008, H.rt - 0.0004, Math.max(0.0005, H.rb - 0.0004)), H.len - 0.002), M.inner, [0, H.y, zc]).castShadow = false; // (lined flat black inside)
+  // A thin bright edge round the rear of the window (the machined lip that catches the light).
+  add(G, frameGeo(roundRect(H.w + 0.0012, H.h + 0.0012, H.rt + 0.0006, H.rb + 0.0003), roundRect(H.w, H.h, H.rt, H.rb), 0.0008), M.edge, [0, H.y, zc - H.len / 2 - 0.0004]).castShadow = false;
+  // On the left (seen from behind): a big round knob (the battery cap) low on the body's side, a ridged rim,
+  // and the quick-release lever below it with its pin.
+  const kx = H.bw / 2 + 0.004;
+  add(G, Cy(0.0095, 0.008, 28), M.body, [kx, 0.017, 0.006], [0, 0, Math.PI / 2]);
+  add(G, Cy(0.0099, 0.002, 28), M.edge, [kx + 0.0035, 0.017, 0.006], [0, 0, Math.PI / 2]);
+  for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2; add(G, Bx(0.006, 0.0012, 0.0012), M.body, [kx, 0.017 + Math.cos(a) * 0.0097, 0.006 + Math.sin(a) * 0.0097], [a, 0, 0]); }
+  add(G, Cy(0.0035, 0.002, 16), M.accent, [kx + 0.005, 0.017, 0.006], [0, 0, Math.PI / 2]);
+  const lever = add(G, Bx(0.003, 0.004, 0.026), M.edge, [H.bw / 2 + 0.002, 0.004, -0.008], [0.12, 0, 0]);
+  add(G, Cy(0.0022, 0.004, 12), M.accent, [H.bw / 2 + 0.003, 0.005, -0.019], [0, 0, Math.PI / 2]);
+  lever.castShadow = false;
+  // On the right: the button housing, a flat box standing proud of the side, two rubber buttons on its back.
+  add(G, Bx(0.005, 0.02, 0.03), M.body, [-H.bw / 2 - 0.0015, 0.018, -0.012]);
+  for (const y of [0.013, 0.022]) add(G, Bx(0.0042, 0.006, 0.002), M.inner, [-H.bw / 2 - 0.0015, y, -0.0275]);
+  // The glass: the front pane coated, the rear one clear; the reticle between them (seen from behind only).
+  const pane = new THREE.ShapeGeometry(roundRect(H.w, H.h, H.rt, H.rb), 6);
+  const f = add(G, pane, M.front, [0, H.y, zc + H.len / 2 - 0.003]); f.castShadow = false; f.name = 'lensFront';
+  const r = add(G, pane, M.rear, [0, H.y, zc - H.len / 2 + 0.003]); r.castShadow = false;
+  const ret = add(G, new THREE.PlaneGeometry(0.008, 0.008), M.reticle, [0, H.y, zc + H.len / 2 - 0.005]); ret.castShadow = ret.receiveShadow = false; ret.name = 'reticle';
+  // Its colour (SCOPE_COLOUR): a thin stripe along the clamp's side.
+  for (const s of [-1, 1]) add(G, Bx(0.0008, 0.003, 0.03), band(2), [s * 0.0122, 0.003, 0.01]);
+  // (no rim light on it, main.js heroRim: the hood's inside walls, seen edge on, would glow)
+  G.traverse((o) => { if (o.isMesh) o.userData.noRim = true; });
+  mark(G, 'eye', [0, H.y, -0.2]); mark(G, 'lens', [0, H.y, zc + H.len / 2]);
+  return G;
 }

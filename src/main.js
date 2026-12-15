@@ -484,13 +484,13 @@ let heldGrenade = null;
 const MAP = [];
 // The room (models/room.glb, from tools/pack-room.mjs): a play mat on a tile floor, walls 2.8 m high in its own
 // metres, made big enough that a character (about 1.75 m) stands 0.132 m against them: scale 1.75 / 0.132. (It was
-// 0.22 m; the characters were made 46% shorter against the map, CHARACTER_SIZE, by making the room bigger round
-// them, so they still move, climb and shoot as they always did: steps, ledges, jumps, the camera, the server's
+// 0.22 m; the characters were made 46% shorter against the map, then 40% shorter again, CHARACTER_SIZE, by making
+// the room bigger round them, so they still move, climb and shoot as they always did: steps, ledges, jumps, the camera, the server's
 // checks are all in a character's own metres.) You play
 // on its tile floor (half: its half size, in the room's metres, a 4.8 m square round the middle), so the bounds
 // keep you off the open side and the balcony past the glass door. Its ceiling is only seen, not solid: taken
 // away while anyone is in the sky (the drop comes in from above), and nobody flies up into it (roof).
-const CHARACTER_SIZE = 0.54; // a character's height against the map, from what it was (46% shorter)
+const CHARACTER_SIZE = 0.54 * 0.6; // a character's height against the map, from what it was (46% shorter, then 40% more)
 const ROOM_GROW = 1 / CHARACTER_SIZE; // the room that much bigger round them (as net/protocol.js ROOM_GROW, for the online spawns)
 const ROOM = { url: '/models/room.glb', scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8 };
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
@@ -563,7 +563,7 @@ function makeSilhouette(model) {
 function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 'silhouette') o.renderOrder = Math.max(o.renderOrder, 2); }); }
 // The player's soft warm rim light (world/look.js rimLight), so they stand out against the bright room: with
 // the order, again now and then (what's picked up later).
-function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
+function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
 let collideMesh = null; // the furniture's collision boxes (12 faces each, in order: hullOf)
@@ -2858,7 +2858,7 @@ const SIGHTS = {
   snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
   // The scopes from the loot boxes, on the Thompson (t) and the shotgun (sg): the 2x a red dot, 4x and 8x scopes.
-  t2: { zoom: 2, sway: 1.15, sens: 0.85, kind: 'red' },
+  t2: { zoom: 2, sway: 1.1, sens: 0.85, kind: 'holo' }, // (the holographic sight's ring and dot: #sight .s-holo)
   t8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'x4', scope: true },
   sg2: { zoom: 2, sway: 1.15, sens: 0.85, kind: 'ring' },
   sg4: { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true },
@@ -3150,8 +3150,11 @@ const breathEl = sightEl.querySelector('.s-breath i');
 let ringSpread = 0.02; // the shotgun's spread now (radians; set each frame from the aim, the move, the stance)
 const breath = { left: 3, tired: 0, holding: false }; // the sniper's held breath (Shift): 3 s steady, then shaky
 const focalPx = () => innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+// The holographic reticle at its true size: a small ring, HOLO_RING radians across its radius, round the dot.
+const HOLO_RING = THREE.MathUtils.degToRad(0.55);
 function drawSight(S) {
-  if (S.kind === 'ring') {
+  if (S.kind === 'holo') sightEl.style.setProperty('--r', `${Math.max(10, Math.tan(HOLO_RING) * focalPx()).toFixed(1)}px`);
+  else if (S.kind === 'ring') {
     // The ring: as wide as the pellets spread (wider moving, tighter crouched or aimed).
     sightEl.style.setProperty('--r', `${Math.max(12, Math.min(innerHeight * 0.45, Math.tan(ringSpread * 1.2) * focalPx())).toFixed(1)}px`);
   } else if (S.kind === 'rocket') {
@@ -3184,7 +3187,7 @@ function placeCamera() {
   // A scope is the whole view: the body hidden too, so no hand or shoulder (however big) gets into it.
   const scopeHide = scoped;
   if (hero.model.visible === scopeHide) hero.model.visible = !scopeHide;
-  hero.hideBody(ads > 0.7 && (gunInHands === 'rocket' || vs === 'sg2')); // (and the shotgun's 2x: its hands right under the sight)
+  hero.hideBody(ads > 0.7 && (gunInHands === 'rocket' || vs === 'sg2' || vs === 't2')); // (and the shotgun's 2x: its hands right under the sight)
   sightEl.classList.toggle('x4', !!S.scope);
   if (sightEl.dataset.k !== S.kind) sightEl.dataset.k = S.kind;
   sightBlurEl.classList.toggle('soft', !S.scope);
