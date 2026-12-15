@@ -131,11 +131,13 @@ const joinVertices = (root) => root?.traverse((o) => {
   o.geometry = mergeVertices(o.geometry);
 });
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
+// The view's size: its own box on the page (styles.css #game), not the window's, which an iPad can report short.
+const viewSize = () => [canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight];
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75, Low 1. Medium starts at
 // 1.5; on every profile the PerformanceManager (below) moves it to hold the frame rate.
 const DPR_MAX = Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : MEDIUM ? 1.75 : 1);
 renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? 1.5 : DPR_MAX));
-renderer.setSize(innerWidth, innerHeight);
+renderer.setSize(...viewSize(), false);
 freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
 reloadOnContextLoss(canvas, () => toast('Graphics were reset by the phone: restarting…'));
 renderer.shadowMap.enabled = true;
@@ -145,7 +147,7 @@ renderer.toneMappingExposure = 1.0;
 
 const scene = new THREE.Scene();
 flashLights.attach(scene); // (the CPU soldiers' shared muzzle-flash lights: in from the start, so no material is compiled again for them)
-const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 1500);
+const camera = new THREE.PerspectiveCamera(55, viewSize()[0] / viewSize()[1], 0.1, 1500);
 // Portrait phones are narrow: widen the view so the whole player fits.
 const baseFov = () => (camera.aspect < 1 ? 72 : 55);
 const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); };
@@ -168,10 +170,10 @@ let composer = null;
 let ripple = null; // explosion shockwave distortion (High only)
 let aoPass = null, bloomPass = null; // (turned off by the PerformanceManager when frames are slow)
 if (HIGH) {
-  const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
+  const rt = new THREE.WebGLRenderTarget(...viewSize(), { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
-  const ao = aoPass = new GTAOPass(scene, camera, innerWidth, innerHeight);
+  const ao = aoPass = new GTAOPass(scene, camera, ...viewSize());
   ao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1, scale: 1 });
   // Overlays (the grenade arc) must not cast ambient occlusion: hide them from the AO pass too.
   const hideForAo = ao._overrideVisibility.bind(ao);
@@ -182,7 +184,7 @@ if (HIGH) {
   ao.blendIntensity = 0.9;
   composer.addPass(ao);
   // Bloom: only very bright things glow (fire, muzzle flash, tracers).
-  composer.addPass(bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.4, 1.4));
+  composer.addPass(bloomPass = new UnrealBloomPass(new THREE.Vector2(...viewSize()), 0.5, 0.4, 1.4));
   ripple = createRipple();
   composer.addPass(ripple.pass);
   composer.addPass(new OutputPass());
@@ -218,9 +220,9 @@ const perf = new PerformanceManager({
   renderer,
   setDpr(d) {
     renderer.setPixelRatio(d);
-    renderer.setSize(innerWidth, innerHeight);
+    renderer.setSize(...viewSize(), false);
     composer?.setPixelRatio(d);
-    composer?.setSize(innerWidth, innerHeight);
+    composer?.setSize(...viewSize());
   },
   applyQuality,
   dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: 1, dprMin: Math.min(0.75, renderer.getPixelRatio()),
@@ -234,13 +236,13 @@ applyQuality(perf.level);
 // quality levels still step down if frames slow).
 const AUTO_RES = { dpr: perf.dpr, dprMin: perf.dprMin, dprFloor: perf.dprFloor, dprMax: perf.dprMax };
 const RES_HEIGHTS = [540, 720, 900, 1080, 1440, 2160];
-const shortSide = () => Math.max(1, Math.min(innerWidth, innerHeight));
+const shortSide = () => Math.max(1, Math.min(...viewSize()));
 function resolutionDpr(r) {
   if (r === 'native') return devicePixelRatio;
   return Math.min(devicePixelRatio, Math.max(0.25, r / shortSide()));
 }
 function resolutionOptions() {
-  const sz = (d) => `${Math.round(innerWidth * d)}×${Math.round(innerHeight * d)}`;
+  const sz = (d) => { const [w, h] = viewSize(); return `${Math.round(w * d)}×${Math.round(h * d)}`; };
   const native = shortSide() * devicePixelRatio;
   return [
     { value: 'auto', name: 'Auto', size: 'Adjusts itself to hold a smooth frame rate (recommended)' },
@@ -2980,9 +2982,7 @@ const SIGHTS = {
   snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
   // The scopes from the loot boxes, on the Thompson (t) and the shotgun (sg): the 2x a red dot, 4x and 8x scopes.
-  t2: { zoom: 2, sway: 1.1, sens: 0.85, kind: 'holo' }, // (the holographic sight's ring and dot: #sight .s-holo)
   t8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'x4', scope: true },
-  sg2: { zoom: 2, sway: 1.15, sens: 0.85, kind: 'ring' },
   sg4: { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true },
   sg8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'x4', scope: true },
   ring: { zoom: 1.15, sway: 1, sens: 1, kind: 'ring' }, // the shotgun's ring: the pellets' spread
@@ -2993,7 +2993,7 @@ let sniperZoom = 'snipe4';
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
 const GUN_SIGHT = { shotgun: 'ring', pistol: 'iron', laser: 'iron', rocket: 'rocket' };
-const OPTIC_SIGHT = { tommy: { 2: 't2', 4: '4x', 8: 't8' }, shotgun: { 2: 'sg2', 4: 'sg4', 8: 'sg8' } };
+const OPTIC_SIGHT = { tommy: { 4: '4x', 8: 't8' }, shotgun: { 4: 'sg4', 8: 'sg8' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
   if (g === 'sniper') return mag === 8 ? sniperZoom : 'snipe4';
@@ -3272,11 +3272,8 @@ const breathEl = sightEl.querySelector('.s-breath i');
 let ringSpread = 0.02; // the shotgun's spread now (radians; set each frame from the aim, the move, the stance)
 const breath = { left: 3, tired: 0, holding: false }; // the sniper's held breath (Shift): 3 s steady, then shaky
 const focalPx = () => innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-// The holographic reticle at its true size: a small ring, HOLO_RING radians across its radius, round the dot.
-const HOLO_RING = THREE.MathUtils.degToRad(0.55);
 function drawSight(S) {
-  if (S.kind === 'holo') sightEl.style.setProperty('--r', `${Math.max(10, Math.tan(HOLO_RING) * focalPx()).toFixed(1)}px`);
-  else if (S.kind === 'ring') {
+  if (S.kind === 'ring') {
     // The ring: as wide as the pellets spread (wider moving, tighter crouched or aimed).
     sightEl.style.setProperty('--r', `${Math.max(12, Math.min(innerHeight * 0.45, Math.tan(ringSpread * 1.2) * focalPx())).toFixed(1)}px`);
   } else if (S.kind === 'rocket') {
@@ -3309,7 +3306,7 @@ function placeCamera() {
   // A scope is the whole view: the body hidden too, so no hand or shoulder (however big) gets into it.
   const scopeHide = scoped;
   if (hero.model.visible === scopeHide) hero.model.visible = !scopeHide;
-  hero.hideBody(ads > 0.7 && (gunInHands === 'rocket' || vs === 'sg2' || vs === 't2')); // (and the shotgun's 2x: its hands right under the sight)
+  hero.hideBody(ads > 0.7 && gunInHands === 'rocket');
   sightEl.classList.toggle('x4', !!S.scope);
   if (sightEl.dataset.k !== S.kind) sightEl.dataset.k = S.kind;
   sightBlurEl.classList.toggle('soft', !S.scope);
@@ -4497,13 +4494,18 @@ function tick(dt, render = true) {
 }
 frame();
 
-addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
+const onResize = () => {
+  const [w, h] = viewSize();
+  camera.aspect = w / h;
   fitFov();
-  renderer.setSize(innerWidth, innerHeight);
-  composer?.setSize(innerWidth, innerHeight);
+  renderer.setSize(w, h, false);
+  composer?.setSize(w, h);
   if (settings.resolution !== 'auto') applyResolution(); // (the same picture height on the turned or resized screen)
-});
+};
+addEventListener('resize', onResize);
+// (and when the view's box changes without the window saying so: an iPad's toolbars, Stage Manager)
+let viewWas = viewSize().join();
+new ResizeObserver(() => { const v = viewSize().join(); if (v !== viewWas) { viewWas = v; onResize(); } }).observe(canvas);
 
 createSettingsMenu({
   resolution: { options: resolutionOptions, apply: applyResolution },

@@ -33,7 +33,7 @@ export function boxContents(rnd = Math.random) {
   const g = LOOT_BOX.guns, gun = () => g[Math.floor(rnd() * g.length) % g.length];
   const out = [gun(), gun(), 'grenades', 'smokes', 'bandages', 'bandages'];
   // Most boxes have a scope too: a 2x often, a 4x sometimes, an 8x now and then.
-  if (rnd() < LOOT_BOX.scope) { const r = rnd(); out.push(r < 0.45 ? 'scope2' : r < 0.8 ? 'scope4' : 'scope8'); }
+  if (rnd() < LOOT_BOX.scope) { const r = rnd(); out.push(r < 0.6 ? 'scope4' : 'scope8'); }
   return out;
 }
 // Where each of the six lies inside, in the box's own frame (x along its length, z across), and which way.

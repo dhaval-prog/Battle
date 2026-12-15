@@ -1,6 +1,9 @@
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #8fb6d8; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-#game { display: block; width: 100vw; height: 100vh; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1d2b1f; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+/* The game's view fills the whole screen. On an iPad (above all a web app on the Home Screen, or in a
+   Stage Manager window) the window's reported height can be short of the screen; the view goes by its own box,
+   at least the large viewport's height (main.js viewSize). */
+#game { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; height: max(100%, 100lvh); }
 .hidden { display: none !important; }
 #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font-size: 20px; background: #1d2b1f; letter-spacing: .05em; }
 #panel { position: fixed; left: 16px; top: 16px; padding: 14px; border-radius: 12px; background: rgba(15, 20, 15, .72); color: #eee; display: flex; flex-direction: column; gap: 10px; backdrop-filter: blur(6px); }
@@ -15,7 +18,7 @@ button.primary { background: #c9542e; border-color: #c9542e; font-weight: 600; }
 
 /* ---- mobile ---- */
 html, body { touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
-#game { height: 100dvh; touch-action: none; }
+#game { touch-action: none; }
 #panel { left: calc(12px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); }
 #playHud .help { bottom: calc(14px + env(safe-area-inset-bottom)); white-space: nowrap; }
 body:not(.touch) .touch-only, body.touch .desktop-only { display: none; }
@@ -345,7 +348,7 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 #sight.x4 .s-dot { display: none; }
 #sight.x4 .s-ammo { top: calc(var(--y) + 18vmin); }
 /* ---- Each gun's own sight (data-k: main.js SIGHTS kind) ---- */
-#sight .s-snipe, #sight .s-ring, #sight .s-rkt, #sight .s-breath, #sight .s-holo { display: none; }
+#sight .s-snipe, #sight .s-ring, #sight .s-rkt, #sight .s-breath { display: none; }
 /* The other sights only soften the edges of the view (the scopes blur all round the lens). */
 #sightBlur.soft { -webkit-backdrop-filter: blur(2.5px); backdrop-filter: blur(2.5px);
   -webkit-mask-image: radial-gradient(circle at var(--x) var(--y), transparent 0, transparent 34vmin, #000 70vmin);
@@ -862,27 +865,15 @@ body.sky #gunCard { display: none; }
 
 /* ---- the sights' look and feel (main.js reticleTick, sightFlash) ---- */
 /* the reticle kicks up on each shot and settles back */
-#sight .s-scope, #sight .s-snipe, #sight .s-ring, #sight .s-rkt, #sight .s-dot, #sight .s-holo { transform: translate(var(--kx, 0px), var(--ky, 0px)) rotate(var(--kr, 0deg)); }
+#sight .s-scope, #sight .s-snipe, #sight .s-ring, #sight .s-rkt, #sight .s-dot { transform: translate(var(--kx, 0px), var(--ky, 0px)) rotate(var(--kr, 0deg)); }
 /* the scope's dark edge lags a little behind turning and moving (glass) */
 #sight.x4 .s-shade { inset: -6vmin; background: radial-gradient(circle at calc(var(--x) + 6vmin + var(--sx, 0px)) calc(var(--y) + 6vmin + var(--sy, 0px)), transparent 0, transparent calc(42vmin - 1px), rgba(0,0,0,.45) 42vmin, rgba(0,0,0,.18) 45vmin, rgba(0,0,0,.3) 58vmin, rgba(0,0,0,.5) 80vmin); }
 #sight.x4 .s-shade::after { left: calc(var(--x) + 6vmin + var(--sx, 0px)); top: calc(var(--y) + 6vmin + var(--sy, 0px)); }
 #sight[data-k="sniper"] .s-snipe::before { translate: var(--sx, 0px) var(--sy, 0px); }
 /* a hit: the reticle flashes white; a kill: red */
 #sight.fl .s-scope i, #sight.fl .s-scope .tk, #sight.fl .s-snipe i, #sight.fl .s-snipe .md, #sight.fl .s-snipe .md::after { background: var(--fc) !important; box-shadow: 0 0 4px var(--fc); }
-#sight.fl .s-scope b, #sight.fl .s-dot, #sight.fl .s-ring, #sight.fl .s-rkt, #sight.fl .s-holo { filter: drop-shadow(0 0 3px var(--fc)) drop-shadow(0 0 6px var(--fc)); }
+#sight.fl .s-scope b, #sight.fl .s-dot, #sight.fl .s-ring, #sight.fl .s-rkt { filter: drop-shadow(0 0 3px var(--fc)) drop-shadow(0 0 6px var(--fc)); }
 #sight.fl .s-rkt { --c: var(--fc); }
 #sight.fl .s-dot { background: var(--fc) !important; }
 #crosshair.fl { color: var(--fc); text-shadow: 0 0 6px var(--fc), 0 0 3px #000; }
 
-/* The 2x holographic sight: only a small red ring and a red dot in its middle, a soft bloom round them and the
-   faint shimmer of a hologram (the window itself is the sight's model, seen round it). Its size: --r (main.js
-   drawSight, from the field of view: the ring keeps its true angle). */
-#sight[data-k="holo"] .s-holo { display: block; position: absolute; left: var(--x); top: var(--y); width: calc(var(--r) * 2); height: calc(var(--r) * 2); margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1);
-  border-radius: 50%; border: 1.5px solid #ff3a28; box-sizing: border-box;
-  box-shadow: 0 0 3px 0.5px rgba(255,40,20,.85), inset 0 0 3px 0.5px rgba(255,40,20,.6);
-  animation: holoShim 2.6s infinite steps(24); }
-#sight[data-k="holo"] .s-dot { width: 3.5px; height: 3.5px; margin: -1.75px 0 0 -1.75px; background: #ff3a28;
-  box-shadow: 0 0 3px 1px rgba(255,40,20,.85); animation: holoShim 2.6s infinite steps(24); }
-#sight[data-k="holo"] .s-shade { background: radial-gradient(circle at var(--x) var(--y), transparent 0, transparent 34vmin, rgba(0,0,0,.1) 48vmin, rgba(0,0,0,.32) 80vmin); }
-@keyframes holoShim { 0%, 100% { opacity: 1; } 37% { opacity: .9; } 41% { opacity: 1; } 68% { opacity: .94; } }
-body.touch #sight[data-k="holo"] .s-holo, body.touch #sight[data-k="holo"] .s-dot { animation: none; }
