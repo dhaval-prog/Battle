@@ -3049,6 +3049,9 @@ function placeCamera() {
   // Looking down the 4x scope: the scope picture replaces the rifle.
   const scoped = vs === '4x' && ads > 0.85;
   hero.hideRifle(scoped || !!ctl.sky); // (put away for the drop)
+  // The sniper's scope is the whole view: the body hidden too, so no hand or shoulder (however big) gets into it.
+  const scopeHide = scoped && gunInHands === 'sniper';
+  if (hero.model.visible === scopeHide) hero.model.visible = !scopeHide;
   sightEl.classList.toggle('x4', vs === '4x');
   hero.recoilScale = (1 - 0.6 * ads) * gunNow().kick;
   hero.rifle.updateMatrixWorld(true);
