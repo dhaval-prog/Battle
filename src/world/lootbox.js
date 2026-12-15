@@ -1,16 +1,25 @@
-// Loot boxes: a crate on the floor with two guns, grenades, Red Smoke and two lots of bandages inside, chosen at
-// random (the guns from every gun in the game, so a box can hold two Thompsons, two pistols or one of each).
-// It's made in code (a dark green box with steel corners, a hinged lid and a glowing band round it, so it reads
-// as loot from across the room). Anyone walking up to it (you or a CPU soldier) opens it: the lid swings back
-// and its items lie inside, picked up one at a time with the Pick up button (world/gearDrops.js) as anything on
-// the ground is. A CPU soldier takes what it needs straight out of it (take). Solid: nobody walks through it
-// (a blocker in world/solids.js; shots and grenades still pass, and it isn't part of the server's map).
-//   createLootBoxes({ scene, solids, gearDrops, onOpen }) -> { boxes, place(spots), clear(), update(dt, people),
-//                                                              stock(box), take(box, id) }
+// Loot boxes: a supply crate on the floor with two guns, grenades, Red Smoke and two lots of bandages inside,
+// chosen at random (the guns from every gun in the game, so a box can hold two Thompsons, two pistols or one of each).
+// The crate is a model (public/models/supply-crate.glb, packed by tools/pack-crate.mjs: its base and its lid, hinged
+// along the back edge); a dark lining inside hides the walls' outer faces. Anyone walking up to it (you or a CPU
+// soldier) opens it: the lid swings back and its items lie inside, picked up one at a time with the Pick up button
+// (world/gearDrops.js) as anything on the ground is. A CPU soldier takes what it needs straight out of it (take).
+// Solid: nobody walks through it (a blocker in world/solids.js; shots and grenades still pass, and it isn't part of
+// the server's map).
+//   createLootBoxes({ scene, solids, gearDrops, loader, onOpen }) -> { boxes, place(spots), clear(), update(dt, people),
+//                                                                     stock(box), take(box, id) }
 import * as THREE from 'three';
 
+// The model, in its own units: 1.90 long, 0.78 high (the lid's seam at 0.589), 1.31 deep, its floor at 0, the
+// front (+z) with the stencil; scaled down to the box's size in the game.
+export const CRATE_MODEL = {
+  url: '/models/supply-crate.glb',
+  scale: 0.72,
+  hinge: [0, 0.589, -0.645], // the lid turns about the back edge of its seam
+  lining: { x: 0.82, z: 0.53, y0: 0.08, y1: 0.585 }, // the dark inside: half length, half depth, floor and top
+};
 export const LOOT_BOX = {
-  size: [1.3, 0.55, 0.62], // m: length, height, depth
+  size: [1.903 * CRATE_MODEL.scale, 0.777 * CRATE_MODEL.scale, 1.312 * CRATE_MODEL.scale], // m: length, height, depth
   open: 2.2, // m: anyone this near (and level with it) opens it
   lid: 0.45, // s the lid takes to swing open
   guns: ['tommy', 'pistol', 'laser'], // every gun there is (world/gearDrops.js GUN_ITEMS)
@@ -24,47 +33,45 @@ export function boxContents(rnd = Math.random) {
 // Where each of the six lies inside, in the box's own frame (x along its length, z across), and which way.
 const SLOTS = [[-0.17, -0.13, 'gun'], [-0.17, 0.13, 'gun'], [0.36, -0.14], [0.36, 0.14], [0.53, -0.14], [0.53, 0.14]];
 
-// The crate's look, shared by every box.
-let parts = null;
-function crateParts() {
-  if (parts) return parts;
-  const body = new THREE.MeshStandardMaterial({ color: 0x3d5a2e, roughness: 0.75, metalness: 0.05 });
-  const inner = new THREE.MeshStandardMaterial({ color: 0x24331b, roughness: 0.9 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0xa7adb2, roughness: 0.35, metalness: 0.8 });
-  const glow = new THREE.MeshStandardMaterial({ color: 0xffc23a, emissive: 0xffa416, emissiveIntensity: 1.4, roughness: 0.5 });
-  parts = { body, inner, steel, glow };
-  return parts;
+// The crate's model, loaded once and shared by every box (base, lid and the lining).
+let model = null;
+function crateModel(loader) {
+  if (model) return model;
+  model = loader.loadAsync(CRATE_MODEL.url).then((g) => {
+    const part = (n) => { const o = g.scene.getObjectByName(n); o.traverse((m) => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; m.material.side = THREE.FrontSide; } }); return o; };
+    const { x, z, y0, y1 } = CRATE_MODEL.lining;
+    const geo = new THREE.BoxGeometry(2 * x, y1 - y0, 2 * z);
+    const lining = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x252c1c, roughness: 0.95, side: THREE.BackSide }));
+    lining.position.y = (y0 + y1) / 2;
+    lining.receiveShadow = true;
+    // (the lid's underside: the model's lid is open below, seen through once it swings up)
+    const under = new THREE.Mesh(new THREE.PlaneGeometry(2 * x + 0.16, 2 * z + 0.16), lining.material.clone());
+    under.material.side = THREE.DoubleSide;
+    under.rotation.x = Math.PI / 2;
+    under.position.y = y1 + 0.01;
+    return { base: part('base'), lid: part('lid'), lining, under };
+  });
+  return model;
 }
-function makeCrate() {
-  const [L, H, D] = LOOT_BOX.size, w = LOOT_BOX.wall, P = crateParts();
-  const g = new THREE.Group();
-  const box = (sx, sy, sz, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
-  const h = H - 0.06; // (the walls; the lid on top)
-  box(L, 0.06, D, P.body, 0, 0.03, 0); // floor
-  box(L - 2 * w, 0.01, D - 2 * w, P.inner, 0, 0.065, 0); // the inside's darker floor
-  box(L, h, w, P.body, 0, h / 2, -D / 2 + w / 2); box(L, h, w, P.body, 0, h / 2, D / 2 - w / 2); // long sides
-  box(w, h, D - 2 * w, P.body, -L / 2 + w / 2, h / 2, 0); box(w, h, D - 2 * w, P.body, L / 2 - w / 2, h / 2, 0); // ends
-  // The glowing band round the outside (four strips: a slab would fill the box).
-  const by = h * 0.62, t = 0.006, bh = 0.045;
-  for (const sz of [-1, 1]) box(L + 2 * t, bh, t, P.glow, 0, by, sz * (D / 2 + t / 2)).castShadow = false;
-  for (const sx of [-1, 1]) box(t, bh, D, P.glow, sx * (L / 2 + t / 2), by, 0).castShadow = false;
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(0.07, h + 0.01, 0.07, P.steel, sx * (L / 2 - 0.03), h / 2, sz * (D / 2 - 0.03)); // corners
-  for (const sx of [-1, 1]) box(0.05, 0.04, 0.16, P.steel, sx * (L / 2 + 0.02), h * 0.8, 0); // handles
-  // The lid: hinged along the back edge (a pivot there), closed flat on top.
-  const pivot = new THREE.Group();
-  pivot.position.set(0, h, -D / 2);
-  const lid = new THREE.Mesh(new THREE.BoxGeometry(L + 0.02, 0.06, D + 0.02), P.body);
-  lid.position.set(0, 0.03, D / 2);
-  lid.castShadow = lid.receiveShadow = true;
-  pivot.add(lid);
-  const strip = new THREE.Mesh(new THREE.BoxGeometry(L * 0.7, 0.012, 0.08), P.glow);
-  strip.position.set(0, 0.066, D / 2);
-  pivot.add(strip);
-  g.add(pivot);
+// One crate: its group (scaled to the game's size) and the lid's pivot (at the hinge; turn it on x to open).
+function makeCrate(loader) {
+  const S = CRATE_MODEL.scale, [hx, hy, hz] = CRATE_MODEL.hinge;
+  const g = new THREE.Group(), body = new THREE.Group(), pivot = new THREE.Group();
+  body.scale.setScalar(S);
+  pivot.position.set(hx, hy, hz);
+  body.add(pivot);
+  g.add(body);
+  crateModel(loader).then((m) => {
+    body.add(m.base.clone(), m.lining.clone());
+    const lid = m.lid.clone(), under = m.under.clone();
+    lid.position.sub(pivot.position); // (its own offset, the floor at 0, kept: now about the hinge)
+    under.position.sub(pivot.position);
+    pivot.add(lid, under);
+  }).catch(() => {});
   return { group: g, lid: pivot };
 }
 
-export function createLootBoxes({ scene, solids, gearDrops, onOpen = () => {} }) {
+export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () => {} }) {
   const boxes = [];
   const [L, , D] = LOOT_BOX.size;
   // Nobody walks through a box: pushed out of its footprint (turned with it), unless well above it.
@@ -105,7 +112,7 @@ export function createLootBoxes({ scene, solids, gearDrops, onOpen = () => {} })
     // spots: [[x, z, y (the floor under, or undefined), yaw (or random)], ...]; y: the height the box stands at.
     place(spots, groundAt) {
       for (const [x, z, y, yaw] of spots) {
-        const { group, lid } = makeCrate();
+        const { group, lid } = makeCrate(loader);
         const b = { pos: new THREE.Vector3(x, groundAt(x, z, y ?? 5), z), yaw: yaw ?? Math.random() * Math.PI * 2, group, lid, open: 0, opened: false, contents: boxContents().map((id) => ({ id, it: null, taken: false })) };
         group.position.copy(b.pos);
         group.rotation.y = b.yaw;
