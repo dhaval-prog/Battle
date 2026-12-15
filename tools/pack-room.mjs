@@ -60,8 +60,9 @@ const SEAT_FRONT = deepZ(-1.276); // the sofa's front (it was -1.276)
 // over it, back to lintelBack), `steps` wooden steps up from the floor to the seat (`top`), out through a torn
 // hole in the seat. `fine`: how small the sofa's faces are cut round it, so the torn edges can be ragged.
 // (Made 40% smaller with the characters: as narrow, round the same middle, and 17 steps where there were 10, so
-// each is as high against a character as before; main.js CHARACTER_SIZE.)
-const STAIR = { x0: -2.094, x1: -1.926, front: SEAT_FRONT, back: -1.70, top: 0.425, lintel: 0.362, lintelBack: deepZ(-1.34), steps: 17, fine: 0.03, wood: 0.07 };
+// each is as high against a character as before; main.js CHARACTER_SIZE. Then 52, a third as high: about 0.2 m
+// against a 1.75 m character, so the stairs clip's feet land on each one.)
+const STAIR = { x0: -2.094, x1: -1.926, front: SEAT_FRONT, back: -1.70, top: 0.425, lintel: 0.362, lintelBack: deepZ(-1.34), steps: 52, fine: 0.03, wood: 0.07 };
 const stepFront = (i) => STAIR.front - i * (STAIR.front - STAIR.back) / STAIR.steps; // step i's front edge
 // Pieces moved from where the export has them (room metres, world x y z): the sofa along the left wall
 // LANE further from the back one, so the slot between them is a lane about 1.35 m wide in the game.

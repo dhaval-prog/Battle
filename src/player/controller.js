@@ -154,10 +154,12 @@ const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can'
 // Walking into a wall: below `stand` of the move let through (eased at `ease`), the legs stand still; below
 // `walk`, a run slows to a walk.
 const BLOCKED = { stand: 0.15, walk: 0.5, ease: 10 };
-const STEP_UP = 0.68; // as world/solids.js (the sofa stairwell's steps are 0.63 m)
+const STEP_UP = 0.68; // as world/solids.js (the sofa stairwell's steps and the snow cliff's are about 0.2 m)
 // Stairs ahead (_stairs): the floor looked at `near` and `far` m ahead; each a step up (or down) of more than `min`
 // and less than `step` m.
-const STAIR_LOOK = { near: 0.5, far: 1.15, min: 0.06, step: 0.72, hold: 0.25 }; // (far: two of the sofa stairwell's 0.63 m deep steps)
+// Pace on stairs: the move's speed times this going up or down (eased at `ease`), so each step's foot lands.
+const STAIR_PACE = { up: 0.55, down: 0.65, ease: 8 };
+const STAIR_LOOK = { near: 0.5, far: 1.15, min: 0.06, step: 0.72, hold: 0.25 }; // (far: about four of the sofa stairwell's 0.26 m deep steps)
 const ease = (x) => x * x * (3 - 2 * x);
 const smooth01 = (x) => ease(Math.min(1, Math.max(0, x)));
 // Along the points a, ...via, b (e 0..1, the same time for each leg).
@@ -1110,6 +1112,9 @@ export class PlayerController {
       const aimSide = gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && this.c.has('strafe_aim_' + dirName);
       let speed = runToss ? RUN_TOSS.speed : (aimSide ? AIM_STRAFE.speed : SPEED[gait] * (this.c.rifleGone || this.c.holstered ? 1 : PACE.armed)) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
       if (this.grounded && this.terrainSpeed) speed *= this.terrainSpeed(root.position);
+      // On stairs, slower: up more than down, eased in and out so the change isn't a jolt (STAIR_PACE).
+      this._stairK = THREE.MathUtils.damp(this._stairK ?? 1, this.grounded && this._stairOn ? STAIR_PACE[this._stairOn] : 1, STAIR_PACE.ease, dt);
+      speed *= this._stairK;
       if (!this.grounded && this.jetpack) speed = Math.max(speed, JET.fly * Math.min(1, amount / 0.9)); // (flying: the stick steers, any way)
       const x0 = root.position.x, z0 = root.position.z;
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
@@ -1260,7 +1265,7 @@ export class PlayerController {
     // (Against a wall: standing, pushing straight into it; walking, sliding slowly along it.)
     const animMoving = moving && (!this.grounded || this._free > BLOCKED.stand);
     const animGait = this.grounded && this._free < BLOCKED.walk && (gait === 'run' || gait === 'sprint') ? 'walk' : gait;
-    const st = this._stairs(dt, animMoving && this.grounded ? SPEED[animGait] : 0);
+    const st = this._stairs(dt, animMoving && this.grounded ? SPEED[animGait] * (this._stairK ?? 1) : 0);
     const { clip, timeScale: scale, arms } = locomotionClip({
       stairs: st.on, climb: st.climb,
       grounded: this.grounded, vy: this.thrust ? 0 : this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched,
