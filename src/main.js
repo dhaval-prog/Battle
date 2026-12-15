@@ -2819,12 +2819,17 @@ function placeSkyBtn() {
 // cushions and the left sofa's seat (each up an ascender), and two on the TV unit (one in front of the TV, one
 // past its end).
 const BOX_SPOTS = [
-  [-0.192, -2.232, undefined, 0], [0.309, -1.305], [2.07, -1.42, undefined, 0], [-2.262, -1.056, undefined, 0],
+  [-0.192, -2.232, undefined, 0], [0.309, -1.305], [2.07, -1.42, undefined, 0],
   [-2.232, 2.217], [2.232, 2.217],
   [-1.09, -1.6, 0.6, 0], [-1.893, 0.784, 0.6, Math.PI / 2],
   [2.149, -0.611, 0.75, Math.PI / 2], [2.308, 0.46, 0.75, Math.PI / 2],
   [2.03, -0.72, 0.2, 0], [2.33, -0.42, 0.45, Math.PI / 2], // (in the TV unit: a lower room, an upper room, in corners off the way through; tools/pack-room.mjs TVB)
+  [-2.2, -0.62, 0.1, 0], [-2.2, 0.62, 0.1, 0], // (in the left sofa's room, against its back wall; SOFL)
 ];
+// The left sofa's room and the tunnel to the back sofa's stairwell (room metres: x0 z0 x1 z1 and the ceiling;
+// tools/pack-room.mjs SOFL): inside, footsteps are dull and boomy.
+const SOFA_ROOMS = [[-2.30, -0.774, -1.47, 1.715, 0.235], [-2.10, -1.156, -1.92, -0.986, 0.15]];
+const inSofaRoom = (p) => SOFA_ROOMS.some(([x0, z0, x1, z1, y1]) => p.x > x0 * ROOM.scale && p.x < x1 * ROOM.scale && p.z > z0 * ROOM.scale && p.z < z1 * ROOM.scale && p.y < y1 * ROOM.scale);
 const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]), ...(snowPeaks?.spots ?? [])];
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
@@ -4298,7 +4303,7 @@ function updateSteps(dt) {
   // sprint: heavier and quicker, the gear jumping (fx/audio.js foleyStep).
   const gait = ctl.prone || ctl.crouched || speed < 3 ? 'step_' : speed > 5.8 ? 'sprint_' : 'run_';
   const vol = gait === 'sprint_' ? 0.85 : gait === 'run_' ? 0.6 + (speed - 3) * 0.05 : Math.min(1, 0.2 + speed * 0.09) * (ctl.prone ? 0.25 : ctl.crouched ? 0.45 : 0.6);
-  const hollow = blastMarks.inHollow(p); // (in a hole blown in the furniture: dull, boomy)
+  const hollow = blastMarks.inHollow(p) || inSofaRoom(p); // (in a hole blown in the furniture, or the left sofa's room: dull, boomy)
   play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: hollow ? 0.5 : 0.04, echo: hollow ? 0.3 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
   const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
   if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
