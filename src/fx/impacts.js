@@ -119,7 +119,9 @@ export class Impacts {
   // A hit at p on a face with normal n (unit, facing the shooter), of surface `kind`; dir: the bullet's way.
   // small: a buckshot pellet (less of everything).
   // chunky: the Thompson's heavy .45, throwing big jagged splinters of what it hit as well.
-  hit(p, n, kind = 'wall', dir = null, small = false, { chunky = false } = {}) {
+  // thin: a shot of the player's own fired aiming down the sight: a little dust, quickly gone, so the target
+  // stays in sight.
+  hit(p, n, kind = 'wall', dir = null, small = false, { chunky = false, thin = false } = {}) {
     const K = IMPACT[kind] ?? IMPACT.wall, k = small ? 0.5 : 1;
     const out = _p.copy(n);
     // Glancing shots throw their dust partly on along the way the bullet went (reflected).
@@ -135,11 +137,11 @@ export class Impacts {
       f.userData.age = 0;
     }
     // The dust: a quick jet along the normal that slows and spreads, and a slower cloud hanging after it.
-    for (let i = 0; i < Math.round(3 * k) + 1; i++) {
+    for (let i = 0; i < (thin ? 1 : Math.round(3 * k) + 1); i++) {
       const v = out.clone().multiplyScalar(K.speed * rand(0.5, 1) * k).add(_u.set(rand(-0.4, 0.4), rand(-0.1, 0.5), rand(-0.4, 0.4)));
-      this.smoke.spawn({ pos: at.clone(), vel: v, drag: 4.5, size: K.puff * rand(0.7, 1.1) * (small ? 0.6 : 1), life: rand(0.6, 1.1), tile: Math.floor(rand(0, 4)), spin: rand(-1, 1), color: K.dust, alpha: rand(0.45, 0.65), grow: 4 });
+      this.smoke.spawn({ pos: at.clone(), vel: v, drag: 4.5, size: K.puff * rand(0.7, 1.1) * (small ? 0.6 : 1), life: rand(0.6, 1.1) * (thin ? 0.5 : 1), tile: Math.floor(rand(0, 4)), spin: rand(-1, 1), color: K.dust, alpha: rand(0.45, 0.65) * (thin ? 0.5 : 1), grow: thin ? 2.5 : 4 });
     }
-    this.smoke.spawn({ pos: at.clone().addScaledVector(out, 0.05), vel: out.clone().multiplyScalar(0.3).setY(0.15), drag: 1.5, size: K.puff * 1.6 * (small ? 0.6 : 1), life: rand(1.4, 2), tile: Math.floor(rand(0, 4)), spin: rand(-0.4, 0.4), color: K.dust, alpha: 0.3, grow: 2.5 });
+    if (!thin) this.smoke.spawn({ pos: at.clone().addScaledVector(out, 0.05), vel: out.clone().multiplyScalar(0.3).setY(0.15), drag: 1.5, size: K.puff * 1.6 * (small ? 0.6 : 1), life: rand(1.4, 2), tile: Math.floor(rand(0, 4)), spin: rand(-0.4, 0.4), color: K.dust, alpha: 0.3, grow: 2.5 });
     // The bits.
     for (let i = 0; i < Math.round(K.n * k); i++) {
       if (this.bits.length >= BITS) this.bits.shift();
@@ -165,7 +167,7 @@ export class Impacts {
         this.bits.push({ pos: at.clone().addScaledVector(out, 0.1), vel: v, q: new THREE.Quaternion().random(), spin: new THREE.Vector3(rand(-12, 12), rand(-12, 12), rand(-12, 12)),
           s: new THREE.Vector3(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * rand(0, 1), a[2] + (b[2] - a[2]) * rand(0, 1)), col: srgb(P.cols[i % P.cols.length]), age: 0, life: CHUNK_LIFE * rand(0.8, 1.1), rest: false, floor: p.y - 8, flutter: !!P.flutter });
       }
-      for (let i = 0; i < Math.round(4 * k); i++) {
+      for (let i = 0; i < (thin ? 0 : Math.round(4 * k)); i++) {
         const v = out.clone().multiplyScalar(rand(0.8, 2)).add(_u.set(rand(-0.6, 0.6), rand(0.2, 0.9), rand(-0.6, 0.6)));
         this.smoke.spawn({ pos: at.clone().addScaledVector(out, 0.3), vel: v, drag: 2.2, size: rand(0.35, 0.6) * k, life: rand(1, 1.6), tile: Math.floor(rand(0, 4)), spin: rand(-0.6, 0.6), color: C.puff, alpha: 0.4, grow: 2.4 });
       }

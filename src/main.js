@@ -530,7 +530,10 @@ const CAM_TOP = ROOM_TOP - 0.4; // (the camera, in play)
 // The plane flies at the height of the curtain rod (2.48 m in the room's metres), wall to wall, its run kept
 // short of the beam along the top of the back wall (its underside lower than the plane's top).
 const PLANE_RUN = { alt: 2.48 * ROOM.scale, back: 1.95 * ROOM.scale - 0.4, speed: DROP.speed * ROOM_GROW }; // (as quick a ride over the bigger room)
-const ROOM_SKY = 0.35 * ROOM_GROW; // the drop's fall at this speed (SKY in player/controller.js): about 2 s from the plane, so it's seen
+// The drop's fall at this speed (SKY in player/controller.js): about 4.5 s from the plane spread out, 2.5 s
+// in a full dive, so it's seen and reads as a body falling through the room, not dropping like a stone; the
+// glide across keeps its old reach (ROOM_GLIDE), so you can still steer to anywhere in the room.
+const ROOM_SKY = 0.2 * ROOM_GROW, ROOM_GLIDE = 0.35 * ROOM_GROW;
 // Seen only: nothing stops at them (with the furniture's small parts, named *_detail_* by tools/pack-room.mjs:
 // the TV's vents, ports and cable, the unit's handles and the remote; the sofas, the TV unit and the TV are solid).
 const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)|_detail_|^(sofa_|tv_unit_)|^tv_set_(?!tv_screen)/;
@@ -1057,7 +1060,7 @@ Promise.all([
     floorAt: (x, z, y) => solids?.groundAt(x, z, y) ?? 0, steam: laserSteam,
   });
   viewerHome();
-  ctl = new PlayerController(hero, { bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY });
+  ctl = new PlayerController(hero, { bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE });
   ctl.solids = solids;
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
@@ -1131,7 +1134,7 @@ Promise.all([
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
   makeEnemy = (home, b = BODY) => new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b) }, {
-    solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, nav, scene, skyDrop, gunModel: gun, free: roomFree,
+    solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     lootBoxes: () => lootBoxes,
     makeGrenade: () => grenades.makeMesh(),
     throwGrenade: (e, mesh, vel, from) => grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }),
@@ -2982,10 +2985,8 @@ const SIGHTS = {
   '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 4x
   snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
-  // The scopes from the loot boxes, on the Thompson (t) and the shotgun (sg): the 2x a red dot, 4x and 8x scopes.
+  // The 8x from the loot boxes on the Thompson (its 4x is '4x' above). The shotgun takes no scope.
   t8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'x4', scope: true },
-  sg4: { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true },
-  sg8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'x4', scope: true },
   ring: { zoom: 1.15, sway: 1, sens: 1, kind: 'ring' }, // the shotgun's ring: the pellets' spread
   iron: { zoom: 1.25, sway: 1, sens: 1, kind: 'dot' }, // the pistol's and the laser's glowing dot
   rocket: { zoom: 1.5, sway: 1.2, sens: 0.9, kind: 'rocket' }, // the launcher's range-finder
@@ -2994,11 +2995,11 @@ let sniperZoom = 'snipe4';
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
 const GUN_SIGHT = { shotgun: 'ring', pistol: 'iron', laser: 'iron', rocket: 'rocket' };
-const OPTIC_SIGHT = { tommy: { 4: '4x', 8: 't8' }, shotgun: { 4: 'sg4', 8: 'sg8' } };
+const OPTIC_SIGHT = { tommy: { 4: '4x', 8: 't8' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
   if (g === 'sniper') return mag === 8 ? sniperZoom : 'snipe4';
-  if (OPTIC_SIGHT[g]) return (sight === '4x' && OPTIC_SIGHT[g][mag]) || (g === 'shotgun' ? 'ring' : 'red');
+  if (OPTIC_SIGHT[g]) return (sight === '4x' && OPTIC_SIGHT[g][mag]) || 'red';
   return GUN_SIGHT[g] ?? 'red';
 };
 
@@ -3796,12 +3797,14 @@ function fireFlying(G, aimAt, spread) {
   shotDir.copy(_aimDir);
   shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
   shotDir.normalize();
-  projectiles.spawn(G.flies, muzzlePos, shotDir, { owner: meCb });
+  projectiles.spawn(G.flies, muzzlePos, shotDir, { owner: meCb, thin: ads > 0.5 });
   if (G.flies === 'rocket') {
     // The back-blast: a burst of smoke out of the back of the tube.
     const back = hero.rifle.getObjectByName('back');
-    if (back) { const b = back.getWorldPosition(new THREE.Vector3()); gunFx.smoke.puffs(b, { n: 8, size: 0.35, speed: 2.4, up: 0.3, life: 1.6, color: [0.92, 0.9, 0.86], alpha: 0.65, grow: 3.2, drift: shotDir.clone().multiplyScalar(-2.5) }); }
-    gunFx.smoke.puffs(muzzlePos.clone().addScaledVector(shotDir, 0.3), { n: 4, size: 0.25, speed: 1.2, up: 0.3, life: 1.2, color: [0.95, 0.94, 0.9], alpha: 0.5, grow: 3 });
+    // (aiming down the sight: a thin one and barely any at the muzzle, so the smoke doesn't hide the target)
+    const thin = ads > 0.5;
+    if (back) { const b = back.getWorldPosition(new THREE.Vector3()); gunFx.smoke.puffs(b, { n: thin ? 3 : 8, size: thin ? 0.2 : 0.35, speed: 2.4, up: 0.3, life: thin ? 0.8 : 1.6, color: [0.92, 0.9, 0.86], alpha: thin ? 0.3 : 0.65, grow: 3.2, drift: shotDir.clone().multiplyScalar(-2.5) }); }
+    if (!thin) gunFx.smoke.puffs(muzzlePos.clone().addScaledVector(shotDir, 0.3), { n: 4, size: 0.25, speed: 1.2, up: 0.3, life: 1.2, color: [0.95, 0.94, 0.9], alpha: 0.5, grow: 3 });
   }
   // Online the others see it fly (their copy hurts nobody: the blast is sent when it lands).
   if (online) online.send({ t: 'shot', from: v3(muzzlePos), dir: v3(shotDir), g: G.flies, wall: 0, hit: null, head: false });
@@ -4396,6 +4399,7 @@ function tick(dt, render = true) {
     if (mode !== 'play' || !ctl.input.fire) burstShots = 0;
     effects.update(dt, camera);
     shards.update(dt);
+    gunFx.ads = ads;
     gunFx.update(dt, camera, hero.muzzle);
     laserFx.update(dt, camera);
     scorch.update(dt);

@@ -149,14 +149,14 @@ export function makeNewGun(kind) {
 export const shellMaterials = () => ({ shell: mats().shell, brass: mats().brass });
 export const rocketMaterials = () => ({ ...mats2() , warhead: mats2().gunmetal });
 
-// ---- scopes found in loot boxes (fitted to the Thompson, the shotgun and the sniper) ------------------------
+// ---- scopes found in loot boxes (fitted to the Thompson and the sniper) ------------------------
 // makeScope(mag): 4 or 8 (a tube scope), in the guns' frame: the lens end along +Z, the mount's
 // foot at y = 0, centred along z. Marks: eye (behind it, on its line of sight) and lens (its front glass, for
 // the glint). A coloured band says which it is (SCOPE_COLOUR), the same colour as its glow on the ground.
 export const SCOPE_MAGS = [4, 8];
 export const SCOPE_COLOUR = { 4: 0xa855f7, 8: 0xf5b70a };
 // Which scopes fit which gun (the sniper has its own 4x: an 8x makes it a 4-8x).
-export const SCOPE_FITS = { tommy: [4, 8], shotgun: [4, 8], sniper: [8] };
+export const SCOPE_FITS = { tommy: [4, 8], sniper: [8] }; // (the shotgun takes none: its ring sight only)
 export const scopeFits = (gun, mag) => !!SCOPE_FITS[gun]?.includes(mag);
 const bandMat = {};
 const band = (mag) => (bandMat[mag] ??= new THREE.MeshPhysicalMaterial({ color: SCOPE_COLOUR[mag], roughness: 0.35, clearcoat: 0.6, emissive: SCOPE_COLOUR[mag], emissiveIntensity: 0.25 }));

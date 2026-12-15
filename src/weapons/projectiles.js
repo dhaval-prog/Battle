@@ -42,9 +42,9 @@ export function createProjectiles(opts) {
   const { scene, targets, puff, onBoom } = opts; // (opts.solids read each time: the room may be built later)
   const list = [];
   const _d = new THREE.Vector3(), _n = new THREE.Vector3(), _z = new THREE.Vector3(0, 0, 1);
-  function spawn(kind, from, dir, { owner = null, visual = false } = {}) {
+  function spawn(kind, from, dir, { owner = null, visual = false, thin = false } = {}) {
     const mesh = rocketMesh();
-    const p = { kind, pos: from.clone(), vel: dir.clone().normalize().multiplyScalar(ROCKET.speed), owner, visual, mesh, t: 0, went: 0, trail: 0 };
+    const p = { kind, pos: from.clone(), vel: dir.clone().normalize().multiplyScalar(ROCKET.speed), owner, visual, mesh, t: 0, went: 0, trail: 0, thin };
     mesh.position.copy(from);
     mesh.quaternion.setFromUnitVectors(_z, _d.copy(p.vel).normalize());
     scene.add(mesh);
@@ -75,7 +75,9 @@ export function createProjectiles(opts) {
         p.mesh.userData.flame.scale.setScalar(0.38 + Math.random() * 0.15);
         // the trail: a puff every few centimetres, bigger and slower behind
         p.trail += step;
-        while (p.trail > 0.22) { p.trail -= 0.22; puff?.(_n.copy(p.pos).addScaledVector(_d, -0.3 - p.trail), { n: 1, size: 0.2, speed: 0.15, up: 0.12, life: 2.2, color: TRAIL, spread: 0.03, alpha: 0.7, grow: 4.5 }); }
+        // (thin: fired by you aiming down the sight; a faint, short-lived trail, none in the first 4 m, so it
+        // doesn't hang between you and the target)
+        while (p.trail > 0.22) { p.trail -= 0.22; if (p.thin && p.went < 4) continue; puff?.(_n.copy(p.pos).addScaledVector(_d, -0.3 - p.trail), p.thin ? { n: 1, size: 0.1, speed: 0.1, up: 0.12, life: 0.7, color: TRAIL, spread: 0.02, alpha: 0.22, grow: 2.5 } : { n: 1, size: 0.2, speed: 0.15, up: 0.12, life: 2.2, color: TRAIL, spread: 0.03, alpha: 0.7, grow: 4.5 }); }
         if (p.went > ROCKET.range) { onBoom?.(p.pos.clone(), p); end(p); }
       }
     }

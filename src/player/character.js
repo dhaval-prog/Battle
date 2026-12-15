@@ -212,19 +212,23 @@ const INJ = {
   at: { pouch: 0.16, grab: 0.2, ready: 0.36, jab: 0.4, in: 0.46, out: 0.66, pull: 0.72, toss: 0.75, rifle: 0.8 },
   pouch: new THREE.Vector3(-0.2, -0.4, -0.05), // right hand back to a pouch on the right hip
   pouchPole: new THREE.Vector3(-1, 0, -0.6), // elbow out and back
-  pole: new THREE.Vector3(-1, 0.2, -0.6), // the right elbow while injecting: out and back
-  needle: new THREE.Vector3(0.45, -0.55, -0.7), // the needle's way: down into the front and outside of the right thigh
-  up: new THREE.Vector3(-0.2, 0.75, -0.6), // the vial up and back towards the hip (square to the needle)
-  onLeg: 0.38, // how far down the thigh (hip 0 .. knee 1)
-  legR: 0.08, // the thigh's thickness there if it can't be measured (m, bone to skin)
-  depth: 0.012, // how far the needle goes in
-  back: 0.17, // ready: this far off the skin
+  pole: new THREE.Vector3(-1, -0.45, -0.25), // the right elbow while injecting: out to the right and down
+  // The left forearm held up across the front of the body, palm up, the inside of the forearm turned up to
+  // the needle; the head bowed to watch it.
+  armHand: new THREE.Vector3(-0.03, -0.16, 0.38), // the left wrist: in front of the lower chest, near the middle
+  armPole: new THREE.Vector3(0.8, -0.6, 0.05), // the left elbow: down and out to the left
+  onArm: 0.55, // where on the forearm (elbow 0 .. wrist 1)
+  armR: 0.035, // the forearm's thickness there if it can't be measured (m, bone to skin)
+  toElbow: 0.45, // the needle leans this much back towards the elbow (the injector's body on the wrist side, in reach of the right hand)
+  up: new THREE.Vector3(-0.3, 0.2, 1), // the vial's thumb side: away from the chest (square-ish to the needle)
+  look: 0.3, // rad the neck and the head each bow to look at it
+  flinch: 0.015, // m the forearm gives as the needle goes in
+  depth: 0.008, // how far the needle goes in
+  back: 0.14, // ready: this far off the skin
   gripFingers: new THREE.Vector3(0.35, -0.15, 1), // a hand gripping the handle (injector's frame): fingers forward round it
   gripThumb: new THREE.Vector3(0, 1, 0.1), // thumb up
   wristBack: 0.07, // the wrist this far back from the grip along the fingers
   palmOff: 0.03, // and this far off it, out from the palm
-  leftHand: new THREE.Vector3(0.3, -0.42, 0.04), // left hand down by the side, a little out
-  leftPole: new THREE.Vector3(0.5, 0, -1),
   flick: new THREE.Vector3(-0.8, 0.1, 0.6), // thrown away out to the right and forward
   flickSpeed: 2.2,
   lie: 5, // s the empty injector lies on the floor
@@ -318,7 +322,7 @@ export class Character {
 
     const bone = (n) => this.model.getObjectByName('mixamorig1' + n);
     this.bones = {};
-    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1', 'RightHandThumb1', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) this.bones[n] = bone(n);
+    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'LeftHandThumb1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1', 'RightHandThumb1', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) this.bones[n] = bone(n);
     this._restHead = this._restWorldQuat('Head');
     // Legs: hip, knee, ankle, toe per side, and the knee's rest turn (for lying down).
     this._legs = ['Left', 'Right'].map((s) => {
@@ -1690,17 +1694,17 @@ export class Character {
 
   // ---- injecting (healing) ---------------------------------------------------------------
   // The gun goes on the back; the right hand takes the injector from the pouch on the right hip, holds it
-  // ready over the right thigh, jabs it into the front and outside of the thigh (where real auto-injectors
-  // go, through the trousers) and presses it in (the medicine drains from the vial, with a hiss), pulls it
-  // out and flicks it away (it falls and lies on the floor a while), and the gun comes back to the hands.
-  // The right arm is placed with IK on top of whatever the legs are doing (standing, crouched or walking),
+  // ready while the left forearm comes up across the body, palm up, and the head bows to watch; jabs it
+  // into the inside of the left forearm and presses it in (the forearm gives a little; the medicine drains
+  // from the vial, with a hiss), pulls it out and flicks it away (it falls and lies on the floor a while),
+  // the left arm drops, and the gun comes back to the hands. The arms are placed with IK on top of whatever the legs are doing (standing, crouched or walking),
   // and the hand's turn is set too, so it grips the injector's handle. Targets are in the upper spine's frame
   // (metres: +Y up, +Z out of the chest, +X to the left). Times are fractions of the whole (INJ.at).
   _setupInject() {
     this._band = null;
     this._spent = []; // thrown-away injectors: { mesh, v, spin, t, rest }
     const h = this.bones.RightHand, mid = this.bones.RightHandMiddle1, th = this.bones.RightHandThumb1;
-    if (!h || !mid || !th || !this.bones.RightArm || !this.bones.Spine2 || !this.bones.RightUpLeg || !this.bones.RightLeg) return;
+    if (!h || !mid || !th || !this.bones.RightArm || !this.bones.Spine2 || !this.bones.LeftForeArm || !this.bones.LeftHand) return;
     const inj = makeInjector();
     inj.visible = false;
     this.injector = inj;
@@ -1714,6 +1718,12 @@ export class Character {
     };
     const handB = basis(mid.position, th.position);
     const injB = basis(INJ.gripFingers, INJ.gripThumb);
+    // The left hand's own frame (fingers, thumb, palm: a left hand, so the palm is the other way), to turn it palm up.
+    const lm = this.bones.LeftHandMiddle1, lt = this.bones.LeftHandThumb1;
+    if (lm && lt && this.bones.LeftHand && this.bones.LeftForeArm) {
+      const f = lm.position.clone().normalize(), t = lt.position.clone().addScaledVector(f, -lt.position.dot(f) / f.lengthSq()).normalize();
+      this._injL = new THREE.Matrix4().makeBasis(f, t, new THREE.Vector3().crossVectors(f, t)).transpose(); // (inverse of the rotation)
+    }
     this._inj = {
       rel: new THREE.Quaternion().setFromRotationMatrix(injB.multiply(handB.clone().transpose())), // hand = injector * rel
       fingers: INJ.gripFingers.clone().normalize(),
@@ -1728,7 +1738,7 @@ export class Character {
     this.model.updateMatrixWorld(true);
     spine.attach(this.rifle); // keeps its place; it now moves with the body (already there if on the back)
     this.rifleHand = 'sling';
-    this._band = { t: 0, dur, abortT: -1, hissed: false, legR: null, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
+    this._band = { t: 0, dur, abortT: -1, hissed: false, armR: null, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
     setDose(this.injector, 1);
     this._aura ??= createHealAura(this); // (made the first time it's needed)
   }
@@ -1768,22 +1778,42 @@ export class Character {
     const aborting = b.abortT >= 0;
     const fade = aborting ? 1 - ss(0, 0.3, T - b.abortT) : 1;
 
-    // Left arm: down by the side (off the gun's grip), a little out.
-    const wL = Math.min(ss(0.02 * D, 0.15 * D, T), 1 - ss(at('toss'), at('rifle') + 0.05 * D, T)) * fade;
-    this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, P(INJ.leftHand, _b4), Dir(INJ.leftPole, _b6).normalize(), wL);
+    // Left arm: up across the front of the body, the forearm turned palm up (the inside of the forearm to the
+    // needle), held there through the jab, then down again. It gives a little as the needle goes in.
+    const wL = Math.min(ss(0.02 * D, 0.28 * D, T), 1 - ss(at('pull'), at('rifle') + 0.05 * D, T)) * fade;
+    const inK = ss(at('jab'), at('in'), T) * (1 - ss(at('out'), at('pull'), T)); // 0 ready .. 1 in
+    const armAt = P(_b4.copy(INJ.armHand).setY(INJ.armHand.y - INJ.flinch * inK), _b4);
+    this._armIK(this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, armAt, Dir(INJ.armPole, _b6).normalize(), wL);
+    const elbow = this.bones.LeftForeArm.getWorldPosition(_b2), wristL = this.bones.LeftHand.getWorldPosition(_b3);
+    const along = _bx.subVectors(wristL, elbow).normalize(); // the forearm, elbow to wrist
+    const palmUp = _by.set(0, 1, 0).addScaledVector(along, -along.y).normalize(); // up, square to the forearm
+    if (this._injL && wL > 0.001) { // the hand turned palm up, fingers on along the forearm (the twist spread up the forearm later)
+      _bm.makeBasis(along, _bz.crossVectors(palmUp, along), palmUp).multiply(this._injL);
+      const want = _qe.setFromRotationMatrix(_bm), h = this.bones.LeftHand;
+      h.parent.getWorldQuaternion(_qc);
+      const cur = h.getWorldQuaternion(_qd).slerp(want, wL);
+      h.quaternion.copy(_qc.invert().multiply(cur));
+      h.updateMatrixWorld(true);
+    }
+    // Head and neck bowed to watch the needle go in.
+    const wLook = wL * (1 - ss(at('toss'), at('rifle'), T));
+    if (wLook > 0.001 && this.bones.Neck && this.bones.Head) {
+      const side = Dir(_bt.set(1, 0, 0), _bt).normalize();
+      rotateWorld(this.bones.Neck, _qc.setFromAxisAngle(side, INJ.look * wLook));
+      rotateWorld(this.bones.Head, _qc.setFromAxisAngle(side, INJ.look * wLook));
+    }
 
     // Right hand: down to the pouch, then the injector held up ready, the jab, held in, out, and the flick.
     const wR = Math.min(ss(0.02 * D, at('pouch'), T), 1 - ss(at('toss') + 0.06 * D, at('rifle') + 0.05 * D, T)) * fade;
     const holding = !aborting && T > at('grab') && T < at('toss');
-    // Where the injector is to be (its needle's point and which way it points), in world space.
-    const hip = this.bones.RightUpLeg.getWorldPosition(_b2), knee = this.bones.RightLeg.getWorldPosition(_b3);
-    const thigh = _b5.copy(hip).lerp(knee, INJ.onLeg); // a point on the thigh's bone
-    const dn = Dir(INJ.needle, _b7).normalize(); // the needle's way (into the thigh)
-    b.legR ??= this._skinDepth(thigh, dn) ?? INJ.legR; // (how far out the skin or trousers are that way: measured once)
-    const skin = _b8.copy(thigh).addScaledVector(dn, -b.legR); // the skin there
-    const inK = ss(at('jab'), at('in'), T) * (1 - ss(at('out'), at('pull'), T)); // 0 ready .. 1 in
+    // Where the injector is to be (its needle's point and which way it points), in world space: into the inside
+    // of the left forearm, leaning back towards the elbow.
+    const site = _b5.copy(elbow).lerp(wristL, INJ.onArm); // a point on the forearm's bone
+    const dn = _b7.copy(palmUp).negate().addScaledVector(along, -INJ.toElbow).normalize(); // the needle's way (into the forearm)
+    if (b.armR == null && T > at('ready')) b.armR = this._skinDepth(site, dn) ?? INJ.armR; // (how far out the skin is that way: measured once the arm is up)
+    const skin = _b8.copy(site).addScaledVector(dn, -(b.armR ?? INJ.armR)); // the skin there
     const tip = _b9.copy(skin).addScaledVector(dn, THREE.MathUtils.lerp(-INJ.back, INJ.depth, inK ** 1.6)); // (the jab speeds up)
-    // The injector's turn: needle along dn, the vial up.
+    // The injector's turn: needle along dn, the vial's thumb side away from the chest.
     const up = Dir(INJ.up, _bq).normalize();
     _bm.lookAt(_bz.set(0, 0, 0), _bx.copy(dn).negate(), up); // (lookAt points -Z at the target: flip)
     const R = _qi.setFromRotationMatrix(_bm);
