@@ -2816,10 +2816,11 @@ function placeSkyBtn() {
 // cushions and the left sofa's seat (each up an ascender), and two on the TV unit (one in front of the TV, one
 // past its end).
 const BOX_SPOTS = [
-  [-0.192, -2.232, undefined, 0], [0.309, -1.305], [2.262, -1.342, undefined, 0], [-2.262, -1.056, undefined, 0],
+  [-0.192, -2.232, undefined, 0], [0.309, -1.305], [2.07, -1.42, undefined, 0], [-2.262, -1.056, undefined, 0],
   [-2.232, 2.217], [2.232, 2.217],
   [-1.09, -1.6, 0.6, 0], [-1.893, 0.784, 0.6, Math.PI / 2],
   [2.149, -0.611, 0.75, Math.PI / 2], [2.308, 0.46, 0.75, Math.PI / 2],
+  [2.03, -0.72, 0.2, 0], [2.33, -0.42, 0.45, Math.PI / 2], // (in the TV unit: a lower room, an upper room, in corners off the way through; tools/pack-room.mjs TVB)
 ];
 const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]), ...(snowPeaks?.spots ?? [])];
 function emptyHanded() {

@@ -43,8 +43,8 @@ if (process.argv[2] === '--compress') {
 }
 
 const GROUPS = [['sofa_back', /^sofa_back/], ['sofa_left', /^sofa_left/], ['tv_unit', /^tv_unit/], ['tv_set', /^tv_/], ['remote', /^remote/]];
-// (Left out. Drawers 1 and 3 of the TV unit are taken out: two open compartments at floor level to crouch into.)
-const DROP = /fur_shell|^tv_unit_(screw|smudge|chip)|^tv_unit_drawer(_cavity|_handle)?_[13]$/;
+// (Left out. All four drawers of the TV unit are taken out: its lower level is four open rooms; TVB below.)
+const DROP = /fur_shell|^tv_unit_(screw|smudge|chip)|^tv_unit_drawer(_cavity|_handle)?_[0-3]$/;
 // What stops players and shots at the furniture: plain boxes (room metres: x0 y0 z0 x1 y1 z1), not the detailed
 // meshes. One invisible mesh, collide_furniture (main.js hides it; the furniture's own meshes are only seen).
 // The TV's screen is the one exception: a pane of glass in front of the panel's box (it breaks).
@@ -89,11 +89,7 @@ const COLLIDE = [
   // The sofa along the left wall.
   [-2.353, 0, -1.192 + L, -1.418, 0.273, 1.691 + L], [-2.193, 0.259, -1.006 + L, -1.419, 0.428, 1.505 + L], [-2.361, 0.259, -1.013 + L, -1.945, 0.866, 1.512 + L],
   [-2.38, 0, 1.495 + L, -1.39, 0.597, 1.707 + L], [-2.379, 0, -1.206 + L, -1.391, 0.597, -0.994 + L], [-1.98, 0.428, 0.64 + L, -1.68, 0.859, 1.562 + L],
-  // The TV unit: plinth, bottom, shelf, top, back, the five dividers, the two drawers still shut (0 and 2).
-  [2.01, 0, -1.21, 2.37, 0.05, 0.51], [1.96, 0.05, -1.25, 2.38, 0.075, 0.55], [1.96, 0.287, -1.225, 2.368, 0.313, 0.525],
-  [1.947, 0.47, -1.26, 2.383, 0.5, 0.56], [2.368, 0.055, -1.245, 2.38, 0.495, 0.545],
-  ...[-1.25, -0.806, -0.363, 0.081, 0.525].map((z) => [1.96, 0.075, z, 2.38, 0.47, z + 0.025]),
-  [1.962, 0.075, -1.221, 1.993, 0.288, -0.81], [1.962, 0.075, -0.334, 1.993, 0.288, 0.077],
+  // (The TV unit's boxes: TVB below, with its doors, holes and stairs.)
   // The TV: panel (behind the screen), back housing, stand.
   [2.218, 0.575, -1.075, 2.244, 1.41, 0.375], [2.245, 0.703, -0.785, 2.295, 1.162, 0.085],
   [2.235, 0.505, -0.385, 2.265, 0.575, -0.315], [2.121, 0.5, -0.529, 2.339, 0.512, -0.171],
@@ -104,6 +100,84 @@ const COLLIDE = [
 const TV_UNIT = { shelf: 0.313, top: 0.47, lower: 0.287 - 0.075 };
 const tvLift = (y) => { const T = TV_UNIT; return y <= T.shelf ? y : y <= T.top ? T.shelf + (y - T.shelf) * T.lower / (T.top - T.shelf) : y + T.shelf + T.lower - T.top; };
 for (const b of COLLIDE) if (b[0] >= 1.9) { b[1] = tvLift(b[1]); b[4] = tvLift(b[4]); }
+
+// ---- The TV unit as a building (room metres, after tvLift; about 24.5 game metres to one) ----
+// Four blocks between its five panels (the two ends and three dividers), each two storeys: the lower floor
+// (the bottom board, 1.8 m up in the game), the upper (the shelf, 7.7 m up) and the top (13.6 m, the TV's).
+// - Arched doors (`doors`): one low in each end panel near the back, with steps up to it from the floor
+//   outside (`outside`); one in each divider on each storey, front and middle by turns below and middle and
+//   back by turns above, so the way through zig-zags and no one sees down the whole unit.
+// - In every block two stairs of about 0.2 m steps (like the sofa stairwell's): the lower along the back wall,
+//   up towards -z through a hole in the shelf; the upper along the open front, up the other way (+z) through
+//   a hole in the top board, so you don't come out right over where you went in.
+// - A warm light strip under the shelf and the top in each block, and the inside lit warmer in the baked
+//   colours (`glow`), so it isn't a dark box. The drawers are all gone (DROP): the lower storey is open.
+const TVB = (() => {
+  const floor = 0.075, shelf = [0.287, 0.313], top = [0.525, 0.555], front = 1.96, back = 2.368, T = 0.025;
+  const panels = [-1.25, -0.806, -0.363, 0.081, 0.525]; // each from z to z + T
+  const bays = [0, 1, 2, 3].map((i) => [panels[i] + T, panels[i + 1]]);
+  const W = 0.085, H = 0.12; // a door: 2.1 m wide, 2.95 m to the top of its arch
+  const door = (k, x0, y0) => ({ z0: panels[k], z1: panels[k] + T, x0, x1: x0 + W, y0, h: H });
+  const doors = [
+    door(0, 2.19, floor), door(4, 2.19, floor), // the ends
+    door(1, 2.12, floor), door(2, 1.995, floor), door(3, 2.12, floor), // lower: middle, front, middle
+    door(1, 2.195, shelf[1]), door(2, 2.10, shelf[1]), door(3, 2.195, shelf[1]), // upper: back, middle, back
+  ];
+  const lower = bays.map(([zlo, zhi]) => ({ x0: 2.29, x1: 2.366, z0: zhi - 0.015, z1: zlo + 0.08, y0: floor, y1: shelf[1], n: 29, sides: [-1] }));
+  const upper = bays.map(([zlo, zhi]) => ({ x0: 1.965, x1: 2.045, z0: zlo + 0.02, z1: zhi - 0.08, y0: shelf[1], y1: top[1], n: 30, sides: [-1, 1] }));
+  const outside = [
+    { x0: doors[0].x0, x1: doors[0].x1, z0: panels[0] - 0.095, z1: panels[0], y0: 0, y1: floor, n: 9, sides: [-1, 1] },
+    { x0: doors[1].x0, x1: doors[1].x1, z0: panels[4] + T + 0.095, z1: panels[4] + T, y0: 0, y1: floor, n: 9, sides: [-1, 1] },
+  ];
+  // Holes in the boards (x0 x1 z0 z1, y0 y1 the board; open: the sides with no edge to trim, at the unit's front or back).
+  const holes = [
+    ...bays.map(([zlo]) => ({ x0: 2.288, x1: back, z0: zlo + 0.08, z1: zlo + 0.27, y0: shelf[0], y1: shelf[1], open: ['x1'] })),
+    ...bays.map(([, zhi]) => ({ x0: 1.947, x1: 2.047, z0: zhi - 0.27, z1: zhi - 0.08, y0: top[0], y1: top[1], open: ['x0'] })),
+  ];
+  const strips = bays.flatMap(([zlo, zhi]) => [shelf[0], top[0]].map((y) => ({ y: y - 0.0008, x0: 1.972, x1: 1.979, z0: zlo + 0.012, z1: zhi - 0.012 })));
+  const inside = (v) => v[0] > front - 0.001 && v[0] < back + 0.001 && v[1] > floor - 0.001 && v[1] < top[0] + 0.001 && v[2] > panels[0] + T - 0.001 && v[2] < panels[4] + 0.001;
+  return { floor, shelf, top, front, back, T, panels, bays, doors, lower, upper, outside, holes, strips, inside };
+})();
+// An arched door's outline in its panel (x, y): up the left side, over the arch, down the right (bottom open).
+const ARCH_SEG = 14;
+const archOutline = (d) => {
+  const r = (d.x1 - d.x0) / 2, cx = d.x0 + r, ys = d.y0 + d.h - r, pts = [[d.x0, d.y0], [d.x0, ys]];
+  for (let i = 1; i < ARCH_SEG; i++) { const a = Math.PI - (Math.PI * i) / ARCH_SEG; pts.push([cx + r * Math.cos(a), ys + r * Math.sin(a)]); }
+  pts.push([d.x1, ys], [d.x1, d.y0]);
+  return pts;
+};
+const inArch = (d, x, y, g = 0) => {
+  const r = (d.x1 - d.x0) / 2, cx = d.x0 + r, ys = d.y0 + d.h - r;
+  if (y < d.y0 - g || x < d.x0 - g || x > d.x1 + g) return false;
+  return y <= ys || Math.hypot(x - cx, y - ys) < r + g;
+};
+// Stairs (x0..x1 across; up from z0 at y0 to z1 at y1 in n steps): step i's z span and tread height.
+const stepAt = (s, i) => { const dz = (s.z1 - s.z0) / s.n, a = s.z0 + dz * i, b = a + dz; return { za: Math.min(a, b), zb: Math.max(a, b), y: s.y0 + (s.y1 - s.y0) * (i + 1) / s.n }; };
+// A box less some rectangles in two of its axes (a, b: 0 x, 1 y, 2 z): the solid pieces left, as boxes.
+function boxLess(box, rects, a, b) {
+  const lo = [box[0], box[1], box[2]], hi = [box[3], box[4], box[5]];
+  const cuts = [...new Set([lo[a], hi[a], ...rects.flatMap((r) => [r[0], r[1]]).filter((v) => v > lo[a] && v < hi[a])])].sort((p, q) => p - q);
+  const out = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const m = (cuts[i] + cuts[i + 1]) / 2, over = rects.filter((r) => r[0] < m && r[1] > m).map((r) => [Math.max(lo[b], r[2]), Math.min(hi[b], r[3])]).sort((p, q) => p[0] - q[0]);
+    let y = lo[b];
+    const emit = (y0, y1) => { if (y1 - y0 < 1e-5) return; const l = [...lo], h = [...hi]; l[a] = cuts[i]; h[a] = cuts[i + 1]; l[b] = y0; h[b] = y1; out.push([...l, ...h]); };
+    for (const [p, q] of over) { emit(y, p); y = Math.max(y, q); }
+    emit(y, hi[b]);
+  }
+  return out;
+}
+{
+  const { floor, shelf, top, front, back, T, panels } = TVB;
+  COLLIDE.push([2.01, 0, -1.21, 2.37, 0.05, 0.51], [front, 0.05, panels[0], 2.38, floor, panels[4] + T]); // plinth, bottom
+  COLLIDE.push([back, 0.055, -1.245, 2.38, 0.55, 0.545]); // back
+  const holeRects = (y) => TVB.holes.filter((h) => h.y0 === y).map((h) => [h.x0, h.x1, h.z0, h.z1]);
+  COLLIDE.push(...boxLess([front, shelf[0], panels[0] + T, back, shelf[1], panels[4]], holeRects(shelf[0]), 0, 2));
+  COLLIDE.push(...boxLess([1.947, top[0], -1.26, 2.383, top[1], 0.56], holeRects(top[0]), 0, 2));
+  // (a door's opening in the collision: up to a little into its arch, so a head never catches its corners)
+  for (const z of panels) COLLIDE.push(...boxLess([front, floor, z, 2.38, top[0], z + T], TVB.doors.filter((d) => d.z0 === z).map((d) => [d.x0, d.x1, d.y0, d.y0 + d.h - 0.4 * (d.x1 - d.x0) / 2]), 0, 1));
+  for (const s of [...TVB.lower, ...TVB.upper, ...TVB.outside]) for (let i = 0; i < s.n; i++) { const st = stepAt(s, i); COLLIDE.push([s.x0, s.y0, st.za, s.x1, st.y, st.zb]); }
+}
 const DETAIL = /^tv_(vent|port|led|cable)|^tv_unit_(cable_|drawer_handle|contact_shadow)|^remote/; // seen only
 const SIMPLIFY = { sofa: { ratio: 0.08, error: 0.004 }, tv: { ratio: 0.15, error: 0.002 } };
 const SPLIT = { sofa_back: 0.25, sofa_left: 0.25, tv_unit: 0.12, tv_set: 0.2, remote: 1 }; // longest edge, m
@@ -207,6 +281,64 @@ for (const n of furnitureNodes) n.dispose();
   }
   parts.push(walls, treads);
 }
+// The TV unit's building (TVB): the doors' frames (a reveal across the panel's thickness along the arch and a
+// trim round it on both faces, over the cut's jagged edge), the board holes' frames, the stairs (treads,
+// risers, the open sides), and the light strips.
+const TVQ = (() => {
+  const mk = (mat) => ({ group: 'tv_unit', mat, detail: false, pos: [], nrm: [], uv: [], idx: [] });
+  const side = mk('tv_unit_wood_side'), topw = mk('tv_unit_wood_top'), led = { ...mk('tv_unit_led'), detail: true };
+  const quad = (part, a, b, c, d, n) => {
+    const o = part.pos.length, ax = Math.abs(n[0]) > 0.5 ? [2, 1] : Math.abs(n[1]) > 0.5 ? [0, 2] : [0, 1];
+    for (const v of [a, b, c, d]) { part.pos.push(v); part.nrm.push(n); part.uv.push([v[ax[0]] * 4, v[ax[1]] * 4]); }
+    const e1 = b.map((v, i) => v - a[i]), e2 = c.map((v, i) => v - a[i]);
+    const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] >= 0) part.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+    else part.idx.push(o, o + 2, o + 1, o, o + 3, o + 2);
+  };
+  const TRIM = 0.011, LIFT = 0.0007;
+  for (const d of TVB.doors) {
+    const pts = archOutline(d), r = (d.x1 - d.x0) / 2, cx = d.x0 + r, ys = d.y0 + d.h - r;
+    const out = ([x, y]) => (y <= ys + 1e-6 ? [Math.sign(x - cx), 0] : (() => { const l = Math.hypot(x - cx, y - ys); return [(x - cx) / l, (y - ys) / l]; })());
+    const za = d.z0 - LIFT, zb = d.z1 + LIFT;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [p, q] = [pts[i], pts[i + 1]], op = out(p), oq = out(q), m = [-(op[0] + oq[0]) / 2, -(op[1] + oq[1]) / 2], ml = Math.hypot(...m) || 1;
+      quad(side, [p[0], p[1], za], [q[0], q[1], za], [q[0], q[1], zb], [p[0], p[1], zb], [m[0] / ml, m[1] / ml, 0]); // reveal (facing into the opening)
+      for (const [z, nz] of [[za, -1], [zb, 1]]) // trim, on both faces
+        quad(side, [p[0], p[1], z], [q[0], q[1], z], [q[0] + oq[0] * TRIM, q[1] + oq[1] * TRIM, z], [p[0] + op[0] * TRIM, p[1] + op[1] * TRIM, z], [0, 0, nz]);
+    }
+  }
+  for (const h of TVB.holes) {
+    const edges = [['x0', [h.x0, h.z0], [h.x0, h.z1], [1, 0]], ['x1', [h.x1, h.z1], [h.x1, h.z0], [-1, 0]], ['z0', [h.x1, h.z0], [h.x0, h.z0], [0, 1]], ['z1', [h.x0, h.z1], [h.x1, h.z1], [0, -1]]];
+    const ya = h.y0 - LIFT, yb = h.y1 + LIFT;
+    for (const [k, p, q, n] of edges) {
+      if (h.open.includes(k)) continue;
+      quad(side, [p[0], ya, p[1]], [q[0], ya, q[1]], [q[0], yb, q[1]], [p[0], yb, p[1]], [n[0], 0, n[1]]);
+      const o = [-n[0] * TRIM, -n[1] * TRIM];
+      for (const [y, ny] of [[ya, -1], [yb, 1]]) quad(side, [p[0], y, p[1]], [q[0], y, q[1]], [q[0] + o[0], y, q[1] + o[1]], [p[0] + o[0], y, p[1] + o[1]], [0, ny, 0]);
+    }
+  }
+  for (const s of [...TVB.lower, ...TVB.upper, ...TVB.outside]) {
+    const up = Math.sign(s.z1 - s.z0); // (the way up the stairs, along z)
+    for (let i = 0; i < s.n; i++) {
+      const st = stepAt(s, i), yPrev = i ? stepAt(s, i - 1).y : s.y0, zFront = up > 0 ? st.za : st.zb, zBack = up > 0 ? st.zb : st.za;
+      quad(side, [s.x0, yPrev, zFront], [s.x1, yPrev, zFront], [s.x1, st.y, zFront], [s.x0, st.y, zFront], [0, 0, -up]); // riser
+      quad(topw, [s.x0, st.y, zFront], [s.x1, st.y, zFront], [s.x1, st.y, zBack], [s.x0, st.y, zBack], [0, 1, 0]); // tread
+      for (const sd of s.sides) { const x = sd < 0 ? s.x0 : s.x1; quad(side, [x, s.y0, st.za], [x, s.y0, st.zb], [x, st.y, st.zb], [x, st.y, st.za], [sd, 0, 0]); }
+    }
+  }
+  for (const l of TVB.strips) quad(led, [l.x0, l.y, l.z0], [l.x1, l.y, l.z0], [l.x1, l.y, l.z1], [l.x0, l.y, l.z1], [0, -1, 0]);
+  side.lifted = topw.lifted = led.lifted = true;
+  parts.push(side, topw, led);
+  return { side, topw };
+})();
+// The TV unit's own faces in a door or a board hole (grown a little: the trim covers the jagged edge).
+const CUT_G = 0.004;
+const inTvCut = ([x, y, z]) =>
+  TVB.doors.some((d) => z > d.z0 - 0.002 && z < d.z1 + 0.002 && inArch(d, x, y, CUT_G)) ||
+  TVB.holes.some((h) => y > h.y0 - 0.002 && y < h.y1 + 0.002 && x > h.x0 - CUT_G - (h.open.includes('x0') ? 0.02 : 0) && x < h.x1 + CUT_G && z > h.z0 - CUT_G && z < h.z1 + CUT_G);
+const nearTvCut = ([x, y, z]) =>
+  TVB.doors.some((d) => z > d.z0 - 0.01 && z < d.z1 + 0.01 && x > d.x0 - 0.025 && x < d.x1 + 0.025 && y > d.y0 - 0.025 && y < d.y0 + d.h + 0.025) ||
+  TVB.holes.some((h) => y > h.y0 - 0.01 && y < h.y1 + 0.01 && x > h.x0 - 0.025 && x < h.x1 + 0.025 && z > h.z0 - 0.025 && z < h.z1 + 0.025);
 // Inside the torn holes (front and seat), a little in from the stairwell's sides so the cut fabric's ragged
 // edge hangs over them: ragged by a mix of waves of the position (0 to about 0.035 m in).
 const rag = (a, b) => 0.006 + 0.012 * (1 + Math.sin(a * 97 + b * 31)) / 2 + 0.017 * (1 + Math.sin(a * 41 - b * 73 + 1.3)) / 2;
@@ -256,8 +388,21 @@ function split(part, L) {
     if (!any) break;
   }
 }
-for (const p of parts) if (p.group === 'tv_unit' || p.group === 'tv_set' || p.group === 'remote') for (const v of p.pos) v[1] = tvLift(v[1]);
-for (const p of parts) if (!p.detail) split(p, p.group !== 'sofa_back' ? SPLIT[p.group] : /^tv_unit/.test(p.mat) ? STAIR.wood : (m) => (nearStair(m) ? STAIR.fine : SPLIT.sofa_back));
+for (const p of parts) if ((p.group === 'tv_unit' || p.group === 'tv_set' || p.group === 'remote') && !p.lifted) for (const v of p.pos) v[1] = tvLift(v[1]); // (TVQ's are made lifted)
+for (const p of parts) if (!p.detail && p !== TVQ.side && p !== TVQ.topw) split(p, p.group === 'tv_unit' ? (m) => (nearTvCut(m) ? 0.008 : SPLIT.tv_unit) : p.group !== 'sofa_back' ? SPLIT[p.group] : /^tv_unit/.test(p.mat) ? STAIR.wood : (m) => (nearStair(m) ? STAIR.fine : SPLIT.sofa_back));
+// The TV unit's doors and holes: its own faces there go (not the frames and stairs made for them).
+{
+  let n = 0;
+  for (const p of parts) if (p.group === 'tv_unit' && !p.detail && p !== TVQ.side && p !== TVQ.topw) {
+    const keep = [];
+    for (let i = 0; i < p.idx.length; i += 3) {
+      const [a, b, c] = [p.idx[i], p.idx[i + 1], p.idx[i + 2]].map((k) => p.pos[k]);
+      if (!inTvCut([0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3))) keep.push(p.idx[i], p.idx[i + 1], p.idx[i + 2]); else n++;
+    }
+    p.idx = keep;
+  }
+  console.log('tv unit: cut', n, 'faces for', TVB.doors.length, 'doors and', TVB.holes.length, 'holes');
+}
 // The torn holes: the back sofa's fabric faces inside them go.
 let cutFaces = 0;
 for (const p of parts) if (p.group === 'sofa_back' && p.mat === 'sofa_fabric') {
@@ -401,6 +546,8 @@ for (const p of parts) {
   p.col = p.pos.map((v, i) => {
     if (/contact_shadow/.test(p.mat)) return [1, 1, 1];
     const s = p.detail && !/^remote/.test(p.group) ? 1 : ao(v, p.nrm[i], i);
+    // (inside the TV unit: lit warm by its light strips, TVB)
+    if (p.group === 'tv_unit' && !p.detail && TVB.inside(v)) return base.map((c, k) => c * (s * 0.45 + 0.55 * [1, 0.86, 0.66][k]));
     return base.map((c) => c * s);
   });
   nv += p.pos.length;
@@ -426,6 +573,7 @@ scr.setBaseColorTexture(doc.createTexture('tv_screen').setImage(png('screen')).s
 scr.setExtension('KHR_materials_clearcoat', null);
 doc.createMaterial('sofa_foam').setBaseColorFactor([0.06, 0.052, 0.04, 1]).setRoughnessFactor(0.95).setMetallicFactor(0).setDoubleSided(true);
 doc.createMaterial('sofa_thread').setBaseColorFactor([0.1, 0.1, 0.105, 1]).setRoughnessFactor(0.9).setMetallicFactor(0).setDoubleSided(true);
+doc.createMaterial('tv_unit_led').setBaseColorFactor([1, 0.9, 0.7, 1]).setEmissiveFactor([1, 0.78, 0.5]).setRoughnessFactor(0.6).setMetallicFactor(0);
 const remote = doc.createMaterial('remote').setBaseColorFactor([1, 1, 1, 1]).setRoughnessFactor(0.45).setMetallicFactor(0);
 // The screen's picture across it, seen from the room (it faces -x; right is +z, the top is up).
 for (const p of parts) if (p.mat === 'tv_screen') {
