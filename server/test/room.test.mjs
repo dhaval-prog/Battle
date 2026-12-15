@@ -228,6 +228,19 @@ test('room: what a player wears is checked and shared in the snapshot', () => {
   assert.deepEqual(r.snapshot().pl[0].slice(13, 15), ['helmet8', null]);
 });
 
+test('room: the scope on a player\'s gun is checked and shared in the snapshot', () => {
+  const r = room(), { player: p } = r.join();
+  const s0 = [p.pos[0] + 1, 0, p.pos[2]];
+  r.receive(p.id, st(s0, { o: 8 }));
+  assert.equal(r.snapshot().pl[0][16], 8);
+  r.tick(50);
+  r.receive(p.id, st(s0, { o: 3 })); // (no such scope)
+  assert.equal(r.snapshot().pl[0][16], 0);
+  r.tick(50);
+  r.receive(p.id, st(s0, {}));
+  assert.equal(r.snapshot().pl[0][16], 0);
+});
+
 test('match: the owner Ready starts it (2+ players), kills count, it ends on time or when one is left', () => {
   const r = room();
   const a = r.join('Ann', 'cyborg', 'time').player;

@@ -92,7 +92,7 @@ GUN.sniper = () => { const M = mats(), G = new THREE.Group();
   const brl = add(G, Cy(0.013, 0.66, 24, 0.0165), M.blued, [0, 0.048, 0.54], X90);
   add(G, Bx(0.034, 0.03, 0.075), M.steel, [0, 0.048, 0.905]); for (let i = 0; i < 3; i++) for (const s of [-1, 1]) add(G, Bx(0.002, 0.016, 0.01), M.dark, [s * 0.0172, 0.048, 0.88 + i * 0.022]);
   add(G, Cy(0.0155, 0.28), M.blued, [0, 0.118, 0.08], X90);
-  add(G, lathe([[0.0155, 0], [0.027, 0.06], [0.027, 0.08], [0.024, 0.085]]), M.blued, [0, 0.118, 0.17]);
+  add(G, lathe([[0.0155, 0], [0.027, 0.06], [0.027, 0.08], [0.024, 0.085]]), M.blued, [0, 0.118, 0.17]).name = 'bell'; // (grown, with a gold band, when an 8x is fitted: fitSniper8)
   add(G, lathe([[0.016, 0], [0.022, 0.03], [0.022, 0.065], [0.02, 0.07]]), M.rubber, [0, 0.118, -0.13]);
   add(G, Cy(0.012, 0.03), M.alu, [0, 0.145, 0.08]); add(G, Cy(0.012, 0.03), M.alu, [0.03, 0.118, 0.08], [0, 0, Math.PI / 2]);
   for (const z of [0.0, 0.15]) { add(G, new THREE.TorusGeometry(0.018, 0.004, 8, 20), M.blued, [0, 0.118, z]); add(G, Bx(0.02, 0.05, 0.015), M.blued, [0, 0.085, z]); }
@@ -189,3 +189,50 @@ export function setBands(b, at, parent) {
 export const stoneMaterial = () => mats().stone;
 export const shellMaterials = () => ({ shell: mats().shell, brass: mats().brass });
 export const rocketMaterials = () => ({ ...mats2() , warhead: mats2().gunmetal });
+
+// ---- scopes found in loot boxes (fitted to the Thompson, the shotgun and the sniper) ------------------------
+// makeScope(mag): 2 (a holo sight), 4 or 8 (a tube scope), in the guns' frame: the lens end along +Z, the mount's
+// foot at y = 0, centred along z. Marks: eye (behind it, on its line of sight) and lens (its front glass, for
+// the glint). A coloured band says which it is (SCOPE_COLOUR), the same colour as its glow on the ground.
+export const SCOPE_MAGS = [2, 4, 8];
+export const SCOPE_COLOUR = { 2: 0x2ec4b6, 4: 0xa855f7, 8: 0xf5b70a };
+// Which scopes fit which gun (the sniper has its own 4x: an 8x makes it a 4-8x).
+export const SCOPE_FITS = { tommy: [2, 4, 8], shotgun: [2, 4, 8], sniper: [8] };
+export const scopeFits = (gun, mag) => !!SCOPE_FITS[gun]?.includes(mag);
+const bandMat = {};
+const band = (mag) => (bandMat[mag] ??= new THREE.MeshPhysicalMaterial({ color: SCOPE_COLOUR[mag], roughness: 0.35, clearcoat: 0.6, emissive: SCOPE_COLOUR[mag], emissiveIntensity: 0.25 }));
+export function makeScope(mag) {
+  const M = mats2(), G = new THREE.Group();
+  G.name = 'scope' + mag;
+  if (mag === 2) {
+    add(G, Bx(0.03, 0.008, 0.075), M.blackMatte, [0, 0.004, 0]); // the foot on the rail
+    add(G, Bx(0.032, 0.02, 0.042), M.black, [0, 0.018, -0.014]); // the housing (battery, emitter)
+    add(G, Bx(0.0325, 0.006, 0.02), band(mag), [0, 0.018, -0.03]);
+    for (const s of [-1, 1]) add(G, Bx(0.0045, 0.042, 0.014), M.black, [s * 0.0165, 0.029, 0.021]); // the hood round the glass
+    add(G, Bx(0.037, 0.005, 0.016), M.black, [0, 0.051, 0.021]);
+    const glass = add(G, new THREE.PlaneGeometry(0.028, 0.036), new THREE.MeshPhysicalMaterial({ color: 0x8fd9ff, transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0.2, depthWrite: false, side: THREE.DoubleSide }), [0, 0.031, 0.021]);
+    glass.castShadow = false;
+    mark(G, 'eye', [0, 0.031, -0.19]); mark(G, 'lens', [0, 0.031, 0.03]); // (the red dot itself is drawn over the view: main.js #sight)
+    return G;
+  }
+  const L = mag === 8 ? 0.2 : 0.15, h = 0.036, ro = mag === 8 ? 0.027 : 0.021;
+  add(G, Cy(0.0135, L * 0.62, 28), M.black, [0, h, 0], X90); // the tube
+  add(G, lathe([[0.0135, 0], [ro, L * 0.18], [ro, L * 0.26], [ro - 0.002, L * 0.27]]), M.black, [0, h, L * 0.3]); // the objective bell
+  add(G, lathe([[0.0135, 0], [0.017, -L * 0.12], [0.017, -L * 0.2], [0.0155, -L * 0.21]]), M.blackMatte, [0, h, -L * 0.3]); // the eyepiece
+  add(G, Cy(0.0145, 0.014, 28), band(mag), [0, h, -L * 0.36], X90); // its colour band
+  add(G, Cy(0.008, 0.012), M.gunmetal, [0, h + 0.017, 0.0]); add(G, Cy(0.008, 0.012), M.gunmetal, [0.017, h, 0.0], [0, 0, Math.PI / 2]); // turrets
+  for (const z of [-L * 0.18, L * 0.18]) { add(G, new THREE.TorusGeometry(0.015, 0.0035, 8, 20), M.black, [0, h, z]); add(G, Bx(0.016, h - 0.006, 0.012), M.black, [0, (h - 0.006) / 2, z]); }
+  add(G, Bx(0.022, 0.005, L * 0.55), M.blackMatte, [0, 0.0025, 0]); // the base along the rail
+  add(G, new THREE.CircleGeometry(ro - 0.003, 32), M.lens, [0, h, L * 0.57 + 0.001]);
+  add(G, new THREE.CircleGeometry(0.0145, 24), M.lens, [0, h, -L * 0.51 - 0.001], [0, Math.PI, 0]);
+  mark(G, 'eye', [0, h, -L * 0.51 - 0.05]); mark(G, 'lens', [0, h, L * 0.58]);
+  return G;
+}
+// The sniper's own scope made a 4-8x (an 8x scope found: on = true): its objective grows, a gold band on the tube.
+export function fitSniper8(gun, on) {
+  const bell = gun.getObjectByName('bell');
+  if (bell) { bell.scale.set(on ? 1.25 : 1, on ? 1.25 : 1, on ? 1.3 : 1); }
+  let b = gun.getObjectByName('band8');
+  if (on && !b) { b = add(gun.getObjectByName('body') ?? gun, Cy(0.0168, 0.02, 28), band(8), [0, 0.118, -0.06], X90); b.name = 'band8'; }
+  if (b) b.visible = on;
+}

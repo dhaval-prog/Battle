@@ -146,11 +146,27 @@ The pose is made in code (`Character._hangPose`, `HANG_POSE`, `HANG_HANDS`; each
 Built in code (`src/world/newGuns.js`: canvas textures for the wood grain, metal and paint; glossy black and wood, and olive with a yellow band), found in loot boxes and taking a gun slot like the others. Their numbers are `GUN` in `src/net/protocol.js` (the server uses the same), their rounds `GUN_AMMO` in `src/player/vitals.js`.
 
 - **Shotgun** (epic, purple): a pump shotgun, 8 pellets a shot in a cone, 11 damage each (head 2.2x), nothing past 26 m. A big cloud of muzzle smoke, pellet holes and dust in a spread where they land, then the pump: its sound and a red shell thrown out of the side. 6 shells, 24 spare; a reload pushes in shells one at a time and racks the pump.
-- **Sniper rifle** (legendary, gold): a bolt-action rifle with a 4x scope (its own: the sight button doesn't change it). One round, 75 damage, every 1.25 s; dead on through the scope and wild from the hip. Every round draws a long white streak; a hit shows a bigger, slower hit marker with a deeper tick. The bolt is worked after each shot (up, the case out, down). 5 rounds, 20 spare.
+- **Sniper rifle** (legendary, gold): a bolt-action rifle with a 4x scope of its own (with an 8x scope found it becomes a 4-8x: the sight button changes the power). One round, 75 damage, every 1.25 s; dead on through the scope and wild from the hip. Every round draws a long white streak; a hit shows a bigger, slower hit marker with a deeper tick. The bolt is worked after each shot (up, the case out, down). 5 rounds, 20 spare.
 - **Rocket launcher** (legendary, gold): held on the right shoulder, both hands on its grips (`src/weapons/heldPose.js`). Its rocket flies straight at 26 m/s with its motor glowing and a thick smoke trail, and goes off on the first thing it meets (a wall, the floor, a person) or after 150 m (`src/weapons/projectiles.js`). The blast is the grenade's (explosion, scorch, broken furniture, the same damage by distance; your own rocket can hurt you) with a camera shake by distance. A back-blast of smoke comes out of the tube. One rocket loaded (its warhead shows in the tube while loaded), 4 spare; the reload tips the tube down and the left hand pushes a new rocket in.
 - **Slingshot** (uncommon, green): held out in the left fist, the right hand at the cheek holding the stone in the pouch. Fire lets go: the bands snap forward and the stone flies in an arc (gravity); the right hand then takes a new stone and draws back again (`SLING` in `src/weapons/heldPose.js`). Aimed a little high for the drop over the distance to the aim point (up to 45 m). 34 damage a stone, quiet, no smoke. 10 stones, 30 spare.
 
 Online, the shotgun's pellets are each a shot message (the server checks each within 26 m), the sniper's is one. The rocket and the stone are seen flying by the other players (their copy hurts nobody); a rocket's blast is sent as `{ t: 'rocket', at }` (the server hurts everyone near, as a grenade, no faster than the launcher fires), and a stone's hit as a late shot (`late: 1`) from where you are to where it hit. **The multiplayer server needs deploying again for these guns.**
+
+### Sights and scopes
+
+Aiming puts the view at the gun's own sight, centred, with a smooth zoom and a soft blurred edge (`SIGHTS` in `src/main.js`, drawn flat over the view by `#sight` in `index.html` and `src/styles.css`: no second render of the scene through a lens, so it stays fast on phones). Each gun has its own sight: the shotgun a ring the size of its spread, the sniper a thin cross with range dots (Shift holds the breath for 3 s), the rocket launcher a range-finder sized to the blast that turns red when the blast would reach you, the slingshot a dotted arc to where the stone will land, the pistol and the energy cannon a glowing dot, the Thompson its red dot.
+
+Scopes are loot (`src/world/newGuns.js` makeScope; `SCOPE_ITEMS` in `src/world/gearDrops.js`): most loot boxes hold one, a 2x sight (teal), a 4x scope (purple) or an 8x scope (gold), glowing in its colour on the ground. Picked up, it goes onto the gun in the hands if it suits it, else the other gun, else it's carried spare until a gun that suits it is picked up; one it replaces goes down at your feet, and a gun put down takes its scope with it.
+
+| Scope | Thompson | Shotgun | Sniper rifle |
+|---|---|---|---|
+| 2x | 2x red dot on the rail | 2x sight on the barrel | - |
+| 4x | 4x scope on the rail | 4x scope | (has its own) |
+| 8x | 8x scope on the rail | 8x scope | its scope becomes 4-8x |
+
+The gun model shows the scope fitted, the gun panel and slot show it as a badge ("8×") and the pick-up card says so ("SNIPER RIFLE · 8×"). The sight button changes between the gun's own sight and its scope (the sniper's 4x and 8x). Online the others see the scope on your gun (`o` in the state; the server checks it is 2, 4 or 8).
+
+Look and feel: someone over 20 m off aiming a sniper rifle (or a 4x or 8x) your way shows a glint off the front lens; the scope's dark edge lags a little behind turning and moving; the reticle kicks up on each shot and settles back (the sniper's in about 0.5 s, with a wider spread until it has); the reticle flashes white on a hit and red on a kill; a click aiming in, a softer one aiming out, a lens squeak changing power.
 
 ### Gun feel and footprints
 

@@ -161,6 +161,9 @@ export function createHud() {
           const a = gun ? v.ammo('s' + i, g) : null;
           text(`[data-ammo="${i}"]`, a ? String(a.mag + a.reserve) : '');
           el.classList.toggle('sel', gun && s.inv.hand === i);
+          // Its scope (a loot box's 2x / 4x / 8x): a badge in the scope's colour.
+          const o = gun ? s.inv.optics?.[i] ?? 0 : 0;
+          if (el.dataset.optic !== String(o)) { el.dataset.optic = String(o); const b = el.querySelector('.optic'); if (b) b.textContent = o ? `${o}×` : ''; }
           el.classList.toggle('gone', !g);
           // The jetpack in this slot: its picture and fuel.
           el.classList.toggle('jet', jet);

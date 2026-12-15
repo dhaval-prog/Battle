@@ -177,7 +177,8 @@ export function createHudPro(g) {
       // ammo over the gun's outline
       const gun = hero.rifle?.userData.gun, armed = hero.armed && !hero.holstered && !hero.rifleGone;
       set('armed', out.ammo, (e, x) => { e.style.visibility = x ? 'visible' : 'hidden'; }, !!armed);
-      set('gun', out.gun, (e, x) => { e.innerHTML = ICON[x] ? `<img src="${ICON[x]}" alt="">` : ''; }, armed ? gun : '');
+      const mag = armed ? hero.rifle.userData.opticMag ?? 0 : 0; // (its scope: a badge on the picture)
+      set('gun', out.gun, (e, x) => { const [k, m] = x.split(':'); e.innerHTML = ICON[k] ? `<img src="${ICON[k]}" alt="">${+m ? `<b class="opt" data-m="${m}">${m}×</b>` : ''}` : ''; }, armed ? `${gun}:${mag}` : '');
       text('mag', out.mag, String(v.mag));
       text('res', out.res, `/${v.reserve}`);
       set('magLow', out.num, (e, x) => e.classList.toggle('low', x), v.mag <= Math.max(3, (v.magSize ?? 30) * 0.2));

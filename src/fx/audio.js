@@ -112,6 +112,11 @@ function buildGraph() {
   // Coming down from a jump or a fall.
   buffers.land = [0, 1, 2].map((i) => make(0.5, (d, sr) => landHit(d, sr, i)));
   buffers.huff = [0, 1].map((i) => make(0.3, (d, sr) => huff(d, sr, i)));
+  // Sights: raised to the eye (a crisp click and the cloth), lowered (softer), and a scope's zoom ring turned
+  // (a short rubbery squeak).
+  buffers.aimIn = make(0.18, (d, sr) => { metal(d, sr, [[0, 0.8, 2700], [0.012, 0.5, 1600]], 140); hiss(d, sr, 0, 0.1, 0.18, 1200); });
+  buffers.aimOut = make(0.15, (d, sr) => { metal(d, sr, [[0, 0.45, 1900]], 120); hiss(d, sr, 0, 0.08, 0.12, 900); });
+  buffers.squeak = [0, 1].map((i) => make(0.22, (d, sr) => lensSqueak(d, sr, i)));
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
   // Walking and crawling: the surface alone (soft). Running: the boot with the cloth and gear (foleyStep).
   // Sprinting: the same, heavier and quicker, the gear jumping more.
@@ -559,6 +564,18 @@ function gearRattle(d, sr, variant) {
     lp += (n - lp) * 0.08;
     for (const c of bits) { const k = knockAt(c, t); v += k + lp * Math.abs(k) * 2; }
     d[i] = v;
+  }
+}
+// A scope's zoom ring turning: rubber dragging on metal, a stick-slip squeak gliding up in pitch.
+function lensSqueak(d, sr, variant) {
+  let seed = 41 + variant * 13, ph = 0, g = 0;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, u = t / 0.2, f = (1300 + variant * 180) + 700 * u + 90 * Math.sin(t * 2 * Math.PI * 38);
+    ph += (2 * Math.PI * f) / sr;
+    g += ((rnd() < 0.002 ? 0.3 : 1) - g) * 0.02; // (the grip catching and slipping)
+    const env = Math.min(1, t / 0.01) * Math.max(0, 1 - u) ** 1.5;
+    d[i] = (Math.sin(ph) * 0.6 + Math.sin(ph * 2.01) * 0.25 + (rnd() * 2 - 1) * 0.08) * env * g * 0.5;
   }
 }
 // A breath pushed out as the body lands (a short, low, breathy "hff").
