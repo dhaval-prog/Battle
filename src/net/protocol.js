@@ -73,7 +73,7 @@ export const GUN = {
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };
 // The body for shots: an upright cylinder (prone: wider and low).
 export const BODY = { radius: 0.3, proneRadius: 0.45, height: [1.78, 1.25, 0.5], head: 0.86 };
-// Movement checks: no faster than this across the ground (the sprint is 7.6 m/s, SPEED.sprint in
+// Movement checks: no faster than this across the ground (the sprint is 6.6 m/s, SPEED.sprint in
 // player/locomotion.js, and a sprint jump keeps it through the air; the rest, about a third more, is slack for
 // network jitter), and a jump or fall may move this much more in one message.
 export const MOVE = { speed: 10.5, slack: 1.5 };

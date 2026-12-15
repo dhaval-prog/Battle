@@ -47,7 +47,28 @@ function placeAt(gun, body, world) {
 function eyeAt(gun, world) { gun.userData.eye = gun.worldToLocal(world.clone()); }
 
 // The launcher on the shoulder: S, the point of the gun (its frame) that rests on the shoulder.
-const ROCKET = { S: new THREE.Vector3(0.0, 0.055, -0.12), up: 0.075 };
+// turn: the share of the gap between where the chest faces and the aim that the chest turns (Spine1, Spine2),
+// so with the aim off to one side (looking round before the legs follow) the shoulders square to it and the
+// tube stays on the right shoulder in front of the body, not swung across the face pulling the right arm with
+// it. grip: how the right hand holds the pistol grip (gun frame: x right, y up, z forward): fingers forward and
+// down round it, the palm against its left side, the thumb up.
+const ROCKET = { S: new THREE.Vector3(0.0, 0.055, -0.12), up: 0.075, turn: [0.45, 0.45], maxTurn: 1.2, gripFingers: new THREE.Vector3(-0.15, -0.75, 0.65), gripPalm: new THREE.Vector3(-1, 0, 0) };
+const SPINES = ['Spine1', 'Spine2'];
+function turnWorld(bone, q) {
+  bone.parent.getWorldQuaternion(_q2);
+  const inv = _q2.clone().invert();
+  bone.quaternion.premultiply(inv.multiply(q).multiply(_q2));
+  bone.updateMatrixWorld(true);
+}
+// A right hand's bone-local frame (fingers, thumb, palm), inverted: hand world turn = wanted frame * this.
+function handFrame(c) {
+  if (c._rkHand !== undefined) return c._rkHand;
+  const m = c.bones.RightHandMiddle1, t = c.bones.RightHandThumb1;
+  if (!m || !t) return (c._rkHand = null);
+  const f = m.position.clone().normalize(), th = t.position.clone().addScaledVector(f, -t.position.dot(f) / f.lengthSq()).normalize();
+  const n = new THREE.Vector3().crossVectors(f, th).negate(); // (the palm's way, a right hand)
+  return (c._rkHand = new THREE.Matrix4().makeBasis(f, th, n).transpose());
+}
 
 export function heldPose(c, dt) {
   const gun = c.rifle, kind = gun?.userData.gun;
@@ -67,6 +88,14 @@ export function heldPose(c, dt) {
   const reload = c.heldReload ?? null;
   if (kind === 'rocket') {
     const p = reload ?? 0, tip = bump(p, 0.05, 0.3, 0.9);
+    // The chest turned toward the aim (about the world's up).
+    if (B.Spine2) {
+      const chest = _a.set(0, 0, 1).transformDirection(B.Spine2.matrixWorld);
+      let d = Math.atan2(_f.x, _f.z) - Math.atan2(chest.x, chest.z);
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      d = Math.max(-ROCKET.maxTurn, Math.min(ROCKET.maxTurn, d)) * (1 - 0.7 * tip);
+      if (Math.abs(d) > 0.01) SPINES.forEach((n, i) => { if (B[n]) turnWorld(B[n], _q.setFromAxisAngle(_up, d * ROCKET.turn[i])); });
+    }
     // Reloading: the tube comes off the shoulder, its mouth down and toward the left hand.
     const f = _a.copy(_f).applyAxisAngle(_r, -0.75 * tip).normalize();
     const r = _b.crossVectors(f, _up).normalize(), u = _c.crossVectors(r, f).normalize();
@@ -81,6 +110,17 @@ export function heldPose(c, dt) {
     const load = bump(p, 0.25, 0.45, 0.75), handL = handF.clone().lerp(mouth.applyMatrix4(world).addScaledVector(f, 0.15), load);
     reach(B, 'Right', handR, _e.copy(_up).negate().addScaledVector(r, 0.8));
     reach(B, 'Left', handL, _e.copy(_up).negate().addScaledVector(r, -0.6));
+    // The right hand's turn: gripping the pistol grip (the reach set only where it is).
+    const hf = handFrame(c), h = B.RightHand;
+    if (hf && h) {
+      const F = ROCKET.gripFingers.clone().transformDirection(world), Pm = ROCKET.gripPalm.clone().transformDirection(world);
+      F.normalize(); Pm.addScaledVector(F, -Pm.dot(F)).normalize();
+      const T = new THREE.Vector3().crossVectors(F, Pm); // (thumb: palm = -(fingers x thumb))
+      const want = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F, T, Pm).multiply(hf));
+      h.parent.getWorldQuaternion(_q2);
+      h.quaternion.copy(_q2.invert().multiply(want));
+      h.updateMatrixWorld(true);
+    }
     placeAt(gun, body, world);
     const loaded = c.heldLoaded !== false && !(reload !== null && p < 0.55);
     for (const n of ['warhead', 'warhead2']) { const w = body.getObjectByName(n); if (w) w.visible = loaded; }

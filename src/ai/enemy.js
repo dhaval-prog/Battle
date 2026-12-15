@@ -63,7 +63,7 @@ export class Enemy {
     this.o = opts;
     this.c = new Character(gltf, { gun: gear.gun, quality: 'low', sharedFlash: true, ...gear.look });
     this.c.root.name = 'enemy';
-    this.ctl = new PlayerController(this.c, { bounds: opts.bounds, roof: opts.roof, skyTop: opts.skyTop, skyK: opts.skyK });
+    this.ctl = new PlayerController(this.c, { bounds: opts.bounds, roof: opts.roof, skyTop: opts.skyTop, skyK: opts.skyK, glideK: opts.glideK });
     this.ctl.solids = opts.solids;
     this.ctl.fireInterval = 0.12;
     // Its ammo (what PlayerController reads and counts down): a full drum after each reload.

@@ -454,7 +454,7 @@ export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'hi
   blocks.push([1.1, 0.35, 0.8, V(1.4, 0.4, -7.2), 1.1, 141, { box: 0.3, lump: 0.35, crack: 0.2, snowT: 0.3, deep: 0.15, tilt: [0.15, -0.3] }]);
   // The steps: rock slabs up the cliff's right side, front to back, onto a landing at the top's height.
   // (from the floor where they start: off the play mat it's lower than under the cliff's middle)
-  const STEP = { x: 7.8, w: 1.2, z0: 8.2, n: 12, run: 1.0 };
+  const STEP = { x: 7.8, w: 1.2, z0: 8.2, n: 28, run: 12 / 28 }; // (about 0.2 m high and 0.43 m deep each: a walkable step)
   const f0 = Math.min(0, floorAt(cx + STEP.x, cz + STEP.z0 + 1) - cy), rise = (C.top - f0) / STEP.n;
   for (let i = 0; i < STEP.n; i++) {
     const top = f0 + (i + 1) * rise, z = STEP.z0 - i * STEP.run + 1;

@@ -131,6 +131,7 @@ export class GunFx {
     this.burst = 0; // shots in the current burst
     this.sinceShot = 99;
     this.wisp = 0; // seconds of barrel smoke left
+    this.ads = 0; // how far the player is aiming down the sight (less smoke from their own gun)
   }
 
   // A shot: from the muzzle (world) along dir, landing at `hit` (or null = sky).
@@ -161,9 +162,12 @@ export class GunFx {
     const white = gun === 'sniper'; // (every sniper round draws a long white streak)
     const short = !white && !pellet && !plasma && n % every !== 0;
     const seen = white || (!pellet && !short && (GUN_STYLE.tracerGuns ?? [gun]).includes(gun));
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: laser ? dist : 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, seen, white, loud: !pellet || smoke, gun });
-    // Smoke: a puff or two popping out of the muzzle; buckshot: a bigger cloud of them.
-    if (pellet && smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 6, size: 0.3, speed: 2.2, up: 0.4, life: 1.4, color: SMOKE, alpha: 0.6, grow: 3, drift: dir.clone().multiplyScalar(1.2) });
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: laser ? dist : 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, seen, white, loud: !pellet || smoke, gun, thin: own && this.ads > 0.5 });
+    // Smoke: a puff or two popping out of the muzzle; buckshot: a bigger cloud of them. Your own shots while
+    // aiming down the sight (this.ads, 0..1, set by the game) make far less, so it doesn't hide the target.
+    if (own && this.ads > 0.5) {
+      if (smoke && (pellet || (this.shots & 3) === 1)) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 1, size: pellet ? 0.12 : 0.07, speed: 0.4, up: 0.5, life: 0.5, color: SMOKE, spread: 0.02, alpha: 0.25, grow: 2, drift: dir.clone().multiplyScalar(-0.4) });
+    } else if (pellet && smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 6, size: 0.3, speed: 2.2, up: 0.4, life: 1.4, color: SMOKE, alpha: 0.6, grow: 3, drift: dir.clone().multiplyScalar(1.2) });
     else if (smoke && GUN_STYLE.lightSmoke) { // one small puff, blown back past the shooter and up
       if ((this.shots & 1) === 1) this.smoke.puffs(start.clone().addScaledVector(dir, 0.1), { n: 1, size: 0.12, speed: 0.2, up: 0.35, life: 0.9, color: SMOKE, spread: 0.02, alpha: 0.5, grow: 3, drift: dir.clone().multiplyScalar(-0.9) });
     } else if (smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.15), { n: 2, size: 0.14, speed: 0.6, up: 0.35, life: 1, color: SMOKE, spread: 0.04, alpha: 0.55, grow: 3, drift: dir.clone().multiplyScalar(0.8) });
@@ -227,7 +231,7 @@ export class GunFx {
   // gun: its own mark on top (HIT_GLOW): the Thompson's chunky splinters, the pistol's plasma splash, a glowing hole.
   _realHit(p, dir, small, gun = null) {
     const s = this.surfaceAt?.(p, dir) ?? { normal: new THREE.Vector3(0, 1, 0), kind: 'floor' };
-    this.impacts.hit(p, s.normal, s.kind, dir, small, { chunky: gun === 'tommy' });
+    this.impacts.hit(p, s.normal, s.kind, dir, small, { chunky: gun === 'tommy', thin: this._thin });
     if (gun === 'pistol') this.plasmaSplash(p, s.normal);
     if (gun && HIT_GLOW[gun] && !small) this.impacts.glow(p, s.normal, HIT_GLOW[gun].c, HIT_GLOW[gun].size * rand(0.85, 1.15));
     return s.kind; // (for its sound: audio.js hit_<kind>)
@@ -282,6 +286,7 @@ export class GunFx {
     if (this.burst && this.sinceShot > (this.heavy ? HEAVY_GAP : BURST_GAP)) this._endBurst();
 
     // Barrel smoke wisp: thin smoke curling up from the muzzle.
+    if (this.wisp > 0 && muzzle && this.ads > 0.5) this.wisp = 0; // (none while aiming down the sight)
     if (this.wisp > 0 && muzzle) {
       this.wisp -= dt;
       if (this.wisp <= 0) this.curl = 0;
@@ -359,6 +364,7 @@ export class GunFx {
       if (!t.landed && t.traveled >= t.dist) {
         t.landed = true;
         t.onLand?.();
+        this._thin = !!t.thin; // (your own shot aimed down the sight: less dust where it lands)
         if (t.hit && !(t.laser && !t.body)) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir, t.gun);
       }
       // The streak slides into the impact point, then is gone.
