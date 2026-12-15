@@ -3150,10 +3150,10 @@ const breathEl = sightEl.querySelector('.s-breath i');
 let ringSpread = 0.02; // the shotgun's spread now (radians; set each frame from the aim, the move, the stance)
 const breath = { left: 3, tired: 0, holding: false }; // the sniper's held breath (Shift): 3 s steady, then shaky
 const focalPx = () => innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-// The holographic reticle at its true size: a ring HOLO_RING radians across its radius, round the dot.
-const HOLO_RING = THREE.MathUtils.degToRad(0.9);
+// The holographic reticle at its true size: a small ring, HOLO_RING radians across its radius, round the dot.
+const HOLO_RING = THREE.MathUtils.degToRad(0.55);
 function drawSight(S) {
-  if (S.kind === 'holo') sightEl.style.setProperty('--r', `${Math.max(14, Math.tan(HOLO_RING) * focalPx()).toFixed(1)}px`);
+  if (S.kind === 'holo') sightEl.style.setProperty('--r', `${Math.max(10, Math.tan(HOLO_RING) * focalPx()).toFixed(1)}px`);
   else if (S.kind === 'ring') {
     // The ring: as wide as the pellets spread (wider moving, tighter crouched or aimed).
     sightEl.style.setProperty('--r', `${Math.max(12, Math.min(innerHeight * 0.45, Math.tan(ringSpread * 1.2) * focalPx())).toFixed(1)}px`);
