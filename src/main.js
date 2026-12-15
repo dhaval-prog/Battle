@@ -56,7 +56,8 @@ import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL } 
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { MP_SERVER } from './net/config.js';
-import { showCharacterSelect, CHARACTERS } from './ui/charSelect.js';
+import { showHome } from './ui/home.js';
+import { CHARACTERS } from './ui/characters.js';
 import { deployWipe } from './ui/deployWipe.js';
 import { actionsOf, held, keyLabel, keysOf, keyName, openKeysEditor } from './ui/keybinds.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
@@ -262,9 +263,10 @@ if (settings.resolution !== 'auto') applyResolution();
 renderer.info.autoReset = false;
 // The device test (?bench, perf/bench.js): the readout is on for it too.
 const BENCH_ON = new URLSearchParams(location.search).has('bench');
-// The character select screen (ui/charSelect.js) shows as the app opens, while the game loads behind it.
-// Deploy starts play (once loaded). Equipping another body saves it and reloads (its model loads at
-// start, as with Settings > Player); DEPLOY_KEY then skips the screen once and goes straight in.
+// The home screen (ui/home.js): the game's own view with a panel at the top left, shown as the app opens (while the
+// game loads) and on leaving a match. Character selection shows the character picked in the game (previewBody);
+// Deploy starts play (once loaded). Deploying (or playing online) as another character saves it and reloads (its
+// model loads at start, as with Settings > Player); DEPLOY_KEY then skips the home screen once and goes straight in.
 const DEPLOY_KEY = 'battle.deploy', ONLINE_KEY = 'battle.online';
 const quickDeploy = sessionStorage.getItem(DEPLOY_KEY) === '1';
 sessionStorage.removeItem(DEPLOY_KEY);
@@ -281,6 +283,7 @@ const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise
 });
 // Into play from the character screen (Deploy, or the lobby's countdown).
 function goPlay() {
+  previewBody?.(settings.character); // (the player's own body back, if another was being looked at)
   resolveDeploy?.();
   if (hero && mode !== 'play') setMode('play');
 }
@@ -296,12 +299,12 @@ function deployIn(kind) {
   });
 }
 function openCharSelect() {
-  if (charSel?.isConnected && !charSel.classList.contains('cs-out')) return charSel;
-  charSel = showCharacterSelect({
+  if (charSel?.isConnected && !charSel.classList.contains('hm-out')) return charSel;
+  charSel = showHome({
     equipped: settings.character,
+    onPick: (key) => previewBody?.(key),
     mode: matchMode,
     onMode: (k) => { matchMode = k; },
-    onSettings: () => document.getElementById('settingsBtn').click(),
     onOnline(key) {
       if (key === settings.character) { goOnline(newRoomCode()); return; }
       switchBody(key, ONLINE_KEY);
@@ -332,7 +335,7 @@ function switchBody(key, next) {
   if (next) sessionStorage.setItem(next, '1');
   setTimeout(() => location.reload(), 150);
 }
-const inLobby = () => !!(charSel?.isConnected && charSel.classList.contains('cs-inlobby') && !charSel.classList.contains('cs-out'));
+const inLobby = () => !!(charSel?.isConnected && charSel.classList.contains('hm-inlobby') && !charSel.classList.contains('hm-out'));
 // When loading reached each stage (s since the page was opened), for the device test's report.
 const loadMarks = { playable: null, world: null, nav: null };
 const overlay = BENCH_ON || new URLSearchParams(location.search).has('perf') || localStorage.getItem('perfOverlay') === '1'
@@ -1013,6 +1016,30 @@ Promise.all([
     return null;
   };
   hero = new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, pistol, quality: FULL ? 'high' : 'low', ...bodyLook(BODY) });
+  // The home screen's Character selection: another character shown standing where the player does (its full model,
+  // loaded the first time it's picked; empty hands, idle), the player's own hidden meanwhile. Deploying as it reloads.
+  const previews = new Map(); // key -> Character | Promise (loading)
+  previewBody = (key) => {
+    previewWant = key;
+    for (const [k, c] of previews) if (c?.root && k !== key) scene.remove(c.root);
+    hero.root.visible = key === BODY || !(previews.get(key)?.root);
+    if (key === BODY || !BODIES.includes(key)) { hero.root.visible = true; return; }
+    const c = previews.get(key);
+    if (c?.root) {
+      c.root.position.copy(hero.root.position); c.root.rotation.copy(hero.root.rotation);
+      scene.add(c.root); hero.root.visible = false; return;
+    }
+    if (c) return; // (still loading: shown when it's in, if still wanted)
+    previews.set(key, loader.loadAsync(bodyUrl(key)).then((g) => {
+      joinVertices(g.scene);
+      const ch = new Character({ scene: g.scene, animations: gltf.animations }, { gun: null, quality: FULL ? 'high' : 'low', ...bodyLook(key) });
+      ch.root.name = 'preview ' + key;
+      ch.play('idle');
+      previews.set(key, ch);
+      if (previewWant === key && mode !== 'play') previewBody(key);
+    }).catch((e) => { console.warn('preview', key, e); previews.delete(key); }));
+  };
+  previewTick = (dt) => { const c = previews.get(previewWant); if (c?.root?.parent) c.update(dt); };
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
@@ -1193,7 +1220,6 @@ Promise.all([
   localStorage.removeItem(LOAD_KEY); // loaded fine
   if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
-  if (mode !== 'play') document.getElementById('panel').classList.remove('hidden'); // (an invite link has started online play already)
   deployed?.then(() => { if (mode !== 'play') setMode('play'); });
 }).catch((err) => {
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
@@ -1216,7 +1242,6 @@ function setMode(m) {
   mode = m;
   document.body.classList.toggle('playing', m === 'play');
   setPaused(false);
-  document.getElementById('panel').classList.toggle('hidden', m !== 'viewer');
   document.getElementById('playHud').classList.toggle('hidden', m !== 'play');
   orbit.enabled = m === 'viewer';
   // Out of the sight view whenever the mode changes.
@@ -1255,9 +1280,12 @@ function setMode(m) {
     endTeamScreens();
     if (ctl.dead) respawn();
     fitFov();
-    hero.root.position.y = 0;
+    // (back at the start, facing the same way: the home screen's view, whatever was left from the match)
+    hero.root.position.set(SPAWN.x, 0, SPAWN.z);
+    hero.root.rotation.y = SPAWN.facing;
     previewClip('idle');
     viewerHome();
+    if (!document.getElementById('results')) openCharSelect(); // (back from a match: the home screen)
   }
 }
 
@@ -3804,6 +3832,7 @@ function rocketBlast(at, by = null) {
 // ?room=CODE in the address joins that room once the game has loaded; Play online makes a new one. Both wait in the
 // lobby on the character screen (charSel.lobby): once a second player is in, a 3 s countdown and everyone drops in.
 let online = null, makeRemote = null, bodyFor = null, healedAt = -1e9;
+let previewBody = null, previewTick = null, previewWant = null; // (the home screen's character preview: set once the game has loaded)
 const remotes = new Map(); // id -> RemotePlayer
 const SERVER = (new URLSearchParams(location.search).get('server') || MP_SERVER || '').replace(/\/$/, '');
 const onlineEl = document.getElementById('onlineHud');
@@ -4158,12 +4187,12 @@ function finishBench() {
   window.__benchReport = report;
 }
 
-function menuCovers() { return mode !== 'play' && !!charSel?.isConnected && !charSel.classList.contains('cs-out'); }
+function menuCovers() { return mode !== 'play' && !!charSel?.covers && charSel.isConnected && !charSel.classList.contains('hm-out'); } // (the home panel covers nothing: false)
 function frame() {
   const raw = clock.getDelta(), dt = Math.min(raw, 0.05);
   renderer.info.reset(); // (counted over the whole frame: the composer renders several passes)
-  // Under the character screen (its backdrop is solid) the game isn't drawn: it goes on, but the GPU rests, so the
-  // screen stays smooth and the phone cool. It's drawn again as the screen fades out (Deploy's wipe covers it).
+  // Under a screen that covers the game (a solid backdrop: `covers`) it isn't drawn: it goes on, but the GPU rests.
+  // (The home panel covers nothing: the game is drawn under it.)
   if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
   if (bench?.running) benchFrame(raw * 1000);
@@ -4436,6 +4465,7 @@ function tick(dt, render = true) {
     updateAfterShot(dt);
     projectiles.update(dt);
     hero.update(dt);
+    if (mode !== 'play') previewTick?.(dt);
     if (enemies.length) soldierDetail();
     if (teamOn() && enemies.length) updateTeams(dt);
     else if (enemies.length) {

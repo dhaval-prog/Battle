@@ -1,0 +1,162 @@
+import './home.css';
+import { qrSvg } from './qr.js';
+import { CHARACTERS, MATCH_TYPES, typeName } from './characters.js';
+// The home screen: the game's own 3D view with a panel at the top left (the character and the way into a match).
+//   showHome({ equipped, mode, onPick(key), onDeploy(key), onOnline(key), onJoin(code, key), onScan(key), onReady(),
+//              onMode(key), onSwitch(key), onInvite(), onLeave() }) → the panel (in document.body)
+// Character selection opens a list of the characters' names: picking one calls onPick(key) (the game shows that
+// character) and, in a lobby, onSwitch(key). Deploy (against the CPU) calls onDeploy(key): false keeps the panel,
+// showing Loading…; 'keep' leaves closing it to the caller; anything else closes it. Play online turns the panel
+// into the lobby of a new room; Join room asks for one: Scan QR (onScan) or its code typed in (onJoin). The game
+// drives the lobby with el.lobby({ link, text, ready }) (ready: { on } shows Ready, on: it can be pressed;
+// el.lobby(null): back to the buttons), sets the match type with el.setMode(key), and closes it with el.close().
+// The panel doesn't cover the game (el.covers false): the game is drawn under it.
+const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>';
+
+export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy, onOnline, onJoin, onReady, onSwitch, onMode, onScan, onInvite, onLeave } = {}) {
+  let pick = Math.max(0, CHARACTERS.findIndex((c) => c.key === equipped));
+  const key = () => CHARACTERS[pick].key;
+  const el = document.createElement('div');
+  el.id = 'home';
+  el.covers = false;
+  el.innerHTML = `
+    <div class="hm-pick">
+      <button type="button" class="hm-sel" aria-haspopup="listbox" aria-expanded="false"><span class="hm-sl">Character selection</span><b></b><i>▾</i></button>
+      <div class="hm-list" role="listbox" hidden>${CHARACTERS.map((c, j) => `<button type="button" role="option" data-i="${j}"><b>${c.name}</b><small>${c.role}</small></button>`).join('')}</div>
+    </div>
+    <div class="hm-btns">
+      <button type="button" class="hm-b hm-deploy" data-a="deploy">Deploy ›</button>
+      ${onOnline ? '<div class="hm-row"><button type="button" class="hm-b" data-a="join">Join room</button><button type="button" class="hm-b" data-a="online">Play online</button></div>' : ''}
+    </div>
+    <div class="hm-lobby" hidden>
+      <div class="hm-lstat"></div>
+      <div class="hm-mode"><button type="button" class="hm-b hm-modeb" data-l="mode"><span>Match type</span><b></b><i>▾</i></button>
+        <div class="hm-menu" hidden>${MATCH_TYPES.map((m) => `<button type="button" data-mode="${m.key}"${m.lock ? ' disabled' : ''}><b>${m.name}</b><small>${m.lock ? '🔒 Locked · coming soon' : m.sub}</small></button>`).join('')}</div></div>
+      <div class="hm-lrow">
+        <button type="button" class="hm-qr" data-l="qr" aria-label="Room QR code (tap to enlarge)"></button>
+        <div class="hm-lbtns">
+          <button type="button" class="hm-b hm-deploy hm-ready" data-l="ready" hidden>Ready</button>
+          <button type="button" class="hm-b" data-l="invite">Invite</button>
+          <button type="button" class="hm-b" data-l="leave">Leave</button>
+        </div>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const $ = (s) => el.querySelector(s);
+
+  // Character selection: the list of names; the one picked shows in the game.
+  const list = $('.hm-list'), sel = $('.hm-sel');
+  const openList = (show) => { list.hidden = !show; sel.setAttribute('aria-expanded', String(show)); };
+  sel.addEventListener('click', () => openList(list.hidden));
+  list.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => {
+    const was = pick;
+    pick = +b.dataset.i;
+    openList(false);
+    render();
+    if (pick === was) return;
+    onPick?.(key());
+    if (el.classList.contains('hm-inlobby')) onSwitch?.(key());
+  }));
+
+  const deploy = $('[data-a="deploy"]');
+  deploy.addEventListener('click', () => {
+    if (deploy.disabled) return;
+    const r = onDeploy?.(key());
+    if (r === false) { deploy.textContent = 'Loading…'; deploy.disabled = true; return; }
+    if (r !== 'keep') el.close();
+  });
+  $('[data-a="online"]')?.addEventListener('click', () => { el.lobby({ link: '', text: 'Connecting…' }); onOnline?.(key()); });
+  // Join room: a box with Scan QR, or the room's code typed in and Join.
+  $('[data-a="join"]')?.addEventListener('click', () => {
+    el.querySelector('.hm-joinbox')?.remove();
+    const box = document.createElement('div');
+    box.className = 'hm-joinbox';
+    box.innerHTML = `<form class="hm-jcard"><h3>Join a room</h3>
+      <button type="button" class="hm-b" data-j="scan">${SCAN}<span>Scan QR</span></button>
+      <div class="hm-jor">or enter the room code</div>
+      <div class="hm-jrow"><input name="code" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. 9XW5D" /><button type="submit" class="hm-b hm-deploy">Join</button></div>
+      <p class="hm-jerr"></p><button type="button" class="hm-jx" data-j="close">Cancel</button></form>`;
+    const close = () => box.remove(), input = box.querySelector('input');
+    box.addEventListener('click', (e) => { if (e.target === box) close(); });
+    box.addEventListener('keydown', (e) => e.stopPropagation()); // (typing doesn't drive the game)
+    box.querySelector('[data-j="close"]').addEventListener('click', close);
+    box.querySelector('[data-j="scan"]').addEventListener('click', () => { close(); onScan?.(key()); });
+    input.addEventListener('input', () => { input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
+    box.querySelector('form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = input.value.trim();
+      if (code.length < 3) { box.querySelector('.hm-jerr').textContent = 'Enter the room code (letters and numbers).'; return; }
+      close();
+      el.lobby({ link: '', text: 'Connecting…' });
+      onJoin?.(code, key());
+    });
+    document.body.appendChild(box);
+    input.focus();
+  });
+
+  // The lobby: the room's QR code (tap: big, for a friend's phone), Ready (the owner), Invite, Leave, Match type.
+  let link = '';
+  const zoom = () => {
+    if (!link) return;
+    const z = document.createElement('div');
+    z.className = 'hm-qrbig';
+    z.innerHTML = `<div>${qrSvg(link)}<p>Scan to join this room</p></div>`;
+    z.addEventListener('click', () => z.remove());
+    document.body.appendChild(z);
+  };
+  const menu = $('.hm-menu');
+  el.querySelectorAll('[data-l]').forEach((b) => b.addEventListener('click', () => {
+    const k = b.dataset.l;
+    if (k === 'mode') { menu.hidden = !menu.hidden; return; }
+    if (k === 'ready') onReady?.(); else if (k === 'invite') onInvite?.(); else if (k === 'leave') onLeave?.(); else zoom();
+  }));
+  const setMode = (k) => {
+    mode = k;
+    $('.hm-modeb b').textContent = typeName(k);
+    el.querySelectorAll('[data-mode]').forEach((n) => n.classList.toggle('on', n.dataset.mode === k));
+  };
+  setMode(mode);
+  el.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+    if (b.disabled) return;
+    setMode(b.dataset.mode);
+    menu.hidden = true;
+    onMode?.(mode);
+  }));
+  // (a tap anywhere else closes an open list)
+  const outside = (e) => {
+    if (!el.isConnected) return removeEventListener('pointerdown', outside, true);
+    if (!e.target.closest('.hm-pick')) openList(false);
+    if (!e.target.closest('.hm-mode')) menu.hidden = true;
+  };
+  addEventListener('pointerdown', outside, true);
+  el.setMode = setMode;
+  el.lobby = (st) => {
+    el.classList.toggle('hm-inlobby', !!st);
+    $('.hm-lobby').hidden = !st;
+    $('.hm-btns').hidden = !!st;
+    if (!st) { link = ''; menu.hidden = true; document.querySelector('.hm-qrbig')?.remove(); return; }
+    const s = $('.hm-lstat'); if (s.textContent !== st.text) s.textContent = st.text;
+    const r = $('.hm-ready'); r.hidden = !st.ready; r.disabled = !st.ready?.on;
+    if (st.link !== link) { link = st.link; const q = $('.hm-qr'); q.innerHTML = link ? qrSvg(link) : '<i></i>'; q.disabled = !link; }
+  };
+  el.close = () => {
+    if (el.classList.contains('hm-out')) return;
+    el.classList.add('hm-out');
+    document.querySelector('.hm-joinbox')?.remove();
+    setTimeout(() => el.remove(), 300);
+  };
+  // Enter deploys.
+  const keys = (e) => {
+    if (!el.isConnected) return removeEventListener('keydown', keys);
+    if (e.key === 'Enter' && !el.classList.contains('hm-inlobby') && !document.querySelector('.hm-joinbox') && !document.getElementById('settings')?.matches(':not(.hidden)')) deploy.click();
+  };
+  addEventListener('keydown', keys);
+
+  function render() {
+    const c = CHARACTERS[pick];
+    $('.hm-sel b').textContent = c.name;
+    list.querySelectorAll('[data-i]').forEach((b) => b.classList.toggle('on', +b.dataset.i === pick));
+  }
+  render();
+  return el;
+}
