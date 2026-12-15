@@ -167,6 +167,17 @@ The gun model shows the scope fitted, the gun panel and slot show it as a badge 
 
 Look and feel: someone over 20 m off aiming a sniper rifle (or a 4x or 8x) your way shows a glint off the front lens; the scope's dark edge lags a little behind turning and moving; the reticle kicks up on each shot and settles back (the sniper's in about 0.5 s, with a wider spread until it has); the reticle flashes white on a hit and red on a kill; a click aiming in, a softer one aiming out, a lens squeak changing power.
 
+### Snow peak and rock cliff
+
+Two snow mountains stand on the room's floor (`src/world/snowPeak.js`, `SNOW_PEAKS`; built in code once the room has loaded):
+
+- **The snow peak** (left of the mat): a rocky spire 28 m high, snowed over wherever its faces turn up, with a long snowy ridge running down from a flat ledge about 11 m up on its side to the floor. Walk up the ridge (posts and a rope mark its edge) to the ledge: a loot box and a sniper's view over the room. The spire above it is too steep to climb.
+- **The rock cliff** (right of the mat): a flat-topped block of tall broken rock columns, 5.3 m high, with icicles under its overhang. 11 rock steps on its front go up to the top, an arena with three snowy boulders for cover and a loot box.
+- **Look:** the rock is one seamless picture (`public/textures/rock.jpg`, made by `python3 tools/pack-rock.py`) laid on from three sides, as shade and bumps; snow sits on the upward faces, its shadows cool blue and its sunlit parts glinting as you move. Snowy pines in clumps, drifts round the feet, snow falling over both and blown off the peak's tip. The rock is one draw, the pines three; the peak's detail follows the Graphics setting.
+- **Solid:** a plainer, never-drawn copy of each shape is added to the solids (slopes steeper than about 53° are walls), so the ridge and the steps are the ways up; loot, the soldiers' homes and landings keep off their feet (`furniture`). The online start at X 3 is now X 6 (`src/net/protocol.js`), out of the cliff.
+
+The multiplayer server's copy of the map was made again (`node tools/export-map.cjs`); **the server needs deploying again** for the mountains to be solid online.
+
 ### Gun feel and footprints
 
 - **Reloads** (`src/weapons/gunAnim.js`, `RELOAD_STEPS`): each gun has its own steps, timed against the reload and each with its own sound (`src/fx/audio.js`). The Thompson's drum tips out and drops to the floor, a new one snaps in, then the bolt is pulled. The pistol's slide goes back and its cell drops out and is pushed back in. The laser's cooling vent swings open with a puff of steam, a glowing cell slides in and the vent shuts. The gun parts are cut out of the models once (`src/weapons/gunParts.js`).

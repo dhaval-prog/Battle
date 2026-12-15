@@ -49,15 +49,19 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   assert.ok(ms < 2000, `loaded in ${ms} ms`);
   // (The map is the room, about 24.5x (8x, then 1/(0.54 x 0.6) more: the characters 46%, then 40% smaller in it): from its middle a level shot ahead stops at the sofa along the back wall,
   // one to the right at the TV unit, one behind at the front wall; a shot down stops at the tile floor, about
-  // 0.16 m up; the ceiling is only seen, so a shot straight up flies free.)
+  // 0.16 m up; the ceiling is only seen, so a shot straight up flies free. The rock cliff and snow peak stand
+  // over the middle now (src/world/snowPeak.js), so the shots start 12 m back, or off to the side, clear of them,
+  // and they stop shots too.)
   const near = (v, want, tol = 0.5) => assert.ok(Math.abs(v - want) < tol, `${v} vs ${want}`);
-  near(M.shotRange([0, 1.4, 0], [0, 0, -1]).t, 28.4); // (the seat made deeper: DEEP in tools/pack-room.mjs)
-  near(M.shotRange([0, 1.4, 0], [1, 0, 0]).t, 48.1);
-  near(M.shotRange([0, 1.4, 0], [0, 0, 1]).t, 58.5);
-  near(M.shotRange([0, 1.5, 0], [0, -0.6, -0.8]).t, 2.01, 0.05);
-  near(M.ground(3, 0, 1), 0.29, 0.05);
-  assert.equal(M.shotRange([0, 1.4, 0], [0, 1, 0]).t, Infinity);
-  assert.equal(M.clear([0, 1, 0], [0, 1, -1], 'body'), true);
+  near(M.shotRange([0, 1.4, -12], [0, 0, -1]).t, 28.4 - 12); // (the seat made deeper: DEEP in tools/pack-room.mjs)
+  near(M.shotRange([0, 1.4, -12], [1, 0, 0]).t, 48.1);
+  near(M.shotRange([30, 1.4, 0], [0, 0, 1]).t, 58.5);
+  near(M.shotRange([0, 1.5, -12], [0, -0.6, -0.8]).t, 2.01, 0.05);
+  near(M.ground(3, -12, 1), 0.29, 0.05);
+  assert.equal(M.shotRange([0, 1.4, -12], [0, 1, 0]).t, Infinity);
+  assert.equal(M.clear([0, 1, -12], [0, 1, -13], 'body'), true);
+  assert.ok(M.shotRange([5, 1.4, 30], [0, 0, -1]).t < 20, 'the cliff stops a shot'); // (its front about 12 m from z 30)
+  assert.ok(M.shotRange([-11, 1.4, 30], [0, 0, -1]).t < 20, 'the peak stops a shot');
   // The ascender cables are climb paths to the server: half way up the one at the back sofa (foot near -22.1, -26.5),
   // and on the TV unit's top where it lets you off, a climber is near one; in the middle of the room, not.
   assert.equal(M.nearPath([-22.1, 5.3, -26.5]), true);
