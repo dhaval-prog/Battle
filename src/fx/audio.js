@@ -117,13 +117,17 @@ function buildGraph() {
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
   // Walking and crawling: the surface alone (soft). Running: the boot with the cloth and gear (foleyStep).
   // Sprinting: the same, heavier and quicker, the gear jumping more.
-  for (const kind of ['sand', 'needles', 'grass', 'wood', 'tile', 'fabric']) {
+  for (const kind of ['sand', 'needles', 'grass', 'wood', 'tile', 'fabric', 'snow']) {
     buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
     buffers['run_' + kind] = [0, 1, 2, 3, 4].map((i) => make(0.3, (d, sr) => foleyStep(d, sr, kind, i, false)));
     buffers['sprint_' + kind] = [0, 1, 2, 3, 4].map((i) => make(0.3, (d, sr) => foleyStep(d, sr, kind, i, true)));
   }
   // Treading on what a grenade blew out of the furniture: foam crumbs squashing, or splinters cracking.
   for (const kind of ['fabric', 'wood']) buffers['crunch_' + kind] = [0, 1, 2].map((i) => make(0.25, (d, sr) => crunch(d, sr, kind, i)));
+  // The snow mountains: icicles creaking, one shattering, the zip-line's trolley grabbed.
+  buffers.creak = [0, 1, 2].map((i) => make(0.7, (d, sr) => iceCreak(d, sr, i)));
+  buffers.iceBreak = [0, 1].map((i) => make(0.8, (d, sr) => iceShatter(d, sr, i)));
+  buffers.trolley = make(0.3, (d, sr) => metal(d, sr, [[0, 1, 1700], [0.03, 0.6, 2600], [0.08, 0.4, 0, 0.08]], 120));
   // A med inject going in: the spring's click, then the medicine hissing in.
   buffers.inject = make(0.6, inject);
   // Trees that are shot or blown down: the trunk splitting, then the crash of branches on the ground; and a
@@ -595,6 +599,7 @@ function footstep(d, sr, kind, variant) {
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const grains = [];
   if (kind === 'tile' || kind === 'fabric') return softStep(d, sr, kind, rnd);
+  if (kind === 'snow') return snowStep(d, sr, rnd);
   const nG = { sand: 90, needles: 60, grass: 0, wood: 0 }[kind];
   for (let k = 0; k < nG; k++) grains.push({ t0: 0.012 + rnd() ** 1.5 * (kind === 'sand' ? 0.09 : 0.11), a: 0.3 + rnd() * 0.7, dec: 0.0006 + rnd() * 0.0016 });
   const snap = kind === 'needles' && variant === 2 ? 0.03 + rnd() * 0.03 : -1;
@@ -620,6 +625,50 @@ function footstep(d, sr, kind, variant) {
   }
 }
 
+// A boot in snow: the crunch of packed crystals giving way (a dense run of tiny, dull cracks over about a fifth of a
+// second, low-passed), a soft thump of the weight under it and, now and then, the squeak of cold snow compressing.
+function snowStep(d, sr, rnd) {
+  const len = 0.15 + rnd() * 0.06, grains = [];
+  for (let k = 0; k < 220; k++) grains.push({ t0: 0.008 + rnd() ** 1.3 * len, a: 0.2 + rnd() * 0.8, dec: 0.0005 + rnd() * 0.0012 });
+  const squeak = rnd() < 0.5 ? { at: 0.05 + rnd() * 0.05, f: 900 + rnd() * 500 } : null;
+  let lp = 0, lp2 = 0, ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = noise();
+    lp += (n - lp) * 0.35; lp2 += (n - lp2) * 0.05;
+    let s = Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t / 0.035) * Math.min(1, t / 0.006) * 0.5 + lp2 * Math.exp(-t / 0.05) * 0.9;
+    for (const g of grains) { const u = t - g.t0; if (u > 0 && u < g.dec * 8) s += lp * Math.exp(-u / g.dec) * g.a * 1.1; }
+    if (squeak) { const u = t - squeak.at; if (u > 0 && u < 0.07) { ph += 2 * Math.PI * squeak.f * (1 + u * 3) / sr; s += Math.sin(ph) * Math.sin(Math.PI * u / 0.07) * 0.12; } }
+    d[i] = s * (t > 0.25 ? Math.max(0, 1 - (t - 0.25) / 0.05) : 1);
+  }
+}
+// Ice: an icicle creaking in the cold (a few dry ticks and a thin, falling resonance), and one shattering on
+// the ground (a bright crash of shards, ringing glassy partials, the pieces skittering after).
+function iceCreak(d, sr, variant) {
+  const rnd = seeded(401 + variant * 29), ticks = [];
+  for (let k = 0; k < 5 + variant * 2; k++) ticks.push(0.02 + rnd() * 0.5);
+  const f0 = 2600 + rnd() * 1200;
+  let hp = 0, prev = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = rnd() * 2 - 1; hp = 0.85 * (hp + n - prev); prev = n;
+    let s = 0;
+    for (const a of ticks) { const u = t - a; if (u > 0 && u < 0.01) s += hp * Math.exp(-u / 0.0015) * 0.7; }
+    const u = t - ticks[0]; if (u > 0) s += Math.sin(2 * Math.PI * f0 * (1 - u * 0.25) * u) * Math.exp(-u / 0.12) * 0.08;
+    d[i] = s;
+  }
+}
+function iceShatter(d, sr, variant) {
+  const rnd = seeded(503 + variant * 41), parts = [];
+  for (let k = 0; k < 7; k++) parts.push({ f: 2200 + rnd() * 4200, a: 0.1 + rnd() * 0.15, dec: 0.04 + rnd() * 0.12, at: rnd() * 0.02 });
+  const bits = []; for (let k = 0; k < 16; k++) bits.push(0.05 + rnd() ** 1.4 * 0.5);
+  let hp = 0, prev = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = rnd() * 2 - 1; hp = 0.8 * (hp + n - prev); prev = n;
+    let s = hp * Math.exp(-t / 0.03) * 0.9;
+    for (const p of parts) { const u = t - p.at; if (u > 0) s += Math.sin(2 * Math.PI * p.f * u) * Math.exp(-u / p.dec) * p.a; }
+    for (const b of bits) { const u = t - b; if (u > 0 && u < 0.02) s += hp * Math.exp(-u / 0.003) * 0.35; }
+    d[i] = softClip(s, 1.4);
+  }
+}
 // A boot on the tile floor: the heel's hard click and the weight's dull thud, then the sole rolling down
 // onto the toe (a softer slap) and a faint scuff of rubber. On a sofa's cushion (fabric): the weight sinking in,
 // a muffled thump with no click, and a rustle of the cloth.
@@ -962,4 +1011,31 @@ export function skySound(engine, wind) {
   sky.eg.gain.setTargetAtTime(engine * 0.5, t, 0.3);
   sky.wg.gain.setTargetAtTime(wind * 0.45, t, 0.15);
   sky.bp.frequency.setTargetAtTime(400 + wind * 1400, t, 0.2);
+}
+
+// The wind round the snow mountains (level 0-1: near them, more the higher you are): low noise through a slowly
+// wandering band-pass, gusting; and the zip-line's whirr (speed 0-1: the trolley's wheels on the cable).
+let mtn = null;
+export function mountainSound(wind, zip = 0) {
+  if (!ctx || ctx.state !== 'running') return;
+  if (!mtn) {
+    if (!wind && !zip) return;
+    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const src = () => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(0, Math.random() * 2); return s; };
+    const wg = ctx.createGain(); wg.gain.value = 0;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 420; bp.Q.value = 0.9;
+    src().connect(bp).connect(wg).connect(master);
+    const zg = ctx.createGain(); zg.gain.value = 0;
+    const zb = ctx.createBiquadFilter(); zb.type = 'bandpass'; zb.frequency.value = 1500; zb.Q.value = 3;
+    src().connect(zb).connect(zg).connect(master);
+    const hum = ctx.createOscillator(); hum.type = 'sawtooth'; hum.frequency.value = 120; const hg = ctx.createGain(); hg.gain.value = 0.25; hum.connect(hg).connect(zb); hum.start();
+    mtn = { wg, bp, zg, zb, hum, t: 0 };
+  }
+  const t = ctx.currentTime, gust = 0.75 + 0.25 * Math.sin(t * 0.7) * Math.sin(t * 0.23 + 1);
+  mtn.wg.gain.setTargetAtTime(wind * 0.22 * gust, t, 0.4);
+  mtn.bp.frequency.setTargetAtTime(300 + wind * 500 * gust, t, 0.5);
+  mtn.zg.gain.setTargetAtTime(zip * 0.18, t, 0.08);
+  mtn.zb.frequency.setTargetAtTime(900 + zip * 1600, t, 0.1);
+  mtn.hum.frequency.setTargetAtTime(80 + zip * 160, t, 0.1);
 }
