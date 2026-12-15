@@ -15,12 +15,13 @@
 // plainer copy of each shape (never drawn), added to world/solids.js: slopes steeper than about 53° are walls
 // (solids.js kind), so the peak is climbed by its ridge and the cliff by its steps.
 //
-//   const snow = buildSnowPeaks({ scene, solids, at: (x, z) => [gameX, gameZ], floorAt, quality });
+//   const snow = await buildSnowPeaks({ scene, solids, at: (x, z) => [gameX, gameZ], floorAt, quality });
 //   snow.update(dt);             (the falling and blown snow)
 //   snow.boxes                   (their feet, kept clear of: main.js roomFree)
 //   snow.spots                   (loot box spots on top: [x, z, y])
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { breathe } from '../breathe.js';
 
 // Where and how big (positions in the room's own metres, sizes in game metres: the characters' size).
 export const SNOW_PEAKS = {
@@ -341,7 +342,9 @@ function iceTexture(seed = 3) {
   return t;
 }
 
-export function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', texture }) {
+// Built in a few steps with a breath between them (`breathe`): the page (the character screen) keeps moving
+// while it's made. Resolves to the mountains' handle.
+export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', texture }) {
   const per = quality === 'low' ? 2.2 : quality === 'medium' ? 3 : 3.5; // (the rock's corners per metre)
   const grid = quality === 'low' ? 150 : quality === 'medium' ? 200 : 260; // (the peak's)
   const tex = texture ?? new THREE.TextureLoader().load('/textures/rock.jpg');
@@ -367,12 +370,15 @@ export function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', t
   // ---- the peak ----
   const P = SNOW_PEAKS.peak, [px, pz] = at(...P.room), py = floorAt(px, pz);
   const shape = peakShape(P), po = V(px, py, pz);
-  const peakGeo = snowAndRock(heightGrid(shape.height, shape.reach, grid), po, { snowT: 0.16, deep: 0.14, rock: 0x7c7570, rockD: 0x3a3532, streak: 0.3, crackK: 0.45, strata: P.strata, base: 0 });
+  const peakGrid = heightGrid(shape.height, shape.reach, grid);
+  await breathe();
+  const peakGeo = snowAndRock(peakGrid, po, { snowT: 0.16, deep: 0.14, rock: 0x7c7570, rockD: 0x3a3532, streak: 0.3, crackK: 0.45, strata: P.strata, base: 0 });
   peakGeo.translate(px, py, pz); drawn.push(peakGeo);
   const peakHit = heightGrid(shape.height, shape.reach, 96); peakHit.translate(px, py, pz); hit.push(peakHit);
   drifts.push(drift(P.R * 1.55, 0.25, 7, po));
   drifts.push(drift(10, 0.22, 9, V(px + shape.dx * (shape.ridge.L - 5), py, pz + shape.dz * (shape.ridge.L - 5))));
   { const [sx, sz] = P.shoulder.at; drifts.push(drift(P.shoulder.R * 1.3, 0.22, 4, V(px + sx, py, pz + sz))); }
+  await breathe();
   // Posts and a rope along one side of the ridge's crest, so the way up reads from below.
   const ropePts = [];
   for (let i = 2; i < shape.pts.length - 2; i += 5) {
@@ -406,6 +412,7 @@ export function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', t
   { const [sx, sz] = P.shoulder.at, r = P.shoulder.R; boxes.push(new THREE.Box3(V(px + sx - r, py, pz + sz - r), V(px + sx + r, py + P.shoulder.H, pz + sz + r))); }
   { const fx = px + shape.dx * shape.ridge.L * 0.6, fz = pz + shape.dz * shape.ridge.L * 0.6; boxes.push(new THREE.Box3(V(fx - 6, py, fz - 6), V(fx + 6, py + P.ridge.H, fz + 6))); }
 
+  await breathe();
   // ---- the cliff ----
   const C = SNOW_PEAKS.cliff, [cx, cz] = at(...C.room), cy = floorAt(cx, cz), co = V(cx, cy, cz), HT = C.H;
   // The saddle: a low snowy crest from inside the peak's foot (A) across the lane, dipping to `low`, then rising
@@ -481,6 +488,7 @@ export function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', t
   drifts.push(drift(3.5, 0.28, 8, V(cx + SM.x, cy, cz + SM.z + 4.2), 2.4, ux === 0 ? 0 : -Math.atan2(uz, ux))); // (along the saddle's foot)
   spots.push([cx + 0.3, cz - 0.2, cy + C.top + 1]);
 
+  await breathe();
   // A frozen pond at the cliff's foot: clear blue ice, cracked, frost at its rim, a soft drift round it.
   const PD = { x: -3, z: 9.5, rx: 3.0, rz: 2.2 };
   {
@@ -516,6 +524,7 @@ export function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', t
   boxes.push(new THREE.Box3(V(cx - 7.5, cy, cz - 8), V(cx + 9.5, cy + C.top, cz + 12.5)));
   { const pts = [A, B].map((q) => V(cx + q.x, 0, cz + q.z)); boxes.push(new THREE.Box3(V(Math.min(pts[0].x, pts[1].x) - 2, cy, Math.min(pts[0].z, pts[1].z) - SD.W), V(Math.max(pts[0].x, pts[1].x) + 2, cy + C.top, Math.max(pts[0].z, pts[1].z) + SD.W))); }
 
+  await breathe();
   // ---- the zip-line: from a tower at the ledge's edge down onto the cliff's top ----
   const Z = SNOW_PEAKS.zip, zEnd = V(cx + Z.end[0], cy + C.top, cz + Z.end[1]);
   const toward = V(zEnd.x - lx, 0, zEnd.z - lz).normalize();
@@ -541,6 +550,7 @@ export function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', t
     solids.ascents?.push({ stand: zip.board, y0: ly, top: ly, via: [0.1, 0.3, 0.5, 0.7, 0.9].map((s) => zip.point(s).sub(V(0, 2.05, 0))), exit: zEnd.clone() });
   }
 
+  await breathe();
   // ---- one mesh of each ----
   const mesh = (geos, mat, shadow = true) => {
     const m = new THREE.Mesh(mergeGeometries(geos, false), mat);
@@ -557,6 +567,7 @@ export function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', t
   // What stops you: the plain shapes, and each pine's trunk (a thin post: shots pass its boughs).
   for (const t of pines[2]) { if (t.userData.stub) continue; t.computeBoundingBox(); const b = t.boundingBox; hit.push(boxGeo(0.12, (b.max.y - b.min.y) / 2 + 0.6, 0.12, V((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2 + 0.6, (b.min.z + b.max.z) / 2))); }
   const bare = (g) => { for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k); return g.index ? g.toNonIndexed() : g; };
+  await breathe();
   const solid = new THREE.Mesh(mergeGeometries(hit.map(bare), false), new THREE.MeshBasicMaterial());
   solid.name = 'snow_peaks_collide'; solid.visible = false;
   root.add(solid);

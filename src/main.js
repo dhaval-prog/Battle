@@ -1,5 +1,6 @@
 // The soldier on an empty field: browse every animation in the viewer, or
 // tap "Walk around" to control them (keyboard + mouse, or touch on phones).
+import './assetv.js'; // (first: every file's URL gets its fingerprint, before anything loads)
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -8,6 +9,7 @@ import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER } from './world/container.js';
 import { buildSnowPeaks } from './world/snowPeak.js';
+import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
 import { BlastMarks } from './fx/blastMarks.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -429,6 +431,28 @@ function previewClip(name) {
 // Models' textures are KTX2 (tools/ktx2.mjs): they stay compressed on the graphics card, so a phone
 // can hold the full-size ones. The transcoder (public/basis/) turns them into whatever this GPU reads.
 const loader = new GLTFLoader().setKTX2Loader(ktx2Loader(renderer)).setMeshoptDecoder(MeshoptDecoder); // (the room's geometry is meshopt-compressed)
+// The guns and the grenade are loaded twice (in the hands, and as loot: world/gearDrops.js): their files are
+// fetched once, each load a fresh copy from the same bytes.
+// And no model's glass refracts (transmission: the 4x scope's lens): one such material in view has three.js draw
+// the whole scene a second time, every frame, to see through it. Plain see-through glass looks the same at its size.
+{
+  const ONCE = /\/models\/(tommy|pistol|grenade)\.glb$/, bytes = new Map(), load = loader.loadAsync.bind(loader);
+  const plainGlass = (g) => {
+    g?.scene?.traverse((o) => {
+      for (const m of o.material ? [].concat(o.material) : []) {
+        if (!(m.transmission > 0)) continue;
+        m.opacity = Math.min(m.opacity, 0.35 + 0.4 * (1 - m.transmission)); m.transparent = true; m.depthWrite = false;
+        m.transmission = 0; m.roughness = Math.min(m.roughness, 0.1); m.needsUpdate = true;
+      }
+    });
+    return g;
+  };
+  loader.loadAsync = (url, onProgress) => {
+    if (!ONCE.test(url)) return load(url, onProgress).then(plainGlass);
+    if (!bytes.has(url)) bytes.set(url, fetch(THREE.DefaultLoadingManager.resolveURL(url)).then((r) => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.arrayBuffer(); }));
+    return bytes.get(url).then((b) => loader.parseAsync(b.slice(0), url.replace(/[^/]*$/, ''))).then(plainGlass);
+  };
+}
 // The drop at the start of a match (world/skydrop.js): the plane.
 const skyDrop = new SkyDrop(scene, loader);
 const skyFx = new SkyFx(scene); // clouds and wind streaks rushing past in a fast fall
@@ -814,7 +838,10 @@ for (const [url, x, y, z, deg, open = [], flagColor = null] of MAP) {
     if (flagColor !== null) addFlag(m, flagColor);
   }).catch((e) => console.warn('map model', url, e)));
 }
-mapLoads.push(mapModel(ROOM.url, []).then((m) => {
+// (Made in steps with a breath between them, breathe.js, so the character screen keeps moving; its furniture's
+// boxes go into `furniture` together at the end, once the mountains are in too.)
+mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
+  const roomFurniture = [];
   // The fourth wall (the model leaves the front open): a side wall and its skirting turned across the front.
   for (const [name, at] of [['left_wall', [0, 1.4, 2.45]], ['skirting_left', [0, 0.04, 2.39]]]) {
     const src = m.getObjectByName(name);
@@ -844,6 +871,7 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   // In the characters' style (world/look.js): toon materials, and a dark outline round the furniture (before
   // the fades are made: an outline fades with its piece).
   toonify(m, { skip: (o) => o === collideMesh }); // (the collision boxes keep their own, never-drawn material)
+  await breathe();
   const outlined = [];
   m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
   for (const o of outlined) outlineShell(o);
@@ -852,11 +880,12 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
     const k = o.isMesh && !o.userData.outline && o.name.match(FURNITURE)?.[1];
     if (k) (boxes.get(k) ?? boxes.set(k, new THREE.Box3()).get(k)).expandByObject(o);
   });
-  furniture.push(...boxes.values());
+  roomFurniture.push(...boxes.values());
   makeFades(m, boxes);
+  await breathe();
   // The shipping container on the floor in the front right corner (world/container.js): solid, kept clear of.
   const before = scene.children.length;
-  furniture.push(buildContainer(scene, solids, { ...CONTAINER, x: CONTAINER.room[0] * ROOM.scale, z: CONTAINER.room[1] * ROOM.scale }));
+  roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: CONTAINER.room[0] * ROOM.scale, z: CONTAINER.room[1] * ROOM.scale }));
   for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
   for (const d of ASCENDERS) {
     const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
@@ -880,8 +909,10 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   // The snow peak and the rock cliff in the middle of the room (world/snowPeak.js): climbed by the peak's ridge,
   // the saddle and the cliff's steps, a zip-line from the ledge to the cliff; kept clear of by loot and the
   // soldiers' homes (furniture), a loot box on each.
-  snowPeaks = buildSnowPeaks({ scene, solids, at: (x, z) => [x * ROOM.scale, z * ROOM.scale], floorAt: (x, z) => solids.groundAt(x, z, 2), quality: GFX });
-  furniture.push(...snowPeaks.boxes);
+  await breathe();
+  snowPeaks = await buildSnowPeaks({ scene, solids, at: (x, z) => [x * ROOM.scale, z * ROOM.scale], floorAt: (x, z) => solids.groundAt(x, z, 2), quality: GFX });
+  roomFurniture.push(...snowPeaks.boxes);
+  furniture.push(...roomFurniture);
   snowPeaks.onIcicle = icicleLanded;
   if (ctl) { ctl.ziplines = [snowPeaks.zip]; ctl.terrainSpeed = (p) => snowPeaks.slowAt(p); }
   // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge.
@@ -922,7 +953,8 @@ function addFlag(house, color) {
 }
 
 Promise.all([
-  loader.loadAsync(FULL ? '/models/soldier.glb' : '/models/soldier-lite.glb'), // (its animations)
+  // The soldier's clips alone (tools/pack-anims.mjs: its skeleton and animations, no body: 1.4 MB, not 5.6).
+  loader.loadAsync('/models/soldier-anims.glb'),
   // The Thompson submachine gun (falls back to the simple box rifle if it can't load).
   loader.loadAsync('/models/tommy.glb').then((g) => g.scene.getObjectByName('tommy') || g.scene).catch(() => null),
   loader.loadAsync('/models/grenade.glb').then((g) => g.scene.getObjectByName('grenade') || g.scene).catch(() => null),
@@ -951,7 +983,7 @@ Promise.all([
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
   // The laser machine gun, the energy cannon (world/laserGun.js): ready before anyone picks one up.
   loadLaserGun(loader).catch(() => null),
-]).then(([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips]) => {
+]).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips]) => {
   joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
@@ -975,8 +1007,8 @@ Promise.all([
     if (templates.has(b)) return b;
     if (!loading.has(b)) {
       loading.add(b);
-      // (Another body on a phone: the light textures; it's mostly a CPU soldier across the room.)
-      loader.loadAsync(b !== BODY && isTouch ? `/models/${b}-lite.glb` : bodyUrl(b)).then((g) => { joinVertices(g.scene); templates.set(b, g.scene); bodyLoaded(); }, () => templates.set(b, templates.get(BODY)));
+      // (Another body: the light textures, half the download; it's mostly a CPU soldier across the room.)
+      loader.loadAsync(b !== BODY ? `/models/${b}-lite.glb` : bodyUrl(b)).then((g) => { joinVertices(g.scene); templates.set(b, g.scene); bodyLoaded(); }, () => templates.set(b, templates.get(BODY)));
     }
     return null;
   };
@@ -1080,7 +1112,6 @@ Promise.all([
     onDeath: (e) => teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500),
   });
   setupBots();
-  for (const b of BODIES) bodyFor(b); // (every body, for the CPU soldiers: each one a different character at random)
   makeRemote = (id, name, b) => new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b), body: b, load: (gid) => loadGear(loader, gid), plane: () => skyDrop.copy() }, id, name);
   // Helmets and body armour lying around the start (world/gearDrops.js): walk up to one and tap Pick up.
   // Two rings round the start, helmets nearer, armour a little further out.
@@ -1092,7 +1123,8 @@ Promise.all([
   });
   // The loot boxes (world/lootbox.js): put out for each match (emptyHanded); opened by whoever walks up.
   lootBoxes = createLootBoxes({ scene, solids, gearDrops, loader, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
-  for (const id of new Set([...LOOT_BOX.guns, 'grenades', 'smokes', 'bandages'])) loadGear(loader, id).catch(() => {}); // (ready before the first box is opened: it fills at once)
+  // (one at a time, a breath before each: the guns made in code paint their textures, a moment each)
+  (async () => { for (const id of new Set([...LOOT_BOX.guns, 'grenades', 'smokes', 'bandages'])) { await breathe(); loadGear(loader, id).catch(() => {}); } })(); // (ready before the first box is opened: it fills at once)
   if (pendingRoom) { const code = pendingRoom; pendingRoom = null; startOnline(code); } // (an invite link, or Play online pressed while loading)
   // by: who threw it (a CPU soldier's combatant, ai/enemy.js), or null (you). With friendly fire off it spares
   // the thrower's own side (never the thrower).
@@ -1138,14 +1170,25 @@ Promise.all([
     if (heldGrenade) { heldGrenade.removeFromParent(); heldGrenade = null; }
   };
   buildBrowser();
+  await breathe();
   // Compile every shader the first grenade blast needs now, not mid-fight: the blast's lights,
-  // clods and particles, and the shockwave ripple pass.
+  // clods and particles, and the shockwave ripple pass. (compileAsync: where the browser compiles shaders on its
+  // own threads, KHR_parallel_shader_compile, the page isn't frozen while they're made.)
   effects.warmup(true);
-  renderer.compile(scene, camera);
-  if (ripple) { ripple.pass.enabled = true; composer.render(); ripple.pass.enabled = false; }
+  const compiled = renderer.compileAsync(scene, camera).catch(() => {});
   effects.warmup(false);
+  await compiled;
+  // (the ripple's own shader: drawn once into a pixel, not the whole game drawn through every pass for it)
+  if (ripple) {
+    const rt = [0, 1].map(() => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }));
+    try { ripple.pass.render(renderer, rt[0], rt[1]); } catch (e) { console.warn('ripple warm', e); }
+    renderer.setRenderTarget(null); rt.forEach((r) => r.dispose());
+  }
   document.getElementById('loading').classList.add('hidden');
   loadMarks.playable = performance.now() / 1000;
+  // Every body, for the CPU soldiers (each one a different character at random): once the game is ready, so they
+  // don't hold up what's needed first.
+  for (const b of BODIES) bodyFor(b);
   if (BENCH_ON) benchOffer();
   localStorage.removeItem(LOAD_KEY); // loaded fine
   if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
@@ -2252,10 +2295,12 @@ function startNav() {
 // Everything that only shows during a match (the plane, the soldiers hidden in it, a gun dropped for one, the
 // room's ceiling, the sky effects) drawn once while loading, so its shaders and textures are ready: otherwise
 // each is compiled the first time it comes into view, a stall of up to a second (the jump, a soldier's landing).
-let warmT = 0;
-function warmSoon() { clearTimeout(warmT); warmT = setTimeout(warmUp, 50); }
-function warmUp() {
-  if (!hero) return warmSoon();
+// The shaders are compiled first without freezing the page (compileAsync), then it's drawn once (the textures and
+// meshes sent to the GPU), everything shown only for those moments.
+let warmT = 0, warming = false;
+const _warmSize = new THREE.Vector2();
+function warmSoon() { clearTimeout(warmT); warmT = setTimeout(warmUp, 300); } // (several things loading close together: warmed once)
+function showAll() {
   const shown = [], culled = [], extra = [];
   const gunM = enemies[0]?.o.gunModel;
   if (gunM) { const g = gunM.clone(); g.position.copy(hero.root.position); scene.add(g); extra.push(g); }
@@ -2263,10 +2308,48 @@ function warmUp() {
     if (!o.visible && o !== collideMesh) { o.visible = true; shown.push(o); } // (not the collision boxes: never drawn)
     if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); }
   });
-  try { renderer.compile(scene, camera); renderer.render(scene, camera); } catch (e) { console.warn('warm up', e); }
-  for (const o of shown) o.visible = false;
-  for (const o of culled) o.frustumCulled = true;
-  for (const g of extra) scene.remove(g);
+  return Object.assign(() => {
+    for (const o of shown) o.visible = false;
+    for (const o of culled) o.frustumCulled = true;
+    for (const g of extra) scene.remove(g);
+  }, { extra });
+}
+// Then everything is drawn once into one pixel only (the scissor: the same shaders and uploads as a full frame,
+// without filling the screen), a part of the scene at a time with a breath between (breathe.js), so neither the
+// character screen nor Deploy is held up by drawing it all at once. The lights stay on throughout (a shader is
+// made for the lights it's drawn with), and the post-processing passes are made once too, over an empty scene.
+let composerWarm = false;
+const holdsLight = (o) => { let l = false; o.traverse((c) => { if (c.isLight) l = true; }); return l; };
+function drawOnly(parts) {
+  const hidden = [];
+  for (const c of scene.children) if (!parts.includes(c) && c.visible && !holdsLight(c)) { c.visible = false; hidden.push(c); }
+  const sc = renderer.getScissorTest();
+  renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1);
+  try { renderer.render(scene, camera); } finally { renderer.setScissorTest(sc); const sz = renderer.getSize(_warmSize); renderer.setScissor(0, 0, sz.x, sz.y); for (const c of hidden) c.visible = true; }
+}
+async function warmUp() {
+  if (!hero || warming) return warmSoon();
+  warming = true;
+  try {
+    let back = showAll(), compiled;
+    try { compiled = renderer.compileAsync(scene, camera); } finally { back(); }
+    await compiled;
+    for (const part of scene.children.slice()) {
+      if (holdsLight(part)) continue;
+      await breathe();
+      if (!part.parent || !hero) continue;
+      back = showAll();
+      try { drawOnly([part, ...back.extra]); } finally { back(); }
+    }
+    if (composer && !composerWarm) {
+      await breathe();
+      composerWarm = true;
+      const hidden = [];
+      for (const c of scene.children) if (c.visible && !holdsLight(c)) { c.visible = false; hidden.push(c); }
+      try { composer.render(); } finally { for (const c of hidden) c.visible = true; }
+    }
+  } catch (e) { console.warn('warm up', e); }
+  warming = false;
 }
 skyDrop.ready.then(warmSoon);
 function stepNav() {
@@ -4075,10 +4158,13 @@ function finishBench() {
   window.__benchReport = report;
 }
 
+function menuCovers() { return mode !== 'play' && !!charSel?.isConnected && !charSel.classList.contains('cs-out'); }
 function frame() {
   const raw = clock.getDelta(), dt = Math.min(raw, 0.05);
   renderer.info.reset(); // (counted over the whole frame: the composer renders several passes)
-  if (!window.__pause && !paused) tick(dt); // debugging: __pause freezes the game, __game.step() advances it
+  // Under the character screen (its backdrop is solid) the game isn't drawn: it goes on, but the GPU rests, so the
+  // screen stays smooth and the phone cool. It's drawn again as the screen fades out (Deploy's wipe covers it).
+  if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
   if (bench?.running) benchFrame(raw * 1000);
   overlay?.update();
