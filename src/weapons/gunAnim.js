@@ -27,6 +27,20 @@ export const RELOAD_STEPS = {
     { p: 0.08, s: 'ventOpen', v: 0.7, steam: 1 }, { p: 0.24, s: 'cellOut', v: 0.55, rate: 0.75 }, { p: 0.5, s: 'cellIn', v: 0.75, rate: 0.85, jolt: 0.6 },
     { p: 0.72, s: 'ventClose', v: 0.8, jolt: 0.8 }, { p: 0.8, s: 'powerUp', v: 0.5 },
   ],
+  // The pump shotgun: shells pushed into the tube one by one, then the pump racked.
+  shotgun: [
+    { p: 0.12, s: 'shellIn', v: 0.8, jolt: 0.3 }, { p: 0.24, s: 'shellIn', v: 0.8, rate: 1.05, jolt: 0.3 }, { p: 0.36, s: 'shellIn', v: 0.8, jolt: 0.3 },
+    { p: 0.48, s: 'shellIn', v: 0.8, rate: 0.95, jolt: 0.3 }, { p: 0.7, s: 'pump', v: 0.9, jolt: 0.9 },
+  ],
+  // The sniper rifle: the bolt up and back, the magazine out and in, the bolt home.
+  sniper: [
+    { p: 0.1, s: 'boltUp', v: 0.8 }, { p: 0.26, s: 'magOut', v: 0.6, rate: 1.2 }, { p: 0.52, s: 'magIn', v: 0.8, rate: 1.15, jolt: 0.7 },
+    { p: 0.74, s: 'boltDown', v: 0.85, jolt: 0.6 },
+  ],
+  // The rocket launcher: the tube tipped off the shoulder, a new rocket slid in and clamped (weapons/heldPose.js).
+  rocket: [{ p: 0.3, s: 'tubeSlide', v: 0.8 }, { p: 0.56, s: 'clamp', v: 0.9, jolt: 1 }],
+  // The slingshot: a handful of stones from the pouch at the hip, the band tried.
+  sling: [{ p: 0.3, s: 'gear', v: 0.5, rate: 1.4 }, { p: 0.7, s: 'stretch', v: 0.7 }],
 };
 const INSPECT = 2.4; // s
 const DRAW = 0.55; // s

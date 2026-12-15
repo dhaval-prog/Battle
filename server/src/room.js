@@ -140,6 +140,7 @@ export class Room {
       case 'st': this._state(p, msg, out); break;
       case 'shot': this._shot(p, msg, out); break;
       case 'boom': this._boom(p, msg, out); break;
+      case 'rocket': this._rocket(p, msg, out); break;
       case 'smoke': this._smoke(p, msg, out); break;
       case 'self': this._self(p, msg, out); break;
       case 'heal': this._heal(p, out); break;
@@ -254,7 +255,8 @@ export class Room {
     // No faster than the gun fires (over the last second, with a little slack for jitter).
     const now = this.now();
     p.shots = p.shots.filter((t) => t > now - 1000);
-    if (p.shots.length >= Math.ceil(1 / gun.interval * 1.15) + 1) return;
+    const per = gun.pellets ?? 1; // (a shotgun's pellets, a slingshot's let-go and hit: each a message)
+    if (p.shots.length >= Math.ceil(per / gun.interval * 1.15) + per) return;
     p.shots.push(now);
     // How far it goes: with the map, to the first wall or the ground (nowhere, if the gun is through a wall
     // from its shooter); without, as far as the shooter's game says.
@@ -267,8 +269,11 @@ export class Room {
       wall = Number.isFinite(m.wall) ? Math.max(0, Math.min(300, m.wall)) : 300;
       reach = wall + 0.5;
     }
-    out.all.push({ t: 'shot', id: p.id, from: m.from.map(r2), dir: dir.map((v) => Math.round(v * 1e4) / 1e4), end: r2(wall), gun: m.g ?? m.gun });
-    if (reach < 0) return;
+    if (gun.range) { wall = Math.min(wall, gun.range); reach = Math.min(reach, gun.range + SLACK); }
+    const sent = { t: 'shot', id: p.id, from: m.from.map(r2), dir: dir.map((v) => Math.round(v * 1e4) / 1e4), end: r2(wall), gun: m.g ?? m.gun };
+    if (m.late) sent.late = 1; // (a slingshot's stone that has hit: already seen flying)
+    out.all.push(sent);
+    if (reach < 0 || !(gun.damage > 0)) return;
     if (m.hit === null || m.hit === undefined) return;
     const q = this.players.get(m.hit);
     if (!q || !q.alive || q === p || q.sky === 1) return; // (nobody can be shot in the plane)
@@ -295,6 +300,22 @@ export class Room {
     if (!isVec(m.at) || p.grenades <= 0) return;
     if (Math.hypot(m.at[0] - p.pos[0], m.at[2] - p.pos[2]) > 45) return; // (further than a throw goes)
     p.grenades--;
+    this._blast(p, m.at, out, 'grenade');
+  }
+
+  // A rocket went off (GUN.rocket): no faster than the launcher fires, not further than it flies.
+  _rocket(p, m, out) {
+    if (!isVec(m.at) || !p.alive) return;
+    if (Math.hypot(m.at[0] - p.pos[0], m.at[2] - p.pos[2]) > 160) return;
+    const now = this.now();
+    if (now - (p.rocketAt ?? -1e9) < GUN.rocket.interval * 1000 * 0.8) return;
+    p.rocketAt = now;
+    this._blast(p, m.at, out, 'rocket');
+  }
+
+  // A blast at `at` (a grenade's or a rocket's): everyone sees it, the furniture breaks, everyone near is hurt.
+  _blast(p, at, out, why) {
+    const m = { at };
     out.all.push({ t: 'boom', id: p.id, at: m.at.map(r2) });
     // The furniture it breaks into: holes you can go into from now on (as each player's game cuts them).
     this.holes.push(m.at.map(r2)); // (for those who join later)
@@ -303,7 +324,7 @@ export class Room {
       if (!q.alive || q.sky === 1) continue;
       const chest = [q.pos[0], q.pos[1] + (q.k === POSTURE.prone ? 0.3 : q.k === POSTURE.crouch ? 0.7 : 1.1), q.pos[2]];
       const d = blastDamage(Math.hypot(chest[0] - m.at[0], chest[1] - m.at[1], chest[2] - m.at[2]));
-      if (d > 0) this._damage(q, d, p, { from: m.at, why: 'grenade' }, out);
+      if (d > 0) this._damage(q, d, p, { from: m.at, why }, out);
     }
   }
 

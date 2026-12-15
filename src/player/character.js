@@ -5,6 +5,8 @@
 //  - legs stand less sideways when standing still
 //  - breathing, leaning into turns, bouncing hair, rifle recoil
 import * as THREE from 'three';
+import { makeNewGun, NEW_GUNS } from '../world/newGuns.js';
+import { heldPose } from '../weapons/heldPose.js';
 import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
 import { cartoon } from './cartoon.js';
@@ -797,6 +799,7 @@ export class Character {
     const cannon = this._holdCannon(dt);
     const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)); // (an inspect or a draw: the left hand lets go)
     if (!cannon && ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(ik); if (!lite) this._curlLeft(ik); }
+    heldPose(this, dt); // (the launcher on the shoulder, the slingshot drawn: weapons/heldPose.js)
     this._updateInject(dt);
     this._updateSway(dt);
     this._updateHolster(dt);
@@ -1524,6 +1527,7 @@ export class Character {
   }
 
   muzzleFlash() {
+    if (this.rifle.userData.gun === 'sling') return; // (a slingshot: no flame, no kick; its draw is weapons/heldPose.js)
     if (this.rifle.userData.gun === 'laser') { // (no flame: the gun lights up red and blue, weapons/laserfx.js)
       this.rifle.userData.heat = 1;
       this.recoil = Math.min(1.4, this.recoil + 0.8);
@@ -1570,8 +1574,20 @@ export class Character {
     if (this.rifle.visible !== on) this.rifle.visible = on;
   }
   // Where the rifle points (world direction).
-  sightDir(out) { return out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); }
+  sightDir(out) { const a = this.rifle.userData.aimDir; return a ? out.copy(a) : out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); } // (aimDir: the launcher and slingshot, weapons/heldPose.js)
   // Hide the head (face, eyes, hair) while the camera is inside it.
+  // Aiming a launcher or slingshot from the shoulder: the eye is among the arms, so everything but the gun
+  // in the hands is hidden (the meshes are found once per gun).
+  hideBody(on) {
+    if (this._bodyHidden === on && this._bodyGun === this.rifle) return;
+    for (const m of this._bodyHid ?? []) m.visible = true;
+    this._bodyHid = null; this._bodyHidden = on; this._bodyGun = this.rifle;
+    if (!on) return;
+    const keep = new Set(); this.rifle?.traverse((o) => keep.add(o));
+    this._bodyHid = [];
+    this.model.traverse((o) => { if ((o.isMesh || o.isLine || o.isPoints) && o.visible && !keep.has(o)) { o.visible = false; this._bodyHid.push(o); } });
+  }
+
   setFirstPerson(on) {
     if (this._fp === on) return;
     this._fp = on;
@@ -1945,6 +1961,17 @@ export class Character {
   // back's (this.backGun) each take whichever the inventory needs. gunObj(kind): that model (null if none).
   gunObj(kind) {
     if (this._guns?.[kind]) return this._guns[kind];
+    if (NEW_GUNS.includes(kind) && this.bones.Spine2) { // the guns built in code (world/newGuns.js)
+      const g = makeNewGun(kind);
+      g.userData.gun = kind;
+      g.updateMatrixWorld(true);
+      g.userData.gripL = g.worldToLocal(g.getObjectByName('gripL').getWorldPosition(new THREE.Vector3()));
+      g.userData.eye = g.worldToLocal(g.getObjectByName('eye').getWorldPosition(new THREE.Vector3()));
+      g.visible = false;
+      this.bones.Spine2.add(g);
+      this._guns[kind] = g;
+      return g;
+    }
     if (kind !== 'laser' || !this.bones.Spine2) return null;
     const g = new THREE.Group(); // its frame: grip at the origin, barrel +Z, top +Y (as the rifle)
     const m = makeLaserGun();
