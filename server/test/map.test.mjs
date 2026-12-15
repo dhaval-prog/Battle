@@ -60,7 +60,9 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   near(M.ground(3, -12, 1), 0.29, 0.05);
   assert.equal(M.shotRange([0, 1.4, -12], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, -12], [0, 1, -13], 'body'), true);
-  assert.ok(M.shotRange([5, 1.4, 30], [0, 0, -1]).t < 20, 'the cliff stops a shot'); // (its front about 12 m from z 30)
+  assert.ok(M.shotRange([11, 1.4, 30], [0, 0, -1]).t < 21, 'the cliff stops a shot'); // (its front about 20 m from z 30)
+  // The zip-line from the peak's ledge down to the cliff is a climb path too (riders hang in the air along it).
+  assert.equal(M.nearPath([-1.35, 8.53, 4.76]), true);
   assert.ok(M.shotRange([-11, 1.4, 30], [0, 0, -1]).t < 20, 'the peak stops a shot');
   // The ascender cables are climb paths to the server: half way up the one at the back sofa (foot near -22.1, -26.5),
   // and on the TV unit's top where it lets you off, a climber is near one; in the middle of the room, not.

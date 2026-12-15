@@ -66,7 +66,7 @@ import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { makeLaserGun, loadLaserGun, updateCannons, laserSteam } from './world/laserGun.js';
 import { LaserFx } from './weapons/laserfx.js';
-import { play, jetSound, skySound, beamSound, soundLog } from './fx/audio.js';
+import { play, jetSound, skySound, beamSound, soundLog, mountainSound } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
 import { setFlames } from './world/jetpack.js';
@@ -877,10 +877,13 @@ mapLoads.push(mapModel(ROOM.url, []).then((m) => {
   const nb = scene.children.length;
   for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
   for (const c of scene.children.slice(nb)) toonify(c);
-  // The snow peak and the rock cliff in the middle of the room (world/snowPeak.js): climbed by the peak's trail
-  // and the cliff's steps, kept clear of by loot and the soldiers' homes (furniture), a loot box on each.
+  // The snow peak and the rock cliff in the middle of the room (world/snowPeak.js): climbed by the peak's ridge,
+  // the saddle and the cliff's steps, a zip-line from the ledge to the cliff; kept clear of by loot and the
+  // soldiers' homes (furniture), a loot box on each.
   snowPeaks = buildSnowPeaks({ scene, solids, at: (x, z) => [x * ROOM.scale, z * ROOM.scale], floorAt: (x, z) => solids.groundAt(x, z, 2), quality: GFX });
   furniture.push(...snowPeaks.boxes);
+  snowPeaks.onIcicle = icicleLanded;
+  if (ctl) { ctl.ziplines = [snowPeaks.zip]; ctl.terrainSpeed = (p) => snowPeaks.slowAt(p); }
   // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge.
   field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, 0), ROOM.half * ROOM.scale * 1.5);
   // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
@@ -1016,6 +1019,8 @@ Promise.all([
     else play('rollSlap', { volume: 0.3, rate: rand(1.1, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 });
   };
   ctl.ascenders = ascenders; // (filled once the room is in)
+  if (snowPeaks) { ctl.ziplines = [snowPeaks.zip]; ctl.terrainSpeed = (p) => snowPeaks.slowAt(p); }
+  ctl.onZip = (what) => { play('trolley', { volume: what === 'start' ? 0.8 : 0.5, rate: what === 'start' ? 1 : 0.85, pos: hero.root.position, camera, wet: 0.1 }); };
   ctl.onAscend = (what) => {
     const at = hero.root.position;
     if (what === 'grab' || what === 'down') { play('clamp', { volume: 0.8, pos: at, camera }); play('winch', { volume: 0.7, rate: what === 'down' ? 0.85 : 1, pos: at, camera, wet: 0.2 }); }
@@ -2151,7 +2156,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   if (!ctl || ctl.dead) return;
   // Online, only the server changes your health: a fall or a grenade in your hand is told to it, and its
   // answer comes back here (server: true).
-  if (online && !server) { if (why === 'fall' || why === 'hand') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
+  if (online && !server) { if (why === 'fall' || why === 'hand' || why === 'ice') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
   const before = vitals.hp;
   const lost = vitals.damage(amount, { pierce, head });
   if (lost <= 0 && vitals.alive) return;
@@ -3650,6 +3655,7 @@ function shootRound(G, spread, k, n) {
   let hit = null, t = solids.ray(muzzlePos, shotDir, range, 'shot'); // walls first, then the ground
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
   if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
+  { const ice = snowPeaks?.shoot(muzzlePos, shotDir, t); if (ice) play('creak', { volume: 0.7, rate: 1.3, pos: ice, camera, wet: 0.2 }); } // (an icicle in the way: it snaps and falls)
   t = Math.min(t, range);
   const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
   let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
@@ -4011,7 +4017,7 @@ function startBench() {
 }
 // The device test's run: 60 m straight ahead from where you start, and back.
 const BENCH_ROUTE = Array.from({ length: 7 }, (_, i) => [SPAWN.x, SPAWN.z - i * 10]);
-const ASC_CAM = { turn: 5, up: -0.12, down: 0.3 }; // (on an ascender: how fast it turns; the pitch going up, coming down)
+const ASC_CAM = { turn: 5, up: -0.12, down: 0.3, zip: 0.12 }; // (on an ascender: how fast it turns; the pitch going up, coming down)
 // Catching a ledge: the camera swings round straight behind the body (how fast), looking a little down at it
 // (pitch), and stands further back (m) and centred (no over-the-shoulder offset), so the whole back is seen.
 const HANG_CAM = { turn: 6, pitch: 0.12, back: 1.1 };
@@ -4089,9 +4095,41 @@ let laserHoleT = 0, gunAnim = null;
 let stepAt = null, stepYaw = 0, crawlAcc = 0, stepGap = 0, stepCount = 0, stepKind = null; // (counted, for tests)
 const _stepDown = new THREE.Vector3(0, -1, 0), _stepP = new THREE.Vector3(), _footP = new THREE.Vector3();
 function surfaceAt(p) {
+  if (snowPeaks?.onSnow(p)) return 'snow';
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
   return 'tile';
+}
+// The ground's slope at `at` (its up), from the heights round it.
+const _gUp = new THREE.Vector3();
+function groundUp(at) {
+  const e = 0.3, h = (x, z) => solids.groundAt(x, z, at.y + 0.6);
+  const hx = h(at.x + e, at.z) - h(at.x - e, at.z), hz = h(at.x, at.z + e) - h(at.x, at.z - e);
+  if (Math.abs(hx) > 1.2 || Math.abs(hz) > 1.2) return null; // (an edge, not a slope)
+  return _gUp.set(-hx, 2 * e, -hz).normalize();
+}
+// Running in snow kicks a little of it up off the boots: a white puff, quick to settle.
+function snowKick(p, speed) {
+  for (let i = 0, n = speed > 5.8 ? 2 : 1; i < n; i++) {
+    effects.smoke.spawn({
+      pos: new THREE.Vector3(p.x + rand(-0.15, 0.15), p.y + 0.08, p.z + rand(-0.15, 0.15)), vel: new THREE.Vector3(rand(-0.5, 0.5), rand(0.4, 0.9), rand(-0.5, 0.5)),
+      drag: 2.2, gravity: 0.35, size: rand(0.12, 0.2), size1: rand(0.45, 0.7), grow: 0.4, life: rand(0.5, 0.8), frame0: 8, frame1: 50,
+      color: [0.93, 0.95, 0.98], color1: [0.96, 0.97, 1], alpha: 0.5, fadeIn: 0.05, fadeOut: 0.5, wind: 0.2, spin: rand(-0.6, 0.6),
+    });
+  }
+}
+// An icicle shot down has hit the ground at `at` (l: how long it was): it shatters, with a crash and a burst of
+// ice; anyone right under it is hurt a little (you, and offline the CPU soldiers).
+const ICICLE = { reach: 1.0, dmg: 6, per: 8 };
+function icicleLanded(at, l) {
+  play('iceBreak', { volume: 0.9, rate: rand(0.95, 1.1), pos: at, camera, wet: 0.25, echo: 0.2 });
+  gunFx.smoke.puffs(at.clone().setY(at.y + 0.1), { n: 6, size: 0.12, speed: 1.6, up: 0.6, life: 0.7, color: [0.9, 0.95, 1], alpha: 0.6, grow: 2 });
+  const dmg = ICICLE.dmg + l * ICICLE.per;
+  if (ctl && !ctl.dead && mode === 'play') {
+    const p = hero.root.position;
+    if (Math.hypot(p.x - at.x, p.z - at.z) < ICICLE.reach && p.y < at.y + 1.0 && p.y > at.y - 1.5) hurt(dmg, { why: 'ice', from: at });
+  }
+  if (!online) for (const e of enemies) { const p = e.root.position; if (!e.dead && Math.hypot(p.x - at.x, p.z - at.z) < ICICLE.reach && Math.abs(p.y - at.y) < 1.5) e.damage(dmg, at.clone(), null); }
 }
 // Running and sprinting kick up a little dust off the floor and the play mat where each foot comes down: a
 // few soft puffs, pale, low and gone in under a second (more and bigger on the sprint).
@@ -4148,13 +4186,15 @@ function updateSteps(dt) {
   play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: hollow ? 0.5 : 0.04, echo: hollow ? 0.3 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
   const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
   if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
-  if (kind !== 'sand' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed);
+  if (kind !== 'sand' && kind !== 'snow' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed);
+  if (kind === 'snow' && speed > 3 && !ctl.prone) snowKick(p, speed);
   // A print where the foot came down, if the boots picked something up (fx/footprints.js).
   if (!ctl.prone) {
     const fb = foot ? hero.bones.RightFoot : hero.bones.LeftFoot, at = fb ? fb.getWorldPosition(_footP) : _footP.copy(p);
     at.y = p.y;
     const dirt = bits ? 'dust' : scorch.near(at) || effects.extras.scorchAt(at) ? 'scorch' : redSmoke.residueAt(at) ? 'red' : null;
-    footprints.step(at, stepYaw, foot, dirt);
+    if (kind === 'snow' && !dirt) { const up = groundUp(at); at.y += snowPeaks.snowDepth(at); footprints.print(at, stepYaw, foot, 'snow', 1, up); } // (a print in the snow, on top of it, along its slope)
+    else footprints.step(at, stepYaw, foot, dirt);
   }
   if (kind === 'sand' && speed > 4.5) {
     for (let i = 0; i < 2; i++) {
@@ -4196,6 +4236,36 @@ function soldierDetail() {
   }
 }
 
+// Round the snow mountains: their wind (louder higher up) and the zip-line's whirr, an icicle creaking now and
+// then near the cliff, and breath showing as a little mist in the cold, yours and the soldiers' near them.
+const BREATH = { every: [2.4, 3.6] };
+let creakIn = 6;
+const _brAt = new THREE.Vector3(), _brFwd = new THREE.Vector3();
+function mountainFeel(dt) {
+  const p = hero.root.position, zipV = ctl?.move?.kind === 'zip' ? Math.min(1, (ctl.move.v ?? 0) / 12) : 0;
+  mountainSound(mode === 'play' ? snowPeaks.windAt(camera.position) : 0, zipV);
+  const near = snowPeaks.nearIce(p);
+  if (near > 0 && (creakIn -= dt) < 0) {
+    creakIn = rand(5, 12);
+    const ic = snowPeaks.icicles.filter((c) => !c.down), c = ic[Math.floor(Math.random() * ic.length)];
+    if (c) play('creak', { volume: 0.25 + 0.5 * near, rate: rand(0.85, 1.15), pos: c.at, camera, wet: 0.3 });
+  }
+  const breathe = (who, head, facing) => {
+    if (!head || (who._breath = (who._breath ?? rand(...BREATH.every)) - dt) > 0) return;
+    who._breath = rand(...BREATH.every);
+    if (snowPeaks.windAt(who.root.position) < 0.2 && !snowPeaks.onSnow(who.root.position)) return;
+    head.getWorldPosition(_brAt); _brFwd.set(Math.sin(facing), 0, Math.cos(facing));
+    _brAt.addScaledVector(_brFwd, 0.15).y += 0.02;
+    for (let i = 0; i < 3; i++) effects.smoke.spawn({
+      pos: _brAt.clone(), vel: _brFwd.clone().multiplyScalar(rand(0.4, 0.7)).add(new THREE.Vector3(0, rand(0.05, 0.15), 0)),
+      drag: 2.5, gravity: -0.05, size: rand(0.04, 0.07), size1: rand(0.22, 0.32), grow: 0.6, life: rand(0.9, 1.3), frame0: 8, frame1: 50,
+      color: [0.94, 0.96, 1], color1: [0.97, 0.98, 1], alpha: 0.32, fadeIn: 0.1, fadeOut: 0.7, wind: 0.15, spin: rand(-0.5, 0.5),
+    });
+  };
+  if (ctl && !ctl.dead && mode === 'play') breathe(hero, hero.bones.Head, hero.root.rotation.y);
+  for (const e of enemies) if (!e.dead && e.root.visible && e.root.position.distanceTo(camera.position) < 30) breathe(e, e.c?.bones?.Head, e.root.rotation.y);
+}
+
 const _skyAt = new THREE.Vector3(), _skyV = new THREE.Vector3();
 const enemyView = { pos: null, alive: true, crouched: false, prone: false, moving: false };
 function tick(dt, render = true) {
@@ -4229,6 +4299,7 @@ function tick(dt, render = true) {
     }
     decor?.update(dt, camera, renderer);
     snowPeaks?.update(dt, renderer);
+    if (snowPeaks && hero) mountainFeel(dt);
     updateMark();
     beamSound(paused || mode !== 'play' ? 0 : laserFx.isOn(hero.rifle) ? 1 : 0); // (the beam's hum while it's on)
     updateCannons(dt, camera, renderer); // (the energy cannons' glows, steam and sparks)
@@ -4241,11 +4312,11 @@ function tick(dt, render = true) {
     // On an ascender the camera swings round behind the rider, on the room's side of the cable, looking a
     // little up the cable going up and down it coming down (looking away, it would end up inside the sofa,
     // pressed against the head). Still free to look round, it eases back.
-    const am = ctl?.move?.kind === 'ascend' && ctl.move.phase !== 'off' ? ctl.move : null;
+    const am = (ctl?.move?.kind === 'ascend' || ctl?.move?.kind === 'zip') && ctl.move.phase !== 'off' ? ctl.move : null;
     if (am) {
       const e = 1 - Math.exp(-ASC_CAM.turn * dt);
       yaw += wrapAngle(ctl.facing - Math.PI - yaw) * e;
-      pitch += ((am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
+      pitch += ((am.kind === 'zip' ? ASC_CAM.zip : am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
     }
     const hm = ctl?.move?.kind === 'hang' || ctl?.move?.kind === 'wall' ? ctl.move : null;
     if (hm) {

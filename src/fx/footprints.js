@@ -10,8 +10,9 @@ export const FOOTPRINTS = {
   steps: 8, // prints the boots carry after stepping out of it
   max: 64, // prints at once (the oldest go first)
   size: [0.13, 0.27], // m: a print's width and length
-  color: { dust: [0.5, 0.42, 0.32], scorch: [0.07, 0.05, 0.04], red: [0.7, 0.05, 0.06] },
-  alpha: { dust: 0.75, scorch: 0.8, red: 0.85 },
+  snowPull: 0.22, // m a print in snow is drawn nearer the camera (to show over the heaped snow)
+  color: { dust: [0.5, 0.42, 0.32], scorch: [0.07, 0.05, 0.04], red: [0.7, 0.05, 0.06], snow: [0.48, 0.56, 0.7] },
+  alpha: { dust: 0.75, scorch: 0.8, red: 0.85, snow: 0.75 },
 };
 
 // A boot's sole: the ball of the foot and the heel, with the tread across them (white: tinted per print).
@@ -30,14 +31,18 @@ function soleTexture() {
 }
 
 const VERT = `
-attribute float aBorn; attribute float aAlpha; attribute vec3 aColor;
+attribute float aBorn; attribute float aAlpha; attribute vec3 aColor; attribute float aPull;
 varying vec2 vUv; varying float vA; varying vec3 vC;
 uniform float uTime, uLife;
 void main() {
   vUv = uv; vC = aColor;
   float age = uTime - aBorn;
   vA = aAlpha * (1.0 - smoothstep(uLife * 0.6, uLife, age)) * smoothstep(0.0, 0.08, age);
-  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  // (a print in snow is drawn pulled a little towards the camera: the snow drawn over the ground is heaped
+  // up and uneven, and the print must show on it, not under it)
+  vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  mv.xyz *= max(0.0, 1.0 - aPull / max(length(mv.xyz), 0.01));
+  gl_Position = projectionMatrix * mv;
 }`;
 const FRAG = `
 uniform sampler2D uMap;
@@ -45,6 +50,7 @@ varying vec2 vUv; varying float vA; varying vec3 vC;
 void main() { float a = texture2D(uMap, vUv).a * vA; if (a < 0.01) discard; gl_FragColor = vec4(vC, a); }`;
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+const _tq = new THREE.Quaternion();
 const _rx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 
 export class Footprints {
@@ -53,6 +59,7 @@ export class Footprints {
     geo.setAttribute('aBorn', new THREE.InstancedBufferAttribute(new Float32Array(N).fill(-1e9), 1).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute('aAlpha', new THREE.InstancedBufferAttribute(new Float32Array(N), 1).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('aPull', new THREE.InstancedBufferAttribute(new Float32Array(N), 1).setUsage(THREE.DynamicDrawUsage));
     this.uniforms = { uTime: { value: 0 }, uLife: { value: FOOTPRINTS.life }, uMap: { value: soleTexture() } };
     const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     this.mesh = new THREE.InstancedMesh(geo, mat, N);
@@ -77,17 +84,20 @@ export class Footprints {
     this.print(at, yaw, foot, S.kind, k);
   }
 
-  print(at, yaw, foot, kind, strength = 1) {
+  // (up: the ground's slope there, if not level: the print lies along it, as in snow on a mountain's side)
+  print(at, yaw, foot, kind, strength = 1, up = null) {
     const i = this.next, [w, l] = FOOTPRINTS.size;
     this.next = (i + 1) % FOOTPRINTS.max;
     _q.setFromAxisAngle(Y, yaw + (foot ? -0.08 : 0.08)).multiply(_rx);
+    if (up) _q.premultiply(_tq.setFromUnitVectors(Y, up));
     _s.set(foot ? -w : w, l, 1); // (the right foot mirrored)
     this.mesh.setMatrixAt(i, _m.compose(_p.copy(at).setY(at.y + 0.012), _q, _s));
     const g = this.mesh.geometry.attributes, c = FOOTPRINTS.color[kind] ?? FOOTPRINTS.color.dust;
     g.aBorn.setX(i, this.time);
     g.aAlpha.setX(i, (FOOTPRINTS.alpha[kind] ?? 0.5) * strength);
     g.aColor.setXYZ(i, c[0], c[1], c[2]);
-    g.aBorn.needsUpdate = g.aAlpha.needsUpdate = g.aColor.needsUpdate = true;
+    g.aPull.setX(i, kind === 'snow' ? FOOTPRINTS.snowPull : 0);
+    g.aBorn.needsUpdate = g.aAlpha.needsUpdate = g.aColor.needsUpdate = g.aPull.needsUpdate = true;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.count = Math.max(this.mesh.count, i + 1);
   }

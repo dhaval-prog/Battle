@@ -83,7 +83,7 @@ export const MOVE = { speed: 10.5, slack: 1.5 };
 // clear of the snow peak and the rock cliff in the middle: world/snowPeak.js.)
 export const ROOM_GROW = 1 / (0.54 * 0.6);
 export const SPAWNS = [
-  [0, 6.4], [0, 14], [10, 12], [12, 2], [-6, -4], [6, -4], [0, -7.5], [-8.7, -6.4], [11, -8.5], [10.5, 15.5], [6, 0],
+  [0, 6.4], [0, 14], [10, 12], [12, 2], [-6, -4], [6, -4], [0, -7.5], [-8.7, -6.4], [11, -8.5], [10.5, 15.5], [6.5, -3],
 ].map(([x, z]) => [Math.round(x * ROOM_GROW * 100) / 100, Math.round(z * ROOM_GROW * 100) / 100]);
 
 const sq = (x) => x * x;

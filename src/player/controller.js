@@ -81,6 +81,9 @@ const STANCE = 25 * Math.PI / 180;
 // platform and back over its edge onto the cable take `off` and `onto` s.
 // The ascender's ride, up and down (_startAscend): the clip it hangs in (public/models/zip.glb).
 const ZIP_CLIP = 'rope_hang';
+// The zip-line (world/snowPeak.js): the jump up to it (s), gathering speed down it at `acc` up to `max` m/s,
+// braking at `brake` to come in at `min` m/s.
+const ZIP = { grab: 0.3, acc: 7, max: 12, brake: 6, min: 2.5 };
 const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5, pull: 0.24 };
 // (pull: going up, the hands come this much nearer the feet at full speed, the elbows bent: the body pulled up
 // to the clamp, not hanging off straight arms.)
@@ -199,6 +202,8 @@ export class PlayerController {
     this.solids = null; // houses: walls stop the player, floors and stairs carry them (world/solids.js)
     this.move = null; // climbing over a ledge or out of a window, on an ascender: { kind, ... } (scripted)
     this.ascenders = []; // (world/ascender.js; the player's only) { foot, top, dir, exit, deck, rig }
+    this.ziplines = []; // (world/snowPeak.js zip: the player's only) { from, to, point(s), board, dir, length }
+    this.terrainSpeed = null; // (pos) -> how fast you go there on foot, 0..1 (the deep snow on the mountains' slopes)
     // The drop at the start of a match: { phase: 'plane' | 'fall' | 'roll', vel }, null once on your feet.
     // 'plane': riding in it (the game puts you at its seat); 'fall': face down; 'roll': landing, rolling over.
     this.sky = null;
@@ -835,6 +840,64 @@ export class PlayerController {
     return true;
   }
 
+  // A zip-line to take from here: standing by its start (`board`), moving the way it goes.
+  _zipAt(wx, wz) {
+    const p = this.c.root.position;
+    for (const z of this.ziplines) {
+      if (Math.abs(p.y - z.board.y) < 0.9 && Math.hypot(z.board.x - p.x, z.board.z - p.z) < 1.5 && wx * z.dir.x + wz * z.dir.z > 0.4) return z;
+    }
+    return null;
+  }
+
+  _startZip(z) {
+    const p = this.c.root.position;
+    this.move = { kind: 'zip', z, phase: 'grab', t: 0, s: 0.015, v: 0, from: p.clone(), sway: 0, swayV: 0 };
+    this.busy = 'zip';
+    this.crouched = false;
+    this.vy = 0;
+    this.facing = Math.atan2(z.dir.x, z.dir.z);
+    this._drawAfter = this.c.armed && this.c.holster(true); // (both hands on the trolley's handle)
+    this.c.play(this.c.has(ZIP_CLIP) ? ZIP_CLIP : 'idle', { fade: 0.2 });
+    this.onZip?.('start');
+  }
+
+  // The zip-line: jump up to the trolley, ride down the cable gathering speed (easing at the end), drop off onto
+  // the far end's ground. Jump lets go. Returns true while it lasts.
+  _updateZip(dt) {
+    const m = this.move, z = m.z, p = this.c.root.position, inp = this.input, A = ASCEND, Z = ZIP;
+    m.t += dt;
+    const grip = z.point(m.s, _f);
+    let hands = 1;
+    const end = (fall) => {
+      this.c.climbPose = null;
+      this._endMove();
+      this._ascCool = ASCEND.again;
+      if (fall) { this.grounded = false; this.vy = 0; this._peakY = p.y; } else this.c.play('idle', { fade: 0.25 });
+      this.onZip?.('end');
+      return false;
+    };
+    if (m.phase === 'grab') {
+      const e = ease(Math.min(1, m.t / Z.grab));
+      _o.set(grip.x, grip.y - A.hands, grip.z);
+      p.lerpVectors(m.from, _o, e);
+      hands = e;
+      if (m.t >= Z.grab) { m.phase = 'ride'; m.t = 0; }
+    } else {
+      if (inp.jump) { inp.jump = false; return end(true); }
+      const left = (1 - m.s) * z.length, v0 = m.v;
+      m.v = Math.min(m.v + Z.acc * dt, Z.max, Math.sqrt(2 * Z.brake * left) + Z.min);
+      m.swayV += (-m.sway * 14 - m.swayV * 2.5 - (m.v - v0) / Math.max(dt, 1e-4) * 0.01) * dt; m.sway += m.swayV * dt;
+      m.s = Math.min(1, m.s + m.v * dt / z.length);
+      z.point(m.s, grip);
+      p.set(grip.x - z.dir.x * m.sway * 0.6, grip.y - A.hands, grip.z - z.dir.z * m.sway * 0.6);
+      const g = this.solids ? this.solids.groundAt(p.x, p.z, p.y + 0.5) : -1e9;
+      if (m.s > 0.6 && p.y - g < 0.2) { p.y = Math.max(p.y, g); return end(false); } // (down onto the far end)
+      if (m.s >= 0.995) return end(true);
+    }
+    this.c.climbPose = { kind: 'ascend', grip: grip.clone(), dir: z.dir, w: hands, sway: m.sway, v: 0, phase: 'zip', pull: 0, near: 9 };
+    return true;
+  }
+
   _endMove() {
     this.move = null; this.busy = null; this.grounded = true; this._peakY = 0;
     if (this._drawAfter) { this._drawAfter = false; this.c.holster(false); }
@@ -844,6 +907,7 @@ export class PlayerController {
   _updateMove(dt) {
     const m = this.move, root = this.c.root, p = root.position, inp = this.input, w = this.solids;
     if (m.kind === 'ascend') return this._updateAscend(dt);
+    if (m.kind === 'zip') return this._updateZip(dt);
     if (m.kind === 'hang') return this._updateHang(dt);
     if (m.kind === 'wall') return this._updateWallClimb(dt);
     m.t += dt;
@@ -1035,12 +1099,17 @@ export class PlayerController {
         const asc = this._ascenderAt(wx, wz);
         if (asc) { this._startAscend(asc); return; }
       }
+      if (this.grounded && !this.busy && this.ziplines.length && !(this._ascCool > 0)) {
+        const z = this._zipAt(wx, wz);
+        if (z) { this._startZip(z); return; }
+      }
       // Direction relative to where the character faces -> which 8-way clip.
       const ang = Math.atan2(mx, my) + (this.facing - camYaw);
       this._dirIdx = pickDir(this._dirIdx ?? null, Math.atan2(Math.sin(ang), Math.cos(ang)));
       dirName = DIRS[this._dirIdx];
       const aimSide = gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && this.c.has('strafe_aim_' + dirName);
       let speed = runToss ? RUN_TOSS.speed : (aimSide ? AIM_STRAFE.speed : SPEED[gait] * (this.c.rifleGone || this.c.holstered ? 1 : PACE.armed)) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
+      if (this.grounded && this.terrainSpeed) speed *= this.terrainSpeed(root.position);
       if (!this.grounded && this.jetpack) speed = Math.max(speed, JET.fly * Math.min(1, amount / 0.9)); // (flying: the stick steers, any way)
       const x0 = root.position.x, z0 = root.position.z;
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
