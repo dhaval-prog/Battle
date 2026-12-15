@@ -74,6 +74,9 @@ import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx, HIT_GLOW } from './weapons/gunfx.js';
 import { GunAnim } from './weapons/gunAnim.js';
+import { createProjectiles, STONE } from './weapons/projectiles.js';
+import { heldShot } from './weapons/heldPose.js';
+import { NEW_GUNS } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
 import { HitFx } from './fx/hits.js';
 import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
@@ -1086,17 +1089,7 @@ Promise.all([
   grenades.onExplode = (at, by = null) => {
     if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
-    const thrower = by ?? meCb;
-    const sameSide = (c) => (by ? c !== by && (teamOn() ? c.team === by.team : c !== meCb) : !!c.bot && isMate(c.bot));
-    const spared = (c) => sameSide(c) && settings.friendlyFire !== true;
-    if (!spared(meCb)) blast(at, by);
-    for (const e of enemies) {
-      if (e.dead) continue;
-      const cb = botCb(e);
-      if (spared(cb)) continue;
-      const d = blastDamage(e.chest(_hitV).distanceTo(at));
-      if (d > 0 && e.damage(d, at.clone(), thrower)) killed(thrower, cb, 'grenade');
-    }
+    blastHurt(at, by, 'grenade');
   };
 
   // A Red Smoke grenade's fuse done: red smoke pours out of the canister (no harm done). Online, everyone sees it.
@@ -1347,7 +1340,7 @@ function inspectGun() {
 }
 // A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
 const gunCard = document.getElementById('gunCard');
-const RARITY = { laser: 'legendary', tommy: 'epic', pistol: 'rare' };
+const RARITY = { laser: 'legendary', tommy: 'epic', pistol: 'rare', shotgun: 'epic', sniper: 'legendary', rocket: 'legendary', sling: 'uncommon' };
 function equipFeel(g, card = true) {
   if (hero.rifle?.userData.gun === g && hero.armed) gunAnim?.draw();
   if (!card || !gunCard) return;
@@ -2109,6 +2102,21 @@ const WHY = {
 };
 const _hitV = new THREE.Vector3();
 
+// Who a blast at `at` hurts (a grenade, or a rocket: how), thrown or fired by `by` (a CPU soldier's
+// combatant, or null: you). With friendly fire off it spares the thrower's own side (never the thrower).
+function blastHurt(at, by, how) {
+  const thrower = by ?? meCb;
+  const sameSide = (c) => (by ? c !== by && (teamOn() ? c.team === by.team : c !== meCb) : !!c.bot && isMate(c.bot));
+  const spared = (c) => sameSide(c) && settings.friendlyFire !== true;
+  if (!spared(meCb)) blast(at, by);
+  for (const e of enemies) {
+    if (e.dead) continue;
+    const cb = botCb(e);
+    if (spared(cb)) continue;
+    const d = blastDamage(e.chest(_hitV).distanceTo(at));
+    if (d > 0 && e.damage(d, at.clone(), thrower)) killed(thrower, cb, how);
+  }
+}
 // A grenade went off at `at`: full damage within 2 m, none past 7 m.
 function blast(at, by = null) {
   if (!ctl || ctl.dead || mode !== 'play' || online) return; // (online: the server's 'hit')
@@ -2404,7 +2412,7 @@ function killed(by, who, how) {
   const name = (c) => (c === meCb ? 'YOU' : c.name);
   const col = (c) => (team ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : '#ff6b5a');
   a.textContent = name(by); a.style.color = col(by);
-  if (how === 'grenade') m.textContent = '✸'; else m.innerHTML = FEED_GUN;
+  if (how === 'grenade' || how === 'rocket') m.textContent = '✸'; else m.innerHTML = FEED_GUN;
   m.className = 'how';
   b.textContent = name(who); b.style.color = col(who);
   row.append(a, m, b);
@@ -2557,7 +2565,7 @@ const handsEmpty = () => (hero.holstered && !hero.rifleGone) || (hero.rifleGone 
 // the other, carried (and hidden: put away) when the other slot holds the other kind of gun. A second gun of the
 // same kind needs no model of its own (it's put away): changing to it only changes the rounds (vitals, per slot).
 const inv = { s: ['tommy', 'pistol'], a: 0 };
-const isGun = (x) => x === 'tommy' || x === 'pistol' || x === 'laser';
+const isGun = (x) => x === 'tommy' || x === 'pistol' || x === 'laser' || NEW_GUNS.includes(x);
 const busyHands = () => !ctl || ctl.dead || ctl.busy || ctl.reloading || ctl.healing || gren.active;
 // The body's second gun carried or not, to match the slots.
 function invSync() {
@@ -2659,7 +2667,7 @@ const BOX_SPOTS = [
 const boxSpots = () => BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]);
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
-  for (const g of ['tommy', 'pistol', 'laser']) hero.dropGun(g);
+  for (const g of ['tommy', 'pistol', 'laser', ...NEW_GUNS]) hero.dropGun(g);
   hero.rifleHand = 'holster';
   inv.s = [null, null]; inv.a = null;
   hero.setBackCarried(false);
@@ -2805,7 +2813,11 @@ const SIGHTS = {
   iron: { zoom: 1.1, sway: 1, sens: 1, back: 0.5, up: 0.12, right: 0.17 },
 };
 // The sight in use: the Thompson's red dot or 4x, or the pistol's own sights.
-const viewSight = () => (hero?.rifle.userData.gun === 'pistol' || hero?.rifle.userData.gun === 'laser' ? 'iron' : sight); // (the laser gun: the sights on its handle)
+const viewSight = () => {
+  const g = hero?.rifle.userData.gun;
+  if (g === 'sniper') return '4x'; // (its own scope)
+  return g === 'pistol' || g === 'laser' || g === 'shotgun' || g === 'rocket' || g === 'sling' ? 'iron' : sight; // (the laser gun: the sights on its handle; the others their own sights)
+};
 
 // ---- aiming through the sight ----------------------------------------------------------------
 // ads: 0 = normal camera, 1 = looking through the red dot (eased). The camera
@@ -2945,9 +2957,11 @@ function rayTarget(out, from, dir) {
 }
 // A short X on the aim point when a shot hits someone (a bigger X for more hits at once). Cartoon
 // (HIT_STYLE.marker): bolder, yellow with a ring for a head shot, red and bigger for a kill.
-function hitMark(pellets = 1, { head = false, kill = false } = {}) {
+// heavy: the sniper's, bigger and slower to fade (a slow-motion feel), with a deeper tick.
+function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands === 'sniper' } = {}) {
   if (!HIT_STYLE.marker) return; // (off: the hit shows on the target itself, fx/hits.js)
   hitMarkEl.classList.toggle('toon', HIT_STYLE.marker);
+  hitMarkEl.classList.toggle('heavy', heavy);
   hitMarkEl.classList.toggle('head', head && !kill);
   hitMarkEl.classList.toggle('kill', kill);
   hitMarkEl.style.setProperty('--hm', String(1 + Math.min(8, pellets - 1) * 0.12));
@@ -2958,8 +2972,8 @@ function hitMark(pellets = 1, { head = false, kill = false } = {}) {
   hitMarkEl.classList.remove('show');
   void hitMarkEl.offsetWidth; // restart the animation
   hitMarkEl.classList.add('show');
-  play('mark', { volume: 0.6, wet: 0, echo: 0 });
-  buzz(15);
+  play('mark', { volume: heavy ? 0.9 : 0.6, rate: heavy ? 0.7 : 1, wet: 0, echo: 0 });
+  buzz(heavy ? 40 : 15);
 }
 
 // Runs after the character has moved (so the camera sits exactly behind the sight this frame).
@@ -3388,8 +3402,23 @@ const GUNS = {
   // Laser machine gun: heavy, a fast stream of red bolts with a zap each, little climb (its weight), a low hum
   // of a shake while it fires (weapons/laserfx.js, world/laserGun.js).
   laser: { interval: GUN.laser.interval, climb: 0.12, kick: 0.1, sound: 'laser', rate: 1.15, volume: 0.45, low: 15, damage: GUN.laser.damage, plasma: true, laser: true, shake: 0.012 }, // (a beam: hardly any kick, a zap as it switches on, then its hum)
+  // Pump shotgun: 8 pellets in a cone, deadly close and harmless past 26 m; a big cloud of smoke, then the pump
+  // throws the shell.
+  shotgun: { interval: GUN.shotgun.interval, climb: 3.4, kick: 2.4, sound: 'shotgun', rate: 1, volume: 0.95, low: 2, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.06, range: GUN.shotgun.range, shake: 0.02, punch: 2.5, buzz: 35 },
+  // Bolt-action sniper rifle: one heavy round, a long white streak, the bolt worked between shots; dead accurate
+  // through its 4x scope, wild from the hip.
+  sniper: { interval: GUN.sniper.interval, climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
+  // Rocket launcher: a slow rocket with a smoke trail that goes off on whatever it meets (as a grenade does).
+  rocket: { interval: GUN.rocket.interval, climb: 3, kick: 1.5, sound: 'rocket', rate: 1, volume: 1, low: 0, damage: 0, flies: 'rocket', shake: 0.025, punch: 3, buzz: 45 },
+  // Slingshot: a stone pulled back and let go, flying in an arc; quiet, no casing, no smoke.
+  sling: { interval: GUN.sling.interval, climb: 0.6, kick: 0.2, sound: 'sling', rate: 1, volume: 0.8, low: 3, damage: GUN.sling.damage, flies: 'sling' },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', laser: 'Energy Cannon' };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', laser: 'Energy Cannon', shotgun: 'Shotgun', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher', sling: 'Slingshot' };
+// Things done a moment after a shot (the shotgun's pump, the sniper's bolt): [seconds left, fn].
+const afterShot = [];
+const after = (sec, fn) => afterShot.push([sec, fn]);
+function updateAfterShot(dt) { for (let i = afterShot.length - 1; i >= 0; i--) if ((afterShot[i][0] -= dt) <= 0) { const f = afterShot[i][1]; afterShot.splice(i, 1); f(); } }
+const SHOTGUN_PORT = new THREE.Vector3(0.03, 0.045, 0.12), SNIPER_PORT = new THREE.Vector3(0.03, 0.05, 0.02);
 const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.tommy;
 // Keep the ammo, fire rate and sight in step with the gun in the hands.
 let gunInHands = null, gunKey = null; // (null: set on the first frame)
@@ -3413,45 +3442,34 @@ function fire(inp) {
   const G = gunNow();
   hero.muzzle.getWorldPosition(muzzlePos);
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
-  const spread = aimSpread(inp, moving);
+  let spread = aimSpread(inp, moving);
+  if (G.heavy) spread = ads > 0.85 ? 0.0004 : spread * 3; // (the sniper: through the scope, dead on)
   burstShots++;
   // Through the sight, the shot goes where the red dot is.
   const aimAt = ads > 0.5 ? dotPoint : aimPoint;
-  shotDir.copy(aimAt).sub(muzzlePos).normalize();
-  shotDir.x += rand(-spread, spread);
-  shotDir.y += rand(-spread, spread);
-  shotDir.z += rand(-spread, spread);
-  shotDir.normalize();
-  let hit = null, t = solids.ray(muzzlePos, shotDir, 300, 'shot'); // walls first, then the ground
-  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
-  if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
-  const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
-  let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
-  for (const e of enemies) { if (!hurtsMate(e)) continue; const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
-  for (const r of remotes.values()) { const h = r.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
-  if (t < 300) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
-  // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
-  let onLand = null;
-  if (!online && eh) {
-    const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
-    const kill = who.damage(amount, muzzlePos.clone(), meCb);
-    if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
-    const at = hit.clone(), dir = shotDir.clone();
-    onLand = () => hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
-    hitMark(1, { head, kill });
+  _aimDir.copy(aimAt).sub(muzzlePos).normalize();
+  if (G.flies) fireFlying(G, aimAt, spread);
+  else {
+    const n = G.pellets ?? 1;
+    let hits = 0, heads = 0, kills = 0;
+    for (let k = 0; k < n; k++) {
+      const r = shootRound(G, spread + (G.cone ?? 0), k, n);
+      if (r) { hits++; if (r.head) heads++; if (r.kill) kills++; }
+    }
+    if (hits) hitMark(hits, { head: heads > 0, kill: kills > 0, heavy: !!G.heavy });
   }
-  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma, smoke: !G.laser, plasma: !!G.plasma, laser: !!G.laser, body: !!eh, onLand, own: true });
   const beamOn = G.laser && laserFx.isOn(hero.rifle); // (the beam's already on: its hum, not a new zap)
-  if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t, { local: true });
-  if (online) {
-    // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
-    const v = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
-    online.send({ t: 'shot', from: v(muzzlePos), dir: v(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head });
-  }
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
   if (G.buzz) buzz(G.buzz);
   if (!beamOn) play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate, pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
+  // The pump-action and the bolt: the spent shell or case comes out a moment after the shot.
+  const gun = hero.rifle;
+  if (gunInHands === 'shotgun') after(0.32, () => { if (hero.rifle !== gun) return; play('pump', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.2 }); gunFx.eject(gun, SHOTGUN_PORT, { shell: true }); });
+  if (gunInHands === 'sniper') {
+    after(0.42, () => { if (hero.rifle !== gun) return; play('boltUp', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.2 }); gunFx.eject(gun, SNIPER_PORT); });
+    after(0.72, () => { if (hero.rifle === gun) play('boltDown', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.2 }); });
+  }
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
   const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb;
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
@@ -3459,6 +3477,106 @@ function fire(inp) {
   yaw += rand(-0.0025, 0.0025) * G.climb;
   kick = Math.min(kick + 0.005 * G.kick, 0.018 * G.kick); // (the camera's jolt: small; the gun itself kicks, player/character.js GUN_KICK)
   gunAnim?.fired();
+}
+const _aimDir = new THREE.Vector3();
+// One round (or one pellet k of n of a shotgun shot) along the aim, thrown off it by up to `spread`.
+// Returns { head, kill } when it hits someone (offline; online the server says so).
+function shootRound(G, spread, k, n) {
+  const pellet = n > 1, range = G.range ?? 300;
+  shotDir.copy(_aimDir);
+  shotDir.x += rand(-spread, spread);
+  shotDir.y += rand(-spread, spread);
+  shotDir.z += rand(-spread, spread);
+  shotDir.normalize();
+  let hit = null, t = solids.ray(muzzlePos, shotDir, range, 'shot'); // walls first, then the ground
+  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
+  if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
+  t = Math.min(t, range);
+  const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
+  let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
+  for (const e of enemies) { if (!hurtsMate(e)) continue; const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
+  for (const r of remotes.values()) { const h = r.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
+  if (t < range) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
+  // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
+  let onLand = null, out = null;
+  if (!online && eh) {
+    const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
+    const kill = who.damage(amount, muzzlePos.clone(), meCb);
+    if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
+    const at = hit.clone(), dir = shotDir.clone();
+    onLand = () => hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
+    out = { head, kill };
+  }
+  const first = k === 0;
+  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma && !pellet && !G.heavy && first, smoke: !G.laser && first, pellet, port: pellet ? SHOTGUN_PORT : undefined, plasma: !!G.plasma, laser: !!G.laser, body: !!eh, onLand, own: true, gun: gunInHands ?? 'tommy' });
+  if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t, { local: true });
+  if (online) {
+    // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
+    online.send({ t: 'shot', from: v3(muzzlePos), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head });
+  }
+  return out;
+}
+const v3 = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
+// The rocket launcher and the slingshot: what they fire flies (weapons/projectiles.js). The stone is aimed a
+// little high, for its drop over the distance to the aim point.
+function fireFlying(G, aimAt, spread) {
+  shotDir.copy(_aimDir);
+  if (G.flies === 'sling') {
+    const d = Math.min(45, aimAt.distanceTo(muzzlePos)), tf = d / STONE.speed; // (past ~45 m: aimed as if at 45 m; hold higher yourself)
+    shotDir.copy(aimAt).addScaledVector(_up, 0.5 * 9.8 * tf * tf).sub(muzzlePos).normalize();
+    heldShot(hero);
+  }
+  shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
+  shotDir.normalize();
+  projectiles.spawn(G.flies, muzzlePos, shotDir, { owner: meCb });
+  if (G.flies === 'rocket') {
+    // The back-blast: a burst of smoke out of the back of the tube.
+    const back = hero.rifle.getObjectByName('back');
+    if (back) { const b = back.getWorldPosition(new THREE.Vector3()); gunFx.smoke.puffs(b, { n: 8, size: 0.35, speed: 2.4, up: 0.3, life: 1.6, color: [0.92, 0.9, 0.86], alpha: 0.65, grow: 3.2, drift: shotDir.clone().multiplyScalar(-2.5) }); }
+    gunFx.smoke.puffs(muzzlePos.clone().addScaledVector(shotDir, 0.3), { n: 4, size: 0.25, speed: 1.2, up: 0.3, life: 1.2, color: [0.95, 0.94, 0.9], alpha: 0.5, grow: 3 });
+  }
+  // Online the others see it fly (their copy hurts nobody: the blast, or the stone's hit, is sent when it lands).
+  if (online) online.send({ t: 'shot', from: v3(muzzlePos), dir: v3(shotDir), g: G.flies, wall: 0, hit: null, head: false });
+}
+const _up = new THREE.Vector3(0, 1, 0);
+// The rockets and stones in flight. Each checks the room, the floor, then the people it may hit (the CPU
+// soldiers it may hurt, and the other players online).
+const projectiles = createProjectiles({
+  scene, get solids() { return solids; },
+  targets: () => [...enemies.filter((e) => !e.dead && hurtsMate(e)), ...remotes.values()],
+  puff: (at, o) => gunFx.smoke.puffs(at.clone(), o),
+  onBoom: (at, p) => { if (!p.visual) rocketBlast(at); },
+  onHit: (who, at, head, p) => {
+    const dir = p.vel.clone().normalize();
+    play('hit', { volume: 0.6, rate: 0.8, pos: at, camera, wet: 0.1, echo: 0.1 });
+    if (online) {
+      // The stone's hit sent now (late: 1), along a straight line from where you are to where it hit.
+      hero.muzzle.getWorldPosition(_slFrom);
+      const d = _slDir.copy(at).sub(_slFrom), len = d.length(); d.normalize();
+      online.send({ t: 'shot', from: v3(_slFrom), dir: v3(d), g: 'sling', wall: Math.round((len + 0.6) * 100) / 100, hit: who.id ?? null, head, late: 1 });
+      return;
+    }
+    const hpBefore = who.hp, amount = head ? GUNS.sling.damage * HEAD_MULT : GUNS.sling.damage;
+    const kill = who.damage(amount, at.clone().addScaledVector(dir, -1), meCb);
+    if (kill && who.cb) killed(meCb, who.cb, 'sling');
+    hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
+    hitMark(1, { head, kill });
+  },
+  onLand: (at) => {
+    gunFx.smoke.puffs(at, { n: 2, size: 0.12, speed: 0.6, up: 0.6, life: 0.8, color: [0.96, 0.88, 0.72], spread: 0.04, alpha: 0.7, grow: 2.4 });
+    play('shellTap', { volume: 0.5, rate: 0.7, pos: at, camera, wet: 0.1, echo: 0.1 });
+  },
+});
+const _slFrom = new THREE.Vector3(), _slDir = new THREE.Vector3();
+// A rocket (yours, or a CPU soldier's... only yours for now) went off at `at`: the explosion, the marks, and
+// who it hurts, as a grenade.
+function rocketBlast(at, by = null) {
+  effects.explode(at, camera);
+  const near = at.distanceTo(hero.root.position);
+  effects.shake = Math.max(effects.shake, near < 25 ? 0.06 * (1 - near / 25) + 0.01 : 0);
+  if (online && !by) { roundCm(at); online.send({ t: 'rocket', at: at.toArray() }); blastMarks.blast(at); return; }
+  blastMarks.blast(at);
+  blastHurt(at, by, 'rocket');
 }
 
 // ---- online play (net/: a room on the multiplayer server, server/) ------------------------------------------
@@ -3656,7 +3774,7 @@ function netMessage(m) {
       if (m.target === me) {
         const from = m.from ? new THREE.Vector3(...m.from) : null;
         const lose = Math.max(0, vitals.hp - m.hp);
-        if (lose > 0) hurt(lose, { why: m.why === 'grenade' ? 'grenade' : m.why === 'fall' ? 'fall' : 'bullet', from, head: m.head, server: true });
+        if (lose > 0) hurt(lose, { why: m.why === 'grenade' || m.why === 'rocket' ? 'grenade' : m.why === 'fall' ? 'fall' : 'bullet', from, head: m.head, server: true });
         vitals.hp = m.hp;
       }
       break;
@@ -3670,7 +3788,18 @@ function netMessage(m) {
       sense.gunfire(from, 'r' + m.id);
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
-      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma, smoke: false, plasma: !!G.plasma, laser: !!G.laser });
+      if (m.late) break; // (a stone that already flew, and was seen to: only its hit, which the server tells)
+      if (G.flies) { // their rocket or stone: seen flying here (their game sends the blast)
+        projectiles.spawn(G.flies, from, dir, { visual: true });
+        if (G.flies === 'sling') heldShot(r.c);
+        play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
+        break;
+      }
+      // (a shotgun shot comes as its 8 pellets: one cloud of smoke, one shell, one sound)
+      const firstPellet = !G.pellets || performance.now() - (r._boomAt ?? 0) > 80;
+      if (G.pellets && firstPellet) r._boomAt = performance.now();
+      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma && !G.pellets && !G.heavy, smoke: !!G.pellets && firstPellet, pellet: !!G.pellets, plasma: !!G.plasma, laser: !!G.laser, gun: m.gun });
+      if (!firstPellet) break;
       const beamOn = G.laser && laserFx.isOn(r.c.rifle);
       if (G.laser) laserFx.shot(r.c.rifle, r.c.muzzle, dir, m.end);
       if (!beamOn) play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
@@ -4011,6 +4140,12 @@ function tick(dt, render = true) {
       // The laser buzzing in the hands while its beam is on.
       hero.vibrate = THREE.MathUtils.damp(hero.vibrate ?? 0, hero.rifle?.userData.gun === 'laser' && laserFx.isOn(hero.rifle) ? 1 : 0, 12, dt);
     }
+    // The rocket launcher and slingshot poses (weapons/heldPose.js): how far a reload has got, and whether a rocket
+    // is in the tube.
+    hero.heldReload = mode === 'play' ? reloadProgress() : null;
+    hero.heldLoaded = vitals.mag > 0;
+    updateAfterShot(dt);
+    projectiles.update(dt);
     hero.update(dt);
     if (enemies.length) soldierDetail();
     if (teamOn() && enemies.length) updateTeams(dt);
@@ -4062,4 +4197,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { projectiles, hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

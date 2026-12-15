@@ -7,11 +7,12 @@
 //   { t: 'hello', name? }                          first thing after connecting
 //   { t: 'st', p: [x, y, z], f, pi, c, u, k, a, g, rtt }   your state, SEND_HZ times a second:
 //        f facing (radians), pi aim pitch, c the legs' clip, u the upper body's clip (or null),
-//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'laser' | null), rtt your ping in ms,
+//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'laser' | 'shotgun' | 'sniper' | 'rocket' | 'sling' | null), rtt your ping in ms,
 //        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet
 //   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head }   you fired: where from,
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone)
 //   { t: 'boom', at: [x, y, z] }                   your grenade went off there
+//   { t: 'rocket', at: [x, y, z] }                 your rocket went off there (GUN.rocket)
 //   { t: 'self', dmg, why }                        you hurt yourself (a fall)
 //   { t: 'heal' }                                  you finished injecting a med inject
 //   { t: 'respawn' }                               you want to come back (after dying)
@@ -61,6 +62,15 @@ export const GUN = {
   tommy: { damage: 22, interval: 0.085 },
   pistol: { damage: 28, interval: 0.18 },
   laser: { damage: 16, interval: 0.07 }, // the laser machine gun: a fast stream of lighter bolts
+  // The pump shotgun: `pellets` shots at once (each its own message), none further than `range` m.
+  shotgun: { damage: 11, interval: 0.85, pellets: 8, range: 26 },
+  sniper: { damage: 75, interval: 1.25 }, // the sniper rifle: one heavy round, a bolt worked between
+  // The rocket launcher: its shot message is only for the others to see it go (damage 0); the blast is its own
+  // message ({ t: 'rocket', at }), hurting everyone near like a grenade's.
+  rocket: { damage: 0, interval: 2.2 },
+  // The slingshot: a stone in an arc. Two messages a shot: one as it's let go (seen by the others), one more
+  // (late: 1) when it hits someone, sent along the straight line from the fork to where it hit.
+  sling: { damage: 34, interval: 0.75, pellets: 2 },
 };
 // Postures.
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };

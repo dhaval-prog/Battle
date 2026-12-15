@@ -24,7 +24,7 @@ export const LOOT_BOX = {
   size: [1.903 * CRATE_MODEL.scale, 0.777 * CRATE_MODEL.scale, 1.312 * CRATE_MODEL.scale], // m: length, height, depth
   open: 2.2, // m: anyone this near (and level with it) opens it
   lid: 0.45, // s the lid takes to swing open
-  guns: ['tommy', 'pistol', 'laser'], // every gun there is (world/gearDrops.js GUN_ITEMS)
+  guns: ['tommy', 'pistol', 'laser', 'shotgun', 'sniper', 'rocket', 'sling'], // every gun there is (world/gearDrops.js GUN_ITEMS)
   wall: 0.05, // m: the sides' thickness
 };
 // What a box holds: two guns at random, a lot of grenades, a lot of Red Smoke, two of bandages.

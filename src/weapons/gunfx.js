@@ -29,12 +29,12 @@ const BRASS = new THREE.Color(0xe8b64c), HULL = new THREE.Color(0xa8231c);
 const rand = (a, b) => a + Math.random() * (b - a);
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3(1, 1, 1);
 const Y = new THREE.Vector3(0, 1, 0);
-const ROUND = [1, 0.72, 0], PLASMA = [0.08, 0.55, 1]; // bullet colours (a flat fill inside the ink outline)
+const ROUND = [1, 0.72, 0], PLASMA = [0.08, 0.55, 1], WHITE = [1, 1, 0.94]; // (WHITE: the sniper's long streak) // bullet colours (a flat fill inside the ink outline)
 const DUST = [0.96, 0.88, 0.72], SMOKE = [1, 1, 1], DIRT = [0.62, 0.48, 0.33];
 const TOON_CASING = 1.4; // cartoon casings: this much bigger
 const BIG_BRASS = 1.55; // the brass drawn this much bigger than life (easy to see, cartoon-chunky)
 // Each gun's mark where its rounds go in: a glowing hole in its colour (fx/impacts.js glow).
-export const HIT_GLOW = { tommy: { c: [1, 0.45, 0.08], size: 0.11 }, pistol: { c: [0.2, 0.7, 1], size: 0.2 }, laser: { c: [0.35, 1, 0.4], size: 0.22 } };
+export const HIT_GLOW = { tommy: { c: [1, 0.45, 0.08], size: 0.11 }, pistol: { c: [0.2, 0.7, 1], size: 0.2 }, laser: { c: [0.35, 1, 0.4], size: 0.22 }, sniper: { c: [1, 0.6, 0.2], size: 0.15 } };
 const LONG_BURST = 7; // shots: a burst this long leaves a curling wisp of smoke over the barrel
 const _ts = new THREE.Vector3();
 const SHORT_LEN = 0.45; // m: the bullets between two full streaks (GUN_STYLE.tracerEvery)
@@ -158,9 +158,10 @@ export class GunFx {
     const every = Math.max(1, GUN_STYLE.tracerEvery | 0), n = (rifle.userData.tracerN = (rifle.userData.tracerN ?? -1) + 1);
     this.shots++;
     // (each gun counts its own rounds, so every third of yours streaks whatever the others fire)
-    const short = !pellet && !plasma && n % every !== 0;
-    const seen = !pellet && !short && (GUN_STYLE.tracerGuns ?? [gun]).includes(gun);
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: laser ? dist : 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, seen, loud: !pellet || smoke, gun });
+    const white = gun === 'sniper'; // (every sniper round draws a long white streak)
+    const short = !white && !pellet && !plasma && n % every !== 0;
+    const seen = white || (!pellet && !short && (GUN_STYLE.tracerGuns ?? [gun]).includes(gun));
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: laser ? dist : 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, seen, white, loud: !pellet || smoke, gun });
     // Smoke: a puff or two popping out of the muzzle; buckshot: a bigger cloud of them.
     if (pellet && smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 6, size: 0.3, speed: 2.2, up: 0.4, life: 1.4, color: SMOKE, alpha: 0.6, grow: 3, drift: dir.clone().multiplyScalar(1.2) });
     else if (smoke && GUN_STYLE.lightSmoke) { // one small puff, blown back past the shooter and up
@@ -361,7 +362,7 @@ export class GunFx {
         if (t.hit && !(t.laser && !t.body)) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir, t.gun);
       }
       // The streak slides into the impact point, then is gone.
-      if (t.traveled - (t.pellet ? 0 : t.short ? SHORT_LEN : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);
+      if (t.traveled - (t.pellet ? 0 : t.short ? SHORT_LEN : t.white ? 7 : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);
     }
     for (const t of this.tracers) {
       // Buckshot: only a thin blur out of the muzzle, for the first two frames.
@@ -369,9 +370,9 @@ export class GunFx {
       if (t.laser || !t.seen) continue; // (weapons/laserfx.js draws the bolt; unseen rounds only land)
       const reach = t.pellet ? Math.min(t.dist, PELLET_BLUR) : Math.min(t.traveled, t.dist);
       const head = _v.copy(t.start).addScaledVector(t.dir, reach);
-      const tail = _v2.copy(t.start).addScaledVector(t.dir, t.pellet ? 0.4 : Math.min(t.dist, Math.max(0.5, t.traveled - (t.short ? SHORT_LEN : TRACER_LEN))));
-      const width = (t.pellet ? 0.012 : 0.085 + head.distanceTo(camPos) * 0.004) * (t.plasma ? 1.5 : t.short ? 0.6 : 1); // stays visible far away
-      const c = t.plasma ? PLASMA : ROUND;
+      const tail = _v2.copy(t.start).addScaledVector(t.dir, t.pellet ? 0.4 : Math.min(t.dist, Math.max(0.5, t.traveled - (t.short ? SHORT_LEN : t.white ? 7 : TRACER_LEN))));
+      const width = (t.pellet ? 0.012 : 0.085 + head.distanceTo(camPos) * 0.004) * (t.plasma ? 1.5 : t.short ? 0.6 : t.white ? 0.5 : 1); // stays visible far away
+      const c = t.plasma ? PLASMA : t.white ? WHITE : ROUND;
       if (!t.pellet) this.pops.once(head, 0.07 + head.distanceTo(camPos) * 0.004, TILE.BALL, c); // (round from the front too)
       for (let k = 0; k < 4; k++) C.set(c, n * 12 + k * 3);
       const side = new THREE.Vector3().crossVectors(t.dir, new THREE.Vector3().subVectors(camPos, head)).normalize().multiplyScalar(width);

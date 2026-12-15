@@ -3,6 +3,7 @@
 // hit-direction arcs round the crosshair, and button states (reload and
 // med inject progress rings, grenade countdown).
 import { MAX_HP, MAG, GUN_AMMO } from '../player/vitals.js';
+const RAR = { laser: 'legendary', rocket: 'legendary', sniper: 'legendary', tommy: 'epic', shotgun: 'epic', pistol: 'rare', sling: 'uncommon' };
 
 export function createHud() {
   const q = (s) => document.querySelector(s);
@@ -155,8 +156,8 @@ export function createHud() {
       if (inv && s.inv) {
         // The two weapon slots: either gun (or the jetpack) in each.
         for (let i = 0; i < 2; i++) {
-          const el = slots[i], g = s.inv.slots[i], gun = g === 'tommy' || g === 'pistol' || g === 'laser', jet = g === 'jet';
-          if (el.dataset.gun !== (gun ? g : '')) { el.dataset.gun = gun ? g : ''; el.dataset.rar = g === 'laser' ? 'legendary' : g === 'tommy' ? 'epic' : g === 'pistol' ? 'rare' : jet ? 'common' : 'common'; }
+          const el = slots[i], g = s.inv.slots[i], gun = GUN_AMMO[g] !== undefined, jet = g === 'jet';
+          if (el.dataset.gun !== (gun ? g : '')) { el.dataset.gun = gun ? g : ''; el.dataset.rar = RAR[g] ?? 'common'; }
           const a = gun ? v.ammo('s' + i, g) : null;
           text(`[data-ammo="${i}"]`, a ? String(a.mag + a.reserve) : '');
           el.classList.toggle('sel', gun && s.inv.hand === i);

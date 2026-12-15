@@ -9,6 +9,7 @@ import { makeJetpack, attachJetpack } from './jetpack.js';
 import { makeInjector } from './injector.js';
 import { makeSmokeGrenade } from '../weapons/smokeGrenade.js';
 import { makeLaserGun, loadLaserGun } from './laserGun.js';
+import { makeNewGun, NEW_GUNS } from './newGuns.js';
 
 export const GEAR = [
   // (helmets 1, 3, 4, 5, 7 and 9 of the release were taken out; the ids of the others stay as they were)
@@ -23,7 +24,10 @@ export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));
 export const ON_GROUND = GEAR.filter((g) => g.kind === 'jetpack');
 // The guns can lie on the ground too (the one in the hands is put down to make room for the jetpack).
 export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Pistol', size: 0.36 },
-  laser: { id: 'laser', kind: 'gun', name: 'Energy Cannon', size: 1.05 } }; // (laser: the energy cannon, world/laserGun.js)
+  laser: { id: 'laser', kind: 'gun', name: 'Energy Cannon', size: 1.05 },
+  // (built in code: world/newGuns.js)
+  shotgun: { id: 'shotgun', kind: 'gun', name: 'Shotgun', size: 1.0 }, sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
+  rocket: { id: 'rocket', kind: 'gun', name: 'Rocket Launcher', size: 1.1 }, sling: { id: 'sling', kind: 'gun', name: 'Slingshot', size: 0.32 } }; // (laser: the energy cannon, world/laserGun.js)
 // Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
@@ -38,6 +42,7 @@ const SIZE = { helmet: 0.3, armor: 0.62, jetpack: 0.56 }; // m: the item's large
 // Each item's model, loaded once (and shared by the ground copies and everyone who wears it).
 const models = new Map();
 export function loadGear(loader, id) {
+  if (!models.has(id) && NEW_GUNS.includes(id)) models.set(id, Promise.resolve(makeNewGun(id)));
   if (!models.has(id) && id === 'laser') models.set(id, loadLaserGun(loader).then(() => makeLaserGun()));
   if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
   if (!models.has(id) && SUPPLY[id]?.model === 'smoke') models.set(id, Promise.resolve(makeSmokeGrenade()));
@@ -104,7 +109,7 @@ export function createWearer(character, charId) {
 // A gun on the ground glows in its rarity colour (a soft pool of light on the floor under it and a faint column
 // over it, pulsing) and, lying loose, turns slowly round, bobbing a little (spin(dt) each frame).
 const _up = new THREE.Vector3(0, 1, 0);
-export const GUN_RARITY = { laser: 0xf5b70a, tommy: 0xa855f7, pistol: 0x3b9bff };
+export const GUN_RARITY = { laser: 0xf5b70a, tommy: 0xa855f7, pistol: 0x3b9bff, rocket: 0xf5b70a, sniper: 0xf5b70a, shotgun: 0xa855f7, sling: 0x3fd46b };
 let glowTex = null;
 function glowTexture() {
   if (glowTex) return glowTex;
