@@ -26,7 +26,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 export const SNOW_PEAKS = {
   // A broad spire with a lower shoulder peak beside it (`shoulder`: its middle from the spire's, its radius and
   // height), the rock in layers (`strata`: a layer's height) and a walkable ridge up to a ledge on its side.
-  peak: { room: [-0.448, 0.041], R: 12.4, H: 24, ledge: 2.6, strata: 2.4, shoulder: { at: [-9, -2.5], R: 9, H: 18 },
+  peak: { room: [-0.448, 0.041], R: 12.4, H: 26, profile: [2.4, 1.5], cap: 0.85, ledge: 2.6, strata: 2.4, shoulder: { at: [-9, -2.5], R: 9, H: 18 },
     ridge: { dir: 2.04, L: 22, H: 11, W: 6.5, flat: 8.5 } },
   // The cliff, off towards the right-hand corner (an open lane between the two), and the saddle: a low snowy
   // hump from the peak's foot across the lane that rises onto the cliff's top from its left side (`saddle`:
@@ -187,16 +187,22 @@ function flakeMaterial(map, size, opacity, color, max) {
 // long ridge whose rounded crest is gentle enough to walk up: the way to the ledge.
 const smax = (a, b, k) => { const h = Math.max(0, Math.min(1, 0.5 + 0.5 * (a - b) / k)); return b + (a - b) * h + k * h * (1 - h); };
 function peakShape(P) {
-  const { R, H, ridge: S, ledge, shoulder: SH, strata = 0 } = P, dx = Math.cos(S.dir), dz = Math.sin(S.dir);
+  const { R, H, ridge: S0, ledge, shoulder: SH, strata = 0, profile = [1, 1.25] } = P, dx = Math.cos(S0.dir), dz = Math.sin(S0.dir);
+  let S = S0; // (the ridge: its flat top and length set below, once the spire's shape says where the ledge goes)
   const crest = (u) => (u < S.flat ? S.H : S.H * Math.pow(Math.max(0, 1 - (u - S.flat) / (S.L - S.flat)), 1.1));
   // A rock layer's ledge every `strata` metres up (a soft terrace: flatter treads where the snow lies, steeper
   // risers of bare rock), a little of it, so the shape still reads as one peak.
   const terrace = (y) => { if (!strata || y <= 0) return y; const t = y / strata, f = t - Math.floor(t); return THREE.MathUtils.lerp(y, (Math.floor(t) + sst(0.45, 1, f)) * strata, 0.3); };
   function cone(x, z, R0, H0, seed) {
     const a = Math.atan2(z, x), Reff = R0 * (0.8 + 0.3 * fbm(Math.cos(a) * 1.5 + 4 + seed, seed, Math.sin(a) * 1.5));
-    const r = Math.hypot(x, z) / Reff, base = Math.pow(Math.max(0, 1 - r), 1.25);
+    // (the profile: [a, b] in (1 - r^a)^b; a over 1 rounds the top off into a dome, with no tip, and keeps the
+    // middle and upper part broad; it falls away steeply lower down)
+    const r = Math.hypot(x, z) / Reff, base = Math.pow(Math.max(0, 1 - Math.pow(r, profile[0])), profile[1]);
     if (base <= 0) return -1;
-    return terrace(H0 * base * (0.72 + 0.45 * ridged(x * 0.2 + 3 + seed, 0, z * 0.2, 4)) + (fbm(x * 0.6, 3, z * 0.6) - 0.5) * 0.8 * base);
+    let y = H0 * base * (0.72 + 0.45 * ridged(x * 0.2 + 3 + seed, 0, z * 0.2, 4)) + (fbm(x * 0.6, 3, z * 0.6) - 0.5) * 0.8 * base;
+    // (the crown: no point at the top, the summit rounded off at `cap` of the height, a broad snowy dome)
+    if (P.cap) { const c = H0 * P.cap, k = 2.2; y = -smax(-y, -c, k); }
+    return terrace(y);
   }
   // the spire, and its shoulder: a second, lower peak beside it, the two joined in a smooth notch
   const spire = (x, z) => (SH ? smax(cone(x, z, R, H, 0), cone(x - SH.at[0], z - SH.at[1], SH.R, SH.H, 13), 2.5) : cone(x, z, R, H, 0));
@@ -209,7 +215,15 @@ function peakShape(P) {
     const top = crest(u), rough = (fbm(x * 0.5 + 9, 1, z * 0.5) - 0.5) * 2.2 * (1 - c) + (fbm(x * 1.3, 2, z * 1.3) - 0.5) * 0.35;
     return top * Math.pow(c, 0.55) + rough * Math.min(1, top / 3);
   }
-  const lu = S.flat - ledge - 1.2, lx = dx * lu, lz = dz * lu;
+  // The ledge: cut into the spire's face where, along the ridge's line, it has come down to the ledge's height
+  // (a shelf with the rock rising behind it); the ridge's crest runs flat out from it, then down to the floor
+  // as steeply as it did (S0: flat to `flat`, down by `L`).
+  let lu = 0;
+  while (lu < R * 1.5 && spire(dx * lu, dz * lu) > S0.H - 0.8) lu += 0.25;
+  lu = Math.max(S0.flat - ledge - 1.2, lu + ledge * 0.35);
+  const flat = lu + ledge + 1.2;
+  S = { ...S0, flat, L: flat + (S0.L - S0.flat) };
+  const lx = dx * lu, lz = dz * lu;
   function height(x, z) {
     let y = smax(spire(x, z), ridgeAt(x, z), 1.6);
     const dl = Math.hypot(x - lx, z - lz);
@@ -222,7 +236,7 @@ function peakShape(P) {
   // (on the ridge's walked crest: along it from its foot to the ledge, and near its middle line)
   const onPath = (x, z) => { const u = x * dx + z * dz, v = -x * dz + z * dx; return u > lu - ledge && u < S.L && Math.abs(v) < 2.2; };
   const reach = Math.max(R * 1.2, S.L + 1, SH ? Math.hypot(...SH.at) + SH.R * 1.15 : 0);
-  return { height, pts, end: { x: lx, z: lz }, ledgeY: S.H, reach, dx, dz, lu, onPath };
+  return { height, pts, end: { x: lx, z: lz }, ledgeY: S.H, reach, dx, dz, lu, onPath, ridge: S, spire };
 }
 function heightGrid(height, reach, n) {
   const geo = new THREE.PlaneGeometry(reach * 2, reach * 2, n, n);
@@ -357,7 +371,7 @@ export function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', t
   peakGeo.translate(px, py, pz); drawn.push(peakGeo);
   const peakHit = heightGrid(shape.height, shape.reach, 96); peakHit.translate(px, py, pz); hit.push(peakHit);
   drifts.push(drift(P.R * 1.55, 0.25, 7, po));
-  drifts.push(drift(10, 0.22, 9, V(px + shape.dx * 17, py, pz + shape.dz * 17)));
+  drifts.push(drift(10, 0.22, 9, V(px + shape.dx * (shape.ridge.L - 5), py, pz + shape.dz * (shape.ridge.L - 5))));
   { const [sx, sz] = P.shoulder.at; drifts.push(drift(P.shoulder.R * 1.3, 0.22, 4, V(px + sx, py, pz + sz))); }
   // Posts and a rope along one side of the ridge's crest, so the way up reads from below.
   const ropePts = [];
@@ -390,7 +404,7 @@ export function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', t
   for (const [a, r, h] of [[3.75, 1.05, 2.8], [5.2, 1.1, 2.2]]) { const x = Math.cos(a) * P.R * r, z = Math.sin(a) * P.R * r; deadPine(h, a * 5, V(px + x, py + Math.max(0, shape.height(x, z)) - 0.05, pz + z), pines); }
   boxes.push(new THREE.Box3(V(px - P.R, py, pz - P.R), V(px + P.R, py + P.H, pz + P.R)));
   { const [sx, sz] = P.shoulder.at, r = P.shoulder.R; boxes.push(new THREE.Box3(V(px + sx - r, py, pz + sz - r), V(px + sx + r, py + P.shoulder.H, pz + sz + r))); }
-  { const fx = px + shape.dx * P.ridge.L * 0.6, fz = pz + shape.dz * P.ridge.L * 0.6; boxes.push(new THREE.Box3(V(fx - 6, py, fz - 6), V(fx + 6, py + P.ridge.H, fz + 6))); }
+  { const fx = px + shape.dx * shape.ridge.L * 0.6, fz = pz + shape.dz * shape.ridge.L * 0.6; boxes.push(new THREE.Box3(V(fx - 6, py, fz - 6), V(fx + 6, py + P.ridge.H, fz + 6))); }
 
   // ---- the cliff ----
   const C = SNOW_PEAKS.cliff, [cx, cz] = at(...C.room), cy = floorAt(cx, cz), co = V(cx, cy, cz), HT = C.H;
