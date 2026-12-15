@@ -1,0 +1,85 @@
+/* The home screen's panel (ui/home.js), in the style of the game's own panels (styles.css #panel): dark glass at
+   the top left over the 3D view, light buttons, the gold of a picked one and the orange of the main one. */
+#home { position: fixed; z-index: 30; left: calc(16px + env(safe-area-inset-left)); top: calc(16px + env(safe-area-inset-top));
+  width: min(340px, calc(100vw - 32px)); padding: 14px; border-radius: 14px; background: rgba(15, 20, 15, .72); color: #eee;
+  display: flex; flex-direction: column; gap: 10px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  transition: opacity .3s, transform .3s; animation: hmIn .35s ease both; }
+#home.hm-out { opacity: 0; transform: translateX(-16px); pointer-events: none; }
+@keyframes hmIn { from { opacity: 0; transform: translateX(-16px); } }
+#home button { font: inherit; }
+#home .hm-b, .hm-joinbox .hm-b { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; padding: 10px 14px;
+  border-radius: 10px; border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.08); color: #fff; font-size: 15px; }
+#home .hm-b:hover, .hm-joinbox .hm-b:hover { background: rgba(255,255,255,.16); }
+#home .hm-deploy, .hm-joinbox .hm-deploy { background: #c9542e; border-color: #c9542e; font-weight: 700; font-size: 18px; min-height: 50px; letter-spacing: .02em; }
+#home .hm-deploy:hover, .hm-joinbox .hm-deploy:hover { background: #d8613a; }
+#home .hm-deploy:disabled { opacity: .7; cursor: wait; }
+#home .hm-row { display: flex; gap: 10px; }
+#home .hm-btns { display: flex; flex-direction: column; gap: 10px; }
+#home .hm-btns[hidden], #home .hm-lobby[hidden] { display: none; }
+
+/* Character selection: the button shows who's picked; the list drops down under it. */
+#home .hm-pick { position: relative; }
+#home .hm-sel { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 8px 10px 8px 14px; border-radius: 10px;
+  border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.08); color: #fff; text-align: left; }
+#home .hm-sel .hm-sl { flex: 1; font-size: 15px; }
+#home .hm-sel b { padding: 6px 12px; border-radius: 8px; background: #d9c98f; color: #1b1b12; font-size: 15px; }
+#home .hm-sel i { font-style: normal; opacity: .8; transition: transform .2s; }
+#home .hm-sel[aria-expanded="true"] i { transform: rotate(180deg); }
+#home .hm-list { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 2; display: flex; flex-direction: column; gap: 4px; padding: 6px;
+  border-radius: 12px; background: #1b221b; box-shadow: 0 10px 30px rgba(0,0,0,.35); animation: hmDrop .18s ease both; }
+#home .hm-list[hidden] { display: none; }
+@keyframes hmDrop { from { opacity: 0; transform: translateY(-6px); } }
+#home .hm-list button { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 11px 12px; border-radius: 8px; border: 0;
+  background: transparent; color: #fff; text-align: left; font-size: 16px; }
+#home .hm-list button:hover { background: rgba(255,255,255,.1); }
+#home .hm-list button small { font-size: 12px; opacity: .6; }
+#home .hm-list button.on { background: #d9c98f; color: #1b1b12; }
+#home .hm-list button.on small { opacity: .75; }
+
+/* The online lobby. */
+#home .hm-lobby { display: flex; flex-direction: column; gap: 10px; }
+#home .hm-lstat { font-size: 15px; font-weight: 600; color: #d9c98f; }
+#home .hm-mode { position: relative; }
+#home .hm-modeb { justify-content: space-between; }
+#home .hm-modeb span { opacity: .75; font-size: 13px; }
+#home .hm-modeb b { flex: 1; text-align: right; font-size: 14px; }
+#home .hm-modeb i { font-style: normal; opacity: .8; }
+#home .hm-menu { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 2; display: flex; flex-direction: column; gap: 4px; padding: 6px;
+  border-radius: 12px; background: #1b221b; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+#home .hm-menu[hidden] { display: none; }
+#home .hm-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 12px; border: 0; border-radius: 8px; background: transparent; color: #fff; text-align: left; }
+#home .hm-menu button:hover:not(:disabled) { background: rgba(255,255,255,.1); }
+#home .hm-menu button:disabled { opacity: .5; cursor: default; }
+#home .hm-menu button.on { background: #d9c98f; color: #1b1b12; }
+#home .hm-menu small { font-size: 12px; opacity: .7; }
+#home .hm-lrow { display: flex; gap: 10px; }
+#home .hm-qr { flex: none; width: 112px; height: 112px; padding: 6px; border-radius: 10px; border: 0; background: #fff; cursor: zoom-in; }
+#home .hm-qr:disabled { background: rgba(255,255,255,.12); cursor: default; }
+#home .hm-qr svg { display: block; width: 100%; height: 100%; }
+#home .hm-lbtns { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+#home .hm-lbtns .hm-b { min-height: 32px; padding: 6px 10px; font-size: 14px; }
+#home .hm-lbtns .hm-ready { font-size: 16px; }
+#home .hm-lbtns [hidden] { display: none; }
+.hm-qrbig { position: fixed; inset: 0; z-index: 140; display: grid; place-items: center; background: rgba(0,0,0,.6); cursor: zoom-out; }
+.hm-qrbig > div { background: #fff; padding: 18px 18px 10px; border-radius: 14px; text-align: center; color: #222; font: 700 15px system-ui, sans-serif; }
+.hm-qrbig svg { display: block; width: min(70vw, 60vh); height: min(70vw, 60vh); }
+
+/* Join room: a card over the game. */
+.hm-joinbox { position: fixed; inset: 0; z-index: 140; display: grid; place-items: center; background: rgba(0,0,0,.45); }
+.hm-jcard { width: min(340px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 14px;
+  background: rgba(15, 20, 15, .9); color: #eee; backdrop-filter: blur(6px); }
+.hm-jcard h3 { margin: 0 0 4px; font-size: 18px; color: #d9c98f; }
+.hm-jcard svg { width: 20px; height: 20px; }
+.hm-jor { font-size: 13px; opacity: .7; text-align: center; }
+.hm-jrow { display: flex; gap: 8px; }
+.hm-jrow input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; font: 600 17px system-ui, sans-serif; letter-spacing: .1em; }
+.hm-jrow .hm-b { width: auto; min-height: 44px; font-size: 16px; }
+.hm-jerr { margin: 0; min-height: 1em; color: #ff8f7a; font-size: 13px; }
+.hm-jx { align-self: center; border: 0; background: none; color: #ccc; text-decoration: underline; }
+
+/* A phone held upright: the panel along the bottom, over the 3D view's lower part. */
+@media (orientation: portrait) {
+  #home { left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right)); top: auto; width: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom)); }
+  #home .hm-list, #home .hm-menu { top: auto; bottom: calc(100% + 6px); }
+}
