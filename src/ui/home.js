@@ -13,8 +13,9 @@ import { CHARACTERS, MATCH_TYPES, typeName } from './characters.js';
 // The panel doesn't cover the game (el.covers false): the game is drawn under it.
 const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>';
 
-// The phone and Mac apps (the native build, native/ in the repository): the newest GitHub release's files.
-const APP_DL = 'https://github.com/dhaval-prog/Battle/releases/latest/download/';
+// The phone and Mac apps (the native build, native/ in the repository): the files of one GitHub release, by its
+// tag (a link to the "latest" release skips releases marked pre-release). A new build: a new tag here.
+const APP_DL = 'https://github.com/dhaval-prog/Battle/releases/download/native-v0.1.0/';
 const ANDROID = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 9h12v8a1.5 1.5 0 0 1-1.5 1.5H16V21a1 1 0 0 1-2 0v-2.5h-4V21a1 1 0 0 1-2 0v-2.5h-.5A1.5 1.5 0 0 1 6 17zM3.5 9.5a1 1 0 0 1 2 0v5a1 1 0 0 1-2 0zm15 0a1 1 0 0 1 2 0v5a1 1 0 0 1-2 0zM6.2 8a5.9 5.9 0 0 1 3-4.4l-.9-1.4a.4.4 0 0 1 .7-.4l.9 1.5a6.2 6.2 0 0 1 4.2 0l.9-1.5a.4.4 0 0 1 .7.4l-.9 1.4a5.9 5.9 0 0 1 3 4.4zM9.5 6.3a.7.7 0 1 0 0-1.4.7.7 0 0 0 0 1.4zm5 0a.7.7 0 1 0 0-1.4.7.7 0 0 0 0 1.4z"/></svg>';
 const APPLE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2.4 2-3.5 2-3.6-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9s-1.8-.9-3-.8a4.5 4.5 0 0 0-3.8 2.3c-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3a10 10 0 0 0 1.3-2.6s-2.5-1-2.5-3.7zM14.1 5.6c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.8 1 .1 2.1-.5 2.7-1.2z"/></svg>';
 const APP_HINT = {
@@ -41,7 +42,7 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
         <div class="hm-row">
           <a class="hm-b hm-app" href="${APP_DL}D-Battle-Ground-Android.apk" download data-app="android">${ANDROID} Android</a>
           <button type="button" class="hm-b hm-app" disabled title="Coming soon">${APPLE} iOS <small>Coming soon</small></button>
-          <a class="hm-b hm-app" href="${APP_DL}D-Battle-Ground-Mac.zip" download data-app="mac">${APPLE} Mac</a>
+          <a class="hm-b hm-app" href="${APP_DL}D.Battle.Ground.app.zip" download data-app="mac">${APPLE} Mac</a>
         </div>
         <p class="hm-ahint" hidden></p>
       </div>
