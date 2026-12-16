@@ -17,20 +17,28 @@ var sfx := Sfx.new()
 var player := Player.new()
 var bots: Array[Bot] = []
 var ui := UI.new()
+var home := Home.new()
+var playing := false # (false: the home screen)
 var points: Array = []
 var respawn_t := 0.0
 var bench := ""
 var bench_log := []
+var bench_only: PackedStringArray = []
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	for a in args:
 		if a.begins_with("--bench="): bench = a.get_slice("=", 1)
 	mobile = OS.has_feature("mobile") or args.has("--mobile")
+	Settings.load_all(mobile)
+	for a in args:
+		if a.begins_with("--character="): Settings.character = a.get_slice("=", 1) # (testing: play as this character)
+		if a.begins_with("--spots="): bench_only = a.get_slice("=", 1).split(",")
 	var t0 := Time.get_ticks_msec()
 	if mobile:
-		get_viewport().scaling_3d_scale = 0.8
 		Engine.max_fps = 60
+		# Menus and text at a size for a hand-held screen (the HUD sizes itself to the screen).
+		get_window().content_scale_factor = 1.7
 	add_child(world)
 	world.build(mobile)
 	add_child(fx)
@@ -38,6 +46,8 @@ func _ready() -> void:
 	points = _floor_points(world, 60)
 	player.fx = fx
 	player.sfx = sfx
+	player.character = Settings.character
+	player.lite = mobile
 	add_child(player)
 	player.global_position = world.spawns[0]
 	player.yaw = PI
@@ -57,8 +67,53 @@ func _ready() -> void:
 	add_child(layer)
 	layer.add_child(ui)
 	if mobile: ui.touch_on = true
+	layer.add_child(home)
+	home.deploy.connect(_deploy)
+	home.leave.connect(_to_home)
+	home.resume.connect(func(): if not ui.touch_on: Input.mouse_mode = Input.MOUSE_MODE_CAPTURED)
+	home.character_picked.connect(func(k): player.set_character(k))
+	home.settings_changed.connect(_apply_quality)
+	_apply_quality()
+	_to_home()
 	print("main: loaded in %d ms (mobile %s)" % [Time.get_ticks_msec() - t0, mobile])
 	if bench != "": _bench()
+
+# Graphics (Settings > Graphics): how sharp the 3D is drawn, and the sun's shadows.
+func _apply_quality() -> void:
+	var q: Dictionary = Settings.QUALITY[Settings.quality]
+	get_viewport().scaling_3d_scale = q.scale
+	world.sun.shadow_enabled = q.shadows
+	if q.shadows:
+		world.sun.directional_shadow_max_distance = q.far
+		world.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if q.far > 60 else DirectionalLight3D.SHADOW_ORTHOGONAL
+
+# The home screen: the character stands at the start, seen from behind; the CPU soldiers wait out of sight.
+func _to_home() -> void:
+	playing = false
+	home.set_match(false)
+	ui.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	player.respawn(world.spawns[0])
+	player.yaw = PI
+	player.pitch = -0.08
+	for b in bots:
+		b.visible = false
+		b.process_mode = Node.PROCESS_MODE_DISABLED
+
+# Deploy: a match against the CPU soldiers, from the start.
+func _deploy() -> void:
+	playing = true
+	home.set_match(true)
+	ui.visible = true
+	ui.message = ""
+	player.respawn(world.spawns[0])
+	player.kills = 0
+	for i in bots.size():
+		var b := bots[i]
+		b.visible = true
+		b.process_mode = Node.PROCESS_MODE_INHERIT
+		b.respawn(world.spawns[(i + 1) % world.spawns.size()] if world.spawns.size() > 1 else points[randi() % points.size()])
+	if not ui.touch_on and bench == "": Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 # Points on the floor the bots walk between: random spots across the map whose ground is low (not on furniture).
 func _floor_points(w: World, n: int) -> Array:
@@ -78,14 +133,20 @@ func _floor_points(w: World, n: int) -> Array:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if ui.touch_on and (e is InputEventScreenTouch or e is InputEventScreenDrag): return
+	if not playing: return
+	if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_ESCAPE:
+		var open := not home.pause_menu.visible
+		home.open_pause(open)
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open or ui.touch_on else Input.MOUSE_MODE_CAPTURED
+		return
+	if home.pause_menu.visible: return
 	if e is InputEventMouseButton and e.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not ui.touch_on:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		return
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		player.look(e.relative.x * 0.0025, e.relative.y * 0.0025)
+		player.look(e.relative.x * 0.0025 * Settings.sensitivity, e.relative.y * 0.0025 * Settings.sensitivity)
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.keycode:
-			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 			KEY_SPACE: player.in_jump = true
 			KEY_C: player.crouch = not player.crouch
 			KEY_R: player.reload()
@@ -93,12 +154,18 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_2: player.set_gun("pistol")
 
 func _process(dt: float) -> void:
+	if not playing or home.pause_menu.visible:
+		player.in_move = Vector2.ZERO
+		player.in_fire = false
+		player.in_sprint = false
+		player.aim = false
+		if not playing: return
 	# What's asked of the player: the touch controls, or the keyboard and mouse.
-	if ui.touch_on:
+	elif ui.touch_on:
 		player.in_move = ui.move
 		player.in_sprint = ui.sprint
 		player.in_fire = ui.fire
-		var l := ui.take_look()
+		var l := ui.take_look() * Settings.sensitivity
 		player.look(l.x, l.y)
 		if ui.take("jump"): player.in_jump = true
 		if ui.take("crouch"): player.crouch = not player.crouch
@@ -112,7 +179,7 @@ func _process(dt: float) -> void:
 		player.in_fire = cap and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		player.aim = cap and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 		# With a mouse: looking needs the pointer held by the game (a click takes it, Esc gives it back).
-		if not cap and not player.dead: ui.message = "Click to play  ·  Esc frees the mouse"
+		if not cap and not player.dead: ui.message = "Click to play  ·  Esc pauses"
 		elif cap and ui.message.begins_with("Click to play"): ui.message = ""
 	player.cam.fov = lerpf(player.cam.fov, 45.0 if player.aim else 62.0, minf(1.0, 12 * dt))
 	# The match: the player back after 3 s, a bot 5 s after it falls, somewhere out of the player's sight.
@@ -140,9 +207,22 @@ func _process(dt: float) -> void:
 # ---- Bench: screenshots from set places, and the frame's figures there.
 func _bench() -> void:
 	DirAccess.make_dir_recursive_absolute(bench)
+	# The home screen, its character list and its settings, then a match.
+	for i in 40: await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(bench + "/home.png")
+	home.list.visible = true
+	for i in 3: await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(bench + "/home-list.png")
+	home.list.visible = false
+	home.settings.visible = true
+	for i in 3: await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(bench + "/home-settings.png")
+	home.settings.visible = false
+	_deploy()
 	for b in bots: b.set_physics_process(false)
 	var spots := [["start", 0.0, 0.8, 0.0], ["spawn", 0.9, -1.5, PI], ["forest-edge", 0.9, 0.35, PI - 0.15], ["in-forest", -0.6, 2.0, -PI / 2 + 0.2], ["bridge", 0.3, -0.2, -2.2], ["room", 0.0, 0.0, 0.6]]
 	for s in spots:
+		if bench_only.size() and not s[0] in bench_only: continue
 		var x: float = s[1] * K
 		var z: float = s[2] * K
 		var q := PhysicsRayQueryParameters3D.create(Vector3(x, 80, z), Vector3(x, -5, z), 1)

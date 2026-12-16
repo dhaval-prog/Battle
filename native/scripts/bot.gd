@@ -39,7 +39,7 @@ func _ready() -> void:
 	cs.position.y = 0.89
 	add_child(cs)
 	add_child(body)
-	body.setup(true)
+	body.setup(true, Settings.CHARACTERS.keys()[randi() % Settings.CHARACTERS.size()]) # (as online: the CPU soldiers wear the three at random)
 	body.hold("tommy")
 	_new_goal()
 

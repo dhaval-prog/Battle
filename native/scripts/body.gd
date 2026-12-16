@@ -1,4 +1,4 @@
-# A character's body: the cyborg model playing the soldier's animations (the same Mixamo skeleton, as in the web
+# A character's body: the Cyborg, Sayan or Nini model playing the soldier's animations (the same Mixamo skeleton, as in the web
 # game), a gun in the right hand, and which clip plays for how it moves. Used by the player and the bots.
 class_name Body
 extends Node3D
@@ -19,8 +19,10 @@ var guns := {}
 var muzzle := Node3D.new()
 var current := ""
 
-func setup(lite: bool) -> void:
-	model = load("res://assets/models/cyborg%s.glb" % ("-lite" if lite else "")).instantiate()
+# who: "cyborg", "sayan" or "nini" (the web game's BODIES; the same Mixamo skeleton, so the same clips and hold).
+func setup(lite: bool, who := "cyborg") -> void:
+	if not who in Settings.CHARACTERS: who = "cyborg"
+	model = load("res://assets/models/%s%s.glb" % [who, "-lite" if lite else ""]).instantiate()
 	model.rotation.y = PI # (the model faces +z; the body's front is -z)
 	add_child(model)
 	skel = model.find_children("*", "Skeleton3D", true, false)[0]

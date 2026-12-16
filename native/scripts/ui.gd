@@ -153,8 +153,8 @@ func _draw() -> void:
 	draw_rect(Rect2(hb.position, Vector2(hb.size.x * clampf(hp / 100.0, 0, 1), hb.size.y)), Color(0.98, 0.8, 0.2) if hp > 30 else Color(0.95, 0.25, 0.2))
 	_text(Vector2(22 * u, 52 * u), "%d / 100" % int(hp), int(16 * u))
 	_text(Vector2(s.x / 2, 30 * u), "%d ALIVE   ·   %d KILLS" % [alive, kills], int(15 * u), Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 0)
-	_text(Vector2(s.x - 20 * u, 30 * u), "%d fps" % fps, int(13 * u), Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_RIGHT, 0)
-	if info != "": _text(Vector2(s.x - 20 * u, 50 * u), info, int(11 * u), Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 0)
+	_text(Vector2(s.x - 72 * u, 30 * u), "%d fps" % fps, int(13 * u), Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_RIGHT, 0)
+	if info != "": _text(Vector2(s.x - 72 * u, 50 * u), info, int(11 * u), Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 0)
 	_text(Vector2(s.x / 2 + (60 if touch_on else -90) * u, s.y - 32 * u), "%s  %s" % [gun_name, ammo], int(16 * u))
 	if message != "": _text(Vector2(s.x / 2, s.y * 0.38), message, int(30 * u), Color(1, 0.45, 0.3), HORIZONTAL_ALIGNMENT_CENTER, 0)
 	if not touch_on: return

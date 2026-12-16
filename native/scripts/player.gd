@@ -43,6 +43,18 @@ var in_jump := false
 
 var fx: Fx
 var sfx: Sfx
+var character := "cyborg"
+var lite := false
+
+# A different character (the home screen's Character selection): a new body in place of the old.
+func set_character(who: String) -> void:
+	character = who
+	if not is_inside_tree(): return
+	body.queue_free()
+	body = Body.new()
+	add_child(body)
+	body.setup(lite, who)
+	body.hold(gun)
 
 func _ready() -> void:
 	collision_layer = 1 << 2 # people
@@ -56,7 +68,7 @@ func _ready() -> void:
 	shape.position.y = HEIGHT / 2
 	add_child(shape)
 	add_child(body)
-	body.setup(false)
+	body.setup(lite, character)
 	for g in Guns.LIST:
 		mag[g] = Guns.LIST[g].mag
 		reserve[g] = Guns.LIST[g].reserve

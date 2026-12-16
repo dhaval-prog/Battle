@@ -15,6 +15,7 @@ const FAR_PAD := 1.6 # a kind's own hand-over distance (the web game's impostors
 
 var meta: Dictionary = {}
 var spawns: Array[Vector3] = []
+var sun: DirectionalLight3D
 
 func build(mobile: bool) -> void:
 	meta = JSON.parse_string(FileAccess.get_file_as_string(DIR + "meta.json"))
@@ -54,7 +55,7 @@ func _light(mobile: bool) -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	# The web game's sun is a warm orange that its toon shading and colour grade tone down; drawn plainly here it
 	# turned everything yellow, so it is mostly white with a touch of warmth.
 	sun.light_color = _col(meta.sun.color).lerp(Color(1, 0.98, 0.95), 0.65)
