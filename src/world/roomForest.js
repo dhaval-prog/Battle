@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { breathe } from '../breathe.js';
+import { LOD_VERT, LOD_VERT_SET, LOD_FRAG, LOD_CUT } from './cull.js';
 
 // The marked area (room metres), the rope bridge's line over it (kept clear) and the loot box in its corner.
 const AREA = [[-2.22, 2.0], [-2.12, 1.96], [-1.36, 1.96], [-1.10, 1.45], [-0.36, 0.95], [0.56, 0.76], [0.74, 0.55], [1.60, 0.63], [1.63, 1.07], [1.45, 1.47], [1.52, 1.63], [1.22, 1.88], [1.09, 2.38], [-2.36, 2.38]];
@@ -35,6 +36,9 @@ export const FOREST = {
   rocks: 16, stumps: [[-0.95, 2.25], [0.85, 1.95], [-1.95, 2.3], [1.3, 1.5]], log: { at: [-0.3, 2.28], yaw: 0.5, len: 9 },
   shafts: { high: 16, medium: 10, low: 0 },
   mist: 26,
+  // m from the camera where each kind starts handing over to its impostor (world/impostor.js), and where it's
+  // all impostor (cross-faded between)
+  lod: { tree: [55, 70], fern: [16, 24], rock: [30, 40] },
 };
 const MODELS = ['maple-lite', 'pine-a-lite', 'pine-b-lite', 'tall-pine-lite'];
 
@@ -69,7 +73,24 @@ const [ORANGE, PEACH, LIME, DEEP, TEAL, SKY] = ['orange', 'peach', 'lime', 'deep
 //  - grade (the trees, rocks and wood): the darkest parts lean teal, the far parts fade into a peach haze
 //    (more so higher up), and leaves catch a sky-blue rim at their edges.
 const wind = { uWindT: { value: 0 }, uFadeNear: { value: FOREST.fadeNear } };
-function forestMaterial(src, { amp, fade = false, flutter = 0, paint = null, grade = false }) {
+// The grade (rim: the surface direction in view space for the sky-blue rim on leaves, or none).
+const gradeChunk = (rim) => `{
+  float L = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, ${TEAL} * (L * 1.6 + 0.04), 0.45 * (1.0 - smoothstep(0.05, 0.32, L)));
+  float haze = smoothstep(4.0, 30.0, distance(vFWorld, cameraPosition)) * 0.28;
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, ${PEACH}, haze * (0.6 + 0.4 * smoothstep(0.0, 18.0, vFWorld.y)));
+  ${rim ? `float rim = pow(1.0 - abs(dot(normalize(${rim}), normalize(vViewPosition))), 3.0); gl_FragColor.rgb += ${SKY} * rim * 0.18;` : ''}
+}
+#include <dithering_fragment>`;
+// The same grade on an impostor (world/impostor.js: its world position is impWorld).
+function gradeImpostor(rim) {
+  return (sh) => {
+    sh.vertexShader = 'varying vec3 vFWorld;\n' + sh.vertexShader.replace('worldPosition = impWorld;', 'worldPosition = impWorld; vFWorld = impWorld.xyz;');
+    sh.fragmentShader = 'varying vec3 vFWorld;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', gradeChunk(rim ? 'normal' : null));
+  };
+}
+// lod: cross-faded with its impostor (iLod per copy: world/cull.js).
+function forestMaterial(src, { amp, fade = false, flutter = 0, paint = null, grade = false, lod = false }) {
   const mat = src.clone();
   const maple = paint?.maple;
   mat.onBeforeCompile = (sh) => {
@@ -79,7 +100,8 @@ function forestMaterial(src, { amp, fade = false, flutter = 0, paint = null, gra
 uniform float uWindT;
 varying vec3 vFWorld;
 ${paint ? 'varying float vAxisR; varying float vLocalY;' : ''}
-${maple ? 'attribute float iTint; varying float vTint;' : ''}`)
+${maple ? 'attribute float iTint; varying float vTint;' : ''}
+${lod ? LOD_VERT : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 {
 #ifdef USE_INSTANCING
@@ -99,12 +121,15 @@ ${maple ? 'attribute float iTint; varying float vTint;' : ''}`)
 #endif
   vFWorld = (modelMatrix * fw).xyz;
   ${maple ? 'vTint = iTint;' : ''}
+  ${lod ? LOD_VERT_SET : ''}
 }`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
 uniform float uFadeNear;
 varying vec3 vFWorld;
 ${paint ? 'varying float vAxisR; varying float vLocalY;' : ''}
-${maple ? 'varying float vTint;' : ''}`);
+${maple ? 'varying float vTint;' : ''}
+${lod ? LOD_FRAG : ''}`);
+    if (lod) sh.fragmentShader = sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${LOD_CUT}`);
     if (fade) sh.fragmentShader = sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 {
   float cd = distance(vFWorld, cameraPosition);
@@ -128,16 +153,9 @@ ${maple ? 'varying float vTint;' : ''}`);
 }
 #include <alphamap_fragment>`);
     }
-    if (grade) sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', `{
-  float L = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, ${TEAL} * (L * 1.6 + 0.04), 0.45 * (1.0 - smoothstep(0.05, 0.32, L)));
-  float haze = smoothstep(4.0, 30.0, distance(vFWorld, cameraPosition)) * 0.28;
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, ${PEACH}, haze * (0.6 + 0.4 * smoothstep(0.0, 18.0, vFWorld.y)));
-  ${paint && paint.leaf !== 'bark' ? `float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.0); gl_FragColor.rgb += ${SKY} * rim * 0.18;` : ''}
-}
-#include <dithering_fragment>`);
+    if (grade) sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', gradeChunk(paint && paint.leaf !== 'bark' ? 'vNormal' : null));
   };
-  mat.customProgramCacheKey = () => `forest-${amp}-${fade}-${flutter}-${paint ? paint.leaf + (maple ? 'M' : '') + paint.axis.flat().map((v) => v.toFixed(3)).join() + paint.trunk : ''}-${grade}`;
+  mat.customProgramCacheKey = () => `forest-${amp}-${fade}-${flutter}-${paint ? paint.leaf + (maple ? 'M' : '') + paint.axis.flat().map((v) => v.toFixed(3)).join() + paint.trunk : ''}-${grade}-${lod}`;
   return mat;
 }
 
@@ -196,7 +214,7 @@ function shaftTexture() {
 
 // scene, solids, loader (a GLTFLoader with KTX2), K: game m per room m, floorAt(x, z) in game m (the ground,
 // the mat and the mountain under it), quality 'high' | 'medium' | 'low'.
-export async function buildRoomForest({ scene, solids, loader, K, floorAt, quality = 'high' }) {
+export async function buildRoomForest({ scene, solids, loader, K, floorAt, quality = 'high', scenery = null }) {
   const rnd = seeded(12345), rr = seeded(999);
   const floor = (x, z) => floorAt(x * K, z * K); // (x, z in room metres)
   const root = new THREE.Group(); root.name = 'room_forest';
@@ -252,16 +270,19 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
 
   // ---- the trees: one instanced mesh per model part ----
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
-  const treeMeshes = [];
+  let leafMesh = null;
+  const treeMeshes = [], kinds = []; // (kinds[k]: its meshes, its copies and its parts as baked for the impostor)
   parts.forEach(({ ps }, k) => {
     const list = spots.filter((q) => q.kind === k);
     if (!list.length) return;
+    kinds[k] = { meshes: [], list, bake: [] };
     for (const p of ps) {
       const leafy = !!(p.mat.alphaTest || p.mat.transparent || p.mat.alphaMap);
       // (the trunks' axes in the model, for telling leaf from bark: the middles of their feet, and the widest)
       const feet = parts[k].feet.slice(0, 2), core = Math.min(0.05, Math.max(0.012, ...feet.map((f) => f.r)));
       const name = p.mat.name ?? '', ownBark = ps.some((o) => o.mat.name === 'bark'), paint = { leaf: name === 'needles' && ownBark ? 'needles' : name === 'bark' ? 'bark' : 'atlas', maple: k === 0, axis: feet.length ? feet.map((f) => [f.x, f.z]) : [[0, 0]], trunk: core };
-      const m = new THREE.InstancedMesh(p.geo, forestMaterial(p.mat, { amp: FOREST.wind, fade: true, flutter: leafy ? 0.002 : 0, paint, grade: true }), list.length);
+      const m = new THREE.InstancedMesh(p.geo, forestMaterial(p.mat, { amp: FOREST.wind, fade: true, flutter: leafy ? 0.002 : 0, paint, grade: true, lod: true }), list.length);
+      kinds[k].bake.push({ geo: p.geo, mat: forestMaterial(p.mat, { amp: 0, paint }) });
       if (k === 0) {
         const tv = new Float32Array(list.length);
         list.forEach((q, i) => { const u = (q.x * 917 + q.z * 311) % 1; /* (below 0 too: green) */ tv[i] = u < 0.5 ? 0.1 * u : u < 0.82 ? 0.9 + (u - 0.5) * 0.3 : 1.6 + (u - 0.82); });
@@ -269,7 +290,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       }
       list.forEach((q, i) => m.setMatrixAt(i, M.compose(P.set(q.x * K, q.y - 0.05, q.z * K), Q.setFromAxisAngle(UP, q.yaw), S.set(q.h * q.w, q.h, q.h * q.w))));
       m.castShadow = quality !== 'low'; m.receiveShadow = true; m.name = 'forest_tree';
-      root.add(m); treeMeshes.push(m);
+      root.add(m); treeMeshes.push(m); kinds[k].meshes.push(m);
     }
   });
   await breathe();
@@ -316,12 +337,13 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       m.setMatrixAt(i, M.compose(P.set(x * K, floor(x, z) + 0.07 + rr() * 0.03, z * K), Q.setFromEuler(E.set((rr() - 0.5) * 0.4, rr() * 6.3, (rr() - 0.5) * 0.4)), S.setScalar(0.7 + rr() * 0.6)));
       m.setColorAt(i, tones[Math.floor(rr() * tones.length)]);
     });
-    m.receiveShadow = true; m.name = 'forest_leaves';
+    m.receiveShadow = true; m.name = 'forest_leaves'; leafMesh = m;
     root.add(m);
   }
 
   // ---- beech ferns (models/fern.glb) in clumps at the trees' feet: thinner in the open between them (paths to see along) ----
   const grassAt = []; // [x, z, how much it hides]
+  let fernMesh = null, fernBake = null;
   {
     const fern = (await loader.loadAsync('/models/fern.glb')).scene.getObjectByProperty('isMesh', true);
     const n = FOREST.ferns[quality], [f0, f1] = FOREST.fernH, fr = seeded(5150), at = [];
@@ -333,7 +355,8 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     }
     const mat = fern.material.clone();
     Object.assign(mat, { alphaTest: 0.45, transparent: false, side: THREE.DoubleSide, roughness: 0.9, metalness: 0 });
-    const m = new THREE.InstancedMesh(fern.geometry, forestMaterial(mat, { amp: FOREST.grassWind * 0.6, grade: true }), at.length);
+    const m = new THREE.InstancedMesh(fern.geometry, forestMaterial(mat, { amp: FOREST.grassWind * 0.6, grade: true, lod: true }), at.length);
+    fernMesh = m; fernBake = [{ geo: fern.geometry, mat: forestMaterial(mat, { amp: 0 }) }];
     const tint = new THREE.Color();
     at.forEach(([x, z, h, patch], i) => {
       const w = h * (0.85 + fr() * 0.35);
@@ -346,7 +369,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   await breathe();
 
   // ---- rocks, stumps and a fallen trunk (drawn, and solid: low cover) ----
-  const hit = [], wood = [], covers = [];
+  const hit = [], wood = [], covers = [], rockSets = [];
   {
     // (their own seed: what's solid is the same whatever the graphics setting, for the server's map)
     const rk = seeded(4242), rocks = [];
@@ -355,7 +378,8 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       if (!inArea(x, z) || d > 0.15 || d < 0.04 || floor(x, z) > 0.6 || toSeg(x, z, ...BRIDGE) < 0.04 || !clear(x, z)) continue;
       rocks.push([x, z, 0.5 + rk() * 1.4, rk() * 6.3, Math.floor(rk() * 3)]);
     }
-    const shapes = [rockGeometry(1), rockGeometry(4), rockGeometry(9)], mat = forestMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { amp: 0, fade: true, grade: true });
+    const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+    const shapes = [rockGeometry(1), rockGeometry(4), rockGeometry(9)], mat = forestMaterial(rockMat, { amp: 0, fade: true, grade: true, lod: true });
     shapes.forEach((g, s) => {
       const list = rocks.filter((r) => r[4] === s);
       if (!list.length) return;
@@ -367,7 +391,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
         covers.push(new THREE.Box3().setFromCenterAndSize(P.clone(), new THREE.Vector3(sc * 2, sc * 1.2, sc * 2)));
       });
       m.castShadow = m.receiveShadow = true; m.name = 'forest_rocks';
-      root.add(m);
+      root.add(m); rockSets.push({ m, bake: [{ geo: g, mat: rockMat }], s });
     });
     const bark = forestMaterial(new THREE.MeshStandardMaterial({ color: 0x9a4418, roughness: 0.95 }), { amp: 0, fade: true, grade: true }), cut = forestMaterial(new THREE.MeshStandardMaterial({ color: 0xe8a060, roughness: 0.9 }), { amp: 0, fade: true, grade: true });
     const place = (geo, pos, rot) => {
@@ -443,6 +467,26 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   root.updateMatrixWorld(true);
   solids.add(solid);
   const [f0] = solids.ranges.get(solid) ?? [0, 0], woodEnd = f0 + woodTris.reduce((a, b) => a + b, 0);
+
+  // ---- far away: impostors (every tree, fern and rock drawn from every side into one texture); what can't be
+  // seen (off the view, behind the ground) not drawn at all (world/impostor.js, world/cull.js) ----
+  if (scenery) {
+    const pine = (FOREST.pine[0] + FOREST.pine[1]) / 2, maple = (FOREST.maple[0] + FOREST.maple[1]) / 2;
+    // (the maples baked twice, their leaves green and orange: iTint as a plain attribute for the bake)
+    const tint = (geo, v) => { const g = geo.clone(); g.deleteAttribute('iTint'); g.setAttribute('iTint', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(v), 1)); return g; };
+    kinds.forEach((kd, k) => {
+      if (!kd) return;
+      const tv = k === 0 && Float32Array.from(kd.meshes[0].geometry.attributes.iTint.array); // (orange maples: the orange impostor)
+      scenery.addKind({
+        name: MODELS[k], meshes: kd.meshes, root, post: gradeImpostor(true), near: FOREST.lod.tree[0], far: FOREST.lod.tree[1],
+        bake: k === 0 ? [0.1, 1.7].map((v) => ({ parts: kd.bake.map((b) => ({ geo: tint(b.geo, v), mat: b.mat })), scale: maple, name: `maple${v > 1.5 ? '-orange' : ''}` })) : [{ parts: kd.bake, scale: pine, name: MODELS[k] }],
+        pick: tv ? (i) => (tv[i] > 1.5 ? 1 : 0) : null, per: k === 0 ? ['iTint'] : [],
+      });
+    });
+    if (fernMesh) scenery.addKind({ name: 'ferns', meshes: [fernMesh], root, post: gradeImpostor(true), near: FOREST.lod.fern[0], far: FOREST.lod.fern[1], bake: [{ parts: fernBake, scale: (FOREST.fernH[0] + FOREST.fernH[1]) / 2, small: true, name: 'fern' }] });
+    if (leafMesh) scenery.addKind({ name: 'leaves', meshes: [leafMesh], root });
+    for (const r of rockSets) scenery.addKind({ name: `rocks${r.s}`, meshes: [r.m], root, post: gradeImpostor(false), near: FOREST.lod.rock[0], far: FOREST.lod.rock[1], bake: [{ parts: r.bake, small: true, name: `rock${r.s}` }] });
+  }
 
   // ---- asking about the forest ----
   const grassCell = 0.06, grassGrid = new Map();

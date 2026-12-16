@@ -22,9 +22,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { breathe } from '../breathe.js';
+import { lodMaterial } from './cull.js';
 
 // Where and how big (positions in the room's own metres, sizes in game metres: the characters' size).
 export const SNOW_PEAKS = {
+  pineTemplates: 6, // the live pines drawn from this many template pines (instanced)
+  pineLod: [35, 45], // m: handed over to their impostors between
   // A broad spire with a lower shoulder peak beside it (`shoulder`: its middle from the spire's, its radius and
   // height), the rock in layers (`strata`: a layer's height) and a walkable ridge up to a ledge on its side.
   peak: { room: [-0.448, 0.041], R: 12.4, H: 26, profile: [2.4, 1.5], cap: 0.85, ledge: 2.6, strata: 2.4, shoulder: { at: [-9, -2.5], R: 9, H: 18 },
@@ -283,8 +286,11 @@ function drift(R, H, seed, at, stretch = 1, yaw = 0) {
 // bare trunk at the foot. Each tree a little different in its green (the boughs' vertex colours).
 // (Its parts go into the merged pine meshes: [boughs, snow, trunk] geometries.)
 const PINE_GREENS = [0x1d3a2e, 0x22412f, 0x183328, 0x27452f, 0x1f3a33];
-function pine(H, seed, at, out) {
-  const tint = new THREE.Color(PINE_GREENS[Math.floor(hs(seed, 1, 2) * PINE_GREENS.length)]).multiplyScalar(0.85 + hs(seed, 3, 4) * 0.3);
+const pineTint = (seed) => new THREE.Color(PINE_GREENS[Math.floor(hs(seed, 1, 2) * PINE_GREENS.length)]).multiplyScalar(0.85 + hs(seed, 3, 4) * 0.3);
+// (white: its green left out of the boughs' colours, for a template drawn many times, each copy's own green
+// its instance colour)
+function pine(H, seed, at, out, white = false) {
+  const tint = white ? new THREE.Color(1, 1, 1) : pineTint(seed);
   const layer = (r, h, s, y, rot, color) => {
     const g = new THREE.ConeGeometry(r, h, 30, 4, true), p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
@@ -344,7 +350,7 @@ function iceTexture(seed = 3) {
 
 // Built in a few steps with a breath between them (`breathe`): the page (the character screen) keeps moving
 // while it's made. Resolves to the mountains' handle.
-export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', texture }) {
+export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', texture, scenery = null }) {
   const per = quality === 'low' ? 2.2 : quality === 'medium' ? 3 : 3.5; // (the rock's corners per metre)
   const grid = quality === 'low' ? 150 : quality === 'medium' ? 200 : 260; // (the peak's)
   const tex = texture ?? new THREE.TextureLoader().load('/textures/rock.jpg');
@@ -364,6 +370,11 @@ export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'hi
   const root = new THREE.Group(); root.name = 'snow_peaks';
   scene.add(root);
   const drawn = [], drifts = [], hit = [], pines = [[], [], []], posts = [], steel = [];
+  // The live pines are drawn from a few template pines, each copy its own size, place, turn and green (one
+  // instanced mesh per template and part: each copy culled on its own, and far off drawn as its impostor:
+  // world/scenery.js). Their trunks still go into the collision, in the same order as before.
+  const livePines = [];
+  const livePine = (H, seed, at) => { const n = pines[2].length; pine(H, seed, at, [[], [], pines[2]]); pines[2][n].userData.live = true; livePines.push({ H, seed, at }); };
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const boxes = [], spots = [];
 
@@ -397,15 +408,15 @@ export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'hi
   // the ledge: a loot box, and a lone pine on its back edge
   const lx = px + shape.end.x, lz = pz + shape.end.z, ly = py + shape.ledgeY;
   spots.push([lx, lz, ly + 1]);
-  pine(3.2, 31, V(lx + shape.dz * 1.6, ly - 0.05, lz - shape.dx * 1.6), pines);
+  livePine(3.2, 31, V(lx + shape.dz * 1.6, ly - 0.05, lz - shape.dx * 1.6));
   // pines in clumps round its foot (and two dead ones)
   for (const [a, r, h] of [[3.3, 1.02, 3.4], [3.45, 1.1, 2.6], [3.2, 1.12, 2.2], [4.6, 1.0, 3.0], [4.75, 1.08, 2.4], [0.4, 1.06, 2.8], [5.6, 1.04, 2.6], [1.0, 1.0, 2.5]]) {
     const x = Math.cos(a) * P.R * r, z = Math.sin(a) * P.R * r;
-    pine(h, a * 10, V(px + x, py + Math.max(0, shape.height(x, z)) - 0.05, pz + z), pines);
+    livePine(h, a * 10, V(px + x, py + Math.max(0, shape.height(x, z)) - 0.05, pz + z));
   }
   for (const [u, v, h] of [[15, -5.2, 2.6], [16.5, -5.8, 2.0], [17, 6.2, 2.8], [18.6, 5.6, 2.2], [12, 5.2, 2.4]]) {
     const x = shape.dx * u - shape.dz * v, z = shape.dz * u + shape.dx * v;
-    pine(h, u * 7 + v, V(px + x, py + Math.max(0, shape.height(x, z)) - 0.1, pz + z), pines);
+    livePine(h, u * 7 + v, V(px + x, py + Math.max(0, shape.height(x, z)) - 0.1, pz + z));
   }
   for (const [a, r, h] of [[3.75, 1.05, 2.8], [5.2, 1.1, 2.2]]) { const x = Math.cos(a) * P.R * r, z = Math.sin(a) * P.R * r; deadPine(h, a * 5, V(px + x, py + Math.max(0, shape.height(x, z)) - 0.05, pz + z), pines); }
   boxes.push(new THREE.Box3(V(px - P.R, py, pz - P.R), V(px + P.R, py + P.H, pz + P.R)));
@@ -518,7 +529,7 @@ export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'hi
   // pines up on top and in clumps round the foot (and a dead one by the pond)
   for (const [x, z, s, y] of [[-3.6, -2.6, 3.1], [-2.6, -3.3, 2.3], [3.2, -2.6, 3.4], [0.5, 3.0, 1.7], [-1.0, -3.4, 1.9],
     [7.5, -6.5, 2.4, 0], [8.8, -5.2, 1.8, 0], [-7.6, 5.5, 2.6, 0], [-8.6, 4.2, 2.0, 0], [2.0, 8.6, 2.2, 0], [3.2, 9.4, 1.6, 0]]) {
-    pine(s, x * 3 + z, V(cx + x, cy + (y ?? C.top + 0.1), cz + z), pines);
+    livePine(s, x * 3 + z, V(cx + x, cy + (y ?? C.top + 0.1), cz + z));
   }
   deadPine(2.6, 77, V(cx + PD.x - 3.4, cy, cz + PD.z + 1.2), pines);
   boxes.push(new THREE.Box3(V(cx - 7.5, cy, cz - 8), V(cx + 9.5, cy + C.top, cz + 12.5)));
@@ -560,7 +571,24 @@ export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'hi
   mesh(drawn.map(norm), rockMat);
   const driftMesh = mesh(drifts.map(norm), driftMat, false); driftMesh.renderOrder = 1; driftMesh.name = 'snow_drifts';
   const plain = (g, keep = []) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', ...keep].includes(k)) g.deleteAttribute(k); return g.index ? g.toNonIndexed() : g; };
-  pines.forEach((gs, i) => gs.length && mesh(gs.map((g) => plain(g, i === 0 ? ['color'] : [])), pineMats[i]));
+  pines.forEach((gs, i) => { const draw = gs.filter((g) => !g.userData.live); if (draw.length) mesh(draw.map((g) => plain(g, i === 0 ? ['color'] : [])), pineMats[i]); }); // (the dead pines)
+  {
+    const T = SNOW_PEAKS.pineTemplates, M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = V(1, 1, 1), up = V(0, 1, 0);
+    const lodMats = pineMats.map((m) => lodMaterial(m));
+    for (let t = 0; t < T; t++) {
+      const list = livePines.filter((q, i) => i % T === t);
+      if (!list.length) continue;
+      const out = [[], [], []];
+      pine(1, 1000 + t * 37, V(0, 0, 0), out, true);
+      const parts = out.map((gs, i) => mergeGeometries(gs.map((g) => plain(g, i === 0 ? ['color'] : [])), false));
+      const meshes = parts.map((g, i) => {
+        const m = new THREE.InstancedMesh(g, lodMats[i], list.length);
+        list.forEach((q, k) => { m.setMatrixAt(k, M.compose(q.at, Q.setFromAxisAngle(up, hs(q.seed, 5, 6) * 6.283), S.setScalar(q.H))); m.setColorAt(k, i === 0 ? pineTint(q.seed) : new THREE.Color(1, 1, 1)); });
+        m.castShadow = true; m.receiveShadow = true; m.name = `snow_pine${t}_${i}`; root.add(m); return m;
+      });
+      scenery?.addKind({ name: `snow_pine${t}`, meshes, root, near: SNOW_PEAKS.pineLod[0], far: SNOW_PEAKS.pineLod[1], tintImpostor: false, bake: [{ parts: parts.map((g, i) => ({ geo: g, mat: i === 0 ? Object.assign(pineMats[0].clone(), { color: new THREE.Color(0x1f3a30) }) : pineMats[i] })), scale: 2.6, small: true, name: `snow_pine${t}` }] });
+    }
+  }
   if (posts.length) mesh(posts.map((g) => plain(g)), woodMat);
   if (ropes.length) mesh(ropes.map((g) => plain(g)), ropeMat);
   if (steel.length) mesh(steel.map((g) => plain(g)), steelMat);
