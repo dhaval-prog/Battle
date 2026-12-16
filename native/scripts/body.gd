@@ -34,16 +34,6 @@ func setup(lite: bool, who := "cyborg") -> void:
 	gun_slot = BoneAttachment3D.new()
 	gun_slot.bone_name = "mixamorig1RightHand"
 	skel.add_child(gun_slot)
-	for g in ["tommy", "pistol"]:
-		var s: Node3D = load("res://assets/models/%s.glb" % g).instantiate()
-		var named := s.find_child(g, true, false) as Node3D
-		if named: named.transform = Transform3D.IDENTITY # (the web game holds this node itself, at scale 1)
-		var holder := Node3D.new()
-		holder.transform = Transform3D(Basis(GRIP_ROT).scaled(Vector3.ONE * GRIP_SCALE), GRIP_POS)
-		holder.add_child(s)
-		holder.visible = false
-		gun_slot.add_child(holder)
-		guns[g] = holder
 	play("idle_aiming")
 
 # Files of clips for the same skeleton, beside the soldier's own: the drop (skydive, skydive_2), the dive roll,
@@ -91,21 +81,40 @@ func _add_clips(file: String, skel_path: NodePath) -> void:
 		_lib.add_animation(n, a)
 	src.free()
 
+# The gun in the right hand ("" for none), its model made the first time it's held.
 func hold(gun: String) -> void:
+	if gun != "" and not gun in guns:
+		var holder := Node3D.new()
+		holder.transform = Transform3D(Basis(GRIP_ROT).scaled(Vector3.ONE * GRIP_SCALE), GRIP_POS)
+		holder.add_child(Guns.make(gun))
+		holder.visible = false
+		gun_slot.add_child(holder)
+		guns[gun] = holder
 	for g in guns: guns[g].visible = g == gun
-	var m: Node3D = guns[gun]
 	if muzzle.get_parent(): muzzle.get_parent().remove_child(muzzle)
+	if gun == "":
+		gun_slot.add_child(muzzle) # (empty-handed: shots, none, would leave from the hand)
+		muzzle.position = Vector3.ZERO
+		return
+	var m: Node3D = guns[gun]
 	m.add_child(muzzle)
-	# The barrel's end: the gun's front (+z) edge, a little above its middle.
+	# The barrel's end: the model's own mark if it has one, else its front (+z) edge, a little above its middle.
+	var mark := m.find_child("muzzle", true, false) as Node3D
+	if mark:
+		muzzle.transform = _chain(mark, m)
+		return
 	var mi := m.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
 	var bb := mi.get_aabb()
 	var front := Vector3(bb.get_center().x, bb.position.y + bb.size.y * 0.72, bb.end.z)
+	muzzle.position = _chain(mi, m) * front
+
+# The transform from `n`'s space to `up`'s (an ancestor).
+static func _chain(n: Node, up: Node) -> Transform3D:
 	var t := Transform3D.IDENTITY
-	var n: Node = mi
-	while n != m:
+	while n != up:
 		t = (n as Node3D).transform * t
 		n = n.get_parent()
-	muzzle.position = t * front
+	return t
 
 func play(n: String, blend := -1.0, speed := 1.0) -> void:
 	if n == current and anim.is_playing(): 

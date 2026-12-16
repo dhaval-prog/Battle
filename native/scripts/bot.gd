@@ -26,6 +26,7 @@ var name_tag := "Bot"
 var fx: Fx
 var sfx: Sfx
 var world: World
+var thr: Throwables
 var sky: SkyDrop = null # (the drop, as the player's: sky.gd)
 var jump_at := 0.0 # (when it jumps out, s into the plane's run)
 var land_at := Vector3.ZERO # (where it steers to, falling)
@@ -109,6 +110,7 @@ func _can_see() -> bool:
 	if not target or target.dead or (target.sky and target.sky.phase == "plane"): return false
 	var to := target.global_position + Vector3.UP * 1.2
 	if _eyes().distance_to(to) > SEE: return false
+	if thr and thr.blocks(_eyes(), to): return false # (nobody sees through Red Smoke)
 	var q := PhysicsRayQueryParameters3D.create(_eyes(), to, 1 << 1)
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 

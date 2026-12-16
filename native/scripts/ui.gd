@@ -33,7 +33,14 @@ var hit_t := 0.0
 var hit_head := false
 var hurt_t := 0.0
 var message := ""
-var hint := "" # (what to do now: on the plane, in the fall)
+var hint := ""
+var pick := "" # (what Pick up would take: its name, or "")
+var slots: Array = [{}, {}] # (the two guns carried: name, ammo, scope, colour)
+var active := 0
+var supplies := ""
+var nade := "frag"
+var scope := 0 # (looking down a scope of this magnification: its view drawn over the screen)
+var heal_t := 0.0 # (a med inject going in: how far, 1 -> 0) # (what to do now: on the plane, in the fall)
 var font: Font
 
 func _ready() -> void:
@@ -55,7 +62,23 @@ func _layout() -> void:
 		"crouch": [Vector2(s.x - 225 * u, s.y - 160 * u), 30 * u, "CROUCH"],
 		"reload": [Vector2(s.x - 175 * u, s.y - 245 * u), 28 * u, "R"],
 		"gun": [Vector2(s.x * 0.5, s.y - 40 * u), 30 * u, "GUN"],
+		"nade": [Vector2(s.x - 60 * u, s.y - 315 * u), 26 * u, "FRAG" if nade == "frag" else "SMOKE"],
+		"nadekind": [Vector2(s.x - 190 * u, s.y - 322 * u), 17 * u, "⇄"],
+		"heal": [Vector2(s.x - 130 * u, s.y - 318 * u), 26 * u, "MED"],
 	}
+	if pick != "": buttons["pick"] = [Vector2(s.x * 0.5 - 120 * u, s.y * 0.7), 32 * u, "PICK"]
+
+# Half the screen outside a circle (side -1: above its middle, 1: below), as one polygon.
+static func _fan(c: Vector2, r: float, side: int, s: Vector2) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	pts.append(Vector2(c.x - r, c.y))
+	for i in 33:
+		var a := PI - PI * i / 32.0
+		pts.append(c + Vector2(cos(a) * r, side * sin(a) * r))
+	pts.append(Vector2(c.x + r, c.y))
+	pts.append(Vector2(c.x + r, c.y + side * (s.y / 2 + 4)))
+	pts.append(Vector2(c.x - r, c.y + side * (s.y / 2 + 4)))
+	return pts
 
 func _button_at(p: Vector2) -> String:
 	for n in buttons:
@@ -158,6 +181,41 @@ func _draw() -> void:
 	if info != "": _text(Vector2(s.x - 72 * u, 50 * u), info, int(11 * u), Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 0)
 	_text(Vector2(s.x / 2 + (60 if touch_on else -90) * u, s.y - 32 * u), "%s  %s" % [gun_name, ammo], int(16 * u))
 	if message != "": _text(Vector2(s.x / 2, s.y * 0.38), message, int(30 * u), Color(1, 0.45, 0.3), HORIZONTAL_ALIGNMENT_CENTER, 0)
+	# Looking down a scope: the world through a round glass, black round it, a fine cross with a dot.
+	if scope > 0:
+		var r := minf(s.x, s.y) * 0.46
+		var ring := PackedVector2Array()
+		for i in 65: ring.append(c + Vector2.from_angle(TAU * i / 64.0) * r)
+		draw_rect(Rect2(0, 0, c.x - r, s.y), Color.BLACK)
+		draw_rect(Rect2(c.x + r, 0, s.x - c.x - r, s.y), Color.BLACK)
+		for side in [-1, 1]:
+			draw_colored_polygon(_fan(c, r, side, s), Color.BLACK)
+		draw_polyline(ring, Color(0, 0, 0, 0.9), 6 * u)
+		draw_line(Vector2(c.x - r, c.y), Vector2(c.x + r, c.y), Color(0, 0, 0, 0.85), 1.4 * u)
+		draw_line(Vector2(c.x, c.y - r), Vector2(c.x, c.y + r), Color(0, 0, 0, 0.85), 1.4 * u)
+		draw_circle(c, 2.2 * u, Color(0.9, 0.1, 0.1))
+		_text(Vector2(c.x + r - 40 * u, c.y + r - 20 * u), "%d×" % scope, int(14 * u), Color(1, 1, 1, 0.7))
+	# The two guns carried (the one in the hands lit), and the grenades, smoke and med injects.
+	var cw := 150 * u
+	for i in 2:
+		var sl: Dictionary = slots[i]
+		var r := Rect2(Vector2(s.x - (2 - i) * (cw + 8 * u) - 12 * u, s.y - 74 * u) if not touch_on else Vector2(c.x - cw - 4 * u + i * (cw + 8 * u), 42 * u), Vector2(cw, 46 * u))
+		draw_rect(r, Color(0, 0, 0, 0.55 if i == active else 0.32))
+		if i == active: draw_rect(r, Color(1, 0.8, 0.3, 0.9), false, 2.0 * u)
+		_text(r.position + Vector2(8 * u, 12 * u), str(i + 1), int(10 * u), Color(1, 1, 1, 0.5))
+		if sl.is_empty():
+			_text(r.position + Vector2(22 * u, 28 * u), "empty", int(13 * u), Color(1, 1, 1, 0.35))
+			continue
+		draw_rect(Rect2(r.position + Vector2(0, r.size.y - 3 * u), Vector2(r.size.x, 3 * u)), sl.colour)
+		_text(r.position + Vector2(22 * u, 19 * u), sl.name + ("  %d×" % sl.scope if sl.scope > 0 else ""), int(13 * u))
+		_text(r.position + Vector2(22 * u, 37 * u), sl.ammo, int(12 * u), Color(1, 1, 1, 0.75))
+	_text(Vector2(s.x - 12 * u if not touch_on else c.x, (s.y - 84 * u) if not touch_on else 104 * u), supplies + ("   [%s]" % ("Frag" if nade == "frag" else "Red Smoke")), int(12 * u), Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_RIGHT if not touch_on else HORIZONTAL_ALIGNMENT_CENTER, 0)
+	if pick != "": _text(Vector2(c.x, s.y * 0.64), pick, int(17 * u), Color(1, 0.92, 0.6), HORIZONTAL_ALIGNMENT_CENTER, 0)
+	if heal_t > 0:
+		var hb2 := Rect2(Vector2(c.x - 70 * u, s.y * 0.58), Vector2(140 * u, 8 * u))
+		draw_rect(hb2, Color(0, 0, 0, 0.5))
+		draw_rect(Rect2(hb2.position, Vector2(hb2.size.x * (1 - heal_t), hb2.size.y)), Color(0.4, 0.95, 0.6))
+		_text(hb2.position + Vector2(hb2.size.x / 2, -6 * u), "Med inject", int(12 * u), Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 0)
 	if hint != "": _text(Vector2(s.x / 2, s.y * 0.84), hint, int(18 * u), Color(1, 1, 1, 0.92), HORIZONTAL_ALIGNMENT_CENTER, 0)
 	if not touch_on: return
 	# The touch controls.
