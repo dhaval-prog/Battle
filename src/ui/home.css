@@ -24,6 +24,9 @@
 #home .hm-app:disabled:hover { background: rgba(255,255,255,.08); }
 #home .hm-ahint { margin: 0; max-width: 300px; font-size: 12px; line-height: 1.35; opacity: .9; }
 #home .hm-ahint a { color: inherit; text-decoration: underline; }
+#home .hm-cmd { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+#home .hm-cmd code { flex: 1; min-width: 0; padding: 5px 7px; border-radius: 6px; background: rgba(0,0,0,.45); font: 11px/1.3 ui-monospace, Menlo, monospace; user-select: all; overflow-wrap: anywhere; }
+#home .hm-cmd button { flex: none; padding: 5px 9px; border: 0; border-radius: 6px; background: rgba(255,255,255,.18); color: inherit; font: inherit; cursor: pointer; }
 #home .hm-ahint[hidden], #home .hm-apps[hidden] { display: none; }
 #home .hm-btns[hidden], #home .hm-lobby[hidden] { display: none; }
 
