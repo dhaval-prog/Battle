@@ -20,7 +20,8 @@ const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Vector3
 
 // The flash: every material of the body gets a colour it is mixed towards (amount in w).
 function prepFlash(root) {
-  const u = { value: new THREE.Vector4(1, 1, 1, 0) };
+  if (root.userData.hitFlash) return root.userData.hitFlash; // (done already: its state was let go, see update)
+  const u = root.userData.hitFlash = { value: new THREE.Vector4(1, 1, 1, 0) };
   root.traverse((o) => {
     if (!o.isMesh || o.userData.outline) return;
     for (const m of [].concat(o.material)) {
@@ -59,6 +60,10 @@ export class HitFx {
     }
     return s;
   }
+
+  // Puts the hit flash into a new target's materials before it is first drawn (a material changed after that is
+  // compiled again: a stall). Returns the target.
+  prep(target) { this._state(target); return target; }
 
   // A bullet reached the target: at (world), dir (its flight), head, amount (hp it took), hpBefore, kill.
   hit(target, { at, dir, head = false, amount = 0, hpBefore = 100, kill = false, camera }) {
@@ -101,14 +106,13 @@ export class HitFx {
     _v.copy(at).project(camera);
     if (_v.z > 1) return;
     const px = THREE.MathUtils.clamp(this._ppm(at, camera) * 0.55, 26, 120);
-    const el = document.createElement('div');
+    const el = this._el('hitGlow', (e, el) => e.target === el);
     el.className = 'hitGlow' + (head ? ' head' : '');
     el.style.left = `${(_v.x * 0.5 + 0.5) * innerWidth}px`;
     el.style.top = `${(-_v.y * 0.5 + 0.5) * innerHeight}px`;
     el.style.width = el.style.height = `${px}px`;
-    el.innerHTML = '<i class="core"></i><i class="ring"></i>';
+    if (!el.firstChild) el.innerHTML = '<i class="core"></i><i class="ring"></i>';
     this.layer.appendChild(el);
-    el.addEventListener('animationend', (e) => { if (e.target === el) el.remove(); });
   }
 
   // The player's explosion picture, played where the bullet went in: a flash, a puff of fire, then smoke
@@ -117,14 +121,13 @@ export class HitFx {
     _v.copy(at).project(camera);
     if (_v.z > 1) return;
     const px = THREE.MathUtils.clamp(this._ppm(at, camera) * 1.3, 56, 220);
-    const el = document.createElement('div');
+    const el = this._el('hitBoom', (e) => e.animationName === 'hbFade');
     el.className = 'hitBoom';
     el.style.left = `${(_v.x * 0.5 + 0.5) * innerWidth}px`;
     el.style.top = `${(-_v.y * 0.5 + 0.5) * innerHeight}px`;
     el.style.width = el.style.height = `${px}px`;
     el.style.rotate = `${Math.round((Math.random() - 0.5) * 50)}deg`; // (not the same twice)
     this.layer.appendChild(el);
-    el.addEventListener('animationend', (e) => { if (e.animationName === 'hbFade') el.remove(); });
   }
 
   _arc(s) {
@@ -141,7 +144,7 @@ export class HitFx {
   _number(at, n, head, camera, kill) {
     _v.copy(at).project(camera);
     if (_v.z > 1) return;
-    const el = document.createElement('div');
+    const el = this._el('dmgNum', () => true);
     el.className = 'dmgNum' + (head ? ' head' : '') + (kill ? ' kill' : '');
     el.textContent = n;
     // (up and to the right of the hit, as if knocked off it, a little apart each time)
@@ -153,7 +156,17 @@ export class HitFx {
     el.style.top = `${(-_v.y * 0.5 + 0.5) * innerHeight - 4 - this._numK * 20 - Math.random() * 6}px`;
     el.style.setProperty('--dx', `${8 + Math.random() * 18}px`);
     this.layer.appendChild(el);
-    el.addEventListener('animationend', () => el.remove());
+  }
+
+  // A mark's element: one that finished its animation (`done(event, el)`: the end of the whole of it), taken off the
+  // page and kept for the next hit, or a new one. (Put back on the page, its animation plays from the start.)
+  _el(kind, done) {
+    const free = ((this._free ??= {})[kind] ??= []);
+    const el = free.pop();
+    if (el) return el;
+    const n = document.createElement('div');
+    n.addEventListener('animationend', (e) => { if (n.isConnected && done(e, n)) { n.remove(); if (free.length < 24) free.push(n); } });
+    return n;
   }
 
   _bar(s) {
@@ -168,6 +181,8 @@ export class HitFx {
 
   update(dt, camera) {
     for (const [target, s] of this.on) {
+      // (a soldier taken out of the game: let go of; made again from its materials if it comes back)
+      if (!target.c.root.parent && s.flash <= 0 && s.show <= 0 && !s.bar) { s.u.value.w = 0; this.on.delete(target); continue; }
       s.t += dt;
       // Flash.
       if (s.flash > 0) s.flash = Math.max(0, s.flash - dt / FLASH);
