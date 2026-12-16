@@ -46,26 +46,50 @@ func setup(lite: bool, who := "cyborg") -> void:
 		guns[g] = holder
 	play("idle_aiming")
 
-# The soldier's clips, their tracks pointed at this model's skeleton (made once, shared by every body).
+# Files of clips for the same skeleton, beside the soldier's own: the drop (skydive, skydive_2), the dive roll,
+# lying down, climbing and hanging (as the web game's public/models).
+const CLIP_FILES := ["skydive", "roll", "prone", "climb", "hang", "jump"]
+# Clips played once (the rest loop).
+const ONCE := ["reloading", "hit_reaction", "toss_grenade", "crouch_reload", "dive_roll", "roll", "crouch_to_prone", "prone_reloading", "throw_grenade", "wall_climb", "hang_push", "run_jump"]
+
+# Every clip, its tracks pointed at this model's skeleton (made once, shared by every body).
 func _library(skel_path: NodePath) -> AnimationLibrary:
 	if _lib: return _lib
-	var src: Node = load(SOLDIER).instantiate()
-	var ap: AnimationPlayer = src.find_children("*", "AnimationPlayer", true, false)[0]
-	var from := String(src.get_path_to(src.find_children("*", "Skeleton3D", true, false)[0]))
 	_lib = AnimationLibrary.new()
+	_add_clips(SOLDIER, skel_path)
+	for f in CLIP_FILES: _add_clips("res://assets/models/%s.glb" % f, skel_path)
+	return _lib
+
+func _add_clips(file: String, skel_path: NodePath) -> void:
+	var src: Node = load(file).instantiate()
+	var aps := src.find_children("*", "AnimationPlayer", true, false)
+	if aps.is_empty():
+		src.free()
+		return
+	var ap: AnimationPlayer = aps[0]
 	for n in ap.get_animation_list():
+		if _lib.has_animation(n): continue
 		var a: Animation = ap.get_animation(n).duplicate(true)
 		for t in range(a.get_track_count() - 1, -1, -1):
 			var p := String(a.track_get_path(t))
-			var bone := p.get_slice(":", 1)
+			# "Skeleton3D:bone" (a skinned file) or ".../bone" (a file of clips alone, its bones plain nodes).
+			var bone := p.get_slice(":", 1) if ":" in p else p.get_file()
+			if not bone.begins_with("mixamorig"):
+				a.remove_track(t)
+				continue
 			# Only the hips move the body up and down; their sideways and forward drift is dropped (in place).
 			a.track_set_path(t, NodePath(String(skel_path) + ":" + bone))
-			if a.track_get_type(t) == Animation.TYPE_POSITION_3D and bone != "mixamorig1Hips":
+			if a.track_get_type(t) == Animation.TYPE_SCALE_3D or (a.track_get_type(t) == Animation.TYPE_POSITION_3D and bone != "mixamorig1Hips"):
 				a.remove_track(t)
-		a.loop_mode = Animation.LOOP_NONE if (n.begins_with("death") or n.begins_with("jump") or n == "reloading" or n == "hit_reaction" or n == "toss_grenade" or n == "crouch_reload") else Animation.LOOP_LINEAR
+			elif a.track_get_type(t) == Animation.TYPE_POSITION_3D and a.track_get_key_count(t) > 0:
+				# (as the web game: the hips kept over the spot, x and z at their first key; the game moves the body)
+				var v0: Vector3 = a.track_get_key_value(t, 0)
+				for k in a.track_get_key_count(t):
+					var v: Vector3 = a.track_get_key_value(t, k)
+					a.track_set_key_value(t, k, Vector3(v0.x, v.y, v0.z))
+		a.loop_mode = Animation.LOOP_NONE if (n.begins_with("death") or n.begins_with("jump") or n in ONCE) else Animation.LOOP_LINEAR
 		_lib.add_animation(n, a)
 	src.free()
-	return _lib
 
 func hold(gun: String) -> void:
 	for g in guns: guns[g].visible = g == gun

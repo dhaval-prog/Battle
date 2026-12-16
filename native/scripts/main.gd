@@ -18,6 +18,7 @@ var player := Player.new()
 var bots: Array[Bot] = []
 var ui := UI.new()
 var home := Home.new()
+var drop := Drop.new()
 var playing := false # (false: the home screen)
 var points: Array = []
 var respawn_t := 0.0
@@ -43,6 +44,7 @@ func _ready() -> void:
 	world.build(mobile)
 	add_child(fx)
 	add_child(sfx)
+	add_child(drop)
 	points = _floor_points(world, 60)
 	player.fx = fx
 	player.sfx = sfx
@@ -99,6 +101,12 @@ func _to_home() -> void:
 	for b in bots:
 		b.visible = false
 		b.process_mode = Node.PROCESS_MODE_DISABLED
+	_stop_drop()
+
+func _stop_drop() -> void:
+	drop.flying = false
+	drop.visible = false
+	ui.hint = ""
 
 # Deploy: a match against the CPU soldiers, from the start.
 func _deploy() -> void:
@@ -108,11 +116,19 @@ func _deploy() -> void:
 	ui.message = ""
 	player.respawn(world.spawns[0])
 	player.kills = 0
+	# Everyone on board the plane; the CPU soldiers jump at random along its run and land somewhere about the middle.
+	drop.start()
+	player.board()
+	player.global_position = drop.seat()
+	player.yaw = atan2(-drop.dir.x, -drop.dir.z)
+	player.pitch = -0.35
 	for i in bots.size():
 		var b := bots[i]
-		b.visible = true
 		b.process_mode = Node.PROCESS_MODE_INHERIT
-		b.respawn(world.spawns[(i + 1) % world.spawns.size()] if world.spawns.size() > 1 else points[randi() % points.size()])
+		b.respawn(drop.seat())
+		var near := points.filter(func(p): return Vector2(p.x, p.z).length() < 40.0)
+		var land: Vector3 = (near if near.size() else points)[randi() % maxi(1, (near if near.size() else points).size())]
+		b.board(drop.duration * randf_range(0.15, 0.85), land)
 	if not ui.touch_on and bench == "": Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 # Points on the floor the bots walk between: random spots across the map whose ground is low (not on furniture).
@@ -181,6 +197,20 @@ func _process(dt: float) -> void:
 		# With a mouse: looking needs the pointer held by the game (a click takes it, Esc gives it back).
 		if not cap and not player.dead: ui.message = "Click to play  ·  Esc pauses"
 		elif cap and ui.message.begins_with("Click to play"): ui.message = ""
+	# The drop: everyone on board sits under the plane; Jump puts you out (or the end of its run does).
+	if drop.flying:
+		for b in bots:
+			if b.sky and b.sky.phase == "plane":
+				b.global_position = drop.seat()
+				if drop.t >= b.jump_at or drop.done: b.jump_out(drop.seat(), drop.velocity())
+		if player.sky and player.sky.phase == "plane":
+			player.global_position = drop.seat()
+			if player.in_jump or drop.done:
+				player.in_jump = false
+				player.jump_out(drop.velocity())
+	var phase: String = player.sky.phase if player.sky else ""
+	ui.hint = ("JUMP: jump out" if ui.touch_on else "Space: jump out") if phase == "plane" else \
+		(("Stick forward: dive  ·  left / right: turn" if ui.touch_on else "W: dive  ·  A / D: turn") if phase == "fall" else "")
 	player.cam.fov = lerpf(player.cam.fov, 45.0 if player.aim else 62.0, minf(1.0, 12 * dt))
 	# The match: the player back after 3 s, a bot 5 s after it falls, somewhere out of the player's sight.
 	if player.dead:
@@ -219,6 +249,34 @@ func _bench() -> void:
 	get_viewport().get_texture().get_image().save_png(bench + "/home-settings.png")
 	home.settings.visible = false
 	_deploy()
+	if bench_only.is_empty() or "drop" in bench_only:
+		# On board, then out: falling spread out, diving, the flare and the roll, on your feet.
+		drop.t = drop.duration * 0.35
+		for i in 30: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(bench + "/drop-plane.png")
+		player.in_jump = true
+		for i in 50: await get_tree().physics_frame
+		get_viewport().get_texture().get_image().save_png(bench + "/drop-fall.png")
+		player.in_move = Vector2(0.3, 1)
+		for i in 70: await get_tree().physics_frame
+		get_viewport().get_texture().get_image().save_png(bench + "/drop-dive.png")
+		player.in_move = Vector2.ZERO
+		var n := 0
+		while player.sky and player.sky.phase != "roll" and n < 3000:
+			n += 1
+			await get_tree().physics_frame
+		print("BENCH drop landed after %d physics frames at %s" % [n, player.global_position])
+		for i in 8: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(bench + "/drop-roll.png")
+		for i in 60: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(bench + "/drop-landed.png")
+		print("BENCH bots: %s" % str(bots.map(func(b): return [b.sky.phase if b.sky else "on foot", snapped(b.global_position, Vector3.ONE * 0.1)])))
+	# (the places below: everyone on foot)
+	player.respawn(world.spawns[0])
+	for b in bots:
+		b.respawn(points[0])
+		b.visible = true
+	_stop_drop()
 	for b in bots: b.set_physics_process(false)
 	var spots := [["start", 0.0, 0.8, 0.0], ["spawn", 0.9, -1.5, PI], ["forest-edge", 0.9, 0.35, PI - 0.15], ["in-forest", -0.6, 2.0, -PI / 2 + 0.2], ["bridge", 0.3, -0.2, -2.2], ["room", 0.0, 0.0, 0.6]]
 	for s in spots:

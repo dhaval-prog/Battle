@@ -45,6 +45,8 @@ var fx: Fx
 var sfx: Sfx
 var character := "cyborg"
 var lite := false
+# The drop at the start of a match (sky.gd): riding in the plane, falling, rolling on landing; null on your feet.
+var sky: SkyDrop = null
 
 # A different character (the home screen's Character selection): a new body in place of the old.
 func set_character(who: String) -> void:
@@ -90,6 +92,23 @@ func _ready() -> void:
 	cam.far = 900
 	cam.current = true
 
+# On board the plane (main.gd keeps you at its seat): out of sight, nothing to hit.
+func board() -> void:
+	sky = SkyDrop.new()
+	body.visible = false
+	shape.disabled = true
+	velocity = Vector3.ZERO
+	crouch = false
+	aim = false
+	reloading = 0.0
+
+# Out of the plane, at its speed (the air slows you).
+func jump_out(v: Vector3) -> void:
+	if not sky or sky.phase != "plane": return
+	shape.disabled = false
+	sky.jump_out(body, v)
+	sfx.play("step", global_position, -6.0)
+
 func look(dx: float, dy: float) -> void:
 	yaw -= dx
 	pitch = clampf(pitch - dy, deg_to_rad(-70), deg_to_rad(65))
@@ -117,6 +136,17 @@ func _physics_process(dt: float) -> void:
 		return
 	rotation.y = yaw
 	cam_pivot.rotation.x = pitch
+	# The camera further back on the plane and in the fall, to see the ground coming.
+	arm.spring_length = lerpf(arm.spring_length, (9.0 if sky.phase == "plane" else 4.2) if sky else 2.6, minf(1.0, 3 * dt))
+	if sky:
+		if sky.phase == "plane": return # (Jump: main.gd puts you out)
+		yaw = sky.update(dt, self, body, in_move, yaw, in_jump)
+		in_jump = false
+		rotation.y = yaw
+		if sky.phase == "":
+			sky = null
+			body.hold(gun)
+		return
 	var target_h := CROUCH_HEIGHT if crouch else HEIGHT
 	(shape.shape as CapsuleShape3D).height = lerpf((shape.shape as CapsuleShape3D).height, target_h, 12 * dt)
 	shape.position.y = (shape.shape as CapsuleShape3D).height / 2
@@ -162,7 +192,7 @@ func _physics_process(dt: float) -> void:
 func _shoot(dt: float) -> void:
 	next_shot -= dt
 	recoil = move_toward(recoil, 0.0, dt * 0.08)
-	if not in_fire or next_shot > 0 or reloading > 0: return
+	if not in_fire or next_shot > 0 or reloading > 0 or sky: return
 	var G: Dictionary = Guns.LIST[gun]
 	if mag[gun] <= 0:
 		reload()
@@ -203,6 +233,12 @@ func hurt(amount: float, from, head: bool) -> bool:
 	return false
 
 func respawn(at: Vector3) -> void:
+	sky = null
+	body.visible = true
+	body.rotation = Vector3.ZERO
+	body.position = Vector3.ZERO
+	body.hold(gun)
+	shape.disabled = false
 	global_position = at
 	velocity = Vector3.ZERO
 	hp = Guns.MAX_HP

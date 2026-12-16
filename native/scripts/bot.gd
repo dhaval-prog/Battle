@@ -26,6 +26,9 @@ var name_tag := "Bot"
 var fx: Fx
 var sfx: Sfx
 var world: World
+var sky: SkyDrop = null # (the drop, as the player's: sky.gd)
+var jump_at := 0.0 # (when it jumps out, s into the plane's run)
+var land_at := Vector3.ZERO # (where it steers to, falling)
 
 func _ready() -> void:
 	collision_layer = 1 << 2
@@ -52,6 +55,18 @@ func _physics_process(dt: float) -> void:
 		dead_t += dt
 		velocity = Vector3(0, velocity.y - GRAVITY * dt, 0)
 		move_and_slide()
+		return
+	if sky:
+		if sky.phase == "plane": return
+		# Falling: turned toward where it means to land, gliding there (diving while far off).
+		var to := land_at - global_position
+		var want_yaw := atan2(-to.x, -to.z)
+		var turn := wrapf(want_yaw - rotation.y, -PI, PI)
+		var far := Vector2(to.x, to.z).length()
+		rotation.y = sky.update(dt, self, body, Vector2(clampf(-turn * 2.0, -1, 1), clampf(far / 25.0, 0.0, 1.0) if absf(turn) < 0.8 else 0.0), rotation.y)
+		if sky.phase == "":
+			sky = null
+			body.hold("tommy")
 		return
 	think -= dt
 	if think <= 0:
@@ -91,7 +106,7 @@ func _physics_process(dt: float) -> void:
 func _eyes() -> Vector3: return global_position + Vector3.UP * 1.6
 
 func _can_see() -> bool:
-	if not target or target.dead: return false
+	if not target or target.dead or (target.sky and target.sky.phase == "plane"): return false
 	var to := target.global_position + Vector3.UP * 1.2
 	if _eyes().distance_to(to) > SEE: return false
 	var q := PhysicsRayQueryParameters3D.create(_eyes(), to, 1 << 1)
@@ -131,7 +146,27 @@ func hurt(amount: float, from, head: bool) -> bool:
 		return true
 	return false
 
+# On board the plane, out of sight, to jump out at `at_t` s into the run and land near `land`.
+func board(at_t: float, land: Vector3) -> void:
+	sky = SkyDrop.new()
+	jump_at = at_t
+	land_at = land
+	visible = false
+	collision_layer = 0
+	velocity = Vector3.ZERO
+
+func jump_out(at: Vector3, v: Vector3) -> void:
+	global_position = at
+	visible = true
+	collision_layer = 1 << 2
+	sky.jump_out(body, v)
+
 func respawn(at: Vector3) -> void:
+	sky = null
+	body.rotation = Vector3.ZERO
+	body.position = Vector3.ZERO
+	body.hold("tommy")
+	visible = true
 	global_position = at
 	hp = Guns.MAX_HP
 	dead = false

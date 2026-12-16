@@ -33,6 +33,7 @@ var hit_t := 0.0
 var hit_head := false
 var hurt_t := 0.0
 var message := ""
+var hint := "" # (what to do now: on the plane, in the fall)
 var font: Font
 
 func _ready() -> void:
@@ -157,6 +158,7 @@ func _draw() -> void:
 	if info != "": _text(Vector2(s.x - 72 * u, 50 * u), info, int(11 * u), Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 0)
 	_text(Vector2(s.x / 2 + (60 if touch_on else -90) * u, s.y - 32 * u), "%s  %s" % [gun_name, ammo], int(16 * u))
 	if message != "": _text(Vector2(s.x / 2, s.y * 0.38), message, int(30 * u), Color(1, 0.45, 0.3), HORIZONTAL_ALIGNMENT_CENTER, 0)
+	if hint != "": _text(Vector2(s.x / 2, s.y * 0.84), hint, int(18 * u), Color(1, 1, 1, 0.92), HORIZONTAL_ALIGNMENT_CENTER, 0)
 	if not touch_on: return
 	# The touch controls.
 	if stick_id != -1:
