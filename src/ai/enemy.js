@@ -54,6 +54,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const rand = (a, b) => a + Math.random() * (b - a);
 const _e = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _m = new THREE.Vector3();
 
+const GRASS_HIDE = { near: 6, moving: 0.5, crouched: 0.15 };
 export class Enemy {
   // gltf: { scene (a copy of the player's character, with its own materials), animations }; gear: { gun, look (Character options) }.
   // opts: { solids, home: { x, z, facing }, bounds, nav (ai/navgrid.js, shared by all the soldiers; used once ready),
@@ -368,12 +369,24 @@ export class Enemy {
     return nav.findCover(p.x, p.z, eye.x, eye.z, hidden, { maxR: COVER.maxR, fy: p.y });
   }
 
+  // Someone low in the forest's grass (crouched or prone, opts.grassAt): hard to make out from more than
+  // GRASS_HIDE.near m away, unless they're moving about or shooting, or it has already got them in sight.
+  _hidden(player) {
+    if (!(player.crouched || player.prone) || !this.o.grassAt) return false;
+    const deep = this.o.grassAt(player.pos);
+    if (deep < 0.35) return false;
+    const d = Math.hypot(player.pos.x - this.c.root.position.x, player.pos.z - this.c.root.position.z);
+    if (d < GRASS_HIDE.near || (this._los && this.seen > 0.3)) return false; // (already spotted: it keeps them)
+    const show = (player.moving ? GRASS_HIDE.moving : 0) + (player.firing ? 1 : 0) + (player.prone ? 0 : GRASS_HIDE.crouched);
+    return Math.random() > show * (GRASS_HIDE.near / d) + (1 - deep) * 0.5;
+  }
+
   // Its target in sight? (Checked 8 times a second; also sets _aimAt, the point on it to shoot at.)
   _checkLos(dt, player) {
     const tgt = (this._aimAt ??= new THREE.Vector3()).copy(player.pos);
     tgt.y += player.prone ? 0.3 : player.crouched ? 0.85 : 1.25;
     this._losT -= dt;
-    if (this._losT <= 0) { this._losT = 0.125; this._los = this._sees(tgt); }
+    if (this._losT <= 0) { this._losT = 0.125; this._los = this._sees(tgt) && !this._hidden(player); }
     return this._los;
   }
 

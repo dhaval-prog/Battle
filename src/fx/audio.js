@@ -1039,3 +1039,47 @@ export function mountainSound(wind, zip = 0) {
   mtn.zb.frequency.setTargetAtTime(900 + zip * 1600, t, 0.1);
   mtn.hum.frequency.setTargetAtTime(80 + zip * 160, t, 0.1);
 }
+
+// The forest in the room's front corner (world/roomForest.js): leaves rustling in the wind (a soft, airy hiss that
+// swells and falls with the gusts) and birds now and then, a short call of two to five chirps, each a quick
+// whistled sweep; both as loud as you are far in among the trees (level 0..1). moving: 0..1, you pushing
+// through the grass (a brushing swish under the rustle).
+let fst = null;
+export function forestSound(level, moving = 0) {
+  if (!ctx || ctx.state !== 'running') return;
+  if (!fst) {
+    if (!level) return;
+    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const src = () => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(0, Math.random() * 2); return s; };
+    const rg = ctx.createGain(); rg.gain.value = 0;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 6500;
+    src().connect(hp).connect(lp).connect(rg).connect(master);
+    const bg = ctx.createGain(); bg.gain.value = 0;
+    const bb = ctx.createBiquadFilter(); bb.type = 'bandpass'; bb.frequency.value = 2600; bb.Q.value = 0.8;
+    src().connect(bb).connect(bg).connect(master);
+    const birds = ctx.createGain(); birds.gain.value = 0; birds.connect(master); birds.connect(reverbIn);
+    fst = { rg, bg, birds, next: ctx.currentTime + 1 + Math.random() * 3 };
+  }
+  const t = ctx.currentTime, gust = 0.6 + 0.4 * Math.sin(t * 0.5) * Math.sin(t * 0.17 + 2);
+  fst.rg.gain.setTargetAtTime(level * 0.05 * gust, t, 0.5);
+  fst.bg.gain.setTargetAtTime(moving * level * 0.12, t, 0.08);
+  fst.birds.gain.setTargetAtTime(level * 0.09, t, 0.5);
+  if (level > 0.05 && t > fst.next) {
+    // A call: from somewhere off to one side, a few chirps of one bird's own pitch and sweep.
+    fst.next = t + 2.5 + Math.random() * 6;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null, out = pan ?? fst.birds;
+    if (pan) { pan.pan.value = Math.random() * 1.6 - 0.8; pan.connect(fst.birds); }
+    const f0 = 2600 + Math.random() * 2200, up = Math.random() < 0.5, n = 2 + Math.floor(Math.random() * 4), gap = 0.08 + Math.random() * 0.1;
+    for (let k = 0; k < n; k++) {
+      const at = t + 0.05 + k * gap, len = 0.05 + Math.random() * 0.05;
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f0 * (up ? 0.8 : 1.25), at);
+      o.frequency.exponentialRampToValueAtTime(f0 * (up ? 1.25 : 0.8), at + len);
+      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.5, at + 0.008); g.gain.exponentialRampToValueAtTime(0.001, at + len);
+      o.connect(g).connect(out); o.start(at); o.stop(at + len + 0.02);
+    }
+  }
+}
