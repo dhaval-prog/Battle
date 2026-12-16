@@ -14,11 +14,12 @@ import { IN_APP } from '../net/config.js';
 // The panel doesn't cover the game (el.covers false): the game is drawn under it.
 const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>';
 
-// The phone and Mac apps (the native build, native/ in the repository): the files of one GitHub release, by its
-// tag (a link to the "latest" release skips releases marked pre-release). A new build: a new tag here.
-const APP_DL = 'https://github.com/dhaval-prog/Battle/releases/download/native-v0.1.0/';
+// The app downloads: the files of one GitHub release each, by its tag (a link to the "latest" release skips
+// releases marked pre-release). A new build: a new release, and its tag here.
 // The Mac app (desktop/, tools/build-mac.mjs): the whole web game in a native window, one zip per kind of Mac.
 const MAC_DL = 'https://github.com/dhaval-prog/Battle/releases/download/mac-v0.2.0/';
+// The Android app (android/, tools/build-android.mjs): the whole web game in a full-screen WebView.
+const ANDROID_DL = 'https://github.com/dhaval-prog/Battle/releases/download/android-v0.2.0/';
 // Apple silicon or Intel? (Safari and Chrome both say "Intel Mac" in the user agent on every Mac; the graphics
 // chip's name tells them apart. Apple silicon when it can't tell: every Mac sold since 2021.)
 function macArch() {
@@ -54,7 +55,7 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
       <div class="hm-apps"${IN_APP ? ' hidden' : ''}>
         <span class="hm-al">Get the app</span>
         <div class="hm-row">
-          <a class="hm-b hm-app" href="${APP_DL}D-Battle-Ground-Android.apk" download data-app="android">${ANDROID} Android</a>
+          <a class="hm-b hm-app" href="${ANDROID_DL}D-Battle-Ground-Android.apk" download data-app="android">${ANDROID} Android</a>
           <button type="button" class="hm-b hm-app" disabled title="Coming soon">${APPLE} iOS <small>Coming soon</small></button>
           <a class="hm-b hm-app" href="${MAC_DL}D-Battle-Ground-mac-arm64.zip" download data-app="mac">${APPLE} Mac</a>
         </div>

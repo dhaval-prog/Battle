@@ -247,7 +247,17 @@ The Mac download is the web game itself (every map, gun, mode, the CPU soldiers 
 VITE_MP_SERVER=wss://<your worker address> VITE_WEB_URL=https://<the site> RCODESIGN=/path/to/rcodesign node tools/build-mac.mjs
 ```
 
-It builds the game, takes Electron's macOS app from its GitHub release (kept in `.cache/electron`), puts the game in it as "D Battle Ground.app" with the icon from `native/icon.png`, signs it ad hoc ([rcodesign](https://github.com/indygreg/apple-platform-rs) on Linux, `codesign` on a Mac) and writes `build/mac/D-Battle-Ground-mac-arm64.zip` (Apple silicon) and `-x64.zip` (Intel). Upload both to a GitHub release and set its tag in `MAC_DL` in `src/ui/home.js`; the home page's Mac button picks the one for the player's Mac from its graphics chip (`macArch`). It isn't notarised, so the first time macOS asks the player to allow it (System Settings › Privacy & Security › Open Anyway). The Android app is still the Godot build below.
+It builds the game, takes Electron's macOS app from its GitHub release (kept in `.cache/electron`), puts the game in it as "D Battle Ground.app" with the icon from `native/icon.png`, signs it ad hoc ([rcodesign](https://github.com/indygreg/apple-platform-rs) on Linux, `codesign` on a Mac) and writes `build/mac/D-Battle-Ground-mac-arm64.zip` (Apple silicon) and `-x64.zip` (Intel). Upload both to a GitHub release and set its tag in `MAC_DL` in `src/ui/home.js`; the home page's Mac button picks the one for the player's Mac from its graphics chip (`macArch`). It isn't notarised, so the first time macOS asks the player to allow it (System Settings › Privacy & Security › Open Anyway).
+
+## Android app (the whole web game)
+
+The Android download is the same: the whole web game in a full-screen WebView (`android/`, a plain Java activity, no Gradle). The game's files are packed in the APK (`assets/game/`, models and textures stored uncompressed) and served to the WebView from `https://appassets.androidplatform.net/`, so it plays offline except for online matches. It runs in landscape, full screen and keeps the screen on; the phone's Back button acts as Esc (pause); links out open in the browser; the camera is asked for only when the game wants it. Build it on Linux or a Mac with a JDK (17 or later) and the Android SDK's build-tools and a platform (API 36):
+
+```bash
+VITE_MP_SERVER=wss://<your worker address> VITE_WEB_URL=https://<the site> ANDROID_HOME=/path/to/android-sdk node tools/build-android.mjs
+```
+
+(Or point `ANDROID_BUILD_TOOLS` at a build-tools folder and `ANDROID_JAR` at a platform's `android.jar`.) It builds the game, compiles the app with `aapt2`, `javac` and `d8`, aligns it and signs it, and writes `build/android/D-Battle-Ground-Android.apk` (version from `desktop/package.json`). The signing key is `ANDROID_KEYSTORE` (password `ANDROID_KEYSTORE_PASS`, alias `ANDROID_KEY_ALIAS`); without one it makes `.android-keystore/dbattleground.jks` (not committed). **Keep that key**: Android installs an update only if it is signed with the same key. Upload the APK to a GitHub release and set its tag in `ANDROID_DL` in `src/ui/home.js`. Its package is `com.dbattleground.app`, so it installs next to the older Godot build below rather than replacing it.
 
 ## Native phone build (Godot 4)
 
@@ -259,5 +269,5 @@ It builds the game, takes Electron's macOS app from its GitHub release (kept in 
 - Graphics memory in the bench (`godot --path native -- --bench=<dir> --mobile`, 5 spots round the map): about 80 MB in total (34 MB textures, 46 MB meshes), against about 250 MB for the web game on a phone. Draws per frame: about 100–340, against about 320–420 for the web game after its own phone fixes.
 - Android: `export_presets.cfg` has an "Android" preset (arm64, no Gradle). With the Android SDK and JDK 17 set in Godot's Editor Settings, `godot --headless --path native --export-release "Android" build/battle-native.apk` makes the APK. Sign it with your own keystore (`GODOT_ANDROID_KEYSTORE_RELEASE_PATH`, `_USER`, `_PASSWORD`). To install, copy it to the phone and open it (allow installs from that app), or run `adb install`.
 - Mac: the "macOS" preset makes a universal app (Intel and Apple Silicon), signed ad hoc: `godot --headless --path native --export-release "macOS" build/D-Battle-Ground-Mac.zip`.
-- Downloads on the home screen: under Play online, **Get the app** has Android and Mac buttons, and iOS shows Coming soon (`src/ui/home.js`). The buttons download `D-Battle-Ground-Android.apk` and `D.Battle.Ground.app.zip` from the GitHub release tagged `native-v0.1.0` (`APP_DL` in `src/ui/home.js`; a link to the "latest" release would skip releases marked pre-release). For a new build, make a new release and put its tag in `APP_DL`. After a click, a line under the buttons says how to install.
+- The home screen's Android and Mac buttons now download the web-game apps above (`ANDROID_DL`, `MAC_DL`); the Godot builds stay in the `native-v0.1.0` release.
 - iPhone: open `native/` in Godot on a Mac, put your Apple Team ID in Project > Export > iOS, export the Xcode project, and run it from Xcode on a plugged-in iPhone.
