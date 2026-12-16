@@ -1,0 +1,8 @@
+{
+  "name": "d-battle-ground",
+  "productName": "D Battle Ground",
+  "version": "0.2.0",
+  "description": "D Battle Ground: the web game in a desktop window",
+  "main": "main.js",
+  "private": true
+}

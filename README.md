@@ -239,6 +239,16 @@ The scenery that's drawn many times (the forest's trees, ferns, rocks and fallen
 - **Laser barrel heat** (`BARREL_HEAT` in `src/world/laserGun.js`): holding fire heats the barrel's tip ring and the glow round the muzzle from red to the beam's green and on to white-hot (about 2 s); letting go cools it back.
 - **Footprints** (`src/fx/footprints.js`): after walking through dust, a scorch mark or Red Smoke residue, the next few steps leave faint prints that fade after a few seconds.
 
+## Mac app (the whole web game)
+
+The Mac download is the web game itself (every map, gun, mode, the CPU soldiers and online play: the same build as the site) in a native window (`desktop/main.js`, Electron). The game's files are inside the app and served to its window from `app://game/`, so it plays offline except for online matches; links out open in the browser, the "Get the app" buttons are hidden in it (`IN_APP` in `src/net/config.js`), and invite links point at the website (`VITE_WEB_URL` at build time). Build it (on Linux or a Mac; needs curl, unzip and zip):
+
+```bash
+VITE_MP_SERVER=wss://<your worker address> VITE_WEB_URL=https://<the site> RCODESIGN=/path/to/rcodesign node tools/build-mac.mjs
+```
+
+It builds the game, takes Electron's macOS app from its GitHub release (kept in `.cache/electron`), puts the game in it as "D Battle Ground.app" with the icon from `native/icon.png`, signs it ad hoc ([rcodesign](https://github.com/indygreg/apple-platform-rs) on Linux, `codesign` on a Mac) and writes `build/mac/D-Battle-Ground-mac-arm64.zip` (Apple silicon) and `-x64.zip` (Intel). Upload both to a GitHub release and set its tag in `MAC_DL` in `src/ui/home.js`; the home page's Mac button picks the one for the player's Mac from its graphics chip (`macArch`). It isn't notarised, so the first time macOS asks the player to allow it (System Settings › Privacy & Security › Open Anyway). The Android app is still the Godot build below.
+
 ## Native phone build (Godot 4)
 
 `native/` is the game rebuilt as a phone app in Godot 4.5 (Compatibility renderer, the one for phones), so it no longer runs inside a browser tab with the browser's memory limits. This first slice has the room, the forest and the mountain; the Cyborg; the tommy gun and the pistol; three CPU soldiers; touch controls (move stick on the left, drag to look, fire, aim, jump, crouch, reload and gun buttons); and phone graphics (one 40 m shadow area round the player, 80% render scale, 60 fps cap).
