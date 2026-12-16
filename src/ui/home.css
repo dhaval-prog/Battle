@@ -15,6 +15,15 @@
 #home .hm-deploy:disabled { opacity: .7; cursor: wait; }
 #home .hm-row { display: flex; gap: 10px; }
 #home .hm-btns { display: flex; flex-direction: column; gap: 10px; }
+#home .hm-apps { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+#home .hm-al { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; opacity: .75; }
+#home .hm-app { gap: 6px; min-height: 40px; padding: 8px 10px; font-size: 14px; text-decoration: none; color: inherit; flex-wrap: wrap; line-height: 1.1; }
+#home .hm-app svg { width: 17px; height: 17px; flex: none; }
+#home .hm-app small { flex-basis: 100%; text-align: center; font-size: 10px; opacity: .85; }
+#home .hm-app:disabled { opacity: .5; cursor: default; }
+#home .hm-app:disabled:hover { background: rgba(255,255,255,.08); }
+#home .hm-ahint { margin: 0; max-width: 300px; font-size: 12px; line-height: 1.35; opacity: .9; }
+#home .hm-ahint[hidden] { display: none; }
 #home .hm-btns[hidden], #home .hm-lobby[hidden] { display: none; }
 
 /* Character selection: the button shows who's picked; the list drops down under it. */
