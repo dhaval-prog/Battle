@@ -114,22 +114,29 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
   solids?.blockers.push(blocker);
 
   const local = (b, x, z) => [b.pos.x + x * Math.cos(b.yaw) + z * Math.sin(b.yaw), b.pos.z - x * Math.sin(b.yaw) + z * Math.cos(b.yaw)];
+  // The items go in as the box is placed, hidden (and not to be picked up) until it opens: put down then, each one's
+  // model copied and its glow made right as the lid lifted, and their shaders compiled on the spot, a stall.
+  const parts = (it) => [it.ground, it.glow].filter(Boolean);
+  const seal = (it, sealed) => { it.sealed = sealed; for (const o of parts(it)) o.visible = !sealed; };
   function fill(b) {
-    b.contents.forEach((c, i) => {
-      if (c.taken) return;
+    return Promise.all(b.contents.map((c, i) => {
+      if (c.taken) return null;
       const [sx, sz] = SLOTS[i], [x, z] = local(b, sx, sz);
-      gearDrops.place(c.id, x, z, b.pos.y + 0.07, b.yaw + Math.PI / 2).then((it) => {
+      return gearDrops.place(c.id, x, z, b.pos.y + 0.07, b.yaw + Math.PI / 2).then((it) => {
         if (c.taken || !boxes.includes(b)) { gearDrops.take(it); return; } // (taken meanwhile, or the box is gone)
         c.it = it; it.box = b;
-      });
-    });
+        seal(it, !b.opened);
+      }, () => {});
+    }));
   }
   const left = (c) => !c.taken && !(c.it && !gearDrops.items.includes(c.it)); // (picked up by the player: gone from the ground)
 
   return {
     boxes,
     // spots: [[x, z, y (the floor under, or undefined), yaw (or random)], ...]; y: the height the box stands at.
+    // Resolves once every box and what's in it is ready (then warm(), below).
     place(spots, groundAt) {
+      const ready = [crateModel(loader).catch(() => {})];
       for (const [x, z, y, yaw] of spots) {
         const { group, lid } = makeCrate(loader);
         const b = { pos: new THREE.Vector3(x, groundAt(x, z, y ?? 5), z), yaw: yaw ?? Math.random() * Math.PI * 2, group, lid, open: 0, opened: false, contents: boxContents().map((id) => ({ id, it: null, taken: false })) };
@@ -137,7 +144,18 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
         group.rotation.y = b.yaw;
         scene.add(group);
         boxes.push(b);
+        ready.push(fill(b));
       }
+      return Promise.all(ready);
+    },
+    // Has the renderer compile the shaders of what's in the boxes now (shown for that moment), not as a lid opens.
+    warm(renderer, camera) {
+      const shown = [];
+      for (const b of boxes) for (const c of b.contents) if (c.it?.sealed) for (const o of parts(c.it)) if (!o.visible) { o.visible = true; shown.push(o); }
+      if (!shown.length) return;
+      try { renderer.compileAsync(scene, camera).catch(() => {}); } // (gathers what to compile at once; builds them on its own threads where it can)
+      catch (e) { console.warn('loot warm', e); }
+      for (const o of shown) o.visible = false;
     },
     clear() { for (const b of boxes) { scene.remove(b.group); for (const c of b.contents) if (c.it) gearDrops.take(c.it); } boxes.length = 0; },
     // people: [{ pos }] (whoever can open a box: alive, on the ground).
@@ -153,7 +171,7 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
         }
       }
     },
-    openBox(b) { if (b.opened) return; b.opened = true; fill(b); onOpen(b); },
+    openBox(b) { if (b.opened) return; b.opened = true; for (const c of b.contents) if (c.it && !c.taken) seal(c.it, false); onOpen(b); },
     // What's left in a box: { tommy, pistol, laser, grenades, smokes, bandages } (counts).
     stock(b) {
       const s = { tommy: 0, pistol: 0, laser: 0, grenades: 0, smokes: 0, bandages: 0 };

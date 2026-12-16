@@ -877,3 +877,12 @@ body.sky #gunCard { display: none; }
 #sight.fl .s-dot { background: var(--fc) !important; }
 #crosshair.fl { color: var(--fc); text-shadow: 0 0 6px var(--fc), 0 0 3px #000; }
 
+
+/* Phones and lower graphics (main.js litefx): no live blur behind the HUD; the scope's surround is darkened instead. */
+body.litefx * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+body.litefx #sightBlur { background: rgba(0, 0, 0, .28); }
+body.litefx #sightBlur.soft { background: rgba(0, 0, 0, .1); }
+/* Hit marks: one soft glow each (a second drop-shadow on an element that moves every frame is a second blur each frame). */
+.hitArc .main, .hitArc.head .main, .hitArc.kill .main { filter: drop-shadow(0 0 4px var(--c)); }
+#sense .gun .arc { filter: drop-shadow(0 0 4px #ff2a12); }
+body.litefx .hitGlow { mix-blend-mode: normal; }

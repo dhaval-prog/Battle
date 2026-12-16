@@ -119,6 +119,10 @@ if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && settings.graphics !==
 localStorage.setItem(LOAD_KEY, String(Date.now()));
 const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
+// Live blur behind the HUD (CSS backdrop-filter: the scope's surround, the sight picker, the buttons) is redrawn over
+// the whole 3D view each frame: costly on a phone's graphics chip. On phones and below High graphics it is a plain
+// darkening instead (styles.css, body.litefx).
+document.body.classList.toggle('litefx', matchMedia('(pointer: coarse)').matches || GFX !== 'high');
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
 // The player's body (picked on the character screen): the cyborg (the default), Sayan or Nini. Each plays the
 // soldier's animations (tools/pack-character.mjs: public/models/soldier.glb is loaded for its clips only; its body is
@@ -1162,7 +1166,9 @@ Promise.all([
   };
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
-  makeEnemy = (home, b = BODY) => new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b) }, {
+  // (hitFx.prep: the hit flash goes into the body's materials now, as it's made, not on the first hit: that changed
+  // every material's shader mid-fight, so each one was compiled again, a stall on the first hit of each soldier)
+  makeEnemy = (home, b = BODY) => hitFx.prep(new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b) }, {
     solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     lootBoxes: () => lootBoxes,
     grassAt: (p) => roomForest?.inGrass(p) ?? 0, // (a crouching player in the forest's grass is hard to make out)
@@ -1172,9 +1178,9 @@ Promise.all([
     onShot: enemyShot,
     respawn: enemyDropIn,
     onDeath: (e) => teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500),
-  });
+  }));
   setupBots();
-  makeRemote = (id, name, b) => new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b), body: b, load: (gid) => loadGear(loader, gid), plane: () => skyDrop.copy() }, id, name);
+  makeRemote = (id, name, b) => hitFx.prep(new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b), body: b, load: (gid) => loadGear(loader, gid), plane: () => skyDrop.copy() }, id, name));
   // Helmets and body armour lying around the start (world/gearDrops.js): walk up to one and tap Pick up.
   // Two rings round the start, helmets nearer, armour a little further out.
   gearDrops = createGearDrops({
@@ -2885,7 +2891,7 @@ function emptyHanded() {
   squadState.clear(); for (const e of enemies) e.tac = null; // (a new match: the squads plan afresh)
   gearDrops?.reset();
   lootBoxes?.clear();
-  lootBoxes?.place(boxSpots(), (x, z, y) => solids.groundAt(x, z, y));
+  lootBoxes?.place(boxSpots(), (x, z, y) => solids.groundAt(x, z, y)).then(() => lootBoxes?.warm(renderer, camera));
 }
 const skyDropOn = () => !online && settings.skyDrop !== false;
 // A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
