@@ -32,7 +32,7 @@ import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
-import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing, botLineup, canSee } from './ai/teams.js';
+import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing, botLineup, canSee, ROUNDS, roundTimeout, matchResult, ROYALE, ROYALE_NAMES, zoneAt, zoneCircles, royaleStanding } from './ai/teams.js';
 import { TACTICS, planSquad } from './ai/tactics.js';
 import { NavGrid, solidsSampler } from './ai/navgrid.js';
 import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -1171,6 +1171,7 @@ Promise.all([
   makeEnemy = (home, b = BODY) => hitFx.prep(new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b) }, {
     solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     lootBoxes: () => lootBoxes,
+    zone: () => (royaleOn() && mode === 'play' && !teamOver ? royale.zone : null), // (a battle royale's safe zone)
     grassAt: (p) => roomForest?.inGrass(p) ?? 0, // (a crouching player in the forest's grass is hard to make out)
     makeGrenade: () => grenades.makeMesh(),
     throwGrenade: (e, mesh, vel, from) => grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }),
@@ -1706,7 +1707,12 @@ const hudPro = createHudPro({
   get camera() { return camera; }, get vitals() { return vitals; },
   hero: () => hero, ctl: () => ctl, solids: () => solids, enemies: () => enemies,
   lootBoxes: () => lootBoxes, gearDrops: () => gearDrops, nadeKind: () => nadeKind,
-  match: () => (online && mode === 'play' && !matchDone ? { left: online.timeLeft ?? MODES.time.ms } : null),
+  // (the clock and the line over it: an online match's time left; a round's time left and the score; a battle
+  // royale's players left and the time till the zone closes in)
+  match: () => (online && mode === 'play' && !matchDone ? { left: online.timeLeft ?? MODES.time.ms }
+    : roundsOn() && mode === 'play' && round.n ? { left: Math.max(0, round.t) * 1000, label: `ROUND ${round.n}/${ROUNDS.max} · ${round.score.blue}–${round.score.red}` }
+      : royaleOn() && mode === 'play' && royale.zone ? { left: royale.zone.wait * 1000, label: `${royaleStanding([meCb, ...enemies.map((e) => e.cb)]).left} LEFT · ${royale.zone.closing ? 'ZONE CLOSING' : 'ZONE'}`, royale: true } : null),
+  zone: () => (royaleOn() && mode === 'play' && !teamOver ? royale.zone : null),
   others: () => [...remotes.values()].map((r) => ({ x: r.c.root.position.x, z: r.c.root.position.z, alive: r.alive })),
 });
 applyLayout(); // the player's saved button layout (or the default)
@@ -2239,6 +2245,7 @@ const WHY = {
   grenade: 'Killed by your own grenade.',
   fall: 'You fell from too high.',
   bullet: 'You were shot.',
+  zone: 'Caught outside the safe zone.',
 };
 const _hitV = new THREE.Vector3();
 
@@ -2461,10 +2468,22 @@ function enemyShot(e, from, dir) {
 }
 
 // ---- the team match (Settings > Mode: Team 3v3 / 5v5; ai/teams.js) ---------------------------------------------
-// You and your CPU teammates (Blue) against the CPU enemies (Red), offline. Nobody comes back: the team with
-// someone still standing when the other has nobody left wins.
-const teamOn = () => !online && !!TEAM_SIZES[settings.mode];
+// You and your CPU teammates (Blue) against the CPU enemies (Red), offline, in rounds (ROUNDS: up to 10; the team
+// with more round wins takes the match). Nobody comes back within a round: the team with someone still standing
+// when the other has nobody left wins it (at the time limit: more standing, then more health).
+// Battle royale (Settings > Mode: Battle Royale) runs on the same machinery: everyone on a side of their own
+// (you 'blue', each CPU soldier its own), all in by plane, the safe zone closing in; the last one standing wins.
+const royaleOn = () => !online && settings.mode === 'royale';
+const roundsOn = () => !online && !!TEAM_SIZES[settings.mode];
+const teamOn = () => roundsOn() || royaleOn();
 let teamOver = false, spec = null, specI = 0;
+// The rounds: n (this one, from 1), the score, the s left in this round; between rounds (roundBreak) nobody fights.
+const round = { n: 0, score: { blue: 0, red: 0 }, t: ROUNDS.time };
+let roundBreak = false;
+// The battle royale: the zone's circles (ai/teams.js zoneCircles), s since the match started, the zone now, where
+// you finished, the health owed to the zone (taken a whole point at a time).
+const royale = { circles: null, t: 0, zone: null, place: 0, owe: new Map(), landT: 1e9 };
+const ZONE_CB = { name: 'The zone', team: 'zone', pos: new THREE.Vector3(), alive: false, out: true };
 const teamKills = new Map(); // combatant -> kills
 // You, as the soldiers see you and as the match counts you.
 const meCb = {
@@ -2511,9 +2530,10 @@ function setupBots() {
     setEnemyCount(settings.bots);
     return;
   }
-  const [nb, nr] = TEAM_SIZES[settings.mode];
   for (const e of enemies) scene.remove(e.root);
   enemies.length = 0;
+  if (royaleOn()) { setupRoyale(); return; }
+  const [nb, nr] = TEAM_SIZES[settings.mode];
   const picked = pickBots(nb + nr);
   for (let i = 0; i < nb + nr; i++) {
     const e = picked[i];
@@ -2536,6 +2556,25 @@ function setupBots() {
   heroBandsSet('blue');
   warmSoon();
 }
+// The battle royale's 19 CPU soldiers: each on a side of its own (no armbands, no name tags), spread round the room.
+function setupRoyale() {
+  const picked = pickBots(ROYALE.players - 1);
+  picked.forEach((e, i) => {
+    e.o.nav = nav;
+    e.team = 'br' + i; e.name = ROYALE_NAMES[i % ROYALE_NAMES.length];
+    e.noRespawn = true; e.leader = null;
+    e.bands?.set(null);
+    if (e.tag) e.tag.visible = false;
+    const [x, z] = freeSpot(() => [rand(-0.8, 0.8) * ROOM_BOUNDS, rand(-0.8, 0.8) * ROOM_BOUNDS], 0.8);
+    e.o.home = { x, z, facing: Math.atan2(-x, -z), name: 'the plane' };
+    botCb(e);
+    enemies.push(e);
+    scene.add(e.root);
+  });
+  for (const e of enemies) { e.spawn(); e.target = null; e.pickT = 0; }
+  heroBandsSet(null);
+  warmSoon();
+}
 // Each side's start (Settings: Team start, Own side): Blue round where you start, Red round the far soldiers'
 // home, a few metres apart, facing the other side.
 function teamHomes() {
@@ -2546,13 +2585,35 @@ function teamHomes() {
     e.o.home = { x, z, facing: Math.atan2(o.x - x, o.z - z), name: `the ${TEAMS[e.team].name} side` };
   }
 }
-// A new team match: everyone whole, back at the start, the plane (or each side at its start).
+// A new team match (round 1 of ROUNDS.max), or a new battle royale.
 function newTeamMatch() {
   endTeamScreens();
   teamOver = false;
+  roundBreak = false;
   teamKills.clear();
   feedEl.replaceChildren();
+  round.n = 0; round.score.blue = round.score.red = 0;
+  if (royaleOn()) { startRoyale(); return; }
+  startRound();
+}
+// Back in for the next round: you whole again (out of the last one or not), everyone back at the start.
+function backIn() {
+  spec = null; specEl.classList.add('hidden');
+  deathEl.classList.add('hidden');
+  if (ctl.dead) ctl.revive();
+  vitals.reset();
+  hud.reset();
+  hudPro.reset();
   if (ctl.sky) endDrop(true);
+}
+// A round: everyone whole, back at the start, the plane (or each side at its start).
+function startRound() {
+  roundBanner(null);
+  roundBreak = false;
+  round.n++;
+  round.t = ROUNDS.time;
+  backIn();
+  feedEl.replaceChildren();
   placeAt([SPAWN.x, SPAWN.z]);
   sense.reset();
   setupBots();
@@ -2563,7 +2624,83 @@ function newTeamMatch() {
     yaw = ctl.facing + Math.PI;
   }
   const [nb, nr] = TEAM_SIZES[settings.mode];
-  toast(`Team ${nb + 1}v${nr}: you and ${nb} teammates (Blue) against ${nr} (Red). Nobody comes back: the last team standing wins.`, 5000);
+  if (round.n === 1) toast(`Team ${nb + 1}v${nr}, up to ${ROUNDS.max} rounds: you and ${nb} teammates (Blue) against ${nr} (Red). A round goes to the last team standing; the team with more round wins takes the match.`, 6000);
+  else toast(`Round ${round.n} of ${ROUNDS.max} · Blue ${round.score.blue} – ${round.score.red} Red`, 2600);
+}
+// The round is over: its winner on screen for a moment, then the next round (or the match's result).
+function endRound(winner) {
+  roundBreak = true;
+  if (winner === 'blue' || winner === 'red') round.score[winner]++;
+  const res = matchResult(round.score, round.n);
+  roundBanner(`ROUND ${round.n} · ${winner === 'none' ? 'DRAW' : winner === 'blue' ? 'BLUE WINS' : 'RED WINS'}`, `Blue ${round.score.blue} – ${round.score.red} Red`, winner);
+  const n = round.n;
+  setTimeout(() => {
+    if (!roundBreak || teamOver || mode !== 'play' || round.n !== n || !roundsOn()) return;
+    if (res) { roundBanner(null); endTeamMatch(res, [meCb, ...enemies.map((e) => e.cb)]); } else startRound();
+  }, ROUNDS.gap * 1000);
+}
+// The round's result across the screen (null: gone).
+const roundEl = document.createElement('div');
+roundEl.id = 'roundBanner';
+document.body.appendChild(roundEl);
+function roundBanner(title, sub = '', winner = '') {
+  if (!title) { roundEl.classList.remove('show'); return; }
+  roundEl.className = winner === 'blue' ? 'blue' : winner === 'red' ? 'red' : '';
+  roundEl.innerHTML = '<b></b><span></span>';
+  roundEl.firstChild.textContent = title; roundEl.lastChild.textContent = sub;
+  void roundEl.offsetWidth; roundEl.classList.add('show');
+}
+
+// ---- the battle royale --------------------------------------------------------------------------------------------
+const zoneMesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 96, 1, true),
+  new THREE.MeshBasicMaterial({ color: 0x3aa8ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+zoneMesh.visible = false; zoneMesh.renderOrder = 4; zoneMesh.frustumCulled = false;
+scene.add(zoneMesh);
+function startRoyale() {
+  backIn();
+  roundBreak = false;
+  royale.t = 0; royale.place = 0; royale.owe.clear(); royale.landT = 1e9;
+  royale.circles = zoneCircles(ROOM_BOUNDS, Math.random, (x, z) => roomFree(x, z, 1));
+  royale.zone = zoneAt(0, royale.circles);
+  placeAt([SPAWN.x, SPAWN.z]);
+  sense.reset();
+  setupBots();
+  startDrop(); // (everyone in by plane, always)
+  toast(`Battle Royale: ${ROYALE.players} players, everyone for themselves. Stay inside the blue zone as it closes in; the last one standing wins.`, 6500);
+}
+// The zone each frame: its wall, the health it takes from whoever is outside, and the warning when that's you.
+function updateZone(dt, all) {
+  royale.t += dt;
+  if (royale.landT > 1e8 && !enemies.some((e) => e.ctl.sky)) royale.landT = royale.t; // (everyone down)
+  const z = royale.zone = zoneAt(royale.t, royale.circles);
+  zoneMesh.visible = true;
+  zoneMesh.position.set(z.x, ROOM_TOP / 2, z.z);
+  zoneMesh.scale.set(z.r, ROOM_TOP + 2, z.r);
+  const outside = (p) => Math.hypot(p.x - z.x, p.z - z.z) > z.r;
+  for (const c of all) {
+    if (!c.alive || !outside(c.pos)) continue;
+    const owe = (royale.owe.get(c) ?? 0) + z.dps * dt, take = Math.floor(owe);
+    royale.owe.set(c, owe - take);
+    if (take <= 0) continue;
+    if (c === meCb) hurt(take, { why: 'zone', pierce: true });
+    else if (c.bot && c.bot.damage(take, null, null)) killed(ZONE_CB, c, 'zone');
+  }
+  document.body.classList.toggle('outzone', meCb.alive && outside(meCb.pos));
+}
+// You're out, or the last one standing: where you finished, and the table.
+function endRoyale(all) {
+  teamOver = true;
+  document.body.classList.remove('outzone');
+  const won = royale.place === 1;
+  const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, out: c.out })).sort((a, b) => b.kills - a.kills || (a.out ? 1 : 0) - (b.out ? 1 : 0));
+  const title = won ? 'Winner! Last one standing' : `You finished #${royale.place} of ${ROYALE.players}`;
+  const note = `${teamKills.get(meCb) ?? 0} kills`;
+  setTimeout(() => {
+    if (!teamOver || mode !== 'play') return;
+    resetInput();
+    document.exitPointerLock?.();
+    showResults({ title, note, rows, onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+  }, won ? 1800 : 2200);
 }
 // The mode changed in Settings while playing.
 function newTeamOrSolo() {
@@ -2576,6 +2713,9 @@ const teamHudEl = document.getElementById('teamHud'), feedEl = document.getEleme
 const teamOut = { blue: teamHudEl.querySelector('[data-t="blue"]'), red: teamHudEl.querySelector('[data-t="red"]') };
 function endTeamScreens() {
   teamHudEl.classList.add('hidden');
+  roundBanner(null);
+  zoneMesh.visible = false;
+  document.body.classList.remove('outzone');
   specEl.classList.add('hidden');
   spec = null;
   document.getElementById('results')?.remove();
@@ -2590,7 +2730,7 @@ function killed(by, who, how) {
   if (!team && by === meCb && who !== meCb) soloKills++;
   const row = document.createElement('div'), a = document.createElement('b'), m = document.createElement('span'), b = document.createElement('b');
   const name = (c) => (c === meCb ? 'YOU' : c.name);
-  const col = (c) => (team ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : '#ff6b5a');
+  const col = (c) => (c === ZONE_CB ? '#6fc3ff' : team && TEAMS[c.team] ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : team ? '#e4e4e4' : '#ff6b5a');
   a.textContent = name(by); a.style.color = col(by);
   if (how === 'grenade' || how === 'rocket') m.textContent = '✸'; else m.innerHTML = FEED_GUN;
   m.className = 'how';
@@ -2648,18 +2788,31 @@ function planSquads(dt, sides) {
   squadT -= dt;
   if (squadT > 0) return;
   squadT = TACTICS.every;
-  for (const [name, squad, foes, mates] of sides) {
+  for (const [name, squad, foes, mates, urgent = false] of sides) {
     if (!squadState.has(name)) squadState.set(name, {});
-    planSquad(squad, foes, mates, solids, squadState.get(name), TACTICS.every);
+    const st = squadState.get(name);
+    st.urgent = urgent;
+    planSquad(squad, foes, mates, solids, st, TACTICS.every);
   }
 }
+// (a battle royale: whoever's nearest of the others is all a soldier weighs, n of them, alive)
+// (and only within ROYALE.engage m: further off they're left alone, so the fights don't all start at once)
+// (for the first ROYALE.calm s after landing only within ROYALE.calmR m: time to loot)
+const engageR = () => (royale.t < royale.landT + ROYALE.calm ? ROYALE.calmR : ROYALE.engage);
+const nearestFoes = (c, all, n) => { const r2 = engageR() ** 2; return all.filter((o) => o !== c && o.alive && o.pos.distanceToSquared(c.pos) < r2).sort((a, b) => a.pos.distanceToSquared(c.pos) - b.pos.distanceToSquared(c.pos)).slice(0, n); };
 function updateTeams(dt) {
-  const play = mode === 'play' && !teamOver;
+  const br = royaleOn();
+  const play = mode === 'play' && !teamOver && !roundBreak;
   const all = [meCb, ...enemies.map((e) => e.cb)];
-  if (play) {
+  if (play && br) {
+    // Each one a squad of its own, weighing the few nearest (and the zone: ai/enemy.js).
+    planSquads(dt, enemies.filter((e) => !e.dead).map((e) => [e.team, [e], nearestFoes(e.cb, all, 4), [e.cb]]));
+  } else if (play) {
     const blue = enemies.filter((e) => e.team === 'blue'), red = enemies.filter((e) => e.team === 'red');
     const blueAll = all.filter((c) => c.team === 'blue'), redAll = all.filter((c) => c.team === 'red');
-    planSquads(dt, [['blue', blue, redAll, blueAll], ['red', red, blueAll, redAll]]);
+    // (the clock running out: the side that's behind has to go and win it, sides: their stance)
+    const urgent = round.t < TACTICS.urgent ? roundTimeout(all) : null;
+    planSquads(dt, [['blue', blue, redAll, blueAll, urgent === 'red' || urgent === 'none'], ['red', red, blueAll, redAll, urgent === 'blue' || urgent === 'none']]);
   }
   for (const e of enemies) {
     if (!e.dead && !e.ctl.sky) {
@@ -2669,7 +2822,7 @@ function updateTeams(dt) {
         // Who it goes for: whoever just hit it; else an enemy right on top of it it can see; else its side's
         // focus (ai/tactics.js); else the nearest it can see, else the nearest.
         const grudge = e.hitBy && e.hitByT < TEAM.grudge && e.hitBy.team !== e.team ? e.hitBy : null;
-        const foes = all.filter((c) => c.team !== e.team);
+        const foes = br ? nearestFoes(e.cb, all, 5) : all.filter((c) => c.team !== e.team);
         const near = pickTarget(solids, e.root.position, foes, grudge, e.ctl.crouched);
         const focus = e.tac?.focus?.alive ? e.tac.focus : null;
         e.target = grudge ?? (near && near !== focus && Math.hypot(near.pos.x - e.root.position.x, near.pos.z - e.root.position.z) < 12 && canSee(solids, e.root.position, near.pos, e.ctl.crouched) ? near : focus ?? near);
@@ -2680,19 +2833,28 @@ function updateTeams(dt) {
   }
   if (spec?.dead) spectate(1); // (the one you were watching is out: the next)
   if (!play) return;
+  if (br) {
+    updateZone(dt, all);
+    const { left, winner } = royaleStanding(all);
+    if (meCb.out || winner) { royale.place = meCb.out ? left + 1 : 1; endRoyale(all); }
+    return;
+  }
   const { left, winner } = standing(all);
   teamHudEl.classList.remove('hidden');
   for (const t of ['blue', 'red']) { const v = String(left[t]); if (teamOut[t].textContent !== v) teamOut[t].textContent = v; }
-  if (winner) endTeamMatch(winner, all);
+  // The round's clock runs once everyone is down from the plane.
+  if (!ctl.sky && !enemies.some((e) => e.ctl.sky)) round.t -= dt;
+  if (winner) endRound(winner);
+  else if (round.t <= 0) endRound(roundTimeout(all));
 }
+// The match is decided (winner: 'blue' | 'red' | 'draw'): the round score and everyone's kills over the match.
 function endTeamMatch(winner, all) {
   teamOver = true;
-  const standingNow = all.filter((c) => !c.out && c.team === winner);
-  const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, team: c.team, out: c.out }))
+  roundBreak = false;
+  const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, team: c.team, out: false }))
     .sort((a, b) => b.kills - a.kills || (a.team === winner ? -1 : 0) - (b.team === winner ? -1 : 0));
-  const title = winner === 'none' ? 'Nobody left standing' : winner === 'blue' ? 'Blue team wins!' : 'Red team wins';
-  const who = standingNow.length === 1 ? `Last one standing: ${standingNow[0].name}` : standingNow.length ? `${standingNow.length} left standing: ${standingNow.map((c) => c.name).join(', ')}` : '';
-  const note = [who, winner === 'blue' ? 'Your team won.' : winner === 'red' ? 'Your team lost.' : ''].filter(Boolean).join(' · ');
+  const title = winner === 'draw' ? 'A draw' : winner === 'blue' ? 'Blue team wins the match!' : 'Red team wins the match';
+  const note = [`Rounds: Blue ${round.score.blue} – ${round.score.red} Red`, winner === 'blue' ? 'Your team won.' : winner === 'red' ? 'Your team lost.' : 'Even after every round.'].join(' · ');
   setTimeout(() => {
     if (!teamOver || mode !== 'play') return;
     resetInput();
@@ -2708,7 +2870,7 @@ function botShot(e, from, dir) {
   const tg = e.target, foe = tg.bot;
   if (e.team !== 'blue') sense.gunfire(from, 'e' + enemies.indexOf(e));
   const dist = from.distanceTo(foe.chest(_bt));
-  const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (tg.moving ? 0.7 : 1) * (tg.prone ? 0.55 : tg.crouched ? 0.8 : 1);
+  const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (tg.moving ? 0.7 : 1) * (tg.prone ? 0.55 : tg.crouched ? 0.8 : 1) * (royaleOn() ? ROYALE.aim : 1); // (a battle royale: longer fights, time for cover)
   const hit = mode === 'play' && !teamOver && Math.random() < chance;
   _eDir.copy(dir);
   if (!hit) {
@@ -2871,7 +3033,10 @@ const BOX_SPOTS = [
 // tools/pack-room.mjs SOFL): inside, footsteps are dull and boomy.
 const SOFA_ROOMS = [[-2.30, -0.774, -1.47, 1.715, 0.235], [-2.10, -1.156, -1.92, -0.986, 0.15]];
 const inSofaRoom = (p) => SOFA_ROOMS.some(([x0, z0, x1, z1, y1]) => p.x > x0 * ROOM.scale && p.x < x1 * ROOM.scale && p.z > z0 * ROOM.scale && p.z < z1 * ROOM.scale && p.y < y1 * ROOM.scale);
-const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]), ...(snowPeaks?.spots ?? [])];
+// (a battle royale: 20 players, so more boxes, on the floor anywhere clear round the room)
+const floorSpot = (k = 0.85, pad = 1.5) => freeSpot(() => [rand(-k, k) * ROOM_BOUNDS, rand(-k, k) * ROOM_BOUNDS], pad);
+const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]), ...(snowPeaks?.spots ?? []),
+  ...(royaleOn() ? Array.from({ length: ROYALE.boxes }, () => floorSpot()) : [])];
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
   for (const g of ['tommy', 'pistol', 'laser', ...NEW_GUNS]) hero.dropGun(g);
@@ -2904,6 +3069,25 @@ function enemyDropIn(e) {
   const left = Math.max(0, skyDrop.length - skyDrop.t);
   e.board(skyDrop.t + Math.min(left, 1 + Math.random() * Math.max(0, left - 1)), ...landingSpot());
 }
+// A battle royale's jump: a spot anywhere on the floor within gliding reach of the plane's line (ROYALE.reach m to
+// its side), and the moment the plane passes closest to it. Returns [s into the run, x, z].
+// Each spot at least ROYALE.spacing m from the others already picked (taken: [[x, z], ...]), so nobody lands on top
+// of another.
+function royaleJump(taken) {
+  const d = skyDrop.dir, f = skyDrop.from, sp = skyDrop.speed ?? 1, L = skyDrop.length;
+  let best = null;
+  for (let k = 0; k < 30; k++) {
+    const [x, z] = floorSpot(0.88, 1.5), ax = x - f.x, az = z - f.z;
+    const along = ax * d.x + az * d.z, side = Math.abs(ax * d.z - az * d.x);
+    const near = taken.reduce((m, [tx, tz]) => Math.min(m, Math.hypot(tx - x, tz - z)), Infinity);
+    const at = Math.max(0.5, Math.min(L - 0.4, along / sp - ROYALE.lead));
+    const score = Math.max(0, side - ROYALE.reach) + Math.max(0, ROYALE.spacing - near) * 3;
+    if (!best || score < best[3]) best = [at + Math.random() * 0.6, x, z, score];
+    if (score === 0) break;
+  }
+  taken.push([best[1], best[2]]);
+  return best.slice(0, 3);
+}
 function startDrop() {
   emptyHanded();
   ctl.boardPlane();
@@ -2911,7 +3095,9 @@ function startDrop() {
   skyDrop.seat(hero.root.position);
   // The CPU soldiers ride along with nothing, each jumping at its own moment and heading for its own spot
   // round the middle (ai/enemy.js board).
+  const taken = [];
   for (const e of enemies) {
+    if (royaleOn()) { e.board(...royaleJump(taken)); continue; } // (a battle royale: spread over the whole room)
     e.board(0.6 + Math.random() * skyDrop.length * 0.8, ...landingSpot());
   }
   hero.root.visible = false;
@@ -4602,4 +4788,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { projectiles, hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { projectiles, hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

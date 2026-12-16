@@ -886,3 +886,15 @@ body.litefx #sightBlur.soft { background: rgba(0, 0, 0, .1); }
 .hitArc .main, .hitArc.head .main, .hitArc.kill .main { filter: drop-shadow(0 0 4px var(--c)); }
 #sense .gun .arc { filter: drop-shadow(0 0 4px #ff2a12); }
 body.litefx .hitGlow { mix-blend-mode: normal; }
+/* A team match's round result (main.js roundBanner): across the middle for a few seconds between rounds. */
+#roundBanner { position: fixed; left: 50%; top: 34%; transform: translate(-50%, -50%) scale(.9); z-index: 13; pointer-events: none; opacity: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 34px; border-radius: 10px; background: rgba(8,12,18,.72);
+  color: #fff; text-align: center; transition: opacity .25s ease-out, transform .25s ease-out; }
+#roundBanner b { font: 900 30px/1 "Arial Black", Impact, system-ui, sans-serif; letter-spacing: .04em; }
+#roundBanner span { font: 700 16px/1 system-ui, sans-serif; letter-spacing: .06em; opacity: .9; }
+#roundBanner.blue b { color: #6fb0ff; } #roundBanner.red b { color: #ff6a5a; }
+#roundBanner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+/* Battle royale: outside the safe zone, the edges of the view pulse blue. */
+body.outzone::after { content: ''; position: fixed; inset: 0; z-index: 3; pointer-events: none;
+  box-shadow: inset 0 0 18vmin 4vmin rgba(40,140,255,.55); animation: outZone 1s ease-in-out infinite alternate; }
+@keyframes outZone { from { opacity: .55; } to { opacity: 1; } }
