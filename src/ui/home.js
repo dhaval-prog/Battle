@@ -32,12 +32,16 @@ function macArch() {
 }
 const ANDROID = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 9h12v8a1.5 1.5 0 0 1-1.5 1.5H16V21a1 1 0 0 1-2 0v-2.5h-4V21a1 1 0 0 1-2 0v-2.5h-.5A1.5 1.5 0 0 1 6 17zM3.5 9.5a1 1 0 0 1 2 0v5a1 1 0 0 1-2 0zm15 0a1 1 0 0 1 2 0v5a1 1 0 0 1-2 0zM6.2 8a5.9 5.9 0 0 1 3-4.4l-.9-1.4a.4.4 0 0 1 .7-.4l.9 1.5a6.2 6.2 0 0 1 4.2 0l.9-1.5a.4.4 0 0 1 .7.4l-.9 1.4a5.9 5.9 0 0 1 3 4.4zM9.5 6.3a.7.7 0 1 0 0-1.4.7.7 0 0 0 0 1.4zm5 0a.7.7 0 1 0 0-1.4.7.7 0 0 0 0 1.4z"/></svg>';
 const APPLE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2.4 2-3.5 2-3.6-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9s-1.8-.9-3-.8a4.5 4.5 0 0 0-3.8 2.3c-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3a10 10 0 0 0 1.3-2.6s-2.5-1-2.5-3.7zM14.1 5.6c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.8 1 .1 2.1-.5 2.7-1.2z"/></svg>';
-// Safari unzips a download in Downloads by itself (and other browsers' zips open there too), so the app is there.
-const MAC_FIX = 'xattr -cr ~/Downloads/"D Battle Ground.app"';
+// The Mac install: one Terminal command. A browser marks a download as "from the internet", and macOS then calls an
+// app without a paid Apple signature and notarisation "damaged", with no Open Anyway; clearing the mark (xattr) in
+// Downloads is blocked by macOS's privacy rules. A file curl downloads carries no such mark, so this command fetches
+// the zip for this Mac's chip (uname -m: arm64, or x86_64 for Intel), unpacks it into Applications and opens it.
+const MAC_INSTALL = 'curl -fL "' + MAC_DL + 'D-Battle-Ground-mac-$(uname -m | sed s/x86_64/x64/).zip" -o /tmp/dbg.zip'
+  + ' && ditto -xk /tmp/dbg.zip /Applications && open "/Applications/D Battle Ground.app"';
 const APP_HINT = {
   android: 'Downloading… Open the file on your phone to install it (allow installs from your browser if asked).',
-  mac: 'Downloading… D Battle Ground lands in Downloads (open the zip if your browser didn’t). macOS will say it is “damaged”: it isn’t, it just isn’t from the App Store or notarised by Apple. Run this once in Terminal (Applications › Utilities), then open it and move it to Applications:',
-  macOther: { arm64: 'On an Intel Mac? Get that version instead', x64: 'On an Apple silicon Mac (M1 or later)? Get that version instead' },
+  mac: 'To install, paste this into Terminal (Applications › Utilities) and press Return. It downloads the game (about 210 MB), puts it in Applications and opens it. (A copy downloaded in the browser is called “damaged” by macOS, because the app isn’t notarised by Apple; this way avoids that.)',
+  macZip: 'Or download the zip',
 };
 
 export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy, onOnline, onJoin, onReady, onSwitch, onMode, onScan, onInvite, onLeave } = {}) {
@@ -101,26 +105,24 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
     if (r === false) { deploy.textContent = 'Loading…'; deploy.disabled = true; return; }
     if (r !== 'keep') el.close();
   });
-  el.querySelectorAll('[data-app]').forEach((a) => a.addEventListener('click', () => {
+  el.querySelectorAll('[data-app]').forEach((a) => a.addEventListener('click', (e) => {
+    if (a.dataset.app === 'mac') e.preventDefault();
     const h = $('.hm-ahint');
     h.textContent = APP_HINT[a.dataset.app];
     if (a.dataset.app === 'mac') {
-      const arch = macArch(), other = arch === 'arm64' ? 'x64' : 'arm64';
-      a.href = `${MAC_DL}D-Battle-Ground-mac-${arch}.zip`; // (the right one for this Mac, before the browser follows it)
-      // A browser marks a download as "from the internet"; an app without a paid Apple signature and notarisation is
-      // then "damaged" to macOS, with no Open Anyway. Clearing that mark (xattr) lets it open.
+      // The Mac button shows the install command rather than downloading (a browser download would be "damaged").
       const cmd = document.createElement('span');
       cmd.className = 'hm-cmd';
-      cmd.innerHTML = `<code>${MAC_FIX}</code><button type="button">Copy</button>`;
-      const copy = cmd.querySelector('button');
+      cmd.innerHTML = '<code></code><button type="button">Copy</button>';
+      const code = cmd.querySelector('code'), copy = cmd.querySelector('button');
+      code.textContent = MAC_INSTALL;
       copy.addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(MAC_FIX); copy.textContent = 'Copied'; }
-        catch { getSelection()?.selectAllChildren(cmd.querySelector('code')); copy.textContent = 'Press ⌘C'; }
+        try { await navigator.clipboard.writeText(MAC_INSTALL); copy.textContent = 'Copied'; }
+        catch { getSelection()?.selectAllChildren(code); copy.textContent = 'Press ⌘C'; }
       });
-      h.append(cmd);
-      const alt = document.createElement('a');
-      alt.href = `${MAC_DL}D-Battle-Ground-mac-${other}.zip`; alt.download = ''; alt.textContent = APP_HINT.macOther[arch];
-      h.append(' ', alt);
+      const zip = document.createElement('a');
+      zip.href = `${MAC_DL}D-Battle-Ground-mac-${macArch()}.zip`; zip.download = ''; zip.textContent = APP_HINT.macZip;
+      h.append(cmd, zip);
     }
     h.hidden = false;
   }));
