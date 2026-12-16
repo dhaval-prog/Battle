@@ -1,16 +1,16 @@
 // The forest in the room's front corner, between the left sofa's front end and the TV unit (the area marked on
 // the map): big maples and pines from the project's models (maple, pine-a, pine-b, tall-pine; their -lite
 // versions), young pines between them, and what lies under them: a forest floor of earth, needles and leaves
-// fading out over the tiles, fallen maple leaves, clumps of dry grass, rocks, stumps and a fallen trunk, and a
+// fading out over the tiles, fallen maple leaves, beech ferns, rocks, stumps and a fallen trunk, and a
 // few soft shafts of the room's low sun through the canopy.
 //
-//  - The trees and the grass sway in the wind (a shared time in their shaders), and a tree close to the camera
+//  - The trees and the ferns sway in the wind (a shared time in their shaders), and a tree close to the camera
 //    dissolves (screen-door), so it never hides you.
 //  - What stops you, the shots and the soldiers' sight: each big tree's trunk (a post: shots pass the leaves),
 //    the rocks, the stumps and the fallen trunk (low cover, stood on). One collision mesh, in world/solids.js,
 //    so the soldiers' walkable grid and the multiplayer server's map (tools/export-map.cjs) have them too.
-//  - surfaceAt(p): what a foot comes down on ('grass' in the grass, 'needles' on the forest floor); inGrass(p):
-//    how deep in the grass (a crouching player there is hard to make out: ai/enemy.js); presence(p): how far in
+//  - surfaceAt(p): what a foot comes down on ('grass' in the ferns, 'needles' on the forest floor); inGrass(p):
+//    how deep in the ferns (a crouching player there is hard to make out: ai/enemy.js); presence(p): how far in
 //    the forest (its birds and the leaves rustling: fx/audio.js forestSound).
 //
 // Everything is in the room's metres (x across, z towards the front) and placed with a fixed seed, so every
@@ -25,14 +25,16 @@ const BRIDGE = [[-1.52, 1.75], [1.81, 0.37]];
 const KEEP_CLEAR = [[-2.232, 2.217, 0.12]]; // [x, z, r]: the loot box in the corner (main.js BOX_SPOTS)
 const SOFA = (x, z) => x < -1.39 && z < 1.93; // the left sofa's front end
 export const FOREST = {
-  trees: 38, young: 16, // big trees (30% maples) and young pines
+  trees: 30, young: 10, // big trees (30% maples) and young pines
   maple: [13, 19], pine: [14, 20], youngH: [3, 6], // heights, game m
   wind: 0.018, grassWind: 0.12, // how far a top sways (in a model's own height)
   fadeNear: 4.5, // m: a tree nearer the camera than this dissolves
-  leaves: { high: 3500, medium: 2200, low: 1000 }, grass: { high: 2500, medium: 1600, low: 700 },
+  leaves: { high: 3500, medium: 2200, low: 1000 },
+  ferns: { high: 800, medium: 500, low: 220 }, fernH: [0.9, 1.7], // beech ferns (game m tall)
+  gap: 0.3, youngGap: [0.18, 0.14], // room m between big trees; between a young one and a big / young one
   rocks: 16, stumps: [[-0.95, 2.25], [0.85, 1.95], [-1.95, 2.3], [1.3, 1.5]], log: { at: [-0.3, 2.28], yaw: 0.5, len: 9 },
   shafts: { high: 16, medium: 10, low: 0 },
-  ferns: { high: 260, medium: 160, low: 70 }, mist: 26,
+  mist: 26,
 };
 const MODELS = ['maple-lite', 'pine-a-lite', 'pine-b-lite', 'tall-pine-lite'];
 
@@ -85,7 +87,7 @@ ${maple ? 'attribute float iTint; varying float vTint;' : ''}`)
 #else
   vec2 ip = vec2(0.0);
 #endif
-  ${paint ? `vAxisR = length(position.xz - vec2(${paint.axis[0].toFixed(4)}, ${paint.axis[1].toFixed(4)})); vLocalY = position.y;` : ''}
+  ${paint ? `vAxisR = ${paint.axis.map(([x, z]) => `length(position.xz - vec2(${x.toFixed(4)}, ${z.toFixed(4)}))`).reduce((u, v) => `min(${u}, ${v})`)}; vLocalY = position.y;` : ''}
   float sw = transformed.y * transformed.y, ph = uWindT * 1.3 + ip.x * 0.11 + ip.y * 0.07;
   float gust = 0.65 + 0.35 * sin(uWindT * 0.37 + ip.x * 0.02);
   transformed.x += (sin(ph) * 0.7 + sin(ph * 2.3 + 1.0) * 0.3) * ${amp.toFixed(4)} * sw * gust;
@@ -118,7 +120,7 @@ ${maple ? 'varying float vTint;' : ''}`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <alphamap_fragment>', `{
   vec3 c = diffuseColor.rgb; float l = dot(c, vec3(0.299, 0.587, 0.114));
   float leaf = ${leaf}, up = smoothstep(2.0, 16.0, vFWorld.y);
-  ${paint.leaf === 'atlas' ? `leaf *= smoothstep(0.8, 1.25, vAxisR / max(0.004, ${Math.max(paint.trunk, 0.024).toFixed(4)} * (1.0 - 0.7 * vLocalY)));` : ''} // (on the trunk: bark)
+  ${paint.leaf === 'atlas' ? `leaf *= smoothstep(1.3, 1.7, vAxisR / (${paint.trunk.toFixed(4)} * (1.0 - 0.3 * vLocalY)));` : ''} // (on the trunk: bark)
   vec3 g = mix(mix(${DEEP}, ${LIME}, 0.45) * 1.15, ${LIME} * 1.08, clamp(0.25 + up * 0.6 + (l - 0.3) * 1.4, 0.0, 1.0));
   ${maple ? `g = mix(g, mix(${ORANGE}, ${PEACH}, clamp(l * 1.6, 0.0, 1.0)), step(1.5, vTint));` : ''}
   vec3 bark = mix(${ORANGE} * 0.32, ${ORANGE} * 1.1, smoothstep(0.06, 0.5, l));
@@ -135,55 +137,8 @@ ${maple ? 'varying float vTint;' : ''}`);
 }
 #include <dithering_fragment>`);
   };
-  mat.customProgramCacheKey = () => `forest-${amp}-${fade}-${flutter}-${paint ? paint.leaf + (maple ? 'M' : '') + paint.axis.join() + paint.trunk : ''}-${grade}`;
+  mat.customProgramCacheKey = () => `forest-${amp}-${fade}-${flutter}-${paint ? paint.leaf + (maple ? 'M' : '') + paint.axis.flat().map((v) => v.toFixed(3)).join() + paint.trunk : ''}-${grade}`;
   return mat;
-}
-
-// A clump of grass: 22 curved blades, deep green at the foot to lime at the tips (one geometry, instanced).
-function grassClump(rnd) {
-  const P = [], C = [], N = [], c = new THREE.Color(), foot = new THREE.Color(0x2c5a2a), tip = new THREE.Color(0xb6d860);
-  for (let b = 0; b < 22; b++) {
-    const a = rnd() * 6.3, d = 0.12 * Math.sqrt(rnd()), ox = Math.cos(a), oz = Math.sin(a), h = 0.4 + rnd() * 0.5, lean = 0.1 + rnd() * 0.3, w = 0.015;
-    const pt = (t) => [ox * d + ox * lean * h * t * t, h * t, oz * d + oz * lean * h * t * t], fx = -oz * w, fz = ox * w;
-    for (let k = 0; k < 3; k++) {
-      const t0 = k / 3, t1 = (k + 1) / 3, [ax, ay, az] = pt(t0), [bx, by, bz] = pt(t1), w0 = 1 - t0, w1 = 1 - t1;
-      const v = [[ax - fx * w0, ay, az - fz * w0, t0], [ax + fx * w0, ay, az + fz * w0, t0], [bx + fx * w1, by, bz + fz * w1, t1], [ax - fx * w0, ay, az - fz * w0, t0], [bx + fx * w1, by, bz + fz * w1, t1], [bx - fx * w1, by, bz - fz * w1, t1]];
-      for (const [x, y, z, t] of v) { P.push(x, y, z); N.push(0, 1, 0); c.copy(foot).lerp(tip, t); C.push(c.r, c.g, c.b); }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
-  return g;
-}
-
-// A fern: 7 arching fronds, each a stem with pairs of leaflets that shrink towards the tip (one geometry, instanced).
-function fernGeometry(rnd) {
-  const P = [], C = [], c = new THREE.Color(), stem = new THREE.Color(0x24502a), tip = new THREE.Color(0xa8cc50);
-  const push = (p, t) => { P.push(p.x, p.y, p.z); c.copy(stem).lerp(tip, t); C.push(c.r, c.g, c.b); };
-  const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  for (let f = 0; f < 7; f++) {
-    const a = (f / 7) * Math.PI * 2 + rnd() * 0.5, out = V(Math.cos(a), 0, Math.sin(a)), side = V(-out.z, 0, out.x), len = 0.55 + rnd() * 0.25, rise = 0.35 + rnd() * 0.15;
-    const at = (t) => out.clone().multiplyScalar(len * t).setY(rise * Math.sin(Math.PI * 0.62 * t) - 0.12 * t * t);
-    const N = 8;
-    for (let k = 0; k < N; k++) {
-      const t0 = k / N, t1 = (k + 1) / N, p0 = at(t0), p1 = at(t1), w = 0.012 * (1 - t0);
-      // the stem
-      push(p0.clone().addScaledVector(side, -w), t0); push(p0.clone().addScaledVector(side, w), t0); push(p1, t1);
-      // a pair of leaflets: from the stem out to the side and a little forward, drooping
-      const L = 0.16 * (1 - t0 * 0.75);
-      for (const sgn of [-1, 1]) {
-        const tipP = p0.clone().addScaledVector(side, sgn * L).addScaledVector(out, L * 0.35).setY(p0.y - L * 0.25);
-        push(p0, t0); push(p1, t1); push(tipP, t0 + 0.15);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
-  g.computeVertexNormals();
-  return g;
 }
 
 // A soft round dot (the mist).
@@ -262,7 +217,17 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       const a = p.geo.attributes.position;
       for (let i = 0; i < a.count; i++) if (a.getY(i) < 0.06) trunk = Math.max(trunk, Math.hypot(a.getX(i) - cx * k, a.getZ(i) - cz * k));
     }
-    parts.push({ ps, trunk: Math.min(trunk, 0.05), off: [cx * k, cz * k] });
+    // (its trunks' feet: the points at the very bottom, in clumps (pine-a is two pines), each its middle and radius)
+    const low = [];
+    for (const p of ps) { const a = p.geo.attributes.position; for (let i = 0; i < a.count; i++) if (a.getY(i) < 0.04) low.push([a.getX(i), a.getZ(i)]); }
+    const grp = low.map((_, i) => i), top = (i) => (grp[i] === i ? i : (grp[i] = top(grp[i])));
+    for (let i = 0; i < low.length; i++) for (let j = 0; j < i; j++) if (Math.hypot(low[i][0] - low[j][0], low[i][1] - low[j][1]) < 0.1) grp[top(i)] = top(j);
+    const clumps = new Map(); low.forEach((q, i) => { const g = top(i); if (!clumps.has(g)) clumps.set(g, []); clumps.get(g).push(q); });
+    const foot = [...clumps.values()].filter((c) => c.length >= 3).map((c) => {
+      const x = c.reduce((t, q) => t + q[0], 0) / c.length, z = c.reduce((t, q) => t + q[1], 0) / c.length;
+      return { x, z, r: Math.max(...c.map(([u, v]) => Math.hypot(u - x, v - z))) };
+    });
+    parts.push({ ps, trunk: Math.min(trunk, 0.05), off: [cx * k, cz * k], feet: foot });
   }
   await breathe();
 
@@ -271,14 +236,14 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   for (let t = 0; t < 20000 && spots.length < FOREST.trees; t++) {
     const x = -2.36 + rnd() * 4.0, z = 0.55 + rnd() * 1.83;
     if (!inArea(x, z) || x < -2.3 || z > 2.33 || toSeg(x, z, ...BRIDGE) < 0.1 || floor(x, z) > 0.6 || !clear(x, z)) continue;
-    if (spots.some((q) => Math.hypot(q.x - x, q.z - z) < 0.17)) continue;
+    if (spots.some((q) => Math.hypot(q.x - x, q.z - z) < FOREST.gap)) continue;
     const kind = rnd() < 0.3 ? 0 : 1 + Math.floor(rnd() * 3), [h0, h1] = kind === 0 ? FOREST.maple : FOREST.pine;
     spots.push({ x, z, kind, h: h0 + rnd() * (h1 - h0) });
   }
   for (let t = 0; t < 4000 && spots.length < FOREST.trees + FOREST.young; t++) {
     const x = -2.36 + rr() * 4.0, z = 0.55 + rr() * 1.83;
     if (!inArea(x, z) || x < -2.3 || z > 2.33 || toSeg(x, z, ...BRIDGE) < 0.06 || floor(x, z) > 0.6 || !clear(x, z)) continue;
-    if (spots.some((q) => Math.hypot(q.x - x, q.z - z) < (q.young ? 0.07 : 0.1))) continue;
+    if (spots.some((q) => Math.hypot(q.x - x, q.z - z) < FOREST.youngGap[q.young ? 1 : 0])) continue;
     spots.push({ x, z, kind: 1 + Math.floor(rr() * 3), h: FOREST.youngH[0] + rr() * (FOREST.youngH[1] - FOREST.youngH[0]), young: true });
   }
   for (const q of spots) { q.w = 0.9 + rnd() * 0.25; q.yaw = rnd() * 6.28; q.y = floor(q.x, q.z); }
@@ -293,11 +258,9 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     if (!list.length) return;
     for (const p of ps) {
       const leafy = !!(p.mat.alphaTest || p.mat.transparent || p.mat.alphaMap);
-      // (the trunk's axis in the model, for telling leaf from bark: the middle of its foot)
-      const a = p.geo.attributes.position, axis = [0, 0];
-      let n = 0; for (let i = 0; i < a.count; i++) if (a.getY(i) < 0.04) { axis[0] += a.getX(i); axis[1] += a.getZ(i); n++; }
-      if (n) { axis[0] /= n; axis[1] /= n; }
-      const name = p.mat.name ?? '', ownBark = ps.some((o) => o.mat.name === 'bark'), paint = { leaf: name === 'needles' && ownBark ? 'needles' : name === 'bark' ? 'bark' : 'atlas', maple: k === 0, axis, trunk: parts[k].trunk };
+      // (the trunks' axes in the model, for telling leaf from bark: the middles of their feet, and the widest)
+      const feet = parts[k].feet.slice(0, 2), core = Math.min(0.05, Math.max(0.012, ...feet.map((f) => f.r)));
+      const name = p.mat.name ?? '', ownBark = ps.some((o) => o.mat.name === 'bark'), paint = { leaf: name === 'needles' && ownBark ? 'needles' : name === 'bark' ? 'bark' : 'atlas', maple: k === 0, axis: feet.length ? feet.map((f) => [f.x, f.z]) : [[0, 0]], trunk: core };
       const m = new THREE.InstancedMesh(p.geo, forestMaterial(p.mat, { amp: FOREST.wind, fade: true, flutter: leafy ? 0.002 : 0, paint, grade: true }), list.length);
       if (k === 0) {
         const tv = new Float32Array(list.length);
@@ -357,23 +320,27 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     root.add(m);
   }
 
-  // ---- dry grass in clumps at the trees' feet: thinner in the open between them (paths to see along) ----
-  const grassAt = [];
+  // ---- beech ferns (models/fern.glb) in clumps at the trees' feet: thinner in the open between them (paths to see along) ----
+  const grassAt = []; // [x, z, how much it hides]
   {
-    const n = FOREST.grass[quality];
-    for (let t = 0; t < 60000 && grassAt.length < n; t++) {
-      const x = -2.36 + rr() * 4, z = 0.55 + rr() * 1.83, [d] = nearTree(x, z), patch = noise(x * 6 + 1, z * 6 - 2);
-      if (d > (0.2 * rr() + 0.03) * (patch > 0 ? 1 : 0.55) || floor(x, z) > 0.6 || SOFA(x, z) || x < -2.37 || z > 2.37) continue;
-      grassAt.push([x, z, 0.75 + rr() * 0.95, patch]);
+    const fern = (await loader.loadAsync('/models/fern.glb')).scene.getObjectByProperty('isMesh', true);
+    const n = FOREST.ferns[quality], [f0, f1] = FOREST.fernH, fr = seeded(5150), at = [];
+    for (let t = 0; t < 60000 && at.length < n; t++) {
+      const x = -2.36 + fr() * 4, z = 0.55 + fr() * 1.83, [d] = nearTree(x, z), patch = noise(x * 6 + 1, z * 6 - 2);
+      if (d > (0.2 * fr() + 0.035) * (patch > 0 ? 1 : 0.55) || d < 0.02 || floor(x, z) > 0.6 || SOFA(x, z) || !clear(x, z) || x < -2.37 || z > 2.37) continue;
+      const h = f0 + fr() * (f1 - f0);
+      at.push([x, z, h, patch]); grassAt.push([x, z, h * 2.4]);
     }
-    const geo = grassClump(rr);
-    const m = new THREE.InstancedMesh(geo, forestMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.95 }), { amp: FOREST.grassWind }), grassAt.length);
+    const mat = fern.material.clone();
+    Object.assign(mat, { alphaTest: 0.45, transparent: false, side: THREE.DoubleSide, roughness: 0.9, metalness: 0 });
+    const m = new THREE.InstancedMesh(fern.geometry, forestMaterial(mat, { amp: FOREST.grassWind * 0.6, grade: true }), at.length);
     const tint = new THREE.Color();
-    grassAt.forEach(([x, z, sc, patch], i) => {
-      m.setMatrixAt(i, M.compose(P.set(x * K, floor(x, z) + 0.05, z * K), Q.setFromAxisAngle(UP, rr() * 6.3), S.set(sc, sc * (0.6 + rr() * 0.6), sc)));
-      const v = rr(); m.setColorAt(i, tint.setRGB(0.85 + v * 0.2 + patch * 0.05, 0.95 + v * 0.1, 0.85 + v * 0.15)); // (some fresher, some deeper)
+    at.forEach(([x, z, h, patch], i) => {
+      const w = h * (0.85 + fr() * 0.35);
+      m.setMatrixAt(i, M.compose(P.set(x * K, floor(x, z) + 0.03, z * K), Q.setFromAxisAngle(UP, fr() * 6.3), S.set(w, h, w)));
+      const v = fr(); m.setColorAt(i, tint.setRGB(0.88 + v * 0.18 + patch * 0.04, 0.95 + v * 0.08, 0.82 + v * 0.14)); // (some fresher, some deeper)
     });
-    m.receiveShadow = true; m.name = 'forest_grass';
+    m.receiveShadow = true; m.name = 'forest_ferns';
     root.add(m);
   }
   await breathe();
@@ -436,20 +403,6 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     }
   }
 
-  // ---- ferns at the trees' feet: arching fronds, deep green at the stem to lime at the tips ----
-  {
-    const fr = seeded(5150), n = FOREST.ferns[quality], at = [];
-    for (let t = 0; t < 20000 && at.length < n; t++) {
-      const x = -2.36 + fr() * 4, z = 0.55 + fr() * 1.83, [d, k] = nearTree(x, z);
-      if (d > 0.11 || d < 0.025 || floor(x, z) > 0.6 || SOFA(x, z) || !clear(x, z) || x < -2.36 || z > 2.36) continue;
-      at.push([x, z, 0.9 + fr() * 0.9]);
-    }
-    const m = new THREE.InstancedMesh(fernGeometry(fr), forestMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.9 }), { amp: FOREST.grassWind * 0.6 }), at.length);
-    at.forEach(([x, z, sc], i) => m.setMatrixAt(i, M.compose(P.set(x * K, floor(x, z) + 0.04, z * K), Q.setFromAxisAngle(UP, fr() * 6.3), S.set(sc, sc * (0.8 + fr() * 0.4), sc))));
-    m.receiveShadow = true; m.name = 'forest_ferns';
-    root.add(m);
-  }
-
   // ---- soft mist in the trees: peach and pink in the canopy, teal near the ground ----
   if (quality !== 'low') {
     const ms = seeded(77), tex = softDot(), big = spots.filter((q) => !q.young);
@@ -469,12 +422,14 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   const trunks = [];
   for (const q of spots) {
     if (q.young) continue;
-    const { trunk, off } = parts[q.kind], r = Math.max(0.25, trunk * q.h * q.w * 0.85), hh = q.h * 0.35;
-    const c = Math.cos(q.yaw), s = Math.sin(q.yaw), ox = (off[0] * c + off[1] * s) * q.h * q.w, oz = (-off[0] * s + off[1] * c) * q.h * q.w;
-    const at = new THREE.Vector3(q.x * K + ox, q.y + hh / 2 - 0.3, q.z * K + oz);
-    const g = new THREE.BoxGeometry(r * 2, hh + 0.6, r * 2); g.rotateY(q.yaw); g.translate(at.x, at.y, at.z);
-    hit.push(g); wood.push(g); trunks.push({ at, r });
-    covers.push(new THREE.Box3().setFromCenterAndSize(at, new THREE.Vector3(r * 2, hh, r * 2)));
+    const c = Math.cos(q.yaw), s = Math.sin(q.yaw), hh = q.h * 0.35, sc = q.h * q.w;
+    for (const f of parts[q.kind].feet) { // (a post on each of its trunks)
+      const r = Math.max(0.25, Math.min(f.r, 0.05) * sc * 0.85), ox = (f.x * c + f.z * s) * sc, oz = (-f.x * s + f.z * c) * sc;
+      const at = new THREE.Vector3(q.x * K + ox, q.y + hh / 2 - 0.3, q.z * K + oz);
+      const g = new THREE.BoxGeometry(r * 2, hh + 0.6, r * 2); g.rotateY(q.yaw); g.translate(at.x, at.y, at.z);
+      hit.push(g); wood.push(g); trunks.push({ at, r });
+      covers.push(new THREE.Box3().setFromCenterAndSize(at, new THREE.Vector3(r * 2, hh, r * 2)));
+    }
   }
   const bare = (g) => { for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k); return g.index ? g.toNonIndexed() : g; };
   const woodTris = wood.map((g) => (g.index ? g.index.count : g.attributes.position.count) / 3);
@@ -492,7 +447,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   // ---- asking about the forest ----
   const grassCell = 0.06, grassGrid = new Map();
   for (const [x, z, sc] of grassAt) { const key = `${Math.floor(x / grassCell)},${Math.floor(z / grassCell)}`; grassGrid.set(key, (grassGrid.get(key) ?? 0) + sc); }
-  // How deep in grass a point (game m) is, 0..1.
+  // How deep in the ferns a point (game m) is, 0..1.
   function inGrass(p) {
     const x = p.x / K, z = p.z / K;
     if (x < -2.45 || x > 1.75 || z < 0.45 || z > 2.45 || p.y > floorAt(p.x, p.z) + 1.5) return 0;

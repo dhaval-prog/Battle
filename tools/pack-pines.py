@@ -60,7 +60,7 @@ def world_matrices(j):
 
 
 # parts: [(node name, texture size, which texture: 'base' or 'diffuse', alpha)]
-def pack(src, parts, out):
+def pack(src, parts, out, name=None):
     j, bin = load(src)
     W = world_matrices(j)
     names = {n.get('name'): i for i, n in enumerate(j['nodes'])}
@@ -90,10 +90,13 @@ def pack(src, parts, out):
     for g in geo:
         g[0] = ((g[0] - [cx, lo, cz]) / h).astype(np.float32)
         g[1] = g[1].astype(np.float32)
-    write(out, geo)
+    write(out, geo, name)
 
 
-def write(out, geo):
+GENERATOR = 'tools/pack-pines.py'
+
+
+def write(out, geo, name=None):
     chunks, views, accs, meshes, mats, texs, imgs, nodes = [], [], [], [], [], [], [], []
     off = 0
     def add(buf, target=None):
@@ -114,7 +117,7 @@ def write(out, geo):
         else: im.save(b, 'JPEG', quality=88); mime = 'image/jpeg'
         imgs.append({'bufferView': add(b.getvalue()), 'mimeType': mime})
         texs.append({'source': len(imgs) - 1, 'sampler': 0})
-        mats.append({'name': 'needles' if alpha else 'bark', 'doubleSided': True,
+        mats.append({'name': name or ('needles' if alpha else 'bark'), 'doubleSided': True,
                      **({'alphaMode': 'MASK', 'alphaCutoff': 0.4} if alpha else {}),
                      'pbrMetallicRoughness': {'baseColorTexture': {'index': len(texs) - 1}, 'metallicFactor': 0, 'roughnessFactor': 0.95}})
         idx = I.astype(np.uint16) if len(P) < 65536 else I
@@ -125,7 +128,7 @@ def write(out, geo):
         nodes.append({'name': mats[-1]['name'], 'mesh': len(meshes) - 1})
         tris += len(I) // 3
     nodes.append({'name': os.path.basename(out)[:-4], 'children': list(range(len(nodes)))})
-    j = {'asset': {'version': '2.0', 'generator': 'tools/pack-pines.py'}, 'scene': 0, 'scenes': [{'nodes': [len(nodes) - 1]}],
+    j = {'asset': {'version': '2.0', 'generator': GENERATOR}, 'scene': 0, 'scenes': [{'nodes': [len(nodes) - 1]}],
          'nodes': nodes, 'meshes': meshes, 'materials': mats, 'textures': texs, 'images': imgs,
          'samplers': [{'magFilter': 9729, 'minFilter': 9987, 'wrapS': 10497, 'wrapT': 10497}],
          'accessors': accs, 'bufferViews': views, 'buffers': [{'byteLength': off}]}
@@ -136,9 +139,10 @@ def write(out, geo):
     print(out, tris, 'triangles', round(len(glb) / 1e6, 2), 'MB')
 
 
-d = sys.argv[1]
-M = 'public/models/'
-pack(f'{d}/pine_tree1.glb', [('Object_2', 1024, True)], M + 'pine-a.glb')
-pack(f'{d}/pine_tree1.glb', [('Object_2', 512, True)], M + 'pine-a-lite.glb')
-pack(f'{d}/pine_trees_low_highpoly.glb', [('Tree_Highpoly_needles_Diffuse.001_0', 1024, True), ('Tree_Highpoly_Material.007_0', 512, False)], M + 'pine-b.glb')
-pack(f'{d}/pine_trees_low_highpoly.glb', [('Tree_Lowpoly_needles_Diffuse.001_0', 512, True), ('Tree_Lowpoly_Material.007_0', 256, False)], M + 'pine-b-lite.glb')
+if __name__ == '__main__':
+  d = sys.argv[1]
+  M = 'public/models/'
+  pack(f'{d}/pine_tree1.glb', [('Object_2', 1024, True)], M + 'pine-a.glb')
+  pack(f'{d}/pine_tree1.glb', [('Object_2', 512, True)], M + 'pine-a-lite.glb')
+  pack(f'{d}/pine_trees_low_highpoly.glb', [('Tree_Highpoly_needles_Diffuse.001_0', 1024, True), ('Tree_Highpoly_Material.007_0', 512, False)], M + 'pine-b.glb')
+  pack(f'{d}/pine_trees_low_highpoly.glb', [('Tree_Lowpoly_needles_Diffuse.001_0', 512, True), ('Tree_Lowpoly_Material.007_0', 256, False)], M + 'pine-b-lite.glb')
