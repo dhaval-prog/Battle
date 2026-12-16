@@ -57,7 +57,7 @@ import { RemotePlayer } from './net/remote.js';
 import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
-import { MP_SERVER } from './net/config.js';
+import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
 import { showHome } from './ui/home.js';
 import { CHARACTERS } from './ui/characters.js';
 import { deployWipe } from './ui/deployWipe.js';
@@ -3923,7 +3923,7 @@ function goOnline(code) {
   startOnline(code);
 }
 const roomLink = () => {
-  const u = new URL(location.origin + location.pathname);
+  const u = new URL(IN_APP ? (WEB_URL || 'https://battle.invalid') + '/' : location.origin + location.pathname); // (the app: the website's address)
   if (online) u.searchParams.set('room', online.room);
   return u.href;
 };

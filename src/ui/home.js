@@ -1,6 +1,7 @@
 import './home.css';
 import { qrSvg } from './qr.js';
 import { CHARACTERS, MATCH_TYPES, typeName } from './characters.js';
+import { IN_APP } from '../net/config.js';
 // The home screen: the game's own 3D view with a panel at the top left (the character and the way into a match).
 //   showHome({ equipped, mode, onPick(key), onDeploy(key), onOnline(key), onJoin(code, key), onScan(key), onReady(),
 //              onMode(key), onSwitch(key), onInvite(), onLeave() }) → the panel (in document.body)
@@ -16,11 +17,24 @@ const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 // The phone and Mac apps (the native build, native/ in the repository): the files of one GitHub release, by its
 // tag (a link to the "latest" release skips releases marked pre-release). A new build: a new tag here.
 const APP_DL = 'https://github.com/dhaval-prog/Battle/releases/download/native-v0.1.0/';
+// The Mac app (desktop/, tools/build-mac.mjs): the whole web game in a native window, one zip per kind of Mac.
+const MAC_DL = 'https://github.com/dhaval-prog/Battle/releases/download/mac-v0.2.0/';
+// Apple silicon or Intel? (Safari and Chrome both say "Intel Mac" in the user agent on every Mac; the graphics
+// chip's name tells them apart. Apple silicon when it can't tell: every Mac sold since 2021.)
+function macArch() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl'), ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    const r = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+    if (/Intel|AMD|Radeon|NVIDIA|GeForce/i.test(r) && !/Apple M\d|Apple GPU/i.test(r)) return 'x64';
+  } catch {}
+  return 'arm64';
+}
 const ANDROID = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 9h12v8a1.5 1.5 0 0 1-1.5 1.5H16V21a1 1 0 0 1-2 0v-2.5h-4V21a1 1 0 0 1-2 0v-2.5h-.5A1.5 1.5 0 0 1 6 17zM3.5 9.5a1 1 0 0 1 2 0v5a1 1 0 0 1-2 0zm15 0a1 1 0 0 1 2 0v5a1 1 0 0 1-2 0zM6.2 8a5.9 5.9 0 0 1 3-4.4l-.9-1.4a.4.4 0 0 1 .7-.4l.9 1.5a6.2 6.2 0 0 1 4.2 0l.9-1.5a.4.4 0 0 1 .7.4l-.9 1.4a5.9 5.9 0 0 1 3 4.4zM9.5 6.3a.7.7 0 1 0 0-1.4.7.7 0 0 0 0 1.4zm5 0a.7.7 0 1 0 0-1.4.7.7 0 0 0 0 1.4z"/></svg>';
 const APPLE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2.4 2-3.5 2-3.6-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9s-1.8-.9-3-.8a4.5 4.5 0 0 0-3.8 2.3c-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3a10 10 0 0 0 1.3-2.6s-2.5-1-2.5-3.7zM14.1 5.6c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.8 1 .1 2.1-.5 2.7-1.2z"/></svg>';
 const APP_HINT = {
   android: 'Downloading… Open the file on your phone to install it (allow installs from your browser if asked).',
   mac: 'Downloading… Open the zip and move D Battle Ground to Applications. The first time, if macOS says it can’t check the app, go to System Settings › Privacy & Security and press Open Anyway.',
+  macOther: { arm64: 'On an Intel Mac? Get that version instead', x64: 'On an Apple silicon Mac (M1 or later)? Get that version instead' },
 };
 
 export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy, onOnline, onJoin, onReady, onSwitch, onMode, onScan, onInvite, onLeave } = {}) {
@@ -37,12 +51,12 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
     <div class="hm-btns">
       <button type="button" class="hm-b hm-deploy" data-a="deploy">Deploy ›</button>
       ${onOnline ? '<div class="hm-row"><button type="button" class="hm-b" data-a="join">Join room</button><button type="button" class="hm-b" data-a="online">Play online</button></div>' : ''}
-      <div class="hm-apps">
+      <div class="hm-apps"${IN_APP ? ' hidden' : ''}>
         <span class="hm-al">Get the app</span>
         <div class="hm-row">
           <a class="hm-b hm-app" href="${APP_DL}D-Battle-Ground-Android.apk" download data-app="android">${ANDROID} Android</a>
           <button type="button" class="hm-b hm-app" disabled title="Coming soon">${APPLE} iOS <small>Coming soon</small></button>
-          <a class="hm-b hm-app" href="${APP_DL}D.Battle.Ground.app.zip" download data-app="mac">${APPLE} Mac</a>
+          <a class="hm-b hm-app" href="${MAC_DL}D-Battle-Ground-mac-arm64.zip" download data-app="mac">${APPLE} Mac</a>
         </div>
         <p class="hm-ahint" hidden></p>
       </div>
@@ -84,7 +98,18 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
     if (r === false) { deploy.textContent = 'Loading…'; deploy.disabled = true; return; }
     if (r !== 'keep') el.close();
   });
-  el.querySelectorAll('[data-app]').forEach((a) => a.addEventListener('click', () => { const h = $('.hm-ahint'); h.textContent = APP_HINT[a.dataset.app]; h.hidden = false; }));
+  el.querySelectorAll('[data-app]').forEach((a) => a.addEventListener('click', () => {
+    const h = $('.hm-ahint');
+    h.textContent = APP_HINT[a.dataset.app];
+    if (a.dataset.app === 'mac') {
+      const arch = macArch(), other = arch === 'arm64' ? 'x64' : 'arm64';
+      a.href = `${MAC_DL}D-Battle-Ground-mac-${arch}.zip`; // (the right one for this Mac, before the browser follows it)
+      const alt = document.createElement('a');
+      alt.href = `${MAC_DL}D-Battle-Ground-mac-${other}.zip`; alt.download = ''; alt.textContent = APP_HINT.macOther[arch];
+      h.append(' ', alt);
+    }
+    h.hidden = false;
+  }));
   $('[data-a="online"]')?.addEventListener('click', () => { el.lobby({ link: '', text: 'Connecting…' }); onOnline?.(key()); });
   // Join room: a box with Scan QR, or the room's code typed in and Join.
   $('[data-a="join"]')?.addEventListener('click', () => {
