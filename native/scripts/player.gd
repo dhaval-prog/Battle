@@ -11,6 +11,31 @@ const JUMP := 7.6
 const RADIUS := 0.3
 const HEIGHT := 1.78
 const CROUCH_HEIGHT := 1.25
+const PRONE_HEIGHT := 0.5
+# Lying down (player/prone.js PRONE): the crawl (m/s), the clip's own crawl (m/s), the turn (rad/s).
+const CRAWL := 0.42
+const CLIP_CRAWL := 0.25
+const PRONE_TURN := 1.6
+const PRONE_IN := 1.8 # s: crouch_to_prone (and back up, played backwards)
+# Rolls (player/roll.js ROLL_CLIP, controller.js DODGE): the dive roll's part played (s of the clip), played at
+# `dive` up to the hands touching down, then at `rate`; how far it carries you (m).
+const ROLL_HANDS := 0.78
+const ROLLS := {"stand": {"from": 0.05, "to": 1.75, "dive": 1.45, "rate": 1.25, "dist": 4.2}, "crouch": {"from": 0.5, "to": 1.5, "dive": 1.0, "rate": 1.05, "dist": 1.9}}
+# The jetpack (controller.js JET): lift over gravity, the fastest climb, Jump held this long before it thrusts,
+# the tank (s), the highest above the ground, the glide down with an empty tank, the speed through the air.
+const JET_LIFT := 13.0
+const JET_UP := 7.0
+const JET_DELAY := 0.18
+const JET_TANK := 5.0
+const JET_CEILING := 45.0
+const JET_GLIDE := 4.0
+const JET_FLY := 6.5
+# The ascenders and the zip-line (controller.js ASCEND, ZIP): the hands above the feet, hanging behind the cable;
+# up (m/s, gathering at acc), down; the swing off onto the platform and back onto the cable (s); the zip-line's
+# jump up to it, speed gathering down it to max, braking to come in at min.
+const HANDS := 2.05
+const ASC := {"back": 0.24, "up": 7.5, "acc": 16.0, "down": 6.0, "grab": 0.22, "off": 0.55, "onto": 0.45, "again": 1.5}
+const ZIP := {"grab": 0.3, "acc": 7.0, "max": 12.0, "brake": 6.0, "min": 2.5}
 
 signal died
 signal shot_hit(head: bool, killed: bool)
@@ -38,6 +63,15 @@ var heals_used := 0
 var nade := "frag" # (which a throw throws: "frag" or "smoke"; B switches)
 var healing := 0.0 # (s left of a med inject going in)
 var thr: Throwables
+var prone := false
+var mv := {} # (a scripted move: a roll, lying down or getting up, an ascender, the zip-line; {} when none)
+var jetpack := false
+var fuel := 1.0
+var jet_t := 0.0
+var thrust := 0.0
+var in_jump_held := false
+var in_roll := false
+var ride_cool := 0.0
 var next_shot := 0.0
 var reloading := 0.0
 var crouch := false
@@ -162,6 +196,9 @@ func pick(id: String) -> String:
 			spare_scope = 0
 		return put
 	var T: Dictionary = Loot.THINGS[id]
+	if T.has("wear"):
+		put_on_jetpack()
+		return ""
 	if T.has("give"):
 		set(T.give, get(T.give) + T.n)
 		return ""
@@ -254,6 +291,16 @@ func _physics_process(dt: float) -> void:
 			sky = null
 			body.hold(gun)
 		return
+	ride_cool = maxf(0.0, ride_cool - dt)
+	if not mv.is_empty():
+		_update_move(dt)
+		_shoot(dt)
+		return
+	if in_roll:
+		in_roll = false
+		if is_on_floor() and healing <= 0: return _start_roll()
+	if not prone and is_on_floor() and ride_cool <= 0: _try_ascender()
+	if prone: return _prone_step(dt)
 	var target_h := CROUCH_HEIGHT if crouch else HEIGHT
 	(shape.shape as CapsuleShape3D).height = lerpf((shape.shape as CapsuleShape3D).height, target_h, 12 * dt)
 	shape.position.y = (shape.shape as CapsuleShape3D).height / 2
@@ -273,9 +320,17 @@ func _physics_process(dt: float) -> void:
 		if in_jump:
 			velocity.y = JUMP
 			crouch = false
+		jet_t = 0.0
 	else:
 		velocity.y -= GRAVITY * dt
+		_jet(dt)
 	in_jump = false
+	if jetpack and fuel <= 0 and is_on_floor(): take_off_jetpack() # (spent: off, as in the web game)
+	if jetpack and not is_on_floor():
+		# (flying: the stick steers you through the air, any way)
+		var fly := basis_y * Vector3(m.x, 0, -m.y) * JET_FLY
+		velocity.x = move_toward(velocity.x, fly.x, 8 * dt)
+		velocity.z = move_toward(velocity.z, fly.z, 8 * dt)
 	move_and_slide()
 	# Footsteps.
 	var hv := Vector2(velocity.x, velocity.z).length()
@@ -295,20 +350,288 @@ func _physics_process(dt: float) -> void:
 	body.visible = not scoped()
 	if reloading > 0:
 		reloading -= dt
-		if reloading <= 0:
-			var G: Dictionary = Guns.LIST[gun]
-			var take: int = mini(G.mag - mag[gun], reserve[gun])
-			mag[gun] += take
-			reserve[gun] -= take
+		if reloading <= 0: _finish_reload()
 	if reloading <= 0 or not is_on_floor():
 		body.move(local, hv, crouch, not is_on_floor(), velocity.y)
 	_shoot(dt)
 	if global_position.y < -40: hurt(1000, null, false)
 
+# ---- the jetpack: Jump held in the air thrusts up while there's fuel; empty, Jump held glides you down.
+func _jet(dt: float) -> void:
+	thrust = 0.0
+	if not jetpack: return
+	jet_t = jet_t + dt if in_jump_held else 0.0
+	if jet_t < JET_DELAY: return
+	if fuel > 0:
+		var g := _ground_below()
+		var high := global_position.y - g > JET_CEILING
+		velocity.y = minf(velocity.y + (GRAVITY + (0.0 if high else JET_LIFT)) * dt, (0.0 if high else JET_UP) + GRAVITY * dt)
+		fuel = maxf(0.0, fuel - dt / JET_TANK)
+		thrust = 1.0
+		if randf() < dt * 30: fx.puff(global_position + Vector3.UP * 0.9 + Basis(Vector3.UP, yaw) * Vector3(0, 0, 0.3), Color(1, 0.7, 0.4, 0.6), 0.25, 0.35)
+	else:
+		velocity.y = maxf(velocity.y, -JET_GLIDE)
+
+func _ground_below() -> float:
+	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.5, global_position + Vector3.DOWN * 200.0, 1)
+	var r := get_world_3d().direct_space_state.intersect_ray(q)
+	return r.position.y if r else -100.0
+
+func put_on_jetpack() -> void:
+	jetpack = true
+	fuel = 1.0
+	body.wear_jetpack(true)
+
+func take_off_jetpack() -> void:
+	jetpack = false
+	body.wear_jetpack(false)
+
+# ---- lying down (Z): down through a crouch and onto the front; crawling slowly, the body turning to the way
+# it goes; firing and reloading lying down. Z again (or Jump, or C) gets you up.
+func toggle_prone() -> void:
+	if dead or sky or not mv.is_empty() or not is_on_floor(): return
+	if prone:
+		mv = {"kind": "prone_out", "t": 0.0}
+		body.play("crouch_to_prone", 0.15, -1.4)
+		body.anim.seek(PRONE_IN, true)
+	else:
+		crouch = false
+		aim = false
+		mv = {"kind": "prone_in", "t": 0.0}
+		body.play("crouch_to_prone", 0.15, 1.4)
+
+func _prone_step(dt: float) -> void:
+	if in_jump or crouch:
+		in_jump = false
+		crouch = false
+		toggle_prone()
+		return
+	var cap := shape.shape as CapsuleShape3D
+	cap.height = lerpf(cap.height, PRONE_HEIGHT, 12 * dt)
+	shape.position.y = cap.height / 2
+	cam_pivot.position.y = lerpf(cam_pivot.position.y, 0.55, 8 * dt)
+	rotation.y = yaw
+	cam_pivot.rotation.x = pitch
+	var m := in_move.limit_length(1.0)
+	var crawl := m.length()
+	var want := Basis(Vector3.UP, yaw) * Vector3(m.x, 0, -m.y).normalized() * CRAWL * crawl * (0.5 if healing > 0 else 1.0) if crawl > 0.05 else Vector3.ZERO
+	velocity = Vector3(want.x, -GRAVITY * 0.5, want.z)
+	move_and_slide()
+	# (the body lies the way it crawls: turned toward it, slowly)
+	var turn := 0.0
+	if crawl > 0.05:
+		var to := atan2(-m.x, m.y)
+		var d := wrapf(to - body.rotation.y, -PI, PI)
+		turn = clampf(d, -PRONE_TURN * dt, PRONE_TURN * dt)
+		body.rotation.y += turn
+	elif absf(body.rotation.y) > 0.01:
+		body.rotation.y = move_toward(body.rotation.y, 0.0, PRONE_TURN * dt)
+	if healing > 0: healing -= dt
+	if in_fire and gun != "":
+		body.play("prone_firing_rifle", 0.08)
+	elif reloading > 0:
+		body.play("prone_reloading", 0.2, 6.4 / maxf(0.5, Guns.LIST[gun].reload))
+	elif crawl > 0.05:
+		body.play("prone_forward", 0.2, crawl * CRAWL / CLIP_CRAWL)
+	elif absf(turn) > 0.001:
+		body.play("prone_left_turn" if turn > 0 else "prone_right_turn", 0.2)
+	else:
+		body.play("prone_idle", 0.25)
+	if reloading > 0:
+		reloading -= dt
+		if reloading <= 0: _finish_reload()
+	_shoot(dt)
+
+func _finish_reload() -> void:
+	var G: Dictionary = Guns.LIST[gun]
+	var take: int = mini(G.mag - mag[gun], reserve[gun])
+	mag[gun] += take
+	reserve[gun] -= take
+
+# ---- a roll (Ctrl, N or ROLL): a dive roll the way the stick points (forward with it at rest), standing or
+# crouched, carrying you on over the ground.
+func _start_roll() -> void:
+	if sky or dead: return
+	var k: Dictionary = ROLLS.crouch if crouch else ROLLS.stand
+	var m := in_move.limit_length(1.0)
+	var dir_local := Vector3(m.x, 0, -m.y).normalized() if m.length() > 0.2 else Vector3(0, 0, -1)
+	var dir := Basis(Vector3.UP, yaw) * dir_local
+	var len: float = (ROLL_HANDS - k.from) / k.dive + (k.to - ROLL_HANDS) / k.rate
+	mv = {"kind": "roll", "t": 0.0, "len": len, "dir": dir, "speed": k.dist / len, "k": k}
+	body.rotation.y = atan2(-dir_local.x, -dir_local.z)
+	body.hold("") # (the gun tucked away through it)
+	body.play("dive_roll", 0.08, k.dive)
+	body.anim.seek(k.from, true)
+	reloading = 0.0
+	aim = false
+	sfx.play("step", global_position, -4.0, 0.7)
+
+# ---- the ascenders: walk into the cable and its clamp pulls you up; at the top you swing off onto the deck.
+# From the deck, walk back over the edge to the cable to ride down.
+func _try_ascender() -> void:
+	var R = World.rides()
+	if not R: return
+	var p := global_position
+	for a in R.ascenders:
+		var foot := Vector3(a.foot[0], a.foot[1], a.foot[2])
+		var dir := Vector3(a.dir[0], 0, a.dir[2])
+		var flat := Vector2(p.x - foot.x, p.z - foot.z).length()
+		var moving := in_move.length() > 0.3
+		# (at the foot of it)
+		if flat < 0.75 and absf(p.y - foot.y) < 0.6 and moving:
+			_start_ascend(a, false)
+			return
+		# (on the deck, walking back over its edge toward the cable)
+		var edge := foot + dir * 0.9
+		if absf(p.y - a.deck) < 0.5 and Vector2(p.x - edge.x, p.z - edge.z).length() < 0.8 and moving:
+			var vel_dir := Vector3(velocity.x, 0, velocity.z)
+			if vel_dir.dot(-dir) > 0.5:
+				_start_ascend(a, true)
+				return
+
+func _start_ascend(a: Dictionary, down: bool) -> void:
+	crouch = false
+	aim = false
+	reloading = 0.0
+	mv = {"kind": "ascend", "a": a, "phase": "onto" if down else "grab", "t": 0.0, "v": 0.0, "from": global_position}
+	body.hold("")
+	body.play("rope_hang", 0.2)
+
+func _hang_at(a: Dictionary, y: float) -> Vector3:
+	return Vector3(a.foot[0] - a.dir[0] * ASC.back, y - HANDS, a.foot[2] - a.dir[2] * ASC.back)
+
+# ---- the zip-line: F at its start to jump up to it and ride it down; Jump lets go.
+func near_zip() -> bool:
+	var R = World.rides()
+	if not R or not mv.is_empty() or dead or sky or prone: return false
+	for z in R.ziplines:
+		var b := Vector3(z.board[0], z.board[1], z.board[2])
+		if Vector2(global_position.x - b.x, global_position.z - b.z).length() < 1.6 and absf(global_position.y - b.y) < 1.0: return true
+	return false
+
+func start_zip() -> void:
+	var R = World.rides()
+	for z in R.ziplines:
+		mv = {"kind": "zip", "z": z, "phase": "grab", "t": 0.0, "s": 0.015, "v": 0.0, "from": global_position}
+		crouch = false
+		aim = false
+		reloading = 0.0
+		body.hold("")
+		body.play("rope_hang", 0.2)
+		return
+
+static func _zip_point(z: Dictionary, s: float) -> Vector3:
+	var a := Vector3(z.from[0], z.from[1], z.from[2])
+	var b := Vector3(z.to[0], z.to[1], z.to[2])
+	var p := a.lerp(b, s)
+	p.y -= z.sag * 4.0 * s * (1.0 - s)
+	return p
+
+func _end_move(fall := false) -> void:
+	mv = {}
+	ride_cool = ASC.again
+	body.rotation.y = 0.0
+	body.hold(gun)
+	velocity = Vector3.ZERO
+	if not fall: body.play("idle_aiming", 0.25)
+
+func _update_move(dt: float) -> void:
+	rotation.y = yaw
+	cam_pivot.rotation.x = pitch
+	mv.t += dt
+	var t: float = mv.t
+	match mv.kind:
+		"prone_in":
+			var cap := shape.shape as CapsuleShape3D
+			cap.height = lerpf(cap.height, PRONE_HEIGHT, 6 * dt)
+			shape.position.y = cap.height / 2
+			cam_pivot.position.y = lerpf(cam_pivot.position.y, 0.55, 5 * dt)
+			if t >= PRONE_IN / 1.4:
+				mv = {}
+				prone = true
+				body.play("prone_idle", 0.2)
+		"prone_out":
+			var cap := shape.shape as CapsuleShape3D
+			cap.height = lerpf(cap.height, CROUCH_HEIGHT, 6 * dt)
+			shape.position.y = cap.height / 2
+			cam_pivot.position.y = lerpf(cam_pivot.position.y, 1.0, 5 * dt)
+			if t >= PRONE_IN / 1.4:
+				mv = {}
+				prone = false
+				crouch = true
+				body.rotation.y = 0.0
+				body.play("idle_crouching_aiming", 0.2)
+		"roll":
+			var k: Dictionary = mv.k
+			# (played at `dive` up to the hands touching down, then at `rate`)
+			var pos := body.anim.current_animation_position
+			if pos >= ROLL_HANDS and body.anim.speed_scale != k.rate: body.anim.speed_scale = k.rate
+			var f: Vector3 = mv.dir * mv.speed * (1.0 if t < mv.len * 0.8 else 0.5)
+			velocity = Vector3(f.x, velocity.y - GRAVITY * dt if not is_on_floor() else -1.0, f.z)
+			move_and_slide()
+			var go: bool = in_move.length() > 0.3 and t > mv.len * 0.75
+			if t >= mv.len or go:
+				_end_move()
+		"ascend":
+			var a: Dictionary = mv.a
+			var top: float = a.top[1]
+			var exit := Vector3(a.exit[0], a.exit[1], a.exit[2])
+			match mv.phase:
+				"grab":
+					var to := _hang_at(a, global_position.y + HANDS + 0.3)
+					global_position = (mv.from as Vector3).lerp(to, minf(1.0, t / ASC.grab))
+					if t >= ASC.grab: mv.phase = "up"; mv.t = 0.0
+				"up":
+					var left := top - 0.4 - (global_position.y + HANDS)
+					mv.v = minf(minf(mv.v + ASC.acc * dt, ASC.up), sqrt(maxf(0.0, 2 * ASC.acc * left)) + 0.6)
+					var y: float = global_position.y + mv.v * dt
+					global_position = _hang_at(a, y + HANDS)
+					if left <= 0.02: mv.phase = "off"; mv.t = 0.0; mv.from = global_position
+				"off":
+					var e := minf(1.0, t / ASC.off)
+					var p: Vector3 = (mv.from as Vector3).lerp(exit, e)
+					p.y += sin(e * PI) * 0.35
+					global_position = p
+					if e >= 1.0:
+						global_position = exit + Vector3.UP * 0.05
+						_end_move()
+				"onto":
+					var to := _hang_at(a, a.deck + HANDS - 0.2)
+					global_position = (mv.from as Vector3).lerp(to, minf(1.0, t / ASC.onto))
+					if t >= ASC.onto: mv.phase = "down"; mv.t = 0.0
+				"down":
+					var y: float = maxf(a.foot[1], global_position.y - ASC.down * dt)
+					global_position = _hang_at(a, y + HANDS)
+					if y <= a.foot[1] + 0.01:
+						global_position = Vector3(a.foot[0] - a.dir[0] * 0.6, a.foot[1] + 0.05, a.foot[2] - a.dir[2] * 0.6)
+						_end_move()
+		"zip":
+			var z: Dictionary = mv.z
+			var grip := _zip_point(z, mv.s)
+			if mv.phase == "grab":
+				var e := minf(1.0, t / ZIP.grab)
+				global_position = (mv.from as Vector3).lerp(grip - Vector3(0, HANDS, 0), e)
+				if t >= ZIP.grab: mv.phase = "ride"
+			else:
+				if in_jump:
+					in_jump = false
+					return _end_move(true)
+				var left: float = (1.0 - mv.s) * z.length
+				mv.v = minf(minf(mv.v + ZIP.acc * dt, ZIP.max), sqrt(2.0 * ZIP.brake * left) + ZIP.min)
+				mv.s = minf(1.0, mv.s + mv.v * dt / z.length)
+				global_position = _zip_point(z, mv.s) - Vector3(0, HANDS, 0)
+				yaw = lerp_angle(yaw, atan2(-z.dir[0], -z.dir[2]), minf(1.0, 3 * dt))
+				var g := _ground_below()
+				if mv.s > 0.6 and global_position.y - g < 0.2:
+					global_position.y = maxf(global_position.y, g)
+					return _end_move()
+				if mv.s >= 0.995: return _end_move(true)
+	in_jump = false
+
 func _shoot(dt: float) -> void:
 	next_shot -= dt
 	recoil = move_toward(recoil, 0.0, dt * 0.08)
-	if gun == "" or not in_fire or next_shot > 0 or reloading > 0 or healing > 0 or sky: return
+	if gun == "" or not in_fire or next_shot > 0 or reloading > 0 or healing > 0 or sky or not mv.is_empty(): return
 	var G: Dictionary = Guns.LIST[gun]
 	if mag[gun] <= 0:
 		reload()
@@ -376,4 +699,8 @@ func respawn(at: Vector3) -> void:
 	dead = false
 	healing = 0.0
 	heals_used = 0
+	mv = {}
+	prone = false
+	crouch = false
+	take_off_jetpack()
 	body.play("idle_aiming", 0.0)

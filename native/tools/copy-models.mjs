@@ -11,7 +11,7 @@ import { fileURLToPath } from 'url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(here, '..', '..', 'public', 'models'), OUT = path.join(here, '..', 'assets', 'models');
-const MODELS = ['cyborg', 'cyborg-lite', 'sayan', 'sayan-lite', 'nini', 'nini-lite', 'soldier', 'tommy', 'pistol', 'unarmed', 'rifle2', 'jump', 'skydive', 'roll', 'prone', 'climb', 'hang', 'drop-plane', 'grenade', 'supply-crate'];
+const MODELS = ['cyborg', 'cyborg-lite', 'sayan', 'sayan-lite', 'nini', 'nini-lite', 'soldier', 'tommy', 'pistol', 'unarmed', 'rifle2', 'jump', 'skydive', 'roll', 'prone', 'climb', 'hang', 'drop-plane', 'grenade', 'supply-crate', 'zip'];
 
 await MeshoptDecoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });

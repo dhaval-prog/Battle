@@ -38,9 +38,9 @@ func setup(lite: bool, who := "cyborg") -> void:
 
 # Files of clips for the same skeleton, beside the soldier's own: the drop (skydive, skydive_2), the dive roll,
 # lying down, climbing and hanging (as the web game's public/models).
-const CLIP_FILES := ["skydive", "roll", "prone", "climb", "hang", "jump"]
+const CLIP_FILES := ["skydive", "roll", "prone", "climb", "hang", "jump", "zip"]
 # Clips played once (the rest loop).
-const ONCE := ["reloading", "hit_reaction", "toss_grenade", "crouch_reload", "dive_roll", "roll", "crouch_to_prone", "prone_reloading", "throw_grenade", "wall_climb", "hang_push", "run_jump"]
+const ONCE := ["reloading", "hit_reaction", "toss_grenade", "crouch_reload", "dive_roll", "roll", "crouch_to_prone", "prone_reloading", "throw_grenade", "wall_climb", "hang_push", "run_jump", "prone_to_crouch", "prone_firing_rifle", "prone_firing_rifle_2"]
 
 # Every clip, its tracks pointed at this model's skeleton (made once, shared by every body).
 func _library(skel_path: NodePath) -> AnimationLibrary:
@@ -80,6 +80,21 @@ func _add_clips(file: String, skel_path: NodePath) -> void:
 		a.loop_mode = Animation.LOOP_NONE if (n.begins_with("death") or n.begins_with("jump") or n in ONCE) else Animation.LOOP_LINEAR
 		_lib.add_animation(n, a)
 	src.free()
+
+# The jetpack on the back (world/jetpack.js's model, items/jetpack.glb), or off.
+var jetpack: Node3D = null
+func wear_jetpack(on: bool) -> void:
+	if on and not jetpack:
+		var slot := BoneAttachment3D.new()
+		slot.bone_name = "mixamorig1Spine2"
+		skel.add_child(slot)
+		jetpack = Node3D.new()
+		# (the bone's space is in cm, as the hand's: the pack behind the shoulders, its straps forward)
+		jetpack.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * GRIP_SCALE), Vector3(0, 4, -16))
+		var m: Node3D = load("res://assets/items/jetpack.glb").instantiate()
+		jetpack.add_child(m)
+		slot.add_child(jetpack)
+	if jetpack: jetpack.visible = on
 
 # The gun in the right hand ("" for none), its model made the first time it's held.
 func hold(gun: String) -> void:

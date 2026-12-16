@@ -17,6 +17,13 @@ var meta: Dictionary = {}
 var spawns: Array[Vector3] = []
 var sun: DirectionalLight3D
 
+# The rides and the crate spots read from the web game (tools/export-rides.cjs): null if not exported.
+static var _rides = null
+static func rides():
+	if _rides == null and FileAccess.file_exists("res://assets/world/rides.json"):
+		_rides = JSON.parse_string(FileAccess.get_file_as_string("res://assets/world/rides.json"))
+	return _rides
+
 func build(mobile: bool) -> void:
 	meta = JSON.parse_string(FileAccess.get_file_as_string(DIR + "meta.json"))
 	_light(mobile)

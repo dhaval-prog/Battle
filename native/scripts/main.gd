@@ -113,10 +113,15 @@ func _to_home() -> void:
 		b.process_mode = Node.PROCESS_MODE_DISABLED
 	_stop_drop()
 
+static func _flat(a: Vector3, b: Vector3) -> float: return Vector2(a.x - b.x, a.z - b.z).length()
+
 # Pick up what's nearest (a gun in place of the one in the hands puts that one down here).
 func _pick_up() -> void:
-	if player.dead or player.sky: return
+	if player.dead or player.sky or not player.mv.is_empty(): return
 	var it := loot.nearest(player.global_position)
+	if player.near_zip() and (not it or _flat(it.global_position, player.global_position) > 1.0):
+		player.start_zip()
+		return
 	if not it: return
 	var put := player.pick(loot.take(it))
 	if put != "": loot.drop(put, player.global_position + Basis(Vector3.UP, player.yaw) * Vector3(0.4, 0.05, -0.5))
@@ -194,6 +199,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		match e.keycode:
 			KEY_SPACE: player.in_jump = true
 			KEY_C: player.crouch = not player.crouch
+			KEY_Z: player.toggle_prone()
+			KEY_CTRL, KEY_N: player.in_roll = true
 			KEY_R: player.reload()
 			KEY_1: player.use_slot(0)
 			KEY_2: player.use_slot(1)
@@ -225,11 +232,15 @@ func _process(dt: float) -> void:
 		if ui.take("nade"): player.throw_nade()
 		if ui.take("nadekind"): player.nade = "smoke" if player.nade == "frag" else "frag"
 		if ui.take("heal"): player.heal()
+		if ui.take("prone"): player.toggle_prone()
+		if ui.take("roll"): player.in_roll = true
+		player.in_jump_held = ui.held.values().has("jump")
 		if ui.take("aim"): player.aim = not player.aim
 	elif bench == "":
 		var cap := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 		player.in_move = Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)), float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S)))
 		player.in_sprint = Input.is_key_pressed(KEY_SHIFT)
+		player.in_jump_held = Input.is_key_pressed(KEY_SPACE)
 		player.in_fire = cap and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		player.aim = cap and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 		# With a mouse: looking needs the pointer held by the game (a click takes it, Esc gives it back).
@@ -253,7 +264,10 @@ func _process(dt: float) -> void:
 	# The crates open for whoever walks up; what's in reach of the player shows a Pick up.
 	loot.update(dt, [player] + bots)
 	var near := loot.nearest(player.global_position) if not player.dead and not player.sky else null
-	ui.pick = ("Pick up %s  [F]" % Loot.item_name(near.get_meta("id")) if not ui.touch_on else Loot.item_name(near.get_meta("id"))) if near else ""
+	var zip := player.near_zip() and (not near or _flat(near.global_position, player.global_position) > 1.0)
+	ui.pick = (("Ride the zip-line  [F]" if not ui.touch_on else "Zip-line") if zip else
+		("Pick up %s  [F]" % Loot.item_name(near.get_meta("id")) if not ui.touch_on else Loot.item_name(near.get_meta("id"))) if near else "")
+	ui.fuel = player.fuel if player.jetpack else -1.0
 	ui.slots = player.slots.map(func(g): return {"name": Guns.LIST[g].name, "ammo": "%d / %d" % [player.mag[g], player.reserve[g]], "scope": player.sight() if g == player.gun else player.scope.get(g, Guns.LIST[g].get("scope", 0)), "colour": Guns.LIST[g].colour} if g != "" else {})
 	ui.active = player.active
 	ui.supplies = "Frag %d   Smoke %d   Med %d" % [player.grenades, player.smokes, player.bandages]
@@ -351,6 +365,81 @@ func _bench_loot() -> void:
 
 const FUSE_FRAMES := 3.5 * 60 + 5
 
+# Lying down and crawling, a roll, the jetpack, an ascender up and the zip-line down.
+func _bench_moves() -> void:
+	var shot := func(n: String): get_viewport().get_texture().get_image().save_png("%s/%s.png" % [bench, n])
+	var wait := func(n: int):
+		for i in n: await get_tree().physics_frame
+	player.respawn(Vector3(0, 0.1, 19.64))
+	player.empty_handed()
+	player.pick("tommy")
+	player.yaw = PI * 0.75
+	player.pitch = -0.2
+	await wait.call(30)
+	player.toggle_prone()
+	await wait.call(100)
+	shot.call("move-prone")
+	player.in_move = Vector2(0.6, 0.8)
+	await wait.call(90)
+	shot.call("move-crawl")
+	player.in_move = Vector2.ZERO
+	player.toggle_prone()
+	await wait.call(90)
+	player.crouch = false
+	await wait.call(20)
+	var at := player.global_position
+	player.in_roll = true
+	await wait.call(28)
+	shot.call("move-roll")
+	await wait.call(60)
+	print("BENCH roll: %.2f m, prone %s crouch %s" % [at.distance_to(player.global_position), player.prone, player.crouch])
+	player.put_on_jetpack()
+	player.in_jump = true
+	player.in_jump_held = true
+	await wait.call(150)
+	shot.call("move-jet")
+	print("BENCH jetpack: up %.1f m, fuel %.2f" % [player.global_position.y - at.y, player.fuel])
+	player.in_jump_held = false
+	await wait.call(200)
+	player.take_off_jetpack()
+	var R = World.rides()
+	if R:
+		var a: Dictionary = R.ascenders[0]
+		var foot := Vector3(a.foot[0], a.foot[1], a.foot[2])
+		var dir := Vector3(a.dir[0], 0, a.dir[2])
+		player.global_position = foot - dir * 1.3 + Vector3.UP * 0.1
+		player.velocity = Vector3.ZERO
+		player.yaw = atan2(-dir.x, -dir.z)
+		player.pitch = 0.1
+		player.in_move = Vector2(0, 1)
+		var n := 0
+		while (player.mv.get("phase", "") != "up" or player.global_position.y < 4.0) and n < 400:
+			n += 1
+			await get_tree().physics_frame
+		player.in_move = Vector2.ZERO
+		shot.call("move-ascend")
+		n = 0
+		while not player.mv.is_empty() and n < 600:
+			n += 1
+			await get_tree().physics_frame
+		await wait.call(20)
+		shot.call("move-ascend-top")
+		print("BENCH ascender: at %s (exit %s)" % [player.global_position, a.exit])
+		var z: Dictionary = R.ziplines[0]
+		player.global_position = Vector3(z.board[0], z.board[1] + 0.1, z.board[2])
+		player.velocity = Vector3.ZERO
+		player.yaw = atan2(-z.dir[0], -z.dir[2])
+		await wait.call(10)
+		print("BENCH zip near: %s" % player.near_zip())
+		player.start_zip()
+		await wait.call(80)
+		shot.call("move-zip")
+		n = 0
+		while not player.mv.is_empty() and n < 900:
+			n += 1
+			await get_tree().physics_frame
+		print("BENCH zip end at %s (to %s) after %d frames" % [player.global_position, z.to, n])
+
 # ---- Bench: screenshots from set places, and the frame's figures there.
 func _bench() -> void:
 	DirAccess.make_dir_recursive_absolute(bench)
@@ -396,6 +485,7 @@ func _bench() -> void:
 	_stop_drop()
 	for b in bots: b.set_physics_process(false)
 	if bench_only.is_empty() or "loot" in bench_only: await _bench_loot()
+	if bench_only.is_empty() or "moves" in bench_only: await _bench_moves()
 	player.empty_handed()
 	player.pick("tommy")
 	var spots := [["start", 0.0, 0.8, 0.0], ["spawn", 0.9, -1.5, PI], ["forest-edge", 0.9, 0.35, PI - 0.15], ["in-forest", -0.6, 2.0, -PI / 2 + 0.2], ["bridge", 0.3, -0.2, -2.2], ["room", 0.0, 0.0, 0.6]]

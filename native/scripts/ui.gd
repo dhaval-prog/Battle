@@ -40,6 +40,7 @@ var active := 0
 var supplies := ""
 var nade := "frag"
 var scope := 0 # (looking down a scope of this magnification: its view drawn over the screen)
+var fuel := -1.0 # (the jetpack's tank, 0..1; -1 without one)
 var heal_t := 0.0 # (a med inject going in: how far, 1 -> 0) # (what to do now: on the plane, in the fall)
 var font: Font
 
@@ -65,6 +66,8 @@ func _layout() -> void:
 		"nade": [Vector2(s.x - 60 * u, s.y - 315 * u), 26 * u, "FRAG" if nade == "frag" else "SMOKE"],
 		"nadekind": [Vector2(s.x - 190 * u, s.y - 322 * u), 17 * u, "⇄"],
 		"heal": [Vector2(s.x - 130 * u, s.y - 318 * u), 26 * u, "MED"],
+		"prone": [Vector2(s.x - 300 * u, s.y - 105 * u), 26 * u, "PRONE"],
+		"roll": [Vector2(s.x - 300 * u, s.y - 190 * u), 24 * u, "ROLL"],
 	}
 	if pick != "": buttons["pick"] = [Vector2(s.x * 0.5 - 120 * u, s.y * 0.7), 32 * u, "PICK"]
 
@@ -211,6 +214,11 @@ func _draw() -> void:
 		_text(r.position + Vector2(22 * u, 37 * u), sl.ammo, int(12 * u), Color(1, 1, 1, 0.75))
 	_text(Vector2(s.x - 12 * u if not touch_on else c.x, (s.y - 84 * u) if not touch_on else 104 * u), supplies + ("   [%s]" % ("Frag" if nade == "frag" else "Red Smoke")), int(12 * u), Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_RIGHT if not touch_on else HORIZONTAL_ALIGNMENT_CENTER, 0)
 	if pick != "": _text(Vector2(c.x, s.y * 0.64), pick, int(17 * u), Color(1, 0.92, 0.6), HORIZONTAL_ALIGNMENT_CENTER, 0)
+	if fuel >= 0:
+		var fb := Rect2(Vector2(20 * u, 60 * u if not touch_on else 140 * u), Vector2(120 * u, 7 * u))
+		draw_rect(fb, Color(0, 0, 0, 0.5))
+		draw_rect(Rect2(fb.position, Vector2(fb.size.x * fuel, fb.size.y)), Color(1.0, 0.6, 0.25))
+		_text(fb.position + Vector2(fb.size.x + 6 * u, 7 * u), "Jetpack", int(11 * u), Color(1, 1, 1, 0.8))
 	if heal_t > 0:
 		var hb2 := Rect2(Vector2(c.x - 70 * u, s.y * 0.58), Vector2(140 * u, 8 * u))
 		draw_rect(hb2, Color(0, 0, 0, 0.5))
