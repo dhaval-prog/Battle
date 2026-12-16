@@ -56,6 +56,7 @@ func _ready() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	layer.add_child(ui)
+	if mobile: ui.touch_on = true
 	print("main: loaded in %d ms (mobile %s)" % [Time.get_ticks_msec() - t0, mobile])
 	if bench != "": _bench()
 
@@ -110,6 +111,9 @@ func _process(dt: float) -> void:
 		player.in_sprint = Input.is_key_pressed(KEY_SHIFT)
 		player.in_fire = cap and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		player.aim = cap and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+		# With a mouse: looking needs the pointer held by the game (a click takes it, Esc gives it back).
+		if not cap and not player.dead: ui.message = "Click to play  ·  Esc frees the mouse"
+		elif cap and ui.message.begins_with("Click to play"): ui.message = ""
 	player.cam.fov = lerpf(player.cam.fov, 45.0 if player.aim else 62.0, minf(1.0, 12 * dt))
 	# The match: the player back after 3 s, a bot 5 s after it falls, somewhere out of the player's sight.
 	if player.dead:
@@ -137,7 +141,7 @@ func _process(dt: float) -> void:
 func _bench() -> void:
 	DirAccess.make_dir_recursive_absolute(bench)
 	for b in bots: b.set_physics_process(false)
-	var spots := [["spawn", 0.9, -1.5, PI], ["forest-edge", 0.9, 0.35, PI - 0.15], ["in-forest", -0.6, 2.0, -PI / 2 + 0.2], ["bridge", 0.3, -0.2, -2.2], ["room", 0.0, 0.0, 0.6]]
+	var spots := [["start", 0.0, 0.8, 0.0], ["spawn", 0.9, -1.5, PI], ["forest-edge", 0.9, 0.35, PI - 0.15], ["in-forest", -0.6, 2.0, -PI / 2 + 0.2], ["bridge", 0.3, -0.2, -2.2], ["room", 0.0, 0.0, 0.6]]
 	for s in spots:
 		var x: float = s[1] * K
 		var z: float = s[2] * K
