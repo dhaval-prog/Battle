@@ -8,8 +8,8 @@
 // (Contents/Resources/app: desktop/main.js, desktop/package.json and dist/), names it and gives it its icon
 // (native/icon.png), then signs it ad hoc (macOS on Apple silicon runs nothing unsigned) with rcodesign
 // (https://github.com/indygreg/apple-platform-rs, runs on Linux too: RCODESIGN=/path/to/rcodesign, or on PATH;
-// on a Mac, `codesign` is used if rcodesign isn't there). Not notarised: the first time, macOS asks the player to
-// allow it (System Settings > Privacy & Security > Open Anyway). Writes build/mac/D-Battle-Ground-mac-<arch>.zip.
+// on a Mac, `codesign` is used if rcodesign isn't there). Not notarised: macOS calls a downloaded
+// copy "damaged" until the player runs xattr -cr on it (the home page shows how). Writes build/mac/D-Battle-Ground-mac-<arch>.zip.
 // Needs curl, unzip and zip.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
