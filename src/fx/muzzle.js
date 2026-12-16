@@ -1,12 +1,15 @@
-// Muzzle flash, painted: a hot white core in a soft yellow glow with orange flame petals seen from the
-// front, and a fan of flame streaks seen from the side; no outline, soft at the edges, glowing (additive).
-// 4 painted variants each. It pops out bigger than its size and shrinks back to nothing within a few frames.
+// Muzzle flash: light, not a drawing. A small soft glow at the muzzle (a hot white middle fading out through
+// warm yellow, round, no petals or streaks: the painted star of flame is gone) and a warm point light that
+// lights the gun, the hands and what's near (player/character.js), both gone within a few frames.
+// (paintSide and the side planes are kept for REAL_FLASH.streaks: off.)
 import * as THREE from 'three';
 import { GUN_STYLE } from './style.js';
 
 const N = 4; // variants per atlas
 const S = 128; // pixels per variant
 export const FLASH_TIME = 0.09; // s on screen per shot
+// size: the glow's width (m); streaks: the old fan of flame seen from the side (off).
+export const REAL_FLASH = { size: 0.13, streaks: false };
 
 function atlas(paint) {
   const c = document.createElement('canvas');
@@ -42,22 +45,13 @@ function petal(g, len, w, stops) {
 }
 const FLAME = [[0, 'rgba(255,255,230,1)'], [0.25, 'rgba(255,222,80,1)'], [0.65, 'rgba(255,146,30,0.8)'], [1, 'rgba(255,100,10,0)']];
 
-// Front: a soft glow, 5-7 flame petals and a white-hot core.
+// Front: a soft round glow, white-hot in the middle (each variant a little off round, so it flickers).
 function paintFront(g, x0, i) {
-  const cx = x0 + S / 2, cy = S / 2, n = 5 + (i % 3), rot = rnd(0, Math.PI);
-  const glow = g.createRadialGradient(cx, cy, 0, cx, cy, S * 0.48);
-  glow.addColorStop(0, 'rgba(255,236,160,0.9)'); glow.addColorStop(0.4, 'rgba(255,190,80,0.45)'); glow.addColorStop(1, 'rgba(255,140,40,0)');
+  const cx = x0 + S / 2 + rnd(-2, 2), cy = S / 2 + rnd(-2, 2), r = S * (0.44 + 0.04 * (i % 2));
+  const glow = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+  glow.addColorStop(0, 'rgba(255,255,245,1)'); glow.addColorStop(0.12, 'rgba(255,246,210,0.95)');
+  glow.addColorStop(0.35, 'rgba(255,214,130,0.45)'); glow.addColorStop(0.7, 'rgba(255,170,70,0.12)'); glow.addColorStop(1, 'rgba(255,150,50,0)');
   g.fillStyle = glow; g.fillRect(x0, 0, S, S);
-  g.filter = 'blur(1.5px)';
-  for (let k = 0; k < n; k++) {
-    g.save(); g.translate(cx, cy); g.rotate(rot + (k / n) * Math.PI * 2 + rnd(-0.25, 0.25));
-    petal(g, S * rnd(0.34, 0.47), S * rnd(0.07, 0.1), FLAME);
-    g.restore();
-  }
-  const core = g.createRadialGradient(cx, cy, 0, cx, cy, S * 0.17);
-  core.addColorStop(0, 'rgba(255,255,250,1)'); core.addColorStop(0.6, 'rgba(255,248,200,0.9)'); core.addColorStop(1, 'rgba(255,230,140,0)');
-  g.fillStyle = core; g.beginPath(); g.arc(cx, cy, S * 0.17, 0, Math.PI * 2); g.fill();
-  g.filter = 'none';
 }
 
 // Side: a fan of flame streaks spreading out of the barrel (left edge), over a soft glow at its base.
@@ -86,19 +80,24 @@ export function createMuzzleFlash() {
   const mat = (tex) => {
     const map = tex.clone();
     map.repeat.set(1 / N, 1);
-    // (Normal blending, not added light: the yellow and orange keep their colour on a bright background.)
-    return new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false });
+    // (added light: a glow, brightening what's behind it)
+    return new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false, blending: THREE.AdditiveBlending });
   };
   const group = new THREE.Group();
-  const frontMat = mat(FRONT);
-  const front = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.26), frontMat);
-  front.position.z = 0.01;
+  // (the glow faces the camera from every side: a sprite, a little out past the muzzle)
+  const fm = FRONT.clone(); fm.repeat.set(1 / N, 1);
+  const frontMat = new THREE.SpriteMaterial({ map: fm, transparent: true, depthWrite: false, toneMapped: false, fog: false, blending: THREE.AdditiveBlending });
+  const front = new THREE.Sprite(frontMat);
+  front.scale.setScalar(REAL_FLASH.size);
+  front.renderOrder = 2;
+  front.position.z = 0.03;
   const sideMat = mat(SIDE);
   const sideGeo = new THREE.PlaneGeometry(0.42, 0.26).translate(0.21, 0, 0).rotateY(-Math.PI / 2);
   const sideA = new THREE.Mesh(sideGeo, sideMat);
   const sideB = new THREE.Mesh(sideGeo, sideMat);
   sideB.rotation.z = Math.PI / 2;
-  group.add(front, sideA, sideB);
+  group.add(front);
+  if (REAL_FLASH.streaks) group.add(sideA, sideB);
   for (const m of group.children) m.userData.noAO = true;
   group.visible = false;
   let age = 1, base = 1, deep = 1, turn = 0;
@@ -122,6 +121,7 @@ export function createMuzzleFlash() {
         deep = (first ? 1.8 : 1) * (wide ? 0.75 : 1);
       } else {
         frontMat.map.offset.x = Math.floor(Math.random() * N) / N;
+        frontMat.rotation = Math.random() * Math.PI * 2;
         sideMat.map.offset.x = Math.floor(Math.random() * N) / N;
         group.rotation.z = Math.random() * Math.PI * 2;
         base = rnd(0.85, 1.15) * (wide ? 2.1 : 1);

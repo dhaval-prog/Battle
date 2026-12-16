@@ -10,6 +10,7 @@ import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER } from './world/container.js';
 import { buildSnowPeaks } from './world/snowPeak.js';
 import { buildRoomForest } from './world/roomForest.js';
+import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
 import { BlastMarks } from './fx/blastMarks.js';
@@ -603,6 +604,7 @@ function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' 
 let heroOrderT = 0;
 let snowPeaks = null; // the snow peak and the rock cliff in the middle of the room (world/snowPeak.js)
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
+let scenery = null; // the static scenery's impostors and its culling, copy by copy on the GPU (world/scenery.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
 let collideMesh = null; // the furniture's collision boxes (12 faces each, in order: hullOf)
 // Big blockers (BIG): the camera isn't left inside furniture, or shut in a pocket of it (a compartment of the
@@ -896,9 +898,10 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   makeFades(m, boxes);
   await breathe();
   // The shipping container on the floor in the front right corner (world/container.js): solid, kept clear of.
+  scenery = new Scenery(GFX);
   const before = scene.children.length;
   roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: CONTAINER.room[0] * ROOM.scale, z: CONTAINER.room[1] * ROOM.scale }));
-  for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+  for (const c of scene.children.slice(before)) { scenery.addObject(c, { name: 'container' }); toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
   for (const d of ASCENDERS) {
     const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
     const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
@@ -912,6 +915,7 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   if (ctl) ctl.ascenders = ascenders;
   // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
   decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale });
+  for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
   scene.add(m);
   solids.add(m);
   // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
@@ -922,15 +926,19 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   // the saddle and the cliff's steps, a zip-line from the ledge to the cliff; kept clear of by loot and the
   // soldiers' homes (furniture), a loot box on each.
   await breathe();
-  snowPeaks = await buildSnowPeaks({ scene, solids, at: (x, z) => [x * ROOM.scale, z * ROOM.scale], floorAt: (x, z) => solids.groundAt(x, z, 2), quality: GFX });
+  snowPeaks = await buildSnowPeaks({ scene, solids, at: (x, z) => [x * ROOM.scale, z * ROOM.scale], floorAt: (x, z) => solids.groundAt(x, z, 2), quality: GFX, scenery });
   roomFurniture.push(...snowPeaks.boxes);
   // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
   // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
   await breathe();
   try {
-    roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX });
+    roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
     roomFurniture.push(...roomForest.boxes);
   } catch (e) { console.warn('room forest', e); }
+  // Far off, the trees, ferns, rocks and the mountain's pines are drawn as impostors; what's out of the view or
+  // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
+  await breathe();
+  try { await scenery.finish({ renderer, solids, root: scene }); } catch (e) { console.warn('scenery', e); scenery = null; }
   furniture.push(...roomFurniture);
   snowPeaks.onIcicle = icicleLanded;
   if (ctl) { ctl.ziplines = [snowPeaks.zip]; ctl.terrainSpeed = (p) => snowPeaks.slowAt(p); }
@@ -3329,7 +3337,7 @@ function placeCamera() {
   sightEl.classList.toggle('x4', !!S.scope);
   if (sightEl.dataset.k !== S.kind) sightEl.dataset.k = S.kind;
   sightBlurEl.classList.toggle('soft', !S.scope);
-  hero.recoilScale = (1 - 0.6 * ads) * gunNow().kick;
+  hero.recoilScale = (1 - ADS_RECOIL.gun * ads) * gunNow().kick;
   hero.rifle.updateMatrixWorld(true);
   hero.sightEye(sightEye);
   lastEye.copy(sightEye);
@@ -3383,6 +3391,9 @@ function placeCamera() {
 let kick = 0; // small visual camera jolt per shot
 let fovPunch = 0; // degrees the view widens for a moment after a heavy shot
 let recoilDebt = 0; // part of the recoil climb that recovers after the burst
+// How much the recoil is cut through the sight (fully aimed): the aim's climb, its sideways wander, the camera's
+// jolt, the reticle's jump and the gun's own kick; back: how much more of the climb comes back down after.
+const ADS_RECOIL = { climb: 0.55, wander: 0.6, jolt: 0.6, reticle: 0.45, gun: 0.8, back: 0.25 };
 const muzzlePos = new THREE.Vector3();
 const shotDir = new THREE.Vector3();
 const shotHit = new THREE.Vector3();
@@ -3734,11 +3745,24 @@ function fire(inp) {
   let spread = aimSpread(inp, moving);
   if (G.heavy) spread = ads > 0.85 ? 0.0004 + sKick.v * 0.03 : spread * 3; // (the sniper: through the scope, dead on once settled)
   else spread += sKick.v * 0.004;
-  sKick.v = Math.min(1.4, sKick.v + (G.heavy ? 1 : G.pellets ? 0.7 : G.flies ? 0.5 : 0.3)); sKick.settle = G.heavy ? 0.5 : G.pellets ? 0.3 : 0.16; sKick.side = rand(-1, 1);
+  sKick.v = Math.min(1.4, sKick.v + (G.heavy ? 1 : G.pellets ? 0.7 : G.flies ? 0.5 : 0.3) * (1 - ADS_RECOIL.reticle * ads)); sKick.settle = G.heavy ? 0.5 : G.pellets ? 0.3 : 0.16; sKick.side = rand(-1, 1);
   burstShots++;
   // Through the sight, the shot goes where the red dot is.
   const aimAt = ads > 0.5 ? dotPoint : aimPoint;
   _aimDir.copy(aimAt).sub(muzzlePos).normalize();
+  // From the muzzle, unless something (a sofa's edge, a wall's corner) is between it and what the crosshair is on
+  // while the eye sees past it: then from the eye, so the shot goes where you see it go (SHOT_FROM_EYE).
+  shotFrom.copy(muzzlePos);
+  const toAim = muzzlePos.distanceTo(aimAt);
+  if (toAim > SHOT_FROM_EYE.min && solids.ray(muzzlePos, _aimDir, toAim, 'shot') < toAim - SHOT_FROM_EYE.slack) {
+    // (the sight's eye or the crosshair's ray, then the camera itself: the first near the player that sees it)
+    const p = hero.root.position;
+    for (const eye of [ads > 0.5 ? lastEye : rayFrom, camera.position]) {
+      const toEye = eye.distanceTo(aimAt);
+      _eyeDir.copy(aimAt).sub(eye).normalize();
+      if (Math.hypot(eye.x - p.x, eye.z - p.z) < SHOT_FROM_EYE.reach && Math.abs(eye.y - p.y - 1) < 1.8 && solids.ray(eye, _eyeDir, toEye, 'shot') >= toEye - SHOT_FROM_EYE.slack) { shotFrom.copy(eye); _aimDir.copy(_eyeDir); break; }
+    }
+  }
   if (G.flies) fireFlying(G, aimAt, spread);
   else {
     const n = G.pellets ?? 1;
@@ -3762,14 +3786,19 @@ function fire(inp) {
     after(0.72, () => { if (hero.rifle === gun) play('boltDown', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.2 }); });
   }
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
-  const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb;
+  // (Through the sight, less: ADS_RECOIL; and more of it comes back down.)
+  const a = ads;
+  const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb * (1 - ADS_RECOIL.climb * a);
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
-  recoilDebt += climb * 0.5;
-  yaw += rand(-0.0025, 0.0025) * G.climb;
-  kick = Math.min(kick + 0.005 * G.kick, 0.018 * G.kick); // (the camera's jolt: small; the gun itself kicks, player/character.js GUN_KICK)
+  recoilDebt += climb * (0.5 + ADS_RECOIL.back * a);
+  yaw += rand(-0.0025, 0.0025) * G.climb * (1 - ADS_RECOIL.wander * a);
+  kick = Math.min(kick + 0.005 * G.kick * (1 - ADS_RECOIL.jolt * a), 0.018 * G.kick); // (the camera's jolt: small; the gun itself kicks, player/character.js GUN_KICK)
   gunAnim?.fired();
 }
-const _aimDir = new THREE.Vector3();
+const _aimDir = new THREE.Vector3(), _eyeDir = new THREE.Vector3(), shotFrom = new THREE.Vector3();
+// A shot whose muzzle is blocked short of the crosshair's point (by more than slack m, the point over min m off)
+// goes from the eye instead (if the eye is within reach m of the player, so the server takes it).
+const SHOT_FROM_EYE = { min: 1, slack: 0.6, reach: 2 };
 // One round (or one pellet k of n of a shotgun shot) along the aim, thrown off it by up to `spread`.
 // Returns { head, kill } when it hits someone (offline; online the server says so).
 function shootRound(G, spread, k, n) {
@@ -3779,21 +3808,21 @@ function shootRound(G, spread, k, n) {
   shotDir.y += rand(-spread, spread);
   shotDir.z += rand(-spread, spread);
   shotDir.normalize();
-  let hit = null, t = solids.ray(muzzlePos, shotDir, range, 'shot'); // walls first, then the ground
-  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
-  if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
-  { const ice = snowPeaks?.shoot(muzzlePos, shotDir, t); if (ice) play('creak', { volume: 0.7, rate: 1.3, pos: ice, camera, wet: 0.2 }); } // (an icicle in the way: it snaps and falls)
+  let hit = null, t = solids.ray(shotFrom, shotDir, range, 'shot'); // walls first, then the ground
+  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(shotFrom).addScaledVector(shotDir, g.t), shotDir); // through the glass
+  if (shotDir.y < -1e-3) t = Math.min(t, -shotFrom.y / shotDir.y);
+  { const ice = snowPeaks?.shoot(shotFrom, shotDir, t); if (ice) play('creak', { volume: 0.7, rate: 1.3, pos: ice, camera, wet: 0.2 }); } // (an icicle in the way: it snaps and falls)
   t = Math.min(t, range);
   const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
   let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
-  for (const e of enemies) { if (!hurtsMate(e)) continue; const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
-  for (const r of remotes.values()) { const h = r.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
-  if (t < range) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
+  for (const e of enemies) { if (!hurtsMate(e)) continue; const h = e.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
+  for (const r of remotes.values()) { const h = r.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
+  if (t < range) hit = shotHit.copy(shotFrom).addScaledVector(shotDir, t);
   // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
   let onLand = null, out = null;
   if (!online && eh) {
     const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
-    const kill = who.damage(amount, muzzlePos.clone(), meCb);
+    const kill = who.damage(amount, shotFrom.clone(), meCb);
     if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
     const at = hit.clone(), dir = shotDir.clone();
     onLand = () => hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
@@ -3804,7 +3833,7 @@ function shootRound(G, spread, k, n) {
   if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t, { local: true });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
-    online.send({ t: 'shot', from: v3(muzzlePos), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head });
+    online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head });
   }
   return out;
 }
@@ -3814,7 +3843,7 @@ function fireFlying(G, aimAt, spread) {
   shotDir.copy(_aimDir);
   shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
   shotDir.normalize();
-  projectiles.spawn(G.flies, muzzlePos, shotDir, { owner: meCb, thin: ads > 0.5 });
+  projectiles.spawn(G.flies, shotFrom, shotDir, { owner: meCb, thin: ads > 0.5 }); // (from the eye if the muzzle is blocked: fire)
   if (G.flies === 'rocket') {
     // The back-blast: a burst of smoke out of the back of the tube.
     const back = hero.rifle.getObjectByName('back');
@@ -3824,7 +3853,7 @@ function fireFlying(G, aimAt, spread) {
     if (!thin) gunFx.smoke.puffs(muzzlePos.clone().addScaledVector(shotDir, 0.3), { n: 4, size: 0.25, speed: 1.2, up: 0.3, life: 1.2, color: [0.95, 0.94, 0.9], alpha: 0.5, grow: 3 });
   }
   // Online the others see it fly (their copy hurts nobody: the blast is sent when it lands).
-  if (online) online.send({ t: 'shot', from: v3(muzzlePos), dir: v3(shotDir), g: G.flies, wall: 0, hit: null, head: false });
+  if (online) online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: G.flies, wall: 0, hit: null, head: false });
 }
 const _up = new THREE.Vector3(0, 1, 0);
 // The rockets in flight. Each checks the room, the floor, then the people it may hit (the CPU
@@ -4433,6 +4462,7 @@ function tick(dt, render = true) {
       if (t < 300) { const at = _scAt.copy(_scFrom).addScaledVector(_scDir, t), sf = gunFx.surfaceAt(at, _scDir); if (sf) { scorch.mark(at, sf.normal); if ((laserHoleT -= dt) <= 0) { laserHoleT = 0.09; gunFx.impacts.glow(at, sf.normal, HIT_GLOW.laser.c, HIT_GLOW.laser.size); } } } // (and a glowing hole where it burns in)
     }
     decor?.update(dt, camera, renderer);
+    if (scenery) { camera.updateMatrixWorld(); scenery.update(camera); } // (before it's drawn: which copies, near or far)
     snowPeaks?.update(dt, renderer);
     if (snowPeaks && hero) mountainFeel(dt);
     if (roomForest) {
@@ -4551,4 +4581,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { projectiles, hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { projectiles, hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

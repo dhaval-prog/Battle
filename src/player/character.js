@@ -821,7 +821,8 @@ export class Character {
       this.flashTime -= dt;
       this.flash.tick(dt);
       this.flash.group.visible = this.flashTime > 0;
-      const i = this.flashTime > FLASH_TIME * (GUN_STYLE.softLight ? 0.7 : 0.5) ? this._flashI ?? 8 : 0; // (the light only for the first frames)
+      // (the light: bright at once, fading out fast, as a real muzzle flash lights its surroundings for an instant)
+      const life = 1 - this.flashTime / FLASH_TIME, i = life < 0.75 ? (this._flashI ?? 8) * (1 - life / 0.75) ** 2 : 0;
       if (this.sharedFlash) { if (i > 0) flashLights.flash(this, this.muzzle.localToWorld(_flashP.set(0, 0, 0.05)), i); }
       else {
         this.flashLight.intensity = i;
@@ -1541,7 +1542,7 @@ export class Character {
     this._sinceFlash = 0;
     this.flashTime = FLASH_TIME;
     this.flash.fire({ wide: false, first });
-    this._flashI = GUN_STYLE.softLight ? 3 : 8; // (soft: a cartoon flash shouldn't light the shooter up)
+    this._flashI = GUN_STYLE.softLight ? 3 : 11; // (soft: a weaker light that doesn't light the shooter up)
     this.recoil = Math.min(1.4, this.recoil + 1);
     this._kickSide = Math.random() * 2 - 1; // (each shot twists it a little its own way)
   }
@@ -2716,7 +2717,7 @@ export class Character {
 
     // Muzzle flash (hidden until firing).
     this.flash = createMuzzleFlash();
-    this.flashLight = this.sharedFlash ? null : new THREE.PointLight(0xffb060, 0, 6, 1.5);
+    this.flashLight = this.sharedFlash ? null : new THREE.PointLight(0xffc27a, 0, 7, 1.5);
     this.muzzle.add(this.flash.group); // (the light goes into the scene: update)
     this.flashTime = 0;
   }

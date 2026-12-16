@@ -91,7 +91,8 @@ export function decorateRoom({ room, scene, half }) {
     const face = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.88, h * 0.9), toon(0xffffff, { map: tex })); face.position.z = d / 2 + 0.02; g.add(face);
     return g;
   };
-  const place = (o, x, y, z, ry) => { o.scale.setScalar(u); o.position.set(x * u, y * u, z * u); o.rotation.y = ry; add(o); };
+  const props = []; // (the things on the walls: culled whole, world/scenery.js)
+  const place = (o, x, y, z, ry) => { o.scale.setScalar(u); o.position.set(x * u, y * u, z * u); o.rotation.y = ry; add(o); props.push(o); };
   place(framed(9, 13, 0.4, canvasTex(512, 720, (x, w, h) => {
     const gr = x.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#f6b26b'); gr.addColorStop(0.55, '#e0685a'); gr.addColorStop(1, '#5b3a6e'); x.fillStyle = gr; x.fillRect(0, 0, w, h);
     x.fillStyle = '#ffe9b8'; x.beginPath(); x.arc(w / 2, h * 0.42, 120, 0, Math.PI * 2); x.fill();
@@ -193,6 +194,7 @@ export function decorateRoom({ room, scene, half }) {
   scene.fog = fog;
   let t = 0;
   return {
+    props,
     update(dt, camera, renderer) {
       t += dt; dustM.uniforms.uT.value = t;
       if (renderer) dustM.uniforms.uPx.value = 900 * renderer.getPixelRatio() * (renderer.domElement.height / renderer.getPixelRatio()) / 720;
