@@ -159,6 +159,7 @@ const STEP_UP = 0.68; // as world/solids.js (the sofa stairwell's steps and the 
 // and less than `step` m.
 // Pace on stairs: the move's speed times this going up or down (eased at `ease`), so each step's foot lands.
 const STAIR_PACE = { up: 0.55, down: 0.65, ease: 8 };
+const STAIR_RAMP = { reach: 0.3, n: 9, hold: 0.16, ease: 16 };
 const STAIR_LOOK = { near: 0.5, far: 1.15, min: 0.06, step: 0.72, hold: 0.25 }; // (far: about four of the sofa stairwell's 0.26 m deep steps)
 const ease = (x) => x * x * (3 - 2 * x);
 const smooth01 = (x) => ease(Math.min(1, Math.max(0, x)));
@@ -1134,7 +1135,7 @@ export class PlayerController {
     if (this.grounded && this.solids) {
       const g = this.solids.ground(root.position.x, root.position.z, root.position.y);
       // (going down stairs: down each step, not a little fall off every one)
-      if (g >= root.position.y - (this._stairOn === 'down' ? STEP_UP + 0.05 : 0.3)) root.position.y = g;
+      if (g >= root.position.y - (this._stairOn === 'down' ? STEP_UP + 0.05 : 0.3)) root.position.y = this._stairOn ? this._stairRamp(g, dt) : g;
       else { this.grounded = false; this.vy = 0; this._peakY = root.position.y; }
     }
     if (this._fling) { // carried on out of a window
@@ -1276,6 +1277,18 @@ export class PlayerController {
     if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : clip.startsWith('stairs') ? 0.15 : 0.2, timeScale: scale });
     else if (clip.startsWith('stairs')) c.actions[clip].timeScale = scale;
     this.state = this.reloading ? this.reloading : clip;
+  }
+
+  // On a flight of stairs the body rises (or sinks) along a smooth ramp, not a step at a time: the floor averaged
+  // over STAIR_RAMP.reach m before and behind the feet along the way it faces (n samples), kept within `hold` m of
+  // the step under the feet and eased at `ease`. Snapping onto each step jerked the body up 0.2 m in one frame
+  // while the climb clip's hips went on down, so the body bobbed at every step. g: the floor under the feet.
+  _stairRamp(g, dt) {
+    const p = this.c.root.position, R = STAIR_RAMP, fx = Math.sin(this.facing), fz = Math.cos(this.facing);
+    let sum = 0;
+    for (let i = 0; i < R.n; i++) { const t = (i / (R.n - 1) * 2 - 1) * R.reach; sum += this.solids.ground(p.x + fx * t, p.z + fz * t, p.y); }
+    const want = THREE.MathUtils.clamp(sum / R.n, g - R.hold, g + R.hold);
+    return THREE.MathUtils.clamp(p.y + (want - p.y) * (1 - Math.exp(-R.ease * dt)), g - R.hold, g + R.hold);
   }
 
   // On stairs, going forward at `speed` (m/s, 0 standing): { on: 'up' | 'down' | null, climb (m/s up or down) }.

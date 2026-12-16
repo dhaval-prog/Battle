@@ -3329,7 +3329,7 @@ function placeCamera() {
   sightEl.classList.toggle('x4', !!S.scope);
   if (sightEl.dataset.k !== S.kind) sightEl.dataset.k = S.kind;
   sightBlurEl.classList.toggle('soft', !S.scope);
-  hero.recoilScale = (1 - 0.6 * ads) * gunNow().kick;
+  hero.recoilScale = (1 - ADS_RECOIL.gun * ads) * gunNow().kick;
   hero.rifle.updateMatrixWorld(true);
   hero.sightEye(sightEye);
   lastEye.copy(sightEye);
@@ -3383,6 +3383,9 @@ function placeCamera() {
 let kick = 0; // small visual camera jolt per shot
 let fovPunch = 0; // degrees the view widens for a moment after a heavy shot
 let recoilDebt = 0; // part of the recoil climb that recovers after the burst
+// How much the recoil is cut through the sight (fully aimed): the aim's climb, its sideways wander, the camera's
+// jolt, the reticle's jump and the gun's own kick; back: how much more of the climb comes back down after.
+const ADS_RECOIL = { climb: 0.55, wander: 0.6, jolt: 0.6, reticle: 0.45, gun: 0.8, back: 0.25 };
 const muzzlePos = new THREE.Vector3();
 const shotDir = new THREE.Vector3();
 const shotHit = new THREE.Vector3();
@@ -3734,11 +3737,24 @@ function fire(inp) {
   let spread = aimSpread(inp, moving);
   if (G.heavy) spread = ads > 0.85 ? 0.0004 + sKick.v * 0.03 : spread * 3; // (the sniper: through the scope, dead on once settled)
   else spread += sKick.v * 0.004;
-  sKick.v = Math.min(1.4, sKick.v + (G.heavy ? 1 : G.pellets ? 0.7 : G.flies ? 0.5 : 0.3)); sKick.settle = G.heavy ? 0.5 : G.pellets ? 0.3 : 0.16; sKick.side = rand(-1, 1);
+  sKick.v = Math.min(1.4, sKick.v + (G.heavy ? 1 : G.pellets ? 0.7 : G.flies ? 0.5 : 0.3) * (1 - ADS_RECOIL.reticle * ads)); sKick.settle = G.heavy ? 0.5 : G.pellets ? 0.3 : 0.16; sKick.side = rand(-1, 1);
   burstShots++;
   // Through the sight, the shot goes where the red dot is.
   const aimAt = ads > 0.5 ? dotPoint : aimPoint;
   _aimDir.copy(aimAt).sub(muzzlePos).normalize();
+  // From the muzzle, unless something (a sofa's edge, a wall's corner) is between it and what the crosshair is on
+  // while the eye sees past it: then from the eye, so the shot goes where you see it go (SHOT_FROM_EYE).
+  shotFrom.copy(muzzlePos);
+  const toAim = muzzlePos.distanceTo(aimAt);
+  if (toAim > SHOT_FROM_EYE.min && solids.ray(muzzlePos, _aimDir, toAim, 'shot') < toAim - SHOT_FROM_EYE.slack) {
+    // (the sight's eye or the crosshair's ray, then the camera itself: the first near the player that sees it)
+    const p = hero.root.position;
+    for (const eye of [ads > 0.5 ? lastEye : rayFrom, camera.position]) {
+      const toEye = eye.distanceTo(aimAt);
+      _eyeDir.copy(aimAt).sub(eye).normalize();
+      if (Math.hypot(eye.x - p.x, eye.z - p.z) < SHOT_FROM_EYE.reach && Math.abs(eye.y - p.y - 1) < 1.8 && solids.ray(eye, _eyeDir, toEye, 'shot') >= toEye - SHOT_FROM_EYE.slack) { shotFrom.copy(eye); _aimDir.copy(_eyeDir); break; }
+    }
+  }
   if (G.flies) fireFlying(G, aimAt, spread);
   else {
     const n = G.pellets ?? 1;
@@ -3762,14 +3778,19 @@ function fire(inp) {
     after(0.72, () => { if (hero.rifle === gun) play('boltDown', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.2 }); });
   }
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
-  const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb;
+  // (Through the sight, less: ADS_RECOIL; and more of it comes back down.)
+  const a = ads;
+  const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb * (1 - ADS_RECOIL.climb * a);
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
-  recoilDebt += climb * 0.5;
-  yaw += rand(-0.0025, 0.0025) * G.climb;
-  kick = Math.min(kick + 0.005 * G.kick, 0.018 * G.kick); // (the camera's jolt: small; the gun itself kicks, player/character.js GUN_KICK)
+  recoilDebt += climb * (0.5 + ADS_RECOIL.back * a);
+  yaw += rand(-0.0025, 0.0025) * G.climb * (1 - ADS_RECOIL.wander * a);
+  kick = Math.min(kick + 0.005 * G.kick * (1 - ADS_RECOIL.jolt * a), 0.018 * G.kick); // (the camera's jolt: small; the gun itself kicks, player/character.js GUN_KICK)
   gunAnim?.fired();
 }
-const _aimDir = new THREE.Vector3();
+const _aimDir = new THREE.Vector3(), _eyeDir = new THREE.Vector3(), shotFrom = new THREE.Vector3();
+// A shot whose muzzle is blocked short of the crosshair's point (by more than slack m, the point over min m off)
+// goes from the eye instead (if the eye is within reach m of the player, so the server takes it).
+const SHOT_FROM_EYE = { min: 1, slack: 0.6, reach: 2 };
 // One round (or one pellet k of n of a shotgun shot) along the aim, thrown off it by up to `spread`.
 // Returns { head, kill } when it hits someone (offline; online the server says so).
 function shootRound(G, spread, k, n) {
@@ -3779,21 +3800,21 @@ function shootRound(G, spread, k, n) {
   shotDir.y += rand(-spread, spread);
   shotDir.z += rand(-spread, spread);
   shotDir.normalize();
-  let hit = null, t = solids.ray(muzzlePos, shotDir, range, 'shot'); // walls first, then the ground
-  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(muzzlePos).addScaledVector(shotDir, g.t), shotDir); // through the glass
-  if (shotDir.y < -1e-3) t = Math.min(t, -muzzlePos.y / shotDir.y);
-  { const ice = snowPeaks?.shoot(muzzlePos, shotDir, t); if (ice) play('creak', { volume: 0.7, rate: 1.3, pos: ice, camera, wet: 0.2 }); } // (an icicle in the way: it snaps and falls)
+  let hit = null, t = solids.ray(shotFrom, shotDir, range, 'shot'); // walls first, then the ground
+  for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(shotFrom).addScaledVector(shotDir, g.t), shotDir); // through the glass
+  if (shotDir.y < -1e-3) t = Math.min(t, -shotFrom.y / shotDir.y);
+  { const ice = snowPeaks?.shoot(shotFrom, shotDir, t); if (ice) play('creak', { volume: 0.7, rate: 1.3, pos: ice, camera, wet: 0.2 }); } // (an icicle in the way: it snaps and falls)
   t = Math.min(t, range);
   const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
   let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
-  for (const e of enemies) { if (!hurtsMate(e)) continue; const h = e.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
-  for (const r of remotes.values()) { const h = r.hitTest(muzzlePos, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
-  if (t < range) hit = shotHit.copy(muzzlePos).addScaledVector(shotDir, t);
+  for (const e of enemies) { if (!hurtsMate(e)) continue; const h = e.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
+  for (const r of remotes.values()) { const h = r.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
+  if (t < range) hit = shotHit.copy(shotFrom).addScaledVector(shotDir, t);
   // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
   let onLand = null, out = null;
   if (!online && eh) {
     const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
-    const kill = who.damage(amount, muzzlePos.clone(), meCb);
+    const kill = who.damage(amount, shotFrom.clone(), meCb);
     if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
     const at = hit.clone(), dir = shotDir.clone();
     onLand = () => hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
@@ -3804,7 +3825,7 @@ function shootRound(G, spread, k, n) {
   if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t, { local: true });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
-    online.send({ t: 'shot', from: v3(muzzlePos), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head });
+    online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head });
   }
   return out;
 }
@@ -3814,7 +3835,7 @@ function fireFlying(G, aimAt, spread) {
   shotDir.copy(_aimDir);
   shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
   shotDir.normalize();
-  projectiles.spawn(G.flies, muzzlePos, shotDir, { owner: meCb, thin: ads > 0.5 });
+  projectiles.spawn(G.flies, shotFrom, shotDir, { owner: meCb, thin: ads > 0.5 }); // (from the eye if the muzzle is blocked: fire)
   if (G.flies === 'rocket') {
     // The back-blast: a burst of smoke out of the back of the tube.
     const back = hero.rifle.getObjectByName('back');
@@ -3824,7 +3845,7 @@ function fireFlying(G, aimAt, spread) {
     if (!thin) gunFx.smoke.puffs(muzzlePos.clone().addScaledVector(shotDir, 0.3), { n: 4, size: 0.25, speed: 1.2, up: 0.3, life: 1.2, color: [0.95, 0.94, 0.9], alpha: 0.5, grow: 3 });
   }
   // Online the others see it fly (their copy hurts nobody: the blast is sent when it lands).
-  if (online) online.send({ t: 'shot', from: v3(muzzlePos), dir: v3(shotDir), g: G.flies, wall: 0, hit: null, head: false });
+  if (online) online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: G.flies, wall: 0, hit: null, head: false });
 }
 const _up = new THREE.Vector3(0, 1, 0);
 // The rockets in flight. Each checks the room, the floor, then the people it may hit (the CPU
