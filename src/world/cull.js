@@ -81,6 +81,14 @@ export function lodMaterial(src) {
   return m;
 }
 
+// Send only the first n copies' values of an instanced attribute to the graphics card (the rest aren't drawn).
+function used(a, n) {
+  if (!a) return;
+  if (n <= 0) return; // (nothing drawn: nothing to send; an empty range would send it all)
+  a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize);
+  a.needsUpdate = true;
+}
+
 export class Culler {
   // heightAt(x, z): the top of what's solid there (m); bounds: [x0, z0, x1, z1]; res: heightmap cells across.
   constructor(renderer, { heightAt, bounds, res = 160 }) {
@@ -187,7 +195,13 @@ export class Culler {
       }, () => { this.pending = false; this.off = true; }); // (no async read here: everything drawn)
     }
     this.frame++;
-    this._apply(camera);
+    // Repack only when there's a new answer or the camera has moved (a phone spends its time uploading what it
+    // packs): standing still costs nothing.
+    const cam = camera.getWorldPosition(this._cw ??= new THREE.Vector3());
+    if (this.answered !== this._used || !this._at || this._at.distanceToSquared(cam) > 0.04 || this._dirty) {
+      this._used = this.answered; (this._at ??= new THREE.Vector3()).copy(cam); this._dirty = false;
+      this._apply(camera);
+    }
     this.stats.ms = performance.now() - t0;
   }
 
@@ -225,12 +239,12 @@ export class Culler {
         }
       }
       for (const m of s.meshes) {
-        m.count = nm; m.instanceMatrix.needsUpdate = true; m.geometry.attributes.iLod.needsUpdate = true;
-        if (m.instanceColor) m.instanceColor.needsUpdate = true;
-        for (const e of s.extra) if (m.geometry.attributes[e.k]) m.geometry.attributes[e.k].needsUpdate = true;
+        m.count = nm; used(m.instanceMatrix, nm); used(m.geometry.attributes.iLod, nm);
+        if (m.instanceColor) used(m.instanceColor, nm);
+        for (const e of s.extra) if (m.geometry.attributes[e.k]) used(m.geometry.attributes[e.k], nm);
       }
-      s.imps.forEach((m, w) => { m.count = ni[w]; m.instanceMatrix.needsUpdate = true; m.geometry.attributes.iLod.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
-      if (s.shadow) { s.shadow.count = ns; s.shadow.instanceMatrix.needsUpdate = true; }
+      s.imps.forEach((m, w) => { m.count = ni[w]; used(m.instanceMatrix, ni[w]); used(m.geometry.attributes.iLod, ni[w]); if (m.instanceColor) used(m.instanceColor, ni[w]); });
+      if (s.shadow) { s.shadow.count = ns; used(s.shadow.instanceMatrix, ns); }
       s.drawn = nm; s.imp = ni.reduce((a, b) => a + b, 0);
     }
   }

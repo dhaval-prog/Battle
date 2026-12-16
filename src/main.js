@@ -37,7 +37,7 @@ import { TACTICS, planSquad } from './ai/tactics.js';
 import { NavGrid, solidsSampler } from './ai/navgrid.js';
 import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
+import { capTextures, freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -103,12 +103,18 @@ if (!settings.gfx3) {
 }
 // If the last load never finished (a phone tab that ran out of memory is silently reloaded), start a step
 // lower this time (High -> Medium -> Low) and say so.
-const LOAD_KEY = 'battle.loading';
-let fellBack = null;
-if (localStorage.getItem(LOAD_KEY) && settings.graphics !== 'low') {
+// The same if the page was in a match, on screen, and was never left (a phone that runs out of memory mid-match
+// kills the tab, and the browser reloads it): PLAY_KEY is set while a match is on screen and cleared when the
+// match ends, the page is hidden or closed.
+const LOAD_KEY = 'battle.loading', PLAY_KEY = 'battle.playing';
+let fellBack = null, fellWhy = 'the last load did not finish';
+const crashedMidMatch = !!localStorage.getItem(PLAY_KEY);
+localStorage.removeItem(PLAY_KEY);
+if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && settings.graphics !== 'low') {
   settings.graphics = settings.graphics === 'high' ? 'medium' : 'low';
   saveSettings();
   fellBack = settings.graphics;
+  if (crashedMidMatch && !localStorage.getItem(LOAD_KEY)) fellWhy = 'the game was closed by the phone during the last match';
 }
 localStorage.setItem(LOAD_KEY, String(Date.now()));
 const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
@@ -135,12 +141,14 @@ const joinVertices = (root) => root?.traverse((o) => {
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
 // The view's size: its own box on the page (styles.css #game), not the window's, which an iPad can report short.
 const viewSize = () => [canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight];
-// Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75, Low 1. Medium starts at
-// 1.5; on every profile the PerformanceManager (below) moves it to hold the frame rate.
-const DPR_MAX = Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : MEDIUM ? 1.75 : 1);
-renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? 1.5 : DPR_MAX));
+// Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75 (1.5 on a phone), Low 1.
+// Medium starts at 1.5 (1.25 on a phone: it heats up and slows after a few minutes, so it starts with room to
+// spare); on every profile the PerformanceManager (below) moves it to hold the frame rate.
+const DPR_MAX = Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : MEDIUM ? (isTouch ? 1.5 : 1.75) : 1);
+renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? (isTouch ? 1.25 : 1.5) : DPR_MAX));
 renderer.setSize(...viewSize(), false);
 freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
+if (isTouch) capTextures(1024); // phones: no texture over 1024 pixels a side on the graphics card (memory.js)
 reloadOnContextLoss(canvas, () => toast('Graphics were reset by the phone: restarting…'));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -156,7 +164,7 @@ const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); 
 fitFov();
 
 // The plain grey field (world/field.js): no sky, sun or haze; no environment reflections either.
-const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15 });
+const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL && !isTouch ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15 });
 // Soft studio reflections (no visible sky: the background stays grey), so metal such as the cyborg's chrome
 // arm and leg has something to mirror; the cartoon materials don't use them.
 {
@@ -204,7 +212,7 @@ if (HIGH) {
 // time to spare), on every profile. Quality levels, lowest first; the profile starts on its top one:
 //  0: 512 shadow map; 1: 1024 (or the profile's, if smaller); 2: the profile's own, High: bloom;
 //  3 (High only): ambient occlusion too.
-const SHADOW = HIGH && !isTouch ? 4096 : FULL ? 2048 : 1024;
+const SHADOW = HIGH && !isTouch ? 4096 : FULL && !isTouch ? 2048 : 1024; // (a phone: 1024 over its smaller shadow area, world/field.js cover, is as sharp as 2048 over the room, at a quarter of the memory)
 const QUALITY = [
   { shadow: 512 },
   { shadow: Math.min(1024, SHADOW) },
@@ -898,7 +906,7 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   makeFades(m, boxes);
   await breathe();
   // The shipping container on the floor in the front right corner (world/container.js): solid, kept clear of.
-  scenery = new Scenery(GFX);
+  scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
   const before = scene.children.length;
   roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: CONTAINER.room[0] * ROOM.scale, z: CONTAINER.room[1] * ROOM.scale }));
   for (const c of scene.children.slice(before)) { scenery.addObject(c, { name: 'container' }); toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
@@ -942,8 +950,10 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   furniture.push(...roomFurniture);
   snowPeaks.onIcicle = icicleLanded;
   if (ctl) { ctl.ziplines = [snowPeaks.zip]; ctl.terrainSpeed = (p) => snowPeaks.slowAt(p); }
-  // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge.
-  field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, 0), ROOM.half * ROOM.scale * 1.5);
+  // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge. On a
+  // phone only round the player (36 m across): the shadow pass is the frame's other half, and over the whole room
+  // it draws the whole map again every frame.
+  field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, 0), ROOM.half * ROOM.scale * 1.5, isTouch ? 18 : 0);
   // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
   // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
   // grenade breaks each its own way: world/blastHole.js).
@@ -1243,7 +1253,7 @@ Promise.all([
   for (const b of BODIES) bodyFor(b);
   if (BENCH_ON) benchOffer();
   localStorage.removeItem(LOAD_KEY); // loaded fine
-  if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: the last load did not finish (not enough memory?). You can switch back in Settings.`);
+  if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
   deployed?.then(() => { if (mode !== 'play') setMode('play'); });
 }).catch((err) => {
@@ -1259,7 +1269,12 @@ let pitch = 0.03; // + = looking down
 // while the player keeps aiming where they were; it swings back when it ends.
 let freeLook = false, freeYaw = 0, freePitch = 0, freeK = 0;
 
+// (PLAY_KEY, above: set while a match is on screen)
+const markPlaying = () => { if (mode === 'play' && document.visibilityState === 'visible') localStorage.setItem(PLAY_KEY, '1'); else localStorage.removeItem(PLAY_KEY); };
+document.addEventListener('visibilitychange', () => markPlaying());
+addEventListener('pagehide', () => localStorage.removeItem(PLAY_KEY));
 function setMode(m) {
+  queueMicrotask(markPlaying);
   jetSound(0);
   if (!hero) return;
   if (m === 'play' && mode !== 'play') { soloKills = 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }

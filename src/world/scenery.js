@@ -13,6 +13,9 @@ import { Culler } from './cull.js';
 
 export class Scenery {
   constructor(quality = 'high') {
+    // (a phone hands each kind over to its pictures at four fifths of the distance: on its small screen they
+    // can't be told apart there, and each full tree is thousands of triangles)
+    this.lod = quality === 'phone' ? 0.8 : 1;
     this.quality = quality; this.kinds = []; this.objects = []; this.culler = null;
     this.atlas = new ImpostorAtlas(quality);
   }
@@ -52,7 +55,7 @@ export class Scenery {
         shadow.castShadow = true; shadow.receiveShadow = false; shadow.name += '_shadow';
         (k.root ?? root).add(shadow);
       }
-      c.add({ name: k.name, meshes: k.meshes, impostor: imps, pick: k.pick, shadow, near: k.near ?? Infinity, far: k.far ?? Infinity, per: k.per ?? [] });
+      c.add({ name: k.name, meshes: k.meshes, impostor: imps, pick: k.pick, shadow, near: (k.near ?? Infinity) * this.lod, far: (k.far ?? Infinity) * this.lod, per: k.per ?? [] });
     }
     for (const o of this.objects) c.addObject(o.obj, o);
     return this;

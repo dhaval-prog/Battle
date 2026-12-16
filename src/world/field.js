@@ -45,16 +45,20 @@ export function createField(scene, { size = 3000, shadowSize = 2048, shadowExten
     sunDir, // towards the sun
     // The shadows over the whole of an area (the room: every wall's long shadow is in, with no edge to them as
     // you move), not round the player. (extent: half the shadow map's side, m)
-    cover(center, extent) {
-      cover = { center: center.clone(), extent };
-      sc.left = sc.bottom = -extent;
-      sc.right = sc.top = extent;
+    // around: instead of the whole area, the shadows cover this far round the player (a phone: the shadow pass
+    // then draws only what's near, not the whole map a second time each frame), lit from as far off as the
+    // whole area's would be, so the tall walls near you still cast.
+    cover(center, extent, around = 0) {
+      cover = { center: center.clone(), extent, around };
+      const e = around || extent;
+      sc.left = sc.bottom = -e;
+      sc.right = sc.top = e;
       sc.far = extent * 4;
       sc.updateProjectionMatrix();
     },
     // Keep the shadow area centred on the player (or on the area covered).
     follow(pos) {
-      const c = cover ? cover.center : pos, d = cover ? cover.extent * 2 : 30;
+      const c = cover && !cover.around ? cover.center : pos, d = cover ? cover.extent * 2 : 30;
       sun.position.copy(c).addScaledVector(sunDir, d);
       sun.target.position.copy(c);
     },

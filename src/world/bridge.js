@@ -7,6 +7,7 @@
 // Walked on and kept on: a deck of thin boxes along the sag and a waist-high side wall each side are added to
 // solids (not drawn); the side walls are grilles (userData.see), so shots and the view pass through the ropes.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // The bridges' ends in the room's own metres (x, z), from the TV unit's top on either side of the TV: one to
 // the back sofa's right arm, a long one (twice as long, a deeper sag) across the room to the left sofa's front arm.
@@ -34,6 +35,30 @@ function woodTexture() {
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
+}
+
+// The bridge's few hundred pieces joined into one mesh per material and shadow setting: a phone draws each
+// mesh separately (twice, with the shadow), so ~400 draws become 4. It looks the same.
+function merged(group) {
+  group.updateMatrixWorld(true);
+  const sets = new Map();
+  for (const m of group.children) {
+    if (!m.isMesh) continue;
+    const k = `${m.material.uuid}|${m.castShadow}|${m.receiveShadow}`;
+    if (!sets.has(k)) sets.set(k, { mat: m.material, cast: m.castShadow, receive: m.receiveShadow, geos: [] });
+    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    for (const n of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(n)) g.deleteAttribute(n);
+    sets.get(k).geos.push(g.applyMatrix4(m.matrixWorld));
+  }
+  const out = new THREE.Group();
+  out.name = group.name;
+  for (const { mat, cast, receive, geos } of sets.values()) {
+    const m = new THREE.Mesh(mergeGeometries(geos, false), mat);
+    m.castShadow = cast; m.receiveShadow = receive; m.name = 'rope_bridge_part';
+    out.add(m);
+    geos.forEach((g) => g.dispose());
+  }
+  return out;
 }
 
 export function buildBridge(scene, solids, { a, b, width: W = BRIDGE.width, sag = BRIDGE.sag, rail = BRIDGE.rail } = {}) {
@@ -112,7 +137,7 @@ export function buildBridge(scene, solids, { a, b, width: W = BRIDGE.width, sag 
     l.castShadow = l.receiveShadow = true;
     group.add(l);
   }
-  scene.add(group);
+  scene.add(merged(group));
 
   // What stops you (not drawn): the deck in short pieces along the sag (each step between them well under a
   // stair's), and a waist-high grille each side.
@@ -132,5 +157,5 @@ export function buildBridge(scene, solids, { a, b, width: W = BRIDGE.width, sag 
   }
   hit.updateMatrixWorld(true);
   solids.add(hit);
-  return group;
+  return scene.children.at(-1);
 }
