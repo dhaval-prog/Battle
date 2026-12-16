@@ -1,0 +1,10 @@
+# Godot's own cache and the build output
+.godot/
+build/
+*.apk
+*.aab
+*.ipa
+export_credentials.cfg
+# Textures Godot pulls out of the .glb files on import (tools/import.sh makes them again, phone-compressed)
+assets/**/*.png
+assets/**/*.png.import

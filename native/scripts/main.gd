@@ -1,0 +1,168 @@
+# The game: the map, the player, three CPU soldiers, the screen. A phone gets lighter settings (a smaller 3D
+# resolution, one shadow split, no shadows from small things).
+#   Keyboard and mouse: click to play, WASD move, Shift sprint, Space jump, C crouch, R reload, 1 / 2 guns,
+#   left button fire, right button aim, Esc lets the mouse go.
+#   Touch: ui.gd.
+#   Bench (for testing, from the command line): godot --path native -- --bench=<folder> [--mobile] takes
+#   screenshots from set places, prints frame and memory figures and quits.
+extends Node3D
+
+const BOTS := 3
+const K := 24.55 # (the web game's room scale: its test places are in room units)
+
+var mobile := false
+var world := World.new()
+var fx := Fx.new()
+var sfx := Sfx.new()
+var player := Player.new()
+var bots: Array[Bot] = []
+var ui := UI.new()
+var points: Array = []
+var respawn_t := 0.0
+var bench := ""
+var bench_log := []
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	for a in args:
+		if a.begins_with("--bench="): bench = a.get_slice("=", 1)
+	mobile = OS.has_feature("mobile") or args.has("--mobile")
+	var t0 := Time.get_ticks_msec()
+	if mobile:
+		get_viewport().scaling_3d_scale = 0.8
+		Engine.max_fps = 60
+	add_child(world)
+	world.build(mobile)
+	add_child(fx)
+	add_child(sfx)
+	points = _floor_points(world, 60)
+	player.fx = fx
+	player.sfx = sfx
+	add_child(player)
+	player.global_position = world.spawns[0]
+	player.yaw = PI
+	player.died.connect(func(): respawn_t = 3.0; ui.message = "You died")
+	player.shot_hit.connect(func(head, _killed): ui.hit_t = 0.18; ui.hit_head = head)
+	for i in BOTS:
+		var b := Bot.new()
+		b.fx = fx
+		b.sfx = sfx
+		b.target = player
+		b.points = points
+		b.world = world
+		add_child(b)
+		b.global_position = world.spawns[(i + 1) % world.spawns.size()] if world.spawns.size() > 1 else points[randi() % points.size()]
+		bots.append(b)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	layer.add_child(ui)
+	print("main: loaded in %d ms (mobile %s)" % [Time.get_ticks_msec() - t0, mobile])
+	if bench != "": _bench()
+
+# Points on the floor the bots walk between: random spots across the map whose ground is low (not on furniture).
+func _floor_points(w: World, n: int) -> Array:
+	var out := []
+	var b = w.meta.bounds
+	var space := get_world_3d().direct_space_state
+	var tries := 0
+	while out.size() < n and tries < n * 30:
+		tries += 1
+		var x := randf_range(b[0][0], b[1][0])
+		var z := randf_range(b[0][2], b[1][2])
+		var q := PhysicsRayQueryParameters3D.create(Vector3(x, b[1][1] + 5, z), Vector3(x, -5, z), 1)
+		var r := space.intersect_ray(q)
+		if r and r.position.y < 1.0 and r.normal.y > 0.8: out.append(r.position + Vector3.UP * 0.1)
+	if out.is_empty(): out.append(w.spawns[0])
+	return out
+
+func _unhandled_input(e: InputEvent) -> void:
+	if ui.touch_on and (e is InputEventScreenTouch or e is InputEventScreenDrag): return
+	if e is InputEventMouseButton and e.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not ui.touch_on:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		return
+	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		player.look(e.relative.x * 0.0025, e.relative.y * 0.0025)
+	if e is InputEventKey and e.pressed and not e.echo:
+		match e.keycode:
+			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			KEY_SPACE: player.in_jump = true
+			KEY_C: player.crouch = not player.crouch
+			KEY_R: player.reload()
+			KEY_1: player.set_gun("tommy")
+			KEY_2: player.set_gun("pistol")
+
+func _process(dt: float) -> void:
+	# What's asked of the player: the touch controls, or the keyboard and mouse.
+	if ui.touch_on:
+		player.in_move = ui.move
+		player.in_sprint = ui.sprint
+		player.in_fire = ui.fire
+		var l := ui.take_look()
+		player.look(l.x, l.y)
+		if ui.take("jump"): player.in_jump = true
+		if ui.take("crouch"): player.crouch = not player.crouch
+		if ui.take("reload"): player.reload()
+		if ui.take("gun"): player.set_gun("pistol" if player.gun == "tommy" else "tommy")
+		if ui.take("aim"): player.aim = not player.aim
+	elif bench == "":
+		var cap := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		player.in_move = Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)), float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S)))
+		player.in_sprint = Input.is_key_pressed(KEY_SHIFT)
+		player.in_fire = cap and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		player.aim = cap and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	player.cam.fov = lerpf(player.cam.fov, 45.0 if player.aim else 62.0, minf(1.0, 12 * dt))
+	# The match: the player back after 3 s, a bot 5 s after it falls, somewhere out of the player's sight.
+	if player.dead:
+		respawn_t -= dt
+		if respawn_t <= 0:
+			player.respawn(world.spawns[0])
+			ui.message = ""
+	for b in bots:
+		if b.dead and b.dead_t > 5.0:
+			var far: Vector3 = points[randi() % points.size()]
+			for i in 8:
+				var p: Vector3 = points[randi() % points.size()]
+				if p.distance_to(player.global_position) > far.distance_to(player.global_position): far = p
+			b.respawn(far)
+	var hp_before := ui.hp
+	ui.hp = player.hp
+	if player.hp < hp_before: ui.hurt_t = 0.5
+	ui.ammo = "%d / %d" % [player.mag[player.gun], player.reserve[player.gun]] + ("  reloading" if player.reloading > 0 else "")
+	ui.gun_name = Guns.LIST[player.gun].name
+	ui.kills = player.kills
+	ui.alive = 1 + bots.filter(func(b): return not b.dead).size()
+	ui.fps = int(Engine.get_frames_per_second())
+
+# ---- Bench: screenshots from set places, and the frame's figures there.
+func _bench() -> void:
+	DirAccess.make_dir_recursive_absolute(bench)
+	for b in bots: b.set_physics_process(false)
+	var spots := [["spawn", 0.9, -1.5, PI], ["forest-edge", 0.9, 0.35, PI - 0.15], ["in-forest", -0.6, 2.0, -PI / 2 + 0.2], ["bridge", 0.3, -0.2, -2.2], ["room", 0.0, 0.0, 0.6]]
+	for s in spots:
+		var x: float = s[1] * K
+		var z: float = s[2] * K
+		var q := PhysicsRayQueryParameters3D.create(Vector3(x, 80, z), Vector3(x, -5, z), 1)
+		var r := get_world_3d().direct_space_state.intersect_ray(q)
+		player.global_position = (r.position if r else Vector3(x, 0, z)) + Vector3.UP * 0.05
+		player.velocity = Vector3.ZERO
+		# The web game's yaw turns from +z; this body's front is -z.
+		player.yaw = s[3] + PI
+		player.pitch = -0.05
+		# Two bots in view, a few metres ahead.
+		var fwd := Basis(Vector3.UP, player.yaw) * Vector3(0, 0, -1)
+		for i in 2:
+			bots[i].global_position = player.global_position + fwd * (6.0 + i * 4.0) + Basis(Vector3.UP, player.yaw) * Vector3((i * 2 - 1) * 1.8, 0.2, 0)
+			bots[i].rotation.y = player.yaw + PI
+		for i in 40: await get_tree().process_frame
+		player.in_fire = s[0] == "spawn"
+		for i in 4: await get_tree().process_frame
+		var img := get_viewport().get_texture().get_image()
+		player.in_fire = false
+		img.save_png("%s/%s.png" % [bench, s[0]])
+		var line := "BENCH %s draws %d prims %d objects %d vram %.1f MB tex %.1f MB buf %.1f MB static %.1f MB" % [s[0],
+			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+			Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME), Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1e6,
+			Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1e6, Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1e6,
+			Performance.get_monitor(Performance.MEMORY_STATIC) / 1e6]
+		print(line)
+	get_tree().quit()

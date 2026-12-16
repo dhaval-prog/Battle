@@ -17,13 +17,27 @@ import * as THREE from 'three';
 
 // grid: pictures across and down for each object (grid x grid directions); cell: pixels up each picture (a big
 // object; a small one, `small`, gets half; across: as much less as the object is narrower than it is tall from
-// any side, a pine's pictures are slim), and the atlas's width, by graphics setting.
+// any side, a pine's pictures are slim), and the atlas's width, by graphics setting ('phone': Balanced on a phone,
+// where the copies are small on a small screen and graphics memory is short: about 19 MB instead of 34).
 export const IMPOSTOR = {
   grid: 8,
-  cell: { high: 144, medium: 96, low: 56 },
-  width: { high: 4096, medium: 4096, low: 2048 },
+  cell: { high: 144, medium: 96, phone: 72, low: 56 },
+  width: { high: 4096, medium: 4096, phone: 2048, low: 2048 },
   alphaTest: 0.45, pad: 1.04,
 };
+
+// A render target that is only read from now on: let its depth buffer go (it was only for drawing into it).
+// It must never be drawn into again.
+export function dropDepth(renderer, rt) {
+  const p = renderer.properties.get(rt), gl = renderer.getContext(), rb = p.__webglDepthbuffer;
+  if (!rb || !p.__webglFramebuffer) return;
+  renderer.state.bindFramebuffer(gl.FRAMEBUFFER, p.__webglFramebuffer);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, null);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, null);
+  renderer.state.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteRenderbuffer(rb); p.__webglDepthbuffer = null;
+  rt.depthBuffer = false;
+}
 
 // The 4x4 dither (0..1) the real model and its impostor share: the model keeps a pixel while it's at or over
 // the copy's iLod, the impostor takes it below.
@@ -125,6 +139,7 @@ export class ImpostorAtlas {
     rt.scissorTest = false; rt.viewport.set(0, 0, W, H); rt.scissor.set(0, 0, W, H);
     renderer.setRenderTarget(was.target);
     renderer.setClearColor(was.color, was.alpha); renderer.autoClear = was.auto; renderer.shadowMap.autoUpdate = was.shadows;
+    dropDepth(renderer, rt); // (the atlas is only read from now on: its depth buffer, as big as the atlas, goes)
     this.rt = rt; this.tex = rt.texture; this.size = [W, H];
     for (const e of this.list) delete e.parts; // (their geometry and materials stay with their owners)
     return this;
