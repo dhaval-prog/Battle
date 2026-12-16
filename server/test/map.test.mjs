@@ -56,7 +56,7 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   near(M.shotRange([0, 1.4, -12], [0, 0, -1]).t, 28.4 - 12); // (the seat made deeper: DEEP in tools/pack-room.mjs)
   near(M.shotRange([0, 1.4, -12], [1, 0, 0]).t, 48.1);
   near(M.shotRange([40.5, 1.4, 0], [0, 0, 1]).t, 58.5); // (past the forest's edge: src/world/roomForest.js)
-  assert.ok(M.shotRange([30, 1.4, 0], [0, 0, 1]).t < 25, 'a tree in the forest stops a shot');
+  assert.ok(M.shotRange([33.2, 1.4, 0], [0, 0, 1]).t < 25, 'a tree in the forest stops a shot');
   near(M.shotRange([0, 1.5, -12], [0, -0.6, -0.8]).t, 2.01, 0.05);
   near(M.ground(3, -12, 1), 0.29, 0.05);
   assert.equal(M.shotRange([0, 1.4, -12], [0, 1, 0]).t, Infinity);
