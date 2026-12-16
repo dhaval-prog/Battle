@@ -39,7 +39,8 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	font = ThemeDB.fallback_font
-	touch_on = DisplayServer.is_touchscreen_available() or OS.has_feature("mobile")
+	# Touch controls on phones and tablets; elsewhere only once a real finger touches the screen.
+	touch_on = OS.has_feature("mobile")
 
 func _layout() -> void:
 	var s := size
@@ -113,6 +114,7 @@ func take(name: String) -> bool:
 	return v
 
 func _process(dt: float) -> void:
+	size = get_viewport_rect().size # (a Control under a CanvasLayer isn't sized by its anchors: without this it stays 0 x 0 and nothing shows)
 	hit_t = maxf(0.0, hit_t - dt)
 	hurt_t = maxf(0.0, hurt_t - dt)
 	_layout()
@@ -153,7 +155,7 @@ func _draw() -> void:
 	_text(Vector2(s.x / 2, 30 * u), "%d ALIVE   ·   %d KILLS" % [alive, kills], int(15 * u), Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 0)
 	_text(Vector2(s.x - 20 * u, 30 * u), "%d fps" % fps, int(13 * u), Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_RIGHT, 0)
 	if info != "": _text(Vector2(s.x - 20 * u, 50 * u), info, int(11 * u), Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 0)
-	_text(Vector2(s.x / 2 + 50 * u, s.y - 32 * u), "%s  %s" % [gun_name, ammo], int(16 * u))
+	_text(Vector2(s.x / 2 + (60 if touch_on else -90) * u, s.y - 32 * u), "%s  %s" % [gun_name, ammo], int(16 * u))
 	if message != "": _text(Vector2(s.x / 2, s.y * 0.38), message, int(30 * u), Color(1, 0.45, 0.3), HORIZONTAL_ALIGNMENT_CENTER, 0)
 	if not touch_on: return
 	# The touch controls.

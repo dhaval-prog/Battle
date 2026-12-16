@@ -45,9 +45,9 @@ func _light(mobile: bool) -> void:
 	# shadowed sides' light)
 	var hemi_c := _col(h.sky).lerp(_col(h.ground), 0.4) if h else Color(0.8, 0.8, 0.85)
 	env.ambient_light_color = Color(0.92, 0.9, 0.88).lerp(hemi_c, 0.35)
-	env.ambient_light_energy = (h.intensity if h else 1.0) / PI + float(meta.get("environment", 0.7)) * 1.1
+	env.ambient_light_energy = (h.intensity if h else 1.0) / PI + float(meta.get("environment", 0.7)) * 0.8
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = float(meta.get("exposure", 0.95)) * 1.25
+	env.tonemap_exposure = float(meta.get("exposure", 0.95))
 	env.tonemap_white = 6.0
 	var we := WorldEnvironment.new()
 	we.environment = env
