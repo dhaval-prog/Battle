@@ -32,6 +32,7 @@ export const FOREST = {
   leaves: { high: 3500, medium: 2200, low: 1000 }, grass: { high: 2500, medium: 1600, low: 700 },
   rocks: 16, stumps: [[-0.95, 2.25], [0.85, 1.95], [-1.95, 2.3], [1.3, 1.5]], log: { at: [-0.3, 2.28], yaw: 0.5, len: 9 },
   shafts: { high: 16, medium: 10, low: 0 },
+  ferns: { high: 260, medium: 160, low: 70 }, mist: 26,
 };
 const MODELS = ['maple-lite', 'pine-a-lite', 'pine-b-lite', 'tall-pine-lite'];
 
@@ -51,19 +52,32 @@ const seeded = (s) => () => ((s = (s * 16807) % 2147483647) / 2147483647);
 const noise = (x, z) => Math.sin(x * 12.9 + Math.sin(z * 7.1) * 2) * 0.5 + Math.sin(z * 9.3 + Math.sin(x * 5.7) * 2) * 0.5;
 const clear = (x, z) => !KEEP_CLEAR.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r);
 
+// The colours (the palette the forest is painted in): redwood orange, peach light, lime and deep greens, teal
+// shadow and sky blue.
+export const PALETTE = { orange: 0xde5f1d, peach: 0xfcba6a, lime: 0x9dc044, deep: 0x20512e, teal: 0x3d828a, sky: 0x79bcf0 };
+const vec3 = (h) => { const c = new THREE.Color(h); return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; };
+const [ORANGE, PEACH, LIME, DEEP, TEAL, SKY] = ['orange', 'peach', 'lime', 'deep', 'teal', 'sky'].map((k) => vec3(PALETTE[k]));
+
 // The shared wind clock, and the shader bits: sway (weight: the model's own height squared, its top swaying
-// `amp` of its height), leaf flutter, the maples' colour per tree (iTint: 0 green, 1 gold, 2 orange-red), and
-// the near-camera dissolve.
+// `amp` of its height), leaf flutter, the near-camera dissolve, and the palette:
+//  - paint (the trees): each pixel leaf or bark (leaf: 'needles', bark: 'bark'; 'atlas', the maple's and the
+//    tall pine's one texture of both: by its colour, and anything well off the trunk's axis is leaf). Leaves
+//    are a fresh green, deeper low down and in shade, lime up top; on the maples tinted orange-red (iTint over
+//    1.5, about one in five) orange and peach. Bark is redwood orange, its texture's light and dark kept.
+//  - grade (the trees, rocks and wood): the darkest parts lean teal, the far parts fade into a peach haze
+//    (more so higher up), and leaves catch a sky-blue rim at their edges.
 const wind = { uWindT: { value: 0 }, uFadeNear: { value: FOREST.fadeNear } };
-function forestMaterial(src, { amp, tint = false, fade = false, flutter = 0 }) {
+function forestMaterial(src, { amp, fade = false, flutter = 0, paint = null, grade = false }) {
   const mat = src.clone();
+  const maple = paint?.maple;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, wind);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 uniform float uWindT;
 varying vec3 vFWorld;
-${tint ? 'attribute float iTint; varying float vTint;' : ''}`)
+${paint ? 'varying float vAxisR; varying float vLocalY;' : ''}
+${maple ? 'attribute float iTint; varying float vTint;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 {
 #ifdef USE_INSTANCING
@@ -71,6 +85,7 @@ ${tint ? 'attribute float iTint; varying float vTint;' : ''}`)
 #else
   vec2 ip = vec2(0.0);
 #endif
+  ${paint ? `vAxisR = length(position.xz - vec2(${paint.axis[0].toFixed(4)}, ${paint.axis[1].toFixed(4)})); vLocalY = position.y;` : ''}
   float sw = transformed.y * transformed.y, ph = uWindT * 1.3 + ip.x * 0.11 + ip.y * 0.07;
   float gust = 0.65 + 0.35 * sin(uWindT * 0.37 + ip.x * 0.02);
   transformed.x += (sin(ph) * 0.7 + sin(ph * 2.3 + 1.0) * 0.3) * ${amp.toFixed(4)} * sw * gust;
@@ -81,12 +96,13 @@ ${tint ? 'attribute float iTint; varying float vTint;' : ''}`)
   fw = instanceMatrix * fw;
 #endif
   vFWorld = (modelMatrix * fw).xyz;
-  ${tint ? 'vTint = iTint;' : ''}
+  ${maple ? 'vTint = iTint;' : ''}
 }`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
 uniform float uFadeNear;
 varying vec3 vFWorld;
-${tint ? 'varying float vTint;' : ''}`);
+${paint ? 'varying float vAxisR; varying float vLocalY;' : ''}
+${maple ? 'varying float vTint;' : ''}`);
     if (fade) sh.fragmentShader = sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 {
   float cd = distance(vFWorld, cameraPosition);
@@ -96,18 +112,36 @@ ${tint ? 'varying float vTint;' : ''}`);
     if (b > 0.15 + 0.85 * smoothstep(uFadeNear * 0.45, uFadeNear, cd)) discard;
   }
 }`);
-    if (tint) sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-{ vec3 c = diffuseColor.rgb; float leaf = smoothstep(0.02, 0.08, c.r - c.b); float l = dot(c, vec3(0.299, 0.587, 0.114));
-  vec3 green = vec3(0.3, 0.62, 0.12) * l * 1.25 + c * vec3(0.1, 0.07, 0.0); vec3 red = c * vec3(1.2, 0.5, 0.32);
-  vec3 t = vTint < 1.0 ? mix(green, c, vTint) : mix(c, red, vTint - 1.0); diffuseColor.rgb = mix(c, t, leaf); }`);
+    if (paint) {
+      const leaf = paint.leaf === 'needles' ? '1.0' : paint.leaf === 'bark' ? '0.0'
+        : 'max(max(smoothstep(-0.02, 0.04, c.g - c.r), smoothstep(0.25, 0.35, c.r - c.b) * smoothstep(0.3, 0.4, l)), smoothstep(0.035, 0.06, vAxisR))';
+      sh.fragmentShader = sh.fragmentShader.replace('#include <alphamap_fragment>', `{
+  vec3 c = diffuseColor.rgb; float l = dot(c, vec3(0.299, 0.587, 0.114));
+  float leaf = ${leaf}, up = smoothstep(2.0, 16.0, vFWorld.y);
+  ${paint.leaf === 'atlas' ? `leaf *= smoothstep(0.8, 1.25, vAxisR / max(0.004, ${Math.max(paint.trunk, 0.024).toFixed(4)} * (1.0 - 0.7 * vLocalY)));` : ''} // (on the trunk: bark)
+  vec3 g = mix(mix(${DEEP}, ${LIME}, 0.45) * 1.15, ${LIME} * 1.08, clamp(0.25 + up * 0.6 + (l - 0.3) * 1.4, 0.0, 1.0));
+  ${maple ? `g = mix(g, mix(${ORANGE}, ${PEACH}, clamp(l * 1.6, 0.0, 1.0)), step(1.5, vTint));` : ''}
+  vec3 bark = mix(${ORANGE} * 0.32, ${ORANGE} * 1.1, smoothstep(0.06, 0.5, l));
+  diffuseColor.rgb = mix(bark, g, leaf);
+}
+#include <alphamap_fragment>`);
+    }
+    if (grade) sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', `{
+  float L = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, ${TEAL} * (L * 1.6 + 0.04), 0.45 * (1.0 - smoothstep(0.05, 0.32, L)));
+  float haze = smoothstep(4.0, 30.0, distance(vFWorld, cameraPosition)) * 0.28;
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, ${PEACH}, haze * (0.6 + 0.4 * smoothstep(0.0, 18.0, vFWorld.y)));
+  ${paint && paint.leaf !== 'bark' ? `float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.0); gl_FragColor.rgb += ${SKY} * rim * 0.18;` : ''}
+}
+#include <dithering_fragment>`);
   };
-  mat.customProgramCacheKey = () => `forest-${amp}-${tint}-${fade}-${flutter}`;
+  mat.customProgramCacheKey = () => `forest-${amp}-${fade}-${flutter}-${paint ? paint.leaf + (maple ? 'M' : '') + paint.axis.join() + paint.trunk : ''}-${grade}`;
   return mat;
 }
 
-// A clump of dry grass: 22 curved blades, green at the foot to straw at the tips (one geometry, instanced).
+// A clump of grass: 22 curved blades, deep green at the foot to lime at the tips (one geometry, instanced).
 function grassClump(rnd) {
-  const P = [], C = [], N = [], c = new THREE.Color(), foot = new THREE.Color(0x4a5626), tip = new THREE.Color(0xc8b46a);
+  const P = [], C = [], N = [], c = new THREE.Color(), foot = new THREE.Color(0x2c5a2a), tip = new THREE.Color(0xb6d860);
   for (let b = 0; b < 22; b++) {
     const a = rnd() * 6.3, d = 0.12 * Math.sqrt(rnd()), ox = Math.cos(a), oz = Math.sin(a), h = 0.4 + rnd() * 0.5, lean = 0.1 + rnd() * 0.3, w = 0.015;
     const pt = (t) => [ox * d + ox * lean * h * t * t, h * t, oz * d + oz * lean * h * t * t], fx = -oz * w, fz = ox * w;
@@ -124,10 +158,47 @@ function grassClump(rnd) {
   return g;
 }
 
+// A fern: 7 arching fronds, each a stem with pairs of leaflets that shrink towards the tip (one geometry, instanced).
+function fernGeometry(rnd) {
+  const P = [], C = [], c = new THREE.Color(), stem = new THREE.Color(0x24502a), tip = new THREE.Color(0xa8cc50);
+  const push = (p, t) => { P.push(p.x, p.y, p.z); c.copy(stem).lerp(tip, t); C.push(c.r, c.g, c.b); };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  for (let f = 0; f < 7; f++) {
+    const a = (f / 7) * Math.PI * 2 + rnd() * 0.5, out = V(Math.cos(a), 0, Math.sin(a)), side = V(-out.z, 0, out.x), len = 0.55 + rnd() * 0.25, rise = 0.35 + rnd() * 0.15;
+    const at = (t) => out.clone().multiplyScalar(len * t).setY(rise * Math.sin(Math.PI * 0.62 * t) - 0.12 * t * t);
+    const N = 8;
+    for (let k = 0; k < N; k++) {
+      const t0 = k / N, t1 = (k + 1) / N, p0 = at(t0), p1 = at(t1), w = 0.012 * (1 - t0);
+      // the stem
+      push(p0.clone().addScaledVector(side, -w), t0); push(p0.clone().addScaledVector(side, w), t0); push(p1, t1);
+      // a pair of leaflets: from the stem out to the side and a little forward, drooping
+      const L = 0.16 * (1 - t0 * 0.75);
+      for (const sgn of [-1, 1]) {
+        const tipP = p0.clone().addScaledVector(side, sgn * L).addScaledVector(out, L * 0.35).setY(p0.y - L * 0.25);
+        push(p0, t0); push(p1, t1); push(tipP, t0 + 0.15);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+// A soft round dot (the mist).
+function softDot() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const x = cv.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(cv);
+}
+
 // A rock: a lumpy, flattened ball, darker in its creases and with moss on top (vertex colours).
 function rockGeometry(seed) {
   const g = new THREE.IcosahedronGeometry(1, 2), p = g.attributes.position, col = [], c = new THREE.Color();
-  const stone = new THREE.Color(0x67645a), dark = new THREE.Color(0x3c3a33), moss = new THREE.Color(0x4f5a2a);
+  const stone = new THREE.Color(0x748c88), dark = new THREE.Color(0x3e4f4d), moss = new THREE.Color(0x5a7a32);
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const k = 1 + 0.18 * Math.sin(x * 5 + z * 3 + seed) + 0.08 * Math.sin(y * 9 + x * 7 + seed * 2);
@@ -222,7 +293,12 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     if (!list.length) return;
     for (const p of ps) {
       const leafy = !!(p.mat.alphaTest || p.mat.transparent || p.mat.alphaMap);
-      const m = new THREE.InstancedMesh(p.geo, forestMaterial(p.mat, { amp: FOREST.wind, tint: k === 0, fade: true, flutter: leafy ? 0.002 : 0 }), list.length);
+      // (the trunk's axis in the model, for telling leaf from bark: the middle of its foot)
+      const a = p.geo.attributes.position, axis = [0, 0];
+      let n = 0; for (let i = 0; i < a.count; i++) if (a.getY(i) < 0.04) { axis[0] += a.getX(i); axis[1] += a.getZ(i); n++; }
+      if (n) { axis[0] /= n; axis[1] /= n; }
+      const name = p.mat.name ?? '', ownBark = ps.some((o) => o.mat.name === 'bark'), paint = { leaf: name === 'needles' && ownBark ? 'needles' : name === 'bark' ? 'bark' : 'atlas', maple: k === 0, axis, trunk: parts[k].trunk };
+      const m = new THREE.InstancedMesh(p.geo, forestMaterial(p.mat, { amp: FOREST.wind, fade: true, flutter: leafy ? 0.002 : 0, paint, grade: true }), list.length);
       if (k === 0) {
         const tv = new Float32Array(list.length);
         list.forEach((q, i) => { const u = (q.x * 917 + q.z * 311) % 1; /* (below 0 too: green) */ tv[i] = u < 0.5 ? 0.1 * u : u < 0.82 ? 0.9 + (u - 0.5) * 0.3 : 1.6 + (u - 0.82); });
@@ -239,7 +315,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   {
     const G = quality === 'low' ? 0.02 : 0.012, x0 = -2.4, x1 = 1.7, z0 = 0.5, z1 = 2.4, nx = Math.ceil((x1 - x0) / G) + 1, nz = Math.ceil((z1 - z0) / G) + 1;
     const pos = [], col = [], uv = [], idx = [], ok = [], c = new THREE.Color();
-    const earth = new THREE.Color(0x7a6448), gold = new THREE.Color(0xc89a44), rust = new THREE.Color(0x9a6a44), moss = new THREE.Color(0x56602c), dry = new THREE.Color(0x8a7a4a);
+    const earth = new THREE.Color(0x5a2c14), gold = new THREE.Color(0xa8562a), rust = new THREE.Color(0x8a4220), moss = new THREE.Color(0x2c5a2a), dry = new THREE.Color(0x7a3a1a); // (rusty redwood needles, moss)
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const x = x0 + i * G, z = z0 + j * G, [d, k] = nearTree(x, z), n = noise(x * 3, z * 3), n2 = noise(x * 11 + 3, z * 11), y = floor(x, z);
       const a = 0.85 * Math.max(0, Math.min(1, (0.24 + 0.04 * n - d) / 0.1));
@@ -265,7 +341,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
 
   // ---- fallen maple leaves round the maples ----
   {
-    const n = FOREST.leaves[quality], list = [], tones = [0xd99a2a, 0xe0b040, 0xc0602a, 0x9a6a2a, 0xb84a2a].map((c) => new THREE.Color(c));
+    const n = FOREST.leaves[quality], list = [], tones = [PALETTE.orange, PALETTE.peach, 0xc8501a, 0xe8873a].map((c) => new THREE.Color(c));
     for (let t = 0; t < 30000 && list.length < n; t++) {
       const x = -2.36 + rr() * 4, z = 0.55 + rr() * 1.83, [d, k] = nearTree(x, z);
       if (k !== 0 || d > 0.16 * rr() + 0.02 || floor(x, z) > 0.6 || SOFA(x, z)) continue;
@@ -295,7 +371,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     const tint = new THREE.Color();
     grassAt.forEach(([x, z, sc, patch], i) => {
       m.setMatrixAt(i, M.compose(P.set(x * K, floor(x, z) + 0.05, z * K), Q.setFromAxisAngle(UP, rr() * 6.3), S.set(sc, sc * (0.6 + rr() * 0.6), sc)));
-      m.setColorAt(i, tint.setHSL(0.13 + patch * 0.03, 0.25 + rr() * 0.25, 0.42 + rr() * 0.2)); // (some greener, some paler)
+      const v = rr(); m.setColorAt(i, tint.setRGB(0.85 + v * 0.2 + patch * 0.05, 0.95 + v * 0.1, 0.85 + v * 0.15)); // (some fresher, some deeper)
     });
     m.receiveShadow = true; m.name = 'forest_grass';
     root.add(m);
@@ -312,7 +388,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       if (!inArea(x, z) || d > 0.15 || d < 0.04 || floor(x, z) > 0.6 || toSeg(x, z, ...BRIDGE) < 0.04 || !clear(x, z)) continue;
       rocks.push([x, z, 0.5 + rk() * 1.4, rk() * 6.3, Math.floor(rk() * 3)]);
     }
-    const shapes = [rockGeometry(1), rockGeometry(4), rockGeometry(9)], mat = forestMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { amp: 0, fade: true });
+    const shapes = [rockGeometry(1), rockGeometry(4), rockGeometry(9)], mat = forestMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { amp: 0, fade: true, grade: true });
     shapes.forEach((g, s) => {
       const list = rocks.filter((r) => r[4] === s);
       if (!list.length) return;
@@ -326,7 +402,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       m.castShadow = m.receiveShadow = true; m.name = 'forest_rocks';
       root.add(m);
     });
-    const bark = forestMaterial(new THREE.MeshStandardMaterial({ color: 0x5a4030, roughness: 0.95 }), { amp: 0, fade: true }), cut = forestMaterial(new THREE.MeshStandardMaterial({ color: 0xc8a070, roughness: 0.9 }), { amp: 0, fade: true });
+    const bark = forestMaterial(new THREE.MeshStandardMaterial({ color: 0x9a4418, roughness: 0.95 }), { amp: 0, fade: true, grade: true }), cut = forestMaterial(new THREE.MeshStandardMaterial({ color: 0xe8a060, roughness: 0.9 }), { amp: 0, fade: true, grade: true });
     const place = (geo, pos, rot) => {
       const m = new THREE.Mesh(geo, [bark, cut, cut]);
       m.position.copy(pos); if (rot) m.rotation.copy(rot);
@@ -346,7 +422,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     let sun = null;
     scene.traverse((o) => { if (o.isDirectionalLight && (!sun || o.castShadow)) sun = o; });
     const sd = sun ? sun.position.clone().sub(sun.target.position).normalize() : new THREE.Vector3(-0.5, 0.7, -0.4);
-    const mat = new THREE.MeshBasicMaterial({ map: shaftTexture(), transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const mat = new THREE.MeshBasicMaterial({ map: shaftTexture(), transparent: true, color: PALETTE.peach, opacity: 0.34, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
     const big = spots.filter((q) => !q.young);
     for (let i = 0; i < nShafts; i++) {
       const q = big[Math.floor(rr() * big.length)], L = 34;
@@ -357,6 +433,35 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
         m.name = 'forest_shaft'; m.renderOrder = 2;
         root.add(m);
       }
+    }
+  }
+
+  // ---- ferns at the trees' feet: arching fronds, deep green at the stem to lime at the tips ----
+  {
+    const fr = seeded(5150), n = FOREST.ferns[quality], at = [];
+    for (let t = 0; t < 20000 && at.length < n; t++) {
+      const x = -2.36 + fr() * 4, z = 0.55 + fr() * 1.83, [d, k] = nearTree(x, z);
+      if (d > 0.11 || d < 0.025 || floor(x, z) > 0.6 || SOFA(x, z) || !clear(x, z) || x < -2.36 || z > 2.36) continue;
+      at.push([x, z, 0.9 + fr() * 0.9]);
+    }
+    const m = new THREE.InstancedMesh(fernGeometry(fr), forestMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.9 }), { amp: FOREST.grassWind * 0.6 }), at.length);
+    at.forEach(([x, z, sc], i) => m.setMatrixAt(i, M.compose(P.set(x * K, floor(x, z) + 0.04, z * K), Q.setFromAxisAngle(UP, fr() * 6.3), S.set(sc, sc * (0.8 + fr() * 0.4), sc))));
+    m.receiveShadow = true; m.name = 'forest_ferns';
+    root.add(m);
+  }
+
+  // ---- soft mist in the trees: peach and pink in the canopy, teal near the ground ----
+  if (quality !== 'low') {
+    const ms = seeded(77), tex = softDot(), big = spots.filter((q) => !q.young);
+    const mist = (c, op) => new THREE.SpriteMaterial({ map: tex, color: c, transparent: true, opacity: op, depthWrite: false, fog: false });
+    const mats = [mist(PALETTE.teal, 0.14), mist(PALETTE.peach, 0.22), mist(0xf0a08a, 0.16)];
+    for (let i = 0; i < FOREST.mist; i++) {
+      const q = big[Math.floor(ms() * big.length)], low = i % 3 === 0, sp = new THREE.Sprite(mats[i % 3]);
+      const sz = low ? 10 + ms() * 6 : 14 + ms() * 10;
+      sp.scale.set(sz * 1.6, sz * (low ? 0.5 : 0.9), 1);
+      sp.position.set(q.x * K + (ms() - 0.5) * 6, q.y + (low ? 1.5 + ms() * 1.5 : 9 + ms() * 9), q.z * K + (ms() - 0.5) * 6);
+      sp.renderOrder = 3; sp.name = 'forest_mist';
+      root.add(sp);
     }
   }
 
