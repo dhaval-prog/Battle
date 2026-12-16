@@ -12,6 +12,7 @@ export function freeImagesAfterUpload(delay = 3000) {
   // (Every texture sets onUpdate = null when made, so it goes in as a property: a texture's own
   // onUpdate, if it has one, is used instead.)
   function free() {
+    if (globalThis.__keepImages) return; // (native/tools/export-world.cjs reads every texture back)
     // A compressed (KTX2) texture keeps its levels in mipmaps: the same, once they're on the card.
     if (this.isCompressedTexture) {
       if (!this.mipmaps?.length) console.warn('memory.js: texture sent again after its data was let go', this.name, this.uuid);
