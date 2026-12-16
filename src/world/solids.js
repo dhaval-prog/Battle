@@ -34,6 +34,7 @@ export class Solids {
     this.ascents = []; // ascender rides as climb paths { stand, y0, top, exit }, for the server map only
     this.ranges = new Map(); // mesh -> [first, last + 1] of its triangles, for remove()
     this._last = new WeakMap(); // where each body was at its last push (push: sweeps a long move)
+    this.camThrough = []; // [first, last + 1] ranges the camera passes through (userData.camThrough: the forest's trunks and rocks; they dissolve near it instead)
     this.blockers = []; // other things the body can't pass, each { push(pos, radius) -> touched } (the forest's trees)
   }
 
@@ -56,6 +57,7 @@ export class Solids {
         this._addTri(_a, _b, _c, see, m.userData.furniture ? 1 : 0);
       }
       this.ranges.set(m, [first, this.kind.length]);
+      if (m.userData.camThrough) this.camThrough.push([first, this.kind.length]);
     });
     this._stamp = new Uint32Array(this.kind.length);
   }
@@ -409,6 +411,7 @@ export class Solids {
         const sv = this.see[id];
         if ((mode === 'body' || mode === 'wall') && (this.kind[id] || sv >= (mode === 'wall' ? 1 : 2))) continue;
         if (mode === 'camwall' && this.furn[id]) continue;
+        if ((mode === 'cam' || mode === 'camwall') && this.camThrough.length && this.camThrough.some((r) => id >= r[0] && id < r[1])) continue;
         if (sv && (mode === 'see' || mode === 'shot' || ((mode === 'cam' || mode === 'camwall') && sv === 1) || this._gone(id))) {
           if (mode === 'shot' && sv >= 2 && !this._gone(id)) {
             const d = rayTri(from, dir, _a, _b, _c);

@@ -189,6 +189,20 @@ Snow mountains stand on the room's floor (`src/world/snowPeak.js`, `SNOW_PEAKS`;
 
 The multiplayer server's copy of the map was made again (`node tools/export-map.cjs`); **the server needs deploying again** for the mountains to be solid online and for the zip-line's ride.
 
+### The forest
+
+A forest fills the room's front corner, between the left sofa's front end and the TV unit, under the rope bridge (`src/world/roomForest.js`, `FOREST`; built in code once the room and the mountains have loaded, with a fixed seed so every game and the server's map get the same one):
+
+- **Trees:** 38 big trees from the project's models (maple, pine-a, pine-b and tall-pine, their `-lite` versions: about a third of the triangles of the full ones and nearly the same look), 13 to 20 m high, and 16 young pines 3 to 6 m high between them. The maples are each their own colour: about half green, a third gold and the rest orange-red (`iTint`, a shader tint per tree). Each model part is one instanced mesh.
+- **Under them:** a forest floor of dark earth, needles and leaves (one mesh, its colours mixed by noise, a leaf-and-needle grain on top) that fades out softly over the tiles and the mat; fallen maple leaves round the maples (instanced, in autumn tones); clumps of dry grass round the trunks, thinner in the open between them; 16 mossy rocks, 4 stumps and a fallen trunk; and soft shafts of the low sun through the canopy (not on the Performance graphics setting). The leaves and the grass follow the Graphics setting.
+- **Wind:** the trees and the grass sway, each tree on its own beat, with gusts, and the leaves flutter (a shared clock in their shaders).
+- **Near the camera:** a tree, rock or stump closer than 4.5 m to the camera dissolves (a screen-door pattern), so it never hides you, and the camera passes through them instead of being pushed in (`userData.camThrough`, `solids.camThrough`).
+- **Solid:** each big tree's trunk is a post (the leaves let shots through), and the rocks, stumps and fallen trunk are low cover you can stand on. Shots stop at them (wood or stone hits), they block sight, and the CPU soldiers' walking map goes round them. Loot and the soldiers' homes keep clear of them.
+- **Grass:** crouched or prone in the forest's grass, you're hard to make out from more than 6 m away unless you move about or shoot (`GRASS_HIDE` in `src/ai/enemy.js`); once a soldier has you in sight it keeps you.
+- **Sound:** footsteps are soft in the grass and crunch on the leaves and needles; among the trees the leaves rustle in the gusts and birds call now and then, and you hear the grass brushing as you push through it (`forestSound` in `src/fx/audio.js`).
+
+The multiplayer server's copy of the map was made again (`node tools/export-map.cjs`, 28,617 triangles); **the server needs deploying again** for the trees and rocks to be solid online.
+
 ### Gun feel and footprints
 
 - **Reloads** (`src/weapons/gunAnim.js`, `RELOAD_STEPS`): each gun has its own steps, timed against the reload and each with its own sound (`src/fx/audio.js`). The Thompson's drum tips out and drops to the floor, a new one snaps in, then the bolt is pulled. The pistol's slide goes back and its cell drops out and is pushed back in. The laser's cooling vent swings open with a puff of steam, a glowing cell slides in and the vent shuts. The gun parts are cut out of the models once (`src/weapons/gunParts.js`).

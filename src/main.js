@@ -9,6 +9,7 @@ import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER } from './world/container.js';
 import { buildSnowPeaks } from './world/snowPeak.js';
+import { buildRoomForest } from './world/roomForest.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
 import { BlastMarks } from './fx/blastMarks.js';
@@ -69,7 +70,7 @@ import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { makeLaserGun, loadLaserGun, updateCannons, laserSteam } from './world/laserGun.js';
 import { LaserFx } from './weapons/laserfx.js';
-import { play, jetSound, skySound, beamSound, soundLog, mountainSound } from './fx/audio.js';
+import { play, jetSound, skySound, beamSound, soundLog, mountainSound, forestSound } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
 import { setFlames } from './world/jetpack.js';
@@ -496,6 +497,8 @@ gunFx.surfaceAt = (p, dir) => {
     const f = fades.find((g) => g.box.containsPoint(p));
     kind = f && /^sofa/.test(f.key) ? 'fabric' : 'wood';
   }
+  const fk = roomForest?.kindOf(solids.lastId); // (the forest's trunks, stumps and log are wood; its rocks stone)
+  if (fk) kind = fk === 'wood' ? 'wood' : 'wall';
   return { normal, kind };
 };
 gunFx.floorAt = (x, z, y) => solids.groundAt(x, z, y);
@@ -599,6 +602,7 @@ function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 's
 function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
 let snowPeaks = null; // the snow peak and the rock cliff in the middle of the room (world/snowPeak.js)
+let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
 let collideMesh = null; // the furniture's collision boxes (12 faces each, in order: hullOf)
 // Big blockers (BIG): the camera isn't left inside furniture, or shut in a pocket of it (a compartment of the
@@ -920,6 +924,13 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   await breathe();
   snowPeaks = await buildSnowPeaks({ scene, solids, at: (x, z) => [x * ROOM.scale, z * ROOM.scale], floorAt: (x, z) => solids.groundAt(x, z, 2), quality: GFX });
   roomFurniture.push(...snowPeaks.boxes);
+  // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
+  // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
+  await breathe();
+  try {
+    roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX });
+    roomFurniture.push(...roomForest.boxes);
+  } catch (e) { console.warn('room forest', e); }
   furniture.push(...roomFurniture);
   snowPeaks.onIcicle = icicleLanded;
   if (ctl) { ctl.ziplines = [snowPeaks.zip]; ctl.terrainSpeed = (p) => snowPeaks.slowAt(p); }
@@ -1136,6 +1147,7 @@ Promise.all([
   makeEnemy = (home, b = BODY) => new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b) }, {
     solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     lootBoxes: () => lootBoxes,
+    grassAt: (p) => roomForest?.inGrass(p) ?? 0, // (a crouching player in the forest's grass is hard to make out)
     makeGrenade: () => grenades.makeMesh(),
     throwGrenade: (e, mesh, vel, from) => grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }),
     friendsNear: (e, at, r) => [meCbIf(e.team), ...enemies.filter((o) => o.team === e.team && o !== e).map(botCb)].some((c) => c?.alive && Math.hypot(c.pos.x - at.x, c.pos.z - at.z) < r),
@@ -4217,6 +4229,7 @@ let stepAt = null, stepYaw = 0, crawlAcc = 0, stepGap = 0, stepCount = 0, stepKi
 const _stepDown = new THREE.Vector3(0, -1, 0), _stepP = new THREE.Vector3(), _footP = new THREE.Vector3();
 function surfaceAt(p) {
   if (snowPeaks?.onSnow(p)) return 'snow';
+  const fs = roomForest?.surfaceAt(p); if (fs) return fs; // (the forest: its grass, or leaves and needles)
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
   return 'tile';
@@ -4422,6 +4435,14 @@ function tick(dt, render = true) {
     decor?.update(dt, camera, renderer);
     snowPeaks?.update(dt, renderer);
     if (snowPeaks && hero) mountainFeel(dt);
+    if (roomForest) {
+      roomForest.update(dt);
+      // Its birds and rustling leaves (as far in among the trees as the camera is), and the grass brushing
+      // against you as you push through it.
+      const inPlay = mode === 'play' && hero && !paused, grass = inPlay && ctl && !ctl.sky ? roomForest.inGrass(hero.root.position) : 0;
+      const sp = ctl ? Math.hypot(ctl.input.moveX, ctl.input.moveY) : 0;
+      forestSound(inPlay ? roomForest.presence(camera.position) : 0, Math.min(1, grass * sp * (ctl?.prone || ctl?.crouched ? 0.5 : 1)));
+    }
     updateMark();
     beamSound(paused || mode !== 'play' ? 0 : laserFx.isOn(hero.rifle) ? 1 : 0); // (the beam's hum while it's on)
     updateCannons(dt, camera, renderer); // (the energy cannons' glows, steam and sparks)
@@ -4480,6 +4501,7 @@ function tick(dt, render = true) {
       enemyView.pos = hero.root.position; enemyView.alive = !ctl.dead && !ctl.sky; // (they don't go for you in the air)
       enemyView.crouched = ctl.crouched; enemyView.prone = ctl.prone;
       enemyView.moving = Math.hypot(ip.moveX, ip.moveY) > 0.15;
+      enemyView.firing = !!ip.fire;
       enemyView.hp = vitals.hp;
       if (mode === 'play') planSquads(dt, [['solo', enemies, [enemyView], enemies.map(botCb)]]); // (all of them against you, as one squad)
       for (const e of enemies) e.update(dt, enemyView, mode === 'play'); // (they drop in too: ai/enemy.js)
@@ -4529,4 +4551,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { projectiles, hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { projectiles, hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
