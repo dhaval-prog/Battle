@@ -299,17 +299,10 @@ test('room: a Red Smoke is passed on to everyone else, hurts nobody, at most one
   assert.equal(r.receive(a.id, { t: 'smoke', at: [1, 0, 0] }).all.length, 1);
 });
 
-test('room: the new guns - shotgun pellets each hit (to 26 m), the sniper hits hard, a rocket blasts', () => {
+test('room: the new guns - the sniper hits hard, a rocket blasts', () => {
   const r = room(), a = r.join().player, b = r.join().player, c = r.join().player;
   put(r, a.id, 0, 0); put(r, b.id, 0, -10); put(r, c.id, 0, -40);
   const shot = (o) => r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], wall: 300, head: false, ...o });
-  for (let i = 0; i < 8; i++) shot({ g: 'shotgun', hit: b.id });
-  assert.ok(Math.abs(b.hp - (100 - 8 * GUN.shotgun.damage)) < 1e-9, 'all 8 pellets of one shot count');
-  r.tick(1000);
-  shot({ g: 'shotgun', hit: c.id, dir: [0, 0, -1] });
-  assert.equal(c.hp, 100, 'no reach past the shotgun range');
-  r.tick(2000);
-  b.hp = 100;
   shot({ g: 'sniper', hit: b.id });
   assert.equal(b.hp, 100 - GUN.sniper.damage);
   r.tick(2000);

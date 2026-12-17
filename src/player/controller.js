@@ -68,6 +68,10 @@ const GRAB_T = 0.45, HOLD_T = 1.5, RELEASE_T = 1.82;
 // 1.2 s and lets go at 1.72 s, the legs running all the while (no waiting with the arm drawn back: holding
 // the button only shows the arc). The clip runs 3.27 m/s.
 const RUN_TOSS = { grab: 1.2, hold: null, release: 1.72, start: 0.6, speed: 3.27 };
+// How fast a throw is played: standing / crouched from TOSS_RATE.from s into the clip (the reach down for it
+// starts at once) at TOSS_RATE.stand, about 0.8 s to the release (it was 1.5 s); on the run and lying down at
+// TOSS_RATE.run / TOSS_RATE.prone (0.7 s on the run, was 1.1 s); let go after holding: TOSS_RATE.after.
+const TOSS_RATE = { from: 0.25, stand: 2, run: 1.6, prone: 1.9, after: 2.6 };
 const TOSS = { toss_grenade: { grab: GRAB_T, hold: HOLD_T, release: RELEASE_T }, prone_throw_grenade: PRONE_TOSS, run_throw_grenade: RUN_TOSS };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -295,14 +299,16 @@ export class PlayerController {
 
   // A roll the way the stick points (relative to the camera, camYaw), or forward with the stick at rest: forward,
   // back, left or right of where the body faces (which it keeps), standing, crouched or lying down, each its
-  // own movement (Character.rollShape). Only on the ground, and not while busy with something else.
+  // own movement (Character.rollShape). Only on the ground, and not while busy with something else (a reload goes on).
   // Lying down only left or right (`flick`: -1 / 1, the Roll button held and flicked that way on the screen; on a
   // keyboard the stick held left or right): never forward or back.
   // flick: lying down, -1 / 1 (a flick left / right); or { x, y } (Jump and Roll merged: the flick's way on the
   // screen, as the stick: y up is forward), which lying down only counts sideways.
   _startDodge(camYaw, flick = 0) {
     const c = this.c, inp = this.input;
-    if (!this.grounded || this.busy || this.reloading || this.healing || this.move || this.dodge || this._toss || this.jetpack && this.thrust > 0) return false;
+    // (reloading standing or crouched is fine: the reload carries on through the roll, character.js _updateUpper;
+    // lying down the whole body reloads)
+    if (!this.grounded || this.busy || this.reloading === 'prone_reloading' || this.healing || this.move || this.dodge || this._toss || this.jetpack && this.thrust > 0) return false;
     let mx = inp.moveX, my = inp.moveY;
     if (typeof flick === 'object') {
       if (this.prone) { if (Math.abs(flick.x) <= Math.abs(flick.y)) return false; flick = Math.sign(flick.x); }
@@ -1047,7 +1053,7 @@ export class PlayerController {
       if (!this._toss.grabbed && t >= T.grab) { this._toss.grabbed = true; this.onGrenadeGrab?.(); }
       if (!this._toss.released) {
         if (inp.grenadeHeld && T.hold !== null && t >= T.hold) a.paused = true;
-        else if (a.paused && !inp.grenadeHeld) { a.paused = false; a.timeScale = 1.6; }
+        else if (a.paused && !inp.grenadeHeld) { a.paused = false; a.timeScale = TOSS_RATE.after; }
       }
       if (!this._toss.released && t >= T.release) { this._toss.released = true; this.onGrenadeRelease?.(); }
     }
@@ -1398,8 +1404,10 @@ export class PlayerController {
     this._toss = { clip, grabbed: false, released: false };
     // Hand the rifle to the left hand now, while both hands are still on it.
     this.onGrenadeStart?.();
-    this._oneShot(clip, 0.2, onRun ? 1 : 1.2, () => { this._toss = null; this.onGrenadeEnd?.(); });
+    const rate = onRun ? TOSS_RATE.run : clip === 'prone_throw_grenade' ? TOSS_RATE.prone : TOSS_RATE.stand;
+    this._oneShot(clip, 0.12, rate, () => { this._toss = null; this.onGrenadeEnd?.(); });
     if (onRun) this.c.actions[clip].time = RUN_TOSS.start;
+    else if (clip === 'toss_grenade') this.c.actions[clip].time = TOSS_RATE.from;
     return true;
   }
 

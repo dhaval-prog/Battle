@@ -257,7 +257,7 @@ export class Room {
     // No faster than the gun fires (over the last second, with a little slack for jitter).
     const now = this.now();
     p.shots = p.shots.filter((t) => t > now - 1000);
-    const per = gun.pellets ?? 1; // (a shotgun's pellets: each a message)
+    const per = gun.pellets ?? 1; // (a gun with pellets: each a message; none now)
     if (p.shots.length >= Math.ceil(per / gun.interval * 1.15) + per) return;
     p.shots.push(now);
     // How far it goes: with the map, to the first wall or the ground (nowhere, if the gun is through a wall

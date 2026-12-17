@@ -10,7 +10,6 @@ import { useDualQuatSkinning } from '../player/dqskin.js';
 import { makeJetpack, attachJetpack } from './jetpack.js';
 import { makeInjector } from './injector.js';
 import { makeSmokeGrenade } from '../weapons/smokeGrenade.js';
-import { makeLaserGun, loadLaserGun } from './laserGun.js';
 import { makeNewGun, NEW_GUNS, makeScope, SCOPE_COLOUR } from './newGuns.js';
 
 export const GEAR = [
@@ -26,10 +25,9 @@ export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));
 export const ON_GROUND = GEAR.filter((g) => g.kind === 'jetpack');
 // The guns can lie on the ground too (the one in the hands is put down to make room for the jetpack).
 export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Pistol', size: 0.36 },
-  laser: { id: 'laser', kind: 'gun', name: 'Energy Cannon', size: 1.05 },
   // (built in code: world/newGuns.js)
-  shotgun: { id: 'shotgun', kind: 'gun', name: 'Shotgun', size: 1.0 }, sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
-  rocket: { id: 'rocket', kind: 'gun', name: 'Rocket Launcher', size: 1.1 } }; // (laser: the energy cannon, world/laserGun.js)
+  sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
+  rocket: { id: 'rocket', kind: 'gun', name: 'Rocket Launcher', size: 1.1 } };
 // Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
@@ -51,7 +49,6 @@ const models = new Map();
 export function loadGear(loader, id) {
   if (!models.has(id) && SCOPE_ITEMS[id]) models.set(id, Promise.resolve(makeScope(SCOPE_ITEMS[id].mag)));
   if (!models.has(id) && NEW_GUNS.includes(id)) models.set(id, Promise.resolve(makeNewGun(id)));
-  if (!models.has(id) && id === 'laser') models.set(id, loadLaserGun(loader).then(() => makeLaserGun()));
   if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
   if (!models.has(id) && SUPPLY[id]?.model === 'smoke') models.set(id, Promise.resolve(makeSmokeGrenade()));
   if (!models.has(id) && SUPPLY[id]?.model === 'injector') models.set(id, Promise.resolve(makeInjector()));
@@ -117,7 +114,7 @@ export function createWearer(character, charId) {
 // A gun on the ground glows in its rarity colour (a soft pool of light on the floor under it and a faint column
 // over it, pulsing) and, lying loose, turns slowly round, bobbing a little (spin(dt) each frame).
 const _up = new THREE.Vector3(0, 1, 0);
-export const GUN_RARITY = { laser: 0xf5b70a, tommy: 0xa855f7, pistol: 0x3b9bff, rocket: 0xf5b70a, sniper: 0xf5b70a, shotgun: 0xa855f7 };
+export const GUN_RARITY = { tommy: 0xa855f7, pistol: 0x3b9bff, rocket: 0xf5b70a, sniper: 0xf5b70a };
 let glowTex = null;
 function glowTexture() {
   if (glowTex) return glowTex;
@@ -193,7 +190,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
   // (base: the height it lies at, instead of the floor under it, and yaw: its turn, instead of a random one: in a
   // loot box, world/lootbox.js.)
   const putDown = (it, x, z, y, base = null, yaw = null) => {
-    const g = it.def.id === 'laser' ? makeLaserGun() : flatCopy(it.gear), kind = it.def.kind; // (the energy cannon: a copy of its own, its glows and steam going)
+    const g = flatCopy(it.gear), kind = it.def.kind;
     g.position.set(0, 0, 0); g.scale.setScalar(1);
     g.quaternion.setFromEuler(new THREE.Euler(0, yaw ?? Math.random() * Math.PI * 2, kind === 'gun' ? Math.PI / 2 : 0, 'YXZ'));
     g.updateMatrixWorld(true);

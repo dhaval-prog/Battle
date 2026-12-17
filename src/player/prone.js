@@ -6,7 +6,7 @@
 //  prone_forward              crawling (backwards: played in reverse)
 //  prone_left_turn / _right_  turning on the spot
 //  prone_firing_rifle         shooting the rifle (short kick, quick shots)
-//  prone_firing_rifle_2       shooting the shotgun (a bigger kick, slower)
+//  prone_firing_rifle_2       (unused: a bigger kick, slower)
 //  prone_reloading            changing the magazine
 //  prone_throw_grenade        throwing a grenade from the ground (throw_grenade in the file)
 import * as THREE from 'three';
