@@ -6,20 +6,26 @@
 const HOME = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11 12 3l9 8"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-export function showResults({ title, note = '', rows, onHome, teams = null, again = null }) {
+// portrait: your character's face (a picture's URL), by your name and at the top; reward: { stars, won, unlocks }
+// (stars in all, whether you won, and the Customize choices this match opened).
+export function showResults({ title, note = '', rows, onHome, teams = null, again = null, portrait = null, reward = null }) {
   document.getElementById('results')?.remove();
   const el = document.createElement('div');
   el.id = 'results';
   const top = rows.length && rows[0].kills > 0 ? rows[0].kills : null; // (a winner only if someone killed)
   // A team match: each name in its team's colour, struck through if they were killed; Play again as well as Home.
   const nameCell = (r) => {
-    const n = `${top !== null && r.kills === top ? '👑 ' : ''}${esc(r.name)}${r.me && r.name !== 'You' ? ' (you)' : ''}`;
+    const face = r.me && portrait ? `<img class="rs-face" src="${esc(portrait)}" alt="">` : '';
+    const n = `${face}${top !== null && r.kills === top ? '👑 ' : ''}${esc(r.name)}${r.me && r.name !== 'You' ? ' (you)' : ''}`;
     return teams && r.team ? `<span style="color:${teams[r.team].css}"${r.out ? ' class="rs-out"' : ''}>${n}</span>` : n;
   };
+  const gift = reward && (reward.got > 0 || reward.unlocks.length)
+    ? `<div class="rs-reward"><b>+${reward.got} ★</b>${reward.won ? ' · You won!' : ''} · ${reward.stars} ★ in all${reward.unlocks.length ? `<div class="rs-new"><span>Unlocked in Customize</span>${reward.unlocks.map((u) => `<i>${esc(u)}</i>`).join('')}</div>` : ''}</div>` : '';
   el.innerHTML = `<div class="rs-card">
-    <h2>${esc(title)}</h2>${note ? `<p class="rs-note">${esc(note)}</p>` : ''}
+    ${portrait ? `<img class="rs-me" src="${esc(portrait)}" alt="">` : ''}<h2>${esc(title)}</h2>${note ? `<p class="rs-note">${esc(note)}</p>` : ''}
     <table><thead><tr><th>#</th><th>Player</th><th>Kills</th></tr></thead><tbody>${rows.map((r, i) =>
       `<tr class="${r.me ? 'me' : ''}${top !== null && r.kills === top ? ' win' : ''}"><td>${i + 1}</td><td>${nameCell(r)}</td><td>${r.kills}</td></tr>`).join('')}</tbody></table>
+    ${gift}
     ${again ? '<button type="button" class="rs-again">Play again</button>' : ''}
     <button type="button" class="rs-home" aria-label="Home">${HOME}<span>Home</span></button></div>`;
   el.querySelector('.rs-home').addEventListener('click', () => onHome?.());

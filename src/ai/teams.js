@@ -48,6 +48,8 @@ export const NAMES = {
 // Armbands: a short open band round each upper arm, 40% of the way to the elbow. Sized in world units from the
 // arm's own length, so it fits every character. Returns { set(team or null) }.
 export function armbands(character) {
+  // A dressed soldier (Customize character) wears the team's colour as a stripe painted round its top's sleeves.
+  if (character.outfit) return { set(team) { character.outfit?.setTeam(team ? TEAMS[team].color : null); } };
   const bands = [];
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, emissive: 0x000000 });
   for (const side of ['Left', 'Right']) {

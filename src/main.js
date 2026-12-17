@@ -59,7 +59,7 @@ import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
 import { showHome } from './ui/home.js';
-import { humanArm, fixLook, randomLook, packLook, unpackLook } from './player/look.js';
+import { fixLook, randomLook, packLook, unpackLook, allowLook, STARS, unlockedBetween } from './player/look.js';
 import { deployWipe } from './ui/deployWipe.js';
 import { actionsOf, held, keyLabel, keysOf, keyName, openKeysEditor } from './ui/keybinds.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
@@ -138,12 +138,62 @@ if (VLOW) { Object.assign(DETAIL, { low: 0, mid: 6, far: 14, outline: 0, shadow:
 // darkening instead (styles.css, body.litefx).
 document.body.classList.toggle('litefx', matchMedia('(pointer: coarse)').matches || GFX !== 'high');
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
-// The player's body: the cyborg, with human arms (player/look.js humanArm), dressed and with the hair made on the
-// home screen's Customize (settings.look; the CPU soldiers get looks at random). It plays the
+// The player's body: the cyborg, made your own on the home screen's Customize character (player/look.js: robot or
+// human limbs, hair, face, clothes, gear; saved as settings.look; the CPU soldiers get looks at random). It plays the
 // soldier's animations (tools/pack-character.mjs: public/models/soldier.glb is loaded for its clips only; its body is
 // never shown). The CPU soldiers wear the player's body; online, each player is seen in the body they picked.
 const BODY = BODIES[0];
 const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: 'outline', outfit });
+// Your look as you made it, less anything not unlocked yet (stars: awardStars).
+const myLook = () => allowLook(settings.look, settings.stars | 0);
+// Stars: a round won is 1, a match won 3 (a team match, a battle royale, first place online); they open the
+// rarer choices in Customize character. What a match opened shows on its results card.
+let newUnlocks = [], stars0 = 0;
+function earnStars(n) {
+  const a = settings.stars | 0, b = a + n;
+  settings.stars = b;
+  saveSettings();
+  newUnlocks.push(...unlockedBetween(a, b));
+  charSel?.customizer?.setStars?.(b);
+}
+function rewardCard(won) {
+  const opened = newUnlocks.splice(0);
+  const s = settings.stars | 0, got = s - stars0;
+  stars0 = s;
+  return { stars: s, got, won, unlocks: opened.map((u) => `${u.field.name}: ${u.option.name}`) };
+}
+// Your portrait (the HUD, the deploy card, the results): your character's face drawn into a small picture,
+// again whenever the look changes.
+let portraitUrl = null, portraitDirty = true;
+const PORTRAIT_SIZE = 128;
+function drawPortrait() {
+  if (!hero?.bones?.Head) return;
+  portraitDirty = false;
+  const pcam = drawPortrait.cam ??= new THREE.PerspectiveCamera(24, 1, 0.05, 20);
+  const rt = drawPortrait.rt ??= new THREE.WebGLRenderTarget(PORTRAIT_SIZE, PORTRAIT_SIZE, { samples: 4 });
+  hero.model.updateMatrixWorld(true);
+  const head = hero.bones.Head.getWorldPosition(new THREE.Vector3());
+  const ry = hero.root.rotation.y, h = head.y - hero.root.position.y;
+  const at = new THREE.Vector3(head.x, head.y + h * 0.03, head.z);
+  pcam.position.set(at.x + Math.sin(ry + 0.35) * h * 0.55, at.y + h * 0.02, at.z + Math.cos(ry + 0.35) * h * 0.55);
+  pcam.lookAt(at);
+  const was = renderer.getRenderTarget(), bg = scene.background;
+  scene.background = new THREE.Color(0x1d2a38);
+  renderer.setRenderTarget(rt);
+  renderer.clear();
+  renderer.render(scene, pcam);
+  const px = new Uint8Array(PORTRAIT_SIZE * PORTRAIT_SIZE * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, PORTRAIT_SIZE, PORTRAIT_SIZE, px);
+  renderer.setRenderTarget(was);
+  scene.background = bg;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = PORTRAIT_SIZE;
+  const cx = cv.getContext('2d'), img = cx.createImageData(PORTRAIT_SIZE, PORTRAIT_SIZE);
+  for (let y = 0; y < PORTRAIT_SIZE; y++) img.data.set(px.subarray((PORTRAIT_SIZE - 1 - y) * PORTRAIT_SIZE * 4, (PORTRAIT_SIZE - y) * PORTRAIT_SIZE * 4), y * PORTRAIT_SIZE * 4);
+  cx.putImageData(img, 0, 0);
+  portraitUrl = cv.toDataURL('image/png');
+  const pe = document.querySelector('#home .hm-me img'); if (pe) pe.src = portraitUrl;
+}
 const bodyUrl = (b) => `/models/${b}${FULL ? '' : '-lite'}.glb`;
 // The characters' meshes come with every triangle's corners stored apart (3 vertices a triangle, none
 // shared): join the ones that are the same in every way (position, normal, texture, bones, weights), so
@@ -322,6 +372,7 @@ function deployIn(kind) {
   const name = 'CYBORG';
   deployWipe({
     sub: `${name}  ·  THE ROOM  ·  ${kind}`,
+    portrait: portraitUrl,
     covered: () => { charSel?.close(); goPlay(); },
     ready: () => mode === 'play',
   });
@@ -329,8 +380,12 @@ function deployIn(kind) {
 function openCharSelect() {
   if (charSel?.isConnected && !charSel.classList.contains('hm-out')) return charSel;
   charSel = showHome({
-    look: settings.look,
+    look: myLook(),
+    stars: settings.stars | 0,
+    slots: settings.lookSlots,
     onLook: setLook,
+    onSlots: (sl) => { settings.lookSlots = sl; saveSettings(); },
+    onCustomize: (on) => { showcase = on ? { t: 0 } : null; hero?.pose(on ? 'show' : null); if (!on) viewerHome(); },
     mode: matchMode,
     onMode: (k) => { matchMode = k; },
     onOnline() { goOnline(newRoomCode()); },
@@ -347,7 +402,8 @@ function openCharSelect() {
 function setLook(look) {
   settings.look = fixLook(look);
   saveSettings();
-  hero?.setOutfit(settings.look);
+  hero?.setOutfit(myLook());
+  portraitDirty = true;
 }
 const inLobby = () => !!(charSel?.isConnected && charSel.classList.contains('hm-inlobby') && !charSel.classList.contains('hm-out'));
 // When loading reached each stage (s since the page was opened), for the device test's report.
@@ -587,7 +643,12 @@ function makeSilhouette(model) {
   // as the solid pass draws without blending.)
   const mat = new THREE.MeshBasicMaterial({ color: SILHOUETTE.color, opacity: SILHOUETTE.opacity, depthWrite: false, depthFunc: THREE.GreaterDepth, fog: false,
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
-  mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  gl_FragColor.a = opacity;'); };
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  gl_FragColor.a = opacity;');
+    // (pulled a few cm towards the camera: the character's own clothes, hair and build, drawn a little outside
+    // the plain body, don't count as hiding it)
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  mvPosition.z += 0.05; gl_Position = projectionMatrix * mvPosition;');
+  };
   const list = [];
   model.traverse((o) => { if (o.isSkinnedMesh && o.material?.side !== THREE.BackSide) list.push(o); });
   for (const o of list) {
@@ -747,7 +808,7 @@ function updateFades(cam, head, chest, dt, on, feet) {
   fadeU.uAspect.value = camera.aspect;
   fadeU.uFeet.value = feet.y;
   hideUnseen(any, head, chest);
-  for (const [c, o] of silhouettes) c.visible = o.visible && on; // (not in the sight, nor the drop)
+  for (const [c, o] of silhouettes) { c.visible = o.visible && on; if (c.geometry !== o.geometry) c.geometry = o.geometry; } // (the look's limbs, far detail) // (not in the sight, nor the drop)
   if ((heroOrderT -= dt) < 0) { heroOrderT = 1; if (hero) { heroOrder(); heroRim(); } }
 }
 // While anything is faded, an enemy is drawn only if the player could see them: from the player's head or chest
@@ -1051,7 +1112,7 @@ Promise.all([
   loader.loadAsync('/models/zip.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
 ]).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips]) => {
-  joinVertices(body.scene); humanArm(body.scene);
+  joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
@@ -1075,11 +1136,11 @@ Promise.all([
     if (!loading.has(b)) {
       loading.add(b);
       // (Another body: the light textures, half the download; it's mostly a CPU soldier across the room.)
-      loader.loadAsync(b !== BODY ? `/models/${b}-lite.glb` : bodyUrl(b)).then((g) => { joinVertices(g.scene); humanArm(g.scene); templates.set(b, g.scene); bodyLoaded(); }, () => templates.set(b, templates.get(BODY)));
+      loader.loadAsync(b !== BODY ? `/models/${b}-lite.glb` : bodyUrl(b)).then((g) => { joinVertices(g.scene); templates.set(b, g.scene); bodyLoaded(); }, () => templates.set(b, templates.get(BODY)));
     }
     return null;
   };
-  hero = new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, pistol, quality: FULL ? 'high' : 'low', ...bodyLook(BODY, fixLook(settings.look)) });
+  hero = new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, pistol, quality: FULL ? 'high' : 'low', ...bodyLook(BODY, myLook()) });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
@@ -1288,9 +1349,10 @@ function setMode(m) {
   queueMicrotask(markPlaying);
   jetSound(0);
   if (!hero) return;
-  if (m === 'play' && mode !== 'play') { soloKills = 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
+  if (m === 'play' && mode !== 'play') { soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
   if (m !== 'play') { showScores(false); controlsCard(false); clearMark(); }
   mode = m;
+  hero.pose(m === 'play' ? null : showcase ? 'show' : null);
   document.body.classList.toggle('playing', m === 'play');
   setPaused(false);
   document.getElementById('playHud').classList.toggle('hidden', m !== 'play');
@@ -1351,6 +1413,35 @@ function viewerHome() {
   camera.position.set(p.x - Math.sin(ry) * d, portrait ? 1.9 : 1.8, p.z - Math.cos(ry) * d);
 }
 viewerHome();
+// Customize character: the camera comes round to the front of the character, close, and turns slowly round it;
+// drag to turn it yourself (the orbit), and it carries on turning a moment after you let go. The character
+// stands to the right of the panel (or above it, on a phone held upright).
+const SHOWCASE = { dist: 1.25, distTall: 1.9, aim: 0.6, eye: 0.68, side: 0.28, spin: 0.25, ease: 3, wait: 2.5 }; // (sizes: of the character's height)
+let showcase = null; // { t, yaw, held } while the panel is open
+function showcaseCam(dt) {
+  const c = showcase, p = hero.root.position, portrait = camera.aspect < 1;
+  if (hero.poseName !== 'show') hero.pose('show'); // (standing at ease, not in the fight guard)
+  if (c.yaw == null) { c.yaw = hero.root.rotation.y; c.held = 0; orbit.autoRotate = false; }
+  const H = Math.max(0.5, (hero.bones.Head?.getWorldPosition(_scV).y ?? p.y + 1.7) - p.y) * 1.08; // (to the top of the head)
+  c.t += dt;
+  c.held = orbit._dragging ? SHOWCASE.wait : Math.max(0, c.held - dt);
+  if (!c.held) c.yaw += SHOWCASE.spin * dt * Math.min(1, c.t / 2); // (turning slowly round it)
+  else c.yaw = Math.atan2(camera.position.x - orbit.target.x, camera.position.z - orbit.target.z);
+  const d = H * (portrait ? SHOWCASE.distTall : SHOWCASE.dist), side = portrait ? 0 : -SHOWCASE.side * H;
+  // (the character a little right of the middle: the look-at point a little to its left, as seen)
+  const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
+  const tx = p.x + rx * side, tz = p.z + rz * side, ty = p.y + H * (portrait ? 0.45 : SHOWCASE.aim);
+  const e = 1 - Math.exp(-SHOWCASE.ease * dt);
+  orbit.target.x += (tx - orbit.target.x) * e; orbit.target.y += (ty - orbit.target.y) * e; orbit.target.z += (tz - orbit.target.z) * e;
+  if (!c.held) {
+    const want = _scV.set(tx + Math.sin(c.yaw) * d, p.y + H * SHOWCASE.eye, tz + Math.cos(c.yaw) * d);
+    camera.position.lerp(want, e);
+  }
+  orbit.update();
+}
+const _scV = new THREE.Vector3();
+orbit.addEventListener('start', () => { orbit._dragging = true; });
+orbit.addEventListener('end', () => { orbit._dragging = false; });
 document.getElementById('playBtn').addEventListener('click', () => setMode('play'));
 // ---- pause menu -----------------------------------------------------------------------------
 // The pause button (top left, or Esc on desktop) stops the game. Exit needs a
@@ -1709,7 +1800,7 @@ const touch = createTouchControls(canvas, {
 const hudPro = createHudPro({
   THREE, settings,
   get camera() { return camera; }, get vitals() { return vitals; },
-  hero: () => hero, ctl: () => ctl, solids: () => solids, enemies: () => enemies,
+  hero: () => hero, ctl: () => ctl, solids: () => solids, enemies: () => enemies, portrait: () => portraitUrl,
   lootBoxes: () => lootBoxes, gearDrops: () => gearDrops, nadeKind: () => nadeKind,
   // (the clock and the line over it: an online match's time left; a round's time left and the score; a battle
   // royale's players left and the time till the zone closes in)
@@ -2686,6 +2777,7 @@ function startRound() {
 function endRound(winner) {
   roundBreak = true;
   if (winner === 'blue' || winner === 'red') round.score[winner]++;
+  if (winner === 'blue') earnStars(STARS.round);
   const res = matchResult(round.score, round.n);
   roundBanner(`ROUND ${round.n} · ${winner === 'none' ? 'DRAW' : winner === 'blue' ? 'BLUE WINS' : 'RED WINS'}`, `Blue ${round.score.blue} – ${round.score.red} Red`, winner);
   const n = round.n;
@@ -2747,6 +2839,7 @@ function endRoyale(all) {
   teamOver = true;
   document.body.classList.remove('outzone');
   const won = royale.place === 1;
+  if (won) { earnStars(STARS.match); hero.pose('cheer'); }
   const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, out: c.out })).sort((a, b) => b.kills - a.kills || (a.out ? 1 : 0) - (b.out ? 1 : 0));
   const title = won ? 'Winner! Last one standing' : `You finished #${royale.place} of ${ROYALE.players}`;
   const note = `${teamKills.get(meCb) ?? 0} kills`;
@@ -2754,7 +2847,7 @@ function endRoyale(all) {
     if (!teamOver || mode !== 'play') return;
     resetInput();
     document.exitPointerLock?.();
-    showResults({ title, note, rows, onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+    showResults({ title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
   }, won ? 1800 : 2200);
 }
 // The mode changed in Settings while playing.
@@ -2905,6 +2998,7 @@ function updateTeams(dt) {
 // The match is decided (winner: 'blue' | 'red' | 'draw'): the round score and everyone's kills over the match.
 function endTeamMatch(winner, all) {
   teamOver = true;
+  if (winner === 'blue') { earnStars(STARS.match); hero.pose('cheer'); }
   roundBreak = false;
   const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, team: c.team, out: false }))
     .sort((a, b) => b.kills - a.kills || (a.team === winner ? -1 : 0) - (b.team === winner ? -1 : 0));
@@ -2916,7 +3010,7 @@ function endTeamMatch(winner, all) {
     document.exitPointerLock?.();
     teamHudEl.classList.add('hidden');
     specEl.classList.add('hidden');
-    showResults({ title, note, rows, teams: TEAMS, onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+    showResults({ title, note, rows, teams: TEAMS, portrait: portraitUrl, reward: rewardCard(winner === 'blue'), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
   }, 1800);
 }
 // A CPU soldier's shot at another (a team match): rolled for a hit as at you; a hit takes 9-13 hp off it.
@@ -4307,7 +4401,9 @@ function endMatch({ title, note = '', rows }) {
   leaveOnline();
   setMode('viewer');
   document.getElementById('panel').classList.add('hidden');
-  showResults({ title, note, rows, onHome: goHome });
+  const won = !!rows[0]?.me && rows[0].kills > 0 && !(rows[1]?.kills === rows[0].kills);
+  if (won) earnStars(STARS.match);
+  showResults({ title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: goHome });
 }
 const winnerNote = (rows) => (rows[0]?.kills > 0 ? `${rows[0].name} wins with ${rows[0].kills} kill${rows[0].kills > 1 ? 's' : ''}` : 'Nobody scored a kill');
 // Leave (Settings, in a match): the table as it stands, then Home.
@@ -4783,7 +4879,9 @@ function tick(dt, render = true) {
     const ceil = mode === 'play';
     if (roomCeiling[0] && roomCeiling[0].visible !== ceil) for (const m of roomCeiling) m.visible = ceil;
     if (ctl) { const s = mode === 'play' ? ctl.sky : null, p = hero.root.position; _skyAt.set(p.x, p.y + 1, p.z); skyFx.update(dt, _skyAt, s?.vel ?? _skyV.set(0, -1, 0), s?.phase === 'fall' ? 0.35 + 0.65 * s.dive : 0, solids.groundAt(p.x, p.z, p.y)); }
+    if (portraitDirty && mode !== 'play' && (drawPortrait.wait = (drawPortrait.wait ?? 0.3) - dt) < 0) { drawPortrait.wait = 0.3; drawPortrait(); }
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
+    else if (showcase) showcaseCam(dt);
     else {
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
