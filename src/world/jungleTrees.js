@@ -248,3 +248,25 @@ export function jungleKinds() {
     return { name, trunk, feet, ps: [{ geo: bark.geo(), mat: barkMat }, { geo: leaves.geo(), mat: leafMat }] };
   });
 }
+
+// Surface roots: from each tree's foot, a few snaking roots running out over the ground, half sunk in it and
+// mossy where they go under. trees: [{ x, z, r (the trunk's radius at its foot), n (how many), len, seed }] in
+// game m; floorAt(x, z): the ground's height there. One geometry for them all (drawn only: walked over).
+export function surfaceRoots(trees, floorAt) {
+  const b = new B();
+  for (const t of trees) {
+    const r = seeded(t.seed), col = barkCol(r);
+    for (let i = 0; i < t.n; i++) {
+      const a0 = (i / t.n) * 6.28 + r() * 0.8, len = t.len * (0.6 + r() * 0.6), steps = 9, pts = [], rs = [];
+      let a = a0;
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps, d = t.r * 0.7 + len * u;
+        a += (r() - 0.5) * 0.25;
+        const x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d, rad = t.r * 0.42 * (1 - u * 0.8) + 0.03;
+        pts.push(V(x, floorAt(x, z) + rad * (0.55 - u * 0.5) + (u === 0 ? t.r * 0.25 : 0), z)); rs.push(rad);
+      }
+      tube(b, pts, rs, 6, (u, a2, p) => col(u, a2, V(0, 0.02 + (p.y - floorAt(p.x, p.z)) * 0.002, 0)).lerp(MOSS, 0.25 * u));
+    }
+  }
+  return b.geo();
+}

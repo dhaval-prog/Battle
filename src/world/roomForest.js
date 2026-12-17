@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { breathe } from '../breathe.js';
 import { LOD_VERT, LOD_VERT_SET, LOD_FRAG, LOD_CUT } from './cull.js';
-import { jungleKinds, undergrowthGeometry, jungleLeafTexture } from './jungleTrees.js';
+import { jungleKinds, undergrowthGeometry, jungleLeafTexture, surfaceRoots } from './jungleTrees.js';
 
 // The marked area (room metres): the room's whole front half, from the left sofa's front end round to the TV
 // unit's and the front right corner, and in towards the middle round the mountain (twice the first forest).
@@ -43,7 +43,7 @@ export const FOREST = {
   giant: [13, 19], tall: [14, 20], youngH: [3, 6], // heights, game m (the giants; the other kinds)
   wind: 0.018, grassWind: 0.12, // how far a top sways (in a model's own height)
   fadeNear: 4.5, // m: a tree nearer the camera than this dissolves
-  leaves: { high: 7000, medium: 4400, low: 2000 },
+  leaves: { high: 12000, medium: 7000, low: 3000 }, // fallen leaves
   ferns: { high: 1600, medium: 1000, low: 440 }, fernH: [0.9, 1.7], // beech ferns (game m tall)
   under: { high: 320, medium: 200, low: 90 }, underH: [1.3, 2.6], // big-leafed undergrowth (game m tall)
   gap: 0.3, youngGap: [0.18, 0.14], // room m between big trees; between a young one and a big / young one
@@ -69,6 +69,7 @@ const toSeg = (x, z, [ax, az], [bx, bz]) => {
 };
 const seeded = (s) => () => ((s = (s * 16807) % 2147483647) / 2147483647);
 const noise = (x, z) => Math.sin(x * 12.9 + Math.sin(z * 7.1) * 2) * 0.5 + Math.sin(z * 9.3 + Math.sin(x * 5.7) * 2) * 0.5;
+const edge = (x, z) => { let d = 9; for (let i = 0, j = AREA.length - 1; i < AREA.length; j = i++) d = Math.min(d, toSeg(x, z, AREA[i], AREA[j])); return d; };
 const clear = (x, z) => !KEEP_CLEAR.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r) && !inBox(x, z);
 
 // The colours (the palette the forest is painted in): redwood orange, peach light, lime and deep greens, teal
@@ -246,18 +247,28 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       root.add(m); treeMeshes.push(m); kinds[k].meshes.push(m);
     }
   });
+  // ---- surface roots snaking out from the big trees' feet (the giants' long and many) ----
+  {
+    const rootR = seeded(321), list = spots.filter((q) => !q.young && (q.kind === 0 || q.kind === 2 || quality !== 'low')).map((q, i) => {
+      const sc = q.h * q.w, giant = q.kind === 0;
+      return { x: q.x * K, z: q.z * K, r: (giant ? 0.04 : 0.018) * sc, n: giant ? 6 : 3, len: (giant ? 0.22 : 0.12) * sc * (0.8 + rootR() * 0.4), seed: 700 + i };
+    });
+    const m = new THREE.Mesh(surfaceRoots(list, floorAt), forestMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { amp: 0, fade: true, grade: true }));
+    m.receiveShadow = true; m.castShadow = quality === 'high'; m.name = 'forest_roots';
+    root.add(m);
+  }
   await breathe();
 
-  // ---- the forest floor: earth, needles and leaves under the trees, fading out over the tiles ----
+  // ---- the forest floor: the whole marked area (and round every tree) dark earth, moss and leaf litter, fading out over the tiles at its edge ----
   {
     const G = quality === 'low' ? 0.02 : 0.012, x0 = -2.4, x1 = 2.4, z0 = -0.35, z1 = 2.4, nx = Math.ceil((x1 - x0) / G) + 1, nz = Math.ceil((z1 - z0) / G) + 1;
     const pos = [], col = [], uv = [], idx = [], ok = [], c = new THREE.Color();
-    const earth = new THREE.Color(0x5a2c14), gold = new THREE.Color(0xa8562a), rust = new THREE.Color(0x8a4220), moss = new THREE.Color(0x2c5a2a), dry = new THREE.Color(0x7a3a1a); // (rusty redwood needles, moss)
+    const earth = new THREE.Color(0x3a3018), litter = new THREE.Color(0x5e5026), olive = new THREE.Color(0x4c5a24), moss = new THREE.Color(0x2e5424), deep = new THREE.Color(0x1e3418); // (dark earth, leaf litter, moss; deeper by the trunks)
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const x = x0 + i * G, z = z0 + j * G, [d, k] = nearTree(x, z), n = noise(x * 3, z * 3), n2 = noise(x * 11 + 3, z * 11), y = floor(x, z);
-      const a = 0.85 * Math.max(0, Math.min(1, (0.24 + 0.04 * n - d) / 0.1));
+      const a = Math.max(0.85 * Math.max(0, Math.min(1, (0.24 + 0.04 * n - d) / 0.1)), inArea(x, z) ? Math.min(1, (edge(x, z) + 0.02 * n) / 0.1) : 0);
       ok.push(a > 0.01 && y < 0.6 && x > -2.38 && x < 2.38 && z < 2.38 && !SOFA(x, z) && !inBox(x, z));
-      c.copy(earth).lerp(k === 0 ? gold : rust, 0.45 + 0.3 * n2).lerp(moss, Math.max(0, n) * 0.5).lerp(dry, Math.max(0, -n2) * 0.4);
+      c.copy(earth).lerp(litter, 0.4 + 0.35 * n2).lerp(olive, Math.max(0, -n) * 0.5).lerp(moss, Math.max(0, n) * 0.7).lerp(deep, Math.max(0, 0.6 - d / 0.12) * 0.6);
       pos.push(x * K, y + 0.05 + 0.04 * n, z * K); col.push(c.r, c.g, c.b, a); uv.push(x * K / 4, z * K / 4);
     }
     for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
@@ -297,18 +308,18 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   }
   await breathe();
 
-  // ---- fallen leaves round the trees: brown, olive and a few yellowing ----
+  // ---- fallen leaves over the whole floor (thicker round the trees): brown, olive and a few yellowing ----
   {
-    const n = FOREST.leaves[quality], list = [], tones = [0x6b4a24, 0x7c6a2a, 0x5a6a2c, 0x9a7a32, 0x4e3a1e].map((c) => new THREE.Color(c));
+    const n = FOREST.leaves[quality], list = [], tones = [0x4a3a1c, 0x56502a, 0x3e4a20, 0x6a5426, 0x35301a].map((c) => new THREE.Color(c));
     for (let t = 0; t < 60000 && list.length < n; t++) {
       const x = sx(rr()), z = sz(rr()), [d, k] = nearTree(x, z);
-      if (k < 0 || d > 0.16 * rr() + 0.02 || floor(x, z) > 0.6 || SOFA(x, z) || inBox(x, z)) continue;
+      if (k < 0 || (d > 0.16 * rr() + 0.02 && (!inArea(x, z) || rr() < 0.5)) || floor(x, z) > 0.6 || SOFA(x, z) || inBox(x, z)) continue;
       list.push([x, z]);
     }
-    const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.45, 0.45).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: jungleLeafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9 }), list.length);
+    const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.45, 0.45).rotateX(-Math.PI / 2), forestMaterial(new THREE.MeshStandardMaterial({ map: jungleLeafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9 }), { amp: 0, grade: true }), list.length);
     const E = new THREE.Euler();
     list.forEach(([x, z], i) => {
-      m.setMatrixAt(i, M.compose(P.set(x * K, floor(x, z) + 0.07 + rr() * 0.03, z * K), Q.setFromEuler(E.set((rr() - 0.5) * 0.4, rr() * 6.3, (rr() - 0.5) * 0.4)), S.setScalar(0.7 + rr() * 0.6)));
+      m.setMatrixAt(i, M.compose(P.set(x * K, floor(x, z) + 0.07 + rr() * 0.03, z * K), Q.setFromEuler(E.set((rr() - 0.5) * 0.4, rr() * 6.3, (rr() - 0.5) * 0.4)), S.set(0.35 + rr() * 0.3, 1, 0.5 + rr() * 0.4)));
       m.setColorAt(i, tones[Math.floor(rr() * tones.length)]);
     });
     m.receiveShadow = true; m.name = 'forest_leaves'; leafMesh = m;
@@ -499,7 +510,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   function onFloor(p) {
     const x = p.x / K, z = p.z / K;
     if (x < -2.4 || x > 2.4 || z < -0.35 || z > 2.4 || SOFA(x, z) || inBox(x, z) || p.y > floorAt(p.x, p.z) + 1) return false;
-    return nearTree(x, z)[0] < 0.2;
+    return nearTree(x, z)[0] < 0.2 || (inArea(x, z) && edge(x, z) > 0.05);
   }
   // What a foot comes down on here (null: not the forest's).
   const surfaceAt = (p) => (inGrass(p) > 0.5 ? 'grass' : onFloor(p) ? 'needles' : null);
