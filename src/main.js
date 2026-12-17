@@ -10,8 +10,6 @@ import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER } from './world/container.js';
 import { buildSnowPeaks } from './world/snowPeak.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
-import { createJungleAir } from './world/jungleAir.js';
-import { createJungleLife } from './world/jungleLife.js';
 import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
@@ -673,8 +671,6 @@ function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' 
 let heroOrderT = 0;
 let snowPeaks = null; // the snow peak and the rock cliff in the middle of the room (world/snowPeak.js)
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
-let jungleLife = null; // its falling leaves, pollen, butterflies and birds (world/jungleLife.js)
-let jungleAir = null; // its humid green-gold air, while the camera is among its trees (world/jungleAir.js)
 let scenery = null; // the static scenery's impostors and its culling, copy by copy on the GPU (world/scenery.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
 let collideMesh = null; // the furniture's collision boxes (12 faces each, in order: hullOf)
@@ -1033,8 +1029,6 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   try {
     roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
     roomFurniture.push(...roomForest.boxes);
-    jungleAir = createJungleAir({ scene, renderer, hemi: field.hemi, sun: field.sun, forest: roomForest, bloom: bloomPass });
-    jungleLife = createJungleLife({ scene, forest: roomForest, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX });
   } catch (e) { console.warn('room forest', e); }
   // Far off, the trees, ferns, rocks and the mountain's pines are drawn as impostors; what's out of the view or
   // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
@@ -4847,8 +4841,6 @@ function tick(dt, render = true) {
     footprints.update(dt);
     gearDrops?.spin(dt, camera); // (the guns on the ground turning and glowing)
     decor?.update(dt, camera, renderer);
-    jungleAir?.update(dt, camera, !scene.fog || scene.fog.near < 1e6); // (after the room's haze: off in the sky)
-    jungleLife?.update(dt, camera, !scene.fog || scene.fog.near < 1e6);
     if (scenery) { camera.updateMatrixWorld(); scenery.update(camera); } // (before it's drawn: which copies, near or far)
     snowPeaks?.update(dt, renderer);
     if (snowPeaks && hero) mountainFeel(dt);
