@@ -1,12 +1,11 @@
-// Customize character (on the home screen, ui/home.js): the cyborg made your own. Tabs: Presets (five ready-made
-// outfits, three saved looks of your own, Randomize), Hair, Face & body, Top, Bottoms, Shoes, Gear and Robot, each
-// with its rows of choices (player/lookData.js FIELDS): named options as chips, colours as swatches with a full
-// colour picker after them. Choices earned with stars show a lock and how many it takes. Every change calls
+// Customize character (on the home screen, ui/home.js): the original cyborg, only its robot parts chosen. Tabs: My
+// looks (three saved looks of your own, Randomize) and Robot, with its rows of choices (player/lookData.js FIELDS):
+// named options as chips (a colour field would show swatches with a full colour picker after them). Choices earned with stars show a lock and how many it takes. Every change calls
 // onLook(look) (the game dresses the player at once and saves it).
 //
 //   customize(el, { look, stars, slots, onLook(look), onSlots(slots) }) -> { open(on), get open, set(look) }
 //   (slots: 3 saved looks or nulls.) The panel is el's.
-import { FIELDS, TABS, PRESETS, fixLook, randomLook, presetLook, option } from '../player/lookData.js';
+import { FIELDS, TABS, fixLook, randomLook, option } from '../player/lookData.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -26,10 +25,9 @@ export function customize(el, { look, stars = 0, slots = [null, null, null], onL
     }).join('')}</div></div>`;
   };
   el.innerHTML = `
-    <div class="hm-ctabs" role="tablist">${[{ key: 'presets', name: 'Presets' }, ...TABS].map((t) => `<button type="button" role="tab" data-tab="${t.key}">${t.name}</button>`).join('')}</div>
+    <div class="hm-ctabs" role="tablist">${[{ key: 'presets', name: 'My looks' }, ...TABS].map((t) => `<button type="button" role="tab" data-tab="${t.key}">${t.name}</button>`).join('')}</div>
     <div class="hm-cbody">
       <div class="hm-cpane" data-pane="presets">
-        <div class="hm-cpart"><span>Outfits</span><div class="hm-chips">${PRESETS.map((p) => `<button type="button" data-preset="${p.key}">${p.name}</button>`).join('')}</div></div>
         <div class="hm-cpart"><span>My looks</span><div class="hm-slots">${[0, 1, 2].map((i) => `<div class="hm-slot" data-slot="${i}"><b>Look ${i + 1}</b><small></small><button type="button" data-load="${i}">Wear</button><button type="button" data-save="${i}">Save</button></div>`).join('')}</div></div>
         <p class="hm-stars">★ <b>${stars}</b> stars: win rounds (1★) and matches (3★) to unlock more.</p>
       </div>
@@ -40,7 +38,6 @@ export function customize(el, { look, stars = 0, slots = [null, null, null], onL
   const change = (l) => { look = fixLook(l); render(); onLook?.(look); };
   $$('button[data-k]').forEach((b) => b.addEventListener('click', () => { if (!b.disabled) change({ ...look, [b.dataset.k]: b.dataset.v }); }));
   $$('input[data-k]').forEach((inp) => inp.addEventListener('input', () => change({ ...look, [inp.dataset.k]: inp.value })));
-  $$('[data-preset]').forEach((b) => b.addEventListener('click', () => change(presetLook(b.dataset.preset))));
   $$('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; render(); }));
   $$('[data-save]').forEach((b) => b.addEventListener('click', () => { slots[+b.dataset.save] = { ...look }; onSlots?.(slots); render(); }));
   $$('[data-load]').forEach((b) => b.addEventListener('click', () => { const s = slots[+b.dataset.load]; if (s) change(s); }));
@@ -53,7 +50,7 @@ export function customize(el, { look, stars = 0, slots = [null, null, null], onL
     $$('input[data-k]').forEach((inp) => { inp.value = look[inp.dataset.k]; inp.parentElement.classList.toggle('on', !FIELDS.find((f) => f.key === inp.dataset.k).options.includes(look[inp.dataset.k])); inp.parentElement.style.background = look[inp.dataset.k]; });
     $$('[data-slot]').forEach((s) => {
       const l = slots[+s.dataset.slot];
-      s.querySelector('small').textContent = l ? `${option('hair', l.hair).name} · ${option('top', l.top).name} · ${option('bottom', l.bottom).name}` : 'Empty';
+      s.querySelector('small').textContent = l ? `${option('robot', l.robot).name} · ${option('finish', l.finish).name}` : 'Empty';
       s.querySelector('[data-load]').disabled = !l;
     });
   }

@@ -139,7 +139,7 @@ if (VLOW) { Object.assign(DETAIL, { low: 0, mid: 6, far: 14, outline: 0, shadow:
 document.body.classList.toggle('litefx', matchMedia('(pointer: coarse)').matches || GFX !== 'high');
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
 // The player's body: the cyborg, made your own on the home screen's Customize character (player/look.js: robot or
-// human limbs, hair, face, clothes, gear; saved as settings.look; the CPU soldiers get looks at random). It plays the
+// human limbs and their finish; otherwise always the original; saved as settings.look; the CPU soldiers get looks at random). It plays the
 // soldier's animations (tools/pack-character.mjs: public/models/soldier.glb is loaded for its clips only; its body is
 // never shown). The CPU soldiers wear the player's body; online, each player is seen in the body they picked.
 const BODY = BODIES[0];
