@@ -18,7 +18,7 @@
 //    a jump, a climb or a fall can (climbs aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { findHole, BLAST } from '../../src/world/blastHole.js';
-import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
@@ -50,7 +50,7 @@ export class Room {
   }
 
   // A new player: { player, welcome } or null if the room is full.
-  join(name = '', body = '', mode = '') {
+  join(name = '', body = '', mode = '', look = '') {
     if (this.players.size >= MAX_PLAYERS) return null;
     const used = new Set([...this.players.values()].map((p) => p.num));
     let num = 1;
@@ -59,7 +59,7 @@ export class Room {
     const clean = String(name).replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 16);
     const [x, z] = this.spawnPoint();
     const p = {
-      id, num, name: clean || `Player ${num}`, body: BODIES.includes(body) ? body : BODIES[0], kills: 0,
+      id, num, name: clean || `Player ${num}`, body: BODIES.includes(body) ? body : BODIES[0], look: cleanLook(look), kills: 0,
       pos: [x, 0, z], f: 0, pi: 0, c: 'idle', u: null, k: POSTURE.stand, a: 0, g: 'tommy', hm: null, ar: null,
       hp: MAX_HP, alive: true, diedAt: 0, rtt: 100,
       last: this.now(), // when its position was last accepted
@@ -74,7 +74,7 @@ export class Room {
     if (!this.mode) this.mode = MODES[mode] ? mode : 'time';
     if (this.owner == null) this.owner = id;
     if (this.match) p.drop = this.now() + DROP_MS;
-    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills]), holes: this.holes } };
+    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills, q.look]), holes: this.holes } };
   }
 
   // The match as the players are told it: { mode, in, left } (ms from now) and its start and end on the server's

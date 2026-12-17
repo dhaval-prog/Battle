@@ -45,7 +45,7 @@ export class RoomObject {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     server.accept();
-    const joined = this.room.join(url.searchParams.get('name') || '', url.searchParams.get('body') || '', url.searchParams.get('mode') || '');
+    const joined = this.room.join(url.searchParams.get('name') || '', url.searchParams.get('body') || '', url.searchParams.get('mode') || '', url.searchParams.get('look') || '');
     if (!joined) {
       server.send(JSON.stringify({ t: 'full' }));
       server.close(1013, 'room full');
@@ -56,7 +56,7 @@ export class RoomObject {
     this.sockets.set(id, server);
     // (map: the fingerprint of the server's map, for the game to compare with its own.)
     this.send(server, { ...welcome, room: url.pathname.split('/').pop().toUpperCase(), map: theMap().hash });
-    this.broadcast({ t: 'join', id, name: player.name, body: player.body }, id);
+    this.broadcast({ t: 'join', id, name: player.name, body: player.body, look: player.look }, id);
     server.addEventListener('message', (e) => {
       if (typeof e.data !== 'string' || e.data.length > MAX_MSG) return;
       let msg;

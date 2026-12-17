@@ -38,7 +38,9 @@
 
 export const MAX_PLAYERS = 20;
 // The bodies a player can play as (the character screen); each player's goes with their join, so the others see it.
-export const BODIES = ['cyborg', 'sayan', 'nini'];
+export const BODIES = ['cyborg'];
+// Each player's look (player/look.js packLook): kept to letters, digits and dots, and short.
+export const cleanLook = (s) => String(s ?? '').replace(/[^a-z0-9.]/gi, '').slice(0, 60);
 // Match types (the lobby's Match Type; the room takes its first player's). Only 'time' is playable yet: a match
 // of `ms`, started by the room's owner (who made it) pressing Ready with at least MIN_START players in; whoever
 // has the most kills wins. It also ends when only one player is left.

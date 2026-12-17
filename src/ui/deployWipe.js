@@ -3,7 +3,7 @@ import './deployWipe.css';
 // "DEPLOYING" title card while the match is got ready, then the wipe carries on off to the left and the game
 // shows behind it.
 //   deployWipe({ sub, covered(), ready() }) → the overlay (removed by itself at the end)
-//   sub: the line under the title (e.g. "SAYAN · THE ROOM · SOLO")
+//   sub: the line under the title (e.g. "CYBORG · THE ROOM · SOLO")
 //   covered(): called once the screen is covered (start the match then: its first frames are hidden)
 //   ready(): true once the game can be shown (polled; the card is held up until then, and at least WIPE.hold)
 export const WIPE = { in: 320, hold: 650, out: 420, max: 15000 }; // ms

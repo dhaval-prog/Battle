@@ -58,7 +58,7 @@ export function loadGear(loader, id) {
   return models.get(id);
 }
 
-// What a character (player/character.js; charId: its body, 'cyborg' | 'sayan' | 'nini' | 'soldier') wears, and putting it on.
+// What a character (player/character.js; charId: its body, 'cyborg' | 'soldier') wears, and putting it on.
 export function createWearer(character, charId) {
   const worn = { helmet: null, armor: null, jetpack: null }; // { id, mesh }
   const heads = (character._headMeshes ?? []).slice(); // the head's own meshes (face, eyes, hair)

@@ -9,6 +9,7 @@ import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8 } from '../world
 import { heldPose } from '../weapons/heldPose.js';
 import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
+import { dressUp } from './look.js';
 import { cartoon } from './cartoon.js';
 import { dualQuatSkinning } from './dqskin.js';
 import { buildRifle } from './rifle.js';
@@ -261,7 +262,7 @@ export class Character {
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
   // opts.style: 'cartoon' (player/cartoon.js), 'outline' (the model's own look with the thin outline) or 'real';
   // opts.sharedFlash: the muzzle flash lights the room with one of the lights shared by all (fx/flashlights.js), not its own.
-  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, sharedFlash = false } = {}) {
+  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, outfit = null, sharedFlash = false } = {}) {
     this.sharedFlash = sharedFlash;
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
@@ -384,6 +385,8 @@ export class Character {
     if (style === 'cartoon' || style === 'outline') cartoon(this.root, { cel: style === 'cartoon' });
     if (style === 'cartoon' || style === 'outline') this.cartoonGun = (g) => cartoon(g, { cel: style === 'cartoon', keep: /^glow/ });
     if (pants) tintPants(this.root, pants); // (opts.pants: player/pants.js)
+    // opts.outfit: the look made on the home screen (player/look.js): hairstyle, its colour, the top and the bottoms.
+    this.outfit = outfit ? dressUp(this.root, outfit) : null;
     // Hair, lashes and other cut-out cards: soft edges instead of stair-steps (where the picture is
     // smoothed with several samples a pixel, which is most of the time; elsewhere it changes nothing).
     this.root.traverse((o) => {
@@ -1586,6 +1589,13 @@ export class Character {
     if (this._fp === on) return;
     this._fp = on;
     for (const m of this._headMeshes ?? []) m.visible = !on;
+    if (this.outfit) { this.outfit.hidden = on; if (this.outfit.hair) this.outfit.hair.visible = !on; }
+  }
+
+  // A new look (the home screen's Customize): clothes and hair change in place.
+  setOutfit(look) {
+    if (!this.outfit) return;
+    this.outfit.set(look);
   }
 
   // Red dot on top of the gun's receiver (its "rail" mark).

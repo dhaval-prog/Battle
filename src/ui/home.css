@@ -48,6 +48,17 @@
 #home .hm-list button small { font-size: 12px; opacity: .6; }
 #home .hm-list button.on { background: #d9c98f; color: #1b1b12; }
 #home .hm-list button.on small { opacity: .75; }
+/* Customize character: rows of chips (hairstyle, top, bottoms) and colour swatches; scrolls if the screen is short. */
+#home .hm-cust { gap: 10px; padding: 10px 12px 12px; max-height: min(70vh, 560px); overflow-y: auto; }
+#home .hm-cpart > span { display: block; margin-bottom: 5px; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; opacity: .65; }
+#home .hm-chips, #home .hm-sw { display: flex; flex-wrap: wrap; gap: 5px; }
+#home .hm-cust .hm-chips button { padding: 7px 10px; font-size: 13px; background: rgba(255,255,255,.08); }
+#home .hm-cust .hm-chips button.on { background: #d9c98f; color: #1b1b12; font-weight: 600; }
+#home .hm-cust .hm-sw button { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); }
+#home .hm-cust .hm-sw button.on { border-color: #d9c98f; box-shadow: 0 0 0 2px #d9c98f; }
+#home .hm-crow { display: flex; gap: 8px; }
+#home .hm-cust .hm-crow .hm-b { flex: 1; justify-content: center; text-align: center; padding: 10px; background: rgba(255,255,255,.12); font-size: 15px; }
+#home .hm-cust .hm-crow .hm-deploy { background: #d9c98f; color: #1b1b12; }
 
 /* The online lobby. */
 #home .hm-lobby { display: flex; flex-direction: column; gap: 10px; }
