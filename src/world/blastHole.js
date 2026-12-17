@@ -82,7 +82,7 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 // How far along d from o to where the furniture ends (a face of it met from inside: its outward normal along
 // d), passing faces of its other parts it goes into on the way (they overlap); Infinity if it isn't met
 // within max, or something else (a wall, the floor) is first.
-function outOf(solids, o, d, max) {
+export function outOf(solids, o, d, max) {
   _o.copy(o);
   let went = 0;
   for (let i = 0; i < 6 && went < max; i++) {

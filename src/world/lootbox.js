@@ -162,6 +162,17 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
       }
       return Promise.all(ready);
     },
+    // A fallen soldier's box (main.js FALLEN): what it carried, `ids` in slot order (two guns, null for none, then
+    // the rest), already opening, so it's seen at once and anyone can walk up and take from it.
+    drop(x, z, y, ids, yaw = Math.random() * Math.PI * 2) {
+      const { group, lid } = makeCrate(loader);
+      const b = { pos: new THREE.Vector3(x, y, z), yaw, group, lid, open: 0, opened: true, fallen: true, contents: ids.slice(0, SLOTS.length).map((id) => ({ id, it: null, taken: !id })) };
+      group.position.copy(b.pos); group.rotation.y = yaw;
+      scene.add(group);
+      boxes.push(b);
+      fill(b);
+      return b;
+    },
     // Has the renderer compile the shaders of what's in the boxes now (shown for that moment), not as a lid opens.
     warm(renderer, camera) {
       const shown = [];
@@ -171,6 +182,8 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
       catch (e) { console.warn('loot warm', e); }
       for (const o of shown) o.visible = false;
     },
+    // Takes away the fallen soldiers' boxes (a new round).
+    clearFallen() { for (let i = boxes.length - 1; i >= 0; i--) { const b = boxes[i]; if (!b.fallen) continue; scene.remove(b.group); for (const c of b.contents) if (c.it) gearDrops.take(c.it); boxes.splice(i, 1); } },
     clear() { for (const b of boxes) { scene.remove(b.group); for (const c of b.contents) if (c.it) gearDrops.take(c.it); } boxes.length = 0; },
     // people: [{ pos }] (whoever can open a box: alive, on the ground).
     update(dt, people) {
@@ -189,7 +202,7 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
     // What's left in a box: { tommy, pistol, grenades, smokes, bandages } (counts).
     stock(b) {
       const s = { tommy: 0, pistol: 0, grenades: 0, smokes: 0, bandages: 0 };
-      for (const c of b.contents) if (left(c)) s[c.id]++;
+      for (const c of b.contents) if (left(c)) s[c.id] = (s[c.id] ?? 0) + 1;
       return s;
     },
     // A CPU soldier takes one of `id` out of the box: true if there was one.

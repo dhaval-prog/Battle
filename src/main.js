@@ -14,6 +14,7 @@ import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
 import { BlastMarks } from './fx/blastMarks.js';
+import { BLAST_DIRS } from './world/blastHole.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
@@ -1243,6 +1244,7 @@ Promise.all([
   grenades.onExplode = (at, by = null) => {
     if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
+    iceBlast(at);
     blastHurt(at, by, 'grenade');
   };
 
@@ -2183,7 +2185,7 @@ function blowUpInHand() {
   vitals.grenades = Math.max(0, vitals.grenades - 1);
   effects.explode(at, camera);
   if (online) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (those near it are hurt too)
-  blastMarks.blast(at);
+  blastMarks.blast(at); iceBlast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
 
@@ -2281,6 +2283,53 @@ function jetSmoke(pack, dt) {
   jet.was = on;
 }
 const jetBtn = document.querySelector('[data-act="jet"]'), jetRing = jetBtn.querySelector('.ring .fuel');
+// A soldier down (you or a CPU one, offline): once the fall has played (FALLEN.smoke s) the body goes up in a puff
+// of grey smoke and is gone FALLEN.vanish s into it, and in its place a box (world/lootbox.js drop) holding what
+// it carried: its guns, grenades and med injects, there for anyone to take. Back in the game (a respawn, the next
+// round), the body shows again.
+const FALLEN = { smoke: 1.7, vanish: 0.45, puffs: 16 };
+const fallenOf = new Map(); // soldier -> { t, smoked, gone }
+function fallenPuff(at) {
+  for (let i = 0; i < FALLEN.puffs; i++) {
+    const a = Math.random() * Math.PI * 2, r = rand(0, 0.5), sp = rand(0.4, 1.4);
+    effects.smoke.spawn({
+      pos: new THREE.Vector3(at.x + Math.cos(a) * r, at.y + rand(0.1, 0.9), at.z + Math.sin(a) * r),
+      vel: new THREE.Vector3(Math.cos(a) * sp, rand(0.6, 1.8), Math.sin(a) * sp),
+      drag: 2, gravity: -0.15, size: rand(0.5, 0.8), size1: rand(1.6, 2.4), grow: 0.5, life: rand(1.4, 2.2),
+      frame0: 4, frame1: 56, color: [1.5, 1.5, 1.52], color1: [1.8, 1.8, 1.82], alpha: rand(0.6, 0.8), fadeIn: 0.05, fadeOut: 0.6,
+      wind: 0.4, spin: rand(-0.7, 0.7), delay: i * 0.012,
+    });
+  }
+}
+// What a soldier leaves in its box, in the box's slot order: two guns (null: none), then grenades, smokes, med injects.
+function fallenKit(who) {
+  if (who === hero) {
+    const g = inv.s.filter((k) => k && GUNS[k]);
+    return [g[0] ?? null, g[1] ?? null, vitals.grenades > 0 ? 'grenades' : null, vitals.smokes > 0 ? 'smokes' : null, vitals.bandages > 0 ? 'bandages' : null];
+  }
+  const g = who.armed ? who.c.rifle?.userData.gun ?? 'tommy' : null;
+  return [GUNS[g] ? g : g && 'tommy', null, who.bag?.grenades > 0 ? 'grenades' : null, null, who.bag?.bandages > 0 ? 'bandages' : null];
+}
+function fallen(dt) {
+  if (!hero || !ctl) return;
+  const people = [[hero, ctl, hero.root], ...enemies.map((e) => [e, e.ctl, e.root])];
+  for (const [who, c, root] of people) {
+    let f = fallenOf.get(who);
+    if (!c.dead) {
+      if (f) { fallenOf.delete(who); if (f.gone && !c.sky) root.visible = true; }
+      continue;
+    }
+    if (!f) fallenOf.set(who, (f = { t: 0, smoked: false, gone: false }));
+    f.t += dt;
+    if (!f.smoked && f.t > FALLEN.smoke) { f.smoked = true; fallenPuff(root.position); }
+    if (!f.gone && f.t > FALLEN.smoke + FALLEN.vanish) {
+      f.gone = true;
+      root.visible = false;
+      const p = root.position, kit = fallenKit(who);
+      if (lootBoxes && kit.some(Boolean)) lootBoxes.drop(p.x, p.z, solids.groundAt(p.x, p.z, p.y + 1), kit, root.rotation.y + Math.PI / 2);
+    }
+  }
+}
 const HEAL_TIME = HEAL.time; // s to take out an injector and inject (character.js _updateInject)
 const HEAL_HP = HEAL.hp;
 const deathEl = document.getElementById('death');
@@ -2497,9 +2546,12 @@ function enemyShot(e, from, dir) {
     _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
+  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1, iceT = t < 300 && snowPeaks?.isIce(solids.lastId) ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
+  if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
+  if (at && !hit && t === iceT) iceShot(at, _eDir, 1);
   const onMe = hit && t > dist - 0.7;
   if (onMe) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
@@ -2658,6 +2710,7 @@ function startRound() {
   round.t = ROUNDS.time;
   backIn();
   feedEl.replaceChildren();
+  lootBoxes?.clearFallen(); // (the last round's fallen: their boxes go)
   placeAt([SPAWN.x, SPAWN.z]);
   sense.reset();
   setupBots();
@@ -2922,9 +2975,12 @@ function botShot(e, from, dir) {
     _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
+  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1, iceT = t < 300 && snowPeaks?.isIce(solids.lastId) ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
+  if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
+  if (at && !hit && t === iceT) iceShot(at, _eDir, 1);
   const onIt = hit && t > dist - 0.7 && !foe.dead;
   if (onIt) {
     at = foe.chest(_eHit);
@@ -3093,6 +3149,7 @@ function emptyHanded() {
   footprints.clear();
   gunAnim?.clear();
   blastMarks.clear(); // (the furniture as new for the next match)
+  snowPeaks?.restore?.(); iceWear.length = 0; // (and the ice mountain)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
   hud.reset();
@@ -3894,6 +3951,7 @@ function updatePlay(dt) {
   const swapTo = GUN_NAME[hero.backGun?.userData.gun] ?? 'Thompson';
   if (swapLbl && swapLbl.textContent !== swapTo) swapLbl.textContent = swapTo;
   gearDrops?.update(vitals.hp <= 0);
+  if (!online) fallen(dt);
   if (lootBoxes) { // (opened by whoever walks up: you, a CPU soldier)
     boxPeople.length = 0;
     if (!ctl.dead && !ctl.sky) boxPeople.push({ pos: hero.root.position });
@@ -4036,6 +4094,52 @@ const _aimDir = new THREE.Vector3(), _eyeDir = new THREE.Vector3(), shotFrom = n
 // A shot whose muzzle is blocked short of the crosshair's point (by more than slack m, the point over min m off)
 // goes from the eye instead (if the eye is within reach m of the player, so the server takes it).
 const SHOT_FROM_EYE = { min: 1, slack: 0.6, reach: 2 };
+// The ice mountain knocked about (offline; world/snowPeak.js dent): rounds wear it where they hit, and every
+// `need` near the same spot knock a crater into it (r m across, depth m deep); a grenade's blast within `reach` m
+// of it knocks a bigger one (blast: r, depth at the closest), with a burst of snow and ice either way.
+const ICE_BREAK = { need: 3, near: 1.2, r: 2, depth: 1.3, reach: 5, blast: [3.6, 3], keep: 30 };
+const iceWear = [];
+function iceShot(at, dir, power) {
+  if (online || mode !== 'play' || !snowPeaks?.dent) return;
+  let w = iceWear.find((x) => x.p.distanceTo(at) < ICE_BREAK.near);
+  if (!w) { w = { p: at.clone(), n: 0 }; iceWear.push(w); if (iceWear.length > ICE_BREAK.keep) iceWear.shift(); }
+  w.n += power;
+  if (w.n < ICE_BREAK.need) return;
+  iceWear.splice(iceWear.indexOf(w), 1);
+  iceBreak(at, dir, ICE_BREAK.r, ICE_BREAK.depth);
+}
+function iceBreak(at, dir, r, depth) {
+  if (!snowPeaks.dent(at, dir, r, depth)) return;
+  for (let i = 0; i < 14; i++) {
+    effects.smoke.spawn({
+      pos: at.clone().add(new THREE.Vector3(rand(-0.4, 0.4) * r, rand(-0.2, 0.4) * r, rand(-0.4, 0.4) * r)),
+      vel: dir.clone().multiplyScalar(-rand(1, 3)).add(new THREE.Vector3(rand(-1.2, 1.2), rand(0.3, 1.8), rand(-1.2, 1.2))),
+      drag: 2.2, gravity: 0.25, size: rand(0.3, 0.6) * r, size1: rand(1, 1.6) * r, grow: 0.5, life: rand(1, 1.8),
+      frame0: 4, frame1: 56, color: [1.9, 1.95, 2], color1: [2, 2, 2], alpha: rand(0.5, 0.75), fadeIn: 0.04, fadeOut: 0.6, wind: 0.4, spin: rand(-0.8, 0.8),
+    });
+  }
+  const n = dir.clone().negate();
+  for (let i = 0; i < 6; i++) gunFx.impacts.hit(at.clone().add(new THREE.Vector3(rand(-0.3, 0.3) * r, rand(-0.3, 0.3) * r, rand(-0.3, 0.3) * r)), n, 'wall', null, false);
+  play('creak', { volume: 1, rate: 1.5, pos: at, camera, wet: 0.2 });
+}
+// A grenade (or rocket) went off at `at`: the ice mountain near it knocked in (the nearest of its faces round it).
+function iceBlast(at) {
+  if (online || !snowPeaks?.dent) return;
+  let best = Infinity, bd = null;
+  for (const d of BLAST_DIRS) {
+    const t = solids.ray(at, d, ICE_BREAK.reach, 'solid');
+    if (t < best && snowPeaks.isIce(solids.lastId)) { best = t; bd = d; }
+  }
+  if (!bd) return;
+  const k = 1 - best / ICE_BREAK.reach, [r, depth] = ICE_BREAK.blast;
+  iceBreak(at.clone().addScaledVector(bd, best), bd, r * (0.6 + 0.4 * k), depth * (0.4 + 0.6 * k));
+}
+// A round into the furniture (offline): it wears there, and enough of them break that part out (fx/blastMarks.js
+// bullet, BULLET_BREAK: the hole cut through the meshes and the collision, the bits flying off), with a crack.
+function shotBreak(at, dir, power) {
+  if (online || mode !== 'play') return;
+  if (blastMarks.bullet(at, dir, power)) play('creak', { volume: 0.9, rate: 0.7, pos: at, camera, wet: 0.2 });
+}
 // One round (or one pellet k of n) along the aim, thrown off it by up to `spread`.
 // Returns { head, kill } when it hits someone (offline; online the server says so).
 function shootRound(G, spread, k, n) {
@@ -4046,6 +4150,8 @@ function shootRound(G, spread, k, n) {
   shotDir.z += rand(-spread, spread);
   shotDir.normalize();
   let hit = null, t = solids.ray(shotFrom, shotDir, range, 'shot'); // walls first, then the ground
+  const furnT = t < range && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1; // (into the furniture: it wears, and breaks out)
+  const iceT = t < range && snowPeaks?.isIce(solids.lastId) ? t : -1; // (into the ice mountain: it's knocked in)
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(shotFrom).addScaledVector(shotDir, g.t), shotDir); // through the glass
   if (shotDir.y < -1e-3) t = Math.min(t, -shotFrom.y / shotDir.y);
   { const ice = snowPeaks?.shoot(shotFrom, shotDir, t); if (ice) play('creak', { volume: 0.7, rate: 1.3, pos: ice, camera, wet: 0.2 }); } // (an icicle in the way: it snaps and falls)
@@ -4055,6 +4161,8 @@ function shootRound(G, spread, k, n) {
   for (const e of enemies) { if (!hurtsMate(e)) continue; const h = e.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
   for (const r of remotes.values()) { const h = r.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
   if (t < range) hit = shotHit.copy(shotFrom).addScaledVector(shotDir, t);
+  if (!online && !eh && hit && t === furnT) shotBreak(hit, shotDir, gunInHands === 'sniper' ? 3 : 1);
+  if (!online && !eh && hit && t === iceT) iceShot(hit, shotDir, gunInHands === 'sniper' ? 3 : 1);
   // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
   let onLand = null, out = null;
   if (!online && eh) {
@@ -4107,7 +4215,7 @@ function rocketBlast(at, by = null) {
   const near = at.distanceTo(hero.root.position);
   effects.shake = Math.max(effects.shake, near < 25 ? 0.06 * (1 - near / 25) + 0.01 : 0);
   if (online && !by) { roundCm(at); online.send({ t: 'rocket', at: at.toArray() }); blastMarks.blast(at); return; }
-  blastMarks.blast(at);
+  blastMarks.blast(at); iceBlast(at);
   blastHurt(at, by, 'rocket');
 }
 
@@ -4796,4 +4904,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { projectiles, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { projectiles, get snowPeaks() { return snowPeaks; }, iceShot, iceBlast, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

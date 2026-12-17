@@ -568,7 +568,7 @@ export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'hi
     m.castShadow = shadow; m.receiveShadow = true; root.add(m); return m;
   };
   const norm = (g) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color', 'snow'].includes(k)) g.deleteAttribute(k); if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]); return g; };
-  mesh(drawn.map(norm), rockMat);
+  const rockMesh = mesh(drawn.map(norm), rockMat); rockMesh.name = 'snow_rock';
   const driftMesh = mesh(drifts.map(norm), driftMat, false); driftMesh.renderOrder = 1; driftMesh.name = 'snow_drifts';
   const plain = (g, keep = []) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', ...keep].includes(k)) g.deleteAttribute(k); return g.index ? g.toNonIndexed() : g; };
   pines.forEach((gs, i) => { const draw = gs.filter((g) => !g.userData.live); if (draw.length) mesh(draw.map((g) => plain(g, i === 0 ? ['color'] : [])), pineMats[i]); }); // (the dead pines)
@@ -648,7 +648,34 @@ export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'hi
     falling.push({ c, m, v: 0 });
     return c.at.clone();
   }
-  const api = { root, boxes, spots, update: null, zip, icicles, onIcicle: null };
+  const api = { root, boxes, spots, update: null, zip, icicles, onIcicle: null, solid };
+
+  // ---- knocked about: a crater pushed into the snow and rock (shots, grenades: main.js ICE_BREAK) ----
+  // c: where (world), dir: the way in, r: how wide, depth: how deep at the middle. The drawn shape and what
+  // stops you (Solids.dent) both. restore(): as new (a new match; the collision's put back by solids.uncarve).
+  const rockGeo = rockMesh.geometry, rockPos = rockGeo.attributes.position;
+  let rockOrig = null;
+  api.dent = (c, dir, r, depth) => {
+    const range = solids.ranges.get(solid);
+    if (!range || !solids.dent(range, c, r, depth, dir)) return false;
+    rockOrig ??= rockPos.array.slice();
+    const a = rockPos.array, r2 = r * r;
+    for (let i = 0; i < a.length; i += 3) {
+      const dx = a[i] - c.x, dy = a[i + 1] - c.y, dz = a[i + 2] - c.z, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= r2) continue;
+      const f = (1 - d2 / r2) ** 2 * depth;
+      a[i] += dir.x * f; a[i + 1] += dir.y * f; a[i + 2] += dir.z * f;
+    }
+    rockPos.needsUpdate = true;
+    rockGeo.computeVertexNormals();
+    return true;
+  };
+  api.isIce = (id) => solids.inRange(id, solids.ranges.get(solid));
+  api.restore = () => {
+    if (!rockOrig) return;
+    rockPos.array.set(rockOrig); rockOrig = null;
+    rockPos.needsUpdate = true; rockGeo.computeVertexNormals();
+  };
 
   // ---- what's underfoot (main.js: the footstep's sound, the snow's prints, the slower going on the slopes) ----
   const DR = drifts.map((g) => g.userData.drift);

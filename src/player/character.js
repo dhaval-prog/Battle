@@ -2134,8 +2134,10 @@ export class Character {
     this._freeArms = damp(this._freeArms ?? 0, FREE_ARMS.has(this.currentName) || this.prone || this.rollPose || (this.armsRun && this.currentName === ARMS_RUN.legs) ? 1 : 0, 8, dt);
     k *= 1 - this._freeArms;
     if (this.handsBusy || k < 0.005) return;
-    this._crouchArms = damp(this._crouchArms ?? 0, /crouch/.test(this.currentName ?? '') ? 1 : 0, 8, dt);
-    this._guardArms = damp(this._guardArms ?? 0, (this.currentName === 'idle' || this.currentName === 'idle_crouching') && !this.prone ? 1 : 0, GUARD.in, dt);
+    // (crouched still, a side step turning on the spot included: the guard as standing, never the hands on the knees)
+    const still = this.currentName === 'idle' || this.currentName === 'idle_crouching' || (this.stillCrouch && /crouch/.test(this.currentName ?? ''));
+    this._crouchArms = damp(this._crouchArms ?? 0, /crouch/.test(this.currentName ?? '') && !still ? 1 : 0, 8, dt);
+    this._guardArms = damp(this._guardArms ?? 0, still && !this.prone ? 1 : 0, GUARD.in, dt);
     this._hangArms(k);
   }
   // Empty hands at rest: each arm hangs from its shoulder (straight down, whatever the spine does), a little
