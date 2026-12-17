@@ -3,6 +3,8 @@
 // fitted to that character (player/fitprofile.js). Wearing another of the same kind puts the old one down
 // where the player stands. Other players online wear what they've picked up too (createWearer).
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { detail } from '../player/soldierlod.js';
 import { fitGear, characterMeshes, headUnderHelmet } from '../player/fitprofile.js';
 import { useDualQuatSkinning } from '../player/dqskin.js';
 import { makeJetpack, attachJetpack } from './jetpack.js';
@@ -125,6 +127,41 @@ function glowTexture() {
   x.fillStyle = g; x.fillRect(0, 0, 128, 128);
   return (glowTex = new THREE.CanvasTexture(c));
 }
+// The copy lying on the ground: the model's parts joined into one mesh for each material (it never moves a part), so
+// a smoke grenade is 3 draws instead of 28 and a medkit 2 instead of 21: with 20-odd loot boxes of 6 items each
+// that is hundreds of draws fewer a frame. Worked out once for each model; a model it can't join is copied as it is.
+const flats = new WeakMap();
+function flatCopy(gear) {
+  let f = flats.get(gear);
+  if (f === undefined) {
+    f = null;
+    try {
+      const src = gear.clone(); src.position.set(0, 0, 0); src.quaternion.identity(); src.scale.setScalar(1); src.updateMatrixWorld(true);
+      const byMat = new Map(); let ok = true, n = 0;
+      src.traverse((o) => {
+        if (!o.isMesh) return;
+        if (o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material) || o.morphTargetInfluences) { ok = false; return; }
+        let vis = o.name !== 'flame'; for (let p = o; p; p = p.parent) if (!p.visible) vis = false;
+        if (!vis) return;
+        const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+        for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+        g.morphAttributes = {};
+        (byMat.get(o.material) ?? byMat.set(o.material, []).get(o.material)).push(g); n++;
+      });
+      if (ok && n > byMat.size) {
+        const grp = new THREE.Group(); grp.name = gear.name;
+        for (const [mat, gs] of byMat) {
+          const keys = (g) => Object.keys(g.attributes).sort().join();
+          const sets = new Map(); for (const g of gs) { if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]); (sets.get(keys(g)) ?? sets.set(keys(g), []).get(keys(g))).push(g); }
+          for (const list of sets.values()) { const m = new THREE.Mesh(mergeGeometries(list), mat); m.name = gear.name + '_part'; grp.add(m); }
+        }
+        f = grp;
+      }
+    } catch (e) { console.warn('loot join', gear.name, e); f = null; }
+    flats.set(gear, f);
+  }
+  return (f ?? gear).clone();
+}
 function gunGlow(g, id) {
   const col = new THREE.Color(GUN_RARITY[id] ?? SCOPE_COLOUR[SCOPE_ITEMS[id]?.mag] ?? 0xffffff);
   const mat = () => new THREE.MeshBasicMaterial({ map: glowTexture(), color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
@@ -142,7 +179,10 @@ function gunGlow(g, id) {
   return o;
 }
 
-export function createGearDrops({ scene, loader, groundAt, hero, charId, places, button, swap = () => true }) {
+// lite (Very Low graphics): what's on the ground in its light version (player/soldierlod.js), and not drawn at all
+// beyond LITE_FAR m from the camera.
+const LITE_FAR = 30;
+export function createGearDrops({ scene, loader, groundAt, hero, charId, places, button, swap = () => true, lite = false }) {
   const items = []; // { def, gear (its model), ground (its copy on the ground) or null when worn, at }
   const wearer = createWearer(hero, charId);
   let near = null;
@@ -153,7 +193,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
   // (base: the height it lies at, instead of the floor under it, and yaw: its turn, instead of a random one: in a
   // loot box, world/lootbox.js.)
   const putDown = (it, x, z, y, base = null, yaw = null) => {
-    const g = it.def.id === 'laser' ? makeLaserGun() : it.gear.clone(), kind = it.def.kind; // (the energy cannon: a copy of its own, its glows and steam going)
+    const g = it.def.id === 'laser' ? makeLaserGun() : flatCopy(it.gear), kind = it.def.kind; // (the energy cannon: a copy of its own, its glows and steam going)
     g.position.set(0, 0, 0); g.scale.setScalar(1);
     g.quaternion.setFromEuler(new THREE.Euler(0, yaw ?? Math.random() * Math.PI * 2, kind === 'gun' ? Math.PI / 2 : 0, 'YXZ'));
     g.updateMatrixWorld(true);
@@ -167,6 +207,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     scene.add(g);
     it.ground = g;
     it.at = new THREE.Vector2(x, z);
+    if (lite) { it.lod = detail(g); it.lod.set(true); }
     if (kind === 'gun' || kind === 'scope') { it.spin = base === null; it.glow = gunGlow(g, it.def.id); it.base = g.position.y; it.floorY = floorY; } // (in a loot box: it glows, but lies still)
   };
   // Something put down at the player's feet, a little to one side.
@@ -285,6 +326,13 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     wearId(id) { const it = items.find((x) => x.def.id === id && x.ground); if (it) wear(it); return !!it; },
     // The guns on the ground: turning, bobbing and glowing.
     spin(dt, camera) {
+      if (lite && camera) for (const it of items) {
+        const g = it.ground;
+        if (!g || it.sealed) continue;
+        if (it.lod && !it.lod.low) it.lod.set(true); // (until its light version is ready)
+        const near = Math.hypot(g.position.x - camera.position.x, g.position.z - camera.position.z) < LITE_FAR;
+        if (g.visible !== near) { g.visible = near; if (it.glow) it.glow.visible = near; }
+      }
       for (const it of items) {
         const g = it.ground, o = it.glow;
         if (!g || !o) continue;

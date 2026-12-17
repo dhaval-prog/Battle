@@ -9,6 +9,7 @@
 //   createLootBoxes({ scene, solids, gearDrops, loader, onOpen }) -> { boxes, place(spots), clear(), update(dt, people),
 //                                                                     stock(box), take(box, id) }
 import * as THREE from 'three';
+import { lightGeometry } from '../player/soldierlod.js';
 
 // The model, in its own units: 1.90 long, 0.78 high (the lid's seam at 0.589), 1.31 deep, its floor at 0, the
 // front (+z) with the stencil; scaled down to the box's size in the game.
@@ -40,10 +41,18 @@ export function boxContents(rnd = Math.random) {
 const SLOTS = [[-0.17, -0.13, 'gun'], [-0.17, 0.13, 'gun'], [0.36, -0.14], [0.36, 0.14], [0.53, -0.14], [0.53, 0.14], [0.15, 0]];
 
 // The crate's model, loaded once and shared by every box (base, lid and the lining).
-let model = null;
+// lite (Very Low graphics): its base and lid in light versions (about CRATE_LITE triangles; the full ones are
+// 27 000 between them, and a battle royale has over 20 crates out), made once before the first crate is put out.
+const CRATE_LITE = { base: 1800, lid: 900 };
+let model = null, liteCrates = false;
 function crateModel(loader) {
   if (model) return model;
-  model = loader.loadAsync(CRATE_MODEL.url).then((g) => {
+  model = loader.loadAsync(CRATE_MODEL.url).then(async (g) => {
+    if (liteCrates) for (const [n, t] of Object.entries(CRATE_LITE)) {
+      g.scene.getObjectByName(n)?.traverse((o) => { if (o.isMesh && o.geometry.index) o.userData.lite = t; });
+      const ms = []; g.scene.getObjectByName(n)?.traverse((o) => { if (o.userData.lite) ms.push(o); });
+      for (const o of ms) { const l = await lightGeometry(o.geometry, o.userData.lite).catch(() => null); if (l) o.geometry = l; }
+    }
     const part = (n) => { const o = g.scene.getObjectByName(n); o.traverse((m) => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; m.material.side = THREE.FrontSide; } }); return o; };
     const { x, z, y0, y1 } = CRATE_MODEL.lining;
     const geo = new THREE.BoxGeometry(2 * x, y1 - y0, 2 * z);
@@ -90,7 +99,8 @@ function makeCrate(loader) {
   return { group: g, lid: pivot };
 }
 
-export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () => {} }) {
+export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () => {}, lite = false }) {
+  liteCrates = lite;
   const boxes = [];
   const [L, , D] = LOOT_BOX.size;
   // Nobody walks through a box: pushed out of its footprint (turned with it), unless well above it.

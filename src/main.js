@@ -30,7 +30,7 @@ import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
-import { detail, DETAIL } from './player/soldierlod.js';
+import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
 import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing, botLineup, canSee, ROUNDS, roundTimeout, matchResult, ROYALE, ROYALE_NAMES, zoneAt, zoneCircles, royaleStanding } from './ai/teams.js';
 import { TACTICS, planSquad } from './ai/tactics.js';
@@ -44,7 +44,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
-import { settings, saveSettings, SCOPE_MATCH } from './settings.js';
+import { settings, saveSettings, SCOPE_MATCH, weakPhone } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
@@ -101,8 +101,16 @@ if (!settings.gfx3) {
   settings.ktx2 = true;
   saveSettings();
 }
+// Phones with little memory (settings.js weakPhone: iPhone XR/11/SE/8, Android with 4 GB or less) start on Very Low,
+// once: on Balanced the tab can run out of memory and be closed by the phone.
+let toVeryLow = false;
+if (!settings.gfx4) {
+  if (weakPhone() && settings.graphics !== 'verylow') { toVeryLow = true; settings.graphics = 'verylow'; }
+  settings.gfx4 = true;
+  saveSettings();
+}
 // If the last load never finished (a phone tab that ran out of memory is silently reloaded), start a step
-// lower this time (High -> Medium -> Low) and say so.
+// lower this time (High -> Medium -> Low -> Very Low) and say so.
 // The same if the page was in a match, on screen, and was never left (a phone that runs out of memory mid-match
 // kills the tab, and the browser reloads it): PLAY_KEY is set while a match is on screen and cleared when the
 // match ends, the page is hidden or closed.
@@ -110,15 +118,23 @@ const LOAD_KEY = 'battle.loading', PLAY_KEY = 'battle.playing';
 let fellBack = null, fellWhy = 'the last load did not finish';
 const crashedMidMatch = !!localStorage.getItem(PLAY_KEY);
 localStorage.removeItem(PLAY_KEY);
-if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && settings.graphics !== 'low') {
-  settings.graphics = settings.graphics === 'high' ? 'medium' : 'low';
+if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && settings.graphics !== 'verylow') {
+  settings.graphics = { high: 'medium', medium: 'low' }[settings.graphics] ?? 'verylow';
   saveSettings();
   fellBack = settings.graphics;
   if (crashedMidMatch && !localStorage.getItem(LOAD_KEY)) fellWhy = 'the game was closed by the phone during the last match';
 }
 localStorage.setItem(LOAD_KEY, String(Date.now()));
-const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
+// Very Low (VLOW): Low's models and textures, and then less, for phones with little memory (iPhone 11 class): no
+// shadows, plain (Lambert) shading on the room and the scenery, textures at most 512 pixels a side, a lower
+// resolution, the soldiers in their light versions without outlines, fewer small things on the ground and in the air.
+const VLOW = settings.graphics === 'verylow';
+const GFX = settings.graphics === 'low' || VLOW ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
+// Very Low: every CPU soldier but the one you watch in its light version, without the outline or a shadow,
+// animated every 2nd frame from 6 m and every 3rd from 14 m, and lighter still: a fifth of the triangles, 8000 at
+// most (player/soldierlod.js).
+if (VLOW) { Object.assign(DETAIL, { low: 0, mid: 6, far: 14, outline: 0, shadow: 0, shadows: 0 }); Object.assign(LIGHT, { share: 0.2, most: 8000 }); }
 // Live blur behind the HUD (CSS backdrop-filter: the scope's surround, the sight picker, the buttons) is redrawn over
 // the whole 3D view each frame: costly on a phone's graphics chip. On phones and below High graphics it is a plain
 // darkening instead (styles.css, body.litefx).
@@ -142,19 +158,21 @@ const joinVertices = (root) => root?.traverse((o) => {
   deinterleaveGeometry(o.geometry); // (mergeVertices can't read interleaved attributes)
   o.geometry = mergeVertices(o.geometry);
 });
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !VLOW && (FULL || !isTouch), powerPreference: VLOW ? 'low-power' : 'default' });
 // The view's size: its own box on the page (styles.css #game), not the window's, which an iPad can report short.
 const viewSize = () => [canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight];
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75 (1.5 on a phone), Low 1.
 // Medium starts at 1.5 (1.25 on a phone: it heats up and slows after a few minutes, so it starts with room to
 // spare); on every profile the PerformanceManager (below) moves it to hold the frame rate.
+// Very Low: 1 at most, starting at 0.85 (an iPhone 11's 896 x 414 view: 762 x 352 pixels drawn).
 const DPR_MAX = Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : MEDIUM ? (isTouch ? 1.5 : 1.75) : 1);
-renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? (isTouch ? 1.25 : 1.5) : DPR_MAX));
+renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? (isTouch ? 1.25 : 1.5) : VLOW ? 0.85 : DPR_MAX));
 renderer.setSize(...viewSize(), false);
 freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
-if (isTouch) capTextures(1024); // phones: no texture over 1024 pixels a side on the graphics card (memory.js)
+if (VLOW) capTextures(512); // Very Low: 512 at most, a quarter of the memory again
+else if (isTouch) capTextures(1024); // phones: no texture over 1024 pixels a side on the graphics card (memory.js)
 reloadOnContextLoss(canvas, () => toast('Graphics were reset by the phone: restarting…'));
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !VLOW; // (Very Low: no shadow pass, which draws the scene a second time)
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -239,7 +257,7 @@ const perf = new PerformanceManager({
     composer?.setSize(...viewSize());
   },
   applyQuality,
-  dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: 1, dprMin: Math.min(0.75, renderer.getPixelRatio()),
+  dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: VLOW ? 0.75 : 1, dprMin: Math.min(VLOW ? 0.6 : 0.75, renderer.getPixelRatio()),
   // High on a phone starts without ambient occlusion (the most costly screen effect a phone can drop) and
   // turns it on only when frames have time to spare; on a computer it starts with it, as before.
   level: HIGH && !isTouch ? 3 : 2, maxLevel: HIGH ? 3 : 2,
@@ -841,6 +859,33 @@ function breakTv(pane, at, dir) {
   play('glass', { volume: 1, rate: rand(0.8, 0.9), pos: at, camera, wet: 0.35, echo: 0.35 });
 }
 grenadeSolids(solids);
+// Very Low: the mountains', the forest's and the props' lit materials (physically based: the costliest to shade,
+// per pixel; the room and the furniture are already toon, world/look.js) become plain Lambert ones with the same colours and pictures, one for each (shared stays shared). Materials
+// with their own shader changes (the ground's blending, the sway, the fades) are left as they are.
+const lamberts = new Map();
+const WORLD_PART = /^(snow_peaks|room_forest|rope_bridge|container|decor|ascender|scenery|forest|wall)/; // (the map's own, not what moves)
+const plainHook = THREE.Material.prototype.onBeforeCompile;
+function lambertOf(m) {
+  if (!m || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) || m.onBeforeCompile !== plainHook || m.userData.keepPbr) return m;
+  let l = lamberts.get(m);
+  if (!l) {
+    l = new THREE.MeshLambertMaterial({ name: m.name, color: m.color, map: m.map, emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity,
+      alphaMap: m.alphaMap, aoMap: m.aoMap, aoMapIntensity: m.aoMapIntensity, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, side: m.side,
+      depthWrite: m.depthWrite, depthTest: m.depthTest, vertexColors: m.vertexColors, blending: m.blending, polygonOffset: m.polygonOffset,
+      polygonOffsetFactor: m.polygonOffsetFactor, polygonOffsetUnits: m.polygonOffsetUnits, flatShading: m.flatShading, fog: m.fog, toneMapped: m.toneMapped });
+    l.userData = { ...m.userData };
+    lamberts.set(m, l);
+  }
+  return l;
+}
+function lambertize(root) {
+  if (!VLOW) return;
+  root.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh) return;
+    o.material = Array.isArray(o.material) ? o.material.map(lambertOf) : lambertOf(o.material);
+    o.castShadow = false;
+  });
+}
 // A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
 // shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
 const mapModels = new Map();
@@ -867,7 +912,7 @@ for (const [url, x, y, z, deg, open = [], flagColor = null] of MAP) {
 // (Made in steps with a breath between them, breathe.js, so the character screen keeps moving; its furniture's
 // boxes go into `furniture` together at the end, once the mountains are in too.)
 mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
-  const roomFurniture = [];
+  const roomFurniture = [], worldFrom = new Set(scene.children); // (what's added from here on is the map: lambertize)
   // The fourth wall (the model leaves the front open): a side wall and its skirting turned across the front.
   for (const [name, at] of [['left_wall', [0, 1.4, 2.45]], ['skirting_left', [0, 0.04, 2.39]]]) {
     const src = m.getObjectByName(name);
@@ -950,6 +995,12 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   // Far off, the trees, ferns, rocks and the mountain's pines are drawn as impostors; what's out of the view or
   // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
   await breathe();
+  if (VLOW) {
+    for (const c of scene.children) if (!worldFrom.has(c) && WORLD_PART.test(c.name)) lambertize(c);
+    // (the lit materials nothing wears any more: their shaders let go)
+    const used = new Set(); scene.traverse((o) => { for (const mt of [].concat(o.material ?? [])) used.add(mt); });
+    for (const mt of lamberts.keys()) if (!used.has(mt)) mt.dispose();
+  }
   try { await scenery.finish({ renderer, solids, root: scene }); } catch (e) { console.warn('scenery', e); scenery = null; }
   furniture.push(...roomFurniture);
   snowPeaks.onIcicle = icicleLanded;
@@ -1187,11 +1238,11 @@ Promise.all([
   gearDrops = createGearDrops({
     scene, loader, hero, charId: BODY, button: document.getElementById('pickBtn'),
     groundAt: (x, z, y = 5) => solids.groundAt(x, z, y),
-    swap: jetSwap,
+    swap: jetSwap, lite: VLOW,
     places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]), // (the jetpack: just ahead)
   });
   // The loot boxes (world/lootbox.js): put out for each match (emptyHanded); opened by whoever walks up.
-  lootBoxes = createLootBoxes({ scene, solids, gearDrops, loader, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
+  lootBoxes = createLootBoxes({ scene, solids, gearDrops, loader, lite: VLOW, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
   // (one at a time, a breath before each: the guns made in code paint their textures, a moment each)
   (async () => { for (const id of new Set([...LOOT_BOX.guns, 'grenades', 'smokes', 'bandages'])) { await breathe(); loadGear(loader, id).catch(() => {}); } })(); // (ready before the first box is opened: it fills at once)
   if (pendingRoom) { const code = pendingRoom; pendingRoom = null; startOnline(code); } // (an invite link, or Play online pressed while loading)
@@ -1260,7 +1311,8 @@ Promise.all([
   for (const b of BODIES) bodyFor(b);
   if (BENCH_ON) benchOffer();
   localStorage.removeItem(LOAD_KEY); // loaded fine
-  if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
+  if (fellBack) toast(`Graphics set to ${{ medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[fellBack]}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
+  else if (toVeryLow) toast('Graphics set to Very Low, made for this phone: smooth and light on memory. Higher settings are in Settings.');
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
   deployed?.then(() => { if (mode !== 'play') setMode('play'); });
 }).catch((err) => {
@@ -4415,7 +4467,7 @@ function finishBench() {
   const phases = Object.entries(bench.parts).filter(([, a]) => a.length).map(([k, a]) => ({ name: names[k], ...frameStats(a) }));
   const report = benchReport({
     device: deviceInfo(renderer),
-    profile: { high: 'High', medium: 'Balanced', low: 'Performance' }[settings.graphics] ?? settings.graphics,
+    profile: { high: 'High', medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[settings.graphics] ?? settings.graphics,
     bots: BENCH.bots,
     load: loadMarks,
     stats: frameStats(bench.ms),

@@ -1,6 +1,6 @@
 // Player settings, kept in the browser between visits.
 const KEY = 'battle.settings';
-// graphics: 'high' | 'medium' | 'low'; resolution: 'auto' (adjusts itself to hold the frame rate), 'native'
+// graphics: 'high' | 'medium' | 'low' | 'verylow'; resolution: 'auto' (adjusts itself to hold the frame rate), 'native'
 // (the screen's own pixels) or the picture's height in pixels (720, 1080, ...: its shorter side); camera: 'pubg' (classic battle-royale third person) | 'shoulder' | 'centre'; buttonLook: a finger
 // holding a phone button also turns the camera; vibrate: short buzz on
 // button presses and hits (Android); peekMode: 'tap' (tap on, tap off) or
@@ -50,4 +50,15 @@ export function saveSettings() {
 
 function safeParse(s) {
   try { return JSON.parse(s) || {}; } catch { return {}; }
+}
+
+// A phone with little memory for a web page, for which Very Low graphics is made: an iPhone with a 2x LCD screen
+// (XR, 11, SE, 8 and older: 3-4 GB, and Safari closes a tab that uses much over a third of it), or a phone whose
+// browser says it has 4 GB or less (Android Chrome: navigator.deviceMemory).
+export function weakPhone() {
+  if (typeof navigator === 'undefined') return false;
+  const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+  if (!touch) return false;
+  if (/iPhone|iPod/.test(navigator.userAgent)) return devicePixelRatio < 2.5;
+  return (navigator.deviceMemory ?? 8) <= 4;
 }
