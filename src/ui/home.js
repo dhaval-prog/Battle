@@ -1,7 +1,7 @@
 import './home.css';
 import { qrSvg } from './qr.js';
 import { MATCH_TYPES, typeName } from './characters.js';
-import { HAIRS, TOPS, BOTTOMS, HAIR_COLORS, CLOTH_COLORS, fixLook, randomLook } from '../player/look.js';
+import { customize } from './customize.js';
 import { IN_APP } from '../net/config.js';
 // The home screen: the game's own 3D view with a panel at the top left (the character and the way into a match).
 //   showHome({ look, mode, onLook(look), onDeploy(key), onOnline(key), onJoin(code, key), onScan(key), onReady(),
@@ -14,9 +14,6 @@ import { IN_APP } from '../net/config.js';
 // drives the lobby with el.lobby({ link, text, ready }) (ready: { on } shows Ready, on: it can be pressed;
 // el.lobby(null): back to the buttons), sets the match type with el.setMode(key), and closes it with el.close().
 // The panel doesn't cover the game (el.covers false): the game is drawn under it.
-// The character maker's rows: a choice of named parts (chips), or of colours (swatches).
-const part = (title, k, list) => `<div class="hm-cpart"><span>${title}</span><div class="hm-chips">${list.map((x) => `<button type="button" data-k="${k}" data-v="${x.key}">${x.name}</button>`).join('')}</div></div>`;
-const swatches = (title, k, list) => `<div class="hm-cpart"><span>${title}</span><div class="hm-sw">${list.map((c) => `<button type="button" data-k="${k}" data-v="${c}" style="background:${c}" aria-label="${title} ${c}"></button>`).join('')}</div></div>`;
 const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>';
 
 // The app downloads: the files of one GitHub release each, by its tag (a link to the "latest" release skips
@@ -49,8 +46,7 @@ const APP_HINT = {
   macZip: 'Or download the zip',
 };
 
-export function showHome({ look = null, mode = 'time', onLook, onDeploy, onOnline, onJoin, onReady, onMode, onScan, onInvite, onLeave } = {}) {
-  look = fixLook(look);
+export function showHome({ look = null, stars = 0, slots = null, mode = 'time', onLook, onSlots, onCustomize, onDeploy, onOnline, onJoin, onReady, onMode, onScan, onInvite, onLeave } = {}) {
   const key = () => 'cyborg';
   const el = document.createElement('div');
   el.id = 'home';
@@ -58,12 +54,7 @@ export function showHome({ look = null, mode = 'time', onLook, onDeploy, onOnlin
   el.innerHTML = `
     <div class="hm-pick">
       <button type="button" class="hm-sel" aria-expanded="false"><span class="hm-sl">Customize character</span><b>Cyborg</b><i>▾</i></button>
-      <div class="hm-list hm-cust" hidden>
-        ${part('Hairstyle', 'hair', HAIRS)}${swatches('Hair colour', 'hairColor', HAIR_COLORS)}
-        ${part('Top', 'top', TOPS)}${swatches('Top colour', 'topColor', CLOTH_COLORS)}
-        ${part('Bottoms', 'bottom', BOTTOMS)}${swatches('Bottoms colour', 'bottomColor', CLOTH_COLORS)}
-        <div class="hm-crow"><button type="button" class="hm-b" data-c="random">Randomize</button><button type="button" class="hm-b hm-deploy" data-c="done">Done</button></div>
-      </div>
+      <div class="hm-list hm-cust" hidden></div>
     </div>
     <div class="hm-btns">
       <button type="button" class="hm-b hm-deploy" data-a="deploy">Deploy ›</button>
@@ -96,11 +87,14 @@ export function showHome({ look = null, mode = 'time', onLook, onDeploy, onOnlin
 
   // Customize character: each choice dresses the player in the game at once.
   const list = $('.hm-list'), sel = $('.hm-sel');
-  const openList = (show) => { list.hidden = !show; sel.setAttribute('aria-expanded', String(show)); };
+  const openList = (show) => {
+    if (list.hidden === !show) return;
+    list.hidden = !show; sel.setAttribute('aria-expanded', String(show));
+    el.classList.toggle('hm-customizing', show);
+    onCustomize?.(show); // (the game's camera comes round to the front of the character)
+  };
   sel.addEventListener('click', () => openList(list.hidden));
-  const change = (l) => { look = fixLook(l); render(); onLook?.(look); };
-  list.querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => change({ ...look, [b.dataset.k]: b.dataset.v })));
-  list.querySelector('[data-c="random"]').addEventListener('click', () => change(randomLook()));
+  el.customizer = customize(list, { look, stars, slots, onLook, onSlots });
   list.querySelector('[data-c="done"]').addEventListener('click', () => openList(false));
 
   const deploy = $('[data-a="deploy"]');
@@ -191,7 +185,6 @@ export function showHome({ look = null, mode = 'time', onLook, onDeploy, onOnlin
   // (a tap anywhere else closes an open list)
   const outside = (e) => {
     if (!el.isConnected) return removeEventListener('pointerdown', outside, true);
-    if (!e.target.closest('.hm-pick')) openList(false);
     if (!e.target.closest('.hm-mode')) menu.hidden = true;
   };
   addEventListener('pointerdown', outside, true);
@@ -218,9 +211,5 @@ export function showHome({ look = null, mode = 'time', onLook, onDeploy, onOnlin
   };
   addEventListener('keydown', keys);
 
-  function render() {
-    list.querySelectorAll('[data-k]').forEach((b) => b.classList.toggle('on', look[b.dataset.k] === b.dataset.v));
-  }
-  render();
   return el;
 }

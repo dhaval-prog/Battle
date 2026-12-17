@@ -98,7 +98,12 @@ export function detail(root) {
   root.traverse((o) => { if (!o.userData.outline && heavy(o)) ok.add(o.geometry); });
   root.traverse((o) => { if (ok.has(o.geometry)) { meshes.push({ o, full: o.geometry }); want(o.geometry); } }); // (a cartoon outline with its mesh)
   let state = null; // 'full' or 'low' once fully shown
-  return {
+  const api = root.userData.detail = {
+    // Another full geometry in place of one (player/look.js: robot or human limbs): its light version made too.
+    swap(old, g) {
+      for (const m of meshes) if (m.full === old) { m.full = g; want(g); }
+      state = null;
+    },
     get low() { return state === 'low'; },
     // Called every frame: nothing to do once the state holds. Asked for low before a model's light version is
     // ready, it shows what it can and tries again next frame.
@@ -115,4 +120,5 @@ export function detail(root) {
       state = done ? key : null;
     },
   };
+  return api;
 }

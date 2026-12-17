@@ -386,7 +386,7 @@ export class Character {
     if (style === 'cartoon' || style === 'outline') this.cartoonGun = (g) => cartoon(g, { cel: style === 'cartoon', keep: /^glow/ });
     if (pants) tintPants(this.root, pants); // (opts.pants: player/pants.js)
     // opts.outfit: the look made on the home screen (player/look.js): hairstyle, its colour, the top and the bottoms.
-    this.outfit = outfit ? dressUp(this.root, outfit) : null;
+    this.outfit = outfit ? dressUp(this.root, outfit, { model: this.model }) : null;
     // Hair, lashes and other cut-out cards: soft edges instead of stair-steps (where the picture is
     // smoothed with several samples a pixel, which is most of the time; elsewhere it changes nothing).
     this.root.traverse((o) => {
@@ -810,7 +810,9 @@ export class Character {
     this._updateHolster(dt);
     this._showRifle();
     this._carryLeft(dt);
+    if (!lite) this._posing(dt);
     if (!lite) this._updateHair(dt);
+    this.outfit?.update(dt, lite);
     this._updateClimb(dt);
     this._updateFall(dt);
     this._updateLand();
@@ -1589,10 +1591,43 @@ export class Character {
     if (this._fp === on) return;
     this._fp = on;
     for (const m of this._headMeshes ?? []) m.visible = !on;
-    if (this.outfit) { this.outfit.hidden = on; if (this.outfit.hair) this.outfit.hair.visible = !on; }
+    this.outfit?.setHidden(on);
   }
 
   // A new look (the home screen's Customize): clothes and hair change in place.
+  // A pose over everything else (pose = 'cheer' | 'show' | null): 'cheer', both fists up and pumping (a match won);
+  // 'show', standing easy with the arms down (Customize character), instead of the fight guard.
+  pose(name) { this.poseName = name || null; if (name) this._poseKind = name; }
+  _posing(dt) {
+    this._poseW = damp(this._poseW ?? 0, this.poseName ? 1 : 0, 5, dt);
+    const w = this._poseW, B = this.bones;
+    if (w < 0.01 || !B.Hips || !B.LeftArm || !B.RightArm) return;
+    this.model.updateMatrixWorld(true);
+    const t = performance.now() / 1000, cheer = this._poseKind === 'cheer';
+    const hips = B.Hips.getWorldPosition(_b1), neck = (B.Neck ?? B.Head).getWorldPosition(_b2);
+    const up = _b3.subVectors(neck, hips).normalize();
+    const left = _b4.subVectors(B.LeftArm.getWorldPosition(_b5), B.RightArm.getWorldPosition(_b6)).normalize();
+    left.addScaledVector(up, -left.dot(up)).normalize();
+    const fwd = _b7.crossVectors(left, up).normalize();
+    const dir = (out, l, h, f) => out.set(0, 0, 0).addScaledVector(left, l).addScaledVector(up, h).addScaledVector(fwd, f).normalize();
+    for (const [side, sx, ph] of [['Left', 1, 0], ['Right', -1, Math.PI]]) {
+      const arm = B[side + 'Arm'], fore = B[side + 'ForeArm'], hand = B[side + 'Hand'];
+      if (!arm || !fore || !hand) continue;
+      if (cheer) {
+        const pump = Math.max(0, Math.sin(t * 7 + ph)) * 0.35;
+        this._pointWorld(arm, fore, dir(_b8, sx * 0.5, 0.82 + pump * 0.2, 0.12), w);
+        this._pointWorld(fore, hand, dir(_b8, sx * 0.12, 1, 0.05 - pump), w);
+        this._curlHand(side, 1, w);
+      } else {
+        const sway = Math.sin(t * 1.1 + ph) * 0.03;
+        this._pointWorld(arm, fore, dir(_b8, sx * 0.22, -1, 0.06 + sway), w);
+        this._pointWorld(fore, hand, dir(_b8, sx * 0.1, -1, 0.22 + sway), w);
+      }
+    }
+    // (the head: up, cheering)
+    if (cheer && B.Head) rotateWorld(B.Head, _q1.setFromAxisAngle(left, -0.25 * w));
+  }
+
   setOutfit(look) {
     if (!this.outfit) return;
     this.outfit.set(look);

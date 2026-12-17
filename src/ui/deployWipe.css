@@ -21,3 +21,4 @@
 /* The character screen pushes in a little and softens as the wipe comes over it. */
 #charSelect.cs-zoom { transform: scale(1.06); filter: blur(1.5px); transition: opacity .45s, transform .35s cubic-bezier(.4,0,.2,1), filter .35s; transform-origin: 35% 50%; }
 @media (prefers-reduced-motion: reduce) { #deployWipe .dw-band, #deployWipe .dw-band2, #deployWipe .dw-card, #deployWipe .dw-title { transition-duration: 1ms !important; } }
+#deployWipe .dw-me { width: 84px; height: 84px; border-radius: 50%; border: 3px solid #fff; object-fit: cover; margin-bottom: 10px; box-shadow: 0 4px 18px rgba(0,0,0,.5); }

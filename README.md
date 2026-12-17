@@ -69,7 +69,34 @@ node tools/export-map.cjs
 
 ## Players
 
-There is one body, the **Cyborg**, and you make it your own on the home screen: **Customize character** (`src/ui/home.js`) opens rows of choices, and the player standing in the game changes as you pick (`setLook` in `src/main.js`, saved as `settings.look`): a **hairstyle** (Undercut, its own; Buzz cut, Mohawk, Spiky, Long, Afro or Bald) and its **colour**, a **top** (None, T-shirt, Shirt with buttons and cuffs, Tank top) and its colour, and **bottoms** (Cargo shorts, Cargo pants, Joggers with a side stripe, Jeans) and their colour; Randomize picks it all at random. It is all done in `src/player/look.js`: the clothes and the hair's colour are painted in the body's shader by where each point is on the rest pose (`dressUp`: no new textures, a change is a few numbers), the hairstyles are small meshes built round the skull and fixed to the head bone (the model's own hair shaved under the short styles), and the robot arm is gone: `humanArm` takes out the triangles of the left arm and puts in a mirrored copy of the human right arm, skinned to the left arm's bones. Online, your look goes to the others (`packLook`, a short string the server relays: `cleanLook` in `src/net/protocol.js`). The body plays the soldier's animations (and, running with nothing in the hands, a plain arms-pumping run: `run_empty`, `public/models/unarmed.glb`, from a Mixamo "Running" FBX by `node tools/convert.mjs unarmed`). The CPU soldiers each get a look at random (`randomLook`). Sayan and Nini were removed (their models, portraits and cards); a save that names them becomes the Cyborg.
+There is one body, the **Cyborg**, and you make it your own on the home screen. **Customize character** (`src/ui/customize.js` in `src/ui/home.js`) has tabs, and the player in the game changes as you pick (`setLook` in `src/main.js`, saved as `settings.look`):
+- **Presets:** five outfits (Urban, Jungle, Arctic, Desert, Street), three saved looks of your own (Save / Wear), and Randomize.
+- **Hair:** Undercut (its own), Crew cut, Buzz cut, Mohawk, Spiky, Long, Ponytail, Afro, Dreads or Bald, in any colour. The styles are built from strand ribbons with an alpha texture and sway with the head.
+- **Face & body:** skin tone, eye colour, facial hair (none, stubble, full beard, goatee), tattoos (both arms, left, right or none), build (slim, regular, bulky) and height (shorter or taller). Build and height are visual only; the hitbox stays the same.
+- **Top:** none, T-shirt, Shirt (collar and cuffs), Rolled sleeves or Tank top, plain, camo, stripes or check, in any colour.
+- **Bottoms:** cargo shorts, cargo pants, joggers or jeans, with the same patterns.
+- **Shoes:** combat boots, trainers or high-tops, in any colour.
+- **Gear:** cap, beanie, bandana or headband; shades; a face mask or balaclava; gloves or fingerless gloves; a watch; dog tags.
+- **Robot:** which parts are metal (none, the left arm, the right arm, the leg, the cyborg's own arm and leg, or a full robot) and their finish (steel, gunmetal, chrome, black or gold).
+
+Every colour row has a full colour picker after its swatches.
+
+While the panel is open, the camera comes round to the front and slowly turns about the character, who stands at ease instead of in the fight guard. Drag to turn it yourself (`showcaseCam` in `src/main.js`).
+
+**Stars** unlock rarer choices, shown with a lock and the stars they need: 1 for a round won, 3 for a match won (a team match, a battle royale, or first place online). The results card shows the stars earned and what they opened. A match won ends with your character cheering (`Character.pose('cheer')`).
+
+**Your face** is drawn into a small picture whenever the look changes (`drawPortrait` in `src/main.js`) and shown as the HUD portrait, on the deploy card and in the results.
+
+**In a team,** your team's colour is a stripe painted round your top's sleeves (`armbands` in `src/ai/teams.js`).
+
+**How it is made:**
+- `src/player/lookData.js` holds the choices, presets, unlocks and the packing for online.
+- `src/player/lookPaint.js` paints skin, tattoos, beard, eyes, hair colour, clothes, patterns, shoes, gloves, the team stripe and the metal's finish into the body's shader, by where each point is in the rest pose. There are no new textures: a change is a few numbers.
+- `src/player/lookLimbs.js` makes the robot or human limbs: one shared geometry per mix, with the other side's limb mirrored and skinned to its bones.
+- `src/player/lookParts.js` makes the hair, headwear, glasses, face covers, watch, dog tags, collar and cuffs. Each is built once, shared by every soldier and fixed to its bone. A far-away soldier skips the strands and small parts.
+- `src/player/look.js` (`dressUp`) puts it all together.
+
+Online, your look goes to the others (`packLook`, a short string the server relays: `cleanLook` in `src/net/protocol.js`). The body plays the soldier's animations (and, running with nothing in the hands, a plain arms-pumping run: `run_empty`, `public/models/unarmed.glb`, from a Mixamo "Running" FBX by `node tools/convert.mjs unarmed`). The CPU soldiers each get a look at random (`randomLook`). Sayan and Nini were removed (their models, portraits and cards); a save that names them becomes the Cyborg.
 
 To add a Mixamo-rigged character the same way: `node tools/pack-character.mjs raw/chars/<model>.glb <name>` writes `public/models/<name>.glb` (2048 textures) and `<name>-lite.glb` (1024; Low graphics), then `node tools/ktx2.mjs public/models/<name>.glb public/models/<name>-lite.glb`. The tool swings every bone to the soldier's T-pose, skins the mesh into it, scales the body so its hips are as high as the soldier's, and re-binds it on the soldier's bone names and axes, so the soldier's clips play on it unchanged. The head becomes a mesh of its own (`Face`), hidden in the over-the-sight view.
 

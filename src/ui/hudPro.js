@@ -182,7 +182,7 @@ export function createHudPro(g) {
       out.gh.style.width = `${Math.min(100, H.ghost).toFixed(1)}%`;
       set('low', me, (e, x) => e.classList.toggle('low', x), hp <= 30);
       text('name', out.name, (g.settings.name || 'You').toUpperCase());
-      set('fp', out.fp, (e, x) => { e.src = x; }, PORTRAIT[g.settings.character] ?? PORTRAIT.cyborg);
+      set('fp', out.fp, (e, x) => { e.src = x; }, g.portrait?.() ?? PORTRAIT.cyborg);
       // ammo over the gun's outline
       const gun = hero.rifle?.userData.gun, armed = hero.armed && !hero.holstered && !hero.rifleGone;
       set('armed', out.ammo, (e, x) => { e.style.visibility = x ? 'visible' : 'hidden'; }, !!armed);
