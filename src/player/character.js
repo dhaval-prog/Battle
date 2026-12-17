@@ -385,7 +385,7 @@ export class Character {
     if (style === 'cartoon' || style === 'outline') cartoon(this.root, { cel: style === 'cartoon' });
     if (style === 'cartoon' || style === 'outline') this.cartoonGun = (g) => cartoon(g, { cel: style === 'cartoon', keep: /^glow/ });
     if (pants) tintPants(this.root, pants); // (opts.pants: player/pants.js)
-    // opts.outfit: the look made on the home screen (player/look.js): hairstyle, its colour, the top and the bottoms.
+    // opts.outfit: the look made on the home screen (player/look.js): face, gear, robot parts (its own hair and clothes).
     this.outfit = outfit ? dressUp(this.root, outfit, { model: this.model }) : null;
     // Hair, lashes and other cut-out cards: soft edges instead of stair-steps (where the picture is
     // smoothed with several samples a pixel, which is most of the time; elsewhere it changes nothing).
