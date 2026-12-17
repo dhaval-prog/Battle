@@ -22,9 +22,9 @@ const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 // The app downloads: the files of one GitHub release each, by its tag (a link to the "latest" release skips
 // releases marked pre-release). A new build: a new release, and its tag here.
 // The Mac app (desktop/, tools/build-mac.mjs): the whole web game in a native window, one zip per kind of Mac.
-const MAC_DL = 'https://github.com/dhaval-prog/Battle/releases/download/mac-v0.3.0/';
+const MAC_DL = 'https://github.com/dhaval-prog/Battle/releases/download/mac-v0.2.0/';
 // The Android app (android/, tools/build-android.mjs): the whole web game in a full-screen WebView.
-const ANDROID_DL = 'https://github.com/dhaval-prog/Battle/releases/download/android-v0.3.0/';
+const ANDROID_DL = 'https://github.com/dhaval-prog/Battle/releases/download/android-v0.2.0/';
 // Apple silicon or Intel? (Safari and Chrome both say "Intel Mac" in the user agent on every Mac; the graphics
 // chip's name tells them apart. Apple silicon when it can't tell: every Mac sold since 2021.)
 function macArch() {
