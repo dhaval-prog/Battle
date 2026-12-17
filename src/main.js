@@ -7,7 +7,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
-import { buildContainer, CONTAINER } from './world/container.js';
+import { buildContainer, CONTAINER, containerTextures } from './world/container.js';
 import { buildSnowPeaks } from './world/snowPeak.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { Scenery } from './world/scenery.js';
@@ -112,15 +112,18 @@ if (!settings.gfx4) {
 // The same if the page was in a match, on screen, and was never left (a phone that runs out of memory mid-match
 // kills the tab, and the browser reloads it): PLAY_KEY is set while a match is on screen and cleared when the
 // match ends, the page is hidden or closed.
-const LOAD_KEY = 'battle.loading', PLAY_KEY = 'battle.playing';
+// The same again if the phone dropped the graphics in a match (LOST_KEY, set when it happens: the game restarts
+// then, memory.js reloadOnContextLoss), so it doesn't happen again and again.
+const LOAD_KEY = 'battle.loading', PLAY_KEY = 'battle.playing', LOST_KEY = 'battle.gfxlost';
 let fellBack = null, fellWhy = 'the last load did not finish';
-const crashedMidMatch = !!localStorage.getItem(PLAY_KEY);
-localStorage.removeItem(PLAY_KEY);
+const lostMidMatch = !!localStorage.getItem(LOST_KEY);
+const crashedMidMatch = !!localStorage.getItem(PLAY_KEY) || lostMidMatch;
+localStorage.removeItem(PLAY_KEY); localStorage.removeItem(LOST_KEY);
 if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && settings.graphics !== 'verylow') {
   settings.graphics = { high: 'medium', medium: 'low' }[settings.graphics] ?? 'verylow';
   saveSettings();
   fellBack = settings.graphics;
-  if (crashedMidMatch && !localStorage.getItem(LOAD_KEY)) fellWhy = 'the game was closed by the phone during the last match';
+  if (crashedMidMatch && !localStorage.getItem(LOAD_KEY)) fellWhy = lostMidMatch ? 'the phone reset the graphics during the last match' : 'the game was closed by the phone during the last match';
 }
 localStorage.setItem(LOAD_KEY, String(Date.now()));
 // Very Low (VLOW): Low's models and textures, and then less, for phones with little memory (iPhone 11 class): no
@@ -216,7 +219,7 @@ renderer.setSize(...viewSize(), false);
 freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
 if (VLOW) capTextures(512); // Very Low: 512 at most, a quarter of the memory again
 else if (isTouch) capTextures(1024); // phones: no texture over 1024 pixels a side on the graphics card (memory.js)
-reloadOnContextLoss(canvas, () => toast('Graphics were reset by the phone: restarting…'));
+reloadOnContextLoss(canvas, () => { try { if (mode === 'play') localStorage.setItem(LOST_KEY, '1'); } catch { /* (lost while still loading) */ } toast('Graphics were reset by the phone: restarting…'); });
 renderer.shadowMap.enabled = !VLOW; // (Very Low: no shadow pass, which draws the scene a second time)
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -996,6 +999,7 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
   const before = scene.children.length;
   for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
+  for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
   for (const c of scene.children.slice(before)) { scenery.addObject(c, { name: 'container' }); toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
   for (const d of ASCENDERS) {
     const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
