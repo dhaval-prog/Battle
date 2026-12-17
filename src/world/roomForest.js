@@ -46,7 +46,7 @@ export const FOREST = {
   ferns: { high: 1600, medium: 1000, low: 440 }, fernH: [0.9, 1.7], // beech ferns (game m tall)
   gap: 0.3, youngGap: [0.18, 0.14], // room m between big trees; between a young one and a big / young one
   rocks: 32, stumps: [[-0.95, 2.25], [0.85, 1.95], [-1.95, 2.3], [1.3, 1.5], [1.6, 0.2], [-0.9, 0.7], [2.2, 0.95]], log: { at: [-0.3, 2.28], yaw: 0.5, len: 9 },
-  shafts: { high: 24, medium: 14, low: 0 },
+  shafts: { high: 34, medium: 20, low: 0 },
   mist: 40,
   // m from the camera where each kind starts handing over to its impostor (world/impostor.js), and where it's
   // all impostor (cross-faded between)
@@ -72,9 +72,10 @@ const clear = (x, z) => !KEEP_CLEAR.some(([cx, cz, r]) => Math.hypot(x - cx, z -
 
 // The colours (the palette the forest is painted in): redwood orange, peach light, lime and deep greens, teal
 // shadow and sky blue.
-export const PALETTE = { orange: 0xde5f1d, peach: 0xfcba6a, lime: 0x9dc044, deep: 0x20512e, teal: 0x3d828a, sky: 0x79bcf0 };
+export const PALETTE = { orange: 0xde5f1d, peach: 0xfcba6a, lime: 0x9dc044, deep: 0x20512e, teal: 0x3d828a, sky: 0x79bcf0,
+  haze: 0xb4c278, shade: 0x2c5a40, glow: 0xdcf08c, sun: 0xffe9a0 }; // (haze .. sun: the jungle air, world/jungleAir.js)
 const vec3 = (h) => { const c = new THREE.Color(h); return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; };
-const [ORANGE, PEACH, LIME, DEEP, TEAL, SKY] = ['orange', 'peach', 'lime', 'deep', 'teal', 'sky'].map((k) => vec3(PALETTE[k]));
+const [ORANGE, PEACH, LIME, DEEP, HAZE, SHADE, GLOW] = ['orange', 'peach', 'lime', 'deep', 'haze', 'shade', 'glow'].map((k) => vec3(PALETTE[k]));
 
 // The shared wind clock, and the shader bits: sway (weight: the model's own height squared, its top swaying
 // `amp` of its height), leaf flutter, the near-camera dissolve, and the palette:
@@ -82,16 +83,22 @@ const [ORANGE, PEACH, LIME, DEEP, TEAL, SKY] = ['orange', 'peach', 'lime', 'deep
 //    tall pine's one texture of both: by its colour, and anything well off the trunk's axis is leaf). Leaves
 //    are a fresh green, deeper low down and in shade, lime up top; on the maples tinted orange-red (iTint over
 //    1.5, about one in five) orange and peach. Bark is redwood orange, its texture's light and dark kept.
-//  - grade (the trees, rocks and wood): the darkest parts lean teal, the far parts fade into a peach haze
-//    (more so higher up), and leaves catch a sky-blue rim at their edges.
+//  - grade (the trees, rocks and wood): the darkest parts lean a deep teal-green, the far parts fade into a
+//    green-gold haze (more so higher up, where the canopy glows), leaves catch a pale yellow-green rim at their
+//    edges, and glow through where the sun is behind them (the camera looking towards it).
 const wind = { uWindT: { value: 0 }, uFadeNear: { value: FOREST.fadeNear } };
-// The grade (rim: the surface direction in view space for the sky-blue rim on leaves, or none).
-const gradeChunk = (rim) => `{
+// The grade (rim: the surface direction in view space for the rim and the glow through on leaves, or none;
+// lit: the material has the lights, for the glow through).
+const gradeChunk = (rim, lit = false) => `{
   float L = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, ${TEAL} * (L * 1.6 + 0.04), 0.45 * (1.0 - smoothstep(0.05, 0.32, L)));
-  float haze = smoothstep(4.0, 30.0, distance(vFWorld, cameraPosition)) * 0.28;
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, ${PEACH}, haze * (0.6 + 0.4 * smoothstep(0.0, 18.0, vFWorld.y)));
-  ${rim ? `float rim = pow(1.0 - abs(dot(normalize(${rim}), normalize(vViewPosition))), 3.0); gl_FragColor.rgb += ${SKY} * rim * 0.18;` : ''}
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, ${SHADE} * (L * 1.6 + 0.05), 0.5 * (1.0 - smoothstep(0.05, 0.32, L)));
+  ${rim ? `float rim = pow(1.0 - abs(dot(normalize(${rim}), normalize(vViewPosition))), 3.0); gl_FragColor.rgb += ${GLOW} * rim * 0.16;` : ''}
+  ${rim && lit ? `#if NUM_DIR_LIGHTS > 0
+  { float back = pow(max(0.0, dot(normalize(-vViewPosition), directionalLights[0].direction)), 4.0);
+    gl_FragColor.rgb += ${GLOW} * back * (0.25 + 0.75 * smoothstep(3.0, 14.0, vFWorld.y)) * 0.45; }
+  #endif` : ''}
+  float haze = smoothstep(2.0, 26.0, distance(vFWorld, cameraPosition)) * 0.55;
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, ${HAZE}, haze * (0.65 + 0.35 * smoothstep(0.0, 18.0, vFWorld.y)));
 }
 #include <dithering_fragment>`;
 // The same grade on an impostor (world/impostor.js: its world position is impWorld).
@@ -165,9 +172,9 @@ ${lod ? LOD_FRAG : ''}`);
 }
 #include <alphamap_fragment>`);
     }
-    if (grade) sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', gradeChunk(paint && paint.leaf !== 'bark' ? 'vNormal' : null));
+    if (grade) sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', gradeChunk(paint && paint.leaf !== 'bark' ? 'vNormal' : null, true));
   };
-  mat.customProgramCacheKey = () => `forest-${amp}-${fade}-${flutter}-${paint ? paint.leaf + (maple ? 'M' : '') + paint.axis.flat().map((v) => v.toFixed(3)).join() + paint.trunk : ''}-${grade}-${lod}`;
+  mat.customProgramCacheKey = () => `forest2-${amp}-${fade}-${flutter}-${paint ? paint.leaf + (maple ? 'M' : '') + paint.axis.flat().map((v) => v.toFixed(3)).join() + paint.trunk : ''}-${grade}-${lod}`;
   return mat;
 }
 
@@ -329,7 +336,28 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx); g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, map: grainTexture(rr), transparent: true, depthWrite: false, roughness: 1 }));
+    const fm = new THREE.MeshStandardMaterial({ vertexColors: true, map: grainTexture(rr), transparent: true, depthWrite: false, roughness: 1 });
+    // Warm spots of sun through the leaves, drifting slowly as the canopy sways (where the sun reaches the floor).
+    fm.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, wind);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vDW;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvDW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vDW;\nuniform float uWindT;')
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+{
+  vec2 q = vDW.xz * 0.16;
+  float n = sin(q.x * 3.1 + sin(q.y * 1.7 + uWindT * 0.21) * 1.6) * sin(q.y * 2.6 + sin(q.x * 1.3 - uWindT * 0.17) * 1.4)
+          + 0.5 * sin((q.x + q.y) * 7.3 + uWindT * 0.4) * sin((q.x - q.y) * 6.1);
+  float spot = smoothstep(0.62, 0.9, n);
+  float lit = 1.0;
+  #if NUM_DIR_LIGHTS > 0 && defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+    lit = 0.35 + 0.65 * getShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowIntensity, directionalLightShadows[0].shadowBias, directionalLightShadows[0].shadowRadius, vDirectionalShadowCoord[0]);
+  #endif
+  reflectedLight.directDiffuse += ${vec3(PALETTE.sun)} * vec3(1.0, 0.72, 0.4) * spot * lit * 1.6 * material.diffuseColor;
+}`);
+    };
+    fm.customProgramCacheKey = () => 'forest-floor-spots';
+    const m = new THREE.Mesh(g, fm);
     m.receiveShadow = true; m.renderOrder = -1; m.name = 'forest_floor';
     root.add(m);
   }
@@ -419,19 +447,19 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     place(new THREE.CylinderGeometry(0.4, 0.55, FOREST.log.len, 12), new THREE.Vector3(lx * K, floor(lx, lz) + 0.5, lz * K), new THREE.Euler(0, FOREST.log.yaw, Math.PI / 2));
   }
 
-  // ---- soft shafts of the low sun through the canopy ----
+  // ---- soft gold shafts of the sun through the canopy ----
   const nShafts = FOREST.shafts[quality];
   if (nShafts) {
     let sun = null;
     scene.traverse((o) => { if (o.isDirectionalLight && (!sun || o.castShadow)) sun = o; });
     const sd = sun ? sun.position.clone().sub(sun.target.position).normalize() : new THREE.Vector3(-0.5, 0.7, -0.4);
-    const mat = new THREE.MeshBasicMaterial({ map: shaftTexture(), transparent: true, color: PALETTE.peach, opacity: 0.34, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const mat = new THREE.MeshBasicMaterial({ map: shaftTexture(), transparent: true, color: PALETTE.sun, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
     const big = spots.filter((q) => !q.young);
     for (let i = 0; i < nShafts; i++) {
       const q = big[Math.floor(rr() * big.length)], L = 34;
       const base = new THREE.Vector3((q.x + (rr() - 0.5) * 0.15) * K, q.y, (q.z + (rr() - 0.5) * 0.15) * K);
       for (const turn of [0, 1.57]) {
-        const m = new THREE.Mesh(new THREE.PlaneGeometry(3 + rr() * 4, L), mat);
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(4 + rr() * 7, L), mat);
         m.position.copy(base).addScaledVector(sd, L / 2); m.quaternion.setFromUnitVectors(UP, sd); m.rotateY(turn + rr());
         m.name = 'forest_shaft'; m.renderOrder = 2;
         root.add(m);
@@ -439,11 +467,11 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     }
   }
 
-  // ---- soft mist in the trees: peach and pink in the canopy, teal near the ground ----
+  // ---- soft mist in the trees: green-gold in the canopy, deep green near the ground ----
   if (quality !== 'low') {
     const ms = seeded(77), tex = softDot(), big = spots.filter((q) => !q.young);
     const mist = (c, op) => new THREE.SpriteMaterial({ map: tex, color: c, transparent: true, opacity: op, depthWrite: false, fog: false });
-    const mats = [mist(PALETTE.teal, 0.14), mist(PALETTE.peach, 0.22), mist(0xf0a08a, 0.16)];
+    const mats = [mist(PALETTE.shade, 0.14), mist(PALETTE.haze, 0.22), mist(PALETTE.glow, 0.14)];
     for (let i = 0; i < FOREST.mist; i++) {
       const q = big[Math.floor(ms() * big.length)], low = i % 3 === 0, sp = new THREE.Sprite(mats[i % 3]);
       const sz = low ? 10 + ms() * 6 : 14 + ms() * 10;
