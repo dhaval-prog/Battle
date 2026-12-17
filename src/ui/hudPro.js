@@ -119,6 +119,14 @@ export function createHudPro(g) {
       if (r > R) { if (kind === 'box' || kind === 'gun') return; mx *= R / r; my *= R / r; } // (people stay on the rim)
       icon(S / 2 + mx, S / 2 + my, kind, col);
     };
+    // A battle royale's safe zone: the circle now (blue) and the next one (white, dashed).
+    const z = g.zone?.();
+    if (z) {
+      const ring = (x, zz, r, col, dash) => { const [rx, ra] = view(x, zz); cx.beginPath(); cx.setLineDash(dash); cx.strokeStyle = col; cx.lineWidth = 2; cx.arc(S / 2 + rx * k, S / 2 - ra * k, r * k, 0, Math.PI * 2); cx.stroke(); };
+      ring(z.nx, z.nz, z.nr, 'rgba(255,255,255,.85)', [5, 4]);
+      ring(z.x, z.z, z.r, '#3aa8ff', []);
+      cx.setLineDash([]);
+    }
     for (const b of g.lootBoxes()?.boxes ?? []) if (!b.opened) put(b.pos.x, b.pos.z, 'box', '#ffd23a');
     for (const it of g.gearDrops()?.items ?? []) if (it.ground && it.def.kind === 'gun') put(it.ground.position.x, it.ground.position.z, 'gun', RARITY[it.def.id] ?? '#fff');
     const team = teamMode();
@@ -145,16 +153,17 @@ export function createHudPro(g) {
       if (!hero) return;
       drawMap(hero.root.position);
       // top: players left, the clock (an online match's time left), a box per player
-      const enemies = g.enemies(), others = g.others(), team = teamMode();
+      const enemies = g.enemies(), others = g.others(), team = teamMode(), m = g.match();
       const meDead = !!ctl?.dead;
       // (a team match: as many boxes a side as the mode's team size, 3v3 or 5v5; on your own, you and up to 6 others)
       const size = team ? TEAM_SIZE[g.settings.mode] ?? null : null;
       const fit = (list, n) => (n ? [...list.slice(0, n), ...Array.from({ length: Math.max(0, n - list.length) }, () => ({ dead: false }))] : list);
-      const mine = fit([{ dead: meDead }, ...(team ? enemies.filter((e) => e.team === 'blue') : [])], size);
-      const foes = fit([...(team ? enemies.filter((e) => e.team !== 'blue') : enemies), ...others.map((o) => ({ dead: !o.alive }))], size).slice(0, size ?? 6);
+      // (a battle royale: no boxes, just how many are left)
+      const mine = m?.royale ? [] : fit([{ dead: meDead }, ...(team ? enemies.filter((e) => e.team === 'blue') : [])], size);
+      const foes = m?.royale ? [] : fit([...(team ? enemies.filter((e) => e.team !== 'blue') : enemies), ...others.map((o) => ({ dead: !o.alive }))], size).slice(0, size ?? 6);
       const alive = (meDead ? 0 : 1) + enemies.filter((e) => !e.dead).length + others.filter((o) => o.alive).length;
-      text('lb', out.lb, `${alive} PLAYER${alive === 1 ? '' : 'S'} LEFT`);
-      const left = g.match()?.left;
+      text('lb', out.lb, m?.label ?? `${alive} PLAYER${alive === 1 ? '' : 'S'} LEFT`);
+      const left = m?.left;
       text('t', out.t, left != null ? clock(Math.ceil(left / 1000)) : clock((performance.now() - t0) / 1000));
       set('tl', out.t, (e, x) => e.classList.toggle('low', x), left != null && left < 30000);
       const key = mine.map((m) => +!m.dead).join('') + '|' + foes.map((m) => +!m.dead).join('');

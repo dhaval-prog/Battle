@@ -58,3 +58,43 @@ test('bot lineup: random bodies, never all the same while there is a choice', as
   const seen = new Set(Array.from({ length: 50 }, () => botLineup(3, bodies).join()));
   assert.ok(seen.size > 3, 'different orders from match to match');
 });
+
+test('rounds: a timed-out round goes to more standing, then more health; the match ends once decided', async () => {
+  const { roundTimeout, matchResult, ROUNDS } = await import('../src/ai/teams.js');
+  assert.equal(ROUNDS.max, 10);
+  assert.equal(roundTimeout([cb('blue', 0, 0), cb('blue', 1, 0), cb('red', 2, 0)]), 'blue');
+  assert.equal(roundTimeout([cb('blue', 0, 0, { hp: 40 }), cb('red', 2, 0, { hp: 90 })]), 'red');
+  assert.equal(roundTimeout([cb('blue', 0, 0, { hp: 50 }), cb('red', 2, 0, { hp: 50 }), cb('red', 3, 0, { out: true })]), 'none');
+  assert.equal(matchResult({ blue: 5, red: 4 }, 9), null, 'red can still draw');
+  assert.equal(matchResult({ blue: 6, red: 0 }, 6), 'blue', 'out of reach after 6 of 10');
+  assert.equal(matchResult({ blue: 5, red: 3 }, 8), null);
+  assert.equal(matchResult({ blue: 3, red: 6 }, 9), 'red');
+  assert.equal(matchResult({ blue: 4, red: 4 }, 10), 'draw', 'drawn rounds count for nobody');
+  assert.equal(matchResult({ blue: 5, red: 4 }, 10), 'blue');
+});
+
+test('battle royale: 20 players, each circle inside the last, closing over time, last one standing', async () => {
+  const { ROYALE, ROYALE_NAMES, zoneCircles, zoneAt, royaleStanding } = await import('../src/ai/teams.js');
+  assert.equal(ROYALE.players, 20);
+  assert.equal(new Set(ROYALE_NAMES).size, ROYALE.players - 1);
+  for (let k = 0; k < 200; k++) {
+    const c = zoneCircles(30);
+    assert.equal(c.length, ROYALE.stages.length + 1);
+    for (let i = 1; i < c.length; i++) {
+      assert.ok(Math.hypot(c[i].x - c[i - 1].x, c[i].z - c[i - 1].z) + c[i].r <= c[i - 1].r + 1e-6, 'inside the one before');
+      assert.ok(Math.abs(c[i].x) <= 30 && Math.abs(c[i].z) <= 30, 'in the room');
+    }
+  }
+  const c = zoneCircles(30), s = ROYALE.stages;
+  assert.equal(zoneAt(0, c).r, c[0].r);
+  assert.ok(!zoneAt(1, c).closing && zoneAt(s[0].wait + 1, c).closing);
+  const mid = zoneAt(s[0].wait + s[0].close / 2, c);
+  assert.ok(Math.abs(mid.r - (c[0].r + c[1].r) / 2) < 1e-6, 'halfway closed');
+  assert.equal(zoneAt(1e6, c).r, c[c.length - 1].r);
+  let last = Infinity;
+  for (let t = 0; t < 600; t += 1) { const z = zoneAt(t, c); assert.ok(z.r <= last + 1e-9); last = z.r; }
+  const a = cb('x1', 0, 0), b = cb('x2', 1, 0);
+  assert.equal(royaleStanding([a, b]).winner, null);
+  b.out = true;
+  assert.equal(royaleStanding([a, b]).winner, a);
+});

@@ -22,6 +22,13 @@
 //  - its squad (ai/tactics.js sets .tac): the enemy its side goes for, its part (assault: closes in; flank: goes
 //    round the side; support: hangs back and shoots) and the side's stance (push, hold, regroup); it keeps the
 //    range its part calls for, and regroups with the others when its side is losing;
+//  - fighting from cover: on first seeing an enemy that isn't close (and not leading a push), or while its side
+//    holds and it isn't the one moving up, it gets to cover first; behind something low it pops up over it to
+//    shoot, behind something tall it leans out to where it could see them, fires a few bursts and steps back in
+//    (a few times, reloading in cover), rather than standing in the open trading shots;
+//  - moving up by turns (tac.move): while it isn't its turn it holds where it is, crouched and watching where the
+//    enemy was; near where they were last seen it walks rather than runs; its side behind (regroup), it waits for
+//    them in cover; a battle royale's zone (o.zone) it keeps inside, moving to the next circle before it closes;
 //  - thinking for itself: hurt and out of sight, it crouches and puts a bandage on (if it has one); an enemy
 //    gone behind cover not far off gets a grenade lobbed at it (if it has one, and none of its own side is near
 //    there); low on grenades or bandages with nobody about, it goes to a loot box near it for more.
@@ -43,6 +50,11 @@ const COVER = {
   hurt: 55, // hp: below this, a hit sends it to cover
   lowMag: 8, // rounds left: fighting with fewer, it goes to cover to reload
   wait: [2.2, 3.6], // s crouched in cover (reloading meanwhile)
+  between: [0.9, 1.8], // s back in cover between leaning out
+  out: [1.3, 2.4], // s leaning out of tall cover, shooting
+  outMax: 3, // s to get back to where it could see them before it gives up leaning out
+  cycles: 3, // times it leans out before it moves on
+  contact: 9, // m: an enemy first seen further than this sends it to cover first
   peek: [3, 5], // s behind low cover, popping up to shoot
   duck: 1.2, // s it ducks when hit while peeking
   again: 7, // s at least between one trip to cover and the next
@@ -281,6 +293,8 @@ export class Enemy {
       this.deadT += dt;
       if (this.deadT > RESPAWN && active && !this.noRespawn) { if (this.o.respawn) this.o.respawn(this); else this.spawn(); } // (main.js: in by the plane)
     } else if (ctl.sky) this._skyThink(dt);
+    else if (active && this._zone(dt, player)) { /* (to the safe zone first) */ }
+    else if (active && this.armed && !this.loot && !player.alive && this.o.zone?.()) this._roam(dt); // (a battle royale, nobody near: on through the zone)
     else if (!this.armed && !this.loot && !ctl.move && ctl.grounded) this._landed(); // (down without a gun and nothing to go for: find one)
     else if (this.loot && !(this.armed && active && player.alive && this._checkLos(dt, player))) {
       // Landed with nothing (or out for more): to the box (or the gun on the ground) and take it. (Armed, it
@@ -305,6 +319,64 @@ export class Enemy {
     // (Far from the camera, animated every 2nd or 3rd frame with the time saved up.)
     this._animDt += dt;
     if (++this._animN > this.lod) { this.c.update(this._animDt); this._animDt = 0; this._animN = 0; }
+  }
+
+  // A battle royale's safe zone (o.zone(): { x, z, r, nx, nz, nr, wait, closing }): outside it, or outside the next
+  // circle with it about to close, it heads in (shooting back on the way only if the enemy is close). Returns
+  // true while it's doing that.
+  _zone(dt, player) {
+    const z = this.o.zone?.(), p = this.c.root.position;
+    if (!z || this.ctl.healing) return false;
+    const now = Math.hypot(p.x - z.x, p.z - z.z), next = Math.hypot(p.x - z.nx, p.z - z.nz);
+    const out = now > z.r - 1.5, soon = (z.closing || z.wait < 12) && next > z.nr - 1.5;
+    if (!out && !soon) { this._zoneGo = null; return false; }
+    // (a point well inside the circle it's making for, the same one until it gets there)
+    const [cx, cz, cr] = out ? [z.x, z.z, z.r] : [z.nx, z.nz, z.nr];
+    if (!this._zoneGo || Math.hypot(this._zoneGo.x - cx, this._zoneGo.z - cz) > cr * 0.7) {
+      const a = Math.atan2(p.x - cx, p.z - cz), d = cr * rand(0.2, 0.55);
+      this._zoneGo = { x: cx + Math.sin(a) * d, z: cz + Math.cos(a) * d };
+    }
+    const g = this._zoneGo, gd = Math.hypot(g.x - p.x, g.z - p.z);
+    if (gd < 2) { this._zoneGo = null; return false; }
+    this.cover = null;
+    if (this.armed && player?.alive && this._checkLos(dt, player) && Math.hypot(player.pos.x - p.x, player.pos.z - p.z) < 12) return false; // (fight off whoever's right there)
+    this.c.aimDir = null;
+    this._crouch(false);
+    this._goTo(dt, g.x, p.y, g.z, gd);
+    this.ctl.input.sprint = out && gd > 6;
+    return true;
+  }
+
+  // Nobody near in a battle royale: on, walking, to somewhere inside the next circle, a pause there, then on again
+  // (a box on the way with something it lacks first).
+  _roam(dt) {
+    const z = this.o.zone(), p = this.c.root.position;
+    this.roamWait = (this.roamWait ?? 0) - dt;
+    if (this.bag.grenades === 0 || this.bag.bandages === 0) {
+      this.supplyT -= dt;
+      if (this.supplyT <= 0) {
+        this.supplyT = 6;
+        const b = this._nearBox(BAG.box, (st) => (this.bag.grenades === 0 && st.grenades > 0) || (this.bag.bandages === 0 && st.bandages > 0));
+        if (b) { this.loot = { box: b, x: b.pos.x, y: b.pos.y, z: b.pos.z, model: null }; return; }
+      }
+    }
+    if (!this._roamTo || Math.hypot(this._roamTo.x - z.nx, this._roamTo.z - z.nz) > z.nr) {
+      const a = rand(0, Math.PI * 2), d = z.nr * Math.sqrt(Math.random()) * 0.8;
+      this._roamTo = { x: z.nx + Math.sin(a) * d, z: z.nz + Math.cos(a) * d };
+      if (this.o.free && !this.o.free(this._roamTo.x, this._roamTo.z)) this._roamTo = null;
+      return;
+    }
+    const g = this._roamTo, gd = Math.hypot(g.x - p.x, g.z - p.z);
+    if (gd < 2 || this.roamWait > 0) {
+      if (this.roamWait <= 0) { this.roamWait = rand(3, 7); this._roamTo = null; }
+      this._crouch(true); this.ctl.input.aim = true; // (a pause, low, looking about)
+      this.yaw += dt * 0.6;
+      return;
+    }
+    this.c.aimDir = null;
+    this._crouch(false);
+    this._goTo(dt, g.x, p.y, g.z, gd);
+    this.ctl.input.walk = gd < 12;
   }
 
   // In the drop: seated in the plane until its moment, then out; falling, it turns and dives towards its spot,
@@ -461,13 +533,21 @@ export class Enemy {
     // Cover: hurt badly or low on ammo in a fight, it looks for somewhere out of your sight. (Regrouping, sooner;
     // with a bandage and badly hurt, without waiting to be hit again.)
     const hurtCover = stance === 'regroup' ? COVER.hurt + 20 : COVER.hurt;
+    const leading = stance === 'push' && role === 'assault';
+    // (an enemy just seen, not close: to cover first, then fight from it; or holding while another moves up)
+    const tactical = !leading && dist > COVER.contact && (this.seen < 0.7 || tac?.move === false || stance === 'regroup');
     if (!this.cover && this._los && dist < FIGHT && this.coverAgain <= 0 && !ctl.move &&
-        ((this.hitT < 0.5 && this.hp < hurtCover) || this.ammo.mag <= COVER.lowMag || (this.hp < TACTICS.heal - 20 && this.bag.bandages > 0))) { // (badly hurt with a bandage: out of sight to put it on)
+        (tactical || (this.hitT < 0.5 && this.hp < hurtCover) || this.ammo.mag <= COVER.lowMag || (this.hp < TACTICS.heal - 20 && this.bag.bandages > 0))) { // (badly hurt with a bandage: out of sight to put it on)
       this.coverAgain = COVER.again; // (found or not: it doesn't look again straight away)
       const eye = _e.copy(player.pos);
       eye.y += player.prone ? 0.4 : player.crouched ? 1.05 : 1.55;
       const c = this._findCover(eye);
-      if (c) { this.cover = c; this.coverT = rand(...COVER.wait); this.coverRun = 0; this.inCover = false; this.path = null; }
+      if (c) {
+        this.cover = c; this.coverT = rand(...COVER.wait) * (tactical && this.hp > hurtCover ? 0.35 : 1); this.coverRun = 0; this.inCover = false; this.path = null;
+        // (where it could see them from: it leans back out there to shoot, from tall cover not far off)
+        c.from = Math.hypot(c.x - p.x, c.z - p.z) < 9 ? { x: p.x, z: p.z } : null;
+        c.cycles = COVER.cycles;
+      }
     }
     if (this.cover && this._takeCover(dt, player, tgt)) return;
 
@@ -489,7 +569,17 @@ export class Enemy {
     this.goal.copy(this._los ? player.pos : this.lastSeen);
     if (tac && !this._los) {
       if (stance === 'regroup' && Math.hypot(tac.rally.x - p.x, tac.rally.z - p.z) > 5) this.goal.set(tac.rally.x, p.y, tac.rally.z); // (back together)
-      else if (stance === 'regroup') { this.yaw = Math.atan2(this.lastSeen.x - p.x, this.lastSeen.z - p.z); this._crouch(true); inp.aim = true; return; } // (and wait for them, watching)
+      else if (stance === 'regroup' || (tac.move === false && !this.following && Math.hypot(tac.rally.x - p.x, tac.rally.z - p.z) < 16)) {
+        // Waiting (regrouping), or holding while another moves up: in cover if there's some near (out of sight
+        // of where the enemy was), crouched, watching that way.
+        if (!this.cover && this.coverAgain <= 0 && !ctl.move && this.lostT > 0.5) {
+          this.coverAgain = COVER.again;
+          const eye = _e.copy(this.lastSeen); eye.y += 1.55;
+          const c = this._findCover(eye);
+          if (c && Math.hypot(c.x - p.x, c.z - p.z) < 7) { this.cover = c; this.coverT = rand(3, 5); this.coverRun = 0; this.inCover = false; this.path = null; c.from = null; c.cycles = 0; return; }
+        }
+        this.yaw = Math.atan2(this.lastSeen.x - p.x, this.lastSeen.z - p.z); this._crouch(true); inp.aim = true; return;
+      }
       else if (role === 'flank' && Math.hypot(this.goal.x - p.x, this.goal.z - p.z) > TACTICS.flank.until) {
         const f = flankPoint(this.goal, tac.rally, tac.flank);
         if (!this.o.free || this.o.free(f.x, f.z)) this.goal.set(f.x, this.goal.y, f.z); // (round the side)
@@ -514,6 +604,8 @@ export class Enemy {
     if (gd < 2) { this.yaw = Math.atan2(this.lastSeen.x - p.x, this.lastSeen.z - p.z); return; } // there, and they're not: look round
     this._goTo(dt, this.goal.x, this.goal.y, this.goal.z, gd);
     if (stance === 'push' && gd > 18 && role !== 'support') inp.sprint = true; // (ahead: it hurries)
+    // (near where the enemy was, not pushing: it walks, quieter and steadier, ready for them)
+    else if (!this.following && this.lostT > 1.5 && Math.hypot(this.lastSeen.x - p.x, this.lastSeen.z - p.z) < 16 && stance !== 'push') inp.walk = true;
   }
 
   // Aim at tgt and fire short bursts with pauses (once it has had you in sight a moment).
@@ -555,8 +647,27 @@ export class Enemy {
       if (this.ammo.mag < MAG && !ctl.reloading) inp.reload = true;
       if (this.coverT <= 0) {
         if (c.low) this.peekT = rand(...COVER.peek);
+        else if (c.from && c.cycles > 0 && player.alive) { c.out = 0; c.shootT = rand(...COVER.out); this.peekT = 1e9; } // (lean back out)
         else { this.cover = null; return false; } // (out again: the fight or the hunt goes on)
       }
+      return true;
+    }
+    // Leaning out of tall cover: back towards where it could see them, a few bursts, back in.
+    if (c.out !== undefined) {
+      c.out += dt;
+      const back = () => { c.cycles--; c.out = undefined; this.inCover = false; this.coverRun = 0; this.coverT = rand(...COVER.between); this.peekT = 0; return true; };
+      if (this.hitT < 0.25 && this.hp < COVER.hurt) return back(); // (hit hard out there: straight back in)
+      this._crouch(false);
+      if (this._los) {
+        c.shootT -= dt;
+        this._shoot(dt, tgt);
+        if (c.shootT <= 0 || this.ammo.mag <= 3) return back();
+        return true;
+      }
+      if (c.out > COVER.outMax) { this.cover = null; return false; } // (can't see them from there any more: on with the hunt)
+      this.c.aimDir = null;
+      this._runTo(dt, c.from.x, c.from.z, 0.55);
+      inp.aim = true;
       return true;
     }
     // Behind something low: up over it to shoot, ducking for a moment when hit.
