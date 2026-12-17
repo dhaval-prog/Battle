@@ -9,7 +9,7 @@ import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER } from './world/container.js';
 import { buildSnowPeaks } from './world/snowPeak.js';
-import { buildRoomForest } from './world/roomForest.js';
+import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
@@ -567,12 +567,11 @@ const ROOM_SKY = 0.2 * ROOM_GROW, ROOM_GLIDE = 0.35 * ROOM_GROW;
 const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)|_detail_|^(sofa_|tv_unit_)|^tv_set_(?!tv_screen)/;
 const roomCeiling = [];
 // The ascenders up onto the furniture (world/ascender.js), in room metres: the cable's foot [x, z], the way to
-// the platform, the platform's height (seat or top) and how far in from its edge you're let off. One up onto
-// each sofa's seat and one up onto the TV unit (to the gap behind the TV). The player's only (ctl.ascenders).
+// the platform, the platform's height (seat or top) and how far in from its edge you're let off. One only, up
+// onto the TV unit's top in front of the TV, clear of the rope bridge that leaves the unit's end at z -1.2
+// (the sofas have none). The player's only (ctl.ascenders).
 const ASCENDERS = [
-  { foot: [-0.9, -1.08], dir: [0, -1], deck: 0.425, edge: 0.076, exit: 0.3 }, // the sofa along the back wall
-  { foot: [-1.343, 0.47], dir: [-1, 0], deck: 0.428, edge: 0.076, exit: 0.3 }, // the sofa along the left wall
-  { foot: [1.872, -1.17], dir: [1, 0], deck: 0.555, edge: 0.075, exit: 0.2 }, // the TV unit, past the TV's end
+  { foot: [1.872, -0.95], dir: [1, 0], deck: 0.555, edge: 0.075, exit: 0.1 }, // the TV unit, in front of the TV
 ];
 const ascenders = [];
 // The furniture standing on the room's floor (the two sofas, the TV unit with the TV): one box each on the
@@ -948,10 +947,11 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   roomFurniture.push(...boxes.values());
   makeFades(m, boxes);
   await breathe();
-  // The shipping container on the floor in the front right corner (world/container.js): solid, kept clear of.
+  // The shipping containers on the floor (world/container.js): the one in the front right corner and three in
+  // the forest (world/roomForest.js FOREST_CONTAINERS, where no tree grows): solid, kept clear of.
   scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
   const before = scene.children.length;
-  roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: CONTAINER.room[0] * ROOM.scale, z: CONTAINER.room[1] * ROOM.scale }));
+  for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
   for (const c of scene.children.slice(before)) { scenery.addObject(c, { name: 'container' }); toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
   for (const d of ASCENDERS) {
     const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
