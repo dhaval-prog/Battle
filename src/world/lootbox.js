@@ -9,6 +9,7 @@
 //   createLootBoxes({ scene, solids, gearDrops, loader, onOpen }) -> { boxes, place(spots), clear(), update(dt, people),
 //                                                                     stock(box), take(box, id) }
 import * as THREE from 'three';
+import { lightGeometry } from '../player/soldierlod.js';
 
 // The model, in its own units: 1.90 long, 0.78 high (the lid's seam at 0.589), 1.31 deep, its floor at 0, the
 // front (+z) with the stencil; scaled down to the box's size in the game.
@@ -24,13 +25,17 @@ export const LOOT_BOX = {
   size: [1.903 * CRATE_MODEL.scale, 0.777 * CRATE_MODEL.scale, 1.312 * CRATE_MODEL.scale], // m: length, height, depth
   open: 2.2, // m: anyone this near (and level with it) opens it
   lid: 0.45, // s the lid takes to swing open
-  guns: ['tommy', 'pistol', 'laser', 'shotgun', 'sniper', 'rocket'], // every gun there is (world/gearDrops.js GUN_ITEMS)
+  guns: ['tommy', 'pistol', 'sniper', 'rocket'], // every gun there is (world/gearDrops.js GUN_ITEMS)
+  // How often each gun is picked for a box, relative to the others: the rocket launcher is rare (about one gun in
+  // 25, so one box in 13 or so has one).
+  odds: { tommy: 10, pistol: 7, sniper: 6, rocket: 1 },
   wall: 0.05, // m: the sides' thickness
   scope: 0.6, // the chance a box has a scope in it (world/newGuns.js makeScope)
 };
-// What a box holds: two guns at random, a lot of grenades, a lot of Red Smoke, two of bandages (and maybe a scope).
+// What a box holds: two guns at random (by LOOT_BOX.odds), a lot of grenades, a lot of Red Smoke, two of bandages (and maybe a scope).
 export function boxContents(rnd = Math.random) {
-  const g = LOOT_BOX.guns, gun = () => g[Math.floor(rnd() * g.length) % g.length];
+  const g = LOOT_BOX.guns, w = g.map((k) => LOOT_BOX.odds[k] ?? 1), sum = w.reduce((a, b) => a + b, 0);
+  const gun = () => { let r = rnd() * sum; for (let i = 0; i < g.length; i++) if ((r -= w[i]) < 0) return g[i]; return g[0]; };
   const out = [gun(), gun(), 'grenades', 'smokes', 'bandages', 'bandages'];
   // Most boxes have a scope too: a 2x often, a 4x sometimes, an 8x now and then.
   if (rnd() < LOOT_BOX.scope) { const r = rnd(); out.push(r < 0.6 ? 'scope4' : 'scope8'); }
@@ -40,10 +45,18 @@ export function boxContents(rnd = Math.random) {
 const SLOTS = [[-0.17, -0.13, 'gun'], [-0.17, 0.13, 'gun'], [0.36, -0.14], [0.36, 0.14], [0.53, -0.14], [0.53, 0.14], [0.15, 0]];
 
 // The crate's model, loaded once and shared by every box (base, lid and the lining).
-let model = null;
+// lite (Very Low graphics): its base and lid in light versions (about CRATE_LITE triangles; the full ones are
+// 27 000 between them, and a battle royale has over 20 crates out), made once before the first crate is put out.
+const CRATE_LITE = { base: 1800, lid: 900 };
+let model = null, liteCrates = false;
 function crateModel(loader) {
   if (model) return model;
-  model = loader.loadAsync(CRATE_MODEL.url).then((g) => {
+  model = loader.loadAsync(CRATE_MODEL.url).then(async (g) => {
+    if (liteCrates) for (const [n, t] of Object.entries(CRATE_LITE)) {
+      g.scene.getObjectByName(n)?.traverse((o) => { if (o.isMesh && o.geometry.index) o.userData.lite = t; });
+      const ms = []; g.scene.getObjectByName(n)?.traverse((o) => { if (o.userData.lite) ms.push(o); });
+      for (const o of ms) { const l = await lightGeometry(o.geometry, o.userData.lite).catch(() => null); if (l) o.geometry = l; }
+    }
     const part = (n) => { const o = g.scene.getObjectByName(n); o.traverse((m) => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; m.material.side = THREE.FrontSide; } }); return o; };
     const { x, z, y0, y1 } = CRATE_MODEL.lining;
     const geo = new THREE.BoxGeometry(2 * x, y1 - y0, 2 * z);
@@ -90,7 +103,8 @@ function makeCrate(loader) {
   return { group: g, lid: pivot };
 }
 
-export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () => {} }) {
+export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () => {}, lite = false }) {
+  liteCrates = lite;
   const boxes = [];
   const [L, , D] = LOOT_BOX.size;
   // Nobody walks through a box: pushed out of its footprint (turned with it), unless well above it.
@@ -148,6 +162,17 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
       }
       return Promise.all(ready);
     },
+    // A fallen soldier's box (main.js FALLEN): what it carried, `ids` in slot order (two guns, null for none, then
+    // the rest), already opening, so it's seen at once and anyone can walk up and take from it.
+    drop(x, z, y, ids, yaw = Math.random() * Math.PI * 2) {
+      const { group, lid } = makeCrate(loader);
+      const b = { pos: new THREE.Vector3(x, y, z), yaw, group, lid, open: 0, opened: true, fallen: true, contents: ids.slice(0, SLOTS.length).map((id) => ({ id, it: null, taken: !id })) };
+      group.position.copy(b.pos); group.rotation.y = yaw;
+      scene.add(group);
+      boxes.push(b);
+      fill(b);
+      return b;
+    },
     // Has the renderer compile the shaders of what's in the boxes now (shown for that moment), not as a lid opens.
     warm(renderer, camera) {
       const shown = [];
@@ -157,6 +182,8 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
       catch (e) { console.warn('loot warm', e); }
       for (const o of shown) o.visible = false;
     },
+    // Takes away the fallen soldiers' boxes (a new round).
+    clearFallen() { for (let i = boxes.length - 1; i >= 0; i--) { const b = boxes[i]; if (!b.fallen) continue; scene.remove(b.group); for (const c of b.contents) if (c.it) gearDrops.take(c.it); boxes.splice(i, 1); } },
     clear() { for (const b of boxes) { scene.remove(b.group); for (const c of b.contents) if (c.it) gearDrops.take(c.it); } boxes.length = 0; },
     // people: [{ pos }] (whoever can open a box: alive, on the ground).
     update(dt, people) {
@@ -172,10 +199,10 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
       }
     },
     openBox(b) { if (b.opened) return; b.opened = true; for (const c of b.contents) if (c.it && !c.taken) seal(c.it, false); onOpen(b); },
-    // What's left in a box: { tommy, pistol, laser, grenades, smokes, bandages } (counts).
+    // What's left in a box: { tommy, pistol, grenades, smokes, bandages } (counts).
     stock(b) {
-      const s = { tommy: 0, pistol: 0, laser: 0, grenades: 0, smokes: 0, bandages: 0 };
-      for (const c of b.contents) if (left(c)) s[c.id]++;
+      const s = { tommy: 0, pistol: 0, grenades: 0, smokes: 0, bandages: 0 };
+      for (const c of b.contents) if (left(c)) s[c.id] = (s[c.id] ?? 0) + 1;
       return s;
     },
     // A CPU soldier takes one of `id` out of the box: true if there was one.

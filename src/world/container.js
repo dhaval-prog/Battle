@@ -60,9 +60,12 @@ function planks() {
   return t;
 }
 
-export function buildContainer(scene, solids, { x, z, w, l, h } = CONTAINER) {
+// yaw: turned about its middle (radians); y: the ground under it.
+export function buildContainer(scene, solids, { x: px, z: pz, w, l, h, yaw = 0, y = 0 } = CONTAINER) {
   const group = new THREE.Group();
   group.name = 'container';
+  group.position.set(px, y, pz); group.rotation.y = yaw; // (built round its own middle, then placed)
+  const x = 0, z = 0;
   const t = 0.12, floor = 0.3, x0 = x - w / 2, x1 = x + w / 2, z0 = z - l / 2, z1 = z + l / 2;
   const steel = (tx, bumpScale = 0.02) => new THREE.MeshStandardMaterial({ map: tx.map, bumpMap: tx.bump, bumpScale, roughness: 0.62, metalness: 0.35 });
   const side = steel(ribCanvas(1024, 512, 30, { text: ['BATTLE', 'BTLU 204718 2   45G1'] }));
@@ -108,5 +111,6 @@ export function buildContainer(scene, solids, { x, z, w, l, h } = CONTAINER) {
   scene.add(group);
   group.updateMatrixWorld(true);
   solids.add(group);
-  return new THREE.Box3(new THREE.Vector3(x0 - 0.15, 0, z0 - o), new THREE.Vector3(x1 + o, h, z1 + 0.1));
+  const local = new THREE.Box3(new THREE.Vector3(x0 - 0.15, 0, z0 - o), new THREE.Vector3(x1 + o, h, z1 + 0.1));
+  return local.applyMatrix4(group.matrixWorld); // (its box on the floor, in the world)
 }

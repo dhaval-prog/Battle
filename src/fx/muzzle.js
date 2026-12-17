@@ -109,7 +109,7 @@ export function createMuzzleFlash() {
   };
   return {
     group,
-    // wide: a shotgun's blast, a short round ball of fire about twice as wide as a rifle's.
+    // wide: a short round ball of fire about twice as wide as a rifle's.
     // first: the first shot of a burst (with GUN_STYLE.flashCycle: a longer, stretched "smear" flash).
     fire({ wide = false, first = false } = {}) {
       if (GUN_STYLE.flashCycle) {

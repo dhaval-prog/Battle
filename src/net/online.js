@@ -55,11 +55,12 @@ export function stateAt(snaps, id, t) {
 export class Online {
   // server: 'wss://...' (no trailing slash); room: code; name; body (the character played); mode (the match type
   // asked for: the room keeps its first player's); onMessage(msg); onStatus(text).
-  constructor({ server, room, name = '', body = '', mode = 'time', onMessage, onStatus }) {
-    Object.assign(this, { server, room: room.toUpperCase(), name, body, mode, onMessage, onStatus });
+  constructor({ server, room, name = '', body = '', look = '', mode = 'time', onMessage, onStatus }) {
+    Object.assign(this, { server, room: room.toUpperCase(), name, body, look, mode, onMessage, onStatus });
     this.id = null;
     this.names = new Map(); // id -> name
     this.bodies = new Map(); // id -> the character they play (none from an older server)
+    this.looks = new Map(); // id -> their look (player/look.js packLook; none from an older server)
     this.kills = new Map(); // id -> kills this match
     this.match = null; // { mode, start, end } (performance.now() ms) once the owner's Ready started it; null before
     this.owner = null; // the id of the room's owner (who made it: their Ready starts the match)
@@ -80,6 +81,7 @@ export class Online {
     if (this.name) q.set('name', this.name);
     if (this.body) q.set('body', this.body);
     if (this.mode) q.set('mode', this.mode);
+    if (this.look) q.set('look', this.look);
     const url = `${this.server}/room/${this.room}${q.size ? `?${q}` : ''}`;
     this.onStatus?.('Connecting…');
     const ws = (this.ws = new WebSocket(url));
@@ -131,17 +133,18 @@ export class Online {
         this.id = m.id; this.tries = 0; this.snaps = []; this.offset = null;
         this.names = new Map(m.players.map(([id, n]) => [id, n]));
         this.bodies = new Map(m.players.map(([id, , b]) => [id, b ?? null]));
+        this.looks = new Map(m.players.map(([id, , , , l]) => [id, l ?? null]));
         this.kills = new Map(m.players.map(([id, , , k]) => [id, k ?? 0]));
         this._match(m.match, now);
         this.owner = m.owner ?? null;
         break;
       case 'full': this.full = true; break;
       case 'join':
-        this.names.set(m.id, m.name); this.bodies.set(m.id, m.body ?? null); this.kills.set(m.id, 0);
+        this.names.set(m.id, m.name); this.bodies.set(m.id, m.body ?? null); this.looks.set(m.id, m.look ?? null); this.kills.set(m.id, 0);
         break;
       case 'go': this._match(m.match, now); for (const id of this.kills.keys()) this.kills.set(id, 0); break; // (a new match: from 0)
       case 'owner': this.owner = m.id; break;
-      case 'leave': this.names.delete(m.id); this.bodies.delete(m.id); this.kills.delete(m.id); break;
+      case 'leave': this.names.delete(m.id); this.bodies.delete(m.id); this.looks.delete(m.id); this.kills.delete(m.id); break;
       case 'kill': if (m.by !== null && m.by !== m.target) this.kills.set(m.by, (this.kills.get(m.by) ?? 0) + 1); break;
       case 'over': this.match = null; break;
       case 'snap': {

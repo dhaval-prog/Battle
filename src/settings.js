@@ -1,6 +1,6 @@
 // Player settings, kept in the browser between visits.
 const KEY = 'battle.settings';
-// graphics: 'high' | 'medium' | 'low'; resolution: 'auto' (adjusts itself to hold the frame rate), 'native'
+// graphics: 'high' | 'medium' | 'low' | 'verylow'; resolution: 'auto' (adjusts itself to hold the frame rate), 'native'
 // (the screen's own pixels) or the picture's height in pixels (720, 1080, ...: its shorter side); camera: 'pubg' (classic battle-royale third person) | 'shoulder' | 'centre'; buttonLook: a finger
 // holding a phone button also turns the camera; vibrate: short buzz on
 // button presses and hits (Android); peekMode: 'tap' (tap on, tap off) or
@@ -10,7 +10,7 @@ const KEY = 'battle.settings';
 // turning speed while aiming (share of the normal speed); aimView: 'sight'
 // (first person through the red dot) | 'shoulder' (zoom behind the player);
 // dotColor: 'red' | 'green' | 'yellow'; sight: on the rifle, 'red' (red dot) | '4x';
-// character: the player's body, 'cyborg' | 'sayan' | 'nini'; lookSens: turning speed (1 = as before);
+// character: the player's body, 'cyborg' (the only one); look: how it's dressed (player/look.js, the home screen's Customize); lookSens: turning speed (1 = as before);
 // lookAccel: on phones, quick flicks turn further than slow drags (ui/touchmath.js); scopeSens: turning speed
 // looking down the 4x scope (share of the normal speed; null = matched to the zoom, see SCOPE_MATCH).
 // mode: 'solo' (the CPU soldiers come for you) or a team match, 'team3' / 'team5' (ai/teams.js; offline only).
@@ -26,7 +26,7 @@ if (saved.layout && !saved.layouts) saved.layouts = [saved.layout, {}, {}];
 delete saved.layout;
 delete saved.weather; delete saved.map; delete saved.dessertSize; delete saved.autoLadder; // (settings of things that are gone)
 if (['swat', 'rock', 'twin'].includes(saved.character)) delete saved.character; // the S.W.A.T., the Rock and the Twin are gone
-if (saved.character === 'soldier') saved.character = 'sayan'; // the soldier body was replaced by Sayan
+if (saved.character !== 'cyborg') saved.character = 'cyborg'; // (Sayan, Nini and the soldier are gone: the cyborg, dressed as you like)
 export const settings = { ...defaults, ...saved };
 if (!Array.isArray(settings.layouts) || settings.layouts.length !== 3) settings.layouts = [{}, {}, {}];
 settings.slot = Math.min(2, Math.max(0, settings.slot | 0));
@@ -50,4 +50,15 @@ export function saveSettings() {
 
 function safeParse(s) {
   try { return JSON.parse(s) || {}; } catch { return {}; }
+}
+
+// A phone with little memory for a web page, for which Very Low graphics is made: an iPhone with a 2x LCD screen
+// (XR, 11, SE, 8 and older: 3-4 GB, and Safari closes a tab that uses much over a third of it), or a phone whose
+// browser says it has 4 GB or less (Android Chrome: navigator.deviceMemory).
+export function weakPhone() {
+  if (typeof navigator === 'undefined') return false;
+  const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+  if (!touch) return false;
+  if (/iPhone|iPod/.test(navigator.userAgent)) return devicePixelRatio < 2.5;
+  return (navigator.deviceMemory ?? 8) <= 4;
 }

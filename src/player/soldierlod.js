@@ -20,7 +20,10 @@ export const DETAIL = {
 const FROM = 3000; // triangles: lighter meshes are left as they are
 // The far version's triangles: 40% (at most 20 000). Fewer, and the skin under the trousers and the feet inside the
 // boots begin to show through the coarser cloth (seen in side-by-side pictures, a few poses; 20% did).
-export const LOW_TRIS = (n) => Math.round(Math.min(20000, Math.max(1500, n * 0.4)));
+// (Very Low graphics sets LIGHT to { share: 0.2, most: 8000 }: on a phone's small, lower-resolution picture the
+// show-through can't be made out, and every soldier is drawn light there.)
+export const LIGHT = { share: 0.4, most: 20000 };
+export const LOW_TRIS = (n) => Math.round(Math.min(LIGHT.most, Math.max(1500, n * LIGHT.share)));
 
 const lows = new WeakMap(); // full geometry -> its light version (BufferGeometry), or null while it's worked out / if it can't be
 let worker = null, nextId = 0;
@@ -35,21 +38,23 @@ function startWorker() {
     worker.onmessage = ({ data: { id, out } }) => {
       const g = jobs.get(id); jobs.delete(id); busy = false;
       if (g && out) lows.set(g, lightCopy(g, out));
+      for (const f of waiters.get(g) ?? []) f(lows.get(g) ?? null);
+      waiters.delete(g);
       next();
     };
-    worker.onerror = (e) => { console.warn('soldier detail worker', e.message); worker = false; };
+    worker.onerror = (e) => { console.warn('soldier detail worker', e.message); worker = false; for (const fs of waiters.values()) for (const f of fs) f(null); waiters.clear(); };
   } catch { worker = false; } // (no workers: every soldier stays at full detail)
   return worker;
 }
 function next() {
   if (busy || !worker || !queue.length) return;
-  const g = queue.shift(), id = nextId++;
+  const { g, target } = queue.shift(), id = nextId++;
   const p = g.attributes.position, uv = g.attributes.uv, n = p.count;
   const pos = new Float32Array(n * 3), tex = uv ? new Float32Array(n * 2) : null;
   for (let i = 0; i < n; i++) { pos[i * 3] = p.getX(i); pos[i * 3 + 1] = p.getY(i); pos[i * 3 + 2] = p.getZ(i); if (tex) { tex[i * 2] = uv.getX(i); tex[i * 2 + 1] = uv.getY(i); } }
   const index = Uint32Array.from(g.index.array);
   jobs.set(id, g); busy = true;
-  worker.postMessage({ id, pos, uv: tex, index, target: LOW_TRIS(index.length / 3) }, [pos.buffer, index.buffer, ...(tex ? [tex.buffer] : [])]);
+  worker.postMessage({ id, pos, uv: tex, index, target: target ?? LOW_TRIS(index.length / 3) }, [pos.buffer, index.buffer, ...(tex ? [tex.buffer] : [])]);
 }
 // The light version: the same vertex buffers (shared on the graphics card too), a shorter triangle list.
 function lightCopy(g, idx) {
@@ -67,12 +72,24 @@ function lightCopy(g, idx) {
 // (Not one with see-through parts, such as the face's beard and lashes: thin cards come apart.)
 const heavy = (o) => o.isMesh && o.geometry.index && o.geometry.groups.length <= 1 && o.geometry.index.count / 3 >= FROM &&
   ![].concat(o.material).some((m) => m.transparent || m.alphaTest > 0 || m.alphaToCoverage);
-function want(g) {
+function want(g, target) {
   if (lows.has(g)) return;
   lows.set(g, null);
   if (!startWorker()) return;
-  queue.push(g);
+  queue.push({ g, target });
   next();
+}
+// A light version of one geometry with about `target` triangles, for a model that is always drawn light (the loot
+// crate on Very Low graphics): resolves to it, or to null if it can't be made.
+const waiters = new Map();
+export function lightGeometry(g, target) {
+  if (lows.get(g)) return Promise.resolve(lows.get(g));
+  if (lows.has(g) && !jobs.size && !queue.length && !busy) return Promise.resolve(null);
+  return new Promise((res) => {
+    (waiters.get(g) ?? waiters.set(g, []).get(g)).push(res);
+    want(g, target);
+    if (!worker) { waiters.delete(g); res(null); }
+  });
 }
 
 export function detail(root) {

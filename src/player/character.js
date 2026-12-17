@@ -9,6 +9,7 @@ import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8 } from '../world
 import { heldPose } from '../weapons/heldPose.js';
 import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
+import { dressUp } from './look.js';
 import { cartoon } from './cartoon.js';
 import { dualQuatSkinning } from './dqskin.js';
 import { buildRifle } from './rifle.js';
@@ -16,7 +17,6 @@ import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
 import { GUN_STYLE } from '../fx/style.js';
 import { makeInjector, setDose, INJECTOR } from '../world/injector.js';
 import { createHealAura } from '../fx/healAura.js';
-import { makeLaserGun } from '../world/laserGun.js';
 import { flashLights } from '../fx/flashlights.js';
 import { PRONE_TOSS } from './prone.js';
 import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
@@ -31,7 +31,7 @@ const RIFLE_YAW = -12 * DEG;
 const FRONT_GRIP = new THREE.Vector3(0, 0.01, 0.23);
 // The gun's kick you can see (each shot, x the gun's kick and less through the sight: main.js recoilScale): m back
 // into the hand and up, radians the muzzle rises, twists and rolls (each shot its own way), how fast it settles
-// (/s), and the laser's buzz while it fires (m).
+// (/s), and a buzz while held shaking (m).
 export const GUN_KICK = { back: 0.075, up: 0.014, pitch: 0.17, twist: 0.035, roll: 0.06, settle: 13, buzz: 0.0035 };
 const PEEK_ANGLE = 37 * Math.PI / 180; // sideways lean when peeking (at the chest and head)
 // How it's shared down the spine: more of it low, so a deep lean bends the whole back, not just the chest.
@@ -198,9 +198,6 @@ const SWAY = { stiff: 150, damp: 9, gain: 0.006, max: 0.22 };
 // has the right hand (from the right shoulder joint, in the upper spine's frame: forward, in towards
 // the middle, up; metres), the elbows a little bent.
 const PISTOL_HOLD = { fwd: 0.5, inward: 0.13, up: 0.05 };
-// The energy cannon carried low (_holdCannon): its top handle this far in front of the hips, to the right and up
-// (m), and the barrel raised or lowered at most `pitch` (rad) with the aim.
-const CANNON_HOLD = { fwd: 0.24, right: 0.14, up: 0.1, pitch: 1.0 };
 const _c1 = new THREE.Vector3(), _c2 = new THREE.Vector3(), _c3 = new THREE.Vector3(), _c4 = new THREE.Vector3();
 const _c5 = new THREE.Vector3(), _c6 = new THREE.Vector3(), _c7 = new THREE.Vector3(), _c8 = new THREE.Vector3();
 const _cq1 = new THREE.Quaternion(), _cq2 = new THREE.Quaternion(), _cq3 = new THREE.Quaternion();
@@ -265,7 +262,7 @@ export class Character {
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
   // opts.style: 'cartoon' (player/cartoon.js), 'outline' (the model's own look with the thin outline) or 'real';
   // opts.sharedFlash: the muzzle flash lights the room with one of the lights shared by all (fx/flashlights.js), not its own.
-  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, sharedFlash = false } = {}) {
+  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, outfit = null, sharedFlash = false } = {}) {
     this.sharedFlash = sharedFlash;
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
@@ -388,6 +385,8 @@ export class Character {
     if (style === 'cartoon' || style === 'outline') cartoon(this.root, { cel: style === 'cartoon' });
     if (style === 'cartoon' || style === 'outline') this.cartoonGun = (g) => cartoon(g, { cel: style === 'cartoon', keep: /^glow/ });
     if (pants) tintPants(this.root, pants); // (opts.pants: player/pants.js)
+    // opts.outfit: the look made on the home screen (player/look.js): hairstyle, its colour, the top and the bottoms.
+    this.outfit = outfit ? dressUp(this.root, outfit) : null;
     // Hair, lashes and other cut-out cards: soft edges instead of stair-steps (where the picture is
     // smoothed with several samples a pixel, which is most of the time; elsewhere it changes nothing).
     this.root.traverse((o) => {
@@ -721,10 +720,13 @@ export class Character {
       spine.quaternion.premultiply(hips.quaternion).premultiply(_upQ.copy(_hipsLegs).invert());
     }
     hips.quaternion.copy(_hipsLegs);
+    // (a roll mid-reload: the reload is let go of while the body rolls, its clock running on, and comes back after)
+    u.hold = THREE.MathUtils.clamp((u.hold ?? 1) + (this.rollPose ? -dt / 0.08 : dt / 0.15), 0, 1);
+    const w = u.w * u.hold;
     for (let i = 0; i < u.bones.length; i++) {
       const q = u.bones[i].quaternion;
       _upQ.copy(q);
-      q.copy(u.saved[i]).slerp(_upQ, u.w);
+      q.copy(u.saved[i]).slerp(_upQ, w);
     }
     if (u.ending && u.w <= 0) {
       a.stop();
@@ -800,9 +802,8 @@ export class Character {
     }
     this._applyRecoil(dt);
     this._holdPistol(dt);
-    const cannon = this._holdCannon(dt);
     const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)); // (an inspect or a draw: the left hand lets go)
-    if (!cannon && ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(ik); if (!lite) this._curlLeft(ik); }
+    if (ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(ik); if (!lite) this._curlLeft(ik); }
     heldPose(this, dt); // (the launcher on the shoulder: weapons/heldPose.js)
     this._updateInject(dt);
     this._updateSway(dt);
@@ -1295,7 +1296,7 @@ export class Character {
 
   // Kick the rifle back and up after a shot, springing back quickly.
   // The gun's own kick (GUN_KICK): back into the hand and up, with a little twist different every shot; the
-  // laser's buzz while its beam is on (vibrate 0..1); and its pose from weapons/gunAnim.js (gunPose: a reload's
+  // buzz while shaking (vibrate 0..1); and its pose from weapons/gunAnim.js (gunPose: a reload's
   // tilt, an inspect, a draw).
   _applyRecoil(dt) {
     if (!this._rifleHome || this.rifleHand !== 'right') return;
@@ -1378,64 +1379,6 @@ export class Character {
     this._armIK(R, this.bones.RightForeArm, hand, target, pole, 1);
     setWorldQuat(hand, handQ);
     this.rifle.updateMatrixWorld(true);
-  }
-
-  // The energy cannon (the laser gun) carried the way a heavy gun is: low in front of the hips, hung from both
-  // hands on its two handles on top - the right on the wrapped carry handle, the left on the red lamp's angled
-  // bracket - the arms down and the elbows out, whatever the clip does with the arms. The right arm (IK)
-  // puts the handle there, the hand turned so the barrel points where you aim (level when you don't; raised or
-  // lowered at most CANNON_HOLD.pitch); the left hand comes onto the bracket (IK), palm down, fingers over it.
-  // Returns whether it held it (then the rifle's own left-hand grip is left out).
-  _holdCannon(dt) {
-    const want = this.rifle.userData.gun === 'laser' && this.rifleHand === 'right' && this.rifle.parent === this.handR && !this._hol && !this.prone && !this.rollPose ? 1 : 0;
-    this._cannonW = damp(this._cannonW ?? 0, want, 8, dt);
-    const w = this._cannonW, B = this.bones, hand = B.RightHand;
-    if (w < 0.01 || !B.RightArm || !B.Hips || !this._rifleHome) return false;
-    // Which way the barrel points: where you aim (as far as the aim has taken over), else the way you face.
-    const ry = this.root.rotation.y;
-    const dir = _c1.set(Math.sin(ry), 0, Math.cos(ry));
-    const k = this.aimDir ? Math.max(this.aimW.yaw, this.aimW.pitch) : 0;
-    if (k > 0) dir.lerp(this.aimDir, k).normalize();
-    const pitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)), -CANNON_HOLD.pitch, CANNON_HOLD.pitch);
-    const flat = Math.hypot(dir.x, dir.z) || 1;
-    dir.set(dir.x / flat * Math.cos(pitch), Math.sin(pitch), dir.z / flat * Math.cos(pitch));
-    const x = _c2.crossVectors(UP, dir).normalize(), y = _c3.crossVectors(dir, x);
-    const qGun = _cq1.setFromRotationMatrix(_m1.makeBasis(x, y, dir));
-    // The hand's turn for that (the gun sits in the hand as it always does: its home, the recoil on top).
-    const home = this._rifleHome;
-    const qHand = _cq2.copy(qGun).multiply(_cq3.copy(home.quat).invert());
-    // The handle: in front of the hips, a little to the right, at the belt.
-    const f = _c4.set(dir.x, 0, dir.z).normalize(), r = _c5.crossVectors(f, UP);
-    const grip = B.Hips.getWorldPosition(_c6).addScaledVector(f, CANNON_HOLD.fwd).addScaledVector(r, CANNON_HOLD.right).addScaledVector(UP, CANNON_HOLD.up);
-    const off = _c7.copy(home.pos).multiplyScalar(hand.getWorldScale(_c8).x).applyQuaternion(qHand); // wrist -> handle
-    const target = grip.sub(off).lerp(hand.getWorldPosition(_c8), 1 - w);
-    const wantQ = hand.getWorldQuaternion(_cq3).slerp(qHand, w);
-    const pole = _c8.copy(r).addScaledVector(f, -0.6).addScaledVector(UP, -0.3).normalize(); // elbow out, back and down
-    this._armIK(B.RightArm, B.RightForeArm, hand, target, pole, 1);
-    setWorldQuat(hand, wantQ);
-    this.rifle.updateMatrixWorld(true);
-    this._leftHandIK(w, this._cannonGrip());
-    this._curlLeft(w);
-    return w > 0.5;
-  }
-  // The left hand's hold on the cannon: palm down on the lamp's bracket, the fingers over it to the gun's
-  // right side and down, the thumb side back towards you (from the hand's own bones: which way its fingers and
-  // its thumb side point).
-  _cannonGrip() {
-    if (!this._cGrip && this.handL && this._leftGrip) {
-      const pre = this.handL.name.replace(/LeftHand$/, ''), bn = (n) => this.handL.getObjectByName(`${pre}LeftHand${n}`);
-      const mid = bn('Middle1'), idx = bn('Index1'), pin = bn('Pinky1');
-      const fl = (mid?.position.clone() ?? new THREE.Vector3(0, 1, 0)).normalize();
-      const tl = idx && pin ? idx.position.clone().sub(pin.position) : new THREE.Vector3(1, 0, 0);
-      tl.addScaledVector(fl, -tl.dot(fl)).normalize();
-      const fw = new THREE.Vector3(-1, -0.6, 0.15).normalize(), tw = new THREE.Vector3(0, 0, -1);
-      tw.addScaledVector(fw, -tw.dot(fw)).normalize();
-      const Rl = new THREE.Matrix4().makeBasis(fl, tl, new THREE.Vector3().crossVectors(fl, tl));
-      const Rw = new THREE.Matrix4().makeBasis(fw, tw, new THREE.Vector3().crossVectors(fw, tw));
-      this._cGrip = { rel: new THREE.Quaternion().setFromRotationMatrix(Rw.multiply(Rl.transpose())), palm: this._leftGrip.palm, point: new THREE.Vector3() };
-    }
-    if (this._cGrip) this._cGrip.point.copy(this.rifle.userData.gripL ?? FRONT_GRIP);
-    return this._cGrip;
   }
 
   // The left fingers close round the gun's front grip (the clips hold that hand open, which on a gun reads
@@ -1532,12 +1475,6 @@ export class Character {
   }
 
   muzzleFlash() {
-    if (this.rifle.userData.gun === 'laser') { // (no flame: the gun lights up red and blue, weapons/laserfx.js)
-      this.rifle.userData.heat = 1;
-      this.recoil = Math.min(1.4, this.recoil + 0.8);
-      this._kickSide = Math.random() * 2 - 1;
-      return;
-    }
     const first = (this._sinceFlash ?? 9) > 0.25;
     this._sinceFlash = 0;
     this.flashTime = FLASH_TIME;
@@ -1572,7 +1509,7 @@ export class Character {
   _tommy() { return this.scope?.parent ?? this.scope4x?.parent ?? (this.rifle.userData.gun === 'tommy' || !this.rifle.userData.gun ? this.rifle : null); }
   // A scope found in a loot box (world/newGuns.js makeScope), on the gun in the hands: mag 2, 4 or 8 (0: none;
   // one that doesn't suit the gun counts as none). The Thompson's goes on its rail (its 4x is the scope model the
-  // game already has), the shotgun's on top of its receiver; the sniper's own scope becomes a 4-8x. Each gun keeps
+  // game already has); the sniper's own scope becomes a 4-8x. Each gun keeps
   // its own (userData.opticMag), and its eye and lens for it (fitEye, fitLens: the gun's frame).
   fitOptic(mag) {
     const g = this.rifle, ud = g.userData, kind = ud.gun ?? 'tommy';
@@ -1587,7 +1524,7 @@ export class Character {
         ud.fitEye = this._scope4xEye.clone();
         ud.fitLens = this._scope4xEye.clone().setZ(this._scope4xEye.z + 0.2);
       } else {
-        const s = makeScope(mag), rail = kind === 'tommy' ? this._rail() : new THREE.Vector3(0, 0.077, 0.29); // (the shotgun's: forward on the barrel, past its rear sight ring)
+        const s = makeScope(mag), rail = kind === 'tommy' ? this._rail() : new THREE.Vector3(0, 0.077, 0.29); // (others: forward on the barrel)
         s.position.copy(rail).setY(rail.y - 0.002);
         g.add(s);
         ud.optic = s;
@@ -1652,6 +1589,13 @@ export class Character {
     if (this._fp === on) return;
     this._fp = on;
     for (const m of this._headMeshes ?? []) m.visible = !on;
+    if (this.outfit) { this.outfit.hidden = on; if (this.outfit.hair) this.outfit.hair.visible = !on; }
+  }
+
+  // A new look (the home screen's Customize): clothes and hair change in place.
+  setOutfit(look) {
+    if (!this.outfit) return;
+    this.outfit.set(look);
   }
 
   // Red dot on top of the gun's receiver (its "rail" mark).
@@ -2042,7 +1986,7 @@ export class Character {
     this._poseBackGun();
     return this.holster(false); // draw it from the back
   }
-  // ---- more kinds of gun than the two models: the laser gun ------------------------------------
+  // ---- more kinds of gun than the two models: the ones built in code ------------------------------------
   // Each kind of gun has one model (made the first time it's needed); the hands' place (this.rifle) and the
   // back's (this.backGun) each take whichever the inventory needs. gunObj(kind): that model (null if none).
   gunObj(kind) {
@@ -2058,22 +2002,7 @@ export class Character {
       this._guns[kind] = g;
       return g;
     }
-    if (kind !== 'laser' || !this.bones.Spine2) return null;
-    const g = new THREE.Group(); // its frame: grip at the origin, barrel +Z, top +Y (as the rifle)
-    const m = makeLaserGun();
-    m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    g.add(m);
-    for (const n of ['muzzle']) { const mk = new THREE.Object3D(); mk.name = n; mk.position.copy(m.getObjectByName(n).position); g.add(mk); }
-    m.getObjectByName('muzzle').name = 'muzzle-mark'; // (the group's own is the one used)
-    g.userData.gun = 'laser';
-    g.userData.gripL = m.getObjectByName('gripL').position.clone();
-    g.userData.eye = m.getObjectByName('eye').position.clone();
-    g.userData.model = m;
-    g.visible = false;
-    this.bones.Spine2.add(g);
-    if (this.cartoonGun) this.cartoonGun(g); // (the same look as the rest: main.js)
-    this._guns.laser = g;
-    return g;
+    return null;
   }
   // Puts the model of `kind` in the hands' place ('hand': only with the hands' gun on the ground, it
   // then comes back with setRifleCarried) or the back's ('back'). False if it can't.
@@ -2215,8 +2144,10 @@ export class Character {
     this._freeArms = damp(this._freeArms ?? 0, FREE_ARMS.has(this.currentName) || this.prone || this.rollPose || (this.armsRun && this.currentName === ARMS_RUN.legs) ? 1 : 0, 8, dt);
     k *= 1 - this._freeArms;
     if (this.handsBusy || k < 0.005) return;
-    this._crouchArms = damp(this._crouchArms ?? 0, /crouch/.test(this.currentName ?? '') ? 1 : 0, 8, dt);
-    this._guardArms = damp(this._guardArms ?? 0, (this.currentName === 'idle' || this.currentName === 'idle_crouching') && !this.prone ? 1 : 0, GUARD.in, dt);
+    // (crouched still, a side step turning on the spot included: the guard as standing, never the hands on the knees)
+    const still = this.currentName === 'idle' || this.currentName === 'idle_crouching' || (this.stillCrouch && /crouch/.test(this.currentName ?? ''));
+    this._crouchArms = damp(this._crouchArms ?? 0, /crouch/.test(this.currentName ?? '') && !still ? 1 : 0, 8, dt);
+    this._guardArms = damp(this._guardArms ?? 0, still && !this.prone ? 1 : 0, GUARD.in, dt);
     this._hangArms(k);
   }
   // Empty hands at rest: each arm hangs from its shoulder (straight down, whatever the spine does), a little

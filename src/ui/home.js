@@ -1,17 +1,22 @@
 import './home.css';
 import { qrSvg } from './qr.js';
-import { CHARACTERS, MATCH_TYPES, typeName } from './characters.js';
+import { MATCH_TYPES, typeName } from './characters.js';
+import { HAIRS, TOPS, BOTTOMS, HAIR_COLORS, CLOTH_COLORS, fixLook, randomLook } from '../player/look.js';
 import { IN_APP } from '../net/config.js';
 // The home screen: the game's own 3D view with a panel at the top left (the character and the way into a match).
-//   showHome({ equipped, mode, onPick(key), onDeploy(key), onOnline(key), onJoin(code, key), onScan(key), onReady(),
-//              onMode(key), onSwitch(key), onInvite(), onLeave() }) → the panel (in document.body)
-// Character selection opens a list of the characters' names: picking one calls onPick(key) (the game shows that
-// character) and, in a lobby, onSwitch(key). Deploy (against the CPU) calls onDeploy(key): false keeps the panel,
+//   showHome({ look, mode, onLook(look), onDeploy(key), onOnline(key), onJoin(code, key), onScan(key), onReady(),
+//              onMode(key), onInvite(), onLeave() }) → the panel (in document.body)
+// Customize character opens the character maker (the cyborg's hairstyle and its colour, the top and the bottoms,
+// each in a colour): every change calls onLook(look), and the game dresses the player in it at once (the game
+// saves it). Deploy (against the CPU) calls onDeploy(key): false keeps the panel,
 // showing Loading…; 'keep' leaves closing it to the caller; anything else closes it. Play online turns the panel
 // into the lobby of a new room; Join room asks for one: Scan QR (onScan) or its code typed in (onJoin). The game
 // drives the lobby with el.lobby({ link, text, ready }) (ready: { on } shows Ready, on: it can be pressed;
 // el.lobby(null): back to the buttons), sets the match type with el.setMode(key), and closes it with el.close().
 // The panel doesn't cover the game (el.covers false): the game is drawn under it.
+// The character maker's rows: a choice of named parts (chips), or of colours (swatches).
+const part = (title, k, list) => `<div class="hm-cpart"><span>${title}</span><div class="hm-chips">${list.map((x) => `<button type="button" data-k="${k}" data-v="${x.key}">${x.name}</button>`).join('')}</div></div>`;
+const swatches = (title, k, list) => `<div class="hm-cpart"><span>${title}</span><div class="hm-sw">${list.map((c) => `<button type="button" data-k="${k}" data-v="${c}" style="background:${c}" aria-label="${title} ${c}"></button>`).join('')}</div></div>`;
 const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>';
 
 // The app downloads: the files of one GitHub release each, by its tag (a link to the "latest" release skips
@@ -44,16 +49,21 @@ const APP_HINT = {
   macZip: 'Or download the zip',
 };
 
-export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy, onOnline, onJoin, onReady, onSwitch, onMode, onScan, onInvite, onLeave } = {}) {
-  let pick = Math.max(0, CHARACTERS.findIndex((c) => c.key === equipped));
-  const key = () => CHARACTERS[pick].key;
+export function showHome({ look = null, mode = 'time', onLook, onDeploy, onOnline, onJoin, onReady, onMode, onScan, onInvite, onLeave } = {}) {
+  look = fixLook(look);
+  const key = () => 'cyborg';
   const el = document.createElement('div');
   el.id = 'home';
   el.covers = false;
   el.innerHTML = `
     <div class="hm-pick">
-      <button type="button" class="hm-sel" aria-haspopup="listbox" aria-expanded="false"><span class="hm-sl">Character selection</span><b></b><i>▾</i></button>
-      <div class="hm-list" role="listbox" hidden>${CHARACTERS.map((c, j) => `<button type="button" role="option" data-i="${j}"><b>${c.name}</b><small>${c.role}</small></button>`).join('')}</div>
+      <button type="button" class="hm-sel" aria-expanded="false"><span class="hm-sl">Customize character</span><b>Cyborg</b><i>▾</i></button>
+      <div class="hm-list hm-cust" hidden>
+        ${part('Hairstyle', 'hair', HAIRS)}${swatches('Hair colour', 'hairColor', HAIR_COLORS)}
+        ${part('Top', 'top', TOPS)}${swatches('Top colour', 'topColor', CLOTH_COLORS)}
+        ${part('Bottoms', 'bottom', BOTTOMS)}${swatches('Bottoms colour', 'bottomColor', CLOTH_COLORS)}
+        <div class="hm-crow"><button type="button" class="hm-b" data-c="random">Randomize</button><button type="button" class="hm-b hm-deploy" data-c="done">Done</button></div>
+      </div>
     </div>
     <div class="hm-btns">
       <button type="button" class="hm-b hm-deploy" data-a="deploy">Deploy ›</button>
@@ -84,19 +94,14 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
   document.body.appendChild(el);
   const $ = (s) => el.querySelector(s);
 
-  // Character selection: the list of names; the one picked shows in the game.
+  // Customize character: each choice dresses the player in the game at once.
   const list = $('.hm-list'), sel = $('.hm-sel');
   const openList = (show) => { list.hidden = !show; sel.setAttribute('aria-expanded', String(show)); };
   sel.addEventListener('click', () => openList(list.hidden));
-  list.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => {
-    const was = pick;
-    pick = +b.dataset.i;
-    openList(false);
-    render();
-    if (pick === was) return;
-    onPick?.(key());
-    if (el.classList.contains('hm-inlobby')) onSwitch?.(key());
-  }));
+  const change = (l) => { look = fixLook(l); render(); onLook?.(look); };
+  list.querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => change({ ...look, [b.dataset.k]: b.dataset.v })));
+  list.querySelector('[data-c="random"]').addEventListener('click', () => change(randomLook()));
+  list.querySelector('[data-c="done"]').addEventListener('click', () => openList(false));
 
   const deploy = $('[data-a="deploy"]');
   deploy.addEventListener('click', () => {
@@ -214,9 +219,7 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
   addEventListener('keydown', keys);
 
   function render() {
-    const c = CHARACTERS[pick];
-    $('.hm-sel b').textContent = c.name;
-    list.querySelectorAll('[data-i]').forEach((b) => b.classList.toggle('on', +b.dataset.i === pick));
+    list.querySelectorAll('[data-k]').forEach((b) => b.classList.toggle('on', look[b.dataset.k] === b.dataset.v));
   }
   render();
   return el;

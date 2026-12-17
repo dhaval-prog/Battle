@@ -328,8 +328,43 @@ export class Solids {
     return wall;
   }
 
+  // Pushes the faces of `range` ([first, last + 1] of a mesh's triangles: the ice mountain's) within r of c in
+  // along dir, by up to depth (most at c, none at r): a crater knocked into it. Put back by uncarve().
+  dent(range, c, r, depth, dir) {
+    const [a0, a1] = range, base = this.kind.length, cut = [], add = [];
+    this.dented ??= new Set();
+    this._near(c.x, c.z, r + 0.5, (id) => {
+      if (!((id >= a0 && id < a1) || this.dented.has(id)) || this.bot[id] > c.y + r || this.top[id] < c.y - r) return;
+      this._load(id, _a, _b, _c);
+      let any = false;
+      for (const v of [_a, _b, _c]) {
+        const d = v.distanceTo(c);
+        if (d >= r) continue;
+        const f = (1 - (d / r) ** 2) ** 2;
+        v.addScaledVector(dir, depth * f); any = true;
+      }
+      if (!any) return;
+      cut.push(id); add.push(_a.toArray(), _b.toArray(), _c.toArray());
+    });
+    if (!cut.length) return 0;
+    this.carved ??= { base, removed: [], holes: [] };
+    for (const id of cut) { this._unlist(id); this.dented.delete(id); }
+    for (let i = 0; i < add.length; i += 3) {
+      const id = this.kind.length;
+      _a.fromArray(add[i]); _b.fromArray(add[i + 1]); _c.fromArray(add[i + 2]);
+      this._addTri(_a, _b, _c, 0, 0);
+      if (this.kind.length > id) this.dented.add(id);
+    }
+    this._stamp = new Uint32Array(this.kind.length);
+    this.carved.removed.push(...cut);
+    return cut.length;
+  }
+  // Is face id one of `range`'s (or what a dent made of them)?
+  inRange(id, range) { return (range && id >= range[0] && id < range[1]) || !!this.dented?.has(id); }
+
   // Every hole carved put back (a new match).
   uncarve() {
+    this.dented?.clear();
     const k = this.carved;
     if (!k) return;
     for (const [key2, list] of this.cells) {

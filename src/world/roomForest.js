@@ -1,4 +1,4 @@
-// The forest in the room's front corner, between the left sofa's front end and the TV unit (the area marked on
+// The forest over the room's front half, from the left sofa's front end round to the TV unit and the front right corner (the area marked on
 // the map): big maples and pines from the project's models (maple, pine-a, pine-b, tall-pine; their -lite
 // versions), young pines between them, and what lies under them: a forest floor of earth, needles and leaves
 // fading out over the tiles, fallen maple leaves, beech ferns, rocks, stumps and a fallen trunk, and a
@@ -20,22 +20,34 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { breathe } from '../breathe.js';
 import { LOD_VERT, LOD_VERT_SET, LOD_FRAG, LOD_CUT } from './cull.js';
 
-// The marked area (room metres), the rope bridge's line over it (kept clear) and the loot box in its corner.
-const AREA = [[-2.22, 2.0], [-2.12, 1.96], [-1.36, 1.96], [-1.10, 1.45], [-0.36, 0.95], [0.56, 0.76], [0.74, 0.55], [1.60, 0.63], [1.63, 1.07], [1.45, 1.47], [1.52, 1.63], [1.22, 1.88], [1.09, 2.38], [-2.36, 2.38]];
+// The marked area (room metres): the room's whole front half, from the left sofa's front end round to the TV
+// unit's and the front right corner, and in towards the middle round the mountain (twice the first forest).
+// The rope bridge's line over it (kept clear), the loot boxes in its corners and the containers (kept clear).
+const AREA = [[-2.22, 2.0], [-2.12, 1.96], [-1.36, 1.96], [-1.33, 0.9], [-1.0, 0.35], [-0.3, 0.25], [0.2, 0.3], [0.75, -0.25], [1.88, -0.3], [1.88, 0.72], [2.36, 0.75], [2.36, 2.38], [-2.36, 2.38]];
+const SPAN = { x: [-2.36, 2.36], z: [-0.3, 2.38] }; // (its bounds: where things are tried)
+const sx = (r) => SPAN.x[0] + r * (SPAN.x[1] - SPAN.x[0]), sz = (r) => SPAN.z[0] + r * (SPAN.z[1] - SPAN.z[0]);
 const BRIDGE = [[-1.52, 1.75], [1.81, 0.37]];
-const KEEP_CLEAR = [[-2.232, 2.217, 0.12]]; // [x, z, r]: the loot box in the corner (main.js BOX_SPOTS)
+const KEEP_CLEAR = [[-2.232, 2.217, 0.12], [2.232, 2.217, 0.12]]; // [x, z, r]: the loot boxes in the corners (main.js BOX_SPOTS)
+// The shipping containers (world/container.js; room metres, their middle and turn): the one in the front right
+// corner and three more in among the trees. Built by main.js; nothing grows in or right round them.
+export const FOREST_CONTAINERS = [[1.9084, 1.8857, 0], [1.05, 0.02, 0.4], [2.06, 1.15, 0], [0.32, 1.72, 2.2]];
+const BOX_HALF = [0.051 + 0.05, 0.124 + 0.05]; // (a container's half width and length in room m, and a margin)
+const inBox = (x, z) => FOREST_CONTAINERS.some(([cx, cz, yaw]) => {
+  const dx = x - cx, dz = z - cz, c = Math.cos(yaw), s = Math.sin(yaw);
+  return Math.abs(dx * c - dz * s) < BOX_HALF[0] && Math.abs(dx * s + dz * c) < BOX_HALF[1];
+});
 const SOFA = (x, z) => x < -1.39 && z < 1.93; // the left sofa's front end
 export const FOREST = {
-  trees: 30, young: 10, // big trees (30% maples) and young pines
+  trees: 60, young: 20, // big trees (30% maples) and young pines
   maple: [13, 19], pine: [14, 20], youngH: [3, 6], // heights, game m
   wind: 0.018, grassWind: 0.12, // how far a top sways (in a model's own height)
   fadeNear: 4.5, // m: a tree nearer the camera than this dissolves
-  leaves: { high: 3500, medium: 2200, low: 1000 },
-  ferns: { high: 800, medium: 500, low: 220 }, fernH: [0.9, 1.7], // beech ferns (game m tall)
+  leaves: { high: 7000, medium: 4400, low: 2000 },
+  ferns: { high: 1600, medium: 1000, low: 440 }, fernH: [0.9, 1.7], // beech ferns (game m tall)
   gap: 0.3, youngGap: [0.18, 0.14], // room m between big trees; between a young one and a big / young one
-  rocks: 16, stumps: [[-0.95, 2.25], [0.85, 1.95], [-1.95, 2.3], [1.3, 1.5]], log: { at: [-0.3, 2.28], yaw: 0.5, len: 9 },
-  shafts: { high: 16, medium: 10, low: 0 },
-  mist: 26,
+  rocks: 32, stumps: [[-0.95, 2.25], [0.85, 1.95], [-1.95, 2.3], [1.3, 1.5], [1.6, 0.2], [-0.9, 0.7], [2.2, 0.95]], log: { at: [-0.3, 2.28], yaw: 0.5, len: 9 },
+  shafts: { high: 24, medium: 14, low: 0 },
+  mist: 40,
   // m from the camera where each kind starts handing over to its impostor (world/impostor.js), and where it's
   // all impostor (cross-faded between)
   lod: { tree: [55, 70], fern: [16, 24], rock: [30, 40] },
@@ -56,7 +68,7 @@ const toSeg = (x, z, [ax, az], [bx, bz]) => {
 };
 const seeded = (s) => () => ((s = (s * 16807) % 2147483647) / 2147483647);
 const noise = (x, z) => Math.sin(x * 12.9 + Math.sin(z * 7.1) * 2) * 0.5 + Math.sin(z * 9.3 + Math.sin(x * 5.7) * 2) * 0.5;
-const clear = (x, z) => !KEEP_CLEAR.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r);
+const clear = (x, z) => !KEEP_CLEAR.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r) && !inBox(x, z);
 
 // The colours (the palette the forest is painted in): redwood orange, peach light, lime and deep greens, teal
 // shadow and sky blue.
@@ -251,15 +263,15 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
 
   // ---- where the trees stand: well spread, clear of the bridge, off the mountain ----
   const spots = [];
-  for (let t = 0; t < 20000 && spots.length < FOREST.trees; t++) {
-    const x = -2.36 + rnd() * 4.0, z = 0.55 + rnd() * 1.83;
+  for (let t = 0; t < 40000 && spots.length < FOREST.trees; t++) {
+    const x = sx(rnd()), z = sz(rnd());
     if (!inArea(x, z) || x < -2.3 || z > 2.33 || toSeg(x, z, ...BRIDGE) < 0.1 || floor(x, z) > 0.6 || !clear(x, z)) continue;
     if (spots.some((q) => Math.hypot(q.x - x, q.z - z) < FOREST.gap)) continue;
     const kind = rnd() < 0.3 ? 0 : 1 + Math.floor(rnd() * 3), [h0, h1] = kind === 0 ? FOREST.maple : FOREST.pine;
     spots.push({ x, z, kind, h: h0 + rnd() * (h1 - h0) });
   }
-  for (let t = 0; t < 4000 && spots.length < FOREST.trees + FOREST.young; t++) {
-    const x = -2.36 + rr() * 4.0, z = 0.55 + rr() * 1.83;
+  for (let t = 0; t < 8000 && spots.length < FOREST.trees + FOREST.young; t++) {
+    const x = sx(rr()), z = sz(rr());
     if (!inArea(x, z) || x < -2.3 || z > 2.33 || toSeg(x, z, ...BRIDGE) < 0.06 || floor(x, z) > 0.6 || !clear(x, z)) continue;
     if (spots.some((q) => Math.hypot(q.x - x, q.z - z) < FOREST.youngGap[q.young ? 1 : 0])) continue;
     spots.push({ x, z, kind: 1 + Math.floor(rr() * 3), h: FOREST.youngH[0] + rr() * (FOREST.youngH[1] - FOREST.youngH[0]), young: true });
@@ -297,13 +309,13 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
 
   // ---- the forest floor: earth, needles and leaves under the trees, fading out over the tiles ----
   {
-    const G = quality === 'low' ? 0.02 : 0.012, x0 = -2.4, x1 = 1.7, z0 = 0.5, z1 = 2.4, nx = Math.ceil((x1 - x0) / G) + 1, nz = Math.ceil((z1 - z0) / G) + 1;
+    const G = quality === 'low' ? 0.02 : 0.012, x0 = -2.4, x1 = 2.4, z0 = -0.35, z1 = 2.4, nx = Math.ceil((x1 - x0) / G) + 1, nz = Math.ceil((z1 - z0) / G) + 1;
     const pos = [], col = [], uv = [], idx = [], ok = [], c = new THREE.Color();
     const earth = new THREE.Color(0x5a2c14), gold = new THREE.Color(0xa8562a), rust = new THREE.Color(0x8a4220), moss = new THREE.Color(0x2c5a2a), dry = new THREE.Color(0x7a3a1a); // (rusty redwood needles, moss)
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const x = x0 + i * G, z = z0 + j * G, [d, k] = nearTree(x, z), n = noise(x * 3, z * 3), n2 = noise(x * 11 + 3, z * 11), y = floor(x, z);
       const a = 0.85 * Math.max(0, Math.min(1, (0.24 + 0.04 * n - d) / 0.1));
-      ok.push(a > 0.01 && y < 0.6 && x > -2.38 && z < 2.38 && !SOFA(x, z));
+      ok.push(a > 0.01 && y < 0.6 && x > -2.38 && x < 2.38 && z < 2.38 && !SOFA(x, z) && !inBox(x, z));
       c.copy(earth).lerp(k === 0 ? gold : rust, 0.45 + 0.3 * n2).lerp(moss, Math.max(0, n) * 0.5).lerp(dry, Math.max(0, -n2) * 0.4);
       pos.push(x * K, y + 0.05 + 0.04 * n, z * K); col.push(c.r, c.g, c.b, a); uv.push(x * K / 4, z * K / 4);
     }
@@ -326,9 +338,9 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   // ---- fallen maple leaves round the maples ----
   {
     const n = FOREST.leaves[quality], list = [], tones = [PALETTE.orange, PALETTE.peach, 0xc8501a, 0xe8873a].map((c) => new THREE.Color(c));
-    for (let t = 0; t < 30000 && list.length < n; t++) {
-      const x = -2.36 + rr() * 4, z = 0.55 + rr() * 1.83, [d, k] = nearTree(x, z);
-      if (k !== 0 || d > 0.16 * rr() + 0.02 || floor(x, z) > 0.6 || SOFA(x, z)) continue;
+    for (let t = 0; t < 60000 && list.length < n; t++) {
+      const x = sx(rr()), z = sz(rr()), [d, k] = nearTree(x, z);
+      if (k !== 0 || d > 0.16 * rr() + 0.02 || floor(x, z) > 0.6 || SOFA(x, z) || inBox(x, z)) continue;
       list.push([x, z]);
     }
     const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.45, 0.45).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9 }), list.length);
@@ -347,9 +359,9 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   {
     const fern = (await loader.loadAsync('/models/fern.glb')).scene.getObjectByProperty('isMesh', true);
     const n = FOREST.ferns[quality], [f0, f1] = FOREST.fernH, fr = seeded(5150), at = [];
-    for (let t = 0; t < 60000 && at.length < n; t++) {
-      const x = -2.36 + fr() * 4, z = 0.55 + fr() * 1.83, [d] = nearTree(x, z), patch = noise(x * 6 + 1, z * 6 - 2);
-      if (d > (0.2 * fr() + 0.035) * (patch > 0 ? 1 : 0.55) || d < 0.02 || floor(x, z) > 0.6 || SOFA(x, z) || !clear(x, z) || x < -2.37 || z > 2.37) continue;
+    for (let t = 0; t < 120000 && at.length < n; t++) {
+      const x = sx(fr()), z = sz(fr()), [d] = nearTree(x, z), patch = noise(x * 6 + 1, z * 6 - 2);
+      if (d > (0.2 * fr() + 0.035) * (patch > 0 ? 1 : 0.55) || d < 0.02 || floor(x, z) > 0.6 || SOFA(x, z) || !clear(x, z) || x < -2.37 || x > 2.37 || z > 2.37) continue;
       const h = f0 + fr() * (f1 - f0);
       at.push([x, z, h, patch]); grassAt.push([x, z, h * 2.4]);
     }
@@ -373,8 +385,8 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   {
     // (their own seed: what's solid is the same whatever the graphics setting, for the server's map)
     const rk = seeded(4242), rocks = [];
-    for (let t = 0; t < 4000 && rocks.length < FOREST.rocks; t++) {
-      const x = -2.3 + rk() * 3.9, z = 0.6 + rk() * 1.75, [d] = nearTree(x, z);
+    for (let t = 0; t < 8000 && rocks.length < FOREST.rocks; t++) {
+      const x = sx(rk()), z = sz(rk()), [d] = nearTree(x, z);
       if (!inArea(x, z) || d > 0.15 || d < 0.04 || floor(x, z) > 0.6 || toSeg(x, z, ...BRIDGE) < 0.04 || !clear(x, z)) continue;
       rocks.push([x, z, 0.5 + rk() * 1.4, rk() * 6.3, Math.floor(rk() * 3)]);
     }
@@ -402,7 +414,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       const c = geo.clone().applyMatrix4(m.matrix); hit.push(c); wood.push(c);
       c.computeBoundingBox(); covers.push(c.boundingBox.clone());
     };
-    for (const [x, z] of FOREST.stumps) if (floor(x, z) < 0.6) place(new THREE.CylinderGeometry(0.45, 0.6, 0.8, 12), new THREE.Vector3(x * K, floor(x, z) + 0.4, z * K));
+    for (const [x, z] of FOREST.stumps) if (floor(x, z) < 0.6 && clear(x, z)) place(new THREE.CylinderGeometry(0.45, 0.6, 0.8, 12), new THREE.Vector3(x * K, floor(x, z) + 0.4, z * K));
     const [lx, lz] = FOREST.log.at;
     place(new THREE.CylinderGeometry(0.4, 0.55, FOREST.log.len, 12), new THREE.Vector3(lx * K, floor(lx, lz) + 0.5, lz * K), new THREE.Euler(0, FOREST.log.yaw, Math.PI / 2));
   }
@@ -494,7 +506,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   // How deep in the ferns a point (game m) is, 0..1.
   function inGrass(p) {
     const x = p.x / K, z = p.z / K;
-    if (x < -2.45 || x > 1.75 || z < 0.45 || z > 2.45 || p.y > floorAt(p.x, p.z) + 1.5) return 0;
+    if (x < -2.45 || x > 2.45 || z < -0.4 || z > 2.45 || p.y > floorAt(p.x, p.z) + 1.5) return 0;
     let n = 0;
     const i0 = Math.floor(x / grassCell), j0 = Math.floor(z / grassCell);
     for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) n += grassGrid.get(`${i},${j}`) ?? 0;
@@ -503,7 +515,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   // On the forest floor (its fade counted: the middle of it, not the edge)?
   function onFloor(p) {
     const x = p.x / K, z = p.z / K;
-    if (x < -2.4 || x > 1.7 || z < 0.5 || z > 2.4 || SOFA(x, z) || p.y > floorAt(p.x, p.z) + 1) return false;
+    if (x < -2.4 || x > 2.4 || z < -0.35 || z > 2.4 || SOFA(x, z) || inBox(x, z) || p.y > floorAt(p.x, p.z) + 1) return false;
     return nearTree(x, z)[0] < 0.2;
   }
   // What a foot comes down on here (null: not the forest's).
