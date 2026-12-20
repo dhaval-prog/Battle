@@ -5,7 +5,11 @@ export const CHARACTERS = [
     desc: 'Half machine, all nerve: a red vest, a robot arm and a robot leg. They carry the same rifle and sights as any soldier — with a lot more attitude.',
     th: { bg: 'linear-gradient(115deg,#5a86ea 0%,#5a49d8 42%,#4a2cb4 100%)', ink: '#1a1442', btn: '#2a1f7a', panel: 'rgba(28,18,104,.6)', bar: '#4fd6ff',
       on: 'linear-gradient(165deg,#ff7a9a 0%,#c4398e 100%)', off: '#2c2480', lock: 'rgba(22,14,70,.55)' } },
+  // The detailed one (public/models/cyborgboy.glb: tools/simplify-skinned.mjs, pack-character.mjs, ktx2.mjs, meshopt-glb.mjs).
+  { key: 'cyborgboy', name: 'Cyborg Boy', role: 'Assault', look: 'Detailed, robot arm and leg',
+    desc: 'The same half-machine kid, up close: a worn red tank top, a black robot arm and leg, cargo shorts and boots.' },
 ];
+export const charName = (k) => (CHARACTERS.find((c) => c.key === k) ?? CHARACTERS[0]).name;
 
 // Match types (the lobby's Match Type menu): only Time based can be played yet; the rest show locked.
 export const MATCH_TYPES = [

@@ -23,7 +23,15 @@ export class SkyDrop {
     this.t = 0; // seconds along the run
     this.run = 20; // its length (m): start
     this.flying = false;
-    this.ready = Promise.all([
+    this.loader = loader;
+    this.ready = null; // (the model: loaded once it's wanted, load(), not behind the home screen)
+  }
+
+  // The plane's model (with the match: main.js loadWorld). Once; the same promise after.
+  load() {
+    if (this.ready) return this.ready;
+    const loader = this.loader;
+    return (this.ready = Promise.all([
       loader.loadAsync('/models/drop-plane.glb').then((g) => {
         const m = g.scene;
         // (The model is about 1.8 long, nose along -X.)
@@ -35,7 +43,7 @@ export class SkyDrop {
         this.plane.add(m);
         this._addExhaust(m);
       }),
-    ]).catch((e) => console.warn('sky drop models', e));
+    ]).catch((e) => console.warn('sky drop models', e)));
   }
 
   // The fire out of the back: the nozzle found in the model (the middle and size of its last few cm at the

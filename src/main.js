@@ -57,6 +57,7 @@ import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
 import { showHome } from './ui/home.js';
+import { charName } from './ui/characters.js';
 import { fixLook, randomLook, packLook, unpackLook, allowLook, STARS, unlockedBetween } from './player/look.js';
 import { deployWipe } from './ui/deployWipe.js';
 import { actionsOf, held, keyLabel, keysOf, keyName, openKeysEditor } from './ui/keybinds.js';
@@ -142,7 +143,9 @@ const FULL = GFX !== 'low'; // the full textures and models (they stay compresse
 // human limbs and their finish; otherwise always the original; saved as settings.look; the CPU soldiers get looks at random). It plays the
 // soldier's animations (tools/pack-character.mjs: public/models/soldier.glb is loaded for its clips only; its body is
 // never shown). The CPU soldiers wear the player's body; online, each player is seen in the body they picked.
-const BODY = BODIES[0];
+// (Picked on the home screen: the Cyborg or the Cyborg Boy, settings.character; until the character has started
+// loading it can change in place, after that the page loads again with the new one: pickCharacter.)
+let BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
 const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: 'outline', outfit });
 // Your look as you made it, less anything not unlocked yet (stars: awardStars).
 const myLook = () => allowLook(settings.look, settings.stars | 0);
@@ -371,7 +374,7 @@ function goPlay() {
 function deployIn(kind) {
   if (document.getElementById('deployWipe')) return;
   loadWorld(); // (the character and the map: loading from now, under the card)
-  const name = 'CYBORG';
+  const name = charName(BODY).toUpperCase();
   deployWipe({
     sub: `${name}  ·  THE ROOM  ·  ${kind}`,
     portrait: portraitUrl,
@@ -385,6 +388,8 @@ const loadProgress = () => Math.min(heroProgress, 0.3 * heroProgress + 0.7 * wor
 function openCharSelect() {
   if (charSel?.isConnected && !charSel.classList.contains('hm-out')) return charSel;
   charSel = showHome({
+    character: BODY,
+    onCharacter: pickCharacter,
     look: myLook(),
     stars: settings.stars | 0,
     slots: settings.lookSlots,
@@ -402,6 +407,15 @@ function openCharSelect() {
     onDeploy() { deployIn('SOLO'); return 'keep'; },
   });
   return charSel;
+}
+// The character picked on the home screen: before anything of it has loaded, the body to load; after, saved and
+// the page loads again (straight back to the home screen) with it.
+function pickCharacter(key) {
+  if (!BODIES.includes(key) || key === settings.character) return;
+  settings.character = key;
+  saveSettings();
+  if (!gameP) { BODY = key; portraitDirty = true; return; }
+  location.reload();
 }
 // A new look from Customize character: saved, and the player wears it now (online, others see it from the next room).
 function setLook(look) {
@@ -1045,6 +1059,7 @@ const HOME_STAGE = { sky: [0x7c7f83, 0x6e7175, 0x55585c], floor: ['#8d9094', '#7
 function loadWorld() {
   if (worldP) return worldP;
   loadGame(); // (the character with it)
+  skyDrop.load().then(warmSoon); // (and the drop's plane)
   // (What the soldiers' walkable grid waits for: every map model.)
   const mapLoads = [];
   for (const [url, x, y, z, deg, open = [], flagColor = null] of MAP) {
@@ -2669,7 +2684,6 @@ async function warmUp() {
   } catch (e) { console.warn('warm up', e); }
   warming = false;
 }
-skyDrop.ready.then(warmSoon);
 function stepNav() {
   const t0 = performance.now();
   const ms = mode === 'play' ? NAV_BUDGET.play : NAV_BUDGET.menu;

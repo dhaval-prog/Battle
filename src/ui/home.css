@@ -129,3 +129,12 @@
     bottom: calc(12px + env(safe-area-inset-bottom)); }
   #home .hm-list, #home .hm-menu { top: auto; bottom: calc(100% + 6px); }
 }
+
+/* The character: the Cyborg or the Cyborg Boy (two chips over Customize character). */
+#home .hm-chars { display: flex; gap: 8px; margin-bottom: 10px; }
+#home .hm-chars button { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border-radius: 10px; text-align: left;
+  border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.06); color: #fff; cursor: pointer; }
+#home .hm-chars button b { font-size: 15px; }
+#home .hm-chars button small { font-size: 11px; opacity: .7; }
+#home .hm-chars button.on { border-color: #d9c98f; background: rgba(217,201,143,.18); box-shadow: 0 0 0 1px #d9c98f inset; }
+#home.hm-customizing .hm-chars, #home.hm-inlobby .hm-chars { display: none; }
