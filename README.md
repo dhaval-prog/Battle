@@ -77,7 +77,7 @@ There is one body, the original **Cyborg**, always with its own face, hair, skin
 
 While the panel is open, the camera comes round to the front and slowly turns about the character, who stands at ease instead of in the fight guard. Drag to turn it yourself (`showcaseCam` in `src/main.js`).
 
-**Stars** unlock rarer choices, shown with a lock and the stars they need: 1 for a round won, 3 for a match won (a team match, a battle royale, or first place online). The results card shows the stars earned and what they opened. A match won ends with your character cheering (`Character.pose('cheer')`).
+**Stars** are still earned (1 for a round won, 3 for a match won: a team match, a battle royale, or first place online) and shown on the results card, but nothing of the cyborg needs them any more: every robot part and colour (Full cyborg, Chrome, Black, Gold included) is free from the start (the `stars` on options in `src/player/lookData.js` are gone; the lock code still works if one is given one again). A match won ends with your character cheering (`Character.pose('cheer')`).
 
 **Your face** is drawn into a small picture whenever the look changes (`drawPortrait` in `src/main.js`) and shown as the HUD portrait, on the deploy card and in the results.
 

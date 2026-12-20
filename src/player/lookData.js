@@ -6,13 +6,13 @@
 // look: { field key: option key, or a colour '#rrggbb' } for every field in FIELDS (fixLook fills in the rest).
 
 // A field: { key, name, tab, kind: 'pick' | 'color', options (pick: [{ key, name, color?, stars? }]; color: the
-// swatches), def }. stars: how many stars it takes to unlock (lookStars); without, it's free.
+// swatches), def }. stars: how many stars it takes to unlock (lookStars); without, it's free. (Nothing of the cyborg's is locked now: every option is free.)
 const C = (key, name, color, stars) => ({ key, name, color, stars });
 export const FIELDS = [
   { key: 'robot', name: 'Robot parts', tab: 'robot', kind: 'pick', def: 'leg', options: [
-    C('none', 'None'), C('armL', 'Left arm'), C('armR', 'Right arm'), C('leg', 'Left leg'), C('classic', 'Arm and leg'), C('full', 'Full cyborg', null, 8)] },
+    C('none', 'None'), C('armL', 'Left arm'), C('armR', 'Right arm'), C('leg', 'Left leg'), C('classic', 'Arm and leg'), C('full', 'Full cyborg')] },
   { key: 'finish', name: 'Metal finish', tab: 'robot', kind: 'pick', def: 'steel', options: [
-    C('steel', 'Steel'), C('gunmetal', 'Gunmetal', '#4a4f57'), C('chrome', 'Chrome', '#e6eaef', 3), C('black', 'Black', '#18191c', 5), C('gold', 'Gold', '#e0b040', 12)] },
+    C('steel', 'Steel'), C('gunmetal', 'Gunmetal', '#4a4f57'), C('chrome', 'Chrome', '#e6eaef'), C('black', 'Black', '#18191c'), C('gold', 'Gold', '#e0b040')] },
 ];
 export const TABS = [{ key: 'robot', name: 'Robot' }];
 const BY = Object.fromEntries(FIELDS.map((f) => [f.key, f]));
