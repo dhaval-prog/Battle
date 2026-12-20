@@ -14,7 +14,7 @@
 //   surfaceAt(p, dir) -> { normal, kind } ('fabric' a sofa, 'wood' the TV unit or the TV); pieces() -> [{ mesh,
 //   material }] the furniture's meshes (not the TV's glass) and their own (unfaded) materials.
 import * as THREE from 'three';
-import { findHole, BLAST as HOLE, BLAST_DIRS } from '../world/blastHole.js';
+import { findHole, BLAST as HOLE, BLAST_DIRS, holeBump, outOf } from '../world/blastHole.js';
 import { wallMesh, rim, rips, innards, embers, insideColor } from './blastInsides.js';
 
 export const BLAST = {
@@ -30,6 +30,12 @@ export const BLAST = {
   max: 48, // marks kept (the oldest go first)
   debris: { fabric: 6, wood: 5, plastic: 4 }, // bursts of bits (fx/impacts.js hits) round the hole
 };
+
+// Shot through: every bullet that hits the furniture wears it where it hits (power: a pistol or Thompson round
+// 1, a sniper's 3), and once `need` have hit near the same spot (within `near` m) that part of it breaks right
+// out: a hole r m across (the sofa's foam, the TV unit's board, the TV's plastic), through a board thinner than
+// `thin` times that, the bits flying off. No scorch, smoke or embers (that's a grenade's). Offline (main.js).
+export const BULLET_BREAK = { need: 4, near: 0.8, r: [0, 1.0, 0.8, 0.6], thin: 1.6, grain: 0.2, keep: 40 };
 
 // The scorched hole: a ragged black middle, a charred frayed rim, soot fading out round it.
 function scorchTexture() {
@@ -240,6 +246,7 @@ export class BlastMarks {
     this.marks = [];
     this.chunks = []; // the bits blown off: { mesh, vel, spin, rest }
     this.holes = []; // { h, kind, age, parts: [the wall, the rim, the innards, embers] }
+    this.wear = []; // where bullets have hit the furniture: { p, n } (BULLET_BREAK)
     this.cut = new Set(); // the geometries holed or sagged (to put back)
     this.scene = scene;
     this.crumbs = { // (crumbs of foam; splinters; tufts of stuffing)
@@ -282,6 +289,39 @@ export class BlastMarks {
       }
     }
     if (!quiet) this._shrapnel(at);
+  }
+
+  // A bullet hit the furniture at p going along dir (BULLET_BREAK). Returns true if that part broke out.
+  bullet(p, dir, power = 1) {
+    const S = this.o.solids, B = BULLET_BREAK;
+    if (!S) return false;
+    let w = this.wear.find((x) => x.p.distanceTo(p) < B.near);
+    if (!w) { w = { p: p.clone(), n: 0 }; this.wear.push(w); if (this.wear.length > B.keep) this.wear.shift(); }
+    w.n += power;
+    if (w.n < B.need) return false;
+    this.wear.splice(this.wear.indexOf(w), 1);
+    // The face there (as it is now: an earlier hole may have taken it).
+    const from = p.clone().addScaledVector(dir, -0.5), t = S.ray(from, dir, 1.4, 'solid');
+    if (t === Infinity || !S.furn[S.lastId] || S.see[S.lastId] !== 0) return false;
+    const mat = S.furn[S.lastId], n = S.lastNormal.clone();
+    if (n.dot(dir) > 0) n.negate();
+    const hp = from.addScaledVector(dir, t), r0 = B.r[mat] ?? B.r[1];
+    const T = outOf(S, hp.clone().addScaledVector(n, -0.02), n.clone().negate(), 4) + 0.02; // (how thick it is there)
+    const through = T < r0 * B.thin, r = through ? Math.max(r0, T * 0.8) : r0;
+    const c = through ? hp.clone().addScaledVector(n, -T / 2) : hp.clone().addScaledVector(n, -0.3 * r);
+    const seed = ((Math.round(hp.x * 100) * 0.0129898 + Math.round(hp.y * 100) * 0.0478233 + Math.round(hp.z * 100) * 0.0731) % 6.283) || 1;
+    const h = { p: hp, n, t: 0.5, c, r, rp: r, kind: through ? 'through' : 'hole', mat, seed, dir: dir.clone(), floorY: -Infinity, bullet: true };
+    h.bump = holeBump(seed);
+    const kind = mat === 2 ? 'wood' : mat === 3 ? 'plastic' : 'fabric', hit = kind === 'plastic' ? 'wood' : kind;
+    const wall = S.carve(h.c, h.r, B.grain, h.bump, h.mat);
+    const color = this._break(h, wall, kind, hp, false);
+    for (let i = 0; i < BLAST.debris[kind]; i++) {
+      _q.setFromUnitVectors(Z, n);
+      _d.set(Math.cos(i * 2.4), Math.sin(i * 2.4), 0).multiplyScalar(r * 0.6 * Math.random()).applyQuaternion(_q);
+      this.o.impacts.hit(_p.copy(hp).add(_d), n, hit, null, false);
+    }
+    this._throw(h, kind, color);
+    return true;
   }
 
   // The fragments: small pocks on whatever's round it (the furniture, the walls, the floor), every way out
@@ -338,9 +378,9 @@ export class BlastMarks {
     parts.push(rim(h, kind, color, (x, z, y) => this.o.solids.groundAt(x, z, y)));
     parts.push(rips(h, kind, (o, d) => this.o.solids.ray(o, d, 1.2, 'solid')));
     if (kind === 'fabric' && h.kind === 'hole') parts.push(innards(h));
-    if (!quiet && wall.length) parts.push(embers(wall, h));
+    if (!quiet && !h.bullet && wall.length) parts.push(embers(wall, h)); // (a bullet's: no embers, no smoke)
     for (const m of parts) this.scene.add(m);
-    this.holes.push({ h, kind, age: quiet ? 99 : 0, puff: 0, parts });
+    this.holes.push({ h, kind, age: quiet || h.bullet ? 99 : 0, puff: 0, parts });
     if (kind === 'fabric' && h.kind === 'hole') this._sag(h);
     if (quiet) return color;
     // The chunks: lumps of it blown off (a sofa's: foam with its cover on one side; the TV unit's: broken bits
@@ -457,7 +497,7 @@ export class BlastMarks {
 
   // Everything as new (a new match).
   clear() {
-    this.marks.length = 0; this.mesh.count = 0;
+    this.marks.length = 0; this.mesh.count = 0; this.wear.length = 0;
     for (const g of this.cut) { const o = g.userData.orig; for (const k of Object.keys(g.attributes)) g.deleteAttribute(k); for (const [k, a] of Object.entries(o.attrs)) g.setAttribute(k, a); g.setIndex(o.index); g.computeBoundingBox(); g.computeBoundingSphere(); delete g.userData.orig; }
     this.cut.clear();
     for (const H of this.holes) for (const m of H.parts) { this.scene.remove(m); m.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }

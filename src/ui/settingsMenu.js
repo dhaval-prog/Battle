@@ -1,6 +1,6 @@
 // Gear button (top right) + settings sheet. Changing graphics reloads the
 // page so the right model and renderer setup are used from the start.
-import { settings, saveSettings, SCOPE_MATCH, cleanName } from '../settings.js';
+import { settings, saveSettings, SCOPE_MATCH, cleanName, weakPhone } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
 export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam, resolution } = {}) {
@@ -8,8 +8,9 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
   const sheet = document.getElementById('settings');
   const opts = sheet.querySelectorAll('[data-graphics]');
   const mark = () => opts.forEach((o) => o.classList.toggle('active', o.dataset.graphics === settings.graphics));
-  // The profile made for this kind of device: Balanced on phones and tablets, High with a mouse.
-  const recommended = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window ? 'medium' : 'high';
+  // The profile made for this kind of device: Very Low on a phone with little memory (settings.js weakPhone), Balanced
+  // on other phones and tablets, High with a mouse.
+  const recommended = weakPhone() ? 'verylow' : matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window ? 'medium' : 'high';
   for (const o of opts) if (o.dataset.graphics === recommended) o.querySelector('small')?.insertAdjacentHTML('afterbegin', '<b class="rec">Recommended for this device</b>');
   mark();
 

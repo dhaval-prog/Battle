@@ -56,3 +56,22 @@ test('tactics: flank points lie either side, at the range', () => {
   assert.ok(a.x * b.x < 0, 'opposite sides');
   assert.ok(a.z < 0 && b.z < 0, 'still on the squad\'s side of it');
 });
+
+test('tactics: holding, they move up by turns; pushing or out of time, all of them', () => {
+  const squad = [bot(0, 0), bot(2, 0), bot(-2, 0)];
+  const foes = [foe(0, 20), foe(3, 20), foe(-3, 20)];
+  const st = {};
+  const movers = new Set();
+  for (let i = 0; i < 12; i++) {
+    const r = planSquad(squad, foes, squad.map((b) => b.cb), open, st, 0.7);
+    assert.equal(r.stance, 'hold');
+    const now = squad.filter((b) => b.tac.move);
+    assert.equal(now.length, 1, 'one moves at a time');
+    movers.add(now[0]);
+  }
+  assert.ok(movers.size >= 2, 'the turn passes on');
+  st.urgent = true;
+  const r = planSquad(squad, foes, squad.map((b) => b.cb), open, st, 0.7);
+  assert.equal(r.stance, 'push', 'the clock: they go and win it');
+  assert.ok(squad.every((b) => b.tac.move));
+});

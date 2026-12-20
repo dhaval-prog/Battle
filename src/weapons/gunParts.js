@@ -5,11 +5,7 @@
 //    with each shot, and pulled at the end of a reload).
 //  - Pistol: the top of the body (the slide: back with each shot, locked back while it's empty) and the energy
 //    cell in the butt (drops out, a new one in).
-// The laser (the energy cannon, world/laserGun.js) is given two new ones in its own frame: a cooling vent's flap
-// on its right side (opens on a hinge, steam pours out) and a glowing cell that slides in under it.
-// splitGun(model, kind) -> { parts: { name: { obj, home } } } or null (not loaded yet); cached on the model.
 import * as THREE from 'three';
-import { toonRamp } from '../world/look.js';
 
 // Boxes in the mesh's own space (x across, y up, z along the barrel; the meshes are stored -1..1).
 const CUTS = {
@@ -61,46 +57,11 @@ function cut(mesh, parts) {
   return out;
 }
 
-// The laser's vent flap and cell, in the cannon's own frame (barrel +X, up +Y, its right side +Z).
-function laserParts(gun) {
-  const m = gun.getObjectByName('laser-model');
-  if (!m) return null;
-  const dark = new THREE.MeshToonMaterial({ color: 0x2b2f36, gradientMap: toonRamp() });
-  const ink = new THREE.MeshBasicMaterial({ color: 0x14100c, side: THREE.BackSide });
-  const hinge = new THREE.Group();
-  hinge.name = 'part-vent';
-  hinge.position.set(-0.16, 0.255, 0.186);
-  const flap = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.075, 0.012), dark);
-  flap.position.set(0, -0.0375, 0.006);
-  const flapInk = new THREE.Mesh(new THREE.BoxGeometry(0.118, 0.083, 0.02), ink);
-  flap.add(flapInk);
-  // (slats on the flap)
-  for (let i = 0; i < 3; i++) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.006, 0.006), dark); s.position.set(0, -0.022 + i * 0.022, 0.008); flap.add(s); }
-  hinge.add(flap);
-  m.add(hinge);
-  // The cell: a glass tube of green light in a dark sleeve's ends, lying along the barrel.
-  const cell = new THREE.Group();
-  cell.name = 'part-cell';
-  const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.13, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.45, 1.6, 0.7), toneMapped: false }));
-  glass.rotation.z = Math.PI / 2;
-  cell.add(glass);
-  for (const x of [-0.07, 0.07]) { const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.02, 12), dark); cap.rotation.z = Math.PI / 2; cap.position.x = x; cell.add(cap); }
-  const cellInk = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.17, 12), ink);
-  cellInk.rotation.z = Math.PI / 2;
-  cell.add(cellInk);
-  const home = new THREE.Vector3(-0.16, 0.2, 0.17);
-  cell.position.copy(home);
-  cell.visible = false; // (inside, out of sight, but while it's changed)
-  m.add(cell);
-  return { vent: { obj: hinge, home: hinge.position.clone() }, cell: { obj: cell, home, glass } };
-}
-
 export function splitGun(model, kind) {
   if (!model) return null;
   if (model.userData.parts) return model.userData.parts;
   let parts = null;
-  if (kind === 'laser') parts = laserParts(model);
-  else if (CUTS[kind]) {
+  if (CUTS[kind]) {
     const mesh = model.getObjectByName(CUTS[kind].mesh);
     parts = mesh?.isMesh ? cut(mesh, CUTS[kind].parts) : null;
   }

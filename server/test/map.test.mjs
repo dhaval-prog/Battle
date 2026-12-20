@@ -65,10 +65,12 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   // The zip-line from the peak's ledge down to the cliff is a climb path too (riders hang in the air along it).
   assert.equal(M.nearPath([-3.59, 8.89, 6.9]), true);
   assert.ok(M.shotRange([-11, 1.4, 30], [0, 0, -1]).t < 20, 'the peak stops a shot');
-  // The ascender cables are climb paths to the server: half way up the one at the back sofa (foot near -22.1, -26.5),
-  // and on the TV unit's top where it lets you off, a climber is near one; in the middle of the room, not.
-  assert.equal(M.nearPath([-22.1, 5.3, -26.5]), true);
-  assert.equal(M.nearPath([52.7, 13.6, -28.7]), true);
+  // The ascender cable is a climb path to the server: half way up the TV unit's (foot near 46.0, -23.3) and on the
+  // unit's top where it lets you off, a climber is near it; where the back sofa's was (taken out), and in the middle
+  // of the room, not.
+  assert.equal(M.nearPath([46.0, 5.3, -23.3]), true);
+  assert.equal(M.nearPath([50.9, 13.6, -23.3]), true);
+  assert.equal(M.nearPath([-22.1, 5.3, -26.5]), false);
   assert.equal(M.nearPath([0, 2, 0]), false);
 });
 

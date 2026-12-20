@@ -63,8 +63,6 @@ function buildGraph() {
 
   buffers.gun = [0, 1, 2, 3].map((i) => make(0.4, (d, sr) => tommyShot(d, sr, i))); // (the Tommy gun's, the soldiers' too)
   buffers.pistol = [0, 1, 2].map((i) => make(0.35, (d, sr) => pistolShot(d, sr, i)));
-  // The laser gun: a bright zap falling in pitch, a buzz of electricity under it, a thump of its weight.
-  buffers.laser = [0, 1, 2].map((i) => make(0.22, (d, sr) => laserShot(d, sr, i)));
   buffers.boom = make(4, explosion);
   buffers.tink = [0, 1, 2, 3, 4].map((i) => make(0.25, (d, sr) => tink(d, sr, i)));
   buffers.hit = [0, 1, 2].map(() => make(0.15, impact));
@@ -74,25 +72,20 @@ function buildGraph() {
   buffers.mark = make(0.09, hitTick);
   buffers.rackBack = make(0.16, (d, sr) => rack(d, sr, 0));
   buffers.rackFwd = make(0.14, (d, sr) => rack(d, sr, 1));
-  buffers.shellIn = make(0.1, shellIn);
   // Reloads (weapons/gunAnim.js): the Thompson's drum out, in, and dropped; the pistol's slide and cells; the
-  // laser's vent, cells and power-up; and a gun drawn (picked up or changed to).
+  // power-up; and a gun drawn (picked up or changed to).
   buffers.magOut = make(0.32, (d, sr) => metal(d, sr, [[0, 0.5, 2600], [0.05, 0.25, 0, 0.16], [0.21, 0.9, 1900]]));
   buffers.magIn = make(0.28, (d, sr) => metal(d, sr, [[0, 0.3, 0, 0.06], [0.07, 1, 1500], [0.085, 0.8, 3100]], 140));
   buffers.magDrop = [0, 1].map((i) => make(0.35, (d, sr) => metal(d, sr, [[0, 1, 700 + i * 160], [0.05 + i * 0.02, 0.35, 900]], 90, 0.04)));
   buffers.slideBack = make(0.2, (d, sr) => metal(d, sr, [[0, 0.4, 0, 0.07], [0.07, 0.9, 2800]]));
   buffers.cellOut = make(0.4, (d, sr) => { metal(d, sr, [[0, 0.7, 2400]]); zap(d, sr, 0.02, 0.3, 1400, 300, 0.35); });
   buffers.cellIn = make(0.45, (d, sr) => { metal(d, sr, [[0, 1, 2900], [0.015, 0.6, 1700]], 120); zap(d, sr, 0.05, 0.38, 300, 1500, 0.3); });
-  buffers.ventOpen = make(1.1, (d, sr) => { metal(d, sr, [[0, 0.8, 1200]], 110); hiss(d, sr, 0.04, 1, 0.9); });
-  buffers.ventClose = make(0.4, (d, sr) => metal(d, sr, [[0, 1, 900], [0.012, 0.7, 2100]], 80, 0.05));
   buffers.powerUp = make(0.7, (d, sr) => zap(d, sr, 0, 0.65, 180, 1400, 1));
   buffers.draw = make(0.4, (d, sr) => { hiss(d, sr, 0, 0.22, 0.35, 900); metal(d, sr, [[0.2, 0.8, 2300], [0.23, 0.4, 1400]], 0); });
-  buffers.shotgun = [0, 1, 2].map((i) => make(2.2, (d, sr) => shotgunBlast(d, sr, i)));
   // The new guns (main.js GUNS): the sniper's heavy supersonic crack and long roll, the rocket's launch (a
-  // thump and a rushing hiss); and their reloads: the pump racked, a bolt worked, a rocket slid into the tube.
+  // thump and a rushing hiss); and their reloads: a bolt worked, a rocket slid into the tube.
   buffers.sniper = [0, 1].map((i) => make(2.6, (d, sr) => sniperShot(d, sr, i)));
   buffers.rocket = [0, 1].map((i) => make(1.6, (d, sr) => rocketLaunch(d, sr, i)));
-  buffers.pump = make(0.34, (d, sr) => metal(d, sr, [[0, 0.5, 0, 0.08], [0.09, 0.9, 1500], [0.17, 0.4, 0, 0.06], [0.24, 1, 1900]], 130));
   buffers.boltUp = make(0.3, (d, sr) => metal(d, sr, [[0, 0.7, 2200], [0.05, 0.35, 0, 0.1], [0.16, 0.9, 1700]], 120));
   buffers.boltDown = make(0.25, (d, sr) => metal(d, sr, [[0, 0.4, 0, 0.07], [0.08, 1, 2500], [0.1, 0.6, 1300]], 110));
   buffers.tubeSlide = make(0.7, (d, sr) => { hiss(d, sr, 0, 0.5, 0.4, 600); metal(d, sr, [[0.5, 1, 700], [0.52, 0.6, 1500]], 90, 0.04); });
@@ -176,27 +169,6 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
   es.gain.value = echo * Math.min(1.5, 0.6 + dist * 0.02);
   node.connect(es).connect(echoIn);
   src.start(t0);
-}
-
-// ---- synthesis -------------------------------------------------------------------------------
-// A crunch underfoot: a run of tiny cracks, close together (splinters: sharp, bright; foam crumbs: soft,
-// squashy, low).
-function laserShot(d, sr, v) {
-  let s = 7919 + v * 104729;
-  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  let ph = 0, ph2 = 0, lp = 0;
-  for (let i = 0; i < d.length; i++) {
-    const t = i / sr;
-    const f = 2600 * Math.exp(-t * 26) + 260 + v * 40; // the zap: down from high to low
-    ph += (2 * Math.PI * f) / sr;
-    ph2 += (2 * Math.PI * 95) / sr; // the buzz under it
-    const zap = Math.sin(ph + 2.2 * Math.sin(ph * 0.5)) * Math.exp(-t * 18);
-    const buzz = Math.sign(Math.sin(ph2)) * 0.25 * Math.exp(-t * 22);
-    const x = rnd() * 2 - 1;
-    lp += (x - lp) * 0.08;
-    const thump = Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t * 40) * 0.6 + lp * Math.exp(-t * 60) * 1.4;
-    d[i] += zap * 0.8 + buzz + thump;
-  }
 }
 
 function inject(d, sr) {
@@ -361,36 +333,6 @@ function pistolShot(d, sr, variant) {
   }
 }
 
-// 12 gauge: three layers. A wide low boom (the blast pushing a lot of air), a short sharp crack on
-// top, and a long rolling echo coming back off the land for a second and more.
-function shotgunBlast(d, sr, variant) {
-  let lp = 0, lp2 = 0, hp = 0, prev = 0, rum = 0, sub = 0;
-  const f0 = 68 + variant * 6;
-  const echoes = [[0.18, 0.5], [0.34, 0.33], [0.55, 0.22], [0.8, 0.13]].map(([t, a]) => [t + variant * 0.02, a]);
-  for (let i = 0; i < d.length; i++) {
-    const t = i / sr;
-    const n = noise();
-    // crack
-    hp = 0.55 * (hp + n - prev);
-    prev = n;
-    const crack = hp * Math.exp(-t / 0.0016) * 1.25;
-    // boom: noise through a slowly closing low-pass, and a falling low tone
-    const cut = 380 + 5200 * Math.exp(-t / 0.03);
-    lp += (n - lp) * Math.min(1, (2 * Math.PI * cut) / sr);
-    lp2 += (lp - lp2) * Math.min(1, (2 * Math.PI * cut) / sr);
-    const boom = lp2 * (t < 0.001 ? t / 0.001 : 1) * Math.exp(-t / 0.11) * 2.6;
-    sub = Math.sin(2 * Math.PI * (f0 * t - 30 * 0.08 * (1 - Math.exp(-t / 0.08)))) * Math.exp(-t / 0.13) * 0.95;
-    // echo: a dull rumble with a few slaps off far ground and trees
-    rum += (n - rum) * 0.012;
-    let tail = rum * Math.exp(-t / 0.7) * 1.4 * Math.min(1, t / 0.08);
-    for (const [et, a] of echoes) {
-      const dt = t - et;
-      if (dt > 0) tail += rum * Math.exp(-dt / 0.12) * a * 3;
-    }
-    d[i] = softClip(crack + boom + sub + tail, 1.6);
-  }
-}
-
 // Sniper rifle: a hard supersonic crack, a deep boom and a long rolling tail off the room's walls.
 function sniperShot(d, sr, variant) {
   let lp = 0, lp2 = 0, hp = 0, prev = 0, rum = 0;
@@ -424,7 +366,7 @@ function rocketLaunch(d, sr, variant) {
     d[i] = softClip(thump + hissy + crackle, 1.4);
   }
 }
-// A spent plastic shotgun shell landing: a hollow, dull tap with a short low ring (no brass tink).
+// A spent plastic shell landing: a hollow, dull tap with a short low ring (no brass tink).
 function shellTap(d, sr, variant) {
   const f = 820 + variant * 140;
   let lp = 0;
@@ -874,7 +816,7 @@ function hitTick(d, sr) {
   }
 }
 
-// The shotgun's action: a short metal slide, then a hard stop (back: a lower, longer slide;
+// A gun's action (the racks): a short metal slide, then a hard stop (back: a lower, longer slide;
 // forward: quicker, with a sharper lock-up).
 function rack(d, sr, fwd) {
   const slide = fwd ? 0.035 : 0.06, f = fwd ? 2900 : 2100;
@@ -890,48 +832,6 @@ function rack(d, sr, fwd) {
     const thunk = fwd && tc > 0 ? Math.sin(2 * Math.PI * 180 * tc) * Math.exp(-tc / 0.02) * 0.6 : 0;
     d[i] = softClip(hp * s + (lp * 2 + hp * 0.6) * clack + ring + thunk, 1.3);
   }
-}
-
-// A shell pushed into the tube: a dull thumb push and a small click as the latch catches it.
-function shellIn(d, sr) {
-  let lp = 0;
-  for (let i = 0; i < d.length; i++) {
-    const t = i / sr;
-    lp += (noise() - lp) * 0.2;
-    const thud = Math.exp(-t / 0.01) * lp * 1.4;
-    const tc = t - 0.035;
-    const click = tc > 0 ? (noise() * 0.5 + Math.sin(2 * Math.PI * 3400 * tc)) * Math.exp(-tc / 0.004) * 0.6 : 0;
-    d[i] = thud + click;
-  }
-}
-
-// The laser beam's hum while it's on (level 0-1): a low electric drone (two detuned saws, a little buzz) with a
-// thin high whine over it that wavers, and a crackle of noise. Quiet until called.
-let beam = null;
-export function beamSound(level) {
-  if (!ctx || ctx.state !== 'running') return;
-  if (!beam) {
-    if (!level) return;
-    const gain = ctx.createGain(); gain.gain.value = 0;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400; lp.Q.value = 0.8;
-    for (const [f, v, type] of [[118, 0.16, 'sawtooth'], [119.6, 0.16, 'sawtooth'], [236, 0.06, 'square']]) {
-      const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
-      const g = ctx.createGain(); g.gain.value = v; o.connect(g).connect(lp); o.start();
-    }
-    const whine = ctx.createOscillator(); whine.type = 'sine'; whine.frequency.value = 3100;
-    const wob = ctx.createOscillator(); wob.frequency.value = 7; const wobG = ctx.createGain(); wobG.gain.value = 40;
-    wob.connect(wobG).connect(whine.frequency); wob.start();
-    const wg = ctx.createGain(); wg.gain.value = 0.05; whine.connect(wg).connect(gain); whine.start();
-    const n = ctx.sampleRate, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = Math.random() < 0.004 ? (Math.random() * 2 - 1) : (Math.random() * 2 - 1) * 0.08; // (crackle)
-    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1500;
-    const ng = ctx.createGain(); ng.gain.value = 0.35; src.connect(hp).connect(ng).connect(gain); src.start();
-    lp.connect(gain);
-    gain.connect(master); gain.connect(reverbIn);
-    beam = { gain };
-  }
-  beam.gain.gain.setTargetAtTime(level * 0.45, ctx.currentTime, level ? 0.02 : 0.05);
 }
 
 // A smoke grenade pouring out (fx/redSmoke.js): a loud hiss that settles, sputters and dies away over `dur`

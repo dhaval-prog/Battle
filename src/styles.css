@@ -348,7 +348,7 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 #sight.x4 .s-dot { display: none; }
 #sight.x4 .s-ammo { top: calc(var(--y) + 18vmin); }
 /* ---- Each gun's own sight (data-k: main.js SIGHTS kind) ---- */
-#sight .s-snipe, #sight .s-ring, #sight .s-rkt, #sight .s-breath { display: none; }
+#sight .s-snipe, #sight .s-rkt, #sight .s-breath { display: none; }
 /* The other sights only soften the edges of the view (the scopes blur all round the lens). */
 #sightBlur.soft { -webkit-backdrop-filter: blur(2.5px); backdrop-filter: blur(2.5px);
   -webkit-mask-image: radial-gradient(circle at var(--x) var(--y), transparent 0, transparent 34vmin, #000 70vmin);
@@ -380,13 +380,7 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 #sight[data-k="sniper"] .s-breath i { position: absolute; inset: 0; background: #e9f2ff; transform-origin: left center; }
 #sight[data-k="sniper"].held .s-breath { opacity: 1; }
 #sight[data-k="sniper"].tired .s-breath i { background: #ff7a5a; }
-/* Shotgun: a ring as wide as the pellets spread, with four gaps and a small centre dot. */
-#sight[data-k="ring"] .s-ring { display: block; position: absolute; left: var(--x); top: var(--y); width: calc(var(--r) * 2); height: calc(var(--r) * 2); margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1);
-  border-radius: 50%; border: 2.5px solid rgba(255,255,255,.92); box-shadow: 0 0 0 1.5px rgba(0,0,0,.6), inset 0 0 0 1.5px rgba(0,0,0,.6); transition: width .08s, height .08s, margin .08s;
-  -webkit-mask-image: conic-gradient(#000 0 40deg, transparent 40deg 50deg, #000 50deg 130deg, transparent 130deg 140deg, #000 140deg 220deg, transparent 220deg 230deg, #000 230deg 310deg, transparent 310deg 320deg, #000 320deg);
-  mask-image: conic-gradient(#000 0 40deg, transparent 40deg 50deg, #000 50deg 130deg, transparent 130deg 140deg, #000 140deg 220deg, transparent 220deg 230deg, #000 230deg 310deg, transparent 310deg 320deg, #000 320deg); }
-#sight[data-k="ring"] .s-dot { width: 4px; height: 4px; margin: -2px 0 0 -2px; background: #fff; box-shadow: 0 0 0 1.5px rgba(0,0,0,.7); }
-/* Pistol and laser: a bigger glowing dot in their bolts' colour (--dot from main.js). */
+/* Pistol: a bigger glowing dot in its bolts' colour (--dot from main.js). */
 #sight[data-k="dot"] .s-dot { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; box-shadow: 0 0 0 1.5px rgba(0,0,0,.6), 0 0 6px 2px var(--dot), 0 0 16px 5px color-mix(in srgb, var(--dot) 50%, transparent); }
 /* Rocket: corner brackets as wide as the blast at the range, the range under them; red when it would reach you. */
 #sight[data-k="rocket"] .s-rkt { display: block; position: absolute; left: var(--x); top: var(--y); width: 0; height: 0; --c: #ffd23f; }
@@ -532,9 +526,8 @@ body.ads #ammoArc, body.freelook #ammoArc { opacity: 0; }
 #inv .slot .art .mag, #inv .slot .art .guard { fill: #b9c2cc; }
 /* A weapon slot holds either gun (data-gun): only that gun's picture shows. */
 #inv .slot.gun .art { display: none; }
-#inv .slot.gun[data-gun="tommy"] .art-tommy, #inv .slot.gun[data-gun="pistol"] .art-pistol, #inv .slot.gun[data-gun="laser"] .art-laser, #inv .slot.gun[data-gun="shotgun"] .art-shotgun, #inv .slot.gun[data-gun="sniper"] .art-sniper, #inv .slot.gun[data-gun="rocket"] .art-rocket { display: block; }
+#inv .slot.gun[data-gun="tommy"] .art-tommy, #inv .slot.gun[data-gun="pistol"] .art-pistol, #inv .slot.gun[data-gun="sniper"] .art-sniper, #inv .slot.gun[data-gun="rocket"] .art-rocket { display: block; }
 #inv .slot .art-rocket .glow { fill: #f2c12e; }
-#inv .slot .art-laser .glow { fill: #ff5a3a; }
 #inv .slot .art .guard { fill: none; stroke: #eef2f6; stroke-width: 1.6; }
 #inv .slot.nade .art { width: 24px; height: 24px; top: 42%; object-fit: contain; filter: drop-shadow(0 0 .5px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
 #inv .slot.med .art { width: 26px; height: 20px; }
@@ -844,15 +837,43 @@ body.sky #gunCard { display: none; }
 
 /* ---- the sights' look and feel (main.js reticleTick, sightFlash) ---- */
 /* the reticle kicks up on each shot and settles back */
-#sight .s-scope, #sight .s-snipe, #sight .s-ring, #sight .s-rkt, #sight .s-dot { transform: translate(var(--kx, 0px), var(--ky, 0px)) rotate(var(--kr, 0deg)); }
+#sight .s-scope, #sight .s-snipe, #sight .s-rkt, #sight .s-dot { transform: translate(var(--kx, 0px), var(--ky, 0px)) rotate(var(--kr, 0deg)); }
 /* the scope's dark edge lags a little behind turning and moving (glass) */
 #sight.x4 .s-shade { inset: -6vmin; background: radial-gradient(circle at calc(var(--x) + 6vmin + var(--sx, 0px)) calc(var(--y) + 6vmin + var(--sy, 0px)), transparent 0, transparent calc(42vmin - 1px), rgba(0,0,0,.45) 42vmin, rgba(0,0,0,.18) 45vmin, rgba(0,0,0,.3) 58vmin, rgba(0,0,0,.5) 80vmin); }
 #sight.x4 .s-shade::after { left: calc(var(--x) + 6vmin + var(--sx, 0px)); top: calc(var(--y) + 6vmin + var(--sy, 0px)); }
 #sight[data-k="sniper"] .s-snipe::before { translate: var(--sx, 0px) var(--sy, 0px); }
 /* a hit: the reticle flashes white; a kill: red */
 #sight.fl .s-scope i, #sight.fl .s-scope .tk, #sight.fl .s-snipe i, #sight.fl .s-snipe .md, #sight.fl .s-snipe .md::after { background: var(--fc) !important; box-shadow: 0 0 4px var(--fc); }
-#sight.fl .s-scope b, #sight.fl .s-dot, #sight.fl .s-ring, #sight.fl .s-rkt { filter: drop-shadow(0 0 3px var(--fc)) drop-shadow(0 0 6px var(--fc)); }
+#sight.fl .s-scope b, #sight.fl .s-dot, #sight.fl .s-rkt { filter: drop-shadow(0 0 3px var(--fc)) drop-shadow(0 0 6px var(--fc)); }
 #sight.fl .s-rkt { --c: var(--fc); }
 #sight.fl .s-dot { background: var(--fc) !important; }
 #crosshair.fl { color: var(--fc); text-shadow: 0 0 6px var(--fc), 0 0 3px #000; }
 
+
+/* Phones and lower graphics (main.js litefx): no live blur behind the HUD; the scope's surround is darkened instead. */
+body.litefx * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+body.litefx #sightBlur { background: rgba(0, 0, 0, .28); }
+body.litefx #sightBlur.soft { background: rgba(0, 0, 0, .1); }
+/* Hit marks: one soft glow each (a second drop-shadow on an element that moves every frame is a second blur each frame). */
+.hitArc .main, .hitArc.head .main, .hitArc.kill .main { filter: drop-shadow(0 0 4px var(--c)); }
+#sense .gun .arc { filter: drop-shadow(0 0 4px #ff2a12); }
+body.litefx .hitGlow { mix-blend-mode: normal; }
+/* A team match's round result (main.js roundBanner): across the middle for a few seconds between rounds. */
+#roundBanner { position: fixed; left: 50%; top: 34%; transform: translate(-50%, -50%) scale(.9); z-index: 13; pointer-events: none; opacity: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 34px; border-radius: 10px; background: rgba(8,12,18,.72);
+  color: #fff; text-align: center; transition: opacity .25s ease-out, transform .25s ease-out; }
+#roundBanner b { font: 900 30px/1 "Arial Black", Impact, system-ui, sans-serif; letter-spacing: .04em; }
+#roundBanner span { font: 700 16px/1 system-ui, sans-serif; letter-spacing: .06em; opacity: .9; }
+#roundBanner.blue b { color: #6fb0ff; } #roundBanner.red b { color: #ff6a5a; }
+#roundBanner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+/* Battle royale: outside the safe zone, the edges of the view pulse blue. */
+body.outzone::after { content: ''; position: fixed; inset: 0; z-index: 3; pointer-events: none;
+  box-shadow: inset 0 0 18vmin 4vmin rgba(40,140,255,.55); animation: outZone 1s ease-in-out infinite alternate; }
+@keyframes outZone { from { opacity: .55; } to { opacity: 1; } }
+/* your face (Customize character) on the results card, and the stars it earned */
+#results .rs-me { width: 64px; height: 64px; border-radius: 50%; align-self: center; border: 2px solid #ffc94a; object-fit: cover; }
+#results .rs-face { width: 20px; height: 20px; border-radius: 50%; vertical-align: -5px; margin-right: 6px; object-fit: cover; }
+#results .rs-reward { background: rgba(255, 201, 74, .12); border: 1px solid rgba(255, 201, 74, .45); border-radius: 10px; padding: 8px 10px; color: #ffd978; text-align: center; }
+#results .rs-new { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 6px; justify-content: center; color: #eee; }
+#results .rs-new span { width: 100%; font-size: 12px; opacity: .8; }
+#results .rs-new i { font-style: normal; background: #2b3550; border-radius: 6px; padding: 2px 7px; font-size: 12px; }

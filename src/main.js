@@ -7,20 +7,20 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
-import { buildContainer, CONTAINER } from './world/container.js';
+import { buildContainer, CONTAINER, containerTextures } from './world/container.js';
 import { buildSnowPeaks } from './world/snowPeak.js';
-import { buildRoomForest } from './world/roomForest.js';
+import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
 import { BlastMarks } from './fx/blastMarks.js';
+import { BLAST_DIRS } from './world/blastHole.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
 import { toonify, outlineShell, applyLook, rimLight } from './world/look.js';
 import { decorateRoom } from './world/decor.js';
 import { Footprints } from './fx/footprints.js';
-import { Scorch } from './fx/scorch.js';
 import { Flag } from './world/flag.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
 import { createTouchControls } from './ui/touch.js';
@@ -30,9 +30,9 @@ import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
-import { detail, DETAIL } from './player/soldierlod.js';
+import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
-import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing, botLineup, canSee } from './ai/teams.js';
+import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing, botLineup, canSee, ROUNDS, roundTimeout, matchResult, ROYALE, ROYALE_NAMES, zoneAt, zoneCircles, royaleStanding } from './ai/teams.js';
 import { TACTICS, planSquad } from './ai/tactics.js';
 import { NavGrid, solidsSampler } from './ai/navgrid.js';
 import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -44,7 +44,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
-import { settings, saveSettings, SCOPE_MATCH } from './settings.js';
+import { settings, saveSettings, SCOPE_MATCH, weakPhone } from './settings.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
@@ -57,9 +57,9 @@ import { RemotePlayer } from './net/remote.js';
 import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
-import { MP_SERVER } from './net/config.js';
+import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
 import { showHome } from './ui/home.js';
-import { CHARACTERS } from './ui/characters.js';
+import { fixLook, randomLook, packLook, unpackLook, allowLook, STARS, unlockedBetween } from './player/look.js';
 import { deployWipe } from './ui/deployWipe.js';
 import { actionsOf, held, keyLabel, keysOf, keyName, openKeysEditor } from './ui/keybinds.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
@@ -69,9 +69,7 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { makeLaserGun, loadLaserGun, updateCannons, laserSteam } from './world/laserGun.js';
-import { LaserFx } from './weapons/laserfx.js';
-import { play, skySound, beamSound, soundLog, mountainSound, forestSound } from './fx/audio.js';
+import { play, skySound, soundLog, mountainSound, forestSound } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
@@ -100,34 +98,104 @@ if (!settings.gfx3) {
   settings.ktx2 = true;
   saveSettings();
 }
+// Phones with little memory (settings.js weakPhone: iPhone XR/11/SE/8, Android with 4 GB or less) start on Very Low,
+// once: on Balanced the tab can run out of memory and be closed by the phone.
+let toVeryLow = false;
+if (!settings.gfx4) {
+  if (weakPhone() && settings.graphics !== 'verylow') { toVeryLow = true; settings.graphics = 'verylow'; }
+  settings.gfx4 = true;
+  saveSettings();
+}
 // If the last load never finished (a phone tab that ran out of memory is silently reloaded), start a step
-// lower this time (High -> Medium -> Low) and say so.
+// lower this time (High -> Medium -> Low -> Very Low) and say so.
 // The same if the page was in a match, on screen, and was never left (a phone that runs out of memory mid-match
 // kills the tab, and the browser reloads it): PLAY_KEY is set while a match is on screen and cleared when the
 // match ends, the page is hidden or closed.
-const LOAD_KEY = 'battle.loading', PLAY_KEY = 'battle.playing';
+// The same again if the phone dropped the graphics in a match (LOST_KEY, set when it happens: the game restarts
+// then, memory.js reloadOnContextLoss), so it doesn't happen again and again.
+const LOAD_KEY = 'battle.loading', PLAY_KEY = 'battle.playing', LOST_KEY = 'battle.gfxlost';
 let fellBack = null, fellWhy = 'the last load did not finish';
-const crashedMidMatch = !!localStorage.getItem(PLAY_KEY);
-localStorage.removeItem(PLAY_KEY);
-if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && settings.graphics !== 'low') {
-  settings.graphics = settings.graphics === 'high' ? 'medium' : 'low';
+const lostMidMatch = !!localStorage.getItem(LOST_KEY);
+const crashedMidMatch = !!localStorage.getItem(PLAY_KEY) || lostMidMatch;
+localStorage.removeItem(PLAY_KEY); localStorage.removeItem(LOST_KEY);
+if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && settings.graphics !== 'verylow') {
+  settings.graphics = { high: 'medium', medium: 'low' }[settings.graphics] ?? 'verylow';
   saveSettings();
   fellBack = settings.graphics;
-  if (crashedMidMatch && !localStorage.getItem(LOAD_KEY)) fellWhy = 'the game was closed by the phone during the last match';
+  if (crashedMidMatch && !localStorage.getItem(LOAD_KEY)) fellWhy = lostMidMatch ? 'the phone reset the graphics during the last match' : 'the game was closed by the phone during the last match';
 }
 localStorage.setItem(LOAD_KEY, String(Date.now()));
-const GFX = settings.graphics === 'low' ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
+// Very Low (VLOW): Low's models and textures, and then less, for phones with little memory (iPhone 11 class): no
+// shadows, plain (Lambert) shading on the room and the scenery, textures at most 512 pixels a side, a lower
+// resolution, the soldiers in their light versions without outlines, fewer small things on the ground and in the air.
+const VLOW = settings.graphics === 'verylow';
+const GFX = settings.graphics === 'low' || VLOW ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
+// Very Low: every CPU soldier but the one you watch in its light version, without the outline or a shadow,
+// animated every 2nd frame from 6 m and every 3rd from 14 m, and lighter still: a fifth of the triangles, 8000 at
+// most (player/soldierlod.js).
+if (VLOW) { Object.assign(DETAIL, { low: 0, mid: 6, far: 14, outline: 0, shadow: 0, shadows: 0 }); Object.assign(LIGHT, { share: 0.2, most: 8000 }); }
+// Live blur behind the HUD (CSS backdrop-filter: the scope's surround, the sight picker, the buttons) is redrawn over
+// the whole 3D view each frame: costly on a phone's graphics chip. On phones and below High graphics it is a plain
+// darkening instead (styles.css, body.litefx).
+document.body.classList.toggle('litefx', matchMedia('(pointer: coarse)').matches || GFX !== 'high');
 const FULL = GFX !== 'low'; // the full textures and models (they stay compressed, KTX2)
-// The player's body (picked on the character screen): the cyborg (the default), Sayan or Nini. Each plays the
+// The player's body: the cyborg, made your own on the home screen's Customize character (player/look.js: robot or
+// human limbs and their finish; otherwise always the original; saved as settings.look; the CPU soldiers get looks at random). It plays the
 // soldier's animations (tools/pack-character.mjs: public/models/soldier.glb is loaded for its clips only; its body is
 // never shown). The CPU soldiers wear the player's body; online, each player is seen in the body they picked.
-// The cyborg's shorts: blue (its own are black). The band is on its rest pose, in cm: waist to just above the knees.
-const CYBORG_PANTS = { color: 0x2456b8, y0: 49, y1: 104 };
-// Sayan (the martial artist) and Nini (the mech girl), both packed with tools/pack-character.mjs; an old save
-// (the soldier) gets the cyborg.
-const BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
-const bodyLook = (b) => ({ sheen: 0, style: 'outline', pants: b === 'cyborg' ? CYBORG_PANTS : null });
+const BODY = BODIES[0];
+const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: 'outline', outfit });
+// Your look as you made it, less anything not unlocked yet (stars: awardStars).
+const myLook = () => allowLook(settings.look, settings.stars | 0);
+// Stars: a round won is 1, a match won 3 (a team match, a battle royale, first place online); they open the
+// rarer choices in Customize character. What a match opened shows on its results card.
+let newUnlocks = [], stars0 = 0;
+function earnStars(n) {
+  const a = settings.stars | 0, b = a + n;
+  settings.stars = b;
+  saveSettings();
+  newUnlocks.push(...unlockedBetween(a, b));
+  charSel?.customizer?.setStars?.(b);
+}
+function rewardCard(won) {
+  const opened = newUnlocks.splice(0);
+  const s = settings.stars | 0, got = s - stars0;
+  stars0 = s;
+  return { stars: s, got, won, unlocks: opened.map((u) => `${u.field.name}: ${u.option.name}`) };
+}
+// Your portrait (the HUD, the deploy card, the results): your character's face drawn into a small picture,
+// again whenever the look changes.
+let portraitUrl = null, portraitDirty = true;
+const PORTRAIT_SIZE = 128;
+function drawPortrait() {
+  if (!hero?.bones?.Head) return;
+  portraitDirty = false;
+  const pcam = drawPortrait.cam ??= new THREE.PerspectiveCamera(24, 1, 0.05, 20);
+  const rt = drawPortrait.rt ??= new THREE.WebGLRenderTarget(PORTRAIT_SIZE, PORTRAIT_SIZE, { samples: 4 });
+  hero.model.updateMatrixWorld(true);
+  const head = hero.bones.Head.getWorldPosition(new THREE.Vector3());
+  const ry = hero.root.rotation.y, h = head.y - hero.root.position.y;
+  const at = new THREE.Vector3(head.x, head.y + h * 0.03, head.z);
+  pcam.position.set(at.x + Math.sin(ry + 0.35) * h * 0.55, at.y + h * 0.02, at.z + Math.cos(ry + 0.35) * h * 0.55);
+  pcam.lookAt(at);
+  const was = renderer.getRenderTarget(), bg = scene.background;
+  scene.background = new THREE.Color(0x1d2a38);
+  renderer.setRenderTarget(rt);
+  renderer.clear();
+  renderer.render(scene, pcam);
+  const px = new Uint8Array(PORTRAIT_SIZE * PORTRAIT_SIZE * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, PORTRAIT_SIZE, PORTRAIT_SIZE, px);
+  renderer.setRenderTarget(was);
+  scene.background = bg;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = PORTRAIT_SIZE;
+  const cx = cv.getContext('2d'), img = cx.createImageData(PORTRAIT_SIZE, PORTRAIT_SIZE);
+  for (let y = 0; y < PORTRAIT_SIZE; y++) img.data.set(px.subarray((PORTRAIT_SIZE - 1 - y) * PORTRAIT_SIZE * 4, (PORTRAIT_SIZE - y) * PORTRAIT_SIZE * 4), y * PORTRAIT_SIZE * 4);
+  cx.putImageData(img, 0, 0);
+  portraitUrl = cv.toDataURL('image/png');
+  const pe = document.querySelector('#home .hm-me img'); if (pe) pe.src = portraitUrl;
+}
 const bodyUrl = (b) => `/models/${b}${FULL ? '' : '-lite'}.glb`;
 // The characters' meshes come with every triangle's corners stored apart (3 vertices a triangle, none
 // shared): join the ones that are the same in every way (position, normal, texture, bones, weights), so
@@ -137,19 +205,21 @@ const joinVertices = (root) => root?.traverse((o) => {
   deinterleaveGeometry(o.geometry); // (mergeVertices can't read interleaved attributes)
   o.geometry = mergeVertices(o.geometry);
 });
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: FULL || !isTouch });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !VLOW && (FULL || !isTouch), powerPreference: VLOW ? 'low-power' : 'default' });
 // The view's size: its own box on the page (styles.css #game), not the window's, which an iPad can report short.
 const viewSize = () => [canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight];
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75 (1.5 on a phone), Low 1.
 // Medium starts at 1.5 (1.25 on a phone: it heats up and slows after a few minutes, so it starts with room to
 // spare); on every profile the PerformanceManager (below) moves it to hold the frame rate.
+// Very Low: 1 at most, starting at 0.85 (an iPhone 11's 896 x 414 view: 762 x 352 pixels drawn).
 const DPR_MAX = Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : MEDIUM ? (isTouch ? 1.5 : 1.75) : 1);
-renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? (isTouch ? 1.25 : 1.5) : DPR_MAX));
+renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? (isTouch ? 1.25 : 1.5) : VLOW ? 0.85 : DPR_MAX));
 renderer.setSize(...viewSize(), false);
 freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
-if (isTouch) capTextures(1024); // phones: no texture over 1024 pixels a side on the graphics card (memory.js)
-reloadOnContextLoss(canvas, () => toast('Graphics were reset by the phone: restarting…'));
-renderer.shadowMap.enabled = true;
+if (VLOW) capTextures(512); // Very Low: 512 at most, a quarter of the memory again
+else if (isTouch) capTextures(1024); // phones: no texture over 1024 pixels a side on the graphics card (memory.js)
+reloadOnContextLoss(canvas, () => { try { if (mode === 'play') localStorage.setItem(LOST_KEY, '1'); } catch { /* (lost while still loading) */ } toast('Graphics were reset by the phone: restarting…'); });
+renderer.shadowMap.enabled = !VLOW; // (Very Low: no shadow pass, which draws the scene a second time)
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -234,7 +304,7 @@ const perf = new PerformanceManager({
     composer?.setSize(...viewSize());
   },
   applyQuality,
-  dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: 1, dprMin: Math.min(0.75, renderer.getPixelRatio()),
+  dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: VLOW ? 0.75 : 1, dprMin: Math.min(VLOW ? 0.6 : 0.75, renderer.getPixelRatio()),
   // High on a phone starts without ambient occlusion (the most costly screen effect a phone can drop) and
   // turns it on only when frames have time to spare; on a computer it starts with it, as before.
   level: HIGH && !isTouch ? 3 : 2, maxLevel: HIGH ? 3 : 2,
@@ -275,9 +345,9 @@ renderer.info.autoReset = false;
 // The device test (?bench, perf/bench.js): the readout is on for it too.
 const BENCH_ON = new URLSearchParams(location.search).has('bench');
 // The home screen (ui/home.js): the game's own view with a panel at the top left, shown as the app opens (while the
-// game loads) and on leaving a match. Character selection shows the character picked in the game (previewBody);
-// Deploy starts play (once loaded). Deploying (or playing online) as another character saves it and reloads (its
-// model loads at start, as with Settings > Player); DEPLOY_KEY then skips the home screen once and goes straight in.
+// game loads) and on leaving a match. Customize character dresses the player in the game as it changes (setLook,
+// saved in settings.look); Deploy starts play (once loaded). DEPLOY_KEY (an old reload into play) skips the home
+// screen once and goes straight in.
 const DEPLOY_KEY = 'battle.deploy', ONLINE_KEY = 'battle.online';
 const quickDeploy = sessionStorage.getItem(DEPLOY_KEY) === '1';
 sessionStorage.removeItem(DEPLOY_KEY);
@@ -294,7 +364,6 @@ const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise
 });
 // Into play from the character screen (Deploy, or the lobby's countdown).
 function goPlay() {
-  previewBody?.(settings.character); // (the player's own body back, if another was being looked at)
   resolveDeploy?.();
   if (hero && mode !== 'play') setMode('play');
 }
@@ -302,9 +371,10 @@ function goPlay() {
 // starts under it and shows once it's running.
 function deployIn(kind) {
   if (document.getElementById('deployWipe')) return;
-  const name = (CHARACTERS.find((c) => c.key === settings.character)?.name ?? settings.character).toUpperCase();
+  const name = 'CYBORG';
   deployWipe({
     sub: `${name}  ·  THE ROOM  ·  ${kind}`,
+    portrait: portraitUrl,
     covered: () => { charSel?.close(); goPlay(); },
     ready: () => mode === 'play',
   });
@@ -312,39 +382,30 @@ function deployIn(kind) {
 function openCharSelect() {
   if (charSel?.isConnected && !charSel.classList.contains('hm-out')) return charSel;
   charSel = showHome({
-    equipped: settings.character,
-    onPick: (key) => previewBody?.(key),
+    look: myLook(),
+    stars: settings.stars | 0,
+    slots: settings.lookSlots,
+    onLook: setLook,
+    onSlots: (sl) => { settings.lookSlots = sl; saveSettings(); },
+    onCustomize: (on) => { showcase = on ? { t: 0 } : null; hero?.pose(on ? 'show' : null); if (!on) viewerHome(); },
     mode: matchMode,
     onMode: (k) => { matchMode = k; },
-    onOnline(key) {
-      if (key === settings.character) { goOnline(newRoomCode()); return; }
-      switchBody(key, ONLINE_KEY);
-    },
-    // Another card picked in the lobby: the new body, back in the same room.
-    onSwitch(key) {
-      if (key === settings.character) return;
-      roomInUrl(online?.room ?? pendingRoom);
-      switchBody(key);
-    },
+    onOnline() { goOnline(newRoomCode()); },
     onScan: scanRoom,
     onJoin: joinRoom,
     onReady: () => online?.send({ t: 'start' }), // (the server checks it's the owner, with enough players in)
     onInvite: inviteRoom,
     onLeave: leaveOnline,
-    onDeploy(key) {
-      if (key === settings.character) { deployIn('SOLO'); return 'keep'; }
-      switchBody(key, DEPLOY_KEY);
-      return false;
-    },
+    onDeploy() { deployIn('SOLO'); return 'keep'; },
   });
   return charSel;
 }
-// Another body: its model loads at the start, so it's saved and the page loads again (then: next, a session key).
-function switchBody(key, next) {
-  settings.character = key;
+// A new look from Customize character: saved, and the player wears it now (online, others see it from the next room).
+function setLook(look) {
+  settings.look = fixLook(look);
   saveSettings();
-  if (next) sessionStorage.setItem(next, '1');
-  setTimeout(() => location.reload(), 150);
+  hero?.setOutfit(myLook());
+  portraitDirty = true;
 }
 const inLobby = () => !!(charSel?.isConnected && charSel.classList.contains('hm-inlobby') && !charSel.classList.contains('hm-out'));
 // When loading reached each stage (s since the page was opened), for the device test's report.
@@ -487,10 +548,7 @@ const redSmoke = new RedSmoke(scene, effects.smoke.uniforms.map.value, { get sol
 effects.extras.world = { get solids() { return solids; } }; // (the blast's dust ring, scorch and fragments meet the furniture)
 effects.onShockwave = (pos) => ripple?.trigger(pos);
 const gunFx = new GunFx(scene, effects);
-const laserFx = new LaserFx(scene); // (the laser gun's bolts)
-const scorch = new Scorch(scene); // (the burnt lines its beam leaves on what it sweeps across)
 const footprints = new Footprints(scene); // (prints left after walking through dust, a scorch or the Red Smoke's residue)
-const _scFrom = new THREE.Vector3(), _scDir = new THREE.Vector3(), _scAt = new THREE.Vector3();
 // What a bullet hit, for its hit (fx/impacts.js): the face's normal (towards the shooter) and the surface:
 // the sofas' fabric, the TV unit's wood, the floor or a wall.
 const _sfFrom = new THREE.Vector3();
@@ -550,12 +608,11 @@ const ROOM_SKY = 0.2 * ROOM_GROW, ROOM_GLIDE = 0.35 * ROOM_GROW;
 const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)|_detail_|^(sofa_|tv_unit_)|^tv_set_(?!tv_screen)/;
 const roomCeiling = [];
 // The ascenders up onto the furniture (world/ascender.js), in room metres: the cable's foot [x, z], the way to
-// the platform, the platform's height (seat or top) and how far in from its edge you're let off. One up onto
-// each sofa's seat and one up onto the TV unit (to the gap behind the TV). The player's only (ctl.ascenders).
+// the platform, the platform's height (seat or top) and how far in from its edge you're let off. One only, up
+// onto the TV unit's top in front of the TV, clear of the rope bridge that leaves the unit's end at z -1.2
+// (the sofas have none). The player's only (ctl.ascenders).
 const ASCENDERS = [
-  { foot: [-0.9, -1.08], dir: [0, -1], deck: 0.425, edge: 0.076, exit: 0.3 }, // the sofa along the back wall
-  { foot: [-1.343, 0.47], dir: [-1, 0], deck: 0.428, edge: 0.076, exit: 0.3 }, // the sofa along the left wall
-  { foot: [1.872, -1.17], dir: [1, 0], deck: 0.555, edge: 0.075, exit: 0.2 }, // the TV unit, past the TV's end
+  { foot: [1.872, -0.95], dir: [1, 0], deck: 0.555, edge: 0.075, exit: 0.1 }, // the TV unit, in front of the TV
 ];
 const ascenders = [];
 // The furniture standing on the room's floor (the two sofas, the TV unit with the TV): one box each on the
@@ -588,7 +645,12 @@ function makeSilhouette(model) {
   // as the solid pass draws without blending.)
   const mat = new THREE.MeshBasicMaterial({ color: SILHOUETTE.color, opacity: SILHOUETTE.opacity, depthWrite: false, depthFunc: THREE.GreaterDepth, fog: false,
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
-  mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  gl_FragColor.a = opacity;'); };
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  gl_FragColor.a = opacity;');
+    // (pulled a few cm towards the camera: the character's own clothes, hair and build, drawn a little outside
+    // the plain body, don't count as hiding it)
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  mvPosition.z += 0.05; gl_Position = projectionMatrix * mvPosition;');
+  };
   const list = [];
   model.traverse((o) => { if (o.isSkinnedMesh && o.material?.side !== THREE.BackSide) list.push(o); });
   for (const o of list) {
@@ -748,7 +810,7 @@ function updateFades(cam, head, chest, dt, on, feet) {
   fadeU.uAspect.value = camera.aspect;
   fadeU.uFeet.value = feet.y;
   hideUnseen(any, head, chest);
-  for (const [c, o] of silhouettes) c.visible = o.visible && on; // (not in the sight, nor the drop)
+  for (const [c, o] of silhouettes) { c.visible = o.visible && on; if (c.geometry !== o.geometry) c.geometry = o.geometry; } // (the look's limbs, far detail) // (not in the sight, nor the drop)
   if ((heroOrderT -= dt) < 0) { heroOrderT = 1; if (hero) { heroOrder(); heroRim(); } }
 }
 // While anything is faded, an enemy is drawn only if the player could see them: from the player's head or chest
@@ -836,6 +898,33 @@ function breakTv(pane, at, dir) {
   play('glass', { volume: 1, rate: rand(0.8, 0.9), pos: at, camera, wet: 0.35, echo: 0.35 });
 }
 grenadeSolids(solids);
+// Very Low: the mountains', the forest's and the props' lit materials (physically based: the costliest to shade,
+// per pixel; the room and the furniture are already toon, world/look.js) become plain Lambert ones with the same colours and pictures, one for each (shared stays shared). Materials
+// with their own shader changes (the ground's blending, the sway, the fades) are left as they are.
+const lamberts = new Map();
+const WORLD_PART = /^(snow_peaks|room_forest|rope_bridge|container|decor|ascender|scenery|forest|wall)/; // (the map's own, not what moves)
+const plainHook = THREE.Material.prototype.onBeforeCompile;
+function lambertOf(m) {
+  if (!m || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) || m.onBeforeCompile !== plainHook || m.userData.keepPbr) return m;
+  let l = lamberts.get(m);
+  if (!l) {
+    l = new THREE.MeshLambertMaterial({ name: m.name, color: m.color, map: m.map, emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity,
+      alphaMap: m.alphaMap, aoMap: m.aoMap, aoMapIntensity: m.aoMapIntensity, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, side: m.side,
+      depthWrite: m.depthWrite, depthTest: m.depthTest, vertexColors: m.vertexColors, blending: m.blending, polygonOffset: m.polygonOffset,
+      polygonOffsetFactor: m.polygonOffsetFactor, polygonOffsetUnits: m.polygonOffsetUnits, flatShading: m.flatShading, fog: m.fog, toneMapped: m.toneMapped });
+    l.userData = { ...m.userData };
+    lamberts.set(m, l);
+  }
+  return l;
+}
+function lambertize(root) {
+  if (!VLOW) return;
+  root.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh) return;
+    o.material = Array.isArray(o.material) ? o.material.map(lambertOf) : lambertOf(o.material);
+    o.castShadow = false;
+  });
+}
 // A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
 // shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
 const mapModels = new Map();
@@ -862,7 +951,7 @@ for (const [url, x, y, z, deg, open = [], flagColor = null] of MAP) {
 // (Made in steps with a breath between them, breathe.js, so the character screen keeps moving; its furniture's
 // boxes go into `furniture` together at the end, once the mountains are in too.)
 mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
-  const roomFurniture = [];
+  const roomFurniture = [], worldFrom = new Set(scene.children); // (what's added from here on is the map: lambertize)
   // The fourth wall (the model leaves the front open): a side wall and its skirting turned across the front.
   for (const [name, at] of [['left_wall', [0, 1.4, 2.45]], ['skirting_left', [0, 0.04, 2.39]]]) {
     const src = m.getObjectByName(name);
@@ -904,10 +993,12 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   roomFurniture.push(...boxes.values());
   makeFades(m, boxes);
   await breathe();
-  // The shipping container on the floor in the front right corner (world/container.js): solid, kept clear of.
+  // The shipping containers on the floor (world/container.js): the one in the front right corner and three in
+  // the forest (world/roomForest.js FOREST_CONTAINERS, where no tree grows): solid, kept clear of.
   scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
   const before = scene.children.length;
-  roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: CONTAINER.room[0] * ROOM.scale, z: CONTAINER.room[1] * ROOM.scale }));
+  for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
+  for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
   for (const c of scene.children.slice(before)) { scenery.addObject(c, { name: 'container' }); toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
   for (const d of ASCENDERS) {
     const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
@@ -945,6 +1036,12 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   // Far off, the trees, ferns, rocks and the mountain's pines are drawn as impostors; what's out of the view or
   // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
   await breathe();
+  if (VLOW) {
+    for (const c of scene.children) if (!worldFrom.has(c) && WORLD_PART.test(c.name)) lambertize(c);
+    // (the lit materials nothing wears any more: their shaders let go)
+    const used = new Set(); scene.traverse((o) => { for (const mt of [].concat(o.material ?? [])) used.add(mt); });
+    for (const mt of lamberts.keys()) if (!used.has(mt)) mt.dispose();
+  }
   try { await scenery.finish({ renderer, solids, root: scene }); } catch (e) { console.warn('scenery', e); scenery = null; }
   furniture.push(...roomFurniture);
   snowPeaks.onIcicle = icicleLanded;
@@ -1017,8 +1114,6 @@ Promise.all([
   loader.loadAsync('/models/climb.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/zip.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
-  // The laser machine gun, the energy cannon (world/laserGun.js): ready before anyone picks one up.
-  loadLaserGun(loader).catch(() => null),
 ]).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips]) => {
   joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
@@ -1048,31 +1143,7 @@ Promise.all([
     }
     return null;
   };
-  hero = new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, pistol, quality: FULL ? 'high' : 'low', ...bodyLook(BODY) });
-  // The home screen's Character selection: another character shown standing where the player does (its full model,
-  // loaded the first time it's picked; empty hands, idle), the player's own hidden meanwhile. Deploying as it reloads.
-  const previews = new Map(); // key -> Character | Promise (loading)
-  previewBody = (key) => {
-    previewWant = key;
-    for (const [k, c] of previews) if (c?.root && k !== key) scene.remove(c.root);
-    hero.root.visible = key === BODY || !(previews.get(key)?.root);
-    if (key === BODY || !BODIES.includes(key)) { hero.root.visible = true; return; }
-    const c = previews.get(key);
-    if (c?.root) {
-      c.root.position.copy(hero.root.position); c.root.rotation.copy(hero.root.rotation);
-      scene.add(c.root); hero.root.visible = false; return;
-    }
-    if (c) return; // (still loading: shown when it's in, if still wanted)
-    previews.set(key, loader.loadAsync(bodyUrl(key)).then((g) => {
-      joinVertices(g.scene);
-      const ch = new Character({ scene: g.scene, animations: gltf.animations }, { gun: null, quality: FULL ? 'high' : 'low', ...bodyLook(key) });
-      ch.root.name = 'preview ' + key;
-      ch.play('idle');
-      previews.set(key, ch);
-      if (previewWant === key && mode !== 'play') previewBody(key);
-    }).catch((e) => { console.warn('preview', key, e); previews.delete(key); }));
-  };
-  previewTick = (dt) => { const c = previews.get(previewWant); if (c?.root?.parent) c.update(dt); };
+  hero = new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, pistol, quality: FULL ? 'high' : 'low', ...bodyLook(BODY, myLook()) });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
   scene.add(hero.root);
@@ -1085,7 +1156,7 @@ Promise.all([
   // The gun's own moving parts: reloads, the bolt with each shot, inspect, draw (weapons/gunAnim.js).
   gunAnim = new GunAnim(hero, {
     scene, play: (n, o = {}) => play(n, { wet: 0.08, echo: 0.02, ...o, pos: o.pos ?? null, camera: o.pos ? camera : null }),
-    floorAt: (x, z, y) => solids?.groundAt(x, z, y) ?? 0, steam: laserSteam,
+    floorAt: (x, z, y) => solids?.groundAt(x, z, y) ?? 0,
   });
   viewerHome();
   ctl = new PlayerController(hero, { bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE });
@@ -1161,9 +1232,12 @@ Promise.all([
   };
   // The CPU soldiers (ai/enemy.js): the first starts 40 m ahead of you, the others (Settings: Enemy
   // soldiers) ahead to the left and right; they come for you.
-  makeEnemy = (home, b = BODY) => new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b) }, {
+  // (hitFx.prep: the hit flash goes into the body's materials now, as it's made, not on the first hit: that changed
+  // every material's shader mid-fight, so each one was compiled again, a stall on the first hit of each soldier)
+  makeEnemy = (home, b = BODY) => hitFx.prep(new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b) }, {
     solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     lootBoxes: () => lootBoxes,
+    zone: () => (royaleOn() && mode === 'play' && !teamOver ? royale.zone : null), // (a battle royale's safe zone)
     grassAt: (p) => roomForest?.inGrass(p) ?? 0, // (a crouching player in the forest's grass is hard to make out)
     makeGrenade: () => grenades.makeMesh(),
     throwGrenade: (e, mesh, vel, from) => grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }),
@@ -1171,19 +1245,19 @@ Promise.all([
     onShot: enemyShot,
     respawn: enemyDropIn,
     onDeath: (e) => teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500),
-  });
+  }));
   setupBots();
-  makeRemote = (id, name, b) => new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b), body: b, load: (gid) => loadGear(loader, gid), plane: () => skyDrop.copy() }, id, name);
+  makeRemote = (id, name, b, look) => hitFx.prep(new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b, unpackLook(look) ?? randomLook()), body: b, load: (gid) => loadGear(loader, gid), plane: () => skyDrop.copy() }, id, name));
   // Helmets and body armour lying around the start (world/gearDrops.js): walk up to one and tap Pick up.
   // Two rings round the start, helmets nearer, armour a little further out.
   gearDrops = createGearDrops({
     scene, loader, hero, charId: BODY, button: document.getElementById('pickBtn'),
     groundAt: (x, z, y = 5) => solids.groundAt(x, z, y),
-    swap: gearSwap,
+    swap: gearSwap, lite: VLOW,
     places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]),
   });
   // The loot boxes (world/lootbox.js): put out for each match (emptyHanded); opened by whoever walks up.
-  lootBoxes = createLootBoxes({ scene, solids, gearDrops, loader, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
+  lootBoxes = createLootBoxes({ scene, solids, gearDrops, loader, lite: VLOW, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
   // (one at a time, a breath before each: the guns made in code paint their textures, a moment each)
   (async () => { for (const id of new Set([...LOOT_BOX.guns, 'grenades', 'smokes', 'bandages'])) { await breathe(); loadGear(loader, id).catch(() => {}); } })(); // (ready before the first box is opened: it fills at once)
   if (pendingRoom) { const code = pendingRoom; pendingRoom = null; startOnline(code); } // (an invite link, or Play online pressed while loading)
@@ -1192,6 +1266,7 @@ Promise.all([
   grenades.onExplode = (at, by = null) => {
     if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
+    iceBlast(at);
     blastHurt(at, by, 'grenade');
   };
 
@@ -1252,7 +1327,8 @@ Promise.all([
   for (const b of BODIES) bodyFor(b);
   if (BENCH_ON) benchOffer();
   localStorage.removeItem(LOAD_KEY); // loaded fine
-  if (fellBack) toast(`Graphics set to ${fellBack === 'medium' ? 'Balanced' : 'Performance'}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
+  if (fellBack) toast(`Graphics set to ${{ medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[fellBack]}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
+  else if (toVeryLow) toast('Graphics set to Very Low, made for this phone: smooth and light on memory. Higher settings are in Settings.');
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
   deployed?.then(() => { if (mode !== 'play') setMode('play'); });
 }).catch((err) => {
@@ -1275,9 +1351,10 @@ addEventListener('pagehide', () => localStorage.removeItem(PLAY_KEY));
 function setMode(m) {
   queueMicrotask(markPlaying);
   if (!hero) return;
-  if (m === 'play' && mode !== 'play') { soloKills = 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
+  if (m === 'play' && mode !== 'play') { soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
   if (m !== 'play') { showScores(false); controlsCard(false); clearMark(); }
   mode = m;
+  hero.pose(m === 'play' ? null : showcase ? 'show' : null);
   document.body.classList.toggle('playing', m === 'play');
   setPaused(false);
   document.getElementById('playHud').classList.toggle('hidden', m !== 'play');
@@ -1338,6 +1415,35 @@ function viewerHome() {
   camera.position.set(p.x - Math.sin(ry) * d, portrait ? 1.9 : 1.8, p.z - Math.cos(ry) * d);
 }
 viewerHome();
+// Customize character: the camera comes round to the front of the character, close, and turns slowly round it;
+// drag to turn it yourself (the orbit), and it carries on turning a moment after you let go. The character
+// stands to the right of the panel (or above it, on a phone held upright).
+const SHOWCASE = { dist: 1.25, distTall: 1.9, aim: 0.6, eye: 0.68, side: 0.28, spin: 0.25, ease: 3, wait: 2.5 }; // (sizes: of the character's height)
+let showcase = null; // { t, yaw, held } while the panel is open
+function showcaseCam(dt) {
+  const c = showcase, p = hero.root.position, portrait = camera.aspect < 1;
+  if (hero.poseName !== 'show') hero.pose('show'); // (standing at ease, not in the fight guard)
+  if (c.yaw == null) { c.yaw = hero.root.rotation.y; c.held = 0; orbit.autoRotate = false; }
+  const H = Math.max(0.5, (hero.bones.Head?.getWorldPosition(_scV).y ?? p.y + 1.7) - p.y) * 1.08; // (to the top of the head)
+  c.t += dt;
+  c.held = orbit._dragging ? SHOWCASE.wait : Math.max(0, c.held - dt);
+  if (!c.held) c.yaw += SHOWCASE.spin * dt * Math.min(1, c.t / 2); // (turning slowly round it)
+  else c.yaw = Math.atan2(camera.position.x - orbit.target.x, camera.position.z - orbit.target.z);
+  const d = H * (portrait ? SHOWCASE.distTall : SHOWCASE.dist), side = portrait ? 0 : -SHOWCASE.side * H;
+  // (the character a little right of the middle: the look-at point a little to its left, as seen)
+  const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
+  const tx = p.x + rx * side, tz = p.z + rz * side, ty = p.y + H * (portrait ? 0.45 : SHOWCASE.aim);
+  const e = 1 - Math.exp(-SHOWCASE.ease * dt);
+  orbit.target.x += (tx - orbit.target.x) * e; orbit.target.y += (ty - orbit.target.y) * e; orbit.target.z += (tz - orbit.target.z) * e;
+  if (!c.held) {
+    const want = _scV.set(tx + Math.sin(c.yaw) * d, p.y + H * SHOWCASE.eye, tz + Math.cos(c.yaw) * d);
+    camera.position.lerp(want, e);
+  }
+  orbit.update();
+}
+const _scV = new THREE.Vector3();
+orbit.addEventListener('start', () => { orbit._dragging = true; });
+orbit.addEventListener('end', () => { orbit._dragging = false; });
 document.getElementById('playBtn').addEventListener('click', () => setMode('play'));
 // ---- pause menu -----------------------------------------------------------------------------
 // The pause button (top left, or Esc on desktop) stops the game. Exit needs a
@@ -1458,7 +1564,7 @@ function inspectGun() {
 }
 // A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
 const gunCard = document.getElementById('gunCard');
-const RARITY = { laser: 'legendary', tommy: 'epic', pistol: 'rare', shotgun: 'epic', sniper: 'legendary', rocket: 'legendary' };
+const RARITY = { tommy: 'epic', pistol: 'rare', sniper: 'legendary', rocket: 'legendary' };
 function equipFeel(g, card = true) {
   if (hero.rifle?.userData.gun === g && hero.armed) gunAnim?.draw();
   if (!card || !gunCard) return;
@@ -1695,9 +1801,14 @@ const touch = createTouchControls(canvas, {
 const hudPro = createHudPro({
   THREE, settings,
   get camera() { return camera; }, get vitals() { return vitals; },
-  hero: () => hero, ctl: () => ctl, solids: () => solids, enemies: () => enemies,
+  hero: () => hero, ctl: () => ctl, solids: () => solids, enemies: () => enemies, portrait: () => portraitUrl,
   lootBoxes: () => lootBoxes, gearDrops: () => gearDrops, nadeKind: () => nadeKind,
-  match: () => (online && mode === 'play' && !matchDone ? { left: online.timeLeft ?? MODES.time.ms } : null),
+  // (the clock and the line over it: an online match's time left; a round's time left and the score; a battle
+  // royale's players left and the time till the zone closes in)
+  match: () => (online && mode === 'play' && !matchDone ? { left: online.timeLeft ?? MODES.time.ms }
+    : roundsOn() && mode === 'play' && round.n ? { left: Math.max(0, round.t) * 1000, label: `ROUND ${round.n}/${ROUNDS.max} · ${round.score.blue}–${round.score.red}` }
+      : royaleOn() && mode === 'play' && royale.zone ? { left: royale.zone.wait * 1000, label: `${royaleStanding([meCb, ...enemies.map((e) => e.cb)]).left} LEFT · ${royale.zone.closing ? 'ZONE CLOSING' : 'ZONE'}`, royale: true } : null),
+  zone: () => (royaleOn() && mode === 'play' && !teamOver ? royale.zone : null),
   others: () => [...remotes.values()].map((r) => ({ x: r.c.root.position.x, z: r.c.root.position.z, alive: r.alive })),
 });
 applyLayout(); // the player's saved button layout (or the default)
@@ -2119,7 +2230,7 @@ function blowUpInHand() {
   vitals.grenades = Math.max(0, vitals.grenades - 1);
   effects.explode(at, camera);
   if (online) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (those near it are hurt too)
-  blastMarks.blast(at);
+  blastMarks.blast(at); iceBlast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
 
@@ -2166,6 +2277,53 @@ function gearSwap(def) {
   equipFeel(item);
   return true;
 }
+// A soldier down (you or a CPU one, offline): once the fall has played (FALLEN.smoke s) the body goes up in a puff
+// of grey smoke and is gone FALLEN.vanish s into it, and in its place a box (world/lootbox.js drop) holding what
+// it carried: its guns, grenades and med injects, there for anyone to take. Back in the game (a respawn, the next
+// round), the body shows again.
+const FALLEN = { smoke: 1.7, vanish: 0.45, puffs: 16 };
+const fallenOf = new Map(); // soldier -> { t, smoked, gone }
+function fallenPuff(at) {
+  for (let i = 0; i < FALLEN.puffs; i++) {
+    const a = Math.random() * Math.PI * 2, r = rand(0, 0.5), sp = rand(0.4, 1.4);
+    effects.smoke.spawn({
+      pos: new THREE.Vector3(at.x + Math.cos(a) * r, at.y + rand(0.1, 0.9), at.z + Math.sin(a) * r),
+      vel: new THREE.Vector3(Math.cos(a) * sp, rand(0.6, 1.8), Math.sin(a) * sp),
+      drag: 2, gravity: -0.15, size: rand(0.5, 0.8), size1: rand(1.6, 2.4), grow: 0.5, life: rand(1.4, 2.2),
+      frame0: 4, frame1: 56, color: [1.5, 1.5, 1.52], color1: [1.8, 1.8, 1.82], alpha: rand(0.6, 0.8), fadeIn: 0.05, fadeOut: 0.6,
+      wind: 0.4, spin: rand(-0.7, 0.7), delay: i * 0.012,
+    });
+  }
+}
+// What a soldier leaves in its box, in the box's slot order: two guns (null: none), then grenades, smokes, med injects.
+function fallenKit(who) {
+  if (who === hero) {
+    const g = inv.s.filter((k) => k && GUNS[k]);
+    return [g[0] ?? null, g[1] ?? null, vitals.grenades > 0 ? 'grenades' : null, vitals.smokes > 0 ? 'smokes' : null, vitals.bandages > 0 ? 'bandages' : null];
+  }
+  const g = who.armed ? who.c.rifle?.userData.gun ?? 'tommy' : null;
+  return [GUNS[g] ? g : g && 'tommy', null, who.bag?.grenades > 0 ? 'grenades' : null, null, who.bag?.bandages > 0 ? 'bandages' : null];
+}
+function fallen(dt) {
+  if (!hero || !ctl) return;
+  const people = [[hero, ctl, hero.root], ...enemies.map((e) => [e, e.ctl, e.root])];
+  for (const [who, c, root] of people) {
+    let f = fallenOf.get(who);
+    if (!c.dead) {
+      if (f) { fallenOf.delete(who); if (f.gone && !c.sky) root.visible = true; }
+      continue;
+    }
+    if (!f) fallenOf.set(who, (f = { t: 0, smoked: false, gone: false }));
+    f.t += dt;
+    if (!f.smoked && f.t > FALLEN.smoke) { f.smoked = true; fallenPuff(root.position); }
+    if (!f.gone && f.t > FALLEN.smoke + FALLEN.vanish) {
+      f.gone = true;
+      root.visible = false;
+      const p = root.position, kit = fallenKit(who);
+      if (lootBoxes && kit.some(Boolean)) lootBoxes.drop(p.x, p.z, solids.groundAt(p.x, p.z, p.y + 1), kit, root.rotation.y + Math.PI / 2);
+    }
+  }
+}
 const HEAL_TIME = HEAL.time; // s to take out an injector and inject (character.js _updateInject)
 const HEAL_HP = HEAL.hp;
 const deathEl = document.getElementById('death');
@@ -2174,6 +2332,7 @@ const WHY = {
   grenade: 'Killed by your own grenade.',
   fall: 'You fell from too high.',
   bullet: 'You were shot.',
+  zone: 'Caught outside the safe zone.',
 };
 const _hitV = new THREE.Vector3();
 
@@ -2381,9 +2540,12 @@ function enemyShot(e, from, dir) {
     _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
+  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1, iceT = t < 300 && snowPeaks?.isIce(solids.lastId) ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
+  if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
+  if (at && !hit && t === iceT) iceShot(at, _eDir, 1);
   const onMe = hit && t > dist - 0.7;
   if (onMe) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
@@ -2396,10 +2558,22 @@ function enemyShot(e, from, dir) {
 }
 
 // ---- the team match (Settings > Mode: Team 3v3 / 5v5; ai/teams.js) ---------------------------------------------
-// You and your CPU teammates (Blue) against the CPU enemies (Red), offline. Nobody comes back: the team with
-// someone still standing when the other has nobody left wins.
-const teamOn = () => !online && !!TEAM_SIZES[settings.mode];
+// You and your CPU teammates (Blue) against the CPU enemies (Red), offline, in rounds (ROUNDS: up to 10; the team
+// with more round wins takes the match). Nobody comes back within a round: the team with someone still standing
+// when the other has nobody left wins it (at the time limit: more standing, then more health).
+// Battle royale (Settings > Mode: Battle Royale) runs on the same machinery: everyone on a side of their own
+// (you 'blue', each CPU soldier its own), all in by plane, the safe zone closing in; the last one standing wins.
+const royaleOn = () => !online && settings.mode === 'royale';
+const roundsOn = () => !online && !!TEAM_SIZES[settings.mode];
+const teamOn = () => roundsOn() || royaleOn();
 let teamOver = false, spec = null, specI = 0;
+// The rounds: n (this one, from 1), the score, the s left in this round; between rounds (roundBreak) nobody fights.
+const round = { n: 0, score: { blue: 0, red: 0 }, t: ROUNDS.time };
+let roundBreak = false;
+// The battle royale: the zone's circles (ai/teams.js zoneCircles), s since the match started, the zone now, where
+// you finished, the health owed to the zone (taken a whole point at a time).
+const royale = { circles: null, t: 0, zone: null, place: 0, owe: new Map(), landT: 1e9 };
+const ZONE_CB = { name: 'The zone', team: 'zone', pos: new THREE.Vector3(), alive: false, out: true };
 const teamKills = new Map(); // combatant -> kills
 // You, as the soldiers see you and as the match counts you.
 const meCb = {
@@ -2446,9 +2620,10 @@ function setupBots() {
     setEnemyCount(settings.bots);
     return;
   }
-  const [nb, nr] = TEAM_SIZES[settings.mode];
   for (const e of enemies) scene.remove(e.root);
   enemies.length = 0;
+  if (royaleOn()) { setupRoyale(); return; }
+  const [nb, nr] = TEAM_SIZES[settings.mode];
   const picked = pickBots(nb + nr);
   for (let i = 0; i < nb + nr; i++) {
     const e = picked[i];
@@ -2471,6 +2646,25 @@ function setupBots() {
   heroBandsSet('blue');
   warmSoon();
 }
+// The battle royale's 19 CPU soldiers: each on a side of its own (no armbands, no name tags), spread round the room.
+function setupRoyale() {
+  const picked = pickBots(ROYALE.players - 1);
+  picked.forEach((e, i) => {
+    e.o.nav = nav;
+    e.team = 'br' + i; e.name = ROYALE_NAMES[i % ROYALE_NAMES.length];
+    e.noRespawn = true; e.leader = null;
+    e.bands?.set(null);
+    if (e.tag) e.tag.visible = false;
+    const [x, z] = freeSpot(() => [rand(-0.8, 0.8) * ROOM_BOUNDS, rand(-0.8, 0.8) * ROOM_BOUNDS], 0.8);
+    e.o.home = { x, z, facing: Math.atan2(-x, -z), name: 'the plane' };
+    botCb(e);
+    enemies.push(e);
+    scene.add(e.root);
+  });
+  for (const e of enemies) { e.spawn(); e.target = null; e.pickT = 0; }
+  heroBandsSet(null);
+  warmSoon();
+}
 // Each side's start (Settings: Team start, Own side): Blue round where you start, Red round the far soldiers'
 // home, a few metres apart, facing the other side.
 function teamHomes() {
@@ -2481,13 +2675,36 @@ function teamHomes() {
     e.o.home = { x, z, facing: Math.atan2(o.x - x, o.z - z), name: `the ${TEAMS[e.team].name} side` };
   }
 }
-// A new team match: everyone whole, back at the start, the plane (or each side at its start).
+// A new team match (round 1 of ROUNDS.max), or a new battle royale.
 function newTeamMatch() {
   endTeamScreens();
   teamOver = false;
+  roundBreak = false;
   teamKills.clear();
   feedEl.replaceChildren();
+  round.n = 0; round.score.blue = round.score.red = 0;
+  if (royaleOn()) { startRoyale(); return; }
+  startRound();
+}
+// Back in for the next round: you whole again (out of the last one or not), everyone back at the start.
+function backIn() {
+  spec = null; specEl.classList.add('hidden');
+  deathEl.classList.add('hidden');
+  if (ctl.dead) ctl.revive();
+  vitals.reset();
+  hud.reset();
+  hudPro.reset();
   if (ctl.sky) endDrop(true);
+}
+// A round: everyone whole, back at the start, the plane (or each side at its start).
+function startRound() {
+  roundBanner(null);
+  roundBreak = false;
+  round.n++;
+  round.t = ROUNDS.time;
+  backIn();
+  feedEl.replaceChildren();
+  lootBoxes?.clearFallen(); // (the last round's fallen: their boxes go)
   placeAt([SPAWN.x, SPAWN.z]);
   sense.reset();
   setupBots();
@@ -2498,7 +2715,85 @@ function newTeamMatch() {
     yaw = ctl.facing + Math.PI;
   }
   const [nb, nr] = TEAM_SIZES[settings.mode];
-  toast(`Team ${nb + 1}v${nr}: you and ${nb} teammates (Blue) against ${nr} (Red). Nobody comes back: the last team standing wins.`, 5000);
+  if (round.n === 1) toast(`Team ${nb + 1}v${nr}, up to ${ROUNDS.max} rounds: you and ${nb} teammates (Blue) against ${nr} (Red). A round goes to the last team standing; the team with more round wins takes the match.`, 6000);
+  else toast(`Round ${round.n} of ${ROUNDS.max} · Blue ${round.score.blue} – ${round.score.red} Red`, 2600);
+}
+// The round is over: its winner on screen for a moment, then the next round (or the match's result).
+function endRound(winner) {
+  roundBreak = true;
+  if (winner === 'blue' || winner === 'red') round.score[winner]++;
+  if (winner === 'blue') earnStars(STARS.round);
+  const res = matchResult(round.score, round.n);
+  roundBanner(`ROUND ${round.n} · ${winner === 'none' ? 'DRAW' : winner === 'blue' ? 'BLUE WINS' : 'RED WINS'}`, `Blue ${round.score.blue} – ${round.score.red} Red`, winner);
+  const n = round.n;
+  setTimeout(() => {
+    if (!roundBreak || teamOver || mode !== 'play' || round.n !== n || !roundsOn()) return;
+    if (res) { roundBanner(null); endTeamMatch(res, [meCb, ...enemies.map((e) => e.cb)]); } else startRound();
+  }, ROUNDS.gap * 1000);
+}
+// The round's result across the screen (null: gone).
+const roundEl = document.createElement('div');
+roundEl.id = 'roundBanner';
+document.body.appendChild(roundEl);
+function roundBanner(title, sub = '', winner = '') {
+  if (!title) { roundEl.classList.remove('show'); return; }
+  roundEl.className = winner === 'blue' ? 'blue' : winner === 'red' ? 'red' : '';
+  roundEl.innerHTML = '<b></b><span></span>';
+  roundEl.firstChild.textContent = title; roundEl.lastChild.textContent = sub;
+  void roundEl.offsetWidth; roundEl.classList.add('show');
+}
+
+// ---- the battle royale --------------------------------------------------------------------------------------------
+const zoneMesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 96, 1, true),
+  new THREE.MeshBasicMaterial({ color: 0x3aa8ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+zoneMesh.visible = false; zoneMesh.renderOrder = 4; zoneMesh.frustumCulled = false;
+scene.add(zoneMesh);
+function startRoyale() {
+  backIn();
+  roundBreak = false;
+  royale.t = 0; royale.place = 0; royale.owe.clear(); royale.landT = 1e9;
+  royale.circles = zoneCircles(ROOM_BOUNDS, Math.random, (x, z) => roomFree(x, z, 1));
+  royale.zone = zoneAt(0, royale.circles);
+  placeAt([SPAWN.x, SPAWN.z]);
+  sense.reset();
+  setupBots();
+  startDrop(); // (everyone in by plane, always)
+  toast(`Battle Royale: ${ROYALE.players} players, everyone for themselves. Stay inside the blue zone as it closes in; the last one standing wins.`, 6500);
+}
+// The zone each frame: its wall, the health it takes from whoever is outside, and the warning when that's you.
+function updateZone(dt, all) {
+  royale.t += dt;
+  if (royale.landT > 1e8 && !enemies.some((e) => e.ctl.sky)) royale.landT = royale.t; // (everyone down)
+  const z = royale.zone = zoneAt(royale.t, royale.circles);
+  zoneMesh.visible = true;
+  zoneMesh.position.set(z.x, ROOM_TOP / 2, z.z);
+  zoneMesh.scale.set(z.r, ROOM_TOP + 2, z.r);
+  const outside = (p) => Math.hypot(p.x - z.x, p.z - z.z) > z.r;
+  for (const c of all) {
+    if (!c.alive || !outside(c.pos)) continue;
+    const owe = (royale.owe.get(c) ?? 0) + z.dps * dt, take = Math.floor(owe);
+    royale.owe.set(c, owe - take);
+    if (take <= 0) continue;
+    if (c === meCb) hurt(take, { why: 'zone', pierce: true });
+    else if (c.bot && c.bot.damage(take, null, null)) killed(ZONE_CB, c, 'zone');
+  }
+  document.body.classList.toggle('outzone', meCb.alive && outside(meCb.pos));
+}
+// You're out, or the last one standing: where you finished, and the table.
+function endRoyale(all) {
+  teamOver = true;
+  document.body.classList.remove('outzone');
+  const won = royale.place === 1;
+  if (won) { earnStars(STARS.match); hero.pose('cheer'); }
+  const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, out: c.out })).sort((a, b) => b.kills - a.kills || (a.out ? 1 : 0) - (b.out ? 1 : 0));
+  const title = won ? 'Winner! Last one standing' : `You finished #${royale.place} of ${ROYALE.players}`;
+  const note = `${teamKills.get(meCb) ?? 0} kills`;
+  setTimeout(() => {
+    if (!teamOver || mode !== 'play') return;
+    resetInput();
+    document.exitPointerLock?.();
+    showResults({ title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+  }, won ? 1800 : 2200);
 }
 // The mode changed in Settings while playing.
 function newTeamOrSolo() {
@@ -2511,6 +2806,9 @@ const teamHudEl = document.getElementById('teamHud'), feedEl = document.getEleme
 const teamOut = { blue: teamHudEl.querySelector('[data-t="blue"]'), red: teamHudEl.querySelector('[data-t="red"]') };
 function endTeamScreens() {
   teamHudEl.classList.add('hidden');
+  roundBanner(null);
+  zoneMesh.visible = false;
+  document.body.classList.remove('outzone');
   specEl.classList.add('hidden');
   spec = null;
   document.getElementById('results')?.remove();
@@ -2525,7 +2823,7 @@ function killed(by, who, how) {
   if (!team && by === meCb && who !== meCb) soloKills++;
   const row = document.createElement('div'), a = document.createElement('b'), m = document.createElement('span'), b = document.createElement('b');
   const name = (c) => (c === meCb ? 'YOU' : c.name);
-  const col = (c) => (team ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : '#ff6b5a');
+  const col = (c) => (c === ZONE_CB ? '#6fc3ff' : team && TEAMS[c.team] ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : team ? '#e4e4e4' : '#ff6b5a');
   a.textContent = name(by); a.style.color = col(by);
   if (how === 'grenade' || how === 'rocket') m.textContent = '✸'; else m.innerHTML = FEED_GUN;
   m.className = 'how';
@@ -2583,18 +2881,31 @@ function planSquads(dt, sides) {
   squadT -= dt;
   if (squadT > 0) return;
   squadT = TACTICS.every;
-  for (const [name, squad, foes, mates] of sides) {
+  for (const [name, squad, foes, mates, urgent = false] of sides) {
     if (!squadState.has(name)) squadState.set(name, {});
-    planSquad(squad, foes, mates, solids, squadState.get(name), TACTICS.every);
+    const st = squadState.get(name);
+    st.urgent = urgent;
+    planSquad(squad, foes, mates, solids, st, TACTICS.every);
   }
 }
+// (a battle royale: whoever's nearest of the others is all a soldier weighs, n of them, alive)
+// (and only within ROYALE.engage m: further off they're left alone, so the fights don't all start at once)
+// (for the first ROYALE.calm s after landing only within ROYALE.calmR m: time to loot)
+const engageR = () => (royale.t < royale.landT + ROYALE.calm ? ROYALE.calmR : ROYALE.engage);
+const nearestFoes = (c, all, n) => { const r2 = engageR() ** 2; return all.filter((o) => o !== c && o.alive && o.pos.distanceToSquared(c.pos) < r2).sort((a, b) => a.pos.distanceToSquared(c.pos) - b.pos.distanceToSquared(c.pos)).slice(0, n); };
 function updateTeams(dt) {
-  const play = mode === 'play' && !teamOver;
+  const br = royaleOn();
+  const play = mode === 'play' && !teamOver && !roundBreak;
   const all = [meCb, ...enemies.map((e) => e.cb)];
-  if (play) {
+  if (play && br) {
+    // Each one a squad of its own, weighing the few nearest (and the zone: ai/enemy.js).
+    planSquads(dt, enemies.filter((e) => !e.dead).map((e) => [e.team, [e], nearestFoes(e.cb, all, 4), [e.cb]]));
+  } else if (play) {
     const blue = enemies.filter((e) => e.team === 'blue'), red = enemies.filter((e) => e.team === 'red');
     const blueAll = all.filter((c) => c.team === 'blue'), redAll = all.filter((c) => c.team === 'red');
-    planSquads(dt, [['blue', blue, redAll, blueAll], ['red', red, blueAll, redAll]]);
+    // (the clock running out: the side that's behind has to go and win it, sides: their stance)
+    const urgent = round.t < TACTICS.urgent ? roundTimeout(all) : null;
+    planSquads(dt, [['blue', blue, redAll, blueAll, urgent === 'red' || urgent === 'none'], ['red', red, blueAll, redAll, urgent === 'blue' || urgent === 'none']]);
   }
   for (const e of enemies) {
     if (!e.dead && !e.ctl.sky) {
@@ -2604,7 +2915,7 @@ function updateTeams(dt) {
         // Who it goes for: whoever just hit it; else an enemy right on top of it it can see; else its side's
         // focus (ai/tactics.js); else the nearest it can see, else the nearest.
         const grudge = e.hitBy && e.hitByT < TEAM.grudge && e.hitBy.team !== e.team ? e.hitBy : null;
-        const foes = all.filter((c) => c.team !== e.team);
+        const foes = br ? nearestFoes(e.cb, all, 5) : all.filter((c) => c.team !== e.team);
         const near = pickTarget(solids, e.root.position, foes, grudge, e.ctl.crouched);
         const focus = e.tac?.focus?.alive ? e.tac.focus : null;
         e.target = grudge ?? (near && near !== focus && Math.hypot(near.pos.x - e.root.position.x, near.pos.z - e.root.position.z) < 12 && canSee(solids, e.root.position, near.pos, e.ctl.crouched) ? near : focus ?? near);
@@ -2615,26 +2926,36 @@ function updateTeams(dt) {
   }
   if (spec?.dead) spectate(1); // (the one you were watching is out: the next)
   if (!play) return;
+  if (br) {
+    updateZone(dt, all);
+    const { left, winner } = royaleStanding(all);
+    if (meCb.out || winner) { royale.place = meCb.out ? left + 1 : 1; endRoyale(all); }
+    return;
+  }
   const { left, winner } = standing(all);
   teamHudEl.classList.remove('hidden');
   for (const t of ['blue', 'red']) { const v = String(left[t]); if (teamOut[t].textContent !== v) teamOut[t].textContent = v; }
-  if (winner) endTeamMatch(winner, all);
+  // The round's clock runs once everyone is down from the plane.
+  if (!ctl.sky && !enemies.some((e) => e.ctl.sky)) round.t -= dt;
+  if (winner) endRound(winner);
+  else if (round.t <= 0) endRound(roundTimeout(all));
 }
+// The match is decided (winner: 'blue' | 'red' | 'draw'): the round score and everyone's kills over the match.
 function endTeamMatch(winner, all) {
   teamOver = true;
-  const standingNow = all.filter((c) => !c.out && c.team === winner);
-  const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, team: c.team, out: c.out }))
+  if (winner === 'blue') { earnStars(STARS.match); hero.pose('cheer'); }
+  roundBreak = false;
+  const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, team: c.team, out: false }))
     .sort((a, b) => b.kills - a.kills || (a.team === winner ? -1 : 0) - (b.team === winner ? -1 : 0));
-  const title = winner === 'none' ? 'Nobody left standing' : winner === 'blue' ? 'Blue team wins!' : 'Red team wins';
-  const who = standingNow.length === 1 ? `Last one standing: ${standingNow[0].name}` : standingNow.length ? `${standingNow.length} left standing: ${standingNow.map((c) => c.name).join(', ')}` : '';
-  const note = [who, winner === 'blue' ? 'Your team won.' : winner === 'red' ? 'Your team lost.' : ''].filter(Boolean).join(' · ');
+  const title = winner === 'draw' ? 'A draw' : winner === 'blue' ? 'Blue team wins the match!' : 'Red team wins the match';
+  const note = [`Rounds: Blue ${round.score.blue} – ${round.score.red} Red`, winner === 'blue' ? 'Your team won.' : winner === 'red' ? 'Your team lost.' : 'Even after every round.'].join(' · ');
   setTimeout(() => {
     if (!teamOver || mode !== 'play') return;
     resetInput();
     document.exitPointerLock?.();
     teamHudEl.classList.add('hidden');
     specEl.classList.add('hidden');
-    showResults({ title, note, rows, teams: TEAMS, onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+    showResults({ title, note, rows, teams: TEAMS, portrait: portraitUrl, reward: rewardCard(winner === 'blue'), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
   }, 1800);
 }
 // A CPU soldier's shot at another (a team match): rolled for a hit as at you; a hit takes 9-13 hp off it.
@@ -2643,7 +2964,7 @@ function botShot(e, from, dir) {
   const tg = e.target, foe = tg.bot;
   if (e.team !== 'blue') sense.gunfire(from, 'e' + enemies.indexOf(e));
   const dist = from.distanceTo(foe.chest(_bt));
-  const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (tg.moving ? 0.7 : 1) * (tg.prone ? 0.55 : tg.crouched ? 0.8 : 1);
+  const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (tg.moving ? 0.7 : 1) * (tg.prone ? 0.55 : tg.crouched ? 0.8 : 1) * (royaleOn() ? ROYALE.aim : 1); // (a battle royale: longer fights, time for cover)
   const hit = mode === 'play' && !teamOver && Math.random() < chance;
   _eDir.copy(dir);
   if (!hit) {
@@ -2651,9 +2972,12 @@ function botShot(e, from, dir) {
     _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
+  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1, iceT = t < 300 && snowPeaks?.isIce(solids.lastId) ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
+  if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
+  if (at && !hit && t === iceT) iceShot(at, _eDir, 1);
   const onIt = hit && t > dist - 0.7 && !foe.dead;
   if (onIt) {
     at = foe.chest(_eHit);
@@ -2680,7 +3004,7 @@ const handsEmpty = () => (hero.holstered && !hero.rifleGone) || (hero.rifleGone 
 // the other, carried (and hidden: put away) when the other slot holds the other kind of gun. A second gun of the
 // same kind needs no model of its own (it's put away): changing to it only changes the rounds (vitals, per slot).
 const inv = { s: ['tommy', 'pistol'], a: 0, o: [0, 0], spare: 0 };
-const isGun = (x) => x === 'tommy' || x === 'pistol' || x === 'laser' || NEW_GUNS.includes(x);
+const isGun = (x) => x === 'tommy' || x === 'pistol' || NEW_GUNS.includes(x);
 // Scopes from the loot boxes (world/newGuns.js makeScope): inv.o[i] the one fitted to slot i's gun (2, 4 or 8;
 // 0 none), inv.spare one carried with no gun to suit it (fitted to the next gun picked up that it suits). A gun
 // put down takes its scope with it (both lie on the ground).
@@ -2806,10 +3130,13 @@ const BOX_SPOTS = [
 // tools/pack-room.mjs SOFL): inside, footsteps are dull and boomy.
 const SOFA_ROOMS = [[-2.30, -0.774, -1.47, 1.715, 0.235], [-2.10, -1.156, -1.92, -0.986, 0.15]];
 const inSofaRoom = (p) => SOFA_ROOMS.some(([x0, z0, x1, z1, y1]) => p.x > x0 * ROOM.scale && p.x < x1 * ROOM.scale && p.z > z0 * ROOM.scale && p.z < z1 * ROOM.scale && p.y < y1 * ROOM.scale);
-const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]), ...(snowPeaks?.spots ?? [])];
+// (a battle royale: 20 players, so more boxes, on the floor anywhere clear round the room)
+const floorSpot = (k = 0.85, pad = 1.5) => freeSpot(() => [rand(-k, k) * ROOM_BOUNDS, rand(-k, k) * ROOM_BOUNDS], pad);
+const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]), ...(snowPeaks?.spots ?? []),
+  ...(royaleOn() ? Array.from({ length: ROYALE.boxes }, () => floorSpot()) : [])];
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
-  for (const g of ['tommy', 'pistol', 'laser', ...NEW_GUNS]) hero.dropGun(g);
+  for (const g of ['tommy', 'pistol', ...NEW_GUNS]) hero.dropGun(g);
   hero.rifleHand = 'holster';
   inv.s = [null, null]; inv.a = null; inv.o = [0, 0]; inv.spare = 0;
   hero.setBackCarried(false);
@@ -2819,6 +3146,7 @@ function emptyHanded() {
   footprints.clear();
   gunAnim?.clear();
   blastMarks.clear(); // (the furniture as new for the next match)
+  snowPeaks?.restore?.(); iceWear.length = 0; // (and the ice mountain)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
   hud.reset();
@@ -2826,7 +3154,7 @@ function emptyHanded() {
   squadState.clear(); for (const e of enemies) e.tac = null; // (a new match: the squads plan afresh)
   gearDrops?.reset();
   lootBoxes?.clear();
-  lootBoxes?.place(boxSpots(), (x, z, y) => solids.groundAt(x, z, y));
+  lootBoxes?.place(boxSpots(), (x, z, y) => solids.groundAt(x, z, y)).then(() => lootBoxes?.warm(renderer, camera));
 }
 const skyDropOn = () => !online && settings.skyDrop !== false;
 // A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
@@ -2839,6 +3167,25 @@ function enemyDropIn(e) {
   const left = Math.max(0, skyDrop.length - skyDrop.t);
   e.board(skyDrop.t + Math.min(left, 1 + Math.random() * Math.max(0, left - 1)), ...landingSpot());
 }
+// A battle royale's jump: a spot anywhere on the floor within gliding reach of the plane's line (ROYALE.reach m to
+// its side), and the moment the plane passes closest to it. Returns [s into the run, x, z].
+// Each spot at least ROYALE.spacing m from the others already picked (taken: [[x, z], ...]), so nobody lands on top
+// of another.
+function royaleJump(taken) {
+  const d = skyDrop.dir, f = skyDrop.from, sp = skyDrop.speed ?? 1, L = skyDrop.length;
+  let best = null;
+  for (let k = 0; k < 30; k++) {
+    const [x, z] = floorSpot(0.88, 1.5), ax = x - f.x, az = z - f.z;
+    const along = ax * d.x + az * d.z, side = Math.abs(ax * d.z - az * d.x);
+    const near = taken.reduce((m, [tx, tz]) => Math.min(m, Math.hypot(tx - x, tz - z)), Infinity);
+    const at = Math.max(0.5, Math.min(L - 0.4, along / sp - ROYALE.lead));
+    const score = Math.max(0, side - ROYALE.reach) + Math.max(0, ROYALE.spacing - near) * 3;
+    if (!best || score < best[3]) best = [at + Math.random() * 0.6, x, z, score];
+    if (score === 0) break;
+  }
+  taken.push([best[1], best[2]]);
+  return best.slice(0, 3);
+}
 function startDrop() {
   emptyHanded();
   ctl.boardPlane();
@@ -2846,7 +3193,9 @@ function startDrop() {
   skyDrop.seat(hero.root.position);
   // The CPU soldiers ride along with nothing, each jumping at its own moment and heading for its own spot
   // round the middle (ai/enemy.js board).
+  const taken = [];
   for (const e of enemies) {
+    if (royaleOn()) { e.board(...royaleJump(taken)); continue; } // (a battle royale: spread over the whole room)
     e.board(0.6 + Math.random() * skyDrop.length * 0.8, ...landingSpot());
   }
   hero.root.visible = false;
@@ -2938,7 +3287,7 @@ const clock = new THREE.Clock();
 let sight = 'red';
 const sightBtnTxt = document.querySelector('#actions [data-act="sight"] .sw-txt');
 // The other sight, if it is in the backpack.
-// The sight button: the Thompson's and the shotgun's own sight or the scope fitted to them; the sniper's 4x or,
+// The sight button: the Thompson's own sight or the scope fitted to them; the sniper's 4x or,
 // with an 8x fitted, 8x. Nothing to change to: a dull click.
 function swapSight() {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
@@ -2966,16 +3315,15 @@ const SIGHTS = {
   '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 4x
   snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
-  // The 8x from the loot boxes on the Thompson (its 4x is '4x' above). The shotgun takes no scope.
+  // The 8x from the loot boxes on the Thompson (its 4x is '4x' above).
   t8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'x4', scope: true },
-  ring: { zoom: 1.15, sway: 1, sens: 1, kind: 'ring' }, // the shotgun's ring: the pellets' spread
-  iron: { zoom: 1.25, sway: 1, sens: 1, kind: 'dot' }, // the pistol's and the laser's glowing dot
+  iron: { zoom: 1.25, sway: 1, sens: 1, kind: 'dot' }, // the pistol's glowing dot
   rocket: { zoom: 1.5, sway: 1.2, sens: 0.9, kind: 'rocket' }, // the launcher's range-finder
 };
 let sniperZoom = 'snipe4';
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
-const GUN_SIGHT = { shotgun: 'ring', pistol: 'iron', laser: 'iron', rocket: 'rocket' };
+const GUN_SIGHT = { pistol: 'iron', rocket: 'rocket' };
 const OPTIC_SIGHT = { tommy: { 4: '4x', 8: 't8' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
@@ -3250,16 +3598,12 @@ function clearView(eye, w) {
   return clearPush;
 }
 // ---- the sights drawn over the view (#sight; section "Sights" in the README) ----
-const sightRingEl = sightEl.querySelector('.s-ring'), rktDistEl = sightEl.querySelector('.rk-d');
+const rktDistEl = sightEl.querySelector('.rk-d');
 const breathEl = sightEl.querySelector('.s-breath i');
-let ringSpread = 0.02; // the shotgun's spread now (radians; set each frame from the aim, the move, the stance)
 const breath = { left: 3, tired: 0, holding: false }; // the sniper's held breath (Shift): 3 s steady, then shaky
 const focalPx = () => innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
 function drawSight(S) {
-  if (S.kind === 'ring') {
-    // The ring: as wide as the pellets spread (wider moving, tighter crouched or aimed).
-    sightEl.style.setProperty('--r', `${Math.max(12, Math.min(innerHeight * 0.45, Math.tan(ringSpread * 1.2) * focalPx())).toFixed(1)}px`);
-  } else if (S.kind === 'rocket') {
+  if (S.kind === 'rocket') {
     // The range to what the tube points at, and a box as wide as the blast at that distance (red: it would reach you).
     const d = dotPoint.distanceTo(sightEye), far = d > 240;
     const txt = far ? '--- m' : `${Math.round(d)} m`;
@@ -3335,7 +3679,7 @@ function placeCamera() {
   if (ads > 0.3) drawSight(S);
   sightBlurEl.style.setProperty('--x', `${dotX}px`);
   sightBlurEl.style.setProperty('--y', `${dotY}px`);
-  sightEl.style.setProperty('--dot', S.kind === 'dot' ? (gunInHands === 'laser' ? '#45ff6a' : '#3fa9ff') : DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red); // (the pistol's and the laser's dot: their bolts' colours)
+  sightEl.style.setProperty('--dot', S.kind === 'dot' ? '#3fa9ff' : DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red); // (the pistol's dot: its bolts' colour)
   { const lbl = S.zoom >= 1.9 ? `${Math.round(S.zoom)}×` : '1×'; if (sightBtnTxt && sightBtnTxt.textContent !== lbl) sightBtnTxt.textContent = lbl; }
   // Low ammo shows right under the dot, so you never look away from the sight.
   const m = vitals.mag;
@@ -3489,7 +3833,6 @@ function updatePlay(dt) {
   else { breath.left = Math.min(3, breath.left + dt * (breath.tired > 0 ? 0.5 : 0.9)); breath.tired = Math.max(0, breath.tired - dt); }
   if (!inp.sprint) breath.spent = false;
   const breathK = breath.holding ? 0.08 : breath.tired > 0 ? 2.2 : 1;
-  ringSpread = aimSpread(inp, moving) + (gunNow().cone ?? 0);
   const amp = (ctl.prone ? 0.0006 : ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * scopeS.sway * breathK;
   const swayYaw = (Math.sin(swayT * 0.9) + 0.3 * Math.sin(swayT * 2.3)) * amp;
   const swayPitch = Math.sin(swayT * 1.3 + 1) * amp * 0.7;
@@ -3604,6 +3947,7 @@ function updatePlay(dt) {
   const swapTo = GUN_NAME[hero.backGun?.userData.gun] ?? 'Thompson';
   if (swapLbl && swapLbl.textContent !== swapTo) swapLbl.textContent = swapTo;
   gearDrops?.update(vitals.hp <= 0);
+  if (!online) fallen(dt);
   if (lootBoxes) { // (opened by whoever walks up: you, a CPU soldier)
     boxPeople.length = 0;
     if (!ctl.dead && !ctl.sky) boxPeople.push({ pos: hero.root.position });
@@ -3639,24 +3983,18 @@ const GUNS = {
   tommy: { interval: GUN.tommy.interval, climb: 1.15, kick: 1.1, sound: 'gun', rate: 1, volume: 0.85, low: 12, damage: GUN.tommy.damage },
   // Plasma pistol: a bright, sharp bolt, a hard kick in one hand.
   pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, plasma: true },
-  // Laser machine gun: heavy, a fast stream of red bolts with a zap each, little climb (its weight), a low hum
-  // of a shake while it fires (weapons/laserfx.js, world/laserGun.js).
-  laser: { interval: GUN.laser.interval, climb: 0.12, kick: 0.1, sound: 'laser', rate: 1.15, volume: 0.45, low: 15, damage: GUN.laser.damage, plasma: true, laser: true, shake: 0.012 }, // (a beam: hardly any kick, a zap as it switches on, then its hum)
-  // Pump shotgun: 8 pellets in a cone, deadly close and harmless past 26 m; a big cloud of smoke, then the pump
-  // throws the shell.
-  shotgun: { interval: GUN.shotgun.interval, climb: 3.4, kick: 2.4, sound: 'shotgun', rate: 1, volume: 0.95, low: 2, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.06, range: GUN.shotgun.range, shake: 0.02, punch: 2.5, buzz: 35 },
   // Bolt-action sniper rifle: one heavy round, a long white streak, the bolt worked between shots; dead accurate
   // through its 4x scope, wild from the hip.
   sniper: { interval: GUN.sniper.interval, climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
   // Rocket launcher: a slow rocket with a smoke trail that goes off on whatever it meets (as a grenade does).
   rocket: { interval: GUN.rocket.interval, climb: 3, kick: 1.5, sound: 'rocket', rate: 1, volume: 1, low: 0, damage: 0, flies: 'rocket', shake: 0.025, punch: 3, buzz: 45 },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', laser: 'Energy Cannon', shotgun: 'Shotgun', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher' };
-// Things done a moment after a shot (the shotgun's pump, the sniper's bolt): [seconds left, fn].
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher' };
+// Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
 const afterShot = [];
 const after = (sec, fn) => afterShot.push([sec, fn]);
 function updateAfterShot(dt) { for (let i = afterShot.length - 1; i >= 0; i--) if ((afterShot[i][0] -= dt) <= 0) { const f = afterShot[i][1]; afterShot.splice(i, 1); f(); } }
-const SHOTGUN_PORT = new THREE.Vector3(0.03, 0.045, 0.12), SNIPER_PORT = new THREE.Vector3(0.03, 0.05, 0.02);
+const SNIPER_PORT = new THREE.Vector3(0.03, 0.05, 0.02);
 const gunNow = () => GUNS[hero.rifle.userData.gun] ?? GUNS.tommy;
 // Keep the ammo, fire rate and sight in step with the gun in the hands.
 let gunInHands = null, gunKey = null; // (null: set on the first frame)
@@ -3711,14 +4049,12 @@ function fire(inp) {
     }
     if (hits) hitMark(hits, { head: heads > 0, kill: kills > 0, heavy: !!G.heavy });
   }
-  const beamOn = G.laser && laserFx.isOn(hero.rifle); // (the beam's already on: its hum, not a new zap)
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
   if (G.buzz) buzz(G.buzz);
-  if (!beamOn) play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate, pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
-  // The pump-action and the bolt: the spent shell or case comes out a moment after the shot.
+  play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate, pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
+  // The bolt: the spent case comes out a moment after the shot.
   const gun = hero.rifle;
-  if (gunInHands === 'shotgun') after(0.32, () => { if (hero.rifle !== gun) return; play('pump', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.2 }); gunFx.eject(gun, SHOTGUN_PORT, { shell: true }); });
   if (gunInHands === 'sniper') {
     after(0.42, () => { if (hero.rifle !== gun) return; play('boltUp', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.2 }); gunFx.eject(gun, SNIPER_PORT); });
     after(0.72, () => { if (hero.rifle === gun) play('boltDown', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.2 }); });
@@ -3737,7 +4073,53 @@ const _aimDir = new THREE.Vector3(), _eyeDir = new THREE.Vector3(), shotFrom = n
 // A shot whose muzzle is blocked short of the crosshair's point (by more than slack m, the point over min m off)
 // goes from the eye instead (if the eye is within reach m of the player, so the server takes it).
 const SHOT_FROM_EYE = { min: 1, slack: 0.6, reach: 2 };
-// One round (or one pellet k of n of a shotgun shot) along the aim, thrown off it by up to `spread`.
+// The ice mountain knocked about (offline; world/snowPeak.js dent): rounds wear it where they hit, and every
+// `need` near the same spot knock a crater into it (r m across, depth m deep); a grenade's blast within `reach` m
+// of it knocks a bigger one (blast: r, depth at the closest), with a burst of snow and ice either way.
+const ICE_BREAK = { need: 3, near: 1.2, r: 2, depth: 1.3, reach: 5, blast: [3.6, 3], keep: 30 };
+const iceWear = [];
+function iceShot(at, dir, power) {
+  if (online || mode !== 'play' || !snowPeaks?.dent) return;
+  let w = iceWear.find((x) => x.p.distanceTo(at) < ICE_BREAK.near);
+  if (!w) { w = { p: at.clone(), n: 0 }; iceWear.push(w); if (iceWear.length > ICE_BREAK.keep) iceWear.shift(); }
+  w.n += power;
+  if (w.n < ICE_BREAK.need) return;
+  iceWear.splice(iceWear.indexOf(w), 1);
+  iceBreak(at, dir, ICE_BREAK.r, ICE_BREAK.depth);
+}
+function iceBreak(at, dir, r, depth) {
+  if (!snowPeaks.dent(at, dir, r, depth)) return;
+  for (let i = 0; i < 14; i++) {
+    effects.smoke.spawn({
+      pos: at.clone().add(new THREE.Vector3(rand(-0.4, 0.4) * r, rand(-0.2, 0.4) * r, rand(-0.4, 0.4) * r)),
+      vel: dir.clone().multiplyScalar(-rand(1, 3)).add(new THREE.Vector3(rand(-1.2, 1.2), rand(0.3, 1.8), rand(-1.2, 1.2))),
+      drag: 2.2, gravity: 0.25, size: rand(0.3, 0.6) * r, size1: rand(1, 1.6) * r, grow: 0.5, life: rand(1, 1.8),
+      frame0: 4, frame1: 56, color: [1.9, 1.95, 2], color1: [2, 2, 2], alpha: rand(0.5, 0.75), fadeIn: 0.04, fadeOut: 0.6, wind: 0.4, spin: rand(-0.8, 0.8),
+    });
+  }
+  const n = dir.clone().negate();
+  for (let i = 0; i < 6; i++) gunFx.impacts.hit(at.clone().add(new THREE.Vector3(rand(-0.3, 0.3) * r, rand(-0.3, 0.3) * r, rand(-0.3, 0.3) * r)), n, 'wall', null, false);
+  play('creak', { volume: 1, rate: 1.5, pos: at, camera, wet: 0.2 });
+}
+// A grenade (or rocket) went off at `at`: the ice mountain near it knocked in (the nearest of its faces round it).
+function iceBlast(at) {
+  if (online || !snowPeaks?.dent) return;
+  let best = Infinity, bd = null;
+  for (const d of BLAST_DIRS) {
+    const t = solids.ray(at, d, ICE_BREAK.reach, 'solid');
+    if (t < best && snowPeaks.isIce(solids.lastId)) { best = t; bd = d; }
+  }
+  if (!bd) return;
+  const k = 1 - best / ICE_BREAK.reach, [r, depth] = ICE_BREAK.blast;
+  iceBreak(at.clone().addScaledVector(bd, best), bd, r * (0.6 + 0.4 * k), depth * (0.4 + 0.6 * k));
+}
+// A round into the furniture (offline): it wears there, and enough of them break that part out (fx/blastMarks.js
+// bullet, BULLET_BREAK: the hole cut through the meshes and the collision, the bits flying off), with a crack.
+function shotBreak(at, dir, power) {
+  if (online || mode !== 'play') return;
+  if (blastMarks.bullet(at, dir, power)) play('creak', { volume: 0.9, rate: 0.7, pos: at, camera, wet: 0.2 });
+}
+// One round (or one pellet k of n) along the aim, thrown off it by up to `spread`.
 // Returns { head, kill } when it hits someone (offline; online the server says so).
 function shootRound(G, spread, k, n) {
   const pellet = n > 1, range = G.range ?? 300;
@@ -3747,6 +4129,8 @@ function shootRound(G, spread, k, n) {
   shotDir.z += rand(-spread, spread);
   shotDir.normalize();
   let hit = null, t = solids.ray(shotFrom, shotDir, range, 'shot'); // walls first, then the ground
+  const furnT = t < range && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1; // (into the furniture: it wears, and breaks out)
+  const iceT = t < range && snowPeaks?.isIce(solids.lastId) ? t : -1; // (into the ice mountain: it's knocked in)
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(shotFrom).addScaledVector(shotDir, g.t), shotDir); // through the glass
   if (shotDir.y < -1e-3) t = Math.min(t, -shotFrom.y / shotDir.y);
   { const ice = snowPeaks?.shoot(shotFrom, shotDir, t); if (ice) play('creak', { volume: 0.7, rate: 1.3, pos: ice, camera, wet: 0.2 }); } // (an icicle in the way: it snaps and falls)
@@ -3756,6 +4140,8 @@ function shootRound(G, spread, k, n) {
   for (const e of enemies) { if (!hurtsMate(e)) continue; const h = e.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = e; } }
   for (const r of remotes.values()) { const h = r.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
   if (t < range) hit = shotHit.copy(shotFrom).addScaledVector(shotDir, t);
+  if (!online && !eh && hit && t === furnT) shotBreak(hit, shotDir, gunInHands === 'sniper' ? 3 : 1);
+  if (!online && !eh && hit && t === iceT) iceShot(hit, shotDir, gunInHands === 'sniper' ? 3 : 1);
   // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
   let onLand = null, out = null;
   if (!online && eh) {
@@ -3767,8 +4153,7 @@ function shootRound(G, spread, k, n) {
     out = { head, kill };
   }
   const first = k === 0;
-  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma && !pellet && !G.heavy && first, smoke: !G.laser && first, pellet, port: pellet ? SHOTGUN_PORT : undefined, plasma: !!G.plasma, laser: !!G.laser, body: !!eh, onLand, own: true, gun: gunInHands ?? 'tommy' });
-  if (G.laser) laserFx.shot(hero.rifle, hero.muzzle, shotDir, t, { local: true });
+  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma && !pellet && !G.heavy && first, smoke: first, pellet, plasma: !!G.plasma, body: !!eh, onLand, own: true, gun: gunInHands ?? 'tommy' });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
     online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head });
@@ -3809,7 +4194,7 @@ function rocketBlast(at, by = null) {
   const near = at.distanceTo(hero.root.position);
   effects.shake = Math.max(effects.shake, near < 25 ? 0.06 * (1 - near / 25) + 0.01 : 0);
   if (online && !by) { roundCm(at); online.send({ t: 'rocket', at: at.toArray() }); blastMarks.blast(at); return; }
-  blastMarks.blast(at);
+  blastMarks.blast(at); iceBlast(at);
   blastHurt(at, by, 'rocket');
 }
 
@@ -3817,7 +4202,6 @@ function rocketBlast(at, by = null) {
 // ?room=CODE in the address joins that room once the game has loaded; Play online makes a new one. Both wait in the
 // lobby on the character screen (charSel.lobby): once a second player is in, a 3 s countdown and everyone drops in.
 let online = null, makeRemote = null, bodyFor = null, healedAt = -1e9;
-let previewBody = null, previewTick = null, previewWant = null; // (the home screen's character preview: set once the game has loaded)
 const remotes = new Map(); // id -> RemotePlayer
 const SERVER = (new URLSearchParams(location.search).get('server') || MP_SERVER || '').replace(/\/$/, '');
 const onlineEl = document.getElementById('onlineHud');
@@ -3826,7 +4210,7 @@ function startOnline(code) {
   if (online || !hero) return;
   if (!SERVER) { toast('Online play isn’t switched on yet: the multiplayer server isn’t set up.', 5000); return; }
   if (ctl?.sky) endDrop(true); // (going online from the drop: online, the server puts you down)
-  online = new Online({ server: SERVER, room: code, name: settings.name || '', body: BODY, mode: matchMode, onMessage: netMessage, onStatus: (s) => { onlineStatus = s; } });
+  online = new Online({ server: SERVER, room: code, name: settings.name || '', body: BODY, look: packLook(settings.look), mode: matchMode, onMessage: netMessage, onStatus: (s) => { onlineStatus = s; } });
   setEnemyCount(0);
   const u = new URL(location.href);
   u.searchParams.set('room', online.room);
@@ -3846,7 +4230,7 @@ function goOnline(code) {
   startOnline(code);
 }
 const roomLink = () => {
-  const u = new URL(location.origin + location.pathname);
+  const u = new URL(IN_APP ? (WEB_URL || 'https://battle.invalid') + '/' : location.origin + location.pathname); // (the app: the website's address)
   if (online) u.searchParams.set('room', online.room);
   return u.href;
 };
@@ -3861,7 +4245,6 @@ function scanRoom(key) {
 function joinRoom(code, key) {
   code = String(code).replace(/[^A-Za-z0-9]/g, '').slice(0, 16).toUpperCase();
   if (!code) return;
-  if (key && key !== settings.character) { roomInUrl(code); switchBody(key); return; }
   leaveOnline();
   goOnline(code);
 }
@@ -3945,7 +4328,9 @@ function endMatch({ title, note = '', rows }) {
   leaveOnline();
   setMode('viewer');
   document.getElementById('panel').classList.add('hidden');
-  showResults({ title, note, rows, onHome: goHome });
+  const won = !!rows[0]?.me && rows[0].kills > 0 && !(rows[1]?.kills === rows[0].kills);
+  if (won) earnStars(STARS.match);
+  showResults({ title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: goHome });
 }
 const winnerNote = (rows) => (rows[0]?.kills > 0 ? `${rows[0].name} wins with ${rows[0].kills} kill${rows[0].kills > 1 ? 's' : ''}` : 'Nobody scored a kill');
 // Leave (Settings, in a match): the table as it stands, then Home.
@@ -4028,14 +4413,8 @@ function netMessage(m) {
         play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
         break;
       }
-      // (a shotgun shot comes as its 8 pellets: one cloud of smoke, one shell, one sound)
-      const firstPellet = !G.pellets || performance.now() - (r._boomAt ?? 0) > 80;
-      if (G.pellets && firstPellet) r._boomAt = performance.now();
-      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma && !G.pellets && !G.heavy, smoke: !!G.pellets && firstPellet, pellet: !!G.pellets, plasma: !!G.plasma, laser: !!G.laser, gun: m.gun });
-      if (!firstPellet) break;
-      const beamOn = G.laser && laserFx.isOn(r.c.rifle);
-      if (G.laser) laserFx.shot(r.c.rifle, r.c.muzzle, dir, m.end);
-      if (!beamOn) play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
+      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma && !G.heavy, smoke: false, plasma: !!G.plasma, gun: m.gun });
+      play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
     case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); blastMarks.blast(at); break; }
@@ -4067,7 +4446,7 @@ function updateOnline(dt) {
     if (!r) {
       const b = bodyFor(online.bodies.get(id));
       if (!b) continue; // (their character is still loading)
-      r = makeRemote(id, online.names.get(id) ?? `Player ${id}`, b); remotes.set(id, r); scene.add(r.root);
+      r = makeRemote(id, online.names.get(id) ?? `Player ${id}`, b, online.looks.get(id)); remotes.set(id, r); scene.add(r.root);
     }
     r.update(dt, stateAt(online.snaps, id, t));
   }
@@ -4146,7 +4525,7 @@ function finishBench() {
   const phases = Object.entries(bench.parts).filter(([, a]) => a.length).map(([k, a]) => ({ name: names[k], ...frameStats(a) }));
   const report = benchReport({
     device: deviceInfo(renderer),
-    profile: { high: 'High', medium: 'Balanced', low: 'Performance' }[settings.graphics] ?? settings.graphics,
+    profile: { high: 'High', medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[settings.graphics] ?? settings.graphics,
     bots: BENCH.bots,
     load: loadMarks,
     stats: frameStats(bench.ms),
@@ -4191,7 +4570,7 @@ function frame() {
 // outside the room).
 const STEP = { contact: 0.022, lift: 0.032, relax: 0.05, gap: 0.16 }; // (gap: s at least between two steps)
 const stepFeet = [{ m: Infinity, armed: false }, { m: Infinity, armed: false }];
-let laserHoleT = 0, gunAnim = null;
+let gunAnim = null;
 let stepAt = null, stepYaw = 0, crawlAcc = 0, stepGap = 0, stepCount = 0, stepKind = null; // (counted, for tests)
 const _stepDown = new THREE.Vector3(0, -1, 0), _stepP = new THREE.Vector3(), _footP = new THREE.Vector3();
 function surfaceAt(p) {
@@ -4293,7 +4672,7 @@ function updateSteps(dt) {
   if (!ctl.prone) {
     const fb = foot ? hero.bones.RightFoot : hero.bones.LeftFoot, at = fb ? fb.getWorldPosition(_footP) : _footP.copy(p);
     at.y = p.y;
-    const dirt = bits ? 'dust' : scorch.near(at) || effects.extras.scorchAt(at) ? 'scorch' : redSmoke.residueAt(at) ? 'red' : null;
+    const dirt = bits ? 'dust' : effects.extras.scorchAt(at) ? 'scorch' : redSmoke.residueAt(at) ? 'red' : null;
     if (kind === 'snow' && !dirt) { const up = groundUp(at); at.y += snowPeaks.snowDepth(at); footprints.print(at, stepYaw, foot, 'snow', 1, up); } // (a print in the snow, on top of it, along its slope)
     else footprints.step(at, stepYaw, foot, dirt);
   }
@@ -4386,19 +4765,8 @@ function tick(dt, render = true) {
     shards.update(dt);
     gunFx.ads = ads;
     gunFx.update(dt, camera, hero.muzzle);
-    laserFx.update(dt, camera);
-    scorch.update(dt);
     footprints.update(dt);
     gearDrops?.spin(dt, camera); // (the guns on the ground turning and glowing)
-    // The laser's scorch line: each frame its beam is on, a point where it lands now (so a sweep draws a
-    // smooth line, not a dot per shot).
-    if (hero.rifle?.userData.gun === 'laser' && laserFx.isOn(hero.rifle) && ctl?.input.fire && !ctl.dead) {
-      hero.muzzle.getWorldPosition(_scFrom);
-      _scDir.copy(ads > 0.5 ? dotPoint : aimPoint).sub(_scFrom).normalize();
-      let t = solids.ray(_scFrom, _scDir, 300, 'shot');
-      if (_scDir.y < -1e-3) t = Math.min(t, -_scFrom.y / _scDir.y);
-      if (t < 300) { const at = _scAt.copy(_scFrom).addScaledVector(_scDir, t), sf = gunFx.surfaceAt(at, _scDir); if (sf) { scorch.mark(at, sf.normal); if ((laserHoleT -= dt) <= 0) { laserHoleT = 0.09; gunFx.impacts.glow(at, sf.normal, HIT_GLOW.laser.c, HIT_GLOW.laser.size); } } } // (and a glowing hole where it burns in)
-    }
     decor?.update(dt, camera, renderer);
     if (scenery) { camera.updateMatrixWorld(); scenery.update(camera); } // (before it's drawn: which copies, near or far)
     snowPeaks?.update(dt, renderer);
@@ -4412,8 +4780,6 @@ function tick(dt, render = true) {
       forestSound(inPlay ? roomForest.presence(camera.position) : 0, Math.min(1, grass * sp * (ctl?.prone || ctl?.crouched ? 0.5 : 1)));
     }
     updateMark();
-    beamSound(paused || mode !== 'play' ? 0 : laserFx.isOn(hero.rifle) ? 1 : 0); // (the beam's hum while it's on)
-    updateCannons(dt, camera, renderer); // (the energy cannons' glows, steam and sparks)
     blastMarks.update(dt);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
@@ -4440,7 +4806,9 @@ function tick(dt, render = true) {
     const ceil = mode === 'play';
     if (roomCeiling[0] && roomCeiling[0].visible !== ceil) for (const m of roomCeiling) m.visible = ceil;
     if (ctl) { const s = mode === 'play' ? ctl.sky : null, p = hero.root.position; _skyAt.set(p.x, p.y + 1, p.z); skyFx.update(dt, _skyAt, s?.vel ?? _skyV.set(0, -1, 0), s?.phase === 'fall' ? 0.35 + 0.65 * s.dive : 0, solids.groundAt(p.x, p.z, p.y)); }
+    if (portraitDirty && mode !== 'play' && (drawPortrait.wait = (drawPortrait.wait ?? 0.3) - dt) < 0) { drawPortrait.wait = 0.3; drawPortrait(); }
     if (mode === 'play') { updatePlay(dt); updateSteps(dt); }
+    else if (showcase) showcaseCam(dt);
     else {
       // Keep the orbit centred on the body as animations shift it.
       const dx = focus.x - orbit.target.x, dz = focus.z - orbit.target.z;
@@ -4451,8 +4819,6 @@ function tick(dt, render = true) {
     if (gunAnim) {
       if (ctl.input.fire || ctl.reloading || ctl.busy || ads > 0.3 || ctl.dead) gunAnim.stopInspect(); // (an inspect stops for anything else)
       gunAnim.update(dt, mode === 'play' ? reloadProgress() : null);
-      // The laser buzzing in the hands while its beam is on.
-      hero.vibrate = THREE.MathUtils.damp(hero.vibrate ?? 0, hero.rifle?.userData.gun === 'laser' && laserFx.isOn(hero.rifle) ? 1 : 0, 12, dt);
     }
     // The rocket launcher's pose (weapons/heldPose.js): how far a reload has got, and whether a rocket
     // is in the tube.
@@ -4461,7 +4827,6 @@ function tick(dt, render = true) {
     updateAfterShot(dt);
     projectiles.update(dt);
     hero.update(dt);
-    if (mode !== 'play') previewTick?.(dt);
     if (enemies.length) soldierDetail();
     if (teamOn() && enemies.length) updateTeams(dt);
     else if (enemies.length) {
@@ -4519,4 +4884,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { projectiles, hudPro, scorch, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, makeLaserGun, laserFx, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { projectiles, get snowPeaks() { return snowPeaks; }, iceShot, iceBlast, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

@@ -60,20 +60,37 @@ function planks() {
   return t;
 }
 
-export function buildContainer(scene, solids, { x, z, w, l, h } = CONTAINER) {
+// The materials, painted once and shared by every container: each set is about 22 MB on the graphics card (its
+// canvases are sent unpacked), so four containers with their own would add nearly 90 MB the first time they came
+// into view, enough mid-match for a phone to drop the graphics (and the game to restart).
+let shared = null;
+function materials() {
+  if (shared) return shared;
+  const steel = (tx, bumpScale = 0.02) => new THREE.MeshStandardMaterial({ map: tx.map, bumpMap: tx.bump, bumpScale, roughness: 0.62, metalness: 0.35 });
+  const ftex = planks(); ftex.repeat.set(CONTAINER.w / 2.2, CONTAINER.l / 4.4);
+  shared = {
+    side: steel(ribCanvas(1024, 512, 30, { text: ['BATTLE', 'BTLU 204718 2   45G1'] })),
+    sideIn: steel(ribCanvas(1024, 512, 30)),
+    end: steel(ribCanvas(512, 512, 14)),
+    door: steel(ribCanvas(256, 512, 7, { rods: 2 })),
+    roof: steel(ribCanvas(512, 1024, 3), 0.01),
+    post: new THREE.MeshStandardMaterial({ color: 0x1b4527, roughness: 0.55, metalness: 0.45 }),
+    rodM: new THREE.MeshStandardMaterial({ color: 0x9aa1a3, roughness: 0.35, metalness: 0.85 }),
+    wood: new THREE.MeshStandardMaterial({ map: ftex, roughness: 0.85 }),
+  };
+  return shared;
+}
+// Its textures (main.js sends them to the graphics card while loading, not when a container first comes into view).
+export const containerTextures = () => Object.values(materials()).flatMap((m) => [m.map, m.bumpMap].filter(Boolean));
+
+// yaw: turned about its middle (radians); y: the ground under it.
+export function buildContainer(scene, solids, { x: px, z: pz, w, l, h, yaw = 0, y = 0 } = CONTAINER) {
   const group = new THREE.Group();
   group.name = 'container';
+  group.position.set(px, y, pz); group.rotation.y = yaw; // (built round its own middle, then placed)
+  const x = 0, z = 0;
   const t = 0.12, floor = 0.3, x0 = x - w / 2, x1 = x + w / 2, z0 = z - l / 2, z1 = z + l / 2;
-  const steel = (tx, bumpScale = 0.02) => new THREE.MeshStandardMaterial({ map: tx.map, bumpMap: tx.bump, bumpScale, roughness: 0.62, metalness: 0.35 });
-  const side = steel(ribCanvas(1024, 512, 30, { text: ['BATTLE', 'BTLU 204718 2   45G1'] }));
-  const sideIn = steel(ribCanvas(1024, 512, 30));
-  const end = steel(ribCanvas(512, 512, 14));
-  const door = steel(ribCanvas(256, 512, 7, { rods: 2 }));
-  const roof = steel(ribCanvas(512, 1024, 3), 0.01);
-  const post = new THREE.MeshStandardMaterial({ color: 0x1b4527, roughness: 0.55, metalness: 0.45 });
-  const rodM = new THREE.MeshStandardMaterial({ color: 0x9aa1a3, roughness: 0.35, metalness: 0.85 });
-  const ftex = planks(); ftex.repeat.set(w / 2.2, l / 4.4);
-  const wood = new THREE.MeshStandardMaterial({ map: ftex, roughness: 0.85 });
+  const { side, sideIn, end, door, roof, post, rodM, wood } = materials();
   // A box (min, max corners); mats: one material, or six (+x, -x, +y, -y, +z, -z); ghost: seen only.
   const box = (a, b, mats, ghost = false) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(b[0] - a[0], b[1] - a[1], b[2] - a[2]), mats);
@@ -108,5 +125,6 @@ export function buildContainer(scene, solids, { x, z, w, l, h } = CONTAINER) {
   scene.add(group);
   group.updateMatrixWorld(true);
   solids.add(group);
-  return new THREE.Box3(new THREE.Vector3(x0 - 0.15, 0, z0 - o), new THREE.Vector3(x1 + o, h, z1 + 0.1));
+  const local = new THREE.Box3(new THREE.Vector3(x0 - 0.15, 0, z0 - o), new THREE.Vector3(x1 + o, h, z1 + 0.1));
+  return local.applyMatrix4(group.matrixWorld); // (its box on the floor, in the world)
 }

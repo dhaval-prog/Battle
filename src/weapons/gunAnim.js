@@ -2,9 +2,7 @@
 //  - Reloads, each gun its own, timed to the reload clip (p: how far through it, 0..1), each step with its sound:
 //    the Thompson's drum pulled out and dropped (it falls and clunks on the floor), a new one pushed up and
 //    snapped in, then the bolt pulled back and let go; the pistol's spent cell dropping out of the butt with the
-//    slide locked back, a new one clicked in, the slide let forward with a rising whine; the laser's cooling vent
-//    flipping open in a gush of steam, the spent cell sliding out, a fresh glowing one sliding in, the vent
-//    clanging shut and the gun powering up.
+//    slide locked back, a new one clicked in, the slide let forward with a rising whine.
 //  - Each shot: the bolt (the Thompson's knob) or the slide (the pistol's) snapping back and forward.
 //  - Inspect (I, or a double tap of 1 / 2): the gun turned in the hand to show it off: one side, up, the other.
 //  - Draw: the gun swung up into the hands when it's picked up or changed to.
@@ -22,15 +20,6 @@ export const RELOAD_STEPS = {
   pistol: [
     { p: 0.1, s: 'slideBack', v: 0.6 }, { p: 0.18, s: 'cellOut', v: 0.6 }, { p: 0.26, drop: 'cell' }, { p: 0.56, s: 'cellIn', v: 0.8, jolt: 0.8 },
     { p: 0.72, s: 'rackFwd', v: 0.7, rate: 1.35, jolt: 0.5 }, { p: 0.76, s: 'powerUp', v: 0.35, rate: 1.4 },
-  ],
-  laser: [
-    { p: 0.08, s: 'ventOpen', v: 0.7, steam: 1 }, { p: 0.24, s: 'cellOut', v: 0.55, rate: 0.75 }, { p: 0.5, s: 'cellIn', v: 0.75, rate: 0.85, jolt: 0.6 },
-    { p: 0.72, s: 'ventClose', v: 0.8, jolt: 0.8 }, { p: 0.8, s: 'powerUp', v: 0.5 },
-  ],
-  // The pump shotgun: shells pushed into the tube one by one, then the pump racked.
-  shotgun: [
-    { p: 0.12, s: 'shellIn', v: 0.8, jolt: 0.3 }, { p: 0.24, s: 'shellIn', v: 0.8, rate: 1.05, jolt: 0.3 }, { p: 0.36, s: 'shellIn', v: 0.8, jolt: 0.3 },
-    { p: 0.48, s: 'shellIn', v: 0.8, rate: 0.95, jolt: 0.3 }, { p: 0.7, s: 'pump', v: 0.9, jolt: 0.9 },
   ],
   // The sniper rifle: the bolt up and back, the magazine out and in, the bolt home.
   sniper: [
@@ -50,7 +39,7 @@ const bump = (p, a, m, b) => (p <= a || p >= b ? 0 : p < m ? ease((p - a) / (m -
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _m = new THREE.Matrix4();
 
 export class GunAnim {
-  // o: { scene, play(name, opts), floorAt(x, z, y), steam(gun, n) (the laser's vents), ammo() (rounds in it now) }
+  // o: { scene, play(name, opts), floorAt(x, z, y), ammo() (rounds in it now) }
   constructor(hero, o) {
     this.hero = hero; this.o = o;
     this.pose = { pos: new THREE.Vector3(), rot: new THREE.Quaternion(), ikOff: 0 };
@@ -93,19 +82,19 @@ export class GunAnim {
     // Reloading: the gun tipped a little so the side being worked on shows.
     if (this.reload) {
       const k = bump(this.reload.p, 0.04, 0.3, 0.95);
-      P.rot.multiply(_q.setFromEuler(_e.set(0.12 * k, 0, kind === 'laser' ? 0.1 * k : -0.35 * k)));
+      P.rot.multiply(_q.setFromEuler(_e.set(0.12 * k, 0, -0.35 * k)));
     }
     // Inspect: turned to show its right side, raised a little, the left side, back.
     if (this.inspectT >= 0) {
       const t = (this.inspectT += dt) / INSPECT;
       if (t >= 1) this.inspectT = -1;
       else {
-        const show = bump(t, 0, 0.18, 1), flip = seg(t, 0.4, 0.62) - seg(t, 0.8, 0.97), heavy = kind === 'laser' ? 0.35 : 1;
+        const show = bump(t, 0, 0.18, 1), flip = seg(t, 0.4, 0.62) - seg(t, 0.8, 0.97), heavy = 1;
         const roll = (-1.15 * (show - flip) + 1.0 * flip) * heavy;
         const yaw = (0.55 * show - 0.9 * flip) * heavy;
         P.pos.add(_a.set(0.05 * flip, 0.07 * show, -0.08 * show).multiplyScalar(heavy));
         P.rot.multiply(_q.setFromEuler(_e.set(0.35 * show * heavy, yaw, roll, 'YXZ')));
-        P.ikOff = Math.max(P.ikOff, show * (kind === 'laser' ? 0 : 1));
+        P.ikOff = Math.max(P.ikOff, show);
       }
     }
     // Draw: swung up from low and turned, overshooting a little.
@@ -126,7 +115,6 @@ export class GunAnim {
   _step(st, rifle, parts, kind) {
     if (st.s) this.o.play(st.s, { volume: st.v ?? 0.7, rate: (st.rate ?? 1) * (0.97 + Math.random() * 0.06) });
     if (st.jolt) this.jolt = Math.max(this.jolt, st.jolt);
-    if (st.steam) this.o.steam?.(rifle, 14);
     if (st.drop && parts?.[st.drop]) this._drop(parts[st.drop], rifle);
   }
 
@@ -166,7 +154,7 @@ export class GunAnim {
   }
   _home(parts, kind) {
     if (!parts) return;
-    for (const p of Object.values(parts)) { p.obj.position.copy(p.home); p.obj.visible = !(kind === 'laser' && p === parts.cell); if (p.obj.name === 'part-vent') p.obj.rotation.set(0, 0, 0); }
+    for (const p of Object.values(parts)) { p.obj.position.copy(p.home); p.obj.visible = true; }
   }
 
   // Where the parts are this frame: the reload's steps, and the shot's bolt cycle.
@@ -209,19 +197,6 @@ export class GunAnim {
         }
         cell.obj.visible = show;
         this._move(cell, rifle, 0, -down * 1.6, 0);
-      }
-    } else if (kind === 'laser') {
-      const { vent, cell } = parts;
-      const open = p >= 0 ? seg(p, 0.06, 0.16) * (1 - seg(p, 0.66, 0.74)) : 0;
-      if (vent) vent.obj.rotation.x = -1.35 * open;
-      if (cell) {
-        // the spent one out backwards (dimmed), the new one in from behind (bright), then in out of sight
-        let x = 0, show = false, bright = 1;
-        if (p >= 0.18 && p < 0.36) { show = true; x = -seg(p, 0.18, 0.34) * 0.24; bright = 0.25; }
-        else if (p >= 0.38 && p < 0.62) { show = true; x = -(1 - seg(p, 0.38, 0.56)) * 0.24; bright = 1.4; }
-        cell.obj.visible = show;
-        cell.obj.position.copy(cell.home).x += x;
-        cell.glass.material.color.setRGB(0.45 * bright, 1.6 * bright, 0.7 * bright);
       }
     }
   }

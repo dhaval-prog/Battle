@@ -8,7 +8,11 @@
 //    close in fast), hold (even: keep the range, use cover) or regroup (behind: fall back together, heal up and
 //    make the enemy come to them);
 //  - roles: the nearest to the focus leads (assault: closes in), the healthiest of the rest go round its sides
-//    (flank: left and right, so it's caught in a crossfire) and the others hang back and shoot (support).
+//    (flank: left and right, so it's caught in a crossfire) and the others hang back and shoot (support);
+//  - moving by turns (bounding): holding, only one of them (two in a squad of five) moves up at a time while the
+//    rest stay in cover and watch, the mover changing every few seconds; pushing, they all move; with nobody
+//    knowing where the enemy is, they all move up, carefully;
+//  - the clock (a round about to run out on a side that's behind: state.urgent): they push, whatever the odds.
 // Each soldier also thinks for itself (ai/enemy.js): heals with a bandage out of sight, throws a grenade at an
 // enemy hiding behind cover, keeps its range, and goes to a loot box for a gun, grenades and bandages.
 // The values are design choices (estimated), not measurements.
@@ -24,6 +28,9 @@ export const TACTICS = {
   heal: 62, // hp: below this, out of sight, it bandages (with a bandage)
   nade: { min: 7, max: 24, seen: 7, again: 9 }, // m to where it was seen, s since then, s between throws
   shared: 1.5, // s an enemy stays "seen" after the last of them saw it
+  bound: 4.5, // s each mover moves up before the next one's turn
+  lost: 8, // s with nobody seeing the enemy: everyone moves up
+  urgent: 40, // s left in a round: the side that's behind pushes
 };
 
 // A soldier's worth in a fight, 0..1.2: its health, and less with no gun.
@@ -54,6 +61,8 @@ export function planSquad(squad, foes, mates, solids, state, dt = TACTICS.every)
   const ratio = strength(mates) / Math.max(0.01, strength(foesUp));
   let stance = ratio > TACTICS.push ? 'push' : ratio < TACTICS.regroup ? 'regroup' : 'hold';
   if (stance === 'regroup') { state.regroupT += dt; if (state.regroupT > TACTICS.regroupFor) stance = 'hold'; } else state.regroupT = 0;
+  if (!foesUp.length) stance = 'hold'; // (nobody near to weigh up: careful, not pushing at nothing)
+  if (state.urgent) stance = 'push'; // (out of time and behind: go and win it)
   // Where they are (the middle of the squad): the rally point when regrouping.
   let cx = 0, cz = 0;
   for (const e of live) { cx += e.root.position.x; cz += e.root.position.z; }
@@ -77,16 +86,24 @@ export function planSquad(squad, foes, mates, solids, state, dt = TACTICS.every)
     if (i < 2 && stance !== 'regroup' && e.hp > 45) { roles.set(e, 'flank'); e._flankSide = e.tac?.role === 'flank' && e.tac.flank ? e.tac.flank : side; side = -e._flankSide; }
     else roles.set(e, 'support');
   });
+  // Moving by turns: who moves up now (the others hold in cover and watch).
+  const seenF = focus ? state.seen.get(focus) : null, lost = !seenF || seenF.t > TACTICS.lost;
+  state.boundT = (state.boundT ?? 0) - dt;
+  if (state.boundT <= 0) { state.boundT = TACTICS.bound; state.boundI = (state.boundI ?? 0) + 1; }
+  const order = byDist.filter((e) => roles.get(e) !== 'support' || byDist.length < 3);
+  const nMove = live.length >= 5 ? 2 : 1, movers = new Set();
+  for (let k = 0; k < Math.min(nMove, order.length); k++) movers.add(order[(state.boundI + k) % order.length]);
   for (const e of live) {
     const seen = focus ? state.seen.get(focus) : null;
     e.tac = {
+      move: stance === 'push' || lost || live.length < 2 || movers.has(e),
       stance, role: roles.get(e) ?? 'support', focus,
       seenAgo: seen ? seen.t : 1e9, seenAt: seen && seen.t < 1e8 ? { x: seen.x, y: seen.y, z: seen.z } : null,
       flank: roles.get(e) === 'flank' ? e._flankSide : 0,
       rally: { x: cx, z: cz },
     };
   }
-  return { stance, focus, ratio, roles };
+  return { stance, focus, ratio, roles, movers };
 }
 const distTo = (e, f) => (f ? Math.hypot(f.pos.x - e.root.position.x, f.pos.z - e.root.position.z) : 0);
 

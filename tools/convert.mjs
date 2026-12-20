@@ -28,7 +28,6 @@ const GEAR = {
   helmet: { url: '/raw/gear/recon_helmet.glb', size: 0.3, maxTex: 1024, name: 'helmet' },
   // M4 Super 90 by 8sianDude (Sketchfab, CC BY 4.0): the second gun, carried on the back. About 1 m long
   // (the loose 12-gauge shell left out).
-  shotgun: { url: '/raw/gun/m4_super90.glb', size: 1.0, maxTex: 1024, name: 'shotgun', parts: [0, 1, 2, 3, 4, 5, 6] },
   // Military Armor by Exactly (Sketchfab, CC BY 4.0): a plate carrier, fitted to the body in the game.
   // (armor / gloves: prepared into raw/gear/*-prep.glb, then `armour-fit` fits and rigs them to the
   // soldier and writes public/models/armour.glb.)

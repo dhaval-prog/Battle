@@ -1,11 +1,14 @@
 import './home.css';
 import { qrSvg } from './qr.js';
-import { CHARACTERS, MATCH_TYPES, typeName } from './characters.js';
+import { MATCH_TYPES, typeName } from './characters.js';
+import { customize } from './customize.js';
+import { IN_APP } from '../net/config.js';
 // The home screen: the game's own 3D view with a panel at the top left (the character and the way into a match).
-//   showHome({ equipped, mode, onPick(key), onDeploy(key), onOnline(key), onJoin(code, key), onScan(key), onReady(),
-//              onMode(key), onSwitch(key), onInvite(), onLeave() }) → the panel (in document.body)
-// Character selection opens a list of the characters' names: picking one calls onPick(key) (the game shows that
-// character) and, in a lobby, onSwitch(key). Deploy (against the CPU) calls onDeploy(key): false keeps the panel,
+//   showHome({ look, mode, onLook(look), onDeploy(key), onOnline(key), onJoin(code, key), onScan(key), onReady(),
+//              onMode(key), onInvite(), onLeave() }) → the panel (in document.body)
+// Customize character opens the character maker (the cyborg's hairstyle and its colour, the top and the bottoms,
+// each in a colour): every change calls onLook(look), and the game dresses the player in it at once (the game
+// saves it). Deploy (against the CPU) calls onDeploy(key): false keeps the panel,
 // showing Loading…; 'keep' leaves closing it to the caller; anything else closes it. Play online turns the panel
 // into the lobby of a new room; Join room asks for one: Scan QR (onScan) or its code typed in (onJoin). The game
 // drives the lobby with el.lobby({ link, text, ready }) (ready: { on } shows Ready, on: it can be pressed;
@@ -13,36 +16,55 @@ import { CHARACTERS, MATCH_TYPES, typeName } from './characters.js';
 // The panel doesn't cover the game (el.covers false): the game is drawn under it.
 const SCAN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>';
 
-// The phone and Mac apps (the native build, native/ in the repository): the files of one GitHub release, by its
-// tag (a link to the "latest" release skips releases marked pre-release). A new build: a new tag here.
-const APP_DL = 'https://github.com/dhaval-prog/Battle/releases/download/native-v0.1.0/';
+// The app downloads: the files of one GitHub release each, by its tag (a link to the "latest" release skips
+// releases marked pre-release). A new build: a new release, and its tag here.
+// The Mac app (desktop/, tools/build-mac.mjs): the whole web game in a native window, one zip per kind of Mac.
+const MAC_DL = 'https://github.com/dhaval-prog/Battle/releases/download/mac-v0.2.0/';
+// The Android app (android/, tools/build-android.mjs): the whole web game in a full-screen WebView.
+const ANDROID_DL = 'https://github.com/dhaval-prog/Battle/releases/download/android-v0.2.0/';
+// Apple silicon or Intel? (Safari and Chrome both say "Intel Mac" in the user agent on every Mac; the graphics
+// chip's name tells them apart. Apple silicon when it can't tell: every Mac sold since 2021.)
+function macArch() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl'), ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    const r = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+    if (/Intel|AMD|Radeon|NVIDIA|GeForce/i.test(r) && !/Apple M\d|Apple GPU/i.test(r)) return 'x64';
+  } catch {}
+  return 'arm64';
+}
 const ANDROID = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 9h12v8a1.5 1.5 0 0 1-1.5 1.5H16V21a1 1 0 0 1-2 0v-2.5h-4V21a1 1 0 0 1-2 0v-2.5h-.5A1.5 1.5 0 0 1 6 17zM3.5 9.5a1 1 0 0 1 2 0v5a1 1 0 0 1-2 0zm15 0a1 1 0 0 1 2 0v5a1 1 0 0 1-2 0zM6.2 8a5.9 5.9 0 0 1 3-4.4l-.9-1.4a.4.4 0 0 1 .7-.4l.9 1.5a6.2 6.2 0 0 1 4.2 0l.9-1.5a.4.4 0 0 1 .7.4l-.9 1.4a5.9 5.9 0 0 1 3 4.4zM9.5 6.3a.7.7 0 1 0 0-1.4.7.7 0 0 0 0 1.4zm5 0a.7.7 0 1 0 0-1.4.7.7 0 0 0 0 1.4z"/></svg>';
 const APPLE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2.4 2-3.5 2-3.6-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9s-1.8-.9-3-.8a4.5 4.5 0 0 0-3.8 2.3c-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3a10 10 0 0 0 1.3-2.6s-2.5-1-2.5-3.7zM14.1 5.6c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.8 1 .1 2.1-.5 2.7-1.2z"/></svg>';
+// The Mac install: one Terminal command. A browser marks a download as "from the internet", and macOS then calls an
+// app without a paid Apple signature and notarisation "damaged", with no Open Anyway; clearing the mark (xattr) in
+// Downloads is blocked by macOS's privacy rules. A file curl downloads carries no such mark, so this command fetches
+// the zip for this Mac's chip (uname -m: arm64, or x86_64 for Intel), unpacks it into Applications and opens it.
+const MAC_INSTALL = 'curl -fL "' + MAC_DL + 'D-Battle-Ground-mac-$(uname -m | sed s/x86_64/x64/).zip" -o /tmp/dbg.zip'
+  + ' && ditto -xk /tmp/dbg.zip /Applications && open "/Applications/D Battle Ground.app"';
 const APP_HINT = {
   android: 'Downloading… Open the file on your phone to install it (allow installs from your browser if asked).',
-  mac: 'Downloading… Open the zip and move D Battle Ground to Applications. The first time, if macOS says it can’t check the app, go to System Settings › Privacy & Security and press Open Anyway.',
+  mac: 'To install, paste this into Terminal (Applications › Utilities) and press Return. It downloads the game (about 210 MB), puts it in Applications and opens it. (A copy downloaded in the browser is called “damaged” by macOS, because the app isn’t notarised by Apple; this way avoids that.)',
+  macZip: 'Or download the zip',
 };
 
-export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy, onOnline, onJoin, onReady, onSwitch, onMode, onScan, onInvite, onLeave } = {}) {
-  let pick = Math.max(0, CHARACTERS.findIndex((c) => c.key === equipped));
-  const key = () => CHARACTERS[pick].key;
+export function showHome({ look = null, stars = 0, slots = null, mode = 'time', onLook, onSlots, onCustomize, onDeploy, onOnline, onJoin, onReady, onMode, onScan, onInvite, onLeave } = {}) {
+  const key = () => 'cyborg';
   const el = document.createElement('div');
   el.id = 'home';
   el.covers = false;
   el.innerHTML = `
     <div class="hm-pick">
-      <button type="button" class="hm-sel" aria-haspopup="listbox" aria-expanded="false"><span class="hm-sl">Character selection</span><b></b><i>▾</i></button>
-      <div class="hm-list" role="listbox" hidden>${CHARACTERS.map((c, j) => `<button type="button" role="option" data-i="${j}"><b>${c.name}</b><small>${c.role}</small></button>`).join('')}</div>
+      <button type="button" class="hm-sel" aria-expanded="false"><span class="hm-sl">Customize character</span><b>Cyborg</b><i>▾</i></button>
+      <div class="hm-list hm-cust" hidden></div>
     </div>
     <div class="hm-btns">
       <button type="button" class="hm-b hm-deploy" data-a="deploy">Deploy ›</button>
       ${onOnline ? '<div class="hm-row"><button type="button" class="hm-b" data-a="join">Join room</button><button type="button" class="hm-b" data-a="online">Play online</button></div>' : ''}
-      <div class="hm-apps">
+      <div class="hm-apps"${IN_APP ? ' hidden' : ''}>
         <span class="hm-al">Get the app</span>
         <div class="hm-row">
-          <a class="hm-b hm-app" href="${APP_DL}D-Battle-Ground-Android.apk" download data-app="android">${ANDROID} Android</a>
+          <a class="hm-b hm-app" href="${ANDROID_DL}D-Battle-Ground-Android.apk" download data-app="android">${ANDROID} Android</a>
           <button type="button" class="hm-b hm-app" disabled title="Coming soon">${APPLE} iOS <small>Coming soon</small></button>
-          <a class="hm-b hm-app" href="${APP_DL}D.Battle.Ground.app.zip" download data-app="mac">${APPLE} Mac</a>
+          <a class="hm-b hm-app" href="${MAC_DL}D-Battle-Ground-mac-arm64.zip" download data-app="mac">${APPLE} Mac</a>
         </div>
         <p class="hm-ahint" hidden></p>
       </div>
@@ -63,19 +85,17 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
   document.body.appendChild(el);
   const $ = (s) => el.querySelector(s);
 
-  // Character selection: the list of names; the one picked shows in the game.
+  // Customize character: each choice dresses the player in the game at once.
   const list = $('.hm-list'), sel = $('.hm-sel');
-  const openList = (show) => { list.hidden = !show; sel.setAttribute('aria-expanded', String(show)); };
+  const openList = (show) => {
+    if (list.hidden === !show) return;
+    list.hidden = !show; sel.setAttribute('aria-expanded', String(show));
+    el.classList.toggle('hm-customizing', show);
+    onCustomize?.(show); // (the game's camera comes round to the front of the character)
+  };
   sel.addEventListener('click', () => openList(list.hidden));
-  list.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => {
-    const was = pick;
-    pick = +b.dataset.i;
-    openList(false);
-    render();
-    if (pick === was) return;
-    onPick?.(key());
-    if (el.classList.contains('hm-inlobby')) onSwitch?.(key());
-  }));
+  el.customizer = customize(list, { look, stars, slots, onLook, onSlots });
+  list.querySelector('[data-c="done"]').addEventListener('click', () => openList(false));
 
   const deploy = $('[data-a="deploy"]');
   deploy.addEventListener('click', () => {
@@ -84,7 +104,27 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
     if (r === false) { deploy.textContent = 'Loading…'; deploy.disabled = true; return; }
     if (r !== 'keep') el.close();
   });
-  el.querySelectorAll('[data-app]').forEach((a) => a.addEventListener('click', () => { const h = $('.hm-ahint'); h.textContent = APP_HINT[a.dataset.app]; h.hidden = false; }));
+  el.querySelectorAll('[data-app]').forEach((a) => a.addEventListener('click', (e) => {
+    if (a.dataset.app === 'mac') e.preventDefault();
+    const h = $('.hm-ahint');
+    h.textContent = APP_HINT[a.dataset.app];
+    if (a.dataset.app === 'mac') {
+      // The Mac button shows the install command rather than downloading (a browser download would be "damaged").
+      const cmd = document.createElement('span');
+      cmd.className = 'hm-cmd';
+      cmd.innerHTML = '<code></code><button type="button">Copy</button>';
+      const code = cmd.querySelector('code'), copy = cmd.querySelector('button');
+      code.textContent = MAC_INSTALL;
+      copy.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(MAC_INSTALL); copy.textContent = 'Copied'; }
+        catch { getSelection()?.selectAllChildren(code); copy.textContent = 'Press ⌘C'; }
+      });
+      const zip = document.createElement('a');
+      zip.href = `${MAC_DL}D-Battle-Ground-mac-${macArch()}.zip`; zip.download = ''; zip.textContent = APP_HINT.macZip;
+      h.append(cmd, zip);
+    }
+    h.hidden = false;
+  }));
   $('[data-a="online"]')?.addEventListener('click', () => { el.lobby({ link: '', text: 'Connecting…' }); onOnline?.(key()); });
   // Join room: a box with Scan QR, or the room's code typed in and Join.
   $('[data-a="join"]')?.addEventListener('click', () => {
@@ -145,7 +185,6 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
   // (a tap anywhere else closes an open list)
   const outside = (e) => {
     if (!el.isConnected) return removeEventListener('pointerdown', outside, true);
-    if (!e.target.closest('.hm-pick')) openList(false);
     if (!e.target.closest('.hm-mode')) menu.hidden = true;
   };
   addEventListener('pointerdown', outside, true);
@@ -172,11 +211,5 @@ export function showHome({ equipped = 'cyborg', mode = 'time', onPick, onDeploy,
   };
   addEventListener('keydown', keys);
 
-  function render() {
-    const c = CHARACTERS[pick];
-    $('.hm-sel b').textContent = c.name;
-    list.querySelectorAll('[data-i]').forEach((b) => b.classList.toggle('on', +b.dataset.i === pick));
-  }
-  render();
   return el;
 }

@@ -16,10 +16,10 @@ const MAX_TRACERS = 32;
 const TRACER_SPEED = 220; // m/s (much slower than a real bullet so the eye can follow it)
 const TRACER_LEN = 0.9; // (a short, fat cartoon bullet)
 // Buckshot has no tracer: each pellet only shows as a faint 2.5 m blur out of the muzzle, flying
-// faster than a tracer round. Spent shotgun shells stay on the ground longer than rifle brass.
+// faster than a tracer round.
 const PELLET_SPEED = 400, PELLET_BLUR = 2.5;
 const CASING_LIFE = 12, SHELL_LIFE = 40;
-// A shotgun's shots are slow, so a burst lasts while shots come under a second apart.
+// A burst lasts while shots come under a second apart.
 const BURST_GAP = 0.18, HEAVY_GAP = 1;
 // Ejection port on the Thompson, in gun space (origin at the pistol grip, barrel +Z, right = -X).
 const EJECT_PORT = new THREE.Vector3(-0.028, 0.085, 0.07);
@@ -34,7 +34,7 @@ const DUST = [0.96, 0.88, 0.72], SMOKE = [1, 1, 1], DIRT = [0.62, 0.48, 0.33];
 const TOON_CASING = 1.4; // cartoon casings: this much bigger
 const BIG_BRASS = 1.55; // the brass drawn this much bigger than life (easy to see, cartoon-chunky)
 // Each gun's mark where its rounds go in: a glowing hole in its colour (fx/impacts.js glow).
-export const HIT_GLOW = { tommy: { c: [1, 0.45, 0.08], size: 0.11 }, pistol: { c: [0.2, 0.7, 1], size: 0.2 }, laser: { c: [0.35, 1, 0.4], size: 0.22 }, sniper: { c: [1, 0.6, 0.2], size: 0.15 } };
+export const HIT_GLOW = { tommy: { c: [1, 0.45, 0.08], size: 0.11 }, pistol: { c: [0.2, 0.7, 1], size: 0.2 }, sniper: { c: [1, 0.6, 0.2], size: 0.15 } };
 const LONG_BURST = 7; // shots: a burst this long leaves a curling wisp of smoke over the barrel
 const _ts = new THREE.Vector3();
 const SHORT_LEN = 0.45; // m: the bullets between two full streaks (GUN_STYLE.tracerEvery)
@@ -135,15 +135,14 @@ export class GunFx {
   }
 
   // A shot: from the muzzle (world) along dir, landing at `hit` (or null = sky).
-  // opts: casing / smoke false for the extra pellets of a shotgun shot; port: the gun's ejection port.
+  // opts: casing / smoke false for extra pellets of one shot; port: the gun's ejection port.
   // pellet: one buckshot pellet (no tracer, a small impact; the first one of a shot counts it,
   // makes the sound and the big cloud of smoke).
-  // plasma: the plasma pistol's shot, a thicker blue bolt and no casing; laser (with plasma): the laser gun's, drawn
-  // by weapons/laserfx.js (no streak here; the beam lands at once, its hot spot instead of a bullet's), its hits green. body: it lands on someone ('me': on you).
+  // plasma: the plasma pistol's shot, a thicker blue bolt and no casing. body: it lands on someone ('me': on you).
   // onLand(): called when the bullet gets there (the hit's reaction: fx/hits.js).
-  // gun: whose round it is ('tommy', 'pistol', 'laser'; by default from plasma / laser), for its own mark where it lands.
-  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, laser = false, body = false, onLand = null, gun = null, own = false } = {}) {
-    gun ??= laser ? 'laser' : plasma ? 'pistol' : 'tommy';
+  // gun: whose round it is ('tommy', 'pistol', ...; by default from plasma), for its own mark where it lands.
+  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, body = false, onLand = null, gun = null, own = false } = {}) {
+    gun ??= plasma ? 'pistol' : 'tommy';
     // (the barrel smoke after a burst is the player's own gun's: only their own shots count towards it, not
     // the soldiers' or other players' - those used to set the player's barrel smoking when they hadn't fired)
     if (own) {
@@ -162,7 +161,7 @@ export class GunFx {
     const white = gun === 'sniper'; // (every sniper round draws a long white streak)
     const short = !white && !pellet && !plasma && n % every !== 0;
     const seen = white || (!pellet && !short && (GUN_STYLE.tracerGuns ?? [gun]).includes(gun));
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: laser ? dist : 0.6, hit: hit ? hit.clone() : null, pellet, plasma: plasma && !laser ? true : plasma ? 'laser' : false, laser, body, onLand, short, seen, white, loud: !pellet || smoke, gun, thin: own && this.ads > 0.5 });
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, pellet, plasma, body, onLand, short, seen, white, loud: !pellet || smoke, gun, thin: own && this.ads > 0.5 });
     // Smoke: a puff or two popping out of the muzzle; buckshot: a bigger cloud of them. Your own shots while
     // aiming down the sight (this.ads, 0..1, set by the game) make far less, so it doesn't hide the target.
     if (own && this.ads > 0.5) {
@@ -174,7 +173,7 @@ export class GunFx {
     if (casing) this.eject(rifle, portAt);
   }
 
-  // A casing out of the ejection port, to the right, up and slightly back (a shotgun's pump or
+  // A casing out of the ejection port, to the right, up and slightly back (a pump or
   // bolt throws its spent shell: shell true).
   eject(rifle, portAt = EJECT_PORT, { shell = false } = {}) {
     rifle.updateMatrixWorld(true);
@@ -258,7 +257,7 @@ export class GunFx {
       const a = _v.copy(p).project(camera), b = _v2.copy(p).addScaledVector(dir, 0.5).project(camera);
       const ang = Math.atan2((b.y - a.y) * innerHeight, (b.x - a.x) * innerWidth);
       const out = p.clone().addScaledVector(dir, -0.12); // (on the near side, so the body doesn't hide it)
-      this.pops.spawn({ pos: out, size: 0.95, life: 0.16, tile: TILE.SPARK, rot: ang, pop: 0.35, hold: 0.5, color: plasma === 'laser' ? [0.45, 1, 0.5] : plasma ? [0.55, 0.85, 1] : [1, 1, 1] });
+      this.pops.spawn({ pos: out, size: 0.95, life: 0.16, tile: TILE.SPARK, rot: ang, pop: 0.35, hold: 0.5, color: plasma ? [0.55, 0.85, 1] : [1, 1, 1] });
       for (let i = 0; i < 2; i++) {
         const v = dir.clone().multiplyScalar(rand(2, 3.5)).add(new THREE.Vector3(rand(-1, 1), rand(0.3, 1.5), rand(-1, 1)));
         this.pops.spawn({ pos: out, vel: v, drag: 5, size: 0.16, life: 0.24, tile: TILE.TWINKLE, rot: rand(0, 1), pop: 0.3, hold: 0.4 });
@@ -268,7 +267,7 @@ export class GunFx {
   }
 
   _words(p, plasma) {
-    this.pops.spawn({ pos: p, size: 0.6, life: 0.26, tile: TILE.STAR, rot: rand(0, 6), spin: rand(-3, 3), pop: 0.25, hold: 0.4, color: plasma === 'laser' ? [0.45, 1, 0.5] : plasma ? [0.55, 0.85, 1] : [1, 1, 1] });
+    this.pops.spawn({ pos: p, size: 0.6, life: 0.26, tile: TILE.STAR, rot: rand(0, 6), spin: rand(-3, 3), pop: 0.25, hold: 0.4, color: plasma ? [0.55, 0.85, 1] : [1, 1, 1] });
     this.pops.spawn({ pos: p, size: 0.7, life: 0.2, tile: TILE.RING, pop: 0.5, hold: 0.55 });
     this.pops.spawn({
       pos: p.clone().add(new THREE.Vector3(rand(-0.15, 0.15), rand(0.25, 0.4), rand(-0.15, 0.15))), vel: new THREE.Vector3(0, 0.6, 0), drag: 3,
@@ -365,7 +364,7 @@ export class GunFx {
         t.landed = true;
         t.onLand?.();
         this._thin = !!t.thin; // (your own shot aimed down the sight: less dust where it lands)
-        if (t.hit && !(t.laser && !t.body)) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir, t.gun);
+        if (t.hit) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir, t.gun);
       }
       // The streak slides into the impact point, then is gone.
       if (t.traveled - (t.pellet ? 0 : t.short ? SHORT_LEN : t.white ? 7 : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);
@@ -373,7 +372,7 @@ export class GunFx {
     for (const t of this.tracers) {
       // Buckshot: only a thin blur out of the muzzle, for the first two frames.
       if (t.pellet && (t.drawn = (t.drawn || 0) + 1) > 2) continue;
-      if (t.laser || !t.seen) continue; // (weapons/laserfx.js draws the bolt; unseen rounds only land)
+      if (!t.seen) continue; // (unseen rounds only land)
       const reach = t.pellet ? Math.min(t.dist, PELLET_BLUR) : Math.min(t.traveled, t.dist);
       const head = _v.copy(t.start).addScaledVector(t.dir, reach);
       const tail = _v2.copy(t.start).addScaledVector(t.dir, t.pellet ? 0.4 : Math.min(t.dist, Math.max(0.5, t.traveled - (t.short ? SHORT_LEN : t.white ? 7 : TRACER_LEN))));

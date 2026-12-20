@@ -8,9 +8,9 @@
 // It only reads the game (vitals, hero, enemies, loot): hud.js still runs the old pieces it hides.
 import './hudPro.css';
 
-const ICON = { tommy: '/hud/tommy.png', pistol: '/hud/pistol.png', laser: '/hud/laser.png', shotgun: '/hud/shotgun.png', sniper: '/hud/sniper.png', rocket: '/hud/rocket.png', heal: '/hud/heal.png', grenade: '/hud/grenade.png', smoke: '/icons/red-smoke.svg' };
-const PORTRAIT = { cyborg: '/hud/portrait-cyborg.png', nini: '/hud/portrait-nini.png', sayan: '/hud/portrait-sayan.png' };
-const RARITY = { laser: '#f5b70a', tommy: '#a855f7', pistol: '#3b9bff' }; // guns on the minimap
+const ICON = { tommy: '/hud/tommy.png', pistol: '/hud/pistol.png', sniper: '/hud/sniper.png', rocket: '/hud/rocket.png', heal: '/hud/heal.png', grenade: '/hud/grenade.png', smoke: '/icons/red-smoke.svg' };
+const PORTRAIT = { cyborg: '/hud/portrait-cyborg.png' };
+const RARITY = { tommy: '#a855f7', pistol: '#3b9bff' }; // guns on the minimap
 const BLUE = '#5fd3ff', RED = '#ff5a4a';
 const TEAM_SIZE = { team3: 3, team5: 5 }; // boxes a side in the top bar
 const SPAN = 44; // m across the minimap
@@ -118,6 +118,14 @@ export function createHudPro(g) {
       if (r > R) { if (kind === 'box' || kind === 'gun') return; mx *= R / r; my *= R / r; } // (people stay on the rim)
       icon(S / 2 + mx, S / 2 + my, kind, col);
     };
+    // A battle royale's safe zone: the circle now (blue) and the next one (white, dashed).
+    const z = g.zone?.();
+    if (z) {
+      const ring = (x, zz, r, col, dash) => { const [rx, ra] = view(x, zz); cx.beginPath(); cx.setLineDash(dash); cx.strokeStyle = col; cx.lineWidth = 2; cx.arc(S / 2 + rx * k, S / 2 - ra * k, r * k, 0, Math.PI * 2); cx.stroke(); };
+      ring(z.nx, z.nz, z.nr, 'rgba(255,255,255,.85)', [5, 4]);
+      ring(z.x, z.z, z.r, '#3aa8ff', []);
+      cx.setLineDash([]);
+    }
     for (const b of g.lootBoxes()?.boxes ?? []) if (!b.opened) put(b.pos.x, b.pos.z, 'box', '#ffd23a');
     for (const it of g.gearDrops()?.items ?? []) if (it.ground && it.def.kind === 'gun') put(it.ground.position.x, it.ground.position.z, 'gun', RARITY[it.def.id] ?? '#fff');
     const team = teamMode();
@@ -144,16 +152,17 @@ export function createHudPro(g) {
       if (!hero) return;
       drawMap(hero.root.position);
       // top: players left, the clock (an online match's time left), a box per player
-      const enemies = g.enemies(), others = g.others(), team = teamMode();
+      const enemies = g.enemies(), others = g.others(), team = teamMode(), m = g.match();
       const meDead = !!ctl?.dead;
       // (a team match: as many boxes a side as the mode's team size, 3v3 or 5v5; on your own, you and up to 6 others)
       const size = team ? TEAM_SIZE[g.settings.mode] ?? null : null;
       const fit = (list, n) => (n ? [...list.slice(0, n), ...Array.from({ length: Math.max(0, n - list.length) }, () => ({ dead: false }))] : list);
-      const mine = fit([{ dead: meDead }, ...(team ? enemies.filter((e) => e.team === 'blue') : [])], size);
-      const foes = fit([...(team ? enemies.filter((e) => e.team !== 'blue') : enemies), ...others.map((o) => ({ dead: !o.alive }))], size).slice(0, size ?? 6);
+      // (a battle royale: no boxes, just how many are left)
+      const mine = m?.royale ? [] : fit([{ dead: meDead }, ...(team ? enemies.filter((e) => e.team === 'blue') : [])], size);
+      const foes = m?.royale ? [] : fit([...(team ? enemies.filter((e) => e.team !== 'blue') : enemies), ...others.map((o) => ({ dead: !o.alive }))], size).slice(0, size ?? 6);
       const alive = (meDead ? 0 : 1) + enemies.filter((e) => !e.dead).length + others.filter((o) => o.alive).length;
-      text('lb', out.lb, `${alive} PLAYER${alive === 1 ? '' : 'S'} LEFT`);
-      const left = g.match()?.left;
+      text('lb', out.lb, m?.label ?? `${alive} PLAYER${alive === 1 ? '' : 'S'} LEFT`);
+      const left = m?.left;
       text('t', out.t, left != null ? clock(Math.ceil(left / 1000)) : clock((performance.now() - t0) / 1000));
       set('tl', out.t, (e, x) => e.classList.toggle('low', x), left != null && left < 30000);
       const key = mine.map((m) => +!m.dead).join('') + '|' + foes.map((m) => +!m.dead).join('');
@@ -172,7 +181,7 @@ export function createHudPro(g) {
       out.gh.style.width = `${Math.min(100, H.ghost).toFixed(1)}%`;
       set('low', me, (e, x) => e.classList.toggle('low', x), hp <= 30);
       text('name', out.name, (g.settings.name || 'You').toUpperCase());
-      set('fp', out.fp, (e, x) => { e.src = x; }, PORTRAIT[g.settings.character] ?? PORTRAIT.cyborg);
+      set('fp', out.fp, (e, x) => { e.src = x; }, g.portrait?.() ?? PORTRAIT.cyborg);
       // ammo over the gun's outline
       const gun = hero.rifle?.userData.gun, armed = hero.armed && !hero.holstered && !hero.rifleGone;
       set('armed', out.ammo, (e, x) => { e.style.visibility = x ? 'visible' : 'hidden'; }, !!armed);
