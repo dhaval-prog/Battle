@@ -106,7 +106,7 @@ function rockBlock(sx, sy, sz, at, yaw, seed, opt = {}, per = 5) {
   const geo = weld(new THREE.BoxGeometry(sx * 2, sy * 2, sz * 2, seg(sx), seg(sy), seg(sz)));
   const p = geo.attributes.position, lim = new THREE.Vector3(sx - rr, sy - rr, sz - rr), nlim = lim.clone().negate();
   const v = new THREE.Vector3(), inn = new THREE.Vector3(), dir = new THREE.Vector3(), w = new THREE.Vector3();
-  const lump = opt.lump ?? 0.5, crack = opt.crack ?? 0.25, fine = per > 2 ? 0.16 : 0;
+  const lump = opt.lump ?? 0.5, crack = opt.crack ?? 0.25, fine = per > 1.5 ? 0.16 : 0;
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
     inn.copy(v).clamp(nlim, lim); dir.subVectors(v, inn);
@@ -258,7 +258,7 @@ function heightGrid(height, reach, n) {
 // alpha) rather than stopping in a ragged line (drawn only: too low to trip on). `stretch` and `yaw` draw it out
 // one way: a drift the wind has blown up against something.
 function drift(R, H, seed, at, stretch = 1, yaw = 0) {
-  const n = 96, geo = new THREE.PlaneGeometry(R * 2, R * 2, n, n);
+  const n = 52, geo = new THREE.PlaneGeometry(R * 2, R * 2, n, n);
   geo.rotateX(-Math.PI / 2);
   const p = geo.attributes.position, alpha = new Float32Array(p.count);
   for (let i = 0; i < p.count; i++) {
@@ -292,7 +292,7 @@ const pineTint = (seed) => new THREE.Color(PINE_GREENS[Math.floor(hs(seed, 1, 2)
 function pine(H, seed, at, out, white = false) {
   const tint = white ? new THREE.Color(1, 1, 1) : pineTint(seed);
   const layer = (r, h, s, y, rot, color) => {
-    const g = new THREE.ConeGeometry(r, h, 30, 4, true), p = g.attributes.position;
+    const g = new THREE.ConeGeometry(r, h, 18, 3, true), p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), yy = p.getY(i), z = p.getZ(i), a = Math.atan2(z, x), t = (yy + h / 2) / h;
       // tufts: the rim scalloped into points, each drooping at its tip
@@ -351,8 +351,9 @@ function iceTexture(seed = 3) {
 // Built in a few steps with a breath between them (`breathe`): the page (the character screen) keeps moving
 // while it's made. Resolves to the mountains' handle.
 export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'high', texture, scenery = null }) {
-  const per = quality === 'low' ? 2.2 : quality === 'medium' ? 3 : 3.5; // (the rock's corners per metre)
-  const grid = quality === 'low' ? 150 : quality === 'medium' ? 200 : 260; // (the peak's)
+  // (Kept low: the mountains are mostly seen from afar, and the noise and the rock picture carry the detail.)
+  const per = quality === 'low' ? 1.6 : quality === 'medium' ? 2.1 : 2.4; // (the rock's corners per metre)
+  const grid = quality === 'low' ? 100 : quality === 'medium' ? 130 : 160; // (the peak's)
   const tex = texture ?? new THREE.TextureLoader().load('/textures/rock.jpg');
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.NoColorSpace;
   const rockMat = rockMaterial(tex);
@@ -439,7 +440,7 @@ export async function buildSnowPeaks({ scene, solids, at, floorAt, quality = 'hi
     const W = SD.W * (u > 0.7 ? THREE.MathUtils.lerp(1, 0.55, sst(0.7, 1, u)) : 1), h = saddleCrest(Math.min(1, Math.max(0, u))) * sst(W, W * 0.25, Math.abs(v)) * sst(-0.15, 0.05, u) * sst(1.08, 0.98, u);
     return h + (fbm(x * 0.7 + 3, 1, z * 0.7) - 0.5) * 0.25 * Math.min(1, h) - 0.02;
   }
-  const sad = snowAndRock(heightGrid(saddleH, sReach, quality === 'low' ? 70 : 110), V(cx + SM.x, cy, cz + SM.z), { snowT: 0.12, deep: 0.1, rock: 0x7c7570, rockD: 0x3a3532, crackK: 0.5 });
+  const sad = snowAndRock(heightGrid(saddleH, sReach, quality === 'low' ? 50 : 70), V(cx + SM.x, cy, cz + SM.z), { snowT: 0.12, deep: 0.1, rock: 0x7c7570, rockD: 0x3a3532, crackK: 0.5 });
   sad.translate(cx + SM.x, cy, cz + SM.z); drawn.push(sad);
   const sadHit = heightGrid(saddleH, sReach, 56); sadHit.translate(cx + SM.x, cy, cz + SM.z); hit.push(sadHit);
   const inSaddle = (x, z) => saddleH(x - SM.x, z - SM.z) > 0.05; // (x, z from the cliff's middle)

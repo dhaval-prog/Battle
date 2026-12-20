@@ -22,7 +22,7 @@ export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));
 // anyone online who has one on, but none lie about).
 export const ON_GROUND = [];
 // The guns can lie on the ground too (the one in the hands is put down to make room for another).
-export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Pistol', size: 0.36 },
+export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Slime Gun', size: 0.76 },
   // (built in code: world/newGuns.js)
   sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
   rocket: { id: 'rocket', kind: 'gun', name: 'Rocket Launcher', size: 1.1 } };

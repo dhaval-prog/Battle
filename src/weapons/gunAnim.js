@@ -1,8 +1,8 @@
 // The gun in the player's hands, animated on its own (on top of what the body's clips do with the hands):
 //  - Reloads, each gun its own, timed to the reload clip (p: how far through it, 0..1), each step with its sound:
 //    the Thompson's drum pulled out and dropped (it falls and clunks on the floor), a new one pushed up and
-//    snapped in, then the bolt pulled back and let go; the pistol's spent cell dropping out of the butt with the
-//    slide locked back, a new one clicked in, the slide let forward with a rising whine.
+//    snapped in, then the bolt pulled back and let go; the slime gun's tank pulled off, taken to the hip and locked
+//    back in, the dials turned with a rising whine (its own clip moves the tank: player/character.js SLIME).
 //  - Each shot: the bolt (the Thompson's knob) or the slide (the pistol's) snapping back and forward.
 //  - Inspect (I, or a double tap of 1 / 2): the gun turned in the hand to show it off: one side, up, the other.
 //  - Draw: the gun swung up into the hands when it's picked up or changed to.
@@ -18,8 +18,8 @@ export const RELOAD_STEPS = {
     { p: 0.68, s: 'rackBack', v: 0.75 }, { p: 0.78, s: 'rackFwd', v: 0.8, jolt: 0.6 },
   ],
   pistol: [
-    { p: 0.1, s: 'slideBack', v: 0.6 }, { p: 0.18, s: 'cellOut', v: 0.6 }, { p: 0.26, drop: 'cell' }, { p: 0.56, s: 'cellIn', v: 0.8, jolt: 0.8 },
-    { p: 0.72, s: 'rackFwd', v: 0.7, rate: 1.35, jolt: 0.5 }, { p: 0.76, s: 'powerUp', v: 0.35, rate: 1.4 },
+    { p: 0.17, s: 'cellOut', v: 0.6, rate: 0.85 }, { p: 0.34, s: 'gear', v: 0.3, rate: 1.2 }, { p: 0.6, s: 'cellIn', v: 0.8, jolt: 0.5 },
+    { p: 0.66, s: 'rackFwd', v: 0.5, rate: 1.5 }, { p: 0.7, s: 'powerUp', v: 0.35, rate: 1.4 },
   ],
   // The sniper rifle: the bolt up and back, the magazine out and in, the bolt home.
   sniper: [
@@ -80,7 +80,7 @@ export class GunAnim {
       P.pos.y += -0.012 * j; P.rot.multiply(_q.setFromEuler(_e.set(0.06 * j, 0, -0.04 * j)));
     }
     // Reloading: the gun tipped a little so the side being worked on shows.
-    if (this.reload) {
+    if (this.reload && kind !== 'pistol') { // (the slime gun's own clip moves it)
       const k = bump(this.reload.p, 0.04, 0.3, 0.95);
       P.rot.multiply(_q.setFromEuler(_e.set(0.12 * k, 0, -0.35 * k)));
     }

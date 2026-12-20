@@ -56,7 +56,7 @@ function paint() {
   at(TILE.STAR, () => { burst(9, 46, 112, 0.2, '#ff8a00'); burst(9, 30, 70, 0.55, '#ffe14d', 8); g.beginPath(); g.arc(0, 0, 24, 0, Math.PI * 2); g.fillStyle = '#fffbe0'; g.fill(); });
   at(TILE.POW, () => word('POW!', '#ffffff', -0.16));
   at(TILE.BAM, () => word('BAM!', '#ffffff', 0.12));
-  at(TILE.ZAP, () => { burst(12, 74, 112, 0.13, '#1e88ff'); burst(12, 58, 90, 0.4, '#8fe3ff', 8); g.rotate(-0.1); g.font = '900 64px "Arial Black", Impact, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 14; g.strokeStyle = INK; g.strokeText('ZAP!', 0, 4); g.fillStyle = '#ffffff'; g.fillText('ZAP!', 0, 4); });
+  at(TILE.ZAP, () => { burst(12, 74, 112, 0.13, '#4fd11a'); burst(12, 58, 90, 0.4, '#c8ff8a', 8); g.rotate(-0.1); g.font = '900 64px "Arial Black", Impact, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 14; g.strokeStyle = INK; g.strokeText('SPLAT!', 0, 4); g.fillStyle = '#ffffff'; g.fillText('SPLAT!', 0, 4); });
   at(TILE.TWINKLE, () => { burst(4, 22, 110, 0, '#ffffff', 9); });
   at(TILE.RING, () => { g.lineWidth = 34; g.strokeStyle = INK; g.beginPath(); g.arc(0, 0, 92, 0, Math.PI * 2); g.stroke(); g.lineWidth = 16; g.strokeStyle = '#ffffff'; g.stroke(); });
   // A bullet seen end-on: a white ball (tinted yellow or blue) with an ink outline and a glint.
