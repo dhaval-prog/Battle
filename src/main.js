@@ -27,7 +27,7 @@ import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
-import { Character } from './player/character.js';
+import { Character, setSlimeClips } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
@@ -35,7 +35,7 @@ import { flashLights } from './fx/flashlights.js';
 import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing, botLineup, canSee, ROUNDS, roundTimeout, matchResult, ROYALE, ROYALE_NAMES, zoneAt, zoneCircles, royaleStanding } from './ai/teams.js';
 import { TACTICS, planSquad } from './ai/tactics.js';
 import { NavGrid, solidsSampler } from './ai/navgrid.js';
-import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices, deinterleaveGeometry, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { capTextures, freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
@@ -619,6 +619,73 @@ const ascenders = [];
 // floor, in game metres, from the model once it's loaded. Loot, the soldiers' homes and where they come down
 // keep clear of them (roomFree), so nothing ends up inside a sofa.
 const FURNITURE = /^(sofa_back|sofa_left|tv_)/;
+// The meshes under `group` that pass `test`, merged into one mesh for each material (in the group's own space).
+// The pieces must be plain (one material, not skinned, not see-through); each mesh takes the first piece's name
+// (with _merged), shadows and userData.
+function mergeByMaterial(group, test = () => true) {
+  group.updateMatrixWorld(true);
+  const inv = group.matrixWorld.clone().invert(), sets = new Map();
+  group.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material) || o.material.transparent || o.userData.outline || !test(o)) return;
+    const key = [o.material.uuid, Object.keys(o.geometry.attributes).sort().join(), !!o.geometry.index, o.castShadow, o.receiveShadow, o.visible].join('|');
+    (sets.get(key) ?? sets.set(key, []).get(key)).push(o);
+  });
+  const plain = (o) => { // (a copy in float numbers, in the group's space: quantized ones can't hold it)
+    const g = new THREE.BufferGeometry();
+    for (const [k, a] of Object.entries(o.geometry.attributes)) {
+      const f = new Float32Array(a.count * a.itemSize);
+      for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) f[i * a.itemSize + c] = a.getComponent(i, c);
+      g.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize));
+    }
+    if (o.geometry.index) g.setIndex(Array.from(o.geometry.index.array));
+    g.applyMatrix4(inv.clone().multiply(o.matrixWorld));
+    return g;
+  };
+  for (const list of sets.values()) {
+    if (list.length < 2) continue;
+    const merged = mergeGeometries(list.map(plain), false);
+    if (!merged) continue;
+    const one = new THREE.Mesh(merged, list[0].material);
+    one.name = list[0].name + '_merged';
+    one.castShadow = list[0].castShadow; one.receiveShadow = list[0].receiveShadow; one.userData = { ...list[0].userData };
+    group.add(one);
+    for (const o of list) o.removeFromParent();
+  }
+}
+const NO_OUTLINE = /^(sofa_|tv_unit_)/; // (furniture drawn without the dark outline: see the room's load)
+// A stand-in that only throws a shadow: the triangles of `src` (a mesh of plain boxes) whose middles are inside
+// any of `boxes` (world space), in world space. Drawn into the shadow map, never seen (no colour, no depth).
+function shadowProxy(src, boxes) {
+  if (!boxes.length) return null;
+  src.updateMatrixWorld(true);
+  const g = src.geometry, P = g.attributes.position, idx = g.index, n = idx ? idx.count : P.count, out = [];
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), mid = new THREE.Vector3();
+  const big = boxes.map((x) => x.clone().expandByScalar(0.05));
+  // Box by box (12 triangles each, in order), each shrunk a little inside the piece's real surface, so the
+  // stand-in never shades the piece's own top (a cushion lying inside a box would go dark).
+  const at = (k) => (idx ? idx.getX(k) : k), bx = new THREE.Box3(), ctr = new THREE.Vector3(), half = new THREE.Vector3(), k3 = new THREE.Vector3();
+  const vs = [a, b, c];
+  for (let i = 0; i + 36 <= n; i += 36) {
+    bx.makeEmpty();
+    for (let j = 0; j < 36; j++) bx.expandByPoint(a.fromBufferAttribute(P, at(i + j)).applyMatrix4(src.matrixWorld));
+    if (!big.some((x) => x.containsPoint(bx.getCenter(mid)))) continue;
+    bx.getCenter(ctr); bx.getSize(half).multiplyScalar(0.5);
+    k3.set(...['x', 'y', 'z'].map((q) => (half[q] > 1e-4 ? Math.max(0.5, (half[q] - Math.min(0.4, half[q] * 0.25)) / half[q]) : 1)));
+    for (let j = 0; j < 36; j += 3) {
+      for (let v = 0; v < 3; v++) vs[v].fromBufferAttribute(P, at(i + j + v)).applyMatrix4(src.matrixWorld).sub(ctr).multiply(k3).add(ctr);
+      out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    }
+  }
+  if (!out.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+  mesh.name = 'sofa_shadow';
+  mesh.castShadow = true; mesh.receiveShadow = false;
+  mesh.userData = { ghost: true, noAO: true, outline: true }; // (outline: left alone by the looks, like an outline shell)
+  return mesh;
+}
 const furniture = [];
 // Furniture between the camera and the player fades (screen-door: every pixel of a 4x4 pattern above the fade
 // is dropped) rather than pushing the camera in: the camera keeps its place, so the view doesn't jump about
@@ -982,8 +1049,9 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   // the fades are made: an outline fades with its piece).
   toonify(m, { skip: (o) => o === collideMesh }); // (the collision boxes keep their own, never-drawn material)
   await breathe();
+  // (Not round the sofas and the TV unit: their meshes are big, and an outline draws each one a second time.)
   const outlined = [];
-  m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
+  m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !NO_OUTLINE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
   for (const o of outlined) outlineShell(o);
   const boxes = new Map();
   m.traverse((o) => {
@@ -992,6 +1060,12 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   });
   roomFurniture.push(...boxes.values());
   makeFades(m, boxes);
+  // The sofas' shadows: thrown by their plain collision boxes (a few hundred triangles) instead of their fine
+  // meshes (tens of thousands, drawn again into the shadow map each frame).
+  if (collideMesh) {
+    const shadow = shadowProxy(collideMesh, [...boxes].filter(([k]) => /^sofa/.test(k)).map(([, b]) => b));
+    if (shadow) { scene.add(shadow); m.traverse((o) => { if (o.isMesh && /^sofa_/.test(o.name)) o.castShadow = false; }); }
+  }
   await breathe();
   // The shipping containers on the floor (world/container.js): the one in the front right corner and three in
   // the forest (world/roomForest.js FOREST_CONTAINERS, where no tree grows): solid, kept clear of.
@@ -1014,6 +1088,9 @@ mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
   // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
   decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale });
   for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
+  // The floor's tiles, the play mat's panels and hinges and the curtains' rings: each kind one mesh (a draw
+  // each, not one per piece; once their looks are on: world/decor.js).
+  for (const n of ['tile_floor', 'play_mat', 'curtains']) { const g = m.getObjectByName(n); if (g) mergeByMaterial(g, (o) => n !== 'curtains' || /_ring_|_rod$/.test(o.name)); }
   scene.add(m);
   solids.add(m);
   // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
@@ -1095,7 +1172,7 @@ Promise.all([
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
   // A 4x scope (switch with the sight button or V). (The injector for healing is built in code: world/injector.js.)
   loader.loadAsync('/models/scope4x.glb').then((g) => g.scene.getObjectByName('scope4x') || g.scene).catch(() => null), Promise.resolve(null),
-  // The second gun, the plasma pistol (put away until you change to it).
+  // The second gun, the slime gun (still 'pistol' in the code; put away until you change to it).
   loader.loadAsync('/models/pistol.glb').then((g) => g.scene.getObjectByName('pistol') || g.scene).catch(() => null),
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
@@ -1114,8 +1191,11 @@ Promise.all([
   loader.loadAsync('/models/climb.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/zip.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
-]).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips]) => {
+  // The slime gun's own clips (tools/pack-slime-anims.mjs): aim, fire, rapid fire, charged shot, reload.
+  loader.loadAsync('/models/slime-anims.glb').catch(() => null),
+]).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, slimeAnims]) => {
   joinVertices(body.scene);
+  if (slimeAnims) setSlimeClips(slimeAnims);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
@@ -3679,7 +3759,7 @@ function placeCamera() {
   if (ads > 0.3) drawSight(S);
   sightBlurEl.style.setProperty('--x', `${dotX}px`);
   sightBlurEl.style.setProperty('--y', `${dotY}px`);
-  sightEl.style.setProperty('--dot', S.kind === 'dot' ? '#3fa9ff' : DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red); // (the pistol's dot: its bolts' colour)
+  sightEl.style.setProperty('--dot', S.kind === 'dot' ? '#7dff2a' : DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red); // (the slime gun's dot: its blobs' colour)
   { const lbl = S.zoom >= 1.9 ? `${Math.round(S.zoom)}×` : '1×'; if (sightBtnTxt && sightBtnTxt.textContent !== lbl) sightBtnTxt.textContent = lbl; }
   // Low ammo shows right under the dot, so you never look away from the sight.
   const m = vitals.mag;
@@ -3989,7 +4069,7 @@ const GUNS = {
   // Rocket launcher: a slow rocket with a smoke trail that goes off on whatever it meets (as a grenade does).
   rocket: { interval: GUN.rocket.interval, climb: 3, kick: 1.5, sound: 'rocket', rate: 1, volume: 1, low: 0, damage: 0, flies: 'rocket', shake: 0.025, punch: 3, buzz: 45 },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher' };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Slime Gun', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher' };
 // Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
 const afterShot = [];
 const after = (sec, fn) => afterShot.push([sec, fn]);

@@ -1,16 +1,15 @@
 // The moving parts of the guns in the player's hands, for the reloads and the recoil (weapons/gunAnim.js).
-// The Thompson and the pistol are each one mesh: the parts are cut out of a copy of it (every triangle inside a
+// The Thompson is one mesh: the parts are cut out of a copy of it (every triangle inside a
 // box, in the mesh's own space), so they can move on their own while the rest stays put:
 //  - Thompson: the drum (comes out and goes back in) and the cocking knob on top (the bolt: back and forward
 //    with each shot, and pulled at the end of a reload).
-//  - Pistol: the top of the body (the slide: back with each shot, locked back while it's empty) and the energy
-//    cell in the butt (drops out, a new one in).
+// (The slime gun, still 'pistol' in the code, has none here: its own clips move its tank, trigger and dials,
+// player/character.js SLIME.)
 import * as THREE from 'three';
 
 // Boxes in the mesh's own space (x across, y up, z along the barrel; the meshes are stored -1..1).
 const CUTS = {
   tommy: { mesh: 'tommy-mesh', parts: { mag: { y: [-9, 0.1], z: [-0.152, -0.033] }, bolt: { y: [0.17, 9], z: [-0.37, -0.3] } } },
-  pistol: { mesh: 'pistol-mesh', parts: { slide: { y: [0.3, 9], z: [-0.64, 9] }, cell: { y: [-9, -0.27], z: [-1.2, -0.58] } } },
 };
 
 function cut(mesh, parts) {

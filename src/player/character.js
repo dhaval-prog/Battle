@@ -240,6 +240,28 @@ const _bq = new THREE.Vector3(), _bx = new THREE.Vector3(), _by = new THREE.Vect
 let _dropMat = null, _dropGeo = null;
 const _bm = new THREE.Matrix4(), _qi = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion(), _qd = new THREE.Quaternion(), _qe = new THREE.Quaternion();
 const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
+
+// The slime gun's own clips (public/models/slime-anims.glb, tools/pack-slime-anims.mjs: made on the Cyborg's own
+// rig with the gun in his right hand, turned onto the game's skeleton): held with the right hand on the grip and
+// the robot (left) hand on the slime tank. While the slime gun is in the hands they move the upper body: aim
+// (aiming), idle / walk / run (held ready, not aiming: in step with the legs' clip), fire (one blob), rapid (shot after shot), charged (a charged shot) and reload (the tank pulled
+// off, taken to the hip and locked back in). Each also moves the gun's own parts (the tank, the trigger, the
+// dials), and the gun sits in the hand where the clips hold it (hold).
+let SLIME = null;
+export function setSlimeClips(gltf) {
+  const hold = gltf.scene.getObjectByName('slime_hold');
+  const clips = {};
+  for (const c of gltf.animations) {
+    const body = c.tracks.filter((t) => /^mixamorig1(Hips|.*(Spine|Neck|Head|Shoulder|Arm|Hand)[^.]*)\.quaternion$/.test(t.name));
+    const gun = c.tracks.filter((t) => !t.name.startsWith('mixamorig1'));
+    clips[c.name] = { body: new THREE.AnimationClip(c.name + '_body', c.duration, body), gun: new THREE.AnimationClip(c.name + '_gun', c.duration, gun), dur: c.duration };
+  }
+  SLIME = { clips, hold: hold && { pos: hold.position.clone(), quat: hold.quaternion.clone() } };
+}
+const SLIME_KINDS = ['slime_idle', 'slime_walk', 'slime_run', 'slime_aim', 'slime_fire', 'slime_rapid', 'slime_charged', 'slime_reload'];
+const SLIME_OFF = /^(rope_hang|hang_push|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
+const SLIME_FIRE = { rate: 1.6, rapidGap: 0.45, rapidHold: 0.35 }; // the fire clip sped up; shots this close: rapid fire, held this long after
+
 const _e1 = new THREE.Euler();
 
 const _cu = new THREE.Vector3();
@@ -746,6 +768,7 @@ export class Character {
     this._updateArmsRun(dt);
     this._updateJumpGun(dt);
     this._updateUpper(dt);
+    this._updateSlime(dt);
     if (!lite) this._fixLegs(dt);
     this._skyBody(dt);
     const w = this.aimW, t = this.aimTarget;
@@ -767,7 +790,8 @@ export class Character {
 
     this.model.updateMatrixWorld(true);
     if (this.aimDir && this.rifleHand === 'right') {
-      this._aimUpperBody(this.aimDir, w.yaw, w.pitch);
+      const ready = (this._slimeW ?? 0) * (this._slime?.ready ?? 0); // (the slime gun held low and ready: its clip's own angle kept)
+      this._aimUpperBody(this.aimDir, w.yaw, w.pitch * (1 - ready));
       this._lookHead(this.aimDir, w.head);
     }
     // Moving forward at an angle the hips turn into it: the spine turns 85% of it back, so the chest
@@ -802,7 +826,7 @@ export class Character {
     }
     this._applyRecoil(dt);
     this._holdPistol(dt);
-    const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)); // (an inspect or a draw: the left hand lets go)
+    const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)) * (1 - (this._slimeW ?? 0)); // (an inspect or a draw: the left hand lets go; the slime gun's clips hold it themselves)
     if (ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(ik); if (!lite) this._curlLeft(ik); }
     heldPose(this, dt); // (the launcher on the shoulder: weapons/heldPose.js)
     this._updateInject(dt);
@@ -1305,7 +1329,7 @@ export class Character {
     this.recoil *= Math.exp(-GUN_KICK.settle * dt);
     const r = this.recoil * this.recoilScale, K = GUN_KICK;
     const s = this.rifle.scale.x;
-    const home = this._rifleHome, gp = this.gunPose;
+    const home = this._homeNow(), gp = this.gunPose;
     _v1.set(0, K.up * r, -K.back * r);
     const vib = this.vibrate ?? 0;
     if (vib > 0) { const t = performance.now() * 0.001; _v1.x += Math.sin(t * 97) * K.buzz * vib; _v1.y += Math.sin(t * 131 + 1) * K.buzz * vib; _v1.z += Math.sin(t * 83 + 2) * K.buzz * 0.6 * vib; }
@@ -1364,7 +1388,7 @@ export class Character {
   _holdPistol(dt) {
     const want = this.rifle.userData.gun === 'pistol' && this.rifleHand === 'right' && !this._hol && !this.prone && !this.rollPose ? 1 : 0; // (lying down or rolling: as the clip holds it)
     this._hold = damp(this._hold, want, 10, dt);
-    const w = this._hold * this.aimW.ik;
+    const w = this._hold * this.aimW.ik * (1 - (this._slimeW ?? 0)); // (not while the slime gun's own clips hold it)
     if (w < 0.01 || !this.bones.RightArm) return;
     const spine = this.bones.Spine2, R = this.bones.RightArm, hand = this.bones.RightHand;
     spine.updateMatrixWorld(true);
@@ -1484,6 +1508,81 @@ export class Character {
     this._flashI = GUN_STYLE.softLight ? 3 : 11; // (soft: a weaker light that doesn't light the shooter up)
     this.recoil = Math.min(1.4, this.recoil + 1);
     this._kickSide = Math.random() * 2 - 1; // (each shot twists it a little its own way)
+    if (this.rifle?.userData.gun === 'pistol') this._slimeShot();
+  }
+
+  // ---- the slime gun's own clips (SLIME) ----
+  // Where the gun sits in the right hand now: its usual place, eased to where the slime gun's clips hold it.
+  _homeNow() {
+    const w = this._slimeW ?? 0, h = this._rifleHome;
+    if (w < 0.001 || !SLIME?.hold) return h;
+    const o = (this._homeMix ??= { pos: new THREE.Vector3(), quat: new THREE.Quaternion() });
+    o.pos.lerpVectors(h.pos, SLIME.hold.pos, w);
+    o.quat.slerpQuaternions(h.quat, SLIME.hold.quat, w);
+    return o;
+  }
+  // A shot: the fire clip from its start, or (shots coming fast) rapid fire, kept up while they keep coming.
+  _slimeShot() {
+    const S = this._slime;
+    if (!S) return;
+    const now = S.clock;
+    if (now - (S.lastShot ?? -9) < SLIME_FIRE.rapidGap) S.rapidUntil = now + SLIME_FIRE.rapidHold;
+    else { S.t.slime_fire = 0; S.firing = true; }
+    S.lastShot = now;
+  }
+  // A charged shot (the slime gun's Charged_Shot clip): main.js may call it for a shot held and let go.
+  slimeCharged() { if (this._slime) { this._slime.chargeT = 0; this._slime.charging = true; } }
+  _updateSlime(dt) {
+    const on = !!SLIME && this.rifle?.userData.gun === 'pistol' && this.rifleHand === 'right' && !this._hol && !this.rifleGone && !this._rifleHidden
+      && !this.prone && !this.rollPose && !this.climbPose && !(this.skyPose >= 1) && !this._band && !SLIME_OFF.test(this.currentName ?? '');
+    this._slimeW = damp(this._slimeW ?? 0, on ? 1 : 0, 10, dt);
+    if (this._slimeW < 0.005) { this._slimeW = 0; return; }
+    let S = this._slime;
+    if (!S) {
+      S = this._slime = { clock: 0, mixer: new THREE.AnimationMixer(this.model), a: {}, t: {}, wt: {}, saved: null, bones: null };
+      for (const k of SLIME_KINDS) if (SLIME.clips[k]) { S.a[k] = S.mixer.clipAction(SLIME.clips[k].body); S.a[k].play(); S.t[k] = 0; S.wt[k] = 0; }
+      S.bones = [...new Set(SLIME.clips.slime_aim.body.tracks.map((t) => this.model.getObjectByName(t.name.split('.')[0])).filter(Boolean))];
+      S.saved = S.bones.map(() => new THREE.Quaternion());
+    }
+    // Which clip, and where in it: a reload follows the reload being played (its progress), a shot plays the
+    // fire clip once (rapid fire loops while the shots keep coming), else aim.
+    const now = (S.clock += dt), up = this.upper;
+    const reloading = up && /reload/.test(up.action.getClip().name) && !up.ending;
+    // Not aiming or shooting: held ready, standing, walking or running (in step with the legs' own clip).
+    const n = this.currentName ?? '', leg = this.current;
+    const gait = /^(run|sprint)_/.test(n) ? 'slime_run' : /^walk/.test(n) ? 'slime_walk' : 'slime_idle';
+    let want = this.headTravelTarget > 0.5 && SLIME.clips[gait] ? gait : 'slime_aim';
+    for (const g of ['slime_walk', 'slime_run']) if (S.a[g]) {
+      const ph = leg && gait === g ? leg.time / leg.getClip().duration : (S.t[g] + dt) / SLIME.clips[g].dur;
+      S.t[g] = (ph % 1) * SLIME.clips[g].dur;
+    }
+    if (S.a.slime_idle) S.t.slime_idle = (S.t.slime_idle + dt) % SLIME.clips.slime_idle.dur;
+    if (reloading) { want = 'slime_reload'; S.t.slime_reload = Math.min(1, up.action.time / up.action.getClip().duration) * SLIME.clips.slime_reload.dur; }
+    else if (now < (S.rapidUntil ?? 0)) { want = 'slime_rapid'; S.t.slime_rapid = (S.t.slime_rapid + dt) % SLIME.clips.slime_rapid.dur; }
+    else if (S.charging) { want = 'slime_charged'; S.t.slime_charged += dt; if (S.t.slime_charged >= SLIME.clips.slime_charged.dur) { S.charging = false; S.t.slime_charged = 0; } }
+    else if (S.firing) { want = 'slime_fire'; S.t.slime_fire += dt * SLIME_FIRE.rate; if (S.t.slime_fire >= SLIME.clips.slime_fire.dur) { S.firing = false; S.t.slime_fire = 0; } }
+    S.t.slime_aim = (S.t.slime_aim + dt) % SLIME.clips.slime_aim.dur;
+    if (want !== 'slime_rapid') S.t.slime_rapid = 0;
+    let total = 0;
+    for (const k in S.a) { S.wt[k] = damp(S.wt[k], k === want ? 1 : 0, want === 'slime_fire' || k === 'slime_fire' ? 30 : 12, dt); total += S.wt[k]; }
+    for (const k in S.a) { S.a[k].time = S.t[k]; S.a[k].setEffectiveWeight(total > 0 ? S.wt[k] / total : 0); }
+    S.want = want;
+    S.ready = total > 0 ? ((S.wt.slime_idle ?? 0) + (S.wt.slime_walk ?? 0) + (S.wt.slime_run ?? 0)) / total : 0;
+    // The body: over what the other clips posed, by the weight (as _updateJumpGun).
+    const w = this._slimeW * (up && !reloading ? 1 - up.w : 1), hips = this.bones.Hips, spine = this.bones.Spine;
+    for (let i = 0; i < S.bones.length; i++) S.saved[i].copy(S.bones[i].quaternion);
+    _hipsLegs.copy(hips.quaternion);
+    S.mixer.update(0);
+    if (spine) spine.quaternion.premultiply(hips.quaternion).premultiply(_upQ.copy(_hipsLegs).invert());
+    hips.quaternion.copy(_hipsLegs);
+    for (let i = 0; i < S.bones.length; i++) { const q = S.bones[i].quaternion; _upQ.copy(q); q.copy(S.saved[i]).slerp(_upQ, w); }
+    // The gun's own parts, on the gun in the hands (its own mixer, made again if the gun changes).
+    if (S.gunObj !== this.rifle) {
+      S.gunObj = this.rifle; S.gunMixer = new THREE.AnimationMixer(this.rifle); S.ga = {};
+      for (const k in S.a) { S.ga[k] = S.gunMixer.clipAction(SLIME.clips[k].gun); S.ga[k].play(); }
+    }
+    for (const k in S.ga) { S.ga[k].time = S.t[k]; S.ga[k].setEffectiveWeight(total > 0 ? S.wt[k] / total : 0); }
+    S.gunMixer.update(0);
   }
 
   // Mixamo characters come without a gun. Put the rifle in the right hand,
