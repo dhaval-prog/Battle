@@ -21,15 +21,6 @@ const PRONE_IN := 1.8 # s: crouch_to_prone (and back up, played backwards)
 # `dive` up to the hands touching down, then at `rate`; how far it carries you (m).
 const ROLL_HANDS := 0.78
 const ROLLS := {"stand": {"from": 0.05, "to": 1.75, "dive": 1.45, "rate": 1.25, "dist": 4.2}, "crouch": {"from": 0.5, "to": 1.5, "dive": 1.0, "rate": 1.05, "dist": 1.9}}
-# The jetpack (controller.js JET): lift over gravity, the fastest climb, Jump held this long before it thrusts,
-# the tank (s), the highest above the ground, the glide down with an empty tank, the speed through the air.
-const JET_LIFT := 13.0
-const JET_UP := 7.0
-const JET_DELAY := 0.18
-const JET_TANK := 5.0
-const JET_CEILING := 45.0
-const JET_GLIDE := 4.0
-const JET_FLY := 6.5
 # The ascenders and the zip-line (controller.js ASCEND, ZIP): the hands above the feet, hanging behind the cable;
 # up (m/s, gathering at acc), down; the swing off onto the platform and back onto the cable (s); the zip-line's
 # jump up to it, speed gathering down it to max, braking to come in at min.
@@ -65,10 +56,6 @@ var healing := 0.0 # (s left of a med inject going in)
 var thr: Throwables
 var prone := false
 var mv := {} # (a scripted move: a roll, lying down or getting up, an ascender, the zip-line; {} when none)
-var jetpack := false
-var fuel := 1.0
-var jet_t := 0.0
-var thrust := 0.0
 var in_jump_held := false
 var in_roll := false
 var ride_cool := 0.0
@@ -196,9 +183,6 @@ func pick(id: String) -> String:
 			spare_scope = 0
 		return put
 	var T: Dictionary = Loot.THINGS[id]
-	if T.has("wear"):
-		put_on_jetpack()
-		return ""
 	if T.has("give"):
 		set(T.give, get(T.give) + T.n)
 		return ""
@@ -320,17 +304,9 @@ func _physics_process(dt: float) -> void:
 		if in_jump:
 			velocity.y = JUMP
 			crouch = false
-		jet_t = 0.0
 	else:
 		velocity.y -= GRAVITY * dt
-		_jet(dt)
 	in_jump = false
-	if jetpack and fuel <= 0 and is_on_floor(): take_off_jetpack() # (spent: off, as in the web game)
-	if jetpack and not is_on_floor():
-		# (flying: the stick steers you through the air, any way)
-		var fly := basis_y * Vector3(m.x, 0, -m.y) * JET_FLY
-		velocity.x = move_toward(velocity.x, fly.x, 8 * dt)
-		velocity.z = move_toward(velocity.z, fly.z, 8 * dt)
 	move_and_slide()
 	# Footsteps.
 	var hv := Vector2(velocity.x, velocity.z).length()
@@ -356,35 +332,10 @@ func _physics_process(dt: float) -> void:
 	_shoot(dt)
 	if global_position.y < -40: hurt(1000, null, false)
 
-# ---- the jetpack: Jump held in the air thrusts up while there's fuel; empty, Jump held glides you down.
-func _jet(dt: float) -> void:
-	thrust = 0.0
-	if not jetpack: return
-	jet_t = jet_t + dt if in_jump_held else 0.0
-	if jet_t < JET_DELAY: return
-	if fuel > 0:
-		var g := _ground_below()
-		var high := global_position.y - g > JET_CEILING
-		velocity.y = minf(velocity.y + (GRAVITY + (0.0 if high else JET_LIFT)) * dt, (0.0 if high else JET_UP) + GRAVITY * dt)
-		fuel = maxf(0.0, fuel - dt / JET_TANK)
-		thrust = 1.0
-		if randf() < dt * 30: fx.puff(global_position + Vector3.UP * 0.9 + Basis(Vector3.UP, yaw) * Vector3(0, 0, 0.3), Color(1, 0.7, 0.4, 0.6), 0.25, 0.35)
-	else:
-		velocity.y = maxf(velocity.y, -JET_GLIDE)
-
 func _ground_below() -> float:
 	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.5, global_position + Vector3.DOWN * 200.0, 1)
 	var r := get_world_3d().direct_space_state.intersect_ray(q)
 	return r.position.y if r else -100.0
-
-func put_on_jetpack() -> void:
-	jetpack = true
-	fuel = 1.0
-	body.wear_jetpack(true)
-
-func take_off_jetpack() -> void:
-	jetpack = false
-	body.wear_jetpack(false)
 
 # ---- lying down (Z): down through a crouch and onto the front; crawling slowly, the body turning to the way
 # it goes; firing and reloading lying down. Z again (or Jump, or C) gets you up.
@@ -702,5 +653,4 @@ func respawn(at: Vector3) -> void:
 	mv = {}
 	prone = false
 	crouch = false
-	take_off_jetpack()
 	body.play("idle_aiming", 0.0)

@@ -2,13 +2,13 @@
 // player round the emblem: yours blue, theirs red), a round minimap that turns with the view (north marker,
 // loot boxes, guns on the ground by rarity, team mates and enemies), your portrait with the health number
 // and one solid bar (the part just lost shows white for a moment, then drains), and on desktop the ammo count
-// over the gun's outline with the heal (H), grenade (G) and jetpack (Space) tiles. On phones the buttons
+// over the gun's outline with the heal (H), grenade (G) tiles. On phones the buttons
 // keep the bottom right; the minimap and the health block are placed by the button layout (Settings >
 // Layout can move, resize, fade or hide them) and the inventory slots become slanted tiles with the icons.
 // It only reads the game (vitals, hero, enemies, loot): hud.js still runs the old pieces it hides.
 import './hudPro.css';
 
-const ICON = { tommy: '/hud/tommy.png', pistol: '/hud/pistol.png', laser: '/hud/laser.png', shotgun: '/hud/shotgun.png', sniper: '/hud/sniper.png', rocket: '/hud/rocket.png', heal: '/hud/heal.png', grenade: '/hud/grenade.png', jetpack: '/hud/jetpack.png', smoke: '/icons/red-smoke.svg' };
+const ICON = { tommy: '/hud/tommy.png', pistol: '/hud/pistol.png', laser: '/hud/laser.png', shotgun: '/hud/shotgun.png', sniper: '/hud/sniper.png', rocket: '/hud/rocket.png', heal: '/hud/heal.png', grenade: '/hud/grenade.png', smoke: '/icons/red-smoke.svg' };
 const PORTRAIT = { cyborg: '/hud/portrait-cyborg.png', nini: '/hud/portrait-nini.png', sayan: '/hud/portrait-sayan.png' };
 const RARITY = { laser: '#f5b70a', tommy: '#a855f7', pistol: '#3b9bff' }; // guns on the minimap
 const BLUE = '#5fd3ff', RED = '#ff5a4a';
@@ -41,7 +41,6 @@ export function createHudPro(g) {
     <div class="abil">
       <div class="ab heal"><div class="tile"><img class="ic" src="${ICON.heal}" alt=""></div><div class="dots"></div><div class="k">H</div></div>
       <div class="ab nade"><div class="tile"><img class="ic" src="${ICON.grenade}" alt=""></div><div class="dots"></div><div class="k">G</div></div>
-      <div class="ab jet"><div class="tile"><img class="ic" src="${ICON.jetpack}" alt=""></div><div class="bar"><i></i></div><div class="k">SPACE</div></div>
     </div>
   </div>`;
   const map = document.createElement('div');
@@ -59,7 +58,7 @@ export function createHudPro(g) {
     lb: $('.top .lb'), t: $('.top .t'), row: $('.top .row'), l: $('.side.l'), r: $('.side.r'),
     hv: me.querySelector('.hv'), fl: me.querySelector('.fl'), gh: me.querySelector('.gh'), name: me.querySelector('.name'), fp: me.querySelector('.fp'),
     ammo: $('.ammo'), num: $('.ammo .num'), mag: $('.mag'), res: $('.res'), gun: $('.ammo .gun'),
-    heal: $('.ab.heal'), nade: $('.ab.nade'), jet: $('.ab.jet'), nadeIc: $('.ab.nade .ic'), fuel: $('.ab.jet .bar i'),
+    heal: $('.ab.heal'), nade: $('.ab.nade'), nadeIc: $('.ab.nade .ic'),
     n: map.querySelector('.n'),
   };
   const cv = map.querySelector('canvas'), cx = cv.getContext('2d');
@@ -133,7 +132,7 @@ export function createHudPro(g) {
   const H = { ghost: 100, last: 100, hit: 0 };
   // Phones: the inventory slots get the white icons.
   const slots = [...document.querySelectorAll('#inv .slot')];
-  const slotIcon = (el) => (el.classList.contains('nade') ? (g.nadeKind() === 'smoke' ? ICON.smoke : ICON.grenade) : el.classList.contains('med') ? ICON.heal : el.classList.contains('jet') ? ICON.jetpack : ICON[el.dataset.gun] ?? '');
+  const slotIcon = (el) => (el.classList.contains('nade') ? (g.nadeKind() === 'smoke' ? ICON.smoke : ICON.grenade) : el.classList.contains('med') ? ICON.heal : ICON[el.dataset.gun] ?? '');
   const dots = (n, max) => Array.from({ length: max }, (_, i) => `<i class="${i < n ? '' : 'off'}"></i>`).join('');
 
   return {
@@ -182,16 +181,13 @@ export function createHudPro(g) {
       text('mag', out.mag, String(v.mag));
       text('res', out.res, `/${v.reserve}`);
       set('magLow', out.num, (e, x) => e.classList.toggle('low', x), v.mag <= Math.max(3, (v.magSize ?? 30) * 0.2));
-      // heal / grenade / jetpack
+      // heal / grenade
       const smoke = g.nadeKind() === 'smoke', nades = smoke ? v.smokes : v.grenades;
       set('nadeIc', out.nadeIc, (e, x) => { e.src = x; e.classList.toggle('mask', x === ICON.smoke); }, smoke ? ICON.smoke : ICON.grenade);
       set('nadeN', out.nade.querySelector('.dots'), (e, x) => { e.innerHTML = dots(x, 4); }, Math.min(4, nades ?? 0));
       set('nadeE', out.nade, (e, x) => e.classList.toggle('empty', x), !nades);
       set('healN', out.heal.querySelector('.dots'), (e, x) => { e.innerHTML = dots(x, 4); }, Math.min(4, v.bandages ?? 0));
       set('healE', out.heal, (e, x) => e.classList.toggle('empty', x), !v.bandages);
-      const jet = !!g.gearDrops()?.worn?.jetpack;
-      set('jetE', out.jet, (e, x) => e.classList.toggle('empty', x), !jet);
-      out.fuel.style.width = `${((jet ? ctl?.fuel ?? 1 : 0) * 100).toFixed(0)}%`;
       // phones: the icons on the inventory slots
       for (const el of slots) {
         let i = el.querySelector('.hpi');

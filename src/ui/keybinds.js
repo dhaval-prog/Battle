@@ -13,7 +13,7 @@ export const ACTIONS = [
   { id: 'right', name: 'Move right', group: 'Move', keys: ['KeyD', 'ArrowRight'] },
   { id: 'sprint', name: 'Sprint (hold)', group: 'Move', keys: ['ShiftLeft', 'ShiftRight'] },
   { id: 'walk', name: 'Walk (hold)', group: 'Move', keys: ['AltLeft', 'AltRight'] },
-  { id: 'jump', name: 'Jump / jetpack (hold to fly)', group: 'Move', keys: ['Space'] },
+  { id: 'jump', name: 'Jump', group: 'Move', keys: ['Space'] },
   { id: 'crouch', name: 'Crouch', group: 'Move', keys: ['KeyC'] },
   { id: 'prone', name: 'Lie down', group: 'Move', keys: ['KeyZ'] },
   { id: 'roll', name: 'Roll', group: 'Move', keys: ['ControlLeft', 'KeyN'] },

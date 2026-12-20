@@ -81,21 +81,6 @@ func _add_clips(file: String, skel_path: NodePath) -> void:
 		_lib.add_animation(n, a)
 	src.free()
 
-# The jetpack on the back (world/jetpack.js's model, items/jetpack.glb), or off.
-var jetpack: Node3D = null
-func wear_jetpack(on: bool) -> void:
-	if on and not jetpack:
-		var slot := BoneAttachment3D.new()
-		slot.bone_name = "mixamorig1Spine2"
-		skel.add_child(slot)
-		jetpack = Node3D.new()
-		# (the bone's space is in cm, as the hand's: the pack behind the shoulders, its straps forward)
-		jetpack.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * GRIP_SCALE), Vector3(0, 4, -16))
-		var m: Node3D = load("res://assets/items/jetpack.glb").instantiate()
-		jetpack.add_child(m)
-		slot.add_child(jetpack)
-	if jetpack: jetpack.visible = on
-
 # The gun in the right hand ("" for none), its model made the first time it's held.
 func hold(gun: String) -> void:
 	if gun != "" and not gun in guns:

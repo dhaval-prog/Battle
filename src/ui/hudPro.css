@@ -1,5 +1,5 @@
 /* The play HUD (hudPro.js): match bar at the top, a round minimap, your portrait with a solid health bar,
-   and (desktop) the ammo count over the gun's outline with the heal / grenade / jetpack tiles. White ink
+   and (desktop) the ammo count over the gun's outline with the heal / grenade tiles. White ink
    over dark navy, slanted. Icons: public/hud/*.png. */
 @font-face { font-family: 'HudSaira'; src: url('/charsel/fonts/SairaCondensed-800.woff2') format('woff2'); font-weight: 800; font-display: swap; }
 @font-face { font-family: 'HudSaira'; src: url('/charsel/fonts/SairaCondensed-900.woff2') format('woff2'); font-weight: 900; font-display: swap; }
@@ -48,7 +48,7 @@ body.hudpro.touch #coords { display: none; }
 .hp-me .hbar .fl { background: linear-gradient(180deg, #ffe27a, #ffd23a 55%, #e9b318); transition: width .12s; }
 .hp-me.low .hbar .fl { background: linear-gradient(180deg, #ff8a7a, #ff4a3d 55%, #d8321f); }
 
-/* bottom right (desktop): ammo over the gun's outline, then the heal / grenade / jetpack tiles with their keys */
+/* bottom right (desktop): ammo over the gun's outline, then the heal / grenade tiles with their keys */
 #hudPro .br { position: absolute; right: 26px; bottom: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 #hudPro .ammo { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-right: 6px; }
 #hudPro .ammo .num { font-weight: 900; font-size: 40px; line-height: 38px; }
@@ -58,9 +58,7 @@ body.hudpro.touch #coords { display: none; }
 #hudPro .abil { display: flex; gap: 12px; align-items: flex-start; }
 #hudPro .ab { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 #hudPro .ab .tile { width: 76px; height: 62px; background: linear-gradient(180deg, rgba(22,32,58,.78), rgba(12,18,34,.82)); box-shadow: 0 0 0 2px rgba(255,255,255,.9), 0 0 0 4px rgba(16,23,42,.5), 0 4px 10px rgba(0,0,0,.3); display: grid; place-items: center; transform: skewX(-10deg); }
-#hudPro .ab.jet .tile { width: 112px; }
 #hudPro .ab .ic { width: 64px; height: 56px; object-fit: contain; transform: skewX(10deg); filter: drop-shadow(0 1px 0 rgba(0,0,0,.4)); }
-#hudPro .ab.jet .ic { width: 70px; }
 #hudPro .ab .ic.mask { filter: brightness(0) invert(1); }
 #hudPro .ab.empty .tile { opacity: .5; }
 #hudPro .ab .dots { display: flex; gap: 7px; }

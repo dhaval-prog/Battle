@@ -1,6 +1,6 @@
 // Exports the web game's items that are built in code (no model file), for the native (Godot) build: the pump
 // shotgun, the sniper rifle and the rocket launcher (src/world/newGuns.js), the energy cannon (world/laserGun.js),
-// the 4x and 8x scopes, the Red Smoke grenade, the med inject and the jetpack, each as made by the game's own
+// the 4x and 8x scopes, the Red Smoke grenade and the med inject, each as made by the game's own
 // loadGear (world/gearDrops.js), with its marks (muzzle, gripL, eye, lens) as empty nodes.
 // Writes native/assets/items/<id>.glb.
 //
@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
 const OUT = path.join(__dirname, '..', 'assets', 'items');
-const IDS = ['shotgun', 'sniper', 'rocket', 'laser', 'scope4', 'scope8', 'smokes', 'bandages', 'jetpack'];
+const IDS = ['shotgun', 'sniper', 'rocket', 'laser', 'scope4', 'scope8', 'smokes', 'bandages'];
 
 (async () => {
   const url = (process.argv[2] || 'http://localhost:5173').replace(/\/$/, '');

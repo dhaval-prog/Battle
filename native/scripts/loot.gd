@@ -35,7 +35,6 @@ const THINGS := {
 	"bandages": {"name": "Med injects", "model": "res://assets/items/bandages.glb", "size": 0.2, "give": "bandages", "n": 2},
 	"scope4": {"name": "4× Scope", "model": "res://assets/items/scope4.glb", "size": 0.16, "mag": 4},
 	"scope8": {"name": "8× Scope", "model": "res://assets/items/scope8.glb", "size": 0.21, "mag": 8},
-	"jetpack": {"name": "Jetpack", "model": "res://assets/items/jetpack.glb", "size": 0.56, "wear": true},
 }
 const GUN_SIZE := {"tommy": 0.8, "pistol": 0.36, "laser": 1.05, "shotgun": 1.0, "sniper": 1.2, "rocket": 1.1}
 
@@ -61,11 +60,6 @@ func place() -> void:
 	clear()
 	# (where the web game itself puts them, read from it: tools/export-rides.cjs; else the marked spots here)
 	var rides = World.rides()
-	# The jetpack, lying just ahead of the start.
-	if rides and rides.get("jetpack"):
-		var j: Array = rides.jetpack
-		var r0 := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(j[0], j[1] + 1.0, j[2]), Vector3(j[0], j[1] - 3.0, j[2]), 1))
-		drop("jetpack", r0.position if r0 else Vector3(j[0], j[1], j[2]))
 	if rides and rides.has("crates"):
 		for c in rides.crates: _crate(Vector3(c[0], c[1], c[2]), c[3])
 		return

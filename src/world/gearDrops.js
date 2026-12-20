@@ -5,7 +5,6 @@
 import * as THREE from 'three';
 import { fitGear, characterMeshes, headUnderHelmet } from '../player/fitprofile.js';
 import { useDualQuatSkinning } from '../player/dqskin.js';
-import { makeJetpack, attachJetpack } from './jetpack.js';
 import { makeInjector } from './injector.js';
 import { makeSmokeGrenade } from '../weapons/smokeGrenade.js';
 import { makeLaserGun, loadLaserGun } from './laserGun.js';
@@ -16,13 +15,12 @@ export const GEAR = [
   ...[2, 6, 8].map((n, i) => ({ id: `helmet${n}`, kind: 'helmet', name: `Helmet ${i + 1}` })),
   // (armour 1 was taken out too)
   ...[2, 3, 4, 5, 6].map((n, i) => ({ id: `armor${n}`, kind: 'armor', name: `Armor ${i + 1}` })),
-  { id: 'jetpack', kind: 'jetpack', name: 'Jetpack' }, // (world/jetpack.js: made in code, not a model file)
 ];
 export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));
 // What's put on the ground for a match (the helmets and armour are out of the game for now: still worn by
 // anyone online who has one on, but none lie about).
-export const ON_GROUND = GEAR.filter((g) => g.kind === 'jetpack');
-// The guns can lie on the ground too (the one in the hands is put down to make room for the jetpack).
+export const ON_GROUND = [];
+// The guns can lie on the ground too (the one in the hands is put down to make room for another).
 export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Pistol', size: 0.36 },
   laser: { id: 'laser', kind: 'gun', name: 'Energy Cannon', size: 1.05 },
   // (built in code: world/newGuns.js)
@@ -42,7 +40,7 @@ export const SCOPE_ITEMS = {
 };
 const DEF = (id) => GEAR_BY_ID[id] ?? GUN_ITEMS[id] ?? SUPPLY[id] ?? SCOPE_ITEMS[id];
 const REACH = 1.7; // m: how close to an item the Pick up button shows
-const SIZE = { helmet: 0.3, armor: 0.62, jetpack: 0.56 }; // m: the item's largest side, lying on the ground
+const SIZE = { helmet: 0.3, armor: 0.62 }; // m: the item's largest side, lying on the ground
 
 // Each item's model, loaded once (and shared by the ground copies and everyone who wears it).
 const models = new Map();
@@ -54,14 +52,13 @@ export function loadGear(loader, id) {
   if (!models.has(id) && SUPPLY[id]?.model === 'smoke') models.set(id, Promise.resolve(makeSmokeGrenade()));
   if (!models.has(id) && SUPPLY[id]?.model === 'injector') models.set(id, Promise.resolve(makeInjector()));
   if (!models.has(id) && SUPPLY[id]) { const m = SUPPLY[id].model; models.set(id, loader.loadAsync(`/models/${m}.glb`).then((g) => g.scene.getObjectByName(m) || g.scene)); }
-  if (!models.has(id) && id === 'jetpack') models.set(id, Promise.resolve(makeJetpack()));
   if (!models.has(id)) models.set(id, loader.loadAsync(`/models/gear/${id}.glb`).then((g) => g.scene));
   return models.get(id);
 }
 
 // What a character (player/character.js; charId: its body, 'cyborg' | 'sayan' | 'nini' | 'soldier') wears, and putting it on.
 export function createWearer(character, charId) {
-  const worn = { helmet: null, armor: null, jetpack: null }; // { id, mesh }
+  const worn = { helmet: null, armor: null }; // { id, mesh }
   const heads = (character._headMeshes ?? []).slice(); // the head's own meshes (face, eyes, hair)
   const meshes = characterMeshes(character.model).all; // (every mesh of the body: the head may be in any)
   const draw = (m, geo) => {
@@ -89,9 +86,9 @@ export function createWearer(character, charId) {
     wear(id, scene) {
       const kind = GEAR_BY_ID[id]?.kind;
       if (!kind) return undefined;
-      const mesh = kind === 'jetpack' ? attachJetpack(charId, character.model, scene) : fitGear(charId, character.model, id, kind, scene);
+      const mesh = fitGear(charId, character.model, id, kind, scene);
       if (!mesh) return undefined;
-      if (kind !== 'jetpack') for (const m of [].concat(mesh.material)) useDualQuatSkinning(m);
+      for (const m of [].concat(mesh.material)) useDualQuatSkinning(m);
       const old = worn[kind];
       old?.mesh.removeFromParent();
       worn[kind] = { id, mesh };
@@ -111,7 +108,7 @@ export function createWearer(character, charId) {
 
 // scene, loader (GLTFLoader with KTX2), groundAt(x, z), hero (player/character.js), charId (its body),
 // places: [[x, z], ...] (one per item, in ON_GROUND's order), button: the Pick up button. swap(def): asked before
-// an item is picked up; false keeps it on the ground (the jetpack and the guns trade places in the hands' slot).
+// an item is picked up; false keeps it on the ground (the guns trade places in the hands' slot).
 // A gun on the ground glows in its rarity colour (a soft pool of light on the floor under it and a faint column
 // over it, pulsing) and, lying loose, turns slowly round, bobbing a little (spin(dt) each frame).
 const _up = new THREE.Vector3(0, 1, 0);
@@ -159,8 +156,8 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     g.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(g), s = box.getSize(new THREE.Vector3());
     g.scale.setScalar((it.def.size ?? SIZE[kind]) / Math.max(s.x, s.y, s.z));
-    // (helmets and armour stand on their own origin; the jetpack and the guns have theirs in the middle)
-    const lift = kind === 'jetpack' || kind === 'gun' || kind === 'supply' || kind === 'scope' ? -box.min.y * g.scale.x : 0;
+    // (helmets and armour stand on their own origin; the guns have theirs in the middle)
+    const lift = kind === 'gun' || kind === 'supply' || kind === 'scope' ? -box.min.y * g.scale.x : 0;
     const floorY = base ?? groundAt(x, z, y);
     g.position.set(x, floorY + 0.01 + lift, z);
     g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.visible = o.visible && o.name !== 'flame'; } });
@@ -240,7 +237,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
     drop,
     // Takes off what's worn of that kind and puts it down at the player's feet.
     takeOff(kind) { const id = wearer.take(kind); if (id) drop(id); return id; },
-    // Takes off what's worn of that kind and doesn't put it down anywhere (used up: the jetpack's tank empty).
+    // Takes off what's worn of that kind and doesn't put it down anywhere (used up).
     // (A new match puts it back where it started: reset.)
     discard(kind) { return wearer.take(kind); },
     // A new match: everything worn is taken off and back where it started, the supplies cleared away.

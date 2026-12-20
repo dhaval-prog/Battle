@@ -267,7 +267,6 @@ func _process(dt: float) -> void:
 	var zip := player.near_zip() and (not near or _flat(near.global_position, player.global_position) > 1.0)
 	ui.pick = (("Ride the zip-line  [F]" if not ui.touch_on else "Zip-line") if zip else
 		("Pick up %s  [F]" % Loot.item_name(near.get_meta("id")) if not ui.touch_on else Loot.item_name(near.get_meta("id"))) if near else "")
-	ui.fuel = player.fuel if player.jetpack else -1.0
 	ui.slots = player.slots.map(func(g): return {"name": Guns.LIST[g].name, "ammo": "%d / %d" % [player.mag[g], player.reserve[g]], "scope": player.sight() if g == player.gun else player.scope.get(g, Guns.LIST[g].get("scope", 0)), "colour": Guns.LIST[g].colour} if g != "" else {})
 	ui.active = player.active
 	ui.supplies = "Frag %d   Smoke %d   Med %d" % [player.grenades, player.smokes, player.bandages]
@@ -365,7 +364,7 @@ func _bench_loot() -> void:
 
 const FUSE_FRAMES := 3.5 * 60 + 5
 
-# Lying down and crawling, a roll, the jetpack, an ascender up and the zip-line down.
+# Lying down and crawling, a roll, an ascender up and the zip-line down.
 func _bench_moves() -> void:
 	var shot := func(n: String): get_viewport().get_texture().get_image().save_png("%s/%s.png" % [bench, n])
 	var wait := func(n: int):
@@ -393,15 +392,7 @@ func _bench_moves() -> void:
 	shot.call("move-roll")
 	await wait.call(60)
 	print("BENCH roll: %.2f m, prone %s crouch %s" % [at.distance_to(player.global_position), player.prone, player.crouch])
-	player.put_on_jetpack()
-	player.in_jump = true
-	player.in_jump_held = true
-	await wait.call(150)
-	shot.call("move-jet")
-	print("BENCH jetpack: up %.1f m, fuel %.2f" % [player.global_position.y - at.y, player.fuel])
-	player.in_jump_held = false
-	await wait.call(200)
-	player.take_off_jetpack()
+	await wait.call(60)
 	var R = World.rides()
 	if R:
 		var a: Dictionary = R.ascenders[0]
