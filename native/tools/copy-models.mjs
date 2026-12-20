@@ -16,6 +16,8 @@ const MODELS = ['cyborg', 'cyborg-lite', 'sayan', 'sayan-lite', 'nini', 'nini-li
 await MeshoptDecoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
 for (const m of MODELS) {
+  // (one the web game no longer has, such as Sayan and Nini: the native build keeps the copy it has)
+  if (!(await import('fs')).existsSync(path.join(SRC, `${m}.glb`))) { console.log(m, 'kept (not in public/models)'); continue; }
   const doc = await io.read(path.join(SRC, `${m}.glb`));
   await doc.transform(dequantize());
   for (const e of doc.getRoot().listExtensionsUsed()) if (['EXT_meshopt_compression', 'KHR_mesh_quantization'].includes(e.extensionName)) e.dispose();

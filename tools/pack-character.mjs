@@ -51,6 +51,34 @@ const keys = joints.map((j) => key(j.getName()));
 const index = Object.fromEntries(keys.map((k, i) => [k, i]));
 const parentOf = joints.map((j) => { const p = j.getParentNode(); return p && joints.includes(p) ? joints.indexOf(p) : -1; });
 const kids = joints.map((_, i) => parentOf.map((p, c) => (p === i ? c : -1)).filter((c) => c >= 0));
+// 0. Skin weights bled across by an automatic rig: a model made with its arms down has its hands by its hips,
+// so points on the thighs and the shirt's hem can follow the fingers a little. Posed with the arms up (the
+// T-pose below, or holding a gun) they are dragged out as long shards. A point that mostly follows something
+// other than the arm loses what it had of the forearms and hands (its other weights scaled back up to 1).
+{
+  const pulls = keys.map((k) => /^(Left|Right)(ForeArm|Hand)/.test(k));
+  const armish = keys.map((k) => /^(Left|Right)(Shoulder|Arm|ForeArm|Hand)/.test(k));
+  let fixed = 0;
+  for (const mesh of root.listMeshes()) for (const prim of mesh.listPrimitives()) {
+    const J = prim.getAttribute('JOINTS_0'), W = prim.getAttribute('WEIGHTS_0');
+    if (!J || !W) continue;
+    const j = [], w = [];
+    for (let i = 0; i < J.getCount(); i++) {
+      J.getElement(i, j); W.getElement(i, w);
+      let d = 0;
+      for (let k = 1; k < 4; k++) if (w[k] > w[d]) d = k;
+      if (armish[j[d]]) continue;
+      let cut = 0;
+      for (let k = 0; k < 4; k++) if (pulls[j[k]] && w[k] > 0) { cut += w[k]; w[k] = 0; }
+      if (!cut) continue;
+      const left = 1 - cut;
+      for (let k = 0; k < 4; k++) w[k] /= left;
+      W.setElement(i, w);
+      fixed++;
+    }
+  }
+  if (fixed) console.log(`skin weights: ${fixed} points no longer follow a hand or forearm`);
+}
 // Which child a bone is aimed by (Hips: the spine, a hand: its middle finger).
 const AIM = { Hips: 'Spine', Spine2: 'Neck', LeftHand: 'LeftHandMiddle1', RightHand: 'RightHandMiddle1' };
 const aimChild = (i) => (AIM[keys[i]] != null ? index[AIM[keys[i]]] : kids[i][0]);

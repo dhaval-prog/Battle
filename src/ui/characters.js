@@ -1,8 +1,8 @@
 // The playable character (the cyborg: its name, look and colours; dressed on the home screen, player/look.js) and the online match types, for the home screen
 // (ui/home.js), the deploy card and the game (main.js).
 export const CHARACTERS = [
-  { key: 'cyborg', name: 'Cyborg', pop: true, role: 'Assault', look: 'Tattoos, robot arm and leg',
-    desc: 'Half machine, all nerve. The robot arm and leg carry the same rifle and sights as any soldier — with a lot more attitude.',
+  { key: 'cyborg', name: 'Cyborg', pop: true, role: 'Assault', look: 'Low-poly, robot arm and leg',
+    desc: 'Half machine, all nerve: a red vest, a robot arm and a robot leg. They carry the same rifle and sights as any soldier — with a lot more attitude.',
     th: { bg: 'linear-gradient(115deg,#5a86ea 0%,#5a49d8 42%,#4a2cb4 100%)', ink: '#1a1442', btn: '#2a1f7a', panel: 'rgba(28,18,104,.6)', bar: '#4fd6ff',
       on: 'linear-gradient(165deg,#ff7a9a 0%,#c4398e 100%)', off: '#2c2480', lock: 'rgba(22,14,70,.55)' } },
 ];

@@ -5,7 +5,7 @@ extends RefCounted
 
 const FILE := "user://settings.cfg"
 const CHARACTERS := {
-	"cyborg": {"name": "Cyborg", "role": "Assault", "look": "Tattoos, robot arm and leg"},
+	"cyborg": {"name": "Cyborg", "role": "Assault", "look": "Low-poly, robot arm and leg"},
 	"sayan": {"name": "Sayan", "role": "Brawler", "look": "Torn orange gi, white sash"},
 	"nini": {"name": "Nini", "role": "Speedster", "look": "Mech suit, pigtails, pacifier"},
 }
