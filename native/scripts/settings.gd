@@ -16,7 +16,17 @@ const QUALITY := {
 	"high": {"name": "High", "scale": 1.0, "shadows": true, "far": 90.0},
 }
 
+# Mode (the web game's Settings > Mode): Solo (a 6-minute match, everyone back by plane), or a team match
+# (you and CPU teammates, Blue, against CPU enemies, Red; nobody comes back, the last team standing wins).
+const MODES := {
+	"solo": {"name": "Solo"},
+	"team3": {"name": "Team 3v3", "teams": [2, 3]},
+	"team5": {"name": "Team 5v5", "teams": [4, 5]},
+}
+
 static var character := "cyborg"
+static var mode := "solo"
+static var bots := 3 # (Solo: how many CPU soldiers, 1 to 6)
 static var quality := ""
 static var sensitivity := 1.0
 static var player_name := ""
@@ -29,6 +39,9 @@ static func load_all(mobile: bool) -> void:
 	quality = c.get_value("game", "quality", "balanced" if mobile else "high")
 	if not quality in QUALITY: quality = "balanced"
 	sensitivity = c.get_value("game", "sensitivity", 1.0)
+	mode = c.get_value("game", "mode", "solo")
+	if not mode in MODES: mode = "solo"
+	bots = clampi(c.get_value("game", "bots", 3), 1, 6)
 	player_name = c.get_value("game", "name", "")
 	if player_name == "": player_name = "%d_User" % randi_range(1000, 9999) # (as the web game: a random number and _User)
 
@@ -37,5 +50,7 @@ static func save() -> void:
 	c.set_value("game", "character", character)
 	c.set_value("game", "quality", quality)
 	c.set_value("game", "sensitivity", sensitivity)
+	c.set_value("game", "mode", mode)
+	c.set_value("game", "bots", bots)
 	c.set_value("game", "name", player_name)
 	c.save(FILE)

@@ -21,6 +21,8 @@ var settings := PanelContainer.new()
 var pause_menu := PanelContainer.new()
 var gear := Button.new()
 var quality_btns := {}
+var mode_btns := {}
+var bots_btns := {}
 var in_match := false
 
 func _box(bg: Color, radius := 12, border := Color(1, 1, 1, 0.22), pad := 12) -> StyleBoxFlat:
@@ -168,6 +170,34 @@ func _build_settings() -> void:
 		q.add_child(b)
 	v.add_child(q)
 	_mark_quality()
+	# Mode, and in Solo how many CPU soldiers.
+	var ml := Label.new()
+	ml.text = "Mode"
+	ml.modulate.a = 0.75
+	v.add_child(ml)
+	var mrow := HBoxContainer.new()
+	mrow.add_theme_constant_override("separation", 8)
+	for k in Settings.MODES:
+		var b := _button(Settings.MODES[k].name, Color(1, 1, 1, 0.08), 15, 42)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func(): Settings.mode = k; _mark_quality(); Settings.save())
+		mode_btns[k] = b
+		mrow.add_child(b)
+	v.add_child(mrow)
+	var bl := Label.new()
+	bl.text = "CPU soldiers (Solo)"
+	bl.modulate.a = 0.75
+	v.add_child(bl)
+	var brow := HBoxContainer.new()
+	brow.add_theme_constant_override("separation", 6)
+	for n in range(1, 7):
+		var b := _button(str(n), Color(1, 1, 1, 0.08), 15, 38)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func(): Settings.bots = n; _mark_quality(); Settings.save())
+		bots_btns[n] = b
+		brow.add_child(b)
+	v.add_child(brow)
+	_mark_quality()
 	var ll := Label.new()
 	ll.text = "Look speed"
 	ll.modulate.a = 0.75
@@ -195,6 +225,11 @@ func _build_settings() -> void:
 	v.add_child(close)
 
 func _mark_quality() -> void:
+	for group in [[mode_btns, Settings.mode], [bots_btns, Settings.bots]]:
+		for k in group[0]:
+			var on2: bool = k == group[1]
+			group[0][k].add_theme_stylebox_override("normal", _box(SAND if on2 else Color(1, 1, 1, 0.08), 10))
+			group[0][k].add_theme_color_override("font_color", Color("#1b1b12") if on2 else Color.WHITE)
 	for k in quality_btns:
 		var on: bool = k == Settings.quality
 		quality_btns[k].add_theme_stylebox_override("normal", _box(SAND if on else Color(1, 1, 1, 0.08), 10))
