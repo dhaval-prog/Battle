@@ -49,9 +49,8 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   assert.ok(ms < 2000, `loaded in ${ms} ms`);
   // (The map is the room, about 24.5x (8x, then 1/(0.54 x 0.6) more: the characters 46%, then 40% smaller in it): from its middle a level shot ahead stops at the sofa along the back wall,
   // one to the right at the TV unit, one behind at the front wall; a shot down stops at the tile floor, about
-  // 0.16 m up; the ceiling is only seen, so a shot straight up flies free. The rock cliff and snow peak stand
-  // over the middle now (src/world/snowPeak.js), so the shots start 12 m back, or off to the side, clear of them,
-  // and they stop shots too.)
+  // 0.16 m up; the ceiling is only seen, so a shot straight up flies free. The shots start 12 m back from the
+  // middle, or off to the side.)
   const near = (v, want, tol = 0.5) => assert.ok(Math.abs(v - want) < tol, `${v} vs ${want}`);
   near(M.shotRange([0, 1.4, -12], [0, 0, -1]).t, 28.4 - 12); // (the seat made deeper: DEEP in tools/pack-room.mjs)
   near(M.shotRange([0, 1.4, -12], [1, 0, 0]).t, 48.1);
@@ -61,10 +60,11 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   near(M.ground(3, -12, 1), 0.29, 0.05);
   assert.equal(M.shotRange([0, 1.4, -12], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, -12], [0, 1, -13], 'body'), true);
-  assert.ok(M.shotRange([11, 1.4, 30], [0, 0, -1]).t < 21, 'the cliff stops a shot'); // (its front about 20 m from z 30)
-  // The zip-line from the peak's ledge down to the cliff is a climb path too (riders hang in the air along it).
-  assert.equal(M.nearPath([-3.59, 8.89, 6.9]), true);
-  assert.ok(M.shotRange([-11, 1.4, 30], [0, 0, -1]).t < 20, 'the peak stops a shot');
+  // The middle of the room is open now (the snow peak and the rock cliff taken out): nothing there stops a shot
+  // short, and the old zip-line between them is no climb path.
+  assert.ok(M.shotRange([11, 1.4, 30], [0, 0, -1]).t > 40, 'no cliff in the middle');
+  assert.ok(M.shotRange([-5, 1.4, 30], [0, 0, -1]).t > 40, 'no peak in the middle');
+  assert.equal(M.nearPath([-3.59, 8.89, 6.9]), false);
   // The ascender cable is a climb path to the server: half way up the TV unit's (foot near 46.0, -23.3) and on the
   // unit's top where it lets you off, a climber is near it; where the back sofa's was (taken out), and in the middle
   // of the room, not.

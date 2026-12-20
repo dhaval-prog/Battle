@@ -1,10 +1,10 @@
 // The static scenery's far and hidden copies, in one place: every kind of object that's drawn many times (the
-// forest's trees, ferns and rocks, the mountain's pines) registers here, gets its impostor in the one shared
+// forest's trees, ferns and rocks) registers here, gets its impostor in the one shared
 // atlas (world/impostor.js), and is culled copy by copy on the GPU (world/cull.js); single props (the things on
 // the walls, the container) are culled whole.
 //
 //   const scenery = new Scenery(quality);
-//   scenery.addKind({ ... })   (world/roomForest.js, world/snowPeak.js)
+//   scenery.addKind({ ... })   (world/roomForest.js)
 //   scenery.addObject(obj)     (main.js: the room's props)
 //   await scenery.finish({ renderer, solids, root })   once the map's solid, then scenery.update(camera) each frame
 import * as THREE from 'three';
