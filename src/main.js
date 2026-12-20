@@ -3397,7 +3397,9 @@ const SIGHTS = {
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
   // The 8x from the loot boxes on the Thompson (its 4x is '4x' above).
   t8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'x4', scope: true },
-  iron: { zoom: 1.25, sway: 1, sens: 1, kind: 'dot' }, // the pistol's glowing dot
+  // The slime gun's glowing dot: aimed from behind the shoulder, not through a sight (third: the camera stays where
+  // it is and only zooms a little).
+  iron: { zoom: 1.2, sway: 1, sens: 1, kind: 'dot', third: true },
   rocket: { zoom: 1.5, sway: 1.2, sens: 0.9, kind: 'rocket' }, // the launcher's range-finder
 };
 let sniperZoom = 'snipe4';
@@ -3417,6 +3419,7 @@ const viewSight = () => {
 // moves to the eye behind the sight; the red dot is drawn where the rifle
 // actually points, so recoil and sway move it, and shots go there.
 let adsT = 0, ads = 0, wasAim = false, swayT = 0;
+let adsEye = 0; // ads, through the sight's own eye (0 for the slime gun: it aims in third person, SIGHTS.iron.third)
 let thirdFov = 55;
 const thirdPos = new THREE.Vector3(), viewDir = new THREE.Vector3(), rayFrom = new THREE.Vector3();
 const sightEye = new THREE.Vector3(), lastEye = new THREE.Vector3(), sightFwd = new THREE.Vector3();
@@ -3559,7 +3562,7 @@ function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands =
   hitMarkEl.classList.toggle('kill', kill);
   hitMarkEl.style.setProperty('--hm', String(1 + Math.min(8, pellets - 1) * 0.12));
   hitMarkEl.style.scale = String(1 + Math.min(8, pellets - 1) * 0.06);
-  const r = ads > 0.5 ? null : crossEl.getBoundingClientRect();
+  const r = adsEye > 0.5 ? null : crossEl.getBoundingClientRect();
   hitMarkEl.style.left = `${r ? r.left + r.width / 2 : dotX}px`;
   hitMarkEl.style.top = `${r ? r.top + r.height / 2 : dotY}px`;
   hitMarkEl.classList.remove('show');
@@ -3706,7 +3709,7 @@ function placeCamera() {
   // A little apart to come back, so it doesn't flicker at the edge.)
   const near = thirdPos.distanceTo(headAt); // (from the head itself: squeezed, the camera rises over it)
   camHugsHead = ads < 0.3 && near < (camHugsHead ? TOO_CLOSE + 0.1 : TOO_CLOSE);
-  hero.setFirstPerson((ads > 0.55 && !S.back) || camHugsHead); // (the head hidden: the view is at the sight)
+  hero.setFirstPerson((ads > 0.55 && !S.back && !S.third) || camHugsHead); // (the head hidden: the view is at the sight)
   // Looking down a scope: the scope picture replaces the rifle.
   const scoped = !!S.scope && ads > 0.85;
   hero.hideRifle(scoped || !!ctl.sky); // (put away for the drop)
@@ -3721,7 +3724,7 @@ function placeCamera() {
   hero.rifle.updateMatrixWorld(true);
   hero.sightEye(sightEye);
   lastEye.copy(sightEye);
-  if (ads > 0) {
+  if (ads > 0 && !S.third) { // (third: the camera stays behind the shoulder; the zoom below is all)
     // The view's eye: behind the sight (pulled back over the shoulder for the red dot).
     rayFrom.copy(sightEye);
     // (Lying down the head is lower and further back behind the sight: the eye goes further back, up and right, over the head.)
@@ -3734,7 +3737,7 @@ function placeCamera() {
     camera.rotateZ(-hero.peek * PEEK_CAM.tilt * ads); // peeking tilts the view too
   }
   camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads);
-  camera.near = ads > 0.01 ? 0.02 : 0.1;
+  camera.near = ads > 0.01 && !S.third ? 0.02 : 0.1;
   camera.updateProjectionMatrix();
   if (effects.shake > 0.01) {
     const k = effects.shake * 0.06;
@@ -3749,14 +3752,14 @@ function placeCamera() {
   dotNdc.copy(sightEye).addScaledVector(sightFwd, 300).project(camera);
   dotX = (dotNdc.x * 0.5 + 0.5) * innerWidth;
   dotY = (-dotNdc.y * 0.5 + 0.5) * innerHeight;
-  const on = ads > 0.5;
+  const on = ads > 0.5 && !S.third; // (the slime gun: the crosshair stays, no sight drawn)
   document.body.classList.toggle('ads', on);
-  sightEl.style.opacity = Math.max(0, Math.min(1, S.scope ? (ads - 0.7) * 6 : (ads - 0.5) * 2.5));
+  sightEl.style.opacity = S.third ? 0 : Math.max(0, Math.min(1, S.scope ? (ads - 0.7) * 6 : (ads - 0.5) * 2.5));
   sightEl.style.setProperty('--x', `${dotX}px`);
   sightEl.style.setProperty('--y', `${dotY}px`);
   // Scopes: everything outside the lens is blurred; the other sights only soften the edges of the view.
-  sightBlurEl.style.opacity = S.scope ? sightEl.style.opacity : Math.max(0, Math.min(1, ads * 1.4 - 0.4)) * 0.8;
-  if (ads > 0.3) drawSight(S);
+  sightBlurEl.style.opacity = S.scope ? sightEl.style.opacity : S.third ? 0 : Math.max(0, Math.min(1, ads * 1.4 - 0.4)) * 0.8;
+  if (ads > 0.3 && !S.third) drawSight(S);
   sightBlurEl.style.setProperty('--x', `${dotX}px`);
   sightBlurEl.style.setProperty('--y', `${dotY}px`);
   sightEl.style.setProperty('--dot', S.kind === 'dot' ? '#7dff2a' : DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red); // (the slime gun's dot: its blobs' colour)
@@ -3901,6 +3904,7 @@ function updatePlay(dt) {
   const adsWanted = sightView && inp.aim && !freeLook && !ctl.sky && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
   adsT = adsWanted ? Math.min(1, adsT + dt / 0.18) : Math.max(0, adsT - dt / 0.12);
   ads = adsT * adsT * (3 - 2 * adsT);
+  adsEye = SIGHTS[viewSight()].third ? 0 : ads;
   scopeFireTick(dt);
   // Holding the rifle up: a slow breathing drift, steadier crouched, steadier still lying down, more when moving.
   swayT += dt;
@@ -4006,11 +4010,11 @@ function updatePlay(dt) {
   // Where the crosshair points: the ground, or far away into the sky (seen
   // from the eye behind the sight when aiming through it).
   aimRay.copy(lookDir);
-  if (lowTilt > 1e-4) aimRay.applyAxisAngle(right, lowTilt * (1 - ads)); // (the crosshair is where the view looks)
-  rayFrom.lerpVectors(aimFromCam, lastEye, ads);
+  if (lowTilt > 1e-4) aimRay.applyAxisAngle(right, lowTilt * (1 - adsEye)); // (the crosshair is where the view looks)
+  rayFrom.lerpVectors(aimFromCam, lastEye, adsEye);
   // (From level with the player, not the camera: furniture between them fades and is no longer a wall the
   // camera stays in front of, so the crosshair's ray mustn't stop at it.)
-  rayFrom.addScaledVector(aimRay, Math.max(0, _lookAt.subVectors(headAt, rayFrom).dot(aimRay)) * (1 - ads));
+  rayFrom.addScaledVector(aimRay, Math.max(0, _lookAt.subVectors(headAt, rayFrom).dot(aimRay)) * (1 - adsEye));
   rayTarget(aimPoint, rayFrom, aimRay);
   // The body aims along the crosshair's line at a point at least AIM_POSE.near away: with the crosshair on
   // something right in front (a sofa cushion a metre off), aiming at the hit itself bent the body back and up,
@@ -4104,7 +4108,7 @@ function fire(inp) {
   sKick.v = Math.min(1.4, sKick.v + (G.heavy ? 1 : G.pellets ? 0.7 : G.flies ? 0.5 : 0.3) * (1 - ADS_RECOIL.reticle * ads)); sKick.settle = G.heavy ? 0.5 : G.pellets ? 0.3 : 0.16; sKick.side = rand(-1, 1);
   burstShots++;
   // Through the sight, the shot goes where the red dot is.
-  const aimAt = ads > 0.5 ? dotPoint : aimPoint;
+  const aimAt = adsEye > 0.5 ? dotPoint : aimPoint;
   _aimDir.copy(aimAt).sub(muzzlePos).normalize();
   // From the muzzle, unless something (a sofa's edge, a wall's corner) is between it and what the crosshair is on
   // while the eye sees past it: then from the eye, so the shot goes where you see it go (SHOT_FROM_EYE).
@@ -4113,7 +4117,7 @@ function fire(inp) {
   if (toAim > SHOT_FROM_EYE.min && solids.ray(muzzlePos, _aimDir, toAim, 'shot') < toAim - SHOT_FROM_EYE.slack) {
     // (the sight's eye or the crosshair's ray, then the camera itself: the first near the player that sees it)
     const p = hero.root.position;
-    for (const eye of [ads > 0.5 ? lastEye : rayFrom, camera.position]) {
+    for (const eye of [adsEye > 0.5 ? lastEye : rayFrom, camera.position]) {
       const toEye = eye.distanceTo(aimAt);
       _eyeDir.copy(aimAt).sub(eye).normalize();
       if (Math.hypot(eye.x - p.x, eye.z - p.z) < SHOT_FROM_EYE.reach && Math.abs(eye.y - p.y - 1) < 1.8 && solids.ray(eye, _eyeDir, toEye, 'shot') >= toEye - SHOT_FROM_EYE.slack) { shotFrom.copy(eye); _aimDir.copy(_eyeDir); break; }
@@ -4246,7 +4250,7 @@ function fireFlying(G, aimAt, spread) {
   shotDir.copy(_aimDir);
   shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
   shotDir.normalize();
-  projectiles.spawn(G.flies, shotFrom, shotDir, { owner: meCb, thin: ads > 0.5 }); // (from the eye if the muzzle is blocked: fire)
+  projectiles.spawn(G.flies, shotFrom, shotDir, { owner: meCb, thin: adsEye > 0.5 }); // (from the eye if the muzzle is blocked: fire)
   if (G.flies === 'rocket') {
     // The back-blast: a burst of smoke out of the back of the tube.
     const back = hero.rifle.getObjectByName('back');
