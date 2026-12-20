@@ -360,6 +360,7 @@ const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise
   resolveDeploy = resolve;
   if (openCharSelect() && pendingRoom) charSel.lobby({ link: '', text: 'Connecting…' });
 });
+if (deployed && !quickDeploy) document.getElementById('loading').classList.add('hidden'); // (the home screen at once: nothing to wait for)
 // Into play from the character screen (Deploy, or the lobby's countdown).
 function goPlay() {
   resolveDeploy?.();
@@ -369,15 +370,18 @@ function goPlay() {
 // starts under it and shows once it's running.
 function deployIn(kind) {
   if (document.getElementById('deployWipe')) return;
+  loadWorld(); // (the character and the map: loading from now, under the card)
   const name = 'CYBORG';
   deployWipe({
     sub: `${name}  ·  THE ROOM  ·  ${kind}`,
     portrait: portraitUrl,
     covered: () => { charSel?.close(); goPlay(); },
     ready: () => mode === 'play',
-    progress: () => worldProgress, // (the map loading: the bar follows it)
+    progress: loadProgress, // (the character and the map loading: the bar follows them)
   });
 }
+// How far the character and the map have loaded, 0..1 (the deploy card's bar).
+const loadProgress = () => Math.min(heroProgress, 0.3 * heroProgress + 0.7 * worldProgress);
 function openCharSelect() {
   if (charSel?.isConnected && !charSel.classList.contains('hm-out')) return charSel;
   charSel = showHome({
@@ -386,7 +390,7 @@ function openCharSelect() {
     slots: settings.lookSlots,
     onLook: setLook,
     onSlots: (sl) => { settings.lookSlots = sl; saveSettings(); },
-    onCustomize: (on) => { showcase = on ? { t: 0 } : null; hero?.pose(on ? 'show' : null); if (!on) viewerHome(); },
+    onCustomize: (on) => { if (on) loadGame(); showcase = on ? { t: 0 } : null; hero?.pose(on ? 'show' : null); if (!on) viewerHome(); }, // (the character loads for it)
     mode: matchMode,
     onMode: (k) => { matchMode = k; },
     onOnline() { goOnline(newRoomCode()); },
@@ -1005,9 +1009,9 @@ let worldP = null, worldProgress = 0;
 const homeStage = new THREE.Group(); // (filled in below, once the scene's look is set: buildHomeStage)
 homeStage.name = 'home_stage';
 scene.add(homeStage);
-// The home screen's stage (the map not loaded yet): the character on a round plinth on a warm floor that fades
-// into a warm studio backdrop, the room's colours (HOME_STAGE), round SPAWN where the home screen's camera looks.
-const HOME_STAGE = { sky: [0xf6e6cc, 0xeed2ae, 0x9a6a48], floor: ['#f6e8d2', '#e8c9a2', '#b07a52'], r: 12, plinth: 1.1, ring: 0xe0662e };
+// Customize character's stage (the map not loaded yet): the character on a round plinth on a grey floor that fades
+// into a grey studio backdrop, the home screen's grey (HOME_STAGE), round SPAWN where the home screen's camera looks.
+const HOME_STAGE = { sky: [0x7c7f83, 0x6e7175, 0x55585c], floor: ['#8d9094', '#7c7f83', '#6e7175'], r: 12, plinth: 1.1, ring: 0xe0662e }; // (greys: the home screen's)
 (function buildHomeStage() {
   const S = HOME_STAGE, top = new THREE.Color(S.sky[0]), mid = new THREE.Color(S.sky[1]), low = new THREE.Color(S.sky[2]);
   // The backdrop: a dome round it all, pale cream above, warm orange at the horizon, brown below.
@@ -1029,7 +1033,7 @@ const HOME_STAGE = { sky: [0xf6e6cc, 0xeed2ae, 0x9a6a48], floor: ['#f6e8d2', '#e
   // The character's shadow on it, and a low round plinth with a glowing orange rim (the Deploy button's).
   const shade = new THREE.Mesh(new THREE.CircleGeometry(S.r, 64), new THREE.ShadowMaterial({ opacity: 0.25 }));
   shade.rotation.x = -Math.PI / 2; shade.position.y = 0.002; shade.receiveShadow = true;
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(S.plinth, S.plinth * 1.04, 0.06, 64), new THREE.MeshBasicMaterial({ color: 0x5a3a2a, fog: false }));
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(S.plinth, S.plinth * 1.04, 0.06, 64), new THREE.MeshBasicMaterial({ color: 0x45484c, fog: false }));
   plinth.position.y = -0.03;
   const rim = new THREE.Mesh(new THREE.TorusGeometry(S.plinth * 1.02, 0.018, 8, 96), new THREE.MeshBasicMaterial({ color: S.ring, fog: false }));
   rim.rotation.x = -Math.PI / 2; rim.position.y = 0.003;
@@ -1040,6 +1044,7 @@ const HOME_STAGE = { sky: [0xf6e6cc, 0xeed2ae, 0x9a6a48], floor: ['#f6e8d2', '#e
 })();
 function loadWorld() {
   if (worldP) return worldP;
+  loadGame(); // (the character with it)
   // (What the soldiers' walkable grid waits for: every map model.)
   const mapLoads = [];
   for (const [url, x, y, z, deg, open = [], flagColor = null] of MAP) {
@@ -1198,7 +1203,12 @@ function addFlag(house, color) {
   flags.push(f);
 }
 
-Promise.all([
+// The character and everything the match needs (guns, clips, the soldiers): loaded with the map on Deploy (loadWorld),
+// or for Customize character, not behind the home screen (a plain grey backdrop). heroProgress: 0..1, for the card.
+let gameP = null, heroProgress = 0;
+function loadGame() {
+  if (gameP) return gameP;
+  const parts = [
   // The soldier's clips alone (tools/pack-anims.mjs: its skeleton and animations, no body: 1.4 MB, not 5.6).
   loader.loadAsync('/models/soldier-anims.glb'),
   // The Thompson submachine gun (falls back to the simple box rifle if it can't load).
@@ -1229,7 +1239,10 @@ Promise.all([
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
   // The slime gun's own clips (tools/pack-slime-anims.mjs): aim, fire, rapid fire, charged shot, reload.
   loader.loadAsync('/models/slime-anims.glb').catch(() => null),
-]).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, slimeAnims]) => {
+  ];
+  let settled = 0;
+  for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
+  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, slimeAnims]) => {
   joinVertices(body.scene);
   if (slimeAnims) setSlimeClips(slimeAnims);
   gltf.animations.push(...prepareProneClips(proneClips));
@@ -1434,6 +1447,8 @@ Promise.all([
     try { ripple.pass.render(renderer, rt[0], rt[1]); } catch (e) { console.warn('ripple warm', e); }
     renderer.setRenderTarget(null); rt.forEach((r) => r.dispose());
   }
+  heroProgress = 1;
+  if (mode !== 'play') viewerHome(); // (the camera on the character, now it's here)
   document.getElementById('loading').classList.add('hidden');
   loadMarks.playable = performance.now() / 1000;
   // Every body, for the CPU soldiers (each one a different character at random): once the game is ready, so they
@@ -1444,12 +1459,16 @@ Promise.all([
   if (fellBack) toast(`Graphics set to ${{ medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[fellBack]}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
   else if (toVeryLow) toast('Graphics set to Very Low, made for this phone: smooth and light on memory. Higher settings are in Settings.');
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
-  deployed?.then(() => { if (mode !== 'play') { if (worldProgress < 1) deployIn('SOLO'); else setMode('play'); } }); // (the map still to load: with the loading card)
+  // (Deploy pressed: into play, the map first if it's still loading, under the loading card)
+  deployed?.then(() => { if (mode !== 'play') { if (worldProgress < 1 && !document.getElementById('deployWipe')) deployIn('SOLO'); else setMode('play'); } });
 }).catch((err) => {
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
-  document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;
+  toast('Could not load the character: ' + err.message);
   console.error(err);
-});
+}));
+}
+// (straight into play, the device test, an invite link: the character at once)
+if (BENCH_ON || quickDeploy || pendingRoom) loadGame();
 
 // ---- modes ------------------------------------------------------------------------------
 let yaw = Math.PI; // camera yaw: camera looks along (-sin yaw, -cos yaw)
@@ -2478,6 +2497,22 @@ function blast(at, by = null) {
 // Take damage (from a point, if known): health bar, red flash, which-way arc, flinch or death,
 // why 'bullet': `from` is where the shot came from.
 const senseSrc = [];
+// Hit by a slime gun: green acid splashed over the edges of the screen, running down in drips and fading
+// (styles.css #acidHit), with a sizzle.
+function acidScreen() {
+  document.getElementById('acidHit')?.remove();
+  const el = document.createElement('div');
+  el.id = 'acidHit';
+  for (let i = 0; i < 12; i++) {
+    const d = document.createElement('i');
+    const edge = i < 6 ? rand(0, 22) : rand(78, 100); // (down the left and right edges, mostly)
+    d.style.cssText = `left:${edge}%;--w:${rand(12, 26) | 0}px;--fall:${rand(25, 60) | 0}vh;animation-delay:${rand(0, 0.35).toFixed(2)}s`;
+    el.appendChild(d);
+  }
+  document.body.appendChild(el);
+  play('hit_fabric', { volume: 0.35, rate: 0.6 });
+  setTimeout(() => el.remove(), 2200);
+}
 function hurt(amount, { why = 'grenade', from = null, pierce = false, head = false, server = false } = {}) {
   if (!ctl || ctl.dead) return;
   // Online, only the server changes your health: a fall or a grenade in your hand is told to it, and its
@@ -4300,7 +4335,7 @@ function goOnline(code) {
   if (!SERVER) { cs.lobby({ link: '', text: 'Online play isn’t switched on yet: no multiplayer server.' }); return; }
   cs.lobby({ link: '', text: 'Connecting…' });
   if (mode === 'play') setMode('viewer'); // (from the pause menu: the screen covers the game)
-  if (!hero) { pendingRoom = code; return; } // (still loading: joins once loaded)
+  if (!hero) { pendingRoom = code; loadWorld(); return; } // (still loading: joins once loaded)
   startOnline(code);
 }
 const roomLink = () => {
@@ -4469,6 +4504,7 @@ function netMessage(m) {
         const from = m.from ? new THREE.Vector3(...m.from) : null;
         const lose = Math.max(0, vitals.hp - m.hp);
         if (lose > 0) hurt(lose, { why: m.why === 'grenade' || m.why === 'rocket' ? 'grenade' : m.why === 'fall' ? 'fall' : 'bullet', from, head: m.head, server: true });
+        if (lose > 0 && m.why === 'bullet' && remotes.get(m.by)?.lastGun === 'pistol') acidScreen();
         vitals.hp = m.hp;
       }
       break;
@@ -4482,6 +4518,7 @@ function netMessage(m) {
       sense.gunfire(from, 'r' + m.id);
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
+      r.lastGun = m.gun; // (for their hits on you: the slime gun's acid, acidScreen)
       if (G.flies) { // their rocket: seen flying here (their game sends the blast)
         projectiles.spawn(G.flies, from, dir, { visual: true });
         play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
@@ -4626,12 +4663,51 @@ function finishBench() {
   window.__benchReport = report;
 }
 
-function menuCovers() { return mode !== 'play' && !!charSel?.covers && charSel.isConnected && !charSel.classList.contains('hm-out'); } // (the home panel covers nothing: false)
+// The home screen: a plain grey backdrop (body.home-grey, styles.css), no character and no map behind the panel (and
+// so nothing drawn); Customize character shows the character (once it's loaded), on its grey stage (homeStage).
+const homeGrey = () => mode !== 'play' && !!charSel?.isConnected && !charSel.classList.contains('hm-out') && !(hero && charSel.classList.contains('hm-customizing')) && !document.getElementById('results');
+// The ammo arc (#ammoArc, ui/hud.js): small, at the top right corner of the gun in your hands on the screen (the
+// corner of its box seen from the camera), following it as it moves; kept on the screen.
+const ARC_AT = { dx: 6, dy: -4, edge: 24 }; // (px: nudged off the corner; kept this far in from the screen's edges)
+const _arcP = new THREE.Vector3(), ammoArcEl = document.getElementById('ammoArc');
+let arcX = -1, arcY = -1;
+// The gun's own box, in its space, from its vertices, once per model (some models' stored bounds are far too small).
+function gunBox(g) {
+  const inv = g.matrixWorld.clone().invert(), m = new THREE.Matrix4(), b = new THREE.Box3();
+  g.traverse((o) => {
+    const P = o.isMesh && !o.isSkinnedMesh && o.geometry.attributes.position;
+    if (!P || o.name.startsWith('glow')) return;
+    m.multiplyMatrices(inv, o.matrixWorld);
+    for (let i = 0; i < P.count; i++) b.expandByPoint(_arcP.fromBufferAttribute(P, i).applyMatrix4(m));
+  });
+  return b;
+}
+function placeAmmoArc() {
+  const g = hero.rifle;
+  if (!ammoArcEl || !g || hero.rifleGone) return;
+  camera.updateMatrixWorld(); g.updateWorldMatrix(true, true); // (this frame's, not the last drawn)
+  const box = g.userData.arcBox ??= gunBox(g);
+  if (box.isEmpty()) return;
+  let x = -Infinity, y = Infinity;
+  for (let i = 0; i < 8; i++) {
+    _arcP.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).applyMatrix4(g.matrixWorld).project(camera);
+    if (_arcP.z > 1) continue; // (behind the camera)
+    x = Math.max(x, (_arcP.x + 1) / 2 * innerWidth); y = Math.min(y, (1 - _arcP.y) / 2 * innerHeight);
+  }
+  if (!isFinite(x)) return;
+  x = THREE.MathUtils.clamp(x + ARC_AT.dx, ARC_AT.edge, innerWidth - ARC_AT.edge); y = THREE.MathUtils.clamp(y + ARC_AT.dy, ARC_AT.edge, innerHeight - ARC_AT.edge);
+  if (Math.abs(x - arcX) + Math.abs(y - arcY) < 0.5) return;
+  arcX = x; arcY = y;
+  ammoArcEl.style.left = x.toFixed(1) + 'px'; ammoArcEl.style.top = y.toFixed(1) + 'px';
+}
+function menuCovers() { return mode !== 'play' && ((!!charSel?.covers && charSel.isConnected && !charSel.classList.contains('hm-out')) || homeGrey()); }
 function frame() {
   const raw = clock.getDelta(), dt = Math.min(raw, 0.05);
   renderer.info.reset(); // (counted over the whole frame: the composer renders several passes)
   // Under a screen that covers the game (a solid backdrop: `covers`) it isn't drawn: it goes on, but the GPU rests.
   // (The home panel covers nothing: the game is drawn under it.)
+  const grey = homeGrey();
+  if (grey !== document.body.classList.contains('home-grey')) document.body.classList.toggle('home-grey', grey);
   if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
   if (bench?.running) benchFrame(raw * 1000);
@@ -4863,6 +4939,7 @@ function tick(dt, render = true) {
   }
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
   flashLights.update(dt, camera.position); // (the CPU soldiers' muzzle flashes share a few lights)
+  if (render && mode === 'play' && hero) placeAmmoArc();
   if (!render) return;
   if (composer) composer.render();
   else renderer.render(scene, camera);
@@ -4894,4 +4971,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { projectiles, loadWorld, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { projectiles, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

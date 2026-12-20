@@ -39,6 +39,8 @@ const LONG_BURST = 7; // shots: a burst this long leaves a curling wisp of smoke
 const _ts = new THREE.Vector3();
 const SHORT_LEN = 0.45; // m: the bullets between two full streaks (GUN_STYLE.tracerEvery)
 const WORDS = [TILE.POW, TILE.BAM];
+// The slime gun's acid (acidMuzzle, acidBody): its green, a hotter yellow-green, the vapour's pale green; sizzle: s.
+const ACID = { c: [0.45, 1, 0.1], hot: [0.8, 1, 0.3], vapour: [0.4, 0.9, 0.18], sizzle: 1.4 };
 
 const TRACER_VERT = /* glsl */ `
 attribute float aT;
@@ -121,6 +123,7 @@ export class GunFx {
     this.tracers = [];
     this.pops = new Pops(scene);
     this.smoke = new Pops(scene, 300, { soft: true }); // (soft, painted smoke and dust)
+    this.sizzles = []; // (acid sizzling where the slime gun hit someone: acidBody)
     // Real hits on things (fx/impacts.js, GUN_STYLE.realHits): surfaceAt(p, dir) -> { normal, kind } tells what
     // was hit (main.js sets it); floorAt(x, z, y) where the bits land.
     this.impacts = new Impacts(scene, this.smoke);
@@ -171,6 +174,36 @@ export class GunFx {
       if ((this.shots & 1) === 1) this.smoke.puffs(start.clone().addScaledVector(dir, 0.1), { n: 1, size: 0.12, speed: 0.2, up: 0.35, life: 0.9, color: SMOKE, spread: 0.02, alpha: 0.5, grow: 3, drift: dir.clone().multiplyScalar(-0.9) });
     } else if (smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.15), { n: 2, size: 0.14, speed: 0.6, up: 0.35, life: 1, color: SMOKE, spread: 0.04, alpha: 0.55, grow: 3, drift: dir.clone().multiplyScalar(0.8) });
     if (casing) this.eject(rifle, portAt);
+    if (plasma) this.acidMuzzle(start, dir, own && this.ads > 0.5);
+  }
+
+  // The slime gun's shot: acid. Drops of green acid dribbling off the muzzle and falling, a spit of droplets out
+  // with the blob, and a wisp of sizzling green vapour (less while aiming, so it doesn't hide the target).
+  acidMuzzle(p, dir, aiming = false) {
+    const at = p.clone().addScaledVector(dir, 0.05), k = aiming ? 0.4 : 1;
+    for (let i = 0; i < Math.round(5 * k + Math.random()); i++) { // (dribbling off the barrel and dropping)
+      this.pops.spawn({ pos: at.clone().add(new THREE.Vector3(rand(-0.02, 0.02), rand(-0.03, 0), rand(-0.02, 0.02))), vel: dir.clone().multiplyScalar(rand(0.2, 0.8)).add(new THREE.Vector3(rand(-0.2, 0.2), rand(-0.3, 0.2), rand(-0.2, 0.2))), gravity: -9, drag: 0.8, size: rand(0.05, 0.08), life: rand(0.5, 0.8), tile: TILE.BALL, color: ACID.c, pop: 0.1, hold: 0.8, delay: rand(0, 0.15) });
+    }
+    for (let i = 0; i < Math.round(6 * k); i++) { // (a spit of droplets out with the blob)
+      const v = dir.clone().multiplyScalar(rand(4, 7)).add(new THREE.Vector3(rand(-0.9, 0.9), rand(-0.4, 0.9), rand(-0.9, 0.9)));
+      this.pops.spawn({ pos: at.clone(), vel: v, gravity: -8, drag: 2.5, size: rand(0.04, 0.065), life: rand(0.3, 0.45), tile: TILE.BALL, color: ACID.hot, pop: 0.1, hold: 0.7 });
+    }
+    this.smoke.puffs(at, { n: aiming ? 1 : 3, size: aiming ? 0.06 : 0.12, speed: 0.35, up: 0.7, life: 1.1, color: ACID.vapour, spread: 0.04, alpha: aiming ? 0.3 : 0.7, grow: 3, drift: dir.clone().multiplyScalar(0.5) });
+  }
+
+  // Acid on someone (the slime gun's blob landing on a body): a burst of green goo, splatter flung out, drops
+  // running off and falling, and green vapour sizzling up off the spot for a second or so (this.sizzles).
+  acidBody(p, dir) {
+    const out = p.clone().addScaledVector(dir, -0.1);
+    this.pops.spawn({ pos: out, size: 0.6, life: 0.2, tile: TILE.RING, color: ACID.c, pop: 0.45, hold: 0.5 });
+    this.pops.spawn({ pos: out, size: 0.45, life: 0.24, tile: TILE.STAR, rot: rand(0, 6), color: ACID.hot, pop: 0.3, hold: 0.55 });
+    this.smoke.puffs(out, { n: 3, size: 0.16, speed: 0.6, up: 0.8, life: 1.1, color: ACID.vapour, spread: 0.06, alpha: 0.75, grow: 2.8 });
+    for (let i = 0; i < 12; i++) { // (splatter, flung back out and falling)
+      const v = dir.clone().multiplyScalar(-rand(0.5, 2)).add(new THREE.Vector3(rand(-2, 2), rand(0.5, 2.6), rand(-2, 2)));
+      this.pops.spawn({ pos: out.clone(), vel: v, gravity: -9, drag: 1.2, size: rand(0.05, 0.1), life: rand(0.4, 0.65), tile: TILE.BALL, color: i % 3 ? ACID.c : ACID.hot, pop: 0.15, hold: 0.7 });
+    }
+    if (this.sizzles.length >= 12) this.sizzles.shift();
+    this.sizzles.push({ p: out, t: ACID.sizzle, acc: 0 });
   }
 
   // A casing out of the ejection port, to the right, up and slightly back (a pump or
@@ -252,6 +285,7 @@ export class GunFx {
   // With HIT_STYLE.spark: instead, a spray of spikes out of the far side, turned the way the bullet flew.
   _bodyImpact(p, plasma, me, dir, camera) {
     if (me) return;
+    if (plasma) this.acidBody(p, dir);
     if (HIT_STYLE.spark) {
       // The bullet's way across the screen, for the spray's angle.
       const a = _v.copy(p).project(camera), b = _v2.copy(p).addScaledVector(dir, 0.5).project(camera);
@@ -280,6 +314,18 @@ export class GunFx {
   }
 
   update(dt, camera, muzzle) {
+    // Acid sizzling where the slime gun hit someone: green vapour bubbling up, a drop now and then.
+    for (let i = this.sizzles.length - 1; i >= 0; i--) {
+      const z = this.sizzles[i];
+      z.t -= dt; z.acc += dt * 14 * Math.max(0.2, z.t / ACID.sizzle);
+      while (z.acc > 1) {
+        z.acc--;
+        const at = z.p.clone().add(new THREE.Vector3(rand(-0.08, 0.08), rand(-0.1, 0.06), rand(-0.08, 0.08)));
+        if (Math.random() < 0.7) this.smoke.spawn({ pos: at, vel: new THREE.Vector3(rand(-0.15, 0.15), rand(0.5, 0.9), rand(-0.15, 0.15)), drag: 1.5, gravity: 0.3, size: rand(0.07, 0.12), life: rand(0.7, 1), tile: Math.floor(Math.random() * 4), color: ACID.vapour, alpha: 0.7, grow: 2.6 });
+        else this.pops.spawn({ pos: at, vel: new THREE.Vector3(0, rand(-0.2, 0), 0), gravity: -7, size: rand(0.03, 0.05), life: 0.5, tile: TILE.BALL, color: ACID.c, pop: 0.1, hold: 0.8 });
+      }
+      if (z.t <= 0) this.sizzles.splice(i, 1);
+    }
     // Burst ended?
     this.sinceShot += dt;
     if (this.burst && this.sinceShot > (this.heavy ? HEAVY_GAP : BURST_GAP)) this._endBurst();
