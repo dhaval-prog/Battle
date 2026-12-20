@@ -1045,6 +1045,7 @@ const HOME_STAGE = { sky: [0x7c7f83, 0x6e7175, 0x55585c], floor: ['#8d9094', '#7
 function loadWorld() {
   if (worldP) return worldP;
   loadGame(); // (the character with it)
+  skyDrop.load().then(warmSoon); // (and the drop's plane)
   // (What the soldiers' walkable grid waits for: every map model.)
   const mapLoads = [];
   for (const [url, x, y, z, deg, open = [], flagColor = null] of MAP) {
@@ -2669,7 +2670,6 @@ async function warmUp() {
   } catch (e) { console.warn('warm up', e); }
   warming = false;
 }
-skyDrop.ready.then(warmSoon);
 function stepNav() {
   const t0 = performance.now();
   const ms = mode === 'play' ? NAV_BUDGET.play : NAV_BUDGET.menu;
