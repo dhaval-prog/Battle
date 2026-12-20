@@ -8,13 +8,11 @@ import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER, containerTextures } from './world/container.js';
-import { buildSnowPeaks } from './world/snowPeak.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
 import { BlastMarks } from './fx/blastMarks.js';
-import { BLAST_DIRS } from './world/blastHole.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
@@ -69,7 +67,7 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { play, skySound, soundLog, mountainSound, forestSound } from './fx/audio.js';
+import { play, skySound, soundLog, forestSound } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
@@ -345,7 +343,7 @@ renderer.info.autoReset = false;
 // The device test (?bench, perf/bench.js): the readout is on for it too.
 const BENCH_ON = new URLSearchParams(location.search).has('bench');
 // The home screen (ui/home.js): the game's own view with a panel at the top left, shown as the app opens (while the
-// game loads) and on leaving a match. Customize character dresses the player in the game as it changes (setLook,
+// game loads: the character alone on its stage, homeStage; the map loads on Deploy, loadWorld) and on leaving a match. Customize character dresses the player in the game as it changes (setLook,
 // saved in settings.look); Deploy starts play (once loaded). DEPLOY_KEY (an old reload into play) skips the home
 // screen once and goes straight in.
 const DEPLOY_KEY = 'battle.deploy', ONLINE_KEY = 'battle.online';
@@ -377,6 +375,7 @@ function deployIn(kind) {
     portrait: portraitUrl,
     covered: () => { charSel?.close(); goPlay(); },
     ready: () => mode === 'play',
+    progress: () => worldProgress, // (the map loading: the bar follows it)
   });
 }
 function openCharSelect() {
@@ -591,7 +590,7 @@ const MAP = [];
 // away while anyone is in the sky (the drop comes in from above), and nobody flies up into it (roof).
 const CHARACTER_SIZE = 0.54 * 0.6; // a character's height against the map, from what it was (46% shorter, then 40% more)
 const ROOM_GROW = 1 / CHARACTER_SIZE; // the room that much bigger round them (as net/protocol.js ROOM_GROW, for the online spawns)
-const ROOM = { url: '/models/room.glb', scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8 };
+const ROOM = { url: '/models/room.glb', bytes: 5.9e6, scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8 };
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
 const ROOM_BOUNDS = ROOM.half * ROOM.scale - 0.35, ROOM_TOP = ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
@@ -738,7 +737,6 @@ function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 's
 // the order, again now and then (what's picked up later).
 function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
-let snowPeaks = null; // the snow peak and the rock cliff in the middle of the room (world/snowPeak.js)
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
 let scenery = null; // the static scenery's impostors and its culling, copy by copy on the GPU (world/scenery.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
@@ -965,11 +963,11 @@ function breakTv(pane, at, dir) {
   play('glass', { volume: 1, rate: rand(0.8, 0.9), pos: at, camera, wet: 0.35, echo: 0.35 });
 }
 grenadeSolids(solids);
-// Very Low: the mountains', the forest's and the props' lit materials (physically based: the costliest to shade,
+// Very Low: the forest's and the props' lit materials (physically based: the costliest to shade,
 // per pixel; the room and the furniture are already toon, world/look.js) become plain Lambert ones with the same colours and pictures, one for each (shared stays shared). Materials
 // with their own shader changes (the ground's blending, the sway, the fades) are left as they are.
 const lamberts = new Map();
-const WORLD_PART = /^(snow_peaks|room_forest|rope_bridge|container|decor|ascender|scenery|forest|wall)/; // (the map's own, not what moves)
+const WORLD_PART = /^(room_forest|rope_bridge|container|decor|ascender|scenery|forest|wall)/; // (the map's own, not what moves)
 const plainHook = THREE.Material.prototype.onBeforeCompile;
 function lambertOf(m) {
   if (!m || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) || m.onBeforeCompile !== plainHook || m.userData.keepPbr) return m;
@@ -995,155 +993,193 @@ function lambertize(root) {
 // A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
 // shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
 const mapModels = new Map();
-const mapModel = (url, open) => mapModels.get(url) ?? mapModels.set(url, loader.loadAsync(url).then((g) => {
+const mapModel = (url, open, onProgress) => mapModels.get(url) ?? mapModels.set(url, loader.loadAsync(url, onProgress).then((g) => {
   const m = g.scene;
   for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
   splitGlass(m);
   return m;
 })).get(url);
-// (What the soldiers' walkable grid waits for: every map model.)
-const mapLoads = [];
-for (const [url, x, y, z, deg, open = [], flagColor = null] of MAP) {
-  mapLoads.push(mapModel(url, open).then((src) => {
-    const m = MAP.filter((e) => e[0] === url).length > 1 ? src.clone() : src;
-    m.position.set(x, y, z);
-    m.rotation.y = THREE.MathUtils.degToRad(deg);
-    m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
+// The map: loaded only once it's wanted (Deploy, a match online, the device test), not behind the home screen,
+// which shows the character alone (homeStage). worldProgress: 0..1 for the loading card (ui/deployWipe.js).
+let worldP = null, worldProgress = 0;
+const homeStage = new THREE.Group(); // (filled in below, once the scene's look is set: buildHomeStage)
+homeStage.name = 'home_stage';
+scene.add(homeStage);
+// The home screen's stage (the map not loaded yet): the character on a round plinth on a warm floor that fades
+// into a warm studio backdrop, the room's colours (HOME_STAGE), round SPAWN where the home screen's camera looks.
+const HOME_STAGE = { sky: [0xf6e6cc, 0xeed2ae, 0x9a6a48], floor: ['#f6e8d2', '#e8c9a2', '#b07a52'], r: 12, plinth: 1.1, ring: 0xe0662e };
+(function buildHomeStage() {
+  const S = HOME_STAGE, top = new THREE.Color(S.sky[0]), mid = new THREE.Color(S.sky[1]), low = new THREE.Color(S.sky[2]);
+  // The backdrop: a dome round it all, pale cream above, warm orange at the horizon, brown below.
+  const dome = new THREE.SphereGeometry(S.r, 32, 16), P = dome.attributes.position, C = [];
+  for (let i = 0; i < P.count; i++) {
+    const y = P.getY(i) / S.r, c = y > 0 ? mid.clone().lerp(top, Math.min(1, y * 1.6)) : mid.clone().lerp(low, Math.min(1, -y * 3));
+    C.push(c.r, c.g, c.b);
+  }
+  dome.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  const sky = new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false })); // (solid: anything further off, the empty field and the soldiers waiting, stays behind it)
+  // The floor: a soft round pool of light under the character, fading out to the horizon's colour.
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const x = cv.getContext('2d'), g = x.createRadialGradient(128, 128, 4, 128, 128, 128);
+  g.addColorStop(0, S.floor[0]); g.addColorStop(0.35, S.floor[1]); g.addColorStop(1, '#' + mid.getHexString());
+  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(S.r, 64), new THREE.MeshBasicMaterial({ map: tex, fog: false }));
+  floor.rotation.x = -Math.PI / 2;
+  // The character's shadow on it, and a low round plinth with a glowing orange rim (the Deploy button's).
+  const shade = new THREE.Mesh(new THREE.CircleGeometry(S.r, 64), new THREE.ShadowMaterial({ opacity: 0.25 }));
+  shade.rotation.x = -Math.PI / 2; shade.position.y = 0.002; shade.receiveShadow = true;
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(S.plinth, S.plinth * 1.04, 0.06, 64), new THREE.MeshBasicMaterial({ color: 0x5a3a2a, fog: false }));
+  plinth.position.y = -0.03;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(S.plinth * 1.02, 0.018, 8, 96), new THREE.MeshBasicMaterial({ color: S.ring, fog: false }));
+  rim.rotation.x = -Math.PI / 2; rim.position.y = 0.003;
+  homeStage.add(sky, floor, plinth, shade, rim);
+  homeStage.position.set(SPAWN.x, 0, SPAWN.z);
+  floor.position.y = -0.06; // (under the plinth)
+  field.ground.visible = false; // (the field under the room: not till the map's in)
+})();
+function loadWorld() {
+  if (worldP) return worldP;
+  // (What the soldiers' walkable grid waits for: every map model.)
+  const mapLoads = [];
+  for (const [url, x, y, z, deg, open = [], flagColor = null] of MAP) {
+    mapLoads.push(mapModel(url, open).then((src) => {
+      const m = MAP.filter((e) => e[0] === url).length > 1 ? src.clone() : src;
+      m.position.set(x, y, z);
+      m.rotation.y = THREE.MathUtils.degToRad(deg);
+      m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
+      scene.add(m);
+      solids.add(m);
+      m.updateMatrixWorld(true);
+      if (flagColor !== null) addFlag(m, flagColor);
+    }).catch((e) => console.warn('map model', url, e)));
+  }
+  // (Made in steps with a breath between them, breathe.js, so the character screen keeps moving; its furniture's
+  // boxes go into `furniture` together at the end, once the forest is in too.)
+  // (the download about half of the wait, the building the rest: worldProgress moves on at each breath)
+  const step = (k) => { worldProgress = Math.max(worldProgress, k); };
+  mapLoads.push(mapModel(ROOM.url, [], (e) => step(0.5 * Math.min(1, e.loaded / (e.total || ROOM.bytes)))).then(async (m) => {
+    step(0.5);
+    const roomFurniture = [], worldFrom = new Set(scene.children); // (what's added from here on is the map: lambertize)
+    // The fourth wall (the model leaves the front open): a side wall and its skirting turned across the front.
+    for (const [name, at] of [['left_wall', [0, 1.4, 2.45]], ['skirting_left', [0, 0.04, 2.39]]]) {
+      const src = m.getObjectByName(name);
+      if (!src) continue;
+      const w = src.clone();
+      w.name = name.replace('left', 'front');
+      w.rotation.set(0, Math.PI / 2, 0);
+      w.position.set(...at);
+      w.scale.set(1, 1, name === 'left_wall' ? 5 / 4.9 : 1); // (from wall to wall: 5 m across, the side walls' outsides)
+      src.parent.add(w);
+    }
+    m.scale.setScalar(ROOM.scale);
+    m.traverse((o) => {
+      if (!o.isMesh) return;
+      // The low sun: the walls and furniture throw their long shadows across the room (not the floor, the ceiling,
+      // the sky past the balcony or the dust, which would only cost).
+      o.castShadow = !/^(ceiling|floor|tile|balcony_sky|play_mat)/.test(o.name) && !o.material?.transparent;
+      o.receiveShadow = true;
+      if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
+      // The furniture's collision: plain boxes (tools/pack-room.mjs COLLIDE), solid but never drawn.
+      if (o.name === 'collide_furniture') { o.visible = false; o.receiveShadow = false; o.userData.furniture = true; collideMesh = o; }
+      // The TV's screen: a pane of glass in front of the panel's box (shots break it: TV_BREAK).
+      if (o.name === 'tv_set_tv_screen') { o.userData.glass = true; o.userData.tvScreen = true; o.userData.furniture = true; }
+      if (/^ceiling/.test(o.name)) roomCeiling.push(o);
+    });
+    m.updateMatrixWorld(true);
+    // In the characters' style (world/look.js): toon materials, and a dark outline round the furniture (before
+    // the fades are made: an outline fades with its piece).
+    toonify(m, { skip: (o) => o === collideMesh }); // (the collision boxes keep their own, never-drawn material)
+    await breathe(); step(0.61);
+    // (Not round the sofas and the TV unit: their meshes are big, and an outline draws each one a second time.)
+    const outlined = [];
+    m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !NO_OUTLINE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
+    for (const o of outlined) outlineShell(o);
+    const boxes = new Map();
+    m.traverse((o) => {
+      const k = o.isMesh && !o.userData.outline && o.name.match(FURNITURE)?.[1];
+      if (k) (boxes.get(k) ?? boxes.set(k, new THREE.Box3()).get(k)).expandByObject(o);
+    });
+    roomFurniture.push(...boxes.values());
+    makeFades(m, boxes);
+    // The sofas' shadows: thrown by their plain collision boxes (a few hundred triangles) instead of their fine
+    // meshes (tens of thousands, drawn again into the shadow map each frame).
+    if (collideMesh) {
+      const shadow = shadowProxy(collideMesh, [...boxes].filter(([k]) => /^sofa/.test(k)).map(([, b]) => b));
+      if (shadow) { scene.add(shadow); m.traverse((o) => { if (o.isMesh && /^sofa_/.test(o.name)) o.castShadow = false; }); }
+    }
+    await breathe(); step(0.72);
+    // The shipping containers on the floor (world/container.js): the one in the front right corner and three in
+    // the forest (world/roomForest.js FOREST_CONTAINERS, where no tree grows): solid, kept clear of.
+    scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
+    const before = scene.children.length;
+    for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
+    for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
+    for (const c of scene.children.slice(before)) { scenery.addObject(c, { name: 'container' }); toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+    for (const d of ASCENDERS) {
+      const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
+      const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
+      foot.y = solids.groundAt(foot.x, foot.z, 2);
+      const rig = new Ascender(scene, { foot, top: foot.clone().setY(deck + DAVIT_RISE), dir, edge: d.edge * k });
+      const exit = foot.clone().addScaledVector(dir, (d.edge + d.exit) * k);
+      ascenders.push({ foot, top: rig.top, dir, deck, exit: exit.setY(deck), rig });
+      // (and for the multiplayer server's map: the ride's path, foot to top to the way off)
+      solids.ascents.push({ stand: foot, y0: foot.y, top: deck + 0.2, exit });
+    }
+    if (ctl) ctl.ascenders = ascenders;
+    // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
+    decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale });
+    for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
+    // The floor's tiles, the play mat's panels and hinges and the curtains' rings: each kind one mesh (a draw
+    // each, not one per piece; once their looks are on: world/decor.js).
+    for (const n of ['tile_floor', 'play_mat', 'curtains']) { const g = m.getObjectByName(n); if (g) mergeByMaterial(g, (o) => n !== 'curtains' || /_ring_|_rod$/.test(o.name)); }
     scene.add(m);
     solids.add(m);
-    m.updateMatrixWorld(true);
-    if (flagColor !== null) addFlag(m, flagColor);
-  }).catch((e) => console.warn('map model', url, e)));
+    // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
+    const nb = scene.children.length;
+    for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
+    for (const c of scene.children.slice(nb)) toonify(c);
+    // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
+    // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
+    await breathe(); step(0.84);
+    try {
+      roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
+      roomFurniture.push(...roomForest.boxes);
+    } catch (e) { console.warn('room forest', e); }
+    // Far off, the trees, ferns and rocks are drawn as impostors; what's out of the view or
+    // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
+    await breathe(); step(0.95);
+    if (VLOW) {
+      for (const c of scene.children) if (!worldFrom.has(c) && WORLD_PART.test(c.name)) lambertize(c);
+      // (the lit materials nothing wears any more: their shaders let go)
+      const used = new Set(); scene.traverse((o) => { for (const mt of [].concat(o.material ?? [])) used.add(mt); });
+      for (const mt of lamberts.keys()) if (!used.has(mt)) mt.dispose();
+    }
+    try { await scenery.finish({ renderer, solids, root: scene }); } catch (e) { console.warn('scenery', e); scenery = null; }
+    furniture.push(...roomFurniture);
+    // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge. On a
+    // phone only round the player (36 m across): the shadow pass is the frame's other half, and over the whole room
+    // it draws the whole map again every frame.
+    field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, 0), ROOM.half * ROOM.scale * 1.5, isTouch ? 18 : 0);
+    // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
+    // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
+    // grenade breaks each its own way: world/blastHole.js).
+    const drawn = fades.flatMap((f) => f.meshes.map((o) => ({ box: new THREE.Box3().setFromObject(o).expandByScalar(0.4), mat: /^tv_set/.test(o.name) ? 3 : /sofa_fabric|sofa_foam|sofa_thread/.test(o.name) ? 1 : 2, key: f.key })));
+    drawn.forEach((d) => { const v = d.box.getSize(new THREE.Vector3()); d.vol = v.x * v.y * v.z; });
+    const [f0, f1] = solids.ranges.get(collideMesh) ?? [0, 0], cv = new THREE.Vector3();
+    for (let id = f0; id < f1; id++) {
+      const P = solids.pos, o = id * 9;
+      cv.set((P[o] + P[o + 3] + P[o + 6]) / 3, (P[o + 1] + P[o + 4] + P[o + 7]) / 3, (P[o + 2] + P[o + 5] + P[o + 8]) / 3);
+      let best = null;
+      for (const d of drawn) if (d.box.containsPoint(cv) && (!best || d.vol < best.vol)) best = d;
+      solids.furn[id] = best ? best.mat : 1;
+    }
+  }).catch((e) => console.warn('room', e)));
+  // Under the room's floor: the field (its tiles sit at 0).
+  field.ground.position.y = -0.4;
+  worldP = Promise.allSettled(mapLoads).then(() => { startNav(); worldProgress = 1; homeStage.removeFromParent(); field.ground.visible = true; });
+  return worldP;
 }
-// (Made in steps with a breath between them, breathe.js, so the character screen keeps moving; its furniture's
-// boxes go into `furniture` together at the end, once the mountains are in too.)
-mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
-  const roomFurniture = [], worldFrom = new Set(scene.children); // (what's added from here on is the map: lambertize)
-  // The fourth wall (the model leaves the front open): a side wall and its skirting turned across the front.
-  for (const [name, at] of [['left_wall', [0, 1.4, 2.45]], ['skirting_left', [0, 0.04, 2.39]]]) {
-    const src = m.getObjectByName(name);
-    if (!src) continue;
-    const w = src.clone();
-    w.name = name.replace('left', 'front');
-    w.rotation.set(0, Math.PI / 2, 0);
-    w.position.set(...at);
-    w.scale.set(1, 1, name === 'left_wall' ? 5 / 4.9 : 1); // (from wall to wall: 5 m across, the side walls' outsides)
-    src.parent.add(w);
-  }
-  m.scale.setScalar(ROOM.scale);
-  m.traverse((o) => {
-    if (!o.isMesh) return;
-    // The low sun: the walls and furniture throw their long shadows across the room (not the floor, the ceiling,
-    // the sky past the balcony or the dust, which would only cost).
-    o.castShadow = !/^(ceiling|floor|tile|balcony_sky|play_mat)/.test(o.name) && !o.material?.transparent;
-    o.receiveShadow = true;
-    if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
-    // The furniture's collision: plain boxes (tools/pack-room.mjs COLLIDE), solid but never drawn.
-    if (o.name === 'collide_furniture') { o.visible = false; o.receiveShadow = false; o.userData.furniture = true; collideMesh = o; }
-    // The TV's screen: a pane of glass in front of the panel's box (shots break it: TV_BREAK).
-    if (o.name === 'tv_set_tv_screen') { o.userData.glass = true; o.userData.tvScreen = true; o.userData.furniture = true; }
-    if (/^ceiling/.test(o.name)) roomCeiling.push(o);
-  });
-  m.updateMatrixWorld(true);
-  // In the characters' style (world/look.js): toon materials, and a dark outline round the furniture (before
-  // the fades are made: an outline fades with its piece).
-  toonify(m, { skip: (o) => o === collideMesh }); // (the collision boxes keep their own, never-drawn material)
-  await breathe();
-  // (Not round the sofas and the TV unit: their meshes are big, and an outline draws each one a second time.)
-  const outlined = [];
-  m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !NO_OUTLINE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
-  for (const o of outlined) outlineShell(o);
-  const boxes = new Map();
-  m.traverse((o) => {
-    const k = o.isMesh && !o.userData.outline && o.name.match(FURNITURE)?.[1];
-    if (k) (boxes.get(k) ?? boxes.set(k, new THREE.Box3()).get(k)).expandByObject(o);
-  });
-  roomFurniture.push(...boxes.values());
-  makeFades(m, boxes);
-  // The sofas' shadows: thrown by their plain collision boxes (a few hundred triangles) instead of their fine
-  // meshes (tens of thousands, drawn again into the shadow map each frame).
-  if (collideMesh) {
-    const shadow = shadowProxy(collideMesh, [...boxes].filter(([k]) => /^sofa/.test(k)).map(([, b]) => b));
-    if (shadow) { scene.add(shadow); m.traverse((o) => { if (o.isMesh && /^sofa_/.test(o.name)) o.castShadow = false; }); }
-  }
-  await breathe();
-  // The shipping containers on the floor (world/container.js): the one in the front right corner and three in
-  // the forest (world/roomForest.js FOREST_CONTAINERS, where no tree grows): solid, kept clear of.
-  scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
-  const before = scene.children.length;
-  for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
-  for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
-  for (const c of scene.children.slice(before)) { scenery.addObject(c, { name: 'container' }); toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
-  for (const d of ASCENDERS) {
-    const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
-    const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
-    foot.y = solids.groundAt(foot.x, foot.z, 2);
-    const rig = new Ascender(scene, { foot, top: foot.clone().setY(deck + DAVIT_RISE), dir, edge: d.edge * k });
-    const exit = foot.clone().addScaledVector(dir, (d.edge + d.exit) * k);
-    ascenders.push({ foot, top: rig.top, dir, deck, exit: exit.setY(deck), rig });
-    // (and for the multiplayer server's map: the ride's path, foot to top to the way off)
-    solids.ascents.push({ stand: foot, y0: foot.y, top: deck + 0.2, exit });
-  }
-  if (ctl) ctl.ascenders = ascenders;
-  // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
-  decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale });
-  for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
-  // The floor's tiles, the play mat's panels and hinges and the curtains' rings: each kind one mesh (a draw
-  // each, not one per piece; once their looks are on: world/decor.js).
-  for (const n of ['tile_floor', 'play_mat', 'curtains']) { const g = m.getObjectByName(n); if (g) mergeByMaterial(g, (o) => n !== 'curtains' || /_ring_|_rod$/.test(o.name)); }
-  scene.add(m);
-  solids.add(m);
-  // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
-  const nb = scene.children.length;
-  for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
-  for (const c of scene.children.slice(nb)) toonify(c);
-  // The snow peak and the rock cliff in the middle of the room (world/snowPeak.js): climbed by the peak's ridge,
-  // the saddle and the cliff's steps, a zip-line from the ledge to the cliff; kept clear of by loot and the
-  // soldiers' homes (furniture), a loot box on each.
-  await breathe();
-  snowPeaks = await buildSnowPeaks({ scene, solids, at: (x, z) => [x * ROOM.scale, z * ROOM.scale], floorAt: (x, z) => solids.groundAt(x, z, 2), quality: GFX, scenery });
-  roomFurniture.push(...snowPeaks.boxes);
-  // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
-  // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
-  await breathe();
-  try {
-    roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
-    roomFurniture.push(...roomForest.boxes);
-  } catch (e) { console.warn('room forest', e); }
-  // Far off, the trees, ferns, rocks and the mountain's pines are drawn as impostors; what's out of the view or
-  // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
-  await breathe();
-  if (VLOW) {
-    for (const c of scene.children) if (!worldFrom.has(c) && WORLD_PART.test(c.name)) lambertize(c);
-    // (the lit materials nothing wears any more: their shaders let go)
-    const used = new Set(); scene.traverse((o) => { for (const mt of [].concat(o.material ?? [])) used.add(mt); });
-    for (const mt of lamberts.keys()) if (!used.has(mt)) mt.dispose();
-  }
-  try { await scenery.finish({ renderer, solids, root: scene }); } catch (e) { console.warn('scenery', e); scenery = null; }
-  furniture.push(...roomFurniture);
-  snowPeaks.onIcicle = icicleLanded;
-  if (ctl) { ctl.ziplines = [snowPeaks.zip]; ctl.terrainSpeed = (p) => snowPeaks.slowAt(p); }
-  // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge. On a
-  // phone only round the player (36 m across): the shadow pass is the frame's other half, and over the whole room
-  // it draws the whole map again every frame.
-  field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, 0), ROOM.half * ROOM.scale * 1.5, isTouch ? 18 : 0);
-  // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
-  // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
-  // grenade breaks each its own way: world/blastHole.js).
-  const drawn = fades.flatMap((f) => f.meshes.map((o) => ({ box: new THREE.Box3().setFromObject(o).expandByScalar(0.4), mat: /^tv_set/.test(o.name) ? 3 : /sofa_fabric|sofa_foam|sofa_thread/.test(o.name) ? 1 : 2, key: f.key })));
-  drawn.forEach((d) => { const v = d.box.getSize(new THREE.Vector3()); d.vol = v.x * v.y * v.z; });
-  const [f0, f1] = solids.ranges.get(collideMesh) ?? [0, 0], cv = new THREE.Vector3();
-  for (let id = f0; id < f1; id++) {
-    const P = solids.pos, o = id * 9;
-    cv.set((P[o] + P[o + 3] + P[o + 6]) / 3, (P[o + 1] + P[o + 4] + P[o + 7]) / 3, (P[o + 2] + P[o + 5] + P[o + 8]) / 3);
-    let best = null;
-    for (const d of drawn) if (d.box.containsPoint(cv) && (!best || d.vol < best.vol)) best = d;
-    solids.furn[id] = best ? best.mat : 1;
-  }
-}).catch((e) => console.warn('room', e)));
-// Under the room's floor: the field (its tiles sit at 0).
-field.ground.position.y = -0.4;
-Promise.allSettled(mapLoads).then(() => startNav());
 
 // A flag on the house's roof: on the highest point near its middle.
 function addFlag(house, color) {
@@ -1262,7 +1298,6 @@ Promise.all([
     else play('rollSlap', { volume: 0.3, rate: rand(1.1, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 });
   };
   ctl.ascenders = ascenders; // (filled once the room is in)
-  if (snowPeaks) { ctl.ziplines = [snowPeaks.zip]; ctl.terrainSpeed = (p) => snowPeaks.slowAt(p); }
   ctl.onZip = (what) => { play('trolley', { volume: what === 'start' ? 0.8 : 0.5, rate: what === 'start' ? 1 : 0.85, pos: hero.root.position, camera, wet: 0.1 }); };
   ctl.onAscend = (what) => {
     const at = hero.root.position;
@@ -1346,7 +1381,6 @@ Promise.all([
   grenades.onExplode = (at, by = null) => {
     if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
-    iceBlast(at);
     blastHurt(at, by, 'grenade');
   };
 
@@ -1410,7 +1444,7 @@ Promise.all([
   if (fellBack) toast(`Graphics set to ${{ medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[fellBack]}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
   else if (toVeryLow) toast('Graphics set to Very Low, made for this phone: smooth and light on memory. Higher settings are in Settings.');
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
-  deployed?.then(() => { if (mode !== 'play') setMode('play'); });
+  deployed?.then(() => { if (mode !== 'play') { if (worldProgress < 1) deployIn('SOLO'); else setMode('play'); } }); // (the map still to load: with the loading card)
 }).catch((err) => {
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
   document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;
@@ -1431,6 +1465,7 @@ addEventListener('pagehide', () => localStorage.removeItem(PLAY_KEY));
 function setMode(m) {
   queueMicrotask(markPlaying);
   if (!hero) return;
+  if (m === 'play' && worldProgress < 1) { loadWorld().then(() => { if (mode !== 'play') setMode('play'); }); return; } // (the map first)
   if (m === 'play' && mode !== 'play') { soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
   if (m !== 'play') { showScores(false); controlsCard(false); clearMark(); }
   mode = m;
@@ -2310,7 +2345,7 @@ function blowUpInHand() {
   vitals.grenades = Math.max(0, vitals.grenades - 1);
   effects.explode(at, camera);
   if (online) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (those near it are hurt too)
-  blastMarks.blast(at); iceBlast(at);
+  blastMarks.blast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
 
@@ -2620,12 +2655,11 @@ function enemyShot(e, from, dir) {
     _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
-  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1, iceT = t < 300 && snowPeaks?.isIce(solids.lastId) ? t : -1;
+  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
-  if (at && !hit && t === iceT) iceShot(at, _eDir, 1);
   const onMe = hit && t > dist - 0.7;
   if (onMe) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
@@ -3052,12 +3086,11 @@ function botShot(e, from, dir) {
     _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
-  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1, iceT = t < 300 && snowPeaks?.isIce(solids.lastId) ? t : -1;
+  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
-  if (at && !hit && t === iceT) iceShot(at, _eDir, 1);
   const onIt = hit && t > dist - 0.7 && !foe.dead;
   if (onIt) {
     at = foe.chest(_eHit);
@@ -3212,7 +3245,7 @@ const SOFA_ROOMS = [[-2.30, -0.774, -1.47, 1.715, 0.235], [-2.10, -1.156, -1.92,
 const inSofaRoom = (p) => SOFA_ROOMS.some(([x0, z0, x1, z1, y1]) => p.x > x0 * ROOM.scale && p.x < x1 * ROOM.scale && p.z > z0 * ROOM.scale && p.z < z1 * ROOM.scale && p.y < y1 * ROOM.scale);
 // (a battle royale: 20 players, so more boxes, on the floor anywhere clear round the room)
 const floorSpot = (k = 0.85, pad = 1.5) => freeSpot(() => [rand(-k, k) * ROOM_BOUNDS, rand(-k, k) * ROOM_BOUNDS], pad);
-const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]), ...(snowPeaks?.spots ?? []),
+const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]),
   ...(royaleOn() ? Array.from({ length: ROYALE.boxes }, () => floorSpot()) : [])];
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
@@ -3226,7 +3259,6 @@ function emptyHanded() {
   footprints.clear();
   gunAnim?.clear();
   blastMarks.clear(); // (the furniture as new for the next match)
-  snowPeaks?.restore?.(); iceWear.length = 0; // (and the ice mountain)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
   hud.reset();
@@ -4157,46 +4189,6 @@ const _aimDir = new THREE.Vector3(), _eyeDir = new THREE.Vector3(), shotFrom = n
 // A shot whose muzzle is blocked short of the crosshair's point (by more than slack m, the point over min m off)
 // goes from the eye instead (if the eye is within reach m of the player, so the server takes it).
 const SHOT_FROM_EYE = { min: 1, slack: 0.6, reach: 2 };
-// The ice mountain knocked about (offline; world/snowPeak.js dent): rounds wear it where they hit, and every
-// `need` near the same spot knock a crater into it (r m across, depth m deep); a grenade's blast within `reach` m
-// of it knocks a bigger one (blast: r, depth at the closest), with a burst of snow and ice either way.
-const ICE_BREAK = { need: 3, near: 1.2, r: 2, depth: 1.3, reach: 5, blast: [3.6, 3], keep: 30 };
-const iceWear = [];
-function iceShot(at, dir, power) {
-  if (online || mode !== 'play' || !snowPeaks?.dent) return;
-  let w = iceWear.find((x) => x.p.distanceTo(at) < ICE_BREAK.near);
-  if (!w) { w = { p: at.clone(), n: 0 }; iceWear.push(w); if (iceWear.length > ICE_BREAK.keep) iceWear.shift(); }
-  w.n += power;
-  if (w.n < ICE_BREAK.need) return;
-  iceWear.splice(iceWear.indexOf(w), 1);
-  iceBreak(at, dir, ICE_BREAK.r, ICE_BREAK.depth);
-}
-function iceBreak(at, dir, r, depth) {
-  if (!snowPeaks.dent(at, dir, r, depth)) return;
-  for (let i = 0; i < 14; i++) {
-    effects.smoke.spawn({
-      pos: at.clone().add(new THREE.Vector3(rand(-0.4, 0.4) * r, rand(-0.2, 0.4) * r, rand(-0.4, 0.4) * r)),
-      vel: dir.clone().multiplyScalar(-rand(1, 3)).add(new THREE.Vector3(rand(-1.2, 1.2), rand(0.3, 1.8), rand(-1.2, 1.2))),
-      drag: 2.2, gravity: 0.25, size: rand(0.3, 0.6) * r, size1: rand(1, 1.6) * r, grow: 0.5, life: rand(1, 1.8),
-      frame0: 4, frame1: 56, color: [1.9, 1.95, 2], color1: [2, 2, 2], alpha: rand(0.5, 0.75), fadeIn: 0.04, fadeOut: 0.6, wind: 0.4, spin: rand(-0.8, 0.8),
-    });
-  }
-  const n = dir.clone().negate();
-  for (let i = 0; i < 6; i++) gunFx.impacts.hit(at.clone().add(new THREE.Vector3(rand(-0.3, 0.3) * r, rand(-0.3, 0.3) * r, rand(-0.3, 0.3) * r)), n, 'wall', null, false);
-  play('creak', { volume: 1, rate: 1.5, pos: at, camera, wet: 0.2 });
-}
-// A grenade (or rocket) went off at `at`: the ice mountain near it knocked in (the nearest of its faces round it).
-function iceBlast(at) {
-  if (online || !snowPeaks?.dent) return;
-  let best = Infinity, bd = null;
-  for (const d of BLAST_DIRS) {
-    const t = solids.ray(at, d, ICE_BREAK.reach, 'solid');
-    if (t < best && snowPeaks.isIce(solids.lastId)) { best = t; bd = d; }
-  }
-  if (!bd) return;
-  const k = 1 - best / ICE_BREAK.reach, [r, depth] = ICE_BREAK.blast;
-  iceBreak(at.clone().addScaledVector(bd, best), bd, r * (0.6 + 0.4 * k), depth * (0.4 + 0.6 * k));
-}
 // A round into the furniture (offline): it wears there, and enough of them break that part out (fx/blastMarks.js
 // bullet, BULLET_BREAK: the hole cut through the meshes and the collision, the bits flying off), with a crack.
 function shotBreak(at, dir, power) {
@@ -4214,10 +4206,8 @@ function shootRound(G, spread, k, n) {
   shotDir.normalize();
   let hit = null, t = solids.ray(shotFrom, shotDir, range, 'shot'); // walls first, then the ground
   const furnT = t < range && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1; // (into the furniture: it wears, and breaks out)
-  const iceT = t < range && snowPeaks?.isIce(solids.lastId) ? t : -1; // (into the ice mountain: it's knocked in)
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(shotFrom).addScaledVector(shotDir, g.t), shotDir); // through the glass
   if (shotDir.y < -1e-3) t = Math.min(t, -shotFrom.y / shotDir.y);
-  { const ice = snowPeaks?.shoot(shotFrom, shotDir, t); if (ice) play('creak', { volume: 0.7, rate: 1.3, pos: ice, camera, wet: 0.2 }); } // (an icicle in the way: it snaps and falls)
   t = Math.min(t, range);
   const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
   let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
@@ -4225,7 +4215,6 @@ function shootRound(G, spread, k, n) {
   for (const r of remotes.values()) { const h = r.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
   if (t < range) hit = shotHit.copy(shotFrom).addScaledVector(shotDir, t);
   if (!online && !eh && hit && t === furnT) shotBreak(hit, shotDir, gunInHands === 'sniper' ? 3 : 1);
-  if (!online && !eh && hit && t === iceT) iceShot(hit, shotDir, gunInHands === 'sniper' ? 3 : 1);
   // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
   let onLand = null, out = null;
   if (!online && eh) {
@@ -4278,7 +4267,7 @@ function rocketBlast(at, by = null) {
   const near = at.distanceTo(hero.root.position);
   effects.shake = Math.max(effects.shake, near < 25 ? 0.06 * (1 - near / 25) + 0.01 : 0);
   if (online && !by) { roundCm(at); online.send({ t: 'rocket', at: at.toArray() }); blastMarks.blast(at); return; }
-  blastMarks.blast(at); iceBlast(at);
+  blastMarks.blast(at);
   blastHurt(at, by, 'rocket');
 }
 
@@ -4301,6 +4290,7 @@ function startOnline(code) {
   history.replaceState(null, '', u);
   onlineEl.classList.remove('hidden');
   document.body.classList.add('online');
+  loadWorld(); // (the map, while waiting in the lobby)
   if (inLobby()) charSel.lobby({ link: roomLink(), text: 'Connecting…' });
   else setMode('play');
 }
@@ -4565,8 +4555,9 @@ function benchOffer() {
     <button data-b="start" class="primary">Start</button>`);
   benchEl.querySelector('[data-b="start"]').onclick = startBench;
 }
-function startBench() {
+async function startBench() {
   benchEl.classList.add('hidden');
+  await loadWorld();
   setMode('play');
   respawn();
   hero.root.position.set(SPAWN.x, 0, SPAWN.z);
@@ -4658,42 +4649,10 @@ let gunAnim = null;
 let stepAt = null, stepYaw = 0, crawlAcc = 0, stepGap = 0, stepCount = 0, stepKind = null; // (counted, for tests)
 const _stepDown = new THREE.Vector3(0, -1, 0), _stepP = new THREE.Vector3(), _footP = new THREE.Vector3();
 function surfaceAt(p) {
-  if (snowPeaks?.onSnow(p)) return 'snow';
   const fs = roomForest?.surfaceAt(p); if (fs) return fs; // (the forest: its grass, or leaves and needles)
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
   return 'tile';
-}
-// The ground's slope at `at` (its up), from the heights round it.
-const _gUp = new THREE.Vector3();
-function groundUp(at) {
-  const e = 0.3, h = (x, z) => solids.groundAt(x, z, at.y + 0.6);
-  const hx = h(at.x + e, at.z) - h(at.x - e, at.z), hz = h(at.x, at.z + e) - h(at.x, at.z - e);
-  if (Math.abs(hx) > 1.2 || Math.abs(hz) > 1.2) return null; // (an edge, not a slope)
-  return _gUp.set(-hx, 2 * e, -hz).normalize();
-}
-// Running in snow kicks a little of it up off the boots: a white puff, quick to settle.
-function snowKick(p, speed) {
-  for (let i = 0, n = speed > 5.8 ? 2 : 1; i < n; i++) {
-    effects.smoke.spawn({
-      pos: new THREE.Vector3(p.x + rand(-0.15, 0.15), p.y + 0.08, p.z + rand(-0.15, 0.15)), vel: new THREE.Vector3(rand(-0.5, 0.5), rand(0.4, 0.9), rand(-0.5, 0.5)),
-      drag: 2.2, gravity: 0.35, size: rand(0.12, 0.2), size1: rand(0.45, 0.7), grow: 0.4, life: rand(0.5, 0.8), frame0: 8, frame1: 50,
-      color: [0.93, 0.95, 0.98], color1: [0.96, 0.97, 1], alpha: 0.5, fadeIn: 0.05, fadeOut: 0.5, wind: 0.2, spin: rand(-0.6, 0.6),
-    });
-  }
-}
-// An icicle shot down has hit the ground at `at` (l: how long it was): it shatters, with a crash and a burst of
-// ice; anyone right under it is hurt a little (you, and offline the CPU soldiers).
-const ICICLE = { reach: 1.0, dmg: 6, per: 8 };
-function icicleLanded(at, l) {
-  play('iceBreak', { volume: 0.9, rate: rand(0.95, 1.1), pos: at, camera, wet: 0.25, echo: 0.2 });
-  gunFx.smoke.puffs(at.clone().setY(at.y + 0.1), { n: 6, size: 0.12, speed: 1.6, up: 0.6, life: 0.7, color: [0.9, 0.95, 1], alpha: 0.6, grow: 2 });
-  const dmg = ICICLE.dmg + l * ICICLE.per;
-  if (ctl && !ctl.dead && mode === 'play') {
-    const p = hero.root.position;
-    if (Math.hypot(p.x - at.x, p.z - at.z) < ICICLE.reach && p.y < at.y + 1.0 && p.y > at.y - 1.5) hurt(dmg, { why: 'ice', from: at });
-  }
-  if (!online) for (const e of enemies) { const p = e.root.position; if (!e.dead && Math.hypot(p.x - at.x, p.z - at.z) < ICICLE.reach && Math.abs(p.y - at.y) < 1.5) e.damage(dmg, at.clone(), null); }
 }
 // Running and sprinting kick up a little dust off the floor and the play mat where each foot comes down: a
 // few soft puffs, pale, low and gone in under a second (more and bigger on the sprint).
@@ -4750,15 +4709,13 @@ function updateSteps(dt) {
   play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: hollow ? 0.5 : 0.04, echo: hollow ? 0.3 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
   const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
   if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
-  if (kind !== 'sand' && kind !== 'snow' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed);
-  if (kind === 'snow' && speed > 3 && !ctl.prone) snowKick(p, speed);
+  if (kind !== 'sand' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed);
   // A print where the foot came down, if the boots picked something up (fx/footprints.js).
   if (!ctl.prone) {
     const fb = foot ? hero.bones.RightFoot : hero.bones.LeftFoot, at = fb ? fb.getWorldPosition(_footP) : _footP.copy(p);
     at.y = p.y;
     const dirt = bits ? 'dust' : effects.extras.scorchAt(at) ? 'scorch' : redSmoke.residueAt(at) ? 'red' : null;
-    if (kind === 'snow' && !dirt) { const up = groundUp(at); at.y += snowPeaks.snowDepth(at); footprints.print(at, stepYaw, foot, 'snow', 1, up); } // (a print in the snow, on top of it, along its slope)
-    else footprints.step(at, stepYaw, foot, dirt);
+    footprints.step(at, stepYaw, foot, dirt);
   }
   if (kind === 'sand' && speed > 4.5) {
     for (let i = 0; i < 2; i++) {
@@ -4800,35 +4757,6 @@ function soldierDetail() {
   }
 }
 
-// Round the snow mountains: their wind (louder higher up) and the zip-line's whirr, an icicle creaking now and
-// then near the cliff, and breath showing as a little mist in the cold, yours and the soldiers' near them.
-const BREATH = { every: [2.4, 3.6] };
-let creakIn = 6;
-const _brAt = new THREE.Vector3(), _brFwd = new THREE.Vector3();
-function mountainFeel(dt) {
-  const p = hero.root.position, zipV = ctl?.move?.kind === 'zip' ? Math.min(1, (ctl.move.v ?? 0) / 12) : 0;
-  mountainSound(mode === 'play' ? snowPeaks.windAt(camera.position) : 0, zipV);
-  const near = snowPeaks.nearIce(p);
-  if (near > 0 && (creakIn -= dt) < 0) {
-    creakIn = rand(5, 12);
-    const ic = snowPeaks.icicles.filter((c) => !c.down), c = ic[Math.floor(Math.random() * ic.length)];
-    if (c) play('creak', { volume: 0.25 + 0.5 * near, rate: rand(0.85, 1.15), pos: c.at, camera, wet: 0.3 });
-  }
-  const breathe = (who, head, facing) => {
-    if (!head || (who._breath = (who._breath ?? rand(...BREATH.every)) - dt) > 0) return;
-    who._breath = rand(...BREATH.every);
-    if (snowPeaks.windAt(who.root.position) < 0.2 && !snowPeaks.onSnow(who.root.position)) return;
-    head.getWorldPosition(_brAt); _brFwd.set(Math.sin(facing), 0, Math.cos(facing));
-    _brAt.addScaledVector(_brFwd, 0.15).y += 0.02;
-    for (let i = 0; i < 3; i++) effects.smoke.spawn({
-      pos: _brAt.clone(), vel: _brFwd.clone().multiplyScalar(rand(0.4, 0.7)).add(new THREE.Vector3(0, rand(0.05, 0.15), 0)),
-      drag: 2.5, gravity: -0.05, size: rand(0.04, 0.07), size1: rand(0.22, 0.32), grow: 0.6, life: rand(0.9, 1.3), frame0: 8, frame1: 50,
-      color: [0.94, 0.96, 1], color1: [0.97, 0.98, 1], alpha: 0.32, fadeIn: 0.1, fadeOut: 0.7, wind: 0.15, spin: rand(-0.5, 0.5),
-    });
-  };
-  if (ctl && !ctl.dead && mode === 'play') breathe(hero, hero.bones.Head, hero.root.rotation.y);
-  for (const e of enemies) if (!e.dead && e.root.visible && e.root.position.distanceTo(camera.position) < 30) breathe(e, e.c?.bones?.Head, e.root.rotation.y);
-}
 
 const _skyAt = new THREE.Vector3(), _skyV = new THREE.Vector3();
 const enemyView = { pos: null, alive: true, crouched: false, prone: false, moving: false };
@@ -4853,8 +4781,6 @@ function tick(dt, render = true) {
     gearDrops?.spin(dt, camera); // (the guns on the ground turning and glowing)
     decor?.update(dt, camera, renderer);
     if (scenery) { camera.updateMatrixWorld(); scenery.update(camera); } // (before it's drawn: which copies, near or far)
-    snowPeaks?.update(dt, renderer);
-    if (snowPeaks && hero) mountainFeel(dt);
     if (roomForest) {
       roomForest.update(dt);
       // Its birds and rustling leaves (as far in among the trees as the camera is), and the grass brushing
@@ -4968,4 +4894,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { projectiles, get snowPeaks() { return snowPeaks; }, iceShot, iceBlast, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { projectiles, loadWorld, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

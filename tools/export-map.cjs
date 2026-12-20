@@ -18,6 +18,7 @@ const { chromium } = require('playwright');
   await p.goto(url);
   await p.waitForSelector('#loading.hidden', { state: 'attached', timeout: 600000 });
   await p.evaluate(() => { const g = __game; g.renderer.render = () => {}; if (g.composer) g.composer.render = () => {}; });
+  await p.evaluate(() => __game.loadWorld()); // (the map loads only when it's wanted: on Deploy)
   await p.waitForFunction(() => __game.loadMarks.world, null, { timeout: 600000, polling: 500 });
   const r = await p.evaluate(async () => {
     const m = await import('/src/net/mapdata.js');

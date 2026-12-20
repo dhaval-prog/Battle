@@ -78,7 +78,7 @@ const STANCE = 25 * Math.PI / 180;
 // platform and back over its edge onto the cable take `off` and `onto` s.
 // The ascender's ride, up and down (_startAscend): the clip it hangs in (public/models/zip.glb).
 const ZIP_CLIP = 'rope_hang';
-// The zip-line (world/snowPeak.js): the jump up to it (s), gathering speed down it at `acc` up to `max` m/s,
+// A zip-line (none on the map now): the jump up to it (s), gathering speed down it at `acc` up to `max` m/s,
 // braking at `brake` to come in at `min` m/s.
 const ZIP = { grab: 0.3, acc: 7, max: 12, brake: 6, min: 2.5 };
 const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5, pull: 0.24 };
@@ -199,7 +199,7 @@ export class PlayerController {
     this.solids = null; // houses: walls stop the player, floors and stairs carry them (world/solids.js)
     this.move = null; // climbing over a ledge or out of a window, on an ascender: { kind, ... } (scripted)
     this.ascenders = []; // (world/ascender.js; the player's only) { foot, top, dir, exit, deck, rig }
-    this.ziplines = []; // (world/snowPeak.js zip: the player's only) { from, to, point(s), board, dir, length }
+    this.ziplines = []; // (none on the map now) { from, to, point(s), board, dir, length }
     this.terrainSpeed = null; // (pos) -> how fast you go there on foot, 0..1 (the deep snow on the mountains' slopes)
     // The drop at the start of a match: { phase: 'plane' | 'fall' | 'roll', vel }, null once on your feet.
     // 'plane': riding in it (the game puts you at its seat); 'fall': face down; 'roll': landing, rolling over.
