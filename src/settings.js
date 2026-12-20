@@ -26,7 +26,7 @@ if (saved.layout && !saved.layouts) saved.layouts = [saved.layout, {}, {}];
 delete saved.layout;
 delete saved.weather; delete saved.map; delete saved.dessertSize; delete saved.autoLadder; // (settings of things that are gone)
 if (['swat', 'rock', 'twin'].includes(saved.character)) delete saved.character; // the S.W.A.T., the Rock and the Twin are gone
-if (saved.character !== 'cyborg') saved.character = 'cyborg'; // (Sayan, Nini and the soldier are gone: the cyborg, dressed as you like)
+if (!['cyborg', 'cyborgboy'].includes(saved.character)) saved.character = 'cyborg'; // (Sayan, Nini and the soldier are gone: the Cyborg, dressed as you like, or the Cyborg Boy)
 export const settings = { ...defaults, ...saved };
 if (!Array.isArray(settings.layouts) || settings.layouts.length !== 3) settings.layouts = [{}, {}, {}];
 settings.slot = Math.min(2, Math.max(0, settings.slot | 0));
