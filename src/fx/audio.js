@@ -834,30 +834,6 @@ function rack(d, sr, fwd) {
   }
 }
 
-// The jetpack's roar: filtered noise, looped, its loudness following the thrust (0-1). Quiet until called.
-let jet = null;
-export function jetSound(level) {
-  if (!ctx || ctx.state !== 'running') return;
-  if (!jet) {
-    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
-    let b = 0;
-    for (let i = 0; i < n; i++) { b = b * 0.82 + (Math.random() * 2 - 1) * 0.18; d[i] = b; } // (a rumble, not a hiss)
-    const src = ctx.createBufferSource();
-    src.buffer = buf; src.loop = true;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = 900; lp.Q.value = 0.7;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    src.connect(lp).connect(gain).connect(master);
-    gain.connect(reverbIn);
-    src.start();
-    jet = { gain, lp };
-  }
-  const t = ctx.currentTime;
-  jet.gain.gain.setTargetAtTime(level * 0.55, t, 0.05);
-  jet.lp.frequency.setTargetAtTime(500 + level * 900, t, 0.08);
-}
-
 // A smoke grenade pouring out (fx/redSmoke.js): a loud hiss that settles, sputters and dies away over `dur`
 // seconds; quieter and duller the further it is from the camera.
 export function smokeHiss(pos, camera, dur) {

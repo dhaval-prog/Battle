@@ -69,10 +69,9 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { play, jetSound, skySound, soundLog, mountainSound, forestSound } from './fx/audio.js';
+import { play, skySound, soundLog, mountainSound, forestSound } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
-import { setFlames } from './world/jetpack.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
@@ -1254,8 +1253,8 @@ Promise.all([
   gearDrops = createGearDrops({
     scene, loader, hero, charId: BODY, button: document.getElementById('pickBtn'),
     groundAt: (x, z, y = 5) => solids.groundAt(x, z, y),
-    swap: jetSwap, lite: VLOW,
-    places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]), // (the jetpack: just ahead)
+    swap: gearSwap, lite: VLOW,
+    places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]),
   });
   // The loot boxes (world/lootbox.js): put out for each match (emptyHanded); opened by whoever walks up.
   lootBoxes = createLootBoxes({ scene, solids, gearDrops, loader, lite: VLOW, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
@@ -1351,7 +1350,6 @@ document.addEventListener('visibilitychange', () => markPlaying());
 addEventListener('pagehide', () => localStorage.removeItem(PLAY_KEY));
 function setMode(m) {
   queueMicrotask(markPlaying);
-  jetSound(0);
   if (!hero) return;
   if (m === 'play' && mode !== 'play') { soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
   if (m !== 'play') { showScores(false); controlsCard(false); clearMark(); }
@@ -1457,7 +1455,7 @@ const exitNote = document.getElementById('exitNote');
 let exitArmed = 0;
 let pausedAt = 0;
 function setPaused(on) {
-  if (on) { jetSound(0); pausedAt = performance.now(); }
+  if (on) { pausedAt = performance.now(); }
   paused = on;
   pauseEl.classList.toggle('hidden', !on);
   document.getElementById('pauseOnline').hidden = !!online;
@@ -1498,8 +1496,7 @@ for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, 
 
 // ---- input: keyboard + mouse --------------------------------------------------------
 const keys = new Set();
-let jumpTouch = false; // the Jump button held (the jetpack thrusts while it is)
-let jetTouch = false; // the Jetpack button held (flies at once, from the ground too)
+let jumpTouch = false; // the Jump button held
 const look = (dx, dy, k) => {
   if (freeLook) {
     freeYaw -= dx * k;
@@ -1840,7 +1837,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
   const turn = fingerLook();
-  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') { jumpTouch = false; jr = null; } if (act === 'jet') jetTouch = false; });
+  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') { jumpTouch = false; jr = null; } });
   btn.addEventListener('touchstart', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1875,7 +1872,6 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'shoulder') switchShoulder();
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
     else if (act === 'swap') changeGun();
-    else if (act === 'jet') jetTouch = true;
     else if (act === 'jump' && jumpRolls()) jr = { x: t.clientX, y: t.clientY, done: false };
     else { ctl.input[act] = true; if (act === 'jump') jumpTouch = true; }
   }, { passive: false });
@@ -1923,7 +1919,6 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     if (act === 'fire') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0 && !scopeFire.pending; btn.classList.remove('on'); }
     if (act === 'fireL') scopeFireUp(btn);
     if (act === 'jump') { jumpTouch = false; if (jr && !jr.done && e.type !== 'touchcancel') ctl.input.jump = true; jr = null; } // (a tap: a jump)
-    if (act === 'jet') jetTouch = false;
     if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
     if (act === 'dodge') flick = null;
     if (act === 'peek') { if (pk && !pk.done && e.type !== 'touchcancel') peek = 0; pk = null; } // (a tap: upright again)
@@ -2061,8 +2056,8 @@ function pickRelease(act, btn, cancelled) {
 function pickSlide(btn, y) { if (!picker.btn && btn.dataset.act === 'aim' && aimHold() && picker.y0 - y > 40) openPicker(btn); }
 // Inventory slots over the health bar: a gun's slot takes that gun into the hands (or puts it away);
 // the first-aid slot starts (or stops) bandaging. The grenade slot only counts: grenades are held to throw.
-// Hold a slot and flick it up: what's in it goes down on the ground at your feet (a gun, the jetpack in a
-// gun's slot, or all your grenades or bandages), so you can pick up another. (So a slot's tap happens when the
+// Hold a slot and flick it up: what's in it goes down on the ground at your feet (a gun, or all your
+// grenades or bandages), so you can pick up another. (So a slot's tap happens when the
 // finger comes up from a short press: a long one is for the flick.)
 const FLICK = { hold: 0.3, up: 30 }; // s held before a flick counts; px up
 for (const el of document.querySelectorAll('#inv .slot')) {
@@ -2102,9 +2097,6 @@ function dropSlot(k) {
     if (k === 'heal' && ctl.healing) toggleHeal();
     vitals[give] = 0;
     gearDrops.drop(give, n);
-  } else if (inv.s[k] === 'jet') {
-    if (gearDrops.worn.jetpack) gearDrops.takeOff('jetpack');
-    inv.s[k] = null;
   } else {
     const g = inv.s[k];
     if (!isGun(g)) return false;
@@ -2248,18 +2240,16 @@ const hud = createHud();
 let gearDrops = null; // helmets and armour on the ground (world/gearDrops.js)
 let lootBoxes = null; // the loot boxes (world/lootbox.js)
 const boxPeople = [];
-let jetFx = 0; // the jetpack's flames, easing after the thrust (0-1)
 // Picking up. A gun goes into an empty weapon slot (into the hands if they're empty); with both slots full it
-// takes the place of the gun in the hands, which goes down on the ground. The jetpack takes a weapon slot the
-// same way, so with it on you can still carry (and fire) a gun from the other slot, flying too.
+// takes the place of the gun in the hands, which goes down on the ground.
 // (Not while busy: reloading, bandaging, throwing, putting a gun away.)
-function jetSwap(def) {
+function gearSwap(def) {
   // Grenades and bandages: added to what you carry.
   if (def.kind === 'supply') { vitals[def.give] += def.n; play('click', { volume: 0.4, rate: 1.1, wet: 0.05, echo: 0 }); buzz(15); return true; }
   if (def.kind === 'scope') return pickScope(def.mag);
-  if (def.kind !== 'jetpack' && def.kind !== 'gun') return true;
+  if (def.kind !== 'gun') return true;
   if (busyHands()) return false;
-  const item = def.kind === 'jetpack' ? 'jet' : def.id;
+  const item = def.id;
   let i = inv.s.indexOf(null);
   if (i < 0) {
     // Both slots full: the gun in the hands makes room (or, with none in them, the gun slot).
@@ -2279,11 +2269,6 @@ function jetSwap(def) {
     play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
   }
   inv.s[i] = item;
-  if (item === 'jet') {
-    ctl.fuel = 1; // (a full tank; it doesn't fill again)
-    if (inv.a === null) { const o = inv.s.findIndex(isGun); if (o >= 0) gunIn(o); } // (the other slot's gun into the hands)
-    return true;
-  }
   vitals.fresh('s' + i, item);
   opticSpare(i); // (a spare scope that suits it goes on)
   if (inv.a === null) gunIn(i);
@@ -2292,50 +2277,6 @@ function jetSwap(def) {
   equipFeel(item);
   return true;
 }
-// The jetpack's smoke (fx/explosion.js smoke: soft, lit puffs), white. While it thrusts, a thin trail from each
-// nozzle, pushed down by the exhaust and left hanging in the air behind; near the ground the blast also kicks
-// up dust round the feet. When the flame cuts out (let go, or the tank runs dry) each nozzle lets out a small
-// white puff that rolls out and drifts off on the wind.
-const jet = { acc: 0, was: 0, at: [new THREE.Vector3(), new THREE.Vector3()] };
-function jetSmoke(pack, dt) {
-  const on = ctl.thrust, noz = pack.userData.flames.map((f, i) => { const v = f.parent.getWorldPosition(jet.at[i]); v.y -= 0.06; return v; });
-  if (on > 0) {
-    jet.acc += dt * (on >= 1 ? 26 : 10); // puffs a second, per nozzle
-    for (; jet.acc >= 1; jet.acc--) for (const at of noz) {
-      effects.smoke.spawn({
-        pos: at.clone().add(new THREE.Vector3(rand(-0.03, 0.03), -rand(0.25, 0.45) * on, rand(-0.03, 0.03))),
-        vel: new THREE.Vector3(rand(-0.35, 0.35), -rand(2.2, 3.4) * on, rand(-0.35, 0.35)),
-        drag: 2.4, gravity: -0.12, size: rand(0.14, 0.22), size1: rand(0.8, 1.3), grow: 0.45, life: rand(1.6, 2.4),
-        frame0: 4, frame1: 56, color: [1.75, 1.75, 1.78], color1: [1.9, 1.9, 1.92], alpha: 0.6 * on, // (over 1: the texture's own shading is grey) fadeIn: 0.06, fadeOut: 0.65,
-        wind: 0.5, spin: rand(-0.8, 0.8),
-      });
-    }
-    // Close over the ground the blast stirs up dust in a ring round the feet.
-    const p = hero.root.position, floor = solids.ground(p.x, p.z, p.y), h = p.y - floor;
-    if (h < 2.5 && Math.random() < dt * 30 * (1 - h / 2.5)) {
-      const a = Math.random() * Math.PI * 2, sp = rand(2, 3.5);
-      effects.smoke.spawn({
-        pos: new THREE.Vector3(p.x + Math.cos(a) * 0.3, floor + 0.08, p.z + Math.sin(a) * 0.3),
-        vel: new THREE.Vector3(Math.cos(a) * sp, rand(0.2, 0.5), Math.sin(a) * sp),
-        drag: 2.2, gravity: 0.02, size: rand(0.25, 0.35), size1: rand(1.1, 1.6), grow: 0.4, life: rand(1.2, 1.8),
-        frame0: 8, frame1: 50, color: [0.58, 0.54, 0.47], color1: [0.7, 0.67, 0.6], alpha: 0.3, fadeIn: 0.06, fadeOut: 0.6, wind: 0.3, spin: rand(-0.6, 0.6),
-      });
-    }
-  } else jet.acc = 0;
-  if (jet.was > 0 && on === 0) { // the flame went out: a last, darker puff from each nozzle
-    for (const at of noz) for (let i = 0; i < 4; i++) {
-      effects.smoke.spawn({
-        pos: at.clone().add(new THREE.Vector3(rand(-0.05, 0.05), -rand(0, 0.15), rand(-0.05, 0.05))),
-        vel: new THREE.Vector3(rand(-0.6, 0.6), rand(-1.2, 0.1), rand(-0.6, 0.6)),
-        drag: 1.8, gravity: -0.18, size: rand(0.14, 0.2), size1: rand(0.6, 0.9), grow: 0.35, life: rand(1.3, 1.9),
-        frame0: 2, frame1: 60, color: [1.7, 1.7, 1.72], color1: [1.9, 1.9, 1.92], alpha: rand(0.55, 0.7), fadeIn: 0.04, fadeOut: 0.7,
-        wind: 0.7, spin: rand(-0.5, 0.5), delay: i * 0.025,
-      });
-    }
-  }
-  jet.was = on;
-}
-const jetBtn = document.querySelector('[data-act="jet"]'), jetRing = jetBtn.querySelector('.ring .fuel');
 // A soldier down (you or a CPU one, offline): once the fall has played (FALLEN.smoke s) the body goes up in a puff
 // of grey smoke and is gone FALLEN.vanish s into it, and in its place a box (world/lootbox.js drop) holding what
 // it carried: its guns, grenades and med injects, there for anyone to take. Back in the game (a respawn, the next
@@ -3057,8 +2998,8 @@ function toggleHeal() {
 // ---- the guns: one in the hands, the other put away (Change gun, or 1 / 2 / 3) --------------------
 // Nothing in the hands, but a gun to take: Fire takes it out.
 const handsEmpty = () => (hero.holstered && !hero.rifleGone) || (hero.rifleGone && hero.hasBackGun);
-// The two weapon slots (inv.s): each holds nothing (null), a gun ('tommy' / 'pistol', two of the same too) or
-// the jetpack ('jet'). inv.a: the slot whose gun is the hands' gun (drawn, or slung on the back with the hands
+// The two weapon slots (inv.s): each holds nothing (null), a gun ('tommy' / 'pistol', two of the same too).
+// inv.a: the slot whose gun is the hands' gun (drawn, or slung on the back with the hands
 // empty); null with no gun at all. The body has one model of each gun: hero.rifle the hands' one, hero.backGun
 // the other, carried (and hidden: put away) when the other slot holds the other kind of gun. A second gun of the
 // same kind needs no model of its own (it's put away): changing to it only changes the rounds (vitals, per slot).
@@ -3320,8 +3261,8 @@ document.getElementById('respawnBtn').addEventListener('click', respawn);
 function resetInput() {
   if (!ctl) return;
   if (gren.down) grenadeUp(true);
-  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jumpHeld: false, jetHeld: false, peek: 0 });
-  jumpTouch = jetTouch = false;
+  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jumpHeld: false, peek: 0 });
+  jumpTouch = false;
   peek = 0;
   setFreeLook(false);
   fireHeld.clear();
@@ -3852,8 +3793,7 @@ function updatePlay(dt) {
   inp.moveY = my;
   inp.sprint = held(keys, 'sprint');
   inp.walk = held(keys, 'walk');
-  inp.jumpHeld = held(keys, 'jump') || jumpTouch; // (held in the air: the jetpack flies)
-  inp.jetHeld = jetTouch;
+  inp.jumpHeld = held(keys, 'jump') || jumpTouch;
   inp.peek = peek;
   if (bench?.running) driveBench(dt, inp);
   if (ctl.sky) updateDrop(dt);
@@ -4014,23 +3954,6 @@ function updatePlay(dt) {
     for (const e of enemies) if (!e.dead && !e.ctl.sky) boxPeople.push({ pos: e.root.position });
     lootBoxes.update(dt, boxPeople);
   }
-  // The jetpack: flames and roar while it thrusts, and its fuel gauge while it's worn.
-  const pack = gearDrops?.worn.jetpack?.mesh;
-  ctl.jetpack = !!pack;
-  jetFx += ((ctl.thrust ?? 0) - jetFx) * (1 - Math.exp(-(ctl.thrust ? 18 : 10) * dt));
-  setFlames(pack, jetFx, performance.now() / 1000);
-  if (pack) jetSmoke(pack, dt);
-  jetSound(paused ? 0 : jetFx);
-  document.body.classList.toggle('has-jet', !!pack);
-  if (pack) {
-    jetRing.style.strokeDashoffset = (100 - ctl.fuel * 100).toFixed(1);
-    jetBtn.classList.toggle('low', ctl.fuel < 0.25);
-    jetBtn.classList.toggle('burn', jetFx > 0.1);
-  } else jetTouch = false;
-  // The tank empty: the jetpack is spent, gone from its slot (flying on, the last of the flight still lands softly).
-  if (gearDrops?.worn.jetpack && ctl.fuel <= 0 && !ctl.dead) { gearDrops.discard('jetpack'); toast('Jetpack empty', 2000); }
-  // (the jetpack taken off some other way: its slot is free)
-  if (!gearDrops?.worn.jetpack) { const j = inv.s.indexOf('jet'); if (j >= 0) inv.s[j] = null; }
   nadeAuto();
   hud.update(dt, {
     v: vitals,
@@ -4043,7 +3966,7 @@ function updatePlay(dt) {
     proneOn: ctl.prone,
     peek,
     healAdd: HEAL_HP,
-    inv: { hand: hero.holstered || hero.rifleGone ? null : inv.a, slots: inv.s, fuel: ctl.fuel, optics: inv.o },
+    inv: { hand: hero.holstered || hero.rifleGone ? null : inv.a, slots: inv.s, optics: inv.o },
   });
   hudPro.update(dt);
   actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);

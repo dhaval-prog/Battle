@@ -17,13 +17,6 @@ import { DIRS, SPEED, PACE, AIM_STRAFE, pickGait, pickDir, locomotionClip } from
 const TWIST_MAX = Math.PI / 4;
 const GRAVITY = 18;
 const JUMP_SPEED = 7.6; // m/s up: about 1.6 m high, 0.84 s in the air
-// The jetpack (world/jetpack.js), when worn: holding Jump in the air thrusts up, while there's fuel. lift: the
-// upward pull over gravity (m/s²); up: the fastest climb (m/s); delay: how long Jump is held before it thrusts
-// (so a tap is still an ordinary jump); burn: a full tank lasts 1 / burn s, and it never fills again (empty, the
-// pack is spent: main.js takes it off); ceiling: the highest it lifts above the ground under it (m); glide: with
-// the tank empty, Jump held still slows a fall to this (m/s). (Coming down from a jetpack flight never hurts.)
-// fly: with it on, how fast the stick moves you through the air, any way (m/s).
-export const JET = { lift: 13, up: 7, delay: 0.18, burn: 1 / 5, ceiling: 45, glide: 4, fly: 6.5 };
 // The drop from the plane (world/skydrop.js), face down all the way. fall: the speed down (m/s); glide: how fast
 // it slides forward pushing the stick a little; dive: the stick pushed right up, head first: down at up to `dive`
 // m/s and forward at up to `diveGlide`. Left / right turns (bank: -1..1, eased in at `bankIn` /s; it turns at up
@@ -176,7 +169,7 @@ const _o = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3
 
 export class PlayerController {
   // bounds: how far from the middle you can go, either way along x and z. roof: the highest the feet go (under
-  // a ceiling: a jetpack flight stops there). skyTop: falling from above this height the bounds open out
+  // a ceiling). skyTop: falling from above this height the bounds open out
   // (SKY.funnel metres a metre higher), so a jump from the plane well off to the side slides in as it comes down.
   constructor(character, { bounds = 190, roof = Infinity, skyTop = Infinity, skyK = 1, glideK = skyK } = {}) {
     this.c = character;
@@ -185,7 +178,7 @@ export class PlayerController {
     this.skyTop = skyTop;
     this.skyK = skyK; // the fall's speeds (SKY) times this: slower in a small room, so the fall is seen
     this.glideK = glideK; // and the glide across (SKY.glide, diveGlide)
-    this.input = { dodge: null, moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, jumpHeld: false, jetHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
+    this.input = { dodge: null, moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, jumpHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0 };
     this.crouched = false;
     this.prone = false; // lying down (prone.js); getting down and up are one-shots (busy)
     this._proneIdle = 0; // seconds lying still (a look round now and then)
@@ -198,10 +191,6 @@ export class PlayerController {
     this.healing = null; // { t, dur } while putting on a bandage
     this.vitals = null; // ammo (set by the game); without it the rifle never runs dry
     this._peakY = 0; // highest point of the current jump or fall
-    this.jetpack = false; // wearing one (set by whoever puts it on)
-    this.fuel = 1; // its fuel, 0-1
-    this.thrust = 0; // thrusting now, 0-1 (the flames)
-    this._jetHeld = 0; // how long Jump has been held
     this.fireTimer = 0;
     this.facing = 0; // yaw of the character
     this.state = '';
@@ -223,7 +212,7 @@ export class PlayerController {
     this.cancel();
     this.crouched = this.prone = false; this.c.prone = false;
     this.busy = null; this.move = null;
-    this.grounded = false; this.vy = 0; this.thrust = 0;
+    this.grounded = false; this.vy = 0;
     this.sky = { phase: 'plane', vel: new THREE.Vector3(), bank: 0, dYaw: 0, dive: 0 }; // (dive: 0..1, eased) // (dYaw: how far it turned, for the camera)
   }
 
@@ -308,7 +297,7 @@ export class PlayerController {
     const c = this.c, inp = this.input;
     // (reloading standing or crouched is fine: the reload carries on through the roll, character.js _updateUpper;
     // lying down the whole body reloads)
-    if (!this.grounded || this.busy || this.reloading === 'prone_reloading' || this.healing || this.move || this.dodge || this._toss || this.jetpack && this.thrust > 0) return false;
+    if (!this.grounded || this.busy || this.reloading === 'prone_reloading' || this.healing || this.move || this.dodge || this._toss) return false;
     let mx = inp.moveX, my = inp.moveY;
     if (typeof flick === 'object') {
       if (this.prone) { if (Math.abs(flick.x) <= Math.abs(flick.y)) return false; flick = Math.sign(flick.x); }
@@ -534,7 +523,7 @@ export class PlayerController {
   // on top to stand; a wall too high, a ledge with something over it, or no floor past the edge: nothing.
   _airLedge() {
     const w = this.solids, inp = this.input;
-    if (!w || !this._jumped || this._grabbed || this.move || this.dodge || this.thrust || this._jetFlight || this.dead || this.prone || this.sky) return null;
+    if (!w || !this._jumped || this._grabbed || this.move || this.dodge || this.dead || this.prone || this.sky) return null;
     if (!this._airRun && Math.hypot(inp.moveX, inp.moveY) < 0.3) return null;
     const p = this.c.root.position, f = _f.set(Math.sin(this.facing), 0, Math.cos(this.facing));
     const reach = Math.min(HANG.reach, this.c.hangReach ?? 2.05);
@@ -966,7 +955,7 @@ export class PlayerController {
     const root = c.root;
     c.climbPose = null;
     if (this.dead) {
-      this.state = 'dead'; this.move = null; this.thrust = 0;
+      this.state = 'dead'; this.move = null;
       if (this.dodge) { this.dodge = null; c.rollPose = null; } // (killed mid-roll)
       // Killed in the air (flying, or mid-jump): the body falls to the ground.
       if (!this.grounded) {
@@ -1123,7 +1112,6 @@ export class PlayerController {
       // On stairs, slower: up more than down, eased in and out so the change isn't a jolt (STAIR_PACE).
       this._stairK = THREE.MathUtils.damp(this._stairK ?? 1, this.grounded && this._stairOn ? STAIR_PACE[this._stairOn] : 1, STAIR_PACE.ease, dt);
       speed *= this._stairK;
-      if (!this.grounded && this.jetpack) speed = Math.max(speed, JET.fly * Math.min(1, amount / 0.9)); // (flying: the stick steers, any way)
       const x0 = root.position.x, z0 = root.position.z;
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
@@ -1148,37 +1136,13 @@ export class PlayerController {
       if (this.grounded || (this._fling.t -= dt) <= 0) this._fling = null;
       else { root.position.x += this._fling.x * dt; root.position.z += this._fling.z * dt; this.solids?.push(root.position, false, true); }
     }
-    // Jetpack: Jump held in the air thrusts up, burning fuel; landing a short burst before the ground is soft
-    // (a fall counts from where it last thrusted). On the ground the tank slowly fills again.
-    // (the Jetpack button, or F: flies at once, lifting off the ground too)
-    this._jetHeld = inp.jumpHeld ? this._jetHeld + dt : 0;
-    const jetOn = this.jetpack && !this.busy && !this.prone && (this._jetHeld >= JET.delay || inp.jetHeld);
-    if (jetOn && inp.jetHeld && this.grounded && this.fuel > 0 && !this.move) {
-      this.grounded = false; this.crouched = false; this.vy = Math.max(this.vy, 1.5); this._peakY = root.position.y;
-      c.play('jump_up', { fade: 0.08, once: true, timeScale: 1.4 });
-    }
-    this.thrust = 0;
-    if (jetOn && !this.grounded && this.fuel > 0) {
-      const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
-      const high = root.position.y - floor > JET.ceiling;
-      this.vy = Math.min(this.vy + (GRAVITY + (high ? 0 : JET.lift)) * dt, (high ? 0 : JET.up) + GRAVITY * dt);
-      this.fuel = Math.max(0, this.fuel - JET.burn * dt);
-      this._peakY = root.position.y;
-      this.thrust = 1;
-      this._jetFlight = true;
-    } else if (jetOn && !this.grounded && this.vy < -JET.glide) {
-      this.vy = Math.min(this.vy + (GRAVITY + JET.lift) * dt, -JET.glide + GRAVITY * dt); // (gravity comes off below)
-      this._peakY = root.position.y;
-      this.thrust = 0.3; // sputtering
-    }
-    // (no refuelling: once the tank is empty the pack is spent, and main.js takes it off)
     if (!this.grounded) {
       // A ledge in reach of the hands: caught (mantling).
       const hl = this._airLedge();
       if (hl) { this._startHang(hl); return; }
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
-      if (this.vy < 0 && !this.move && !this.thrust && !this._jetFlight && !this.prone) this.c.fallT = this._fallT = fallT + dt;
-      this.c.airRun = !!this._airRun && !this.thrust;
+      if (this.vy < 0 && !this.move && !this.prone) this.c.fallT = this._fallT = fallT + dt;
+      this.c.airRun = !!this._airRun;
       // How long it's been in the air on a running jump, and about how long until it lands (for the arms and legs
       // cycling, and coming round to meet the ground: character._airCycle).
       if (this.c.airRun) {
@@ -1197,10 +1161,9 @@ export class PlayerController {
         root.position.y = floor;
         this.vy = 0;
         this.grounded = true;
-        // (No harm coming down from a jetpack flight, however far: only a fall without one hurts.)
-        const fell = this._peakY - floor, jet = this._jetFlight;
-        this._peakY = 0; this._jetFlight = false;
-        this.onLand?.(jet ? 0 : fell); // how far it fell (fall damage)
+        const fell = this._peakY - floor;
+        this._peakY = 0;
+        this.onLand?.(fell); // how far it fell (fall damage)
         this.c.land?.(fell, moving); // the body dips and springs back
         if (this.dead) return;
         // A jump on the sprint: the knees take it and it goes straight on into a forward roll, and up running.
@@ -1276,8 +1239,8 @@ export class PlayerController {
     const st = this._stairs(dt, animMoving && this.grounded ? SPEED[animGait] * (this._stairK ?? 1) : 0);
     const { clip, timeScale: scale, arms } = locomotionClip({
       stairs: st.on, climb: st.climb,
-      grounded: this.grounded, vy: this.thrust ? 0 : this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched,
-      aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden), airRun: !!this._airRun && !this.thrust,
+      grounded: this.grounded, vy: this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched,
+      aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden), airRun: !!this._airRun,
     });
     c.armsRun = !!arms;
     c.stillCrouch = this.grounded && this.crouched && !this.prone && !animMoving; // (crouched still, turning on the spot too: character.js keeps the guard)
@@ -1475,7 +1438,6 @@ export class PlayerController {
   revive() {
     this.dead = false;
     if (this.sky) { this.sky = null; this.c.skyPose = 0; this.onSky?.('off'); }
-    this.fuel = 1; this.thrust = 0;
     this.busy = null;
     this.state = 'idle';
     this.c.play('idle', { fade: 0.3 });
