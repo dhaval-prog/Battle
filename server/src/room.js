@@ -18,7 +18,7 @@
 //    a jump, a climb or a fall can (climbs aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { findHole, BLAST } from '../../src/world/blastHole.js';
-import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook, SHIELD, shieldCovers } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook, SHIELD } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
@@ -141,7 +141,6 @@ export class Room {
       case 'st': this._state(p, msg, out); break;
       case 'shot': this._shot(p, msg, out); break;
       case 'boom': this._boom(p, msg, out); break;
-      case 'rocket': this._rocket(p, msg, out); break;
       case 'smoke': this._smoke(p, msg, out); break;
       case 'self': this._self(p, msg, out); break;
       case 'heal': this._heal(p, out); break;
@@ -291,7 +290,7 @@ export class Room {
     if (!hit) return;
     const head = !!m.head && hit.head !== false && at.k !== POSTURE.prone;
     // From in front of a raised Arc Shield: it stops on that, not the body.
-    if (q.sh && shieldCovers(at.pos, q.f, m.from)) { this._shield(q, p, m.from, gun.damage, false, out); return; }
+    if (q.sh) { this._shield(q, p, m.from, gun.damage, false, out); return; } // (the Arc Shield takes it, from any side)
     this._damage(q, gun.damage * (head ? HEAD_MULT : 1), p, { head, from: m.from }, out);
   }
 
@@ -312,17 +311,7 @@ export class Room {
     this._blast(p, m.at, out, 'grenade');
   }
 
-  // A rocket went off (GUN.rocket): no faster than the launcher fires, not further than it flies.
-  _rocket(p, m, out) {
-    if (!isVec(m.at) || !p.alive) return;
-    if (Math.hypot(m.at[0] - p.pos[0], m.at[2] - p.pos[2]) > 160) return;
-    const now = this.now();
-    if (now - (p.rocketAt ?? -1e9) < GUN.rocket.interval * 1000 * 0.8) return;
-    p.rocketAt = now;
-    this._blast(p, m.at, out, 'rocket');
-  }
-
-  // A blast at `at` (a grenade's or a rocket's): everyone sees it, the furniture breaks, everyone near is hurt.
+  // A blast at `at` (a grenade's): everyone sees it, the furniture breaks, everyone near is hurt.
   _blast(p, at, out, why) {
     const m = { at };
     out.all.push({ t: 'boom', id: p.id, at: m.at.map(r2) });
@@ -334,7 +323,7 @@ export class Room {
       const chest = [q.pos[0], q.pos[1] + (q.k === POSTURE.prone ? 0.3 : q.k === POSTURE.crouch ? 0.7 : 1.1), q.pos[2]];
       const d = blastDamage(Math.hypot(chest[0] - m.at[0], chest[1] - m.at[1], chest[2] - m.at[2]));
       if (d <= 0) continue;
-      if (q.sh && shieldCovers(q.pos, q.f, m.at)) this._shield(q, p, m.at, d, true, out); // (taken by the Arc Shield)
+      if (q.sh) this._shield(q, p, m.at, d, true, out); // (taken by the Arc Shield)
       else this._damage(q, d, p, { from: m.at, why }, out);
     }
   }
@@ -346,7 +335,7 @@ export class Room {
   }
 
   _self(p, m, out) {
-    if (!p.alive || !Number.isFinite(m.dmg) || m.dmg <= 0) return;
+    if (!p.alive || !Number.isFinite(m.dmg) || m.dmg <= 0 || p.sh) return; // (the Arc Shield up: no harm to health)
     this._damage(p, Math.min(m.dmg, MAX_HP * 10), null, { why: m.why === 'fall' ? 'fall' : 'self' }, out);
   }
 

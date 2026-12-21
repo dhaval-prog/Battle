@@ -300,25 +300,22 @@ test('room: a Red Smoke is passed on to everyone else, hurts nobody, at most one
   assert.equal(r.receive(a.id, { t: 'smoke', at: [1, 0, 0] }).all.length, 1);
 });
 
-test('room: the new guns - the sniper hits hard, a rocket blasts', () => {
+test('room: the sniper hits hard; there is no rocket launcher', () => {
   const r = room(), a = r.join().player, b = r.join().player, c = r.join().player;
   put(r, a.id, 0, 0); put(r, b.id, 0, -10); put(r, c.id, 0, -40);
   const shot = (o) => r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], wall: 300, head: false, ...o });
   shot({ g: 'sniper', hit: b.id });
   assert.equal(b.hp, 100 - GUN.sniper.damage);
   r.tick(2000);
-  const seen = shot({ g: 'rocket', hit: null, wall: 0 });
-  assert.ok(seen.all.some((m) => m.t === 'shot' && m.gun === 'rocket'), 'the launch is passed on');
   b.hp = 100;
-  const out = r.receive(a.id, { t: 'rocket', at: [0, 0.5, -15.5] });
-  assert.ok(b.hp < 100 && b.alive && a.hp === 100 && c.hp === 100);
-  assert.ok(out.all.some((m) => m.t === 'boom'));
-  const hp = b.hp;
-  r.receive(a.id, { t: 'rocket', at: [0, 0.5, -15.5] }); // a second straight away: faster than the launcher reloads
-  assert.equal(b.hp, hp);
+  const out = r.receive(a.id, { t: 'rocket', at: [0, 0.5, -15.5] }); // (an old game's rocket: ignored)
+  assert.equal(b.hp, 100);
+  assert.equal(c.hp, 100);
+  assert.ok(!out.all.some((m) => m.t === 'boom'));
+  assert.equal(GUN.rocket, undefined);
 });
 
-test('room: Crimson\'s Arc Shield stops shots and blasts from in front, not from behind; only Crimson, 40 s a life', () => {
+test('room: Crimson\'s Arc Shield stops every shot, blast and fall from any side; only Crimson, 40 s a life', () => {
   const r = room(), a = r.join('A').player, b = r.join('B', 'crimson').player, c = r.join('C').player;
   put(r, a.id, 0, 0); put(r, b.id, 0, -20); put(r, c.id, 20, 0);
   const up = (id, pos, o = {}) => r.receive(id, st(pos, { sh: 1, ...o }));
@@ -331,21 +328,23 @@ test('room: Crimson\'s Arc Shield stops shots and blasts from in front, not from
   const sm = out.all.find((m) => m.t === 'shield');
   assert.ok(sm && sm.target === b.id && sm.by === a.id && !sm.heavy && sm.dmg === GUN.tommy.damage);
   assert.ok(!out.all.some((m) => m.t === 'hit'));
-  // Turned away: it goes in.
+  // Turned away: stopped all the same (from any side).
   r.tick(200); up(b.id, [0, 0, -20], { f: Math.PI });
-  shot();
-  assert.equal(b.hp, 100 - GUN.tommy.damage);
-  // A grenade in front: taken by the shield (a heavy hit), not the body; behind: hurts.
+  out = shot();
+  assert.equal(b.hp, 100);
+  assert.ok(out.all.some((m) => m.t === 'shield' && m.target === b.id));
+  // Grenades in front and behind: taken by the shield (heavy hits), not the body; and a fall does no harm.
   r.tick(200); up(b.id, [0, 0, -20], { f: 0 });
-  const hp = b.hp;
   out = r.receive(a.id, { t: 'boom', at: [0, 0.2, -18.5] });
-  assert.equal(b.hp, hp);
   assert.ok(out.all.some((m) => m.t === 'shield' && m.target === b.id && m.heavy === 1));
   r.receive(a.id, { t: 'boom', at: [0, 0.2, -21.5] });
-  assert.ok(b.hp < hp);
+  r.receive(b.id, { t: 'self', dmg: 30, why: 'fall' });
+  assert.equal(b.hp, 100);
   // Lowered: shots go in again.
   r.tick(200); r.receive(b.id, st([0, 0, -20], { f: 0, sh: 0 }));
   assert.equal(b.sh, 0);
+  shot();
+  assert.equal(b.hp, 100 - GUN.tommy.damage);
   // Not Crimson: no shield, whatever the game says.
   up(c.id, [20, 0, 0]);
   assert.equal(c.sh, 0);

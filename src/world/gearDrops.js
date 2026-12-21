@@ -25,8 +25,7 @@ export const ON_GROUND = [];
 // The guns can lie on the ground too (the one in the hands is put down to make room for another).
 export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Slime Gun', size: 0.76 },
   // (built in code: world/newGuns.js)
-  sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
-  rocket: { id: 'rocket', kind: 'gun', name: 'Rocket Launcher', size: 1.1 } };
+  sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 } };
 // Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
@@ -115,7 +114,7 @@ export function createWearer(character, charId) {
 // A gun on the ground glows in its rarity colour (a soft pool of light on the floor under it and a faint column
 // over it, pulsing) and, lying loose, turns slowly round, bobbing a little (spin(dt) each frame).
 const _up = new THREE.Vector3(0, 1, 0);
-export const GUN_RARITY = { tommy: 0xa855f7, pistol: 0x3b9bff, rocket: 0xf5b70a, sniper: 0xf5b70a };
+export const GUN_RARITY = { tommy: 0xa855f7, pistol: 0x3b9bff, sniper: 0xf5b70a };
 let glowTex = null;
 function glowTexture() {
   if (glowTex) return glowTex;

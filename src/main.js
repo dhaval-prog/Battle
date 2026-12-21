@@ -48,7 +48,7 @@ import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { createHudPro } from './ui/hudPro.js';
 import { createArcShield, ARC_SHIELD } from './player/arcShield.js';
-import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO, BLAST } from './player/vitals.js';
+import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
@@ -77,7 +77,6 @@ import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx, HIT_GLOW } from './weapons/gunfx.js';
 import { GunAnim } from './weapons/gunAnim.js';
-import { createProjectiles } from './weapons/projectiles.js';
 import { NEW_GUNS, scopeFits } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
 import { HitFx } from './fx/hits.js';
@@ -1230,6 +1229,18 @@ function addFlag(house, color) {
 
 // The character and everything the match needs (guns, clips, the soldiers): loaded with the map on Deploy (loadWorld),
 // or for Customize character, not behind the home screen (a plain grey backdrop). heroProgress: 0..1, for the card.
+// A model made k times its size round its own origin, baked in (each part's place and shape), so its marks (muzzle,
+// gripL, eye) and every copy of it are the new size too.
+const SLIME_GUN_SCALE = 0.82;
+function shrinkModel(root, k) {
+  const done = new Set();
+  root.traverse((o) => {
+    if (o === root) return;
+    o.position.multiplyScalar(k);
+    if (o.geometry && !done.has(o.geometry)) { done.add(o.geometry); o.geometry.scale(k, k, k); o.geometry.computeBoundingSphere(); }
+  });
+  return root;
+}
 let gameP = null, heroProgress = 0;
 function loadGame() {
   if (gameP) return gameP;
@@ -1243,8 +1254,9 @@ function loadGame() {
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
   // A 4x scope (switch with the sight button or V). (The injector for healing is built in code: world/injector.js.)
   loader.loadAsync('/models/scope4x.glb').then((g) => g.scene.getObjectByName('scope4x') || g.scene).catch(() => null), Promise.resolve(null),
-  // The second gun, the slime gun (still 'pistol' in the code; put away until you change to it).
-  loader.loadAsync('/models/pistol.glb').then((g) => g.scene.getObjectByName('pistol') || g.scene).catch(() => null),
+  // The second gun, the slime gun (still 'pistol' in the code; put away until you change to it), made a little
+  // smaller (SLIME_GUN_SCALE, round its grip: the hands and its marks stay where they belong).
+  loader.loadAsync('/models/pistol.glb').then((g) => shrinkModel(g.scene.getObjectByName('pistol') || g.scene, SLIME_GUN_SCALE)).catch(() => null),
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync(bodyUrl(BODY), setPct),
@@ -1723,7 +1735,7 @@ function inspectGun() {
 }
 // A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
 const gunCard = document.getElementById('gunCard');
-const RARITY = { tommy: 'epic', pistol: 'rare', sniper: 'legendary', rocket: 'legendary' };
+const RARITY = { tommy: 'epic', pistol: 'rare', sniper: 'legendary' };
 function equipFeel(g, card = true) {
   if (hero.rifle?.userData.gun === g && hero.armed) gunAnim?.draw();
   if (!card || !gunCard) return;
@@ -2501,7 +2513,7 @@ const WHY = {
 };
 const _hitV = new THREE.Vector3();
 
-// Who a blast at `at` hurts (a grenade, or a rocket: how), thrown or fired by `by` (a CPU soldier's
+// Who a blast at `at` hurts (a grenade: how), thrown or fired by `by` (a CPU soldier's
 // combatant, or null: you). With friendly fire off it spares the thrower's own side (never the thrower).
 function blastHurt(at, by, how) {
   const thrower = by ?? meCb;
@@ -2521,8 +2533,9 @@ function blast(at, by = null) {
   if (!ctl || ctl.dead || mode !== 'play' || online) return; // (online: the server's 'hit')
   const chest = hero.root.position.clone().setY(hero.root.position.y + (ctl.prone ? 0.3 : ctl.crouched ? 0.7 : 1.1));
   const d = blastDamage(chest.distanceTo(at));
-  // In front of the Arc Shield: it takes the blast (a shockwave over it, knocked back) and the body is shoved back.
-  if (d > 0 && arcShield.covers(at)) { shieldHeavy(at, d); return; }
+  // With the Arc Shield up it takes the blast, not your health: in front, a shockwave over it (knocked back) and
+  // the body shoved back; from behind or the side, it just wears it down.
+  if (d > 0 && arcShield.on) { if (arcShield.covers(at)) shieldHeavy(at, d); else shieldDamage(d); return; }
   if (d > 0) hurt(d, { why: 'grenade', from: at });
   if (by && ctl.dead) killed(by, meCb, 'grenade'); // (a CPU soldier's grenade)
 }
@@ -2548,6 +2561,8 @@ function acidScreen() {
 }
 function hurt(amount, { why = 'grenade', from = null, pierce = false, head = false, server = false } = {}) {
   if (!ctl || ctl.dead) return;
+  // With the Arc Shield up nothing touches your health: the shield takes it (online, the server sees to that).
+  if (arcShield.on && !server) { if (amount > 0) shieldDamage(amount); return; }
   // Online, only the server changes your health: a fall or a grenade in your hand is told to it, and its
   // answer comes back here (server: true).
   if (online && !server) { if (why === 'fall' || why === 'hand' || why === 'ice') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
@@ -2728,9 +2743,9 @@ function enemyShot(e, from, dir) {
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
   const onMe = hit && t > dist - 0.7;
-  const blocked = onMe && arcShield.on && arcShield.blocks(from); // (from in front: it lands on the Arc Shield)
+  const blocked = onMe && arcShield.on; // (the Arc Shield takes it: from in front it lands on it, from anywhere it wears it)
   if (blocked) {
-    at = _eHit.copy(arcShield.hit(from));
+    at = arcShield.blocks(from) ? _eHit.copy(arcShield.hit(from)) : _eHit.copy(hero.root.position).setY(hero.root.position.y + 1.2);
     shieldDamage(rand(9, 13));
     play('click', { volume: 0.5, rate: rand(1.6, 1.9), pos: at, camera, wet: 0.1, echo: 0 }); buzz(8);
   } else if (onMe) {
@@ -3012,7 +3027,7 @@ function killed(by, who, how) {
   const name = (c) => (c === meCb ? 'YOU' : c.name);
   const col = (c) => (c === ZONE_CB ? '#6fc3ff' : team && TEAMS[c.team] ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : team ? '#e4e4e4' : '#ff6b5a');
   a.textContent = name(by); a.style.color = col(by);
-  if (how === 'grenade' || how === 'rocket') m.textContent = '✸'; else m.innerHTML = FEED_GUN;
+  if (how === 'grenade') m.textContent = '✸'; else m.innerHTML = FEED_GUN;
   m.className = 'how';
   b.textContent = name(who); b.style.color = col(who);
   row.append(a, m, b);
@@ -3305,11 +3320,17 @@ function gunIn(i) {
   return true;
 }
 // Weapon slot i tapped (or 1 / 2): its gun into the hands (the one in them is put away), or, already the
-// hands' gun, put away / taken out.
+// hands' gun, put away / taken out. With the Arc Shield up, the shield goes down and that gun comes up.
 function slotTap(i) {
-  if (!ctl || ctl.dead || mode !== 'play' || arcShield.on) return false;
+  if (!ctl || ctl.dead || mode !== 'play') return false;
   const g = inv.s[i];
   if (!isGun(g)) return false;
+  // With the Arc Shield up: it goes down, and the gun tapped comes straight into the hands, ready to shoot.
+  if (arcShield.on) {
+    shieldDown(false);
+    if (hero.holstered && !hero.rifleGone) hero.drawNow(); // (the gun it put on the back: in the hands at once)
+    if (inv.a === i && hero.armed && !hero.holstered) { syncGun(); play('click', { volume: 0.4, rate: 0.75, wet: 0.05, echo: 0 }); buzz(12); gunAnim?.draw(); return true; }
+  }
   if (inv.a === i) return toggleHolster();
   if (inv.a === null) return gunIn(i);
   if (busyHands()) return false;
@@ -3579,12 +3600,11 @@ const SIGHTS = {
   // The slime gun's glowing dot: aimed from behind the shoulder, not through a sight (third: the camera stays where
   // it is and only zooms a little).
   iron: { zoom: 1.2, sway: 1, sens: 1, kind: 'dot', third: true },
-  rocket: { zoom: 1.5, sway: 1.2, sens: 0.9, kind: 'rocket' }, // the launcher's range-finder
 };
 let sniperZoom = 'snipe4';
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
-const GUN_SIGHT = { pistol: 'iron', rocket: 'rocket' };
+const GUN_SIGHT = { pistol: 'iron' };
 const OPTIC_SIGHT = { tommy: { 4: '4x' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
@@ -3900,20 +3920,10 @@ function clearTouch(e, on) {
   return clearHide > 0;
 }
 // ---- the sights drawn over the view (#sight; section "Sights" in the README) ----
-const rktDistEl = sightEl.querySelector('.rk-d');
 const breathEl = sightEl.querySelector('.s-breath i');
 const breath = { left: 3, tired: 0, holding: false }; // the sniper's held breath (Shift): 3 s steady, then shaky
-const focalPx = () => innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
 function drawSight(S) {
-  if (S.kind === 'rocket') {
-    // The range to what the tube points at, and a box as wide as the blast at that distance (red: it would reach you).
-    const d = dotPoint.distanceTo(sightEye), far = d > 240;
-    const txt = far ? '--- m' : `${Math.round(d)} m`;
-    if (rktDistEl.textContent !== txt) rktDistEl.textContent = txt;
-    const r = far ? 16 : Math.max(14, Math.min(innerHeight * 0.42, Math.atan(BLAST.none / Math.max(d, 0.5)) * focalPx()));
-    sightEl.style.setProperty('--r', `${r.toFixed(1)}px`);
-    sightEl.classList.toggle('danger', !far && dotPoint.distanceTo(hero.root.position) < BLAST.none + 0.5);
-  } else if (S.kind === 'sniper') {
+  if (S.kind === 'sniper') {
     breathEl.style.transform = `scaleX(${(breath.left / 3).toFixed(3)})`;
     sightEl.classList.toggle('held', breath.holding);
     sightEl.classList.toggle('tired', breath.tired > 0);
@@ -3958,7 +3968,7 @@ function placeCamera() {
     if (lowTilt > 1e-4) camera.rotateX(lowTilt * (1 - ads)); // (under a low ceiling: eased off into the sight)
     camera.rotateZ(-hero.peek * PEEK_CAM.tilt * ads); // peeking tilts the view too
   }
-  hero.hideBody((ads > 0.7 && gunInHands === 'rocket') || touching);
+  hero.hideBody(touching);
   camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads);
   camera.near = ads > 0.01 && !S.third ? 0.02 : 0.1;
   camera.updateProjectionMatrix();
@@ -4294,10 +4304,8 @@ const GUNS = {
   // Bolt-action sniper rifle: one heavy round, a long white streak, the bolt worked between shots; dead accurate
   // through its 4x scope, wild from the hip.
   sniper: { interval: GUN.sniper.interval, climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
-  // Rocket launcher: a slow rocket with a smoke trail that goes off on whatever it meets (as a grenade does).
-  rocket: { interval: GUN.rocket.interval, climb: 3, kick: 1.5, sound: 'rocket', rate: 1, volume: 1, low: 0, damage: 0, flies: 'rocket', shake: 0.025, punch: 3, buzz: 45 },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Slime Gun', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher' };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Slime Gun', sniper: 'Sniper Rifle' };
 // Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
 const afterShot = [];
 const after = (sec, fn) => afterShot.push([sec, fn]);
@@ -4329,7 +4337,7 @@ function fire(inp) {
   let spread = aimSpread(inp, moving);
   if (G.heavy) spread = ads > 0.85 ? 0.0004 + sKick.v * 0.03 : spread * 3; // (the sniper: through the scope, dead on once settled)
   else spread += sKick.v * 0.004;
-  sKick.v = Math.min(1.4, sKick.v + (G.heavy ? 1 : G.pellets ? 0.7 : G.flies ? 0.5 : 0.3) * (1 - ADS_RECOIL.reticle * ads)); sKick.settle = G.heavy ? 0.5 : G.pellets ? 0.3 : 0.16; sKick.side = rand(-1, 1);
+  sKick.v = Math.min(1.4, sKick.v + (G.heavy ? 1 : G.pellets ? 0.7 : 0.3) * (1 - ADS_RECOIL.reticle * ads)); sKick.settle = G.heavy ? 0.5 : G.pellets ? 0.3 : 0.16; sKick.side = rand(-1, 1);
   burstShots++;
   // Through the sight, the shot goes where the red dot is.
   const aimAt = adsEye > 0.5 ? dotPoint : aimPoint;
@@ -4347,7 +4355,6 @@ function fire(inp) {
       if (Math.hypot(eye.x - p.x, eye.z - p.z) < SHOT_FROM_EYE.reach && Math.abs(eye.y - p.y - 1) < 1.8 && solids.ray(eye, _eyeDir, toEye, 'shot') >= toEye - SHOT_FROM_EYE.slack) { shotFrom.copy(eye); _aimDir.copy(_eyeDir); break; }
     }
   }
-  if (G.flies) fireFlying(G, aimAt, spread);
   else {
     const n = G.pellets ?? 1;
     let hits = 0, heads = 0, kills = 0;
@@ -4426,42 +4433,6 @@ function shootRound(G, spread, k, n) {
   return out;
 }
 const v3 = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
-// The rocket launcher: its rocket flies (weapons/projectiles.js).
-function fireFlying(G, aimAt, spread) {
-  shotDir.copy(_aimDir);
-  shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
-  shotDir.normalize();
-  projectiles.spawn(G.flies, shotFrom, shotDir, { owner: meCb, thin: adsEye > 0.5 }); // (from the eye if the muzzle is blocked: fire)
-  if (G.flies === 'rocket') {
-    // The back-blast: a burst of smoke out of the back of the tube.
-    const back = hero.rifle.getObjectByName('back');
-    // (aiming down the sight: a thin one and barely any at the muzzle, so the smoke doesn't hide the target)
-    const thin = ads > 0.5;
-    if (back) { const b = back.getWorldPosition(new THREE.Vector3()); gunFx.smoke.puffs(b, { n: thin ? 3 : 8, size: thin ? 0.2 : 0.35, speed: 2.4, up: 0.3, life: thin ? 0.8 : 1.6, color: [0.92, 0.9, 0.86], alpha: thin ? 0.3 : 0.65, grow: 3.2, drift: shotDir.clone().multiplyScalar(-2.5) }); }
-    if (!thin) gunFx.smoke.puffs(muzzlePos.clone().addScaledVector(shotDir, 0.3), { n: 4, size: 0.25, speed: 1.2, up: 0.3, life: 1.2, color: [0.95, 0.94, 0.9], alpha: 0.5, grow: 3 });
-  }
-  // Online the others see it fly (their copy hurts nobody: the blast is sent when it lands).
-  if (online) online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: G.flies, wall: 0, hit: null, head: false });
-}
-const _up = new THREE.Vector3(0, 1, 0);
-// The rockets in flight. Each checks the room, the floor, then the people it may hit (the CPU
-// soldiers it may hurt, and the other players online).
-const projectiles = createProjectiles({
-  scene, get solids() { return solids; },
-  targets: () => [...enemies.filter((e) => !e.dead && hurtsMate(e)), ...remotes.values()],
-  puff: (at, o) => gunFx.smoke.puffs(at.clone(), o),
-  onBoom: (at, p) => { if (!p.visual) rocketBlast(at); },
-});
-// A rocket (yours, or a CPU soldier's... only yours for now) went off at `at`: the explosion, the marks, and
-// who it hurts, as a grenade.
-function rocketBlast(at, by = null) {
-  effects.explode(at, camera);
-  const near = at.distanceTo(hero.root.position);
-  effects.shake = Math.max(effects.shake, near < 25 ? 0.06 * (1 - near / 25) + 0.01 : 0);
-  if (online && !by) { roundCm(at); online.send({ t: 'rocket', at: at.toArray() }); blastMarks.blast(at); return; }
-  blastMarks.blast(at);
-  blastHurt(at, by, 'rocket');
-}
 
 // ---- online play (net/: a room on the multiplayer server, server/) ------------------------------------------
 // ?room=CODE in the address joins that room once the game has loaded; Play online makes a new one. Both wait in the
@@ -4653,12 +4624,12 @@ function netMessage(m) {
       const from = new THREE.Vector3(...m.from);
       if (m.target === me) {
         if (!arcShield.on) break;
-        if (m.heavy) shieldHeavy(from, m.dmg ?? 60);
-        else { arcShield.hit(from); shieldDamage(m.dmg ?? 10); play('click', { volume: 0.5, rate: rand(1.6, 1.9), wet: 0.1, echo: 0 }); buzz(8); }
+        if (m.heavy) { if (arcShield.covers(from)) shieldHeavy(from, m.dmg ?? 60); else shieldDamage(m.dmg ?? 60); }
+        else { if (arcShield.blocks(from)) arcShield.hit(from); shieldDamage(m.dmg ?? 10); play('click', { volume: 0.5, rate: rand(1.6, 1.9), wet: 0.1, echo: 0 }); buzz(8); }
       } else {
         const r = remotes.get(m.target);
         if (!r?.arc) break;
-        const at = m.heavy ? r.arc.heavy(from) : r.arc.hit(from);
+        const at = !(m.heavy ? r.arc.covers(from) : r.arc.blocks(from)) ? null : m.heavy ? r.arc.heavy(from) : r.arc.hit(from);
         if (at) play('click', { volume: m.heavy ? 0.7 : 0.45, rate: m.heavy ? 0.6 : rand(1.6, 1.9), pos: at, camera, wet: 0.2, echo: 0.1 });
       }
       break;
@@ -4676,7 +4647,7 @@ function netMessage(m) {
       if (m.target === me) {
         const from = m.from ? new THREE.Vector3(...m.from) : null;
         const lose = Math.max(0, vitals.hp - m.hp);
-        if (lose > 0) hurt(lose, { why: m.why === 'grenade' || m.why === 'rocket' ? 'grenade' : m.why === 'fall' ? 'fall' : 'bullet', from, head: m.head, server: true });
+        if (lose > 0) hurt(lose, { why: m.why === 'grenade' ? 'grenade' : m.why === 'fall' ? 'fall' : 'bullet', from, head: m.head, server: true });
         if (lose > 0 && m.why === 'bullet' && remotes.get(m.by)?.lastGun === 'pistol') acidScreen();
         vitals.hp = m.hp;
       }
@@ -4692,11 +4663,6 @@ function netMessage(m) {
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
       r.lastGun = m.gun; // (for their hits on you: the slime gun's acid, acidScreen)
-      if (G.flies) { // their rocket: seen flying here (their game sends the blast)
-        projectiles.spawn(G.flies, from, dir, { visual: true });
-        play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
-        break;
-      }
       gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma && !G.heavy, smoke: false, plasma: !!G.plasma, gun: m.gun });
       play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
@@ -4721,7 +4687,7 @@ function updateOnline(dt) {
     o: hero.holstered || hero.rifleGone ? 0 : (hero.rifle.userData.gun === 'tommy' && sight !== '4x' ? 0 : hero.rifle.userData.opticMag ?? 0), // (the scope in use: others see it on your gun)
   });
   [_onSt.hm, _onSt.ar] = gearDrops?.wornIds() ?? [null, null];
-  _onSt.sh = arcShield.on && arcShield.level >= 0.6 ? 1 : 0; // (Crimson's Arc Shield: the server stops shots from in front on it)
+  _onSt.sh = arcShield.on && arcShield.level >= 0.6 ? 1 : 0; // (Crimson's Arc Shield: the server keeps every shot and blast off your health)
   online.update(dt, _onSt); // (dead, the server keeps you where you fell)
   // The others: made when they first show up in a snapshot, gone when they leave.
   const t = online.viewTime(), seen = new Set();
@@ -5084,12 +5050,7 @@ function tick(dt, render = true) {
       if (ctl.input.fire || ctl.reloading || ctl.busy || ads > 0.3 || ctl.dead) gunAnim.stopInspect(); // (an inspect stops for anything else)
       gunAnim.update(dt, mode === 'play' ? reloadProgress() : null);
     }
-    // The rocket launcher's pose (weapons/heldPose.js): how far a reload has got, and whether a rocket
-    // is in the tube.
-    hero.heldReload = mode === 'play' ? reloadProgress() : null;
-    hero.heldLoaded = vitals.mag > 0;
     updateAfterShot(dt);
-    projectiles.update(dt);
     hero.update(dt);
     shieldTick(dt); // (its arm raised over the pose)
     if (enemies.length) soldierDetail();
@@ -5150,4 +5111,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { arcShield, toggleShield, blast, shieldPush, projectiles, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { arcShield, toggleShield, blast, shieldPush, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

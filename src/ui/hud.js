@@ -3,7 +3,7 @@
 // hit-direction arcs round the crosshair, and button states (reload and
 // med inject progress rings, grenade countdown).
 import { MAX_HP, MAG, GUN_AMMO } from '../player/vitals.js';
-const RAR = { rocket: 'legendary', sniper: 'legendary', tommy: 'epic', pistol: 'rare' };
+const RAR = { sniper: 'legendary', tommy: 'epic', pistol: 'rare' };
 
 export function createHud() {
   const q = (s) => document.querySelector(s);
@@ -20,7 +20,7 @@ export function createHud() {
     arcN = n; arcLit = -1;
     const NS = 'http://www.w3.org/2000/svg', step = (Math.PI / 2) / n;
     arcTicks.textContent = '';
-    // (A gun of one or two rounds, the rocket launcher: no curve; one tick as wide as the quarter circle is a blob.)
+    // (A gun of one or two rounds: no curve; one tick as wide as the quarter circle is a blob.)
     if (n <= 2) return;
     for (let i = 0; i < n; i++) {
       const a = Math.PI / 2 - (i + 0.5) * step, c = Math.cos(a), sn = Math.sin(a);

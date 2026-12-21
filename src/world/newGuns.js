@@ -1,14 +1,12 @@
-// The two guns built in code (no model files): the sniper rifle with its 4x scope and the
-// shoulder rocket launcher. Textures are painted on canvases once (wood grain, worn steel,
+// The gun built in code (no model file): the sniper rifle with its scope. Textures are painted on canvases once (wood grain, worn steel,
 // olive paint, tan stock stipple, red shells), shared by every copy.
 // Each model is in the held frame of the other guns (player/character.js): the right hand's grip at the origin,
 // the barrel along +Z, the top +Y, metres; marks: muzzle (where the shot leaves), gripL (the left hand), eye
-// (behind the sight, for aiming through it). The launcher is held its own way, on the shoulder
-// (weapons/heldPose.js).
-// makeNewGun(kind): a new copy ('sniper' | 'rocket'), named after its kind.
+// (behind the sight, for aiming through it).
+// makeNewGun(kind): a new copy ('sniper'), named after its kind.
 import * as THREE from 'three';
 
-export const NEW_GUNS = ['sniper', 'rocket'];
+export const NEW_GUNS = ['sniper'];
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 function cv(w, hh, fn) { const c = document.createElement('canvas'); c.width = w; c.height = hh; fn(c.getContext('2d'), w, hh); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; }
 function noise(x, w, hh, n, a, col) { for (let i = 0; i < n; i++) { x.fillStyle = `rgba(${col},${a * rnd()})`; x.fillRect(rnd() * w, rnd() * hh, 1 + rnd() * 2, 1 + rnd() * 2); } }
@@ -96,42 +94,18 @@ GUN.sniper = () => { const M = mats(), G = new THREE.Group();
   add(G, Bx(0.04, 0.02, 0.04), M.alu, [0, 0.02, 0.32]);
   mark(G, 'muzzle', [0, 0.048, 0.945]); mark(G, 'lens', [0, 0.118, 0.26]); mark(G, 'eye', [0, 0.118, -0.2]); return G; };
 
-GUN.rocket = () => { const M = mats2(), G = new THREE.Group(); const cy = 0.13;
-  add(G, Cy(0.07, 0.82, 48), M.olive, [0, cy, 0.05], X90);
-  add(G, lathe([[0.07, 0], [0.083, 0.06], [0.097, 0.13], [0.1, 0.145], [0.094, 0.15]], 48), M.olive, [0, cy, -0.36], [0, Math.PI, 0]);
-  add(G, new THREE.CircleGeometry(0.09, 40), M.dark, [0, cy, -0.5], [0, Math.PI, 0]);
-  add(G, lathe([[0.07, 0], [0.078, 0.06], [0.084, 0.11], [0.08, 0.115]], 48), M.olive, [0, cy, 0.46]);
-  add(G, Cy(0.0725, 0.035, 48), M.yellow, [0, cy, 0.39], X90); add(G, Cy(0.0727, 0.008, 48), M.blackMatte, [0, cy, 0.367], X90); add(G, Cy(0.0727, 0.008, 48), M.blackMatte, [0, cy, 0.413], X90);
-  for (const z of [-0.22, 0.12]) add(G, Cy(0.075, 0.03, 48), M.oliveDark, [0, cy, z], X90);
-  add(G, lathe([[0.064, 0], [0.064, 0.03], [0.058, 0.07], [0.04, 0.11], [0.016, 0.135], [0.0, 0.14]], 40), M.gunmetal, [0, cy, 0.57]).name = 'warhead';
-  add(G, Cy(0.0655, 0.018, 40), M.yellow, [0, cy, 0.585], X90).name = 'warhead2';
-  add(G, new THREE.TorusGeometry(0.06, 0.011, 10, 24, Math.PI), M.blackMatte, [0, cy + 0.07, 0.03], [0, Math.PI / 2, 0]);
-  add(G, ext([[0.0, 0.085], [0.06, 0.085], [0.055, 0.06], [0.035, -0.06], [-0.015, -0.068], [-0.01, 0.06]], 0.036, 0.008), M.blackMatte);
-  add(G, new THREE.TorusGeometry(0.03, 0.005, 8, 20, Math.PI), M.blackMatte, [0, 0.03, 0.085], [0, Math.PI / 2, Math.PI]);
-  add(G, ext([[0.0, 0.09], [0.05, 0.09], [0.045, -0.03], [0.0, -0.035]], 0.034, 0.008), M.blackMatte, [0, 0, 0.27]);
-  add(G, ext([[-0.38, 0.07], [-0.12, 0.07], [-0.12, 0.04], [-0.38, 0.03]], 0.05, 0.01), M.blackMatte);
-  add(G, Bx(0.04, 0.055, 0.12), M.oliveDark, [-0.085, cy + 0.04, 0.2]); add(G, Cy(0.016, 0.03, 24), M.blackMatte, [-0.085, cy + 0.045, 0.125], X90); add(G, new THREE.CircleGeometry(0.018, 24), M.lens, [-0.085, cy + 0.045, 0.261]);
-  mark(G, 'muzzle', [0, cy, 0.72]); mark(G, 'back', [0, cy, -0.52]); mark(G, 'gripR', [0, 0.0, 0.0]); mark(G, 'gripF', [0, 0.02, 0.29]); return G; };
-
 // Marks for the hands and the eye, per gun (the muzzles are marked in the makers).
 const MARKS = {
   sniper: { gripL: [0, 0.0, 0.3], eye: [0, 0.118, -0.02] }, // (the eye at the scope itself: with 4x and the rifle hidden, nothing of the hands in the view)
-  rocket: { gripL: [0, 0.02, 0.29], eye: [-0.085, 0.175, -0.04] },
 };
 export function makeNewGun(kind) {
-  let G = GUN[kind]();
-  if (kind === 'rocket') { // (moved as a whole by its hold: weapons/heldPose.js)
-    const outer = new THREE.Group(); G.name = 'body'; outer.add(G);
-    for (const [n, p] of Object.entries(MARKS[kind])) if (!G.getObjectByName(n)) mark(G, n, p);
-    G = outer;
-  }
+  const G = GUN[kind]();
   G.name = kind;
   for (const [n, p] of Object.entries(MARKS[kind])) if (!G.getObjectByName(n)) mark(G, n, p);
   G.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   return G;
 }
 export const shellMaterials = () => ({ shell: mats().shell, brass: mats().brass });
-export const rocketMaterials = () => ({ ...mats2() , warhead: mats2().gunmetal });
 
 // ---- scopes found in loot boxes (fitted to the Thompson and the sniper) ------------------------
 // makeScope(mag): 4 or 8 (a tube scope), in the guns' frame: the lens end along +Z, the mount's
