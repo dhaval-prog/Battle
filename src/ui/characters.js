@@ -8,6 +8,13 @@ export const CHARACTERS = [
   // The detailed one (public/models/cyborgboy.glb: tools/simplify-skinned.mjs, pack-character.mjs, ktx2.mjs, meshopt-glb.mjs).
   { key: 'cyborgboy', name: 'Cyborg Boy', role: 'Assault', look: 'Detailed, robot arm and leg',
     desc: 'The same half-machine kid, up close: a worn red tank top, a black robot arm and leg, cargo shorts and boots.' },
+  // Two more, packed the same way from rigged Meshy models (no simplify step: 10k triangles each).
+  { key: 'crimson', name: 'Crimson Cruzeiro', role: 'Assault', look: 'Red armoured suit',
+    desc: 'All muscle in a red armoured suit with a white star streak across the chest. No robot parts: just a lot of nerve.' },
+  { key: 'tattoo', name: 'Tattoo Cyborg', role: 'Assault', look: 'Tattoos, robot arm and leg',
+    desc: 'Shirtless and inked, with a black robot arm and leg, cargo shorts and work boots.' },
+  { key: 'sentinel', name: 'Sentinel', role: 'Assault', look: 'Blue and gold suit',
+    desc: 'A blue flight suit with gold trim, knee guards and a utility belt. Light on armour, quick on the trigger.' },
 ];
 export const charName = (k) => (CHARACTERS.find((c) => c.key === k) ?? CHARACTERS[0]).name;
 

@@ -3476,8 +3476,6 @@ const SIGHTS = {
   '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 4x
   snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
-  // The 8x from the loot boxes on the Thompson (its 4x is '4x' above).
-  t8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'x4', scope: true },
   // The slime gun's glowing dot: aimed from behind the shoulder, not through a sight (third: the camera stays where
   // it is and only zooms a little).
   iron: { zoom: 1.2, sway: 1, sens: 1, kind: 'dot', third: true },
@@ -3487,7 +3485,7 @@ let sniperZoom = 'snipe4';
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
 const GUN_SIGHT = { pistol: 'iron', rocket: 'rocket' };
-const OPTIC_SIGHT = { tommy: { 4: '4x', 8: 't8' } };
+const OPTIC_SIGHT = { tommy: { 4: '4x' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
   if (g === 'sniper') return mag === 8 ? sniperZoom : 'snipe4';
