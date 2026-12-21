@@ -357,6 +357,7 @@ export function createArcShield(THREE, scene) {
       U.uShockDir.value.copy(U.uHitDir.value); shockT = 0; bigFlash = 2.2; hitT = 99;
       return p;
     },
+    dispose() { scene.remove(root, fx); root.traverse((o) => o.geometry?.dispose?.()); fx.traverse((o) => o.geometry?.dispose?.()); },
     reset() { on = false; k = 0; hitT = sparkT = shockT = swT = 99; brkT = -1; weakW = 0; U.uSw.value = 0; root.visible = fx.visible = false; },
   };
 }

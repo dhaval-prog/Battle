@@ -8,7 +8,8 @@
 //   { t: 'st', p: [x, y, z], f, pi, c, u, k, a, g, rtt }   your state, SEND_HZ times a second:
 //        f facing (radians), pi aim pitch, c the legs' clip, u the upper body's clip (or null),
 //        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | 'rocket' | null), rtt your ping in ms,
-//        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet
+//        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet,
+//        sh 1 with Crimson's Arc Shield up (SHIELD: shots and blasts from in front stop on it)
 //   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head }   you fired: where from,
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone)
 //   { t: 'boom', at: [x, y, z] }                   your grenade went off there
@@ -26,9 +27,11 @@
 //   to its start), left (ms to its end), start, end (server clock) } or null (not started); its players are [id, name, body, kills]
 //   { t: 'go', match }                             the owner pressed Ready: the match is on, everyone drops in by plane
 //   { t: 'over', why: 'time' | 'alone', board: [[id, name, kills], ...] }   the match ended (most kills first)
-//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive, helmet, armour, sky], ...] }   SNAP_HZ times a second
+//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive, helmet, armour, sky, scope, shield], ...] }   SNAP_HZ times a second
 //   { t: 'shot', id, from, dir, end, gun }         someone else fired (for the flash, the tracer, the sound)
 //   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
+//   { t: 'shield', target, by, from, dmg, heavy }  a shot (heavy: a blast) that stopped on target's Arc Shield: no hit;
+//        the target's game takes dmg off the shield's own health, everyone shows it landing there
 //   { t: 'kill', target, by, head }
 //   { t: 'boom', id, at }                          someone's grenade (for the blast)
 //   { t: 'spawn', id, spawn: [x, z] }              back in the game there, with full health
@@ -55,6 +58,17 @@ export const INTERP_MS = 100; // other players are shown this far in the past, e
 export const MAX_REWIND_MS = 250; // the server looks back at most this far to check a hit (lag compensation)
 export const RESPAWN_MS = 3000; // dead at least this long before coming back
 export const MAX_HP = 100;
+// Crimson's Arc Shield (player/arcShield.js): while a player says it's up (st sh: 1), a shot or a blast from in
+// front of them (within `az` radians of the way they face, and further than `near` m from them) stops on it.
+// The shield's time and health are kept by the player's own game; the server lets it be up only for Crimson and
+// for at most `perLife` s a life (a few loot boxes' worth).
+export const SHIELD = { body: 'crimson', az: 0.8, near: 0.35, perLife: 40 };
+export function shieldCovers(pos, f, from) {
+  const dx = from[0] - pos[0], dz = from[2] - pos[2], d = Math.hypot(dx, dz);
+  if (!(d > SHIELD.near) || !Number.isFinite(f)) return false;
+  const c = (dx * Math.sin(f) + dz * Math.cos(f)) / d; // (the cosine of the angle off the way they face)
+  return c > Math.cos(SHIELD.az);
+}
 export const HEAD_MULT = 2.2;
 // Med injects (the field is still called bandages): each heals HEAL.hp, at most HEAL.count a life, one at a
 // time (HEAL.time s to take one out and inject; the server takes no more than one each HEAL.gap ms).

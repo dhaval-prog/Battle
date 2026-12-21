@@ -317,3 +317,39 @@ test('room: the new guns - the sniper hits hard, a rocket blasts', () => {
   r.receive(a.id, { t: 'rocket', at: [0, 0.5, -15.5] }); // a second straight away: faster than the launcher reloads
   assert.equal(b.hp, hp);
 });
+
+test('room: Crimson\'s Arc Shield stops shots and blasts from in front, not from behind; only Crimson, 40 s a life', () => {
+  const r = room(), a = r.join('A').player, b = r.join('B', 'crimson').player, c = r.join('C').player;
+  put(r, a.id, 0, 0); put(r, b.id, 0, -20); put(r, c.id, 20, 0);
+  const up = (id, pos, o = {}) => r.receive(id, st(pos, { sh: 1, ...o }));
+  up(b.id, [0, 0, -20], { f: 0 }); // (facing +z: towards a)
+  assert.equal(b.sh, 1);
+  assert.equal(r.snapshot().pl.find((row) => row[0] === b.id)[17], 1);
+  const shot = (o = {}) => r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], g: 'tommy', wall: 300, hit: b.id, head: false, ...o });
+  let out = shot();
+  assert.equal(b.hp, 100, 'stopped on the shield');
+  const sm = out.all.find((m) => m.t === 'shield');
+  assert.ok(sm && sm.target === b.id && sm.by === a.id && !sm.heavy && sm.dmg === GUN.tommy.damage);
+  assert.ok(!out.all.some((m) => m.t === 'hit'));
+  // Turned away: it goes in.
+  r.tick(200); up(b.id, [0, 0, -20], { f: Math.PI });
+  shot();
+  assert.equal(b.hp, 100 - GUN.tommy.damage);
+  // A grenade in front: taken by the shield (a heavy hit), not the body; behind: hurts.
+  r.tick(200); up(b.id, [0, 0, -20], { f: 0 });
+  const hp = b.hp;
+  out = r.receive(a.id, { t: 'boom', at: [0, 0.2, -18.5] });
+  assert.equal(b.hp, hp);
+  assert.ok(out.all.some((m) => m.t === 'shield' && m.target === b.id && m.heavy === 1));
+  r.receive(a.id, { t: 'boom', at: [0, 0.2, -21.5] });
+  assert.ok(b.hp < hp);
+  // Lowered: shots go in again.
+  r.tick(200); r.receive(b.id, st([0, 0, -20], { f: 0, sh: 0 }));
+  assert.equal(b.sh, 0);
+  // Not Crimson: no shield, whatever the game says.
+  up(c.id, [20, 0, 0]);
+  assert.equal(c.sh, 0);
+  // At most SHIELD.perLife s a life.
+  for (let i = 0; i < 45; i++) { r.tick(1000); up(b.id, [0, 0, -20], { f: 0 }); }
+  assert.equal(b.sh, 0);
+});
