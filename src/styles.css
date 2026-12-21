@@ -384,20 +384,6 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 #sight[data-k="sniper"].tired .s-breath i { background: #ff7a5a; }
 /* Pistol: a bigger glowing dot in its bolts' colour (--dot from main.js). */
 #sight[data-k="dot"] .s-dot { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; box-shadow: 0 0 0 1.5px rgba(0,0,0,.6), 0 0 6px 2px var(--dot), 0 0 16px 5px color-mix(in srgb, var(--dot) 50%, transparent); }
-/* Rocket: corner brackets as wide as the blast at the range, the range under them; red when it would reach you. */
-#sight[data-k="rocket"] .s-rkt { display: block; position: absolute; left: var(--x); top: var(--y); width: 0; height: 0; --c: #ffd23f; }
-#sight[data-k="rocket"].danger .s-rkt { --c: #ff4b3a; }
-#sight[data-k="rocket"] .rk-box { position: absolute; left: calc(var(--r) * -1); top: calc(var(--r) * -0.7); width: calc(var(--r) * 2); height: calc(var(--r) * 1.4);
-  background: linear-gradient(var(--c), var(--c)) 0 0 / 12px 3px, linear-gradient(var(--c), var(--c)) 0 0 / 3px 12px,
-    linear-gradient(var(--c), var(--c)) 100% 0 / 12px 3px, linear-gradient(var(--c), var(--c)) 100% 0 / 3px 12px,
-    linear-gradient(var(--c), var(--c)) 0 100% / 12px 3px, linear-gradient(var(--c), var(--c)) 0 100% / 3px 12px,
-    linear-gradient(var(--c), var(--c)) 100% 100% / 12px 3px, linear-gradient(var(--c), var(--c)) 100% 100% / 3px 12px;
-  background-repeat: no-repeat; filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1px #000); transition: width .1s, height .1s, left .1s, top .1s; }
-#sight[data-k="rocket"] .rk-c { position: absolute; left: -8px; top: -1.5px; width: 16px; height: 3px; background: var(--c); box-shadow: 0 0 0 1.5px rgba(0,0,0,.65); }
-#sight[data-k="rocket"] .rk-c::after { content: ''; position: absolute; left: 6.5px; top: -6.5px; width: 3px; height: 16px; background: var(--c); box-shadow: 0 0 0 1.5px rgba(0,0,0,.65); }
-#sight[data-k="rocket"] .rk-d { position: absolute; left: 0; top: calc(var(--r) * 0.7 + 8px); transform: translateX(-50%); font: 800 14px/1 system-ui, sans-serif; color: var(--c); text-shadow: 0 0 3px #000, 0 0 2px #000; letter-spacing: .04em; white-space: nowrap; }
-#sight[data-k="rocket"] .s-dot { display: none; }
-#sight[data-k="rocket"] .s-ammo { top: calc(var(--y) + var(--r) * 0.7 + 30px); }
 
 /* Free look (eye) button, top right. */
 .act.eye, .act.swapgun { color: #fff; }
@@ -528,8 +514,7 @@ body.ads #ammoArc, body.freelook #ammoArc { opacity: 0; }
 #inv .slot .art .mag, #inv .slot .art .guard { fill: #b9c2cc; }
 /* A weapon slot holds either gun (data-gun): only that gun's picture shows. */
 #inv .slot.gun .art { display: none; }
-#inv .slot.gun[data-gun="tommy"] .art-tommy, #inv .slot.gun[data-gun="pistol"] .art-pistol, #inv .slot.gun[data-gun="sniper"] .art-sniper, #inv .slot.gun[data-gun="rocket"] .art-rocket { display: block; }
-#inv .slot .art-rocket .glow { fill: #f2c12e; }
+#inv .slot.gun[data-gun="tommy"] .art-tommy, #inv .slot.gun[data-gun="pistol"] .art-pistol, #inv .slot.gun[data-gun="sniper"] .art-sniper { display: block; }
 #inv .slot .art .guard { fill: none; stroke: #eef2f6; stroke-width: 1.6; }
 #inv .slot.nade .art { width: 24px; height: 24px; top: 42%; object-fit: contain; filter: drop-shadow(0 0 .5px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
 #inv .slot.med .art { width: 26px; height: 20px; }

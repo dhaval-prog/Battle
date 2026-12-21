@@ -6,7 +6,6 @@
 //  - breathing, leaning into turns, bouncing hair, rifle recoil
 import * as THREE from 'three';
 import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8 } from '../world/newGuns.js';
-import { heldPose } from '../weapons/heldPose.js';
 import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
 import { dressUp } from './look.js';
@@ -829,7 +828,6 @@ export class Character {
     this._holdPistol(dt);
     const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)) * (1 - (this._slimeW ?? 0)); // (an inspect or a draw: the left hand lets go; the slime gun's clips hold it themselves)
     if (ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(ik); if (!lite) this._curlLeft(ik); }
-    heldPose(this, dt); // (the launcher on the shoulder: weapons/heldPose.js)
     this._updateInject(dt);
     this._updateSway(dt);
     this._updateHolster(dt);
@@ -1673,7 +1671,7 @@ export class Character {
     if (this.rifle.visible !== on) this.rifle.visible = on;
   }
   // Where the rifle points (world direction).
-  sightDir(out) { const a = this.rifle.userData.aimDir; return a ? out.copy(a) : out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); } // (aimDir: the launcher, weapons/heldPose.js)
+  sightDir(out) { return out.set(0, 0, 1).transformDirection(this.rifle.matrixWorld); }
   // Hide the head (face, eyes, hair) while the camera is inside it.
   // Aiming a launcher from the shoulder: the eye is among the arms, so everything but the gun
   // in the hands is hidden (the meshes are found once per gun).

@@ -82,13 +82,10 @@ function buildGraph() {
   buffers.cellIn = make(0.45, (d, sr) => { metal(d, sr, [[0, 1, 2900], [0.015, 0.6, 1700]], 120); zap(d, sr, 0.05, 0.38, 300, 1500, 0.3); });
   buffers.powerUp = make(0.7, (d, sr) => zap(d, sr, 0, 0.65, 180, 1400, 1));
   buffers.draw = make(0.4, (d, sr) => { hiss(d, sr, 0, 0.22, 0.35, 900); metal(d, sr, [[0.2, 0.8, 2300], [0.23, 0.4, 1400]], 0); });
-  // The new guns (main.js GUNS): the sniper's heavy supersonic crack and long roll, the rocket's launch (a
-  // thump and a rushing hiss); and their reloads: a bolt worked, a rocket slid into the tube.
+  // The sniper (main.js GUNS): its heavy supersonic crack and long roll; and its reload: a bolt worked.
   buffers.sniper = [0, 1].map((i) => make(2.6, (d, sr) => sniperShot(d, sr, i)));
-  buffers.rocket = [0, 1].map((i) => make(1.6, (d, sr) => rocketLaunch(d, sr, i)));
   buffers.boltUp = make(0.3, (d, sr) => metal(d, sr, [[0, 0.7, 2200], [0.05, 0.35, 0, 0.1], [0.16, 0.9, 1700]], 120));
   buffers.boltDown = make(0.25, (d, sr) => metal(d, sr, [[0, 0.4, 0, 0.07], [0.08, 1, 2500], [0.1, 0.6, 1300]], 110));
-  buffers.tubeSlide = make(0.7, (d, sr) => { hiss(d, sr, 0, 0.5, 0.4, 600); metal(d, sr, [[0.5, 1, 700], [0.52, 0.6, 1500]], 90, 0.04); });
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
   buffers.winch = make(1.1, winch);
@@ -349,21 +346,6 @@ function sniperShot(d, sr, variant) {
     let tail = rum * Math.exp(-t / 1.1) * 1.8 * Math.min(1, t / 0.1);
     for (const [et, a] of [[0.22, 0.6], [0.45, 0.4], [0.8, 0.25], [1.2, 0.15]]) { const dt = t - et; if (dt > 0) tail += rum * Math.exp(-dt / 0.15) * a * 3; }
     d[i] = softClip(crack + boom + sub + tail, 1.7);
-  }
-}
-// Rocket launch: a deep thump of the charge, then the motor's rushing hiss going away.
-function rocketLaunch(d, sr, variant) {
-  let lp = 0, bp = 0, bp2 = 0;
-  for (let i = 0; i < d.length; i++) {
-    const t = i / sr, n = noise();
-    lp += (n - lp) * 0.02;
-    const thump = lp * Math.exp(-t / 0.08) * 6 + Math.sin(2 * Math.PI * (45 + variant * 4) * t) * Math.exp(-t / 0.12);
-    const f = 900 + 1400 * Math.min(1, t / 0.15);
-    const k = Math.min(1, (2 * Math.PI * f) / sr);
-    bp += (n - bp) * k; bp2 += (bp - bp2) * k;
-    const hissy = (bp - bp2) * Math.min(1, t / 0.03) * Math.exp(-t / 0.55) * 2.2;
-    const crackle = (Math.random() < 0.01 ? (Math.random() - 0.5) * 1.5 : 0) * Math.exp(-t / 0.4);
-    d[i] = softClip(thump + hissy + crackle, 1.4);
   }
 }
 // A spent plastic shell landing: a hollow, dull tap with a short low ring (no brass tink).

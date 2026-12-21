@@ -15,7 +15,7 @@
 //   weak(w): 0 strong .. 1 nearly gone (tiles go missing, the rest flicker); shatter(): broken, every tile flies off.
 // Turned on, the tiles fly out of the gauntlet and click into place (nearest first); turned off, they fold back in.
 export const ARC_SHIELD = { seconds: 8, rise: 0.22, hp: 150, weak: 0.35 }; // s it can be up in all (one pick-up); s the arm takes to come up / go down;
-// its health (a bullet takes 9-13, a grenade or rocket going off in front 60); weak below this share of its time or health
+// its health (a bullet takes 9-13, a grenade going off 60); weak below this share of its time or health
 
 const COL = { fill: [0.12, 0.45, 1.0], hot: [0.75, 0.92, 1.0], rim: [0.35, 0.7, 1.0], deep: [0.05, 0.25, 0.85], dark: [0.02, 0.07, 0.2], glass: [0.15, 0.4, 0.9] };
 const GEO = { r: 0.62, az: 0.95, el: 1.12, cy: 0.55, back: 0.05, tile: 0.042 }; // × the body's height; rad
@@ -117,7 +117,7 @@ export function createArcShield(THREE, scene) {
               I += (aKind == 1.0 ? 1.6 : 1.6) * near + (aKind == 1.0 ? 1.0 : 1.3) * ring; off += ring * 0.025 * uH;
             }
           }
-          // a heavy hit (a grenade or rocket in front): a big ring of light runs right across it, pushing the tiles
+          // a heavy hit (a grenade in front): a big ring of light runs right across it, pushing the tiles
           // out as it goes, from a bright core where it hit, and the whole wall shudders
           if (uShockT < 1.2) {
             float a = acos(clamp(dot(aN, uShockDir), -1.0, 1.0)), st = uShockT;
@@ -350,7 +350,7 @@ export function createArcShield(THREE, scene) {
       v.normalize();
       return Math.abs(Math.atan2(v.x, v.z)) < GEO.az * 0.95;
     },
-    // A grenade or rocket went off at `at` in front: a shockwave over the whole wall, knocked back; returns where it took it.
+    // A grenade went off at `at` in front: a shockwave over the whole wall, knocked back; returns where it took it.
     heavy(at) {
       const p = this.hit(at);
       if (!p) return null;

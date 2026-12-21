@@ -26,8 +26,6 @@ export const RELOAD_STEPS = {
     { p: 0.1, s: 'boltUp', v: 0.8 }, { p: 0.26, s: 'magOut', v: 0.6, rate: 1.2 }, { p: 0.52, s: 'magIn', v: 0.8, rate: 1.15, jolt: 0.7 },
     { p: 0.74, s: 'boltDown', v: 0.85, jolt: 0.6 },
   ],
-  // The rocket launcher: the tube tipped off the shoulder, a new rocket slid in and clamped (weapons/heldPose.js).
-  rocket: [{ p: 0.3, s: 'tubeSlide', v: 0.8 }, { p: 0.56, s: 'clamp', v: 0.9, jolt: 1 }],
 };
 const INSPECT = 2.4; // s
 const DRAW = 0.55; // s
