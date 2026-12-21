@@ -284,7 +284,7 @@ export class Character {
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
   // opts.style: 'cartoon' (player/cartoon.js), 'outline' (the model's own look with the thin outline) or 'real';
   // opts.sharedFlash: the muzzle flash lights the room with one of the lights shared by all (fx/flashlights.js), not its own.
-  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, outfit = null, sharedFlash = false } = {}) {
+  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, outfit = null, limbs = true, sharedFlash = false } = {}) {
     this.sharedFlash = sharedFlash;
     this.root = new THREE.Group(); // moved/turned by the controller
     this.model = gltf.scene;
@@ -408,7 +408,8 @@ export class Character {
     if (style === 'cartoon' || style === 'outline') this.cartoonGun = (g) => cartoon(g, { cel: style === 'cartoon', keep: /^glow/ });
     if (pants) tintPants(this.root, pants); // (opts.pants: player/pants.js)
     // opts.outfit: the look made on the home screen (player/look.js): its robot parts and their finish.
-    this.outfit = outfit ? dressUp(this.root, outfit, { model: this.model }) : null;
+    // opts.limbs: its robot or human limbs can be swapped (only the original cyborg's: main.js bodyLook).
+    this.outfit = outfit ? dressUp(this.root, outfit, { model: this.model, limbs }) : null;
     // Hair, lashes and other cut-out cards: soft edges instead of stair-steps (where the picture is
     // smoothed with several samples a pixel, which is most of the time; elsewhere it changes nothing).
     this.root.traverse((o) => {
