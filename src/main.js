@@ -146,7 +146,10 @@ const FULL = GFX !== 'low'; // the full textures and models (they stay compresse
 // (Picked on the home screen: the Cyborg or the Cyborg Boy, settings.character; until the character has started
 // loading it can change in place, after that the page loads again with the new one: pickCharacter.)
 let BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
-const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: 'outline', outfit });
+// (limbs: the robot or human limbs swapped only on the original Cyborg, the model player/lookLimbs.js is made for: on the
+// Cyborg Boy, Crimson Cruzeiro, the Tattoo Cyborg and Sentinel it cut their shins at the knee and hung a mirrored one in the
+// wrong place. They keep their own arms and legs.)
+const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: 'outline', outfit, limbs: b === 'cyborg' });
 // Your look as you made it, less anything not unlocked yet (stars: awardStars).
 const myLook = () => allowLook(settings.look, settings.stars | 0);
 // Stars: a round won is 1, a match won 3 (a team match, a battle royale, first place online); they open the

@@ -1,7 +1,7 @@
 // The original cyborg, with the home screen's Customize character choices on it (the CPU soldiers get them at
 // random). What can be chosen is in player/lookData.js; here it's put on a character:
 //
-//   dressUp(root, look, { model }) -> api: api.set(look) changes it all at once; api.setTeam(hex | null) puts the
+//   dressUp(root, look, { model, limbs }) -> api: api.set(look) changes it all at once; api.setTeam(hex | null) puts the
 //   team's armband on (or takes it off); api.update() and api.setHidden(on) do nothing (nothing extra to hide).
 //
 // The cyborg's own hair, face, skin and clothes are always as they are; on top of them:
@@ -15,7 +15,10 @@ export * from './lookData.js';
 
 const FINISH_ROUGH = { gunmetal: 0.8, chrome: 0.35, black: 0.7, gold: 0.45 };
 
-export function dressUp(root, look, { model = root } = {}) {
+// limbs: the robot or human limbs are swapped (only on the original cyborg, the model player/lookLimbs.js is made for:
+// it takes the robot parts to be its left arm and left shin, and mirrors a shin or arm across from the other side).
+// Any other character keeps its own arms and legs; only the finish and the armband are painted on.
+export function dressUp(root, look, { model = root, limbs = true } = {}) {
   const U = lookUniforms();
   let body = null;
   root.traverse((o) => { if (o.isSkinnedMesh && !o.userData.outline && /body/i.test(o.name)) body ??= o; });
@@ -37,7 +40,7 @@ export function dressUp(root, look, { model = root } = {}) {
       // Robot or human limbs: another geometry for the body (and its outline and silhouette), and the light one
       // for far away (player/soldierlod.js) made again for it.
       const rk = ROBOT_PARTS[l.robot].join('');
-      if (rk !== robotKey) {
+      if (limbs && rk !== robotKey) {
         robotKey = rk;
         const old = body.geometry, next = limbGeometry(body, ROBOT_PARTS[l.robot]);
         if (next !== old) {
