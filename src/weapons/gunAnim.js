@@ -10,6 +10,7 @@
 // lets go of it (ikOff) go to the body (player/character.js gunPose), which adds the shot's kick.
 import * as THREE from 'three';
 import { splitGun } from './gunParts.js';
+import { openShotgun } from '../world/newGuns.js';
 
 export const RELOAD_STEPS = {
   // p: when (through the clip); s: the sound (fx/audio.js), with its volume and pitch.
@@ -26,7 +27,15 @@ export const RELOAD_STEPS = {
     { p: 0.1, s: 'boltUp', v: 0.8 }, { p: 0.26, s: 'magOut', v: 0.6, rate: 1.2 }, { p: 0.52, s: 'magIn', v: 0.8, rate: 1.15, jolt: 0.7 },
     { p: 0.74, s: 'boltDown', v: 0.85, jolt: 0.6 },
   ],
+  // The Love Shotgun: the barrels broken open, the spent shells popped out, two new ones pushed in, the barrels
+  // snapped shut (its hinge: SHOTGUN_OPEN).
+  shotgun: [
+    { p: 0.05, s: 'breakOpen', v: 0.8 }, { p: 0.16, s: 'shellPop', v: 0.7 }, { p: 0.6, s: 'shellIn', v: 0.8, jolt: 0.3 },
+    { p: 0.72, s: 'shellIn', v: 0.8, rate: 1.1, jolt: 0.3 }, { p: 0.86, s: 'snapShut', v: 0.9, jolt: 0.9 },
+  ],
 };
+// When the shotgun's barrels are open through its reload: broken open, held open, snapped shut.
+const SHOTGUN_OPEN = (p) => seg(p, 0.04, 0.15) * (1 - seg(p, 0.83, 0.88));
 const INSPECT = 2.4; // s
 const DRAW = 0.55; // s
 const CYCLE = 0.07; // s: a bolt or slide going back and forward with a shot
@@ -71,6 +80,7 @@ export class GunAnim {
       while (R.next < steps.length && steps[R.next].p <= reloadP) this._step(steps[R.next++], rifle, parts, kind);
     } else if (this.reload) { this.reload = null; this._home(parts, kind); }
     this._parts(parts, kind, rifle);
+    if (kind === 'shotgun') openShotgun(rifle, this.reload ? SHOTGUN_OPEN(this.reload.p) : 0);
     // A jolt (a part snapping home): a quick shake of the whole gun.
     if (this.jolt > 0) {
       this.jolt = Math.max(0, this.jolt - dt * 6);
