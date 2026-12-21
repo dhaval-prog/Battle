@@ -1326,6 +1326,7 @@ function loadGame() {
     }
     return null;
   };
+  Character.groundAt = (x, z, y) => solids.ground(x, z, y); // (feet planted on the floor under them: Character._footIK)
   hero = new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, pistol, quality: FULL ? 'high' : 'low', ...bodyLook(BODY, myLook()) });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
@@ -5093,6 +5094,7 @@ function tick(dt, render = true) {
       gunAnim.update(dt, mode === 'play' ? reloadProgress() : null);
     }
     updateAfterShot(dt);
+    hero.lookDir = mode === 'play' && ctl && !ctl.dead ? aimRay : null; // (not aiming, the head looks where you look)
     hero.update(dt);
     shieldTick(dt); // (its arm raised over the pose)
     if (enemies.length) soldierDetail();
