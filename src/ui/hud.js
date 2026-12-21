@@ -182,7 +182,8 @@ export function createHud() {
           if (sh) {
             se.classList.toggle('sel', sh.on);
             text('[data-scount]', `${Math.ceil(sh.left)}s`);
-            se.querySelector('.fill').style.transform = `scaleX(${(sh.left / sh.max).toFixed(3)})`;
+            se.querySelector('.fill').style.transform = `scaleX(${Math.min(sh.left / sh.max, sh.hp).toFixed(3)})`;
+            se.classList.toggle('weak', Math.min(sh.left / sh.max, sh.hp) < 0.35);
           }
         }
       }

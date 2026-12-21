@@ -565,6 +565,8 @@ body.touch #inv .slot .key { display: none; }
 #inv .slot.shield .art .hx { fill: rgba(59,155,255,.28); stroke: #8fd0ff; stroke-width: 1.6; stroke-linejoin: round; }
 #inv .slot.shield .art .hx2 { fill: #bfe6ff; }
 #inv .slot.shield .fill { background: #5fc0ff; height: 3px; }
+#inv .slot.shield.weak .fill { background: #ff6a5a; animation: hpShWeak .25s steps(2) infinite; }
+@keyframes hpShWeak { 50% { opacity: .35; } }
 #inv .slot.shield.sel { animation: shieldOn 1.2s ease-in-out infinite; }
 @keyframes shieldOn { 50% { box-shadow: 0 0 18px rgba(80,170,255,.75), inset 0 -2px 0 #5fc0ff; } }
 #inv .slot.nade.smoke .n, .act.grenade.smoke .badge { color: #ff8a8a; }

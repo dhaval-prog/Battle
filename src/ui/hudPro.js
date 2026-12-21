@@ -204,7 +204,9 @@ export function createHudPro(g) {
       if (sh) {
         set('shOn', out.shield, (e, x) => e.classList.toggle('on', x), sh.on);
         text('shSec', out.shSec, `${Math.ceil(sh.left)}s`);
-        out.shBar.style.width = `${((sh.left / sh.max) * 100).toFixed(1)}%`;
+        const str = Math.min(sh.left / sh.max, sh.hp);
+        out.shBar.style.width = `${(str * 100).toFixed(1)}%`;
+        set('shWeak', out.shield, (e, x) => e.classList.toggle('weak', x), str < 0.35);
       }
       // phones: the icons on the inventory slots
       for (const el of slots) {

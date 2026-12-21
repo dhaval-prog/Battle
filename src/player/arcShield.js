@@ -11,7 +11,11 @@
 //
 //   createArcShield(THREE, scene) -> { build(hero), set(on), get on, update(dt, hero), blocks(from), hit(from) }
 //   blocks(from): would a shot from `from` (world) land on it; hit(from): it did (the effect), returns the point.
-export const ARC_SHIELD = { seconds: 8, rise: 0.22 }; // s it can be up in all (one pick-up); s to come up / go down
+//   covers(at): is a blast at `at` in front of it; heavy(at): one went off there (a shockwave over it all, knocked back).
+//   weak(w): 0 strong .. 1 nearly gone (tiles go missing, the rest flicker); shatter(): broken, every tile flies off.
+// Turned on, the tiles fly out of the gauntlet and click into place (nearest first); turned off, they fold back in.
+export const ARC_SHIELD = { seconds: 8, rise: 0.22, hp: 150, weak: 0.35 }; // s it can be up in all (one pick-up); s the arm takes to come up / go down;
+// its health (a bullet takes 9-13, a grenade or rocket going off in front 60); weak below this share of its time or health
 
 const COL = { fill: [0.12, 0.45, 1.0], hot: [0.75, 0.92, 1.0], rim: [0.35, 0.7, 1.0], deep: [0.05, 0.25, 0.85], dark: [0.02, 0.07, 0.2], glass: [0.15, 0.4, 0.9] };
 const GEO = { r: 0.62, az: 0.95, el: 1.12, cy: 0.55, back: 0.05, tile: 0.042 }; // × the body's height; rad
@@ -19,9 +23,14 @@ const SCAN = 2.4; // s between bands climbing it (idle)
 
 export function createArcShield(THREE, scene) {
   let built = null, on = false, k = 0, t = 0, hitT = 99, sparkT = 99;
+  let swT = 99, brkT = -1, shockT = 99, weakW = 0, flickT = 0, flickV = 1, bigFlash = 1;
+  const SW = { on: 0.52, off: 0.43 }; // s the tiles take to fly out into place / fold back in, all told
+  const BREAK = 1.25; // s the pieces fly
   const U = {
     uTime: { value: 0 }, uScan: { value: -1 }, uOn: { value: 0 }, uH: { value: 1 },
     uHitDir: { value: new THREE.Vector3(0, 0, 1) }, uHitT: { value: 99 },
+    uSw: { value: 0 }, uSwT: { value: 99 }, uEm: { value: new THREE.Vector3() }, uBreakT: { value: -1 }, uWeak: { value: 0 }, uFlick: { value: 1 },
+    uShockDir: { value: new THREE.Vector3(0, 0, 1) }, uShockT: { value: 99 }, uCapA: { value: 0 },
     uFill: { value: new THREE.Vector3(...COL.fill) }, uHot: { value: new THREE.Vector3(...COL.hot) }, uRim: { value: new THREE.Vector3(...COL.rim) }, uDeep: { value: new THREE.Vector3(...COL.deep) },
     uDark: { value: new THREE.Vector3(...COL.dark) }, uGlass: { value: new THREE.Vector3(...COL.glass) },
   };
@@ -89,11 +98,11 @@ export function createArcShield(THREE, scene) {
       uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
       vertexShader: `
         attribute vec3 aCtr; attribute vec3 aN; attribute vec4 aInfo; attribute float aKind;
-        uniform float uTime, uScan, uOn, uH, uHitT; uniform vec3 uHitDir, uFill, uHot, uRim, uDeep;
+        uniform float uTime, uScan, uH, uHitT, uSw, uSwT, uBreakT, uWeak, uFlick, uShockT; uniform vec3 uHitDir, uFill, uHot, uRim, uDeep, uEm, uShockDir;
         varying vec3 vCol;
         void main() {
           float I = aInfo.x, loose = aInfo.y, r0 = aInfo.z, r1 = aInfo.w;
-          float sc = uOn, off = 0.0;
+          float sc = 1.0, off = 0.0;
           // loose tiles drift; idle: the band climbing, a few flickering
           off += loose * sin(uTime * 1.3 + r0 * 6.28) * 0.012 * uH;
           if (uScan >= 0.0) { float d = aCtr.y / (1.15 * uH) - uScan; float band = exp(-d * d / 0.0025); I += (aKind == 1.0 ? 0.9 : 0.55) * band; if (r1 > 0.93) I += 0.25 * abs(sin(uTime * 9.0 + r0 * 6.0)); }
@@ -108,12 +117,46 @@ export function createArcShield(THREE, scene) {
               I += (aKind == 1.0 ? 1.6 : 1.6) * near + (aKind == 1.0 ? 1.0 : 1.3) * ring; off += ring * 0.025 * uH;
             }
           }
-          vec3 p = aCtr + (position - aCtr) * sc + aN * off;
-          p = mix(vec3(0.0, aCtr.y * 0.5, 0.0), p, uOn); // (coming up: out from the body)
+          // a heavy hit (a grenade or rocket in front): a big ring of light runs right across it, pushing the tiles
+          // out as it goes, from a bright core where it hit, and the whole wall shudders
+          if (uShockT < 1.2) {
+            float a = acos(clamp(dot(aN, uShockDir), -1.0, 1.0)), st = uShockT;
+            float w = exp(-pow((a - st * 2.8) * 5.0, 2.0)) * max(0.0, 1.0 - st / 0.95);
+            float core = exp(-a * 4.0) * max(0.0, 1.0 - st * 2.5);
+            I += 2.4 * w + 2.6 * core; off += (0.08 * w - 0.04 * core) * uH;
+            off += sin(uTime * 70.0 + r0 * 40.0) * 0.012 * uH * max(0.0, 1.0 - st * 1.6);
+          }
+          // weak: tiles going missing (more the weaker it is), others blinking in and out, the whole wall flickering
+          if (uWeak > 0.0) {
+            if (r1 < uWeak * 0.8) sc = 0.0;
+            else if (r1 < uWeak * 1.1) sc *= step(0.45, fract(sin(floor(uTime * 15.0 + r0 * 7.0) * 12.9898 + r0 * 78.233) * 43758.5453));
+            I *= uFlick;
+          }
+          // turning on: each tile flies out of the gauntlet (nearest first) and clicks into place with a flash;
+          // turning off: they fold back in (the far ones first)
+          float ord = clamp(length(aCtr - uEm) / (1.3 * uH), 0.0, 1.0) * 0.72 + r0 * 0.28, pr;
+          if (uSw > 0.5) {
+            float t0 = ord * ${(SW.on - 0.2).toFixed(2)}; pr = clamp((uSwT - t0) / 0.2, 0.0, 1.0);
+            float since = uSwT - t0 - 0.2; if (since >= 0.0) I += 0.7 * exp(-since * 18.0);
+          } else { float t0 = (1.0 - ord) * ${(SW.off - 0.28).toFixed(2)}; pr = 1.0 - clamp((uSwT - t0) / 0.2, 0.0, 1.0); }
+          float pe = uSw > 0.5 ? 1.0 - pow(1.0 - pr, 3.0) : pr * pr; // (out: shooting into place; in: sucked back faster and faster)
+          vec3 rel = (position - aCtr) * sc * (pe + 0.35 * sin(pr * 3.14159)); // (a little bigger as it lands)
+          vec3 c = aCtr + aN * off;
+          // broken: every tile flies off outward, spinning, falling and fading
+          if (uBreakT >= 0.0) {
+            float bt = uBreakT;
+            vec3 dir = normalize(aN + vec3(r0 - 0.5, r1 - 0.35, fract(r0 * 7.3) - 0.5) * 1.1);
+            c += dir * (0.9 + r0 * 2.2) * uH * bt * (1.0 - bt * 0.3); c.y -= 0.9 * uH * bt * bt;
+            float ang = bt * (r1 - 0.5) * 16.0, ca = cos(ang), sa = sin(ang);
+            rel = rel * ca + cross(aN, rel) * sa + aN * dot(aN, rel) * (1.0 - ca);
+            rel *= max(0.0, 1.0 - bt * 0.6);
+            I = (I * 0.8 + 1.3 * exp(-bt * 7.0)) * max(0.0, 1.0 - bt / ${BREAK.toFixed(2)});
+          }
+          vec3 p = mix(uEm, c, pe) + rel;
           if (aKind == 0.0) vCol = mix(uFill, uHot, min(1.0, I * 0.6)) * min(1.6, I) * 0.75;
           else if (aKind == 1.0) vCol = uRim * I;
           else vCol = uDeep * I;
-          vCol *= uOn;
+          vCol *= min(1.0, pe * 1.5);
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
         }`,
       fragmentShader: 'varying vec3 vCol; void main() { gl_FragColor = vec4(vCol * (gl_FrontFacing ? 1.0 : 0.42), 1.0); }', // (seen from behind, as the player does: fainter, to see through)
@@ -122,7 +165,7 @@ export function createArcShield(THREE, scene) {
     const cap = new THREE.Mesh(new THREE.SphereGeometry(Rs * 0.985, 72, 48), new THREE.ShaderMaterial({
       uniforms: { ...U, uC0: { value: C0 } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
       vertexShader: 'varying vec3 vL; void main(){ vL = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-      fragmentShader: `uniform vec3 uDark, uGlass, uC0; uniform float uScan, uOn, uH; varying vec3 vL;
+      fragmentShader: `uniform vec3 uDark, uGlass, uC0; uniform float uScan, uCapA, uH; varying vec3 vL;
         void main(){ vec3 d = normalize(vL);
           float az = atan(d.x, d.z), el = asin(clamp(d.y, -1.0, 1.0));
           float e = length(vec2(az / ${GEO.az.toFixed(2)}, el / ${GEO.el.toFixed(2)})); float y = vL.y + uC0.y;
@@ -130,7 +173,7 @@ export function createArcShield(THREE, scene) {
           float a = 0.16 + 0.3 * smoothstep(0.45, 0.9, e);
           vec3 c = mix(uDark, uGlass, smoothstep(0.5, 0.92, e));
           if (uScan >= 0.0) { float band = exp(-pow(y / (1.15 * uH) - uScan, 2.0) / 0.003); c += uGlass * band * 0.8; a += band * 0.2; }
-          gl_FragColor = vec4(c, a * smoothstep(0.9, 0.82, e) * uOn * (gl_FrontFacing ? 1.0 : 0.35)); }`,
+          gl_FragColor = vec4(c, a * smoothstep(0.9, 0.82, e) * uCapA * (gl_FrontFacing ? 1.0 : 0.35)); }`,
     }));
     cap.position.copy(C0); cap.renderOrder = 1;
     root.add(cap, tiles);
@@ -171,10 +214,27 @@ export function createArcShield(THREE, scene) {
   }
 
   let arcT = 0;
+  const _m = new THREE.Matrix4();
   return {
     get on() { return on; },
     get level() { return k; },
-    set(v2) { on = !!v2; },
+    get breaking() { return brkT >= 0; },
+    set(v2) {
+      v2 = !!v2;
+      if (v2 === on) return;
+      on = v2; swT = 0; U.uSw.value = on ? 1 : 0;
+      if (on) brkT = -1;
+    },
+    weak(w) { weakW = THREE.MathUtils.clamp(w, 0, 1); },
+    // Broken: down at once, every tile scattering outward (from where it stood).
+    shatter() {
+      if (!built || (!on && k <= 0)) { on = false; return; }
+      on = false; brkT = 0; swT = 99; U.uSw.value = 1; // (the tiles stay "in place" while they fly off)
+      bigFlash = 2.6; sparkT = 0; hitT = 99;
+      built.hitAt.set(0, built.H * 0.6, built.Rs).add(built.C0).applyMatrix4(root.matrixWorld);
+      built.hitN.set(0, 0, 1).transformDirection(root.matrixWorld);
+      built.flash.position.copy(built.hitAt);
+    },
     // Each frame, after the body has moved (hero.update): follows it, animates, and raises the left arm.
     update(dt, hero) {
       if (!built && on) {
@@ -184,26 +244,45 @@ export function createArcShield(THREE, scene) {
       }
       if (!built) return;
       k = THREE.MathUtils.clamp(k + (on ? dt : -dt) / ARC_SHIELD.rise, 0, 1);
-      t += dt; hitT += dt; sparkT += dt;
+      t += dt; hitT += dt; sparkT += dt; swT += dt; shockT += dt;
+      if (brkT >= 0 && (brkT += dt) > BREAK) { brkT = -1; U.uSw.value = 0; }
       const ease = k * k * (3 - 2 * k);
-      root.visible = fx.visible = ease > 0.001;
-      if (!root.visible) return;
-      armUp(hero, ease);
-      root.position.copy(hero.root.position); root.rotation.set(0, hero.root.rotation.y, 0);
+      const tilesOn = on || brkT >= 0 || swT < SW.off; // (still up, breaking, or folding back in)
+      root.visible = tilesOn;
+      fx.visible = ease > 0.001 || sparkT < 0.45;
+      if (!root.visible && !fx.visible) return;
+      if (ease > 0.001) armUp(hero, ease);
+      const H = built.H;
+      // (broken: the pieces fly from where it stood, so it stays put)
+      if (brkT < 0) {
+        root.position.copy(hero.root.position); root.rotation.set(0, hero.root.rotation.y, 0);
+        // a heavy hit knocks it back and tips it a little, and it springs back
+        const kb = shockT < 0.06 ? shockT / 0.06 : Math.exp(-(shockT - 0.06) * 6) * Math.cos((shockT - 0.06) * 11);
+        if (shockT < 1.2) { root.translateZ(-0.12 * H * kb); root.rotateX(-0.13 * kb); }
+      }
       root.updateMatrixWorld(true);
-      U.uTime.value = t; U.uOn.value = ease; U.uH.value = built.H; U.uHitT.value = hitT;
-      const ph = (t % SCAN) / SCAN; U.uScan.value = ph < 0.6 ? ph / 0.6 * 1.1 - 0.05 : -1; // (the band climbs, then a pause)
+      // weak: the whole wall flickers (a new level every few hundredths of a second)
+      if ((flickT -= dt) <= 0) { flickT = 0.025 + Math.random() * 0.07; flickV = weakW > 0 && Math.random() < 0.2 + weakW * 0.45 ? 0.15 + Math.random() * 0.55 : 1; }
+      U.uTime.value = t; U.uH.value = H; U.uHitT.value = hitT; U.uSwT.value = brkT >= 0 ? 99 : swT; U.uBreakT.value = brkT;
+      U.uWeak.value = on ? weakW : 0; U.uFlick.value = weakW > 0 ? flickV : 1; U.uShockT.value = shockT;
+      const capIn = on ? Math.min(1, swT / SW.on) : brkT >= 0 ? Math.max(0, 1 - brkT * 5) : Math.max(0, 1 - swT / (SW.off * 0.7));
+      U.uCapA.value = capIn * (weakW > 0 ? flickV : 1);
+      const ph = (t % SCAN) / SCAN; U.uScan.value = on && ph < 0.6 ? ph / 0.6 * 1.1 - 0.05 : -1; // (the band climbs, then a pause)
       // the gauntlet on the forearm, the lens at the wrist facing the shield
-      const B = hero.bones, H = built.H;
+      const B = hero.bones;
       B.LeftForeArm.getWorldPosition(_a); B.LeftHand.getWorldPosition(_b);
       built.gaunt.position.lerpVectors(_a, _b, 0.5); built.gaunt.quaternion.setFromUnitVectors(UP, _c.subVectors(_b, _a).normalize());
+      built.gaunt.visible = built.lens.visible = ease > 0.001;
       const front = _f.set(0, 0, built.Rs).add(built.C0).applyMatrix4(root.matrixWorld);
       const em = _l.lerpVectors(_a, _b, 0.6);
+      if (brkT < 0) U.uEm.value.copy(em).applyMatrix4(_m.copy(root.matrixWorld).invert()); // (where the tiles fly out from / back into)
       const to = v.subVectors(front, em).normalize();
       built.lens.position.copy(em).addScaledVector(to, 0.03 * H); built.lens.quaternion.setFromUnitVectors(UP, to);
+      const live = on ? ease * (weakW > 0 ? flickV : 1) : 0; // (the arcs and the light: only while it's up)
       built.glow.position.copy(built.lens.position); built.glow.material.opacity = ease;
       const len = em.distanceTo(front);
-      built.cone.scale.set(ease, len, ease); built.cone.position.copy(em).addScaledVector(to, len / 2); built.cone.quaternion.setFromUnitVectors(DOWN, to); // (its tip at the wrist)
+      built.cone.visible = built.arcs.visible = live > 0.01;
+      built.cone.scale.set(live, len, live); built.cone.position.copy(em).addScaledVector(to, len / 2); built.cone.quaternion.setFromUnitVectors(DOWN, to); // (its tip at the wrist)
       // the arcs: a new crackle every few frames
       if ((arcT -= dt) <= 0) {
         arcT = 0.05;
@@ -225,10 +304,10 @@ export function createArcShield(THREE, scene) {
         }
         P.needsUpdate = true;
       }
-      built.arcs.material.opacity = 0.9 * ease;
+      built.arcs.material.opacity = 0.9 * live;
       // a hit's flash and sparks (fading)
       const f = Math.max(0, 1 - sparkT * 3);
-      built.flash.visible = f > 0; built.flash.material.opacity = f; built.flash.scale.setScalar((0.24 + sparkT * 0.3) * H);
+      built.flash.visible = f > 0; built.flash.material.opacity = f; built.flash.scale.setScalar((0.24 + sparkT * 0.3) * H * bigFlash);
       built.sparks.visible = sparkT < 0.45;
       if (built.sparks.visible) {
         const P = built.sparks.geometry.attributes.position, N = built.hitN, side = _a.crossVectors(N, UP).normalize(), up2 = _b.crossVectors(side, N).normalize();
@@ -246,7 +325,7 @@ export function createArcShield(THREE, scene) {
     },
     // Would a shot from `from` stop on the shield (it's up, and the shot comes from in front, within its curve)?
     blocks(from) {
-      if (!built || k < 0.6) return false;
+      if (!built || !on || k < 0.6) return false;
       v.copy(from); root.worldToLocal(v); v.sub(built.C0);
       if (v.lengthSq() < built.Rs * built.Rs) return false; // (inside it)
       v.normalize();
@@ -257,13 +336,28 @@ export function createArcShield(THREE, scene) {
     hit(from) {
       if (!built) return null;
       v.copy(from); root.worldToLocal(v); v.sub(built.C0).normalize();
-      U.uHitDir.value.copy(v); hitT = 0; sparkT = 0;
+      U.uHitDir.value.copy(v); hitT = 0; sparkT = 0; bigFlash = 1;
       built.hitAt.copy(v).multiplyScalar(built.Rs).add(built.C0).applyMatrix4(root.matrixWorld);
       built.hitN.copy(v).transformDirection(root.matrixWorld);
       built.flash.position.copy(built.hitAt).addScaledVector(built.hitN, 0.01 * built.H);
       return built.hitAt;
     },
-    reset() { on = false; k = 0; hitT = sparkT = 99; root.visible = fx.visible = false; },
+    // A blast at `at` (world) in front of it, near or far (it takes the blast for the body behind it)?
+    covers(at) {
+      if (!built || !on || k < 0.6) return false;
+      v.copy(at); root.worldToLocal(v); v.sub(built.C0);
+      if (v.z < 0.25 * built.Rs) return false;
+      v.normalize();
+      return Math.abs(Math.atan2(v.x, v.z)) < GEO.az * 0.95;
+    },
+    // A grenade or rocket went off at `at` in front: a shockwave over the whole wall, knocked back; returns where it took it.
+    heavy(at) {
+      const p = this.hit(at);
+      if (!p) return null;
+      U.uShockDir.value.copy(U.uHitDir.value); shockT = 0; bigFlash = 2.2; hitT = 99;
+      return p;
+    },
+    reset() { on = false; k = 0; hitT = sparkT = shockT = swT = 99; brkT = -1; weakW = 0; U.uSw.value = 0; root.visible = fx.visible = false; },
   };
 }
 
