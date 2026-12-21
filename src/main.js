@@ -1231,7 +1231,7 @@ function addFlag(house, color) {
 // or for Customize character, not behind the home screen (a plain grey backdrop). heroProgress: 0..1, for the card.
 // A model made k times its size round its own origin, baked in (each part's place and shape), so its marks (muzzle,
 // gripL, eye) and every copy of it are the new size too.
-const SLIME_GUN_SCALE = 0.82;
+const SLIME_GUN_SCALE = 0.68;
 function shrinkModel(root, k) {
   const done = new Set();
   root.traverse((o) => {
@@ -1240,6 +1240,14 @@ function shrinkModel(root, k) {
     if (o.geometry && !done.has(o.geometry)) { done.add(o.geometry); o.geometry.scale(k, k, k); o.geometry.computeBoundingSphere(); }
   });
   return root;
+}
+// Its clips move some of its parts (the barrel, the vents, the tank: their positions): moved as far as the
+// smaller gun's parts are (else they'd jump back out to the full-size gun's places).
+function scaleGunTracks(clips, k) {
+  for (const c of clips ?? []) for (const t of c.tracks) {
+    if (/^mixamorig/.test(t.name) || !t.name.endsWith('.position')) continue;
+    for (let i = 0; i < t.values.length; i++) t.values[i] *= k;
+  }
 }
 let gameP = null, heroProgress = 0;
 function loadGame() {
@@ -1281,7 +1289,7 @@ function loadGame() {
   for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
   return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, slimeAnims]) => {
   joinVertices(body.scene);
-  if (slimeAnims) setSlimeClips(slimeAnims);
+  if (slimeAnims) { scaleGunTracks(slimeAnims.animations, SLIME_GUN_SCALE); setSlimeClips(slimeAnims); }
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
