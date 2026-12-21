@@ -6,7 +6,9 @@
 // while anyone is in the room. A room keeps nothing once it's empty (no storage is used).
 import { Room } from './room.js';
 import { MapCollision } from './map.js';
+import { Forest } from './forest.js';
 import MAP_FILE from '../map/collision.bin'; // (the map's collision: tools/export-map.cjs)
+import FOREST from '../map/forest.json'; // (the forest's pieces in it, that break: tools/export-map.cjs)
 import { SNAP_HZ } from '../../src/net/protocol.js';
 
 const ROOM = /^\/room\/([A-Za-z0-9]{3,16})$/;
@@ -34,7 +36,9 @@ export class RoomObject {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
-    this.room = new Room({ map: new MapCollision(MAP_FILE) });
+    const map = new MapCollision(MAP_FILE);
+    // (the forest's table goes with the map it was made with: without it, the forest stays whole)
+    this.room = new Room({ map, forest: FOREST.hash === map.hash ? new Forest(FOREST, map) : null });
     this.sockets = new Map(); // id -> WebSocket
     this.timer = null;
     this.bytesOut = 0; // (bytes sent, for measuring)
@@ -55,7 +59,7 @@ export class RoomObject {
     const id = player.id;
     this.sockets.set(id, server);
     // (map: the fingerprint of the server's map, for the game to compare with its own.)
-    this.send(server, { ...welcome, room: url.pathname.split('/').pop().toUpperCase(), map: theMap().hash });
+    this.send(server, { ...welcome, room: url.pathname.split('/').pop().toUpperCase(), map: this.room.map.hash });
     this.broadcast({ t: 'join', id, name: player.name, body: player.body, look: player.look }, id);
     server.addEventListener('message', (e) => {
       if (typeof e.data !== 'string' || e.data.length > MAX_MSG) return;

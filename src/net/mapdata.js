@@ -40,19 +40,7 @@ export function climbPaths(paths) {
 // solids: a world/solids.js Solids (or { pos, see, live }: live = the triangle ids still in use).
 // Returns the file's bytes (Uint8Array).
 export function packMap({ pos, see, furn = null, live, paths = [] }) {
-  const ids = live ?? Array.from({ length: see.length }, (_, i) => i);
-  const n = ids.length;
-  const Q = new Int16Array(n * 9), S = new Uint8Array(n);
-  for (let k = 0; k < n; k++) {
-    const id = ids[k];
-    for (let j = 0; j < 9; j++) Q[k * 9 + j] = q(pos[id * 9 + j]);
-    S[k] = (see[id] >= 2 ? 2 : see[id]) | ((furn?.[id] ?? 0) & 3) << 2;
-  }
-  // The fixed order.
-  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
-    for (let j = 0; j < 9; j++) { const d = Q[a * 9 + j] - Q[b * 9 + j]; if (d) return d; }
-    return S[a] - S[b];
-  });
+  const { Q, S, n, order } = packed({ pos, see, furn, live });
   const lad = climbPaths(paths);
   const size = 12 + n * 18 + n + lad.reduce((s, p) => s + 2 + p.length * 6, 0);
   const buf = new ArrayBuffer(size), dv = new DataView(buf);
@@ -65,6 +53,29 @@ export function packMap({ pos, see, furn = null, live, paths = [] }) {
     for (const v of p) for (const c of v) { dv.setInt16(o, q(c), true); o += 2; }
   }
   return new Uint8Array(buf);
+}
+
+// The triangles quantized, and their fixed order (order[k]: the k-th packed triangle's place in ids).
+function packed({ pos, see, furn = null, live }) {
+  const ids = live ?? Array.from({ length: see.length }, (_, i) => i);
+  const n = ids.length;
+  const Q = new Int16Array(n * 9), S = new Uint8Array(n);
+  for (let k = 0; k < n; k++) {
+    const id = ids[k];
+    for (let j = 0; j < 9; j++) Q[k * 9 + j] = q(pos[id * 9 + j]);
+    S[k] = (see[id] >= 2 ? 2 : see[id]) | ((furn?.[id] ?? 0) & 3) << 2;
+  }
+  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
+    for (let j = 0; j < 9; j++) { const d = Q[a * 9 + j] - Q[b * 9 + j]; if (d) return d; }
+    return S[a] - S[b];
+  });
+  return { Q, S, n, ids, order };
+}
+
+// Where each triangle id (of the Solids) lands in the file: Map id -> its number there (the server's triangle id).
+export function packedIndex(args) {
+  const { ids, order } = packed(args);
+  return new Map(order.map((k, i) => [ids[k], i]));
 }
 
 // The triangles a Solids still uses (remove() takes a mesh's out of the grid but leaves them in its lists).

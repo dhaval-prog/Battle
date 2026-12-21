@@ -21,15 +21,19 @@ export class MapCollision {
     this.paths = paths; // [[[x, y, z], ...]]: the ways up and down the climbs (the ascenders)
   }
 
+  // Triangles (ids in the file) taken out, as a broken tree's (they stop nothing more), and all put back.
+  hide(ids) { for (const id of ids) this.solids.hideId(id); }
+  unhide() { this.solids.unhide(); }
+
   // How far a shot from `from` along dir ([x, y, z], length 1) goes before a wall or the ground, as the
   // game's fire() works it out (shots pass grilles and glass), up to 300 m: { t, graze }. graze: the shot
   // only skims what stopped it (under GRAZE): there, the centimetre the file rounds to can move where it
   // stops by a metre, so the server doesn't hold a hit beyond it against the shooter.
   shotRange(from, dir) {
     _a.set(from[0], from[1], from[2]); _d.set(dir[0], dir[1], dir[2]);
-    let t = this.solids.ray(_a, _d, 300, 'shot'), dot = t < Infinity ? Math.abs(_d.dot(this.solids.lastNormal)) : 1;
-    if (dir[1] < -1e-3 && -from[1] / dir[1] < t) { t = -from[1] / dir[1]; dot = -dir[1]; }
-    return { t, graze: dot < GRAZE };
+    let t = this.solids.ray(_a, _d, 300, 'shot'), dot = t < Infinity ? Math.abs(_d.dot(this.solids.lastNormal)) : 1, id = t < Infinity ? this.solids.lastId : -1;
+    if (dir[1] < -1e-3 && -from[1] / dir[1] < t) { t = -from[1] / dir[1]; dot = -dir[1]; id = -1; }
+    return { t, graze: dot < GRAZE, id }; // (id: the triangle it stopped at, -1 the field)
   }
 
   // Is the straight line from a to b free of the faces `mode` meets (Solids.ray: 'body', 'wall', 'shot')?

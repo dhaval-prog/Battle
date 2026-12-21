@@ -40,10 +40,11 @@ const OVER = 2.0; // m above the feet: a wall that stops a body there too is too
 const ON_FLOOR = 0.3; // m above the floor under the feet that still counts as standing on it
 
 export class Room {
-  constructor({ now = () => Date.now(), random = Math.random, map = null } = {}) {
+  constructor({ now = () => Date.now(), random = Math.random, map = null, forest = null } = {}) {
     this.now = now;
     this.random = random;
     this.map = map; // map.js MapCollision, or null
+    this.forest = forest; // forest.js Forest (its trees, stumps, log and rocks: they break), or null
     this.holes = []; // where grenades went off since the match started (the holes they blew in the furniture)
     this.players = new Map(); // id -> player
     this.nextId = 1;
@@ -75,7 +76,7 @@ export class Room {
     if (!this.mode) this.mode = MODES[mode] ? mode : 'time';
     if (this.owner == null) this.owner = id;
     if (this.match) p.drop = this.now() + DROP_MS;
-    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills, q.look]), holes: this.holes } };
+    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills, q.look]), holes: this.holes, trees: this.forest?.state() ?? [] } };
   }
 
   // The match as the players are told it: { mode, in, left } (ms from now) and its start and end on the server's
@@ -102,6 +103,7 @@ export class Room {
     this.match = { mode: this.mode, start: now, end: now + MODES[this.mode].ms };
     for (const q of this.players.values()) { q.kills = 0; q.drop = now + DROP_MS; }
     this.map?.solids?.uncarve(); this.holes = []; // (the furniture whole again)
+    this.forest?.reset(); // (and the forest)
     const go = { t: 'go', match: this.matchInfo() };
     out.all.push(go); out.reply.push(go);
   }
@@ -109,7 +111,7 @@ export class Room {
   // A player gone: the messages for those left (a new owner; 'over' if one player is left in a match).
   leave(id) {
     this.players.delete(id);
-    if (!this.players.size) { this.match = null; this.mode = null; this.owner = null; return []; }
+    if (!this.players.size) { this.match = null; this.mode = null; this.owner = null; this.forest?.reset(); return []; } // (the forest grows back)
     const out = [];
     if (id === this.owner) { this.owner = this.players.keys().next().value; out.push({ t: 'owner', id: this.owner }); }
     if (this.match && this.players.size === 1) out.push(this._over('alone'));
@@ -267,11 +269,11 @@ export class Room {
     p.shots.push(now);
     // How far it goes: with the map, to the first wall or the ground (nowhere, if the gun is through a wall
     // from its shooter); without, as far as the shooter's game says.
-    let wall, reach;
+    let wall, reach, stopId = -1;
     if (this.map) {
       const eye = [p.pos[0], p.pos[1] + EYE[p.k], p.pos[2]];
       if (!this.map.clear(eye, m.from, 'wall')) { wall = 0; reach = -1; }
-      else { const r = this.map.shotRange(m.from, dir); wall = Math.min(300, r.t); reach = r.graze ? 300 : wall + SLACK; }
+      else { const r = this.map.shotRange(m.from, dir); wall = Math.min(300, r.t); reach = r.graze ? 300 : wall + SLACK; stopId = r.id; }
     } else {
       wall = Number.isFinite(m.wall) ? Math.max(0, Math.min(300, m.wall)) : 300;
       reach = wall + 0.5;
@@ -280,6 +282,11 @@ export class Room {
     const sent = { t: 'shot', id: p.id, from: m.from.map(r2), dir: dir.map((v) => Math.round(v * 1e4) / 1e4), end: r2(wall), gun: m.g ?? m.gun };
     out.all.push(sent);
     if (reach < 0 || !(gun.damage > 0)) return;
+    // Into a tree, a stump, the log or a rock (the shooter's game says which; the server's map must stop it there too).
+    if ((m.hit === null || m.hit === undefined) && Number.isInteger(m.tree) && this.forest && wall < 300) {
+      const end = m.from.map((v, j) => v + dir[j] * wall);
+      if (this.forest.shotOn(m.tree, stopId, end)) this._trees(this.forest.damage(m.tree, gun.damage), m.from, end, false, out);
+    }
     if (m.hit === null || m.hit === undefined) return;
     const q = this.players.get(m.hit);
     if (!q || !q.alive || q === p || q.sky === 1) return; // (nobody can be shot in the plane)
@@ -318,6 +325,7 @@ export class Room {
     // The furniture it breaks into: holes you can go into from now on (as each player's game cuts them).
     this.holes.push(m.at.map(r2)); // (for those who join later)
     if (this.map?.solids) { const h = findHole(this.map.solids, m.at.map(r2)); if (h) this.map.solids.carve(h.c, h.r, BLAST.grain, h.bump, h.mat); }
+    if (this.forest) { const d = this.forest.blast(m.at); if (d.length) this._trees(d, m.at, null, true, out); } // (the forest round it)
     for (const q of this.players.values()) {
       if (!q.alive || q.sky === 1) continue;
       const chest = [q.pos[0], q.pos[1] + (q.k === POSTURE.prone ? 0.3 : q.k === POSTURE.crouch ? 0.7 : 1.1), q.pos[2]];
@@ -326,6 +334,15 @@ export class Room {
       if (q.sh) this._shield(q, p, m.at, d, true, out); // (taken by the Arc Shield)
       else this._damage(q, d, p, { from: m.at, why }, out);
     }
+  }
+
+  // The forest hurt: [[i, health now], ...] (or one, or null) from a shot (from, at) or a blast at `from`; to everyone.
+  _trees(d, from, at, blast, out) {
+    if (!d || !d.length) return;
+    const msg = { t: 'tree', d: Array.isArray(d[0]) ? d : [d], from: from.map(r2) };
+    if (at) msg.at = at.map(r2);
+    if (blast) msg.b = 1;
+    out.all.push(msg); out.reply.push(msg);
   }
 
   // A shot (heavy: a blast) stopped on q's Arc Shield: nobody is hurt; q's game wears the shield down, everyone shows it.

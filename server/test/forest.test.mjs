@@ -1,0 +1,90 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Room } from '../src/room.js';
+import { Forest } from '../src/forest.js';
+import { MapCollision } from '../src/map.js';
+import { packMap } from '../../src/net/mapdata.js';
+import { GUN, POSTURE } from '../../src/net/protocol.js';
+import { FOREST_RULES, forestBlast } from '../../src/world/forestRules.js';
+
+// A made-up map: one tree's trunk, a square post 0.8 m wide and 4 m high at (0, -10). Its 8 triangles are all the
+// map's, so they're 0..7 in the file.
+function world() {
+  const quad = (a, b, c, d) => [...a, ...b, ...c, ...a, ...c, ...d];
+  const x0 = -0.4, x1 = 0.4, z0 = -10.4, z1 = -9.6, h = 4;
+  const pos = [
+    ...quad([x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1]), ...quad([x0, 0, z0], [x1, 0, z0], [x1, h, z0], [x0, h, z0]),
+    ...quad([x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0]), ...quad([x1, 0, z0], [x1, 0, z1], [x1, h, z1], [x1, h, z0]),
+  ];
+  const map = new MapCollision(packMap({ pos, see: new Array(8).fill(0) }));
+  const table = { hash: map.hash, items: [{ k: 'tree', hp: FOREST_RULES.hp.tree, p: [0, 0, -10], r: 0.4, h: 18, t: [0, 1, 2, 3, 4, 5, 6, 7] }] };
+  let t = 1000;
+  const r = new Room({ now: () => t, random: () => 0, map, forest: new Forest(table, map) });
+  r.tick = (ms) => { t += ms; };
+  return { r, map };
+}
+function put(r, id, x, z) {
+  const p = r.players.get(id);
+  p.pos = [x, 0, z]; p.placed = true; p.history = [{ t: r.now(), pos: [x, 0, z], k: POSTURE.stand }];
+}
+const shot = (dir, o = {}) => ({ t: 'shot', from: [0, 1.5, 0], dir, g: 'tommy', hit: null, head: false, tree: 0, ...o });
+const trees = (out) => out.all.filter((m) => m.t === 'tree');
+
+test('forest: a shot into a tree hurts it for everyone; enough fell it and it stops nothing', () => {
+  const { r, map } = world(), { player: a } = r.join('A');
+  put(r, a.id, 0, 0);
+  let out = r.receive(a.id, shot([0, 0, -1]));
+  assert.deepEqual(trees(out)[0].d, [[0, FOREST_RULES.hp.tree - GUN.tommy.damage]]);
+  assert.ok(out.reply.some((m) => m.t === 'tree')); // (the shooter's game too)
+  assert.ok(!map.clear([0, 1.5, 0], [0, 1.5, -12], 'shot'));
+  // A shot that says so but doesn't go near it: nothing.
+  r.tick(1000);
+  assert.equal(trees(r.receive(a.id, shot([1, 0, 0]))).length, 0);
+  for (let n = 1; ; n++) {
+    r.tick(200);
+    out = r.receive(a.id, shot([0, 0, -1]));
+    const d = trees(out)[0].d[0];
+    if (d[1] === 0) break;
+    assert.ok(n < 200);
+  }
+  assert.ok(map.clear([0, 1.5, 0], [0, 1.5, -12], 'shot'));
+  assert.ok(map.clear([0, 0.95, 0], [0, 0.95, -12], 'body'));
+  r.tick(200);
+  assert.equal(trees(r.receive(a.id, shot([0, 0, -1]))).length, 0); // (already down)
+  // Joining now: told it's down.
+  assert.deepEqual(r.join('B').welcome.trees, [[0, 0]]);
+});
+
+test('forest: a grenade hurts trees near it by how near; a new match puts them back', () => {
+  const { r, map } = world(), { player: a } = r.join('A'), { player: b } = r.join('B');
+  put(r, a.id, 0, -2); put(r, b.id, 30, 30);
+  const out = r.receive(a.id, { t: 'boom', at: [0, 0.2, -6] });
+  const m = trees(out)[0];
+  assert.equal(m.b, 1);
+  const want = forestBlast({ kind: 'tree', pos: { x: 0, y: 0, z: -10 }, r: 0.4, h: 18 }, { x: 0, y: 0.2, z: -6 });
+  assert.ok(want > 0);
+  assert.equal(m.d[0][1], Math.round((FOREST_RULES.hp.tree - want) * 10) / 10);
+  assert.equal(trees(r.receive(a.id, { t: 'boom', at: [0, 0.2, 30] })).length, 0); // (far off)
+  // Felled, then a new match: whole again, and solid.
+  r.forest.damage(0, 1e4);
+  assert.ok(map.clear([0, 1.5, 0], [0, 1.5, -12], 'shot'));
+  r.receive(a.id, { t: 'start' });
+  assert.equal(r.forest.items[0].hp, FOREST_RULES.hp.tree);
+  assert.ok(!map.clear([0, 1.5, 0], [0, 1.5, -12], 'shot'));
+  assert.deepEqual(r.join('C').welcome.trees, []);
+});
+
+test('forest: the real table matches the real map', async () => {
+  const { readFileSync } = await import('node:fs');
+  const bytes = readFileSync(new URL('../map/collision.bin', import.meta.url));
+  const table = JSON.parse(readFileSync(new URL('../map/forest.json', import.meta.url), 'utf8'));
+  const map = new MapCollision(bytes);
+  assert.equal(table.hash, map.hash);
+  const f = new Forest(table, map);
+  assert.ok(f.items.length > 50);
+  const trunks = f.items.filter((it) => it.kind === 'tree' && it.tris.length); // (young trees have nothing solid)
+  assert.ok(trunks.length > 40 && trunks.every((it) => it.box));
+  assert.ok(f.items.filter((it) => it.kind === 'rock').every((it) => it.tris.length));
+  // (each tree's triangles stand where the tree does)
+  for (const it of trunks) assert.ok(Math.hypot((it.box[0] + it.box[3]) / 2 - it.pos.x, (it.box[2] + it.box[5]) / 2 - it.pos.z) < it.r + 1.5);
+});

@@ -766,7 +766,7 @@ function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 's
 function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
-let forestBreak = null; // its trees, stumps, log and rocks breaking (world/forestBreak.js; offline matches)
+let forestBreak = null; // its trees, stumps, log and rocks breaking (world/forestBreak.js; online, as the server says)
 let scenery = null; // the static scenery's impostors and its culling, copy by copy on the GPU (world/scenery.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
 let collideMesh = null; // the furniture's collision boxes (12 faces each, in order: hullOf)
@@ -1446,7 +1446,7 @@ function loadGame() {
   grenades.onExplode = (at, by = null) => {
     if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
-    if (!online) forestBreak?.blast(at); // (trees, stumps and rocks near it: offline only, the server's map stays whole)
+    if (!online) forestBreak?.blast(at); // (trees, stumps and rocks near it; online the server says: netMessage 'tree')
     blastHurt(at, by, 'grenade');
   };
 
@@ -2666,6 +2666,7 @@ const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
 function startNav() {
   loadMarks.world = performance.now() / 1000;
   checkMap();
+  syncForest(); // (online: trees felled before the map was in)
   if (solids.box.isEmpty()) { loadMarks.nav = loadMarks.world; return; } // (an empty field: nothing to walk round)
   const b = solids.box, cell = 0.5, x0 = Math.floor(b.min.x) - 1, z0 = Math.floor(b.min.z) - 1;
   nav = new NavGrid({ x0, z0, nx: Math.ceil((b.max.x - x0 + 1) / cell), nz: Math.ceil((b.max.z - z0 + 1) / cell), cell });
@@ -4452,7 +4453,9 @@ function shootRound(G, spread, k, n) {
   gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma && !pellet && !G.heavy && first, smoke: first, pellet, plasma: !!G.plasma, body: !!eh, onLand, own: true, gun: gunInHands ?? 'tommy' });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
-    online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head });
+    // (into a tree, a stump, the log or a rock: which one, for the server to hurt it: netMessage 'tree')
+    const tree = !eh && hit && t === rayT && mode === 'play' ? forestBreak?.itemOf(rayId) ?? -1 : -1;
+    online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head, ...(tree >= 0 ? { tree } : {}) });
   }
   return out;
 }
@@ -4545,7 +4548,7 @@ function leaveOnline() {
   pendingRoom = null; dropNext = false;
   if (inLobby()) charSel.lobby(null);
   if (!online) return;
-  mapChecked = false;
+  mapChecked = false; treeState.clear();
   online.close();
   online = null;
   for (const r of remotes.values()) { r.arc?.dispose(); r.dispose(scene); }
@@ -4618,10 +4621,17 @@ function placeAt([x, z]) {
 // same as this game's (the server not deployed again after the map changed), say so: walls would not
 // match. (Compared once the welcome and the whole map are both here: packing it takes a moment.)
 let mapChecked = false;
+// Online, the forest as the server keeps it (item -> health; net 'tree'), put on the map once it's all in.
+let treeState = new Map();
+function syncForest() {
+  if (!online || !forestBreak || !loadMarks.world) return;
+  forestBreak.reset();
+  for (const [i, hp] of treeState) forestBreak.settle(i, hp);
+}
 function checkMap() {
   if (mapChecked || !online?.serverMap || !loadMarks.world) return;
   mapChecked = true;
-  if (solids.carved) return; // (holes blown in it this match: not the map as it loads; checked another time)
+  if (solids.carved || solids._hidden?.size) return; // (holes blown in it, or trees felled, this match: not the map as it loads; checked another time)
   const mine = mapHash(packMap({ pos: solids.pos, see: solids.see, furn: solids.furn, live: liveIds(solids), paths: solids.ascents }));
   if (mine !== online.serverMap) {
     console.warn(`The multiplayer server's map (${online.serverMap}) isn't this game's (${mine}): run tools/export-map.cjs and deploy the server.`);
@@ -4631,7 +4641,7 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'over': {
       if (inLobby()) break; // (someone left during the lobby's countdown: keep waiting for players)
       const rows = m.board.map(([id, name, kills]) => ({ name, kills, me: id === me }));
@@ -4692,6 +4702,13 @@ function netMessage(m) {
       break;
     }
     case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); blastMarks.blast(at); break; }
+    // The forest hurt (by anyone's shot or grenade, yours too): each piece's health now, as the server keeps it.
+    case 'tree': {
+      const from = new THREE.Vector3(...m.from), at = m.at ? new THREE.Vector3(...m.at) : null, live = forestBreak && loadMarks.world;
+      for (const [i, hp] of m.d ?? []) { treeState.set(i, hp); if (live) forestBreak.net(i, hp, from, at, !!m.b); }
+      break;
+    }
+    case 'go': treeState.clear(); forestBreak?.reset(); break; // (a new match: the server's forest is whole again)
     case 'smoke': redSmoke.start(new THREE.Vector3(...m.at), null, camera); break; // (someone's Red Smoke)
     case 'spawn': if (m.id === me) { placeAt(m.spawn); if (mode === 'play') startDrop(); } break; // (back by plane)
     case 'fix': hero.root.position.set(...m.p); ctl.vy = 0; break;
