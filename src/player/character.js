@@ -246,20 +246,28 @@ const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 // (aiming), idle / walk / run (held ready, not aiming: in step with the legs' clip), fire (one blob), rapid (shot after shot), charged (a charged shot) and reload (the tank pulled
 // off, taken to the hip and locked back in). Each also moves the gun's own parts (the tank, the trigger, the
 // dials), and the gun sits in the hand where the clips hold it (hold).
-let SLIME = null;
-export function setSlimeClips(gltf) {
-  const hold = gltf.scene.getObjectByName('slime_hold');
+// The Love Shotgun has its own (public/models/shotgun-anims.glb, tools/pack-shotgun-anims.mjs: the pack's Sentinel
+// holding it): aim (shouldered, for every state that isn't a shot or a reload), fire (the kick) and reload (broken
+// open, two shells in, snapped shut). They play as the slime gun's do, by the same kinds (CLIP_SETS.shotgun).
+const CLIP_SETS = {}; // gun -> { clips (by the slime_* kinds), hold, fire: { rate, rapidGap, rapidHold } }
+function readClips(gltf, holdName, names) {
+  const hold = gltf.scene.getObjectByName(holdName);
   const clips = {};
   for (const c of gltf.animations) {
     const body = c.tracks.filter((t) => /^mixamorig1(Hips|.*(Spine|Neck|Head|Shoulder|Arm|Hand)[^.]*)\.quaternion$/.test(t.name));
     const gun = c.tracks.filter((t) => !t.name.startsWith('mixamorig1'));
-    clips[c.name] = { body: new THREE.AnimationClip(c.name + '_body', c.duration, body), gun: new THREE.AnimationClip(c.name + '_gun', c.duration, gun), dur: c.duration };
+    clips[names?.[c.name] ?? c.name] = { body: new THREE.AnimationClip(c.name + '_body', c.duration, body), gun: new THREE.AnimationClip(c.name + '_gun', c.duration, gun), dur: c.duration };
   }
-  SLIME = { clips, hold: hold && { pos: hold.position.clone(), quat: hold.quaternion.clone() } };
+  return { clips, hold: hold && { pos: hold.position.clone(), quat: hold.quaternion.clone() } };
+}
+export function setSlimeClips(gltf) {
+  CLIP_SETS.pistol = { ...readClips(gltf, 'slime_hold'), fire: { rate: 1.6, rapidGap: 0.45, rapidHold: 0.35 } };
+}
+export function setShotgunClips(gltf) {
+  CLIP_SETS.shotgun = { ...readClips(gltf, 'sg_hold', { sg_aim: 'slime_aim', sg_fire: 'slime_fire', sg_reload: 'slime_reload' }), fire: { rate: 1.15, rapidGap: 0, rapidHold: 0 } };
 }
 const SLIME_KINDS = ['slime_idle', 'slime_walk', 'slime_run', 'slime_aim', 'slime_fire', 'slime_rapid', 'slime_charged', 'slime_reload'];
 const SLIME_OFF = /^(rope_hang|hang_push|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
-const SLIME_FIRE = { rate: 1.6, rapidGap: 0.45, rapidHold: 0.35 }; // the fire clip sped up; shots this close: rapid fire, held this long after
 
 const _e1 = new THREE.Euler();
 
@@ -1511,17 +1519,17 @@ export class Character {
     this._flashI = GUN_STYLE.softLight ? 3 : 11; // (soft: a weaker light that doesn't light the shooter up)
     this.recoil = Math.min(1.4, this.recoil + 1);
     this._kickSide = Math.random() * 2 - 1; // (each shot twists it a little its own way)
-    if (this.rifle?.userData.gun === 'pistol') this._slimeShot();
+    if (CLIP_SETS[this.rifle?.userData.gun]) this._slimeShot();
   }
 
-  // ---- the slime gun's own clips (SLIME) ----
+  // ---- a gun's own clips (CLIP_SETS: the slime gun's, the Love Shotgun's) ----
   // Where the gun sits in the right hand now: its usual place, eased to where the slime gun's clips hold it.
   _homeNow() {
-    const w = this._slimeW ?? 0, h = this._rifleHome;
-    if (w < 0.001 || !SLIME?.hold) return h;
+    const w = this._slimeW ?? 0, h = this._rifleHome, SET = this._slime?.set;
+    if (w < 0.001 || !SET?.hold) return h;
     const o = (this._homeMix ??= { pos: new THREE.Vector3(), quat: new THREE.Quaternion() });
-    o.pos.lerpVectors(h.pos, SLIME.hold.pos, w);
-    o.quat.slerpQuaternions(h.quat, SLIME.hold.quat, w);
+    o.pos.lerpVectors(h.pos, SET.hold.pos, w);
+    o.quat.slerpQuaternions(h.quat, SET.hold.quat, w);
     return o;
   }
   // A shot: the fire clip from its start, or (shots coming fast) rapid fire, kept up while they keep coming.
@@ -1529,24 +1537,31 @@ export class Character {
     const S = this._slime;
     if (!S) return;
     const now = S.clock;
-    if (now - (S.lastShot ?? -9) < SLIME_FIRE.rapidGap) S.rapidUntil = now + SLIME_FIRE.rapidHold;
+    if (S.a.slime_rapid && now - (S.lastShot ?? -9) < S.set.fire.rapidGap) S.rapidUntil = now + S.set.fire.rapidHold;
     else { S.t.slime_fire = 0; S.firing = true; }
     S.lastShot = now;
   }
   // A charged shot (the slime gun's Charged_Shot clip): main.js may call it for a shot held and let go.
-  slimeCharged() { if (this._slime) { this._slime.chargeT = 0; this._slime.charging = true; } }
+  slimeCharged() { if (this._slime?.a.slime_charged) { this._slime.chargeT = 0; this._slime.charging = true; } }
   _updateSlime(dt) {
-    const on = !!SLIME && this.rifle?.userData.gun === 'pistol' && this.rifleHand === 'right' && !this._hol && !this.rifleGone && !this._rifleHidden
+    const gunKind = this.rifle?.userData.gun;
+    let SET = CLIP_SETS[gunKind];
+    const on = !!SET && this.rifleHand === 'right' && !this._hol && !this.rifleGone && !this._rifleHidden
       && !this.prone && !this.rollPose && !this.climbPose && !(this.skyPose >= 1) && !this._band && !SLIME_OFF.test(this.currentName ?? '');
     this._slimeW = damp(this._slimeW ?? 0, on ? 1 : 0, 10, dt);
     if (this._slimeW < 0.005) { this._slimeW = 0; return; }
-    let S = this._slime;
+    // One mixer per set (the guns' clips differ), kept for when that gun comes back.
+    // (Easing out to a gun with none: the last set's, till it's gone.)
+    const sets = (this._slimeSets ??= {});
+    if (!SET) { if (!this._slime) { this._slimeW = 0; return; } SET = this._slime.set; }
+    let S = SET === CLIP_SETS[gunKind] ? sets[gunKind] : this._slime;
     if (!S) {
-      S = this._slime = { clock: 0, mixer: new THREE.AnimationMixer(this.model), a: {}, t: {}, wt: {}, saved: null, bones: null };
-      for (const k of SLIME_KINDS) if (SLIME.clips[k]) { S.a[k] = S.mixer.clipAction(SLIME.clips[k].body); S.a[k].play(); S.t[k] = 0; S.wt[k] = 0; }
-      S.bones = [...new Set(SLIME.clips.slime_aim.body.tracks.map((t) => this.model.getObjectByName(t.name.split('.')[0])).filter(Boolean))];
+      S = sets[gunKind] = { set: SET, clock: 0, mixer: new THREE.AnimationMixer(this.model), a: {}, t: {}, wt: {}, saved: null, bones: null };
+      for (const k of SLIME_KINDS) if (SET.clips[k]) { S.a[k] = S.mixer.clipAction(SET.clips[k].body); S.a[k].play(); S.t[k] = 0; S.wt[k] = 0; }
+      S.bones = [...new Set(SET.clips.slime_aim.body.tracks.map((t) => this.model.getObjectByName(t.name.split('.')[0])).filter(Boolean))];
       S.saved = S.bones.map(() => new THREE.Quaternion());
     }
+    this._slime = S;
     // Which clip, and where in it: a reload follows the reload being played (its progress), a shot plays the
     // fire clip once (rapid fire loops while the shots keep coming), else aim.
     const now = (S.clock += dt), up = this.upper;
@@ -1554,17 +1569,17 @@ export class Character {
     // Not aiming or shooting: held ready, standing, walking or running (in step with the legs' own clip).
     const n = this.currentName ?? '', leg = this.current;
     const gait = /^(run|sprint)_/.test(n) ? 'slime_run' : /^walk/.test(n) ? 'slime_walk' : 'slime_idle';
-    let want = this.headTravelTarget > 0.5 && SLIME.clips[gait] ? gait : 'slime_aim';
+    let want = this.headTravelTarget > 0.5 && SET.clips[gait] ? gait : 'slime_aim';
     for (const g of ['slime_walk', 'slime_run']) if (S.a[g]) {
-      const ph = leg && gait === g ? leg.time / leg.getClip().duration : (S.t[g] + dt) / SLIME.clips[g].dur;
-      S.t[g] = (ph % 1) * SLIME.clips[g].dur;
+      const ph = leg && gait === g ? leg.time / leg.getClip().duration : (S.t[g] + dt) / SET.clips[g].dur;
+      S.t[g] = (ph % 1) * SET.clips[g].dur;
     }
-    if (S.a.slime_idle) S.t.slime_idle = (S.t.slime_idle + dt) % SLIME.clips.slime_idle.dur;
-    if (reloading) { want = 'slime_reload'; S.t.slime_reload = Math.min(1, up.action.time / up.action.getClip().duration) * SLIME.clips.slime_reload.dur; }
-    else if (now < (S.rapidUntil ?? 0)) { want = 'slime_rapid'; S.t.slime_rapid = (S.t.slime_rapid + dt) % SLIME.clips.slime_rapid.dur; }
-    else if (S.charging) { want = 'slime_charged'; S.t.slime_charged += dt; if (S.t.slime_charged >= SLIME.clips.slime_charged.dur) { S.charging = false; S.t.slime_charged = 0; } }
-    else if (S.firing) { want = 'slime_fire'; S.t.slime_fire += dt * SLIME_FIRE.rate; if (S.t.slime_fire >= SLIME.clips.slime_fire.dur) { S.firing = false; S.t.slime_fire = 0; } }
-    S.t.slime_aim = (S.t.slime_aim + dt) % SLIME.clips.slime_aim.dur;
+    if (S.a.slime_idle) S.t.slime_idle = (S.t.slime_idle + dt) % SET.clips.slime_idle.dur;
+    if (reloading) { want = 'slime_reload'; S.t.slime_reload = Math.min(1, up.action.time / up.action.getClip().duration) * SET.clips.slime_reload.dur; }
+    else if (S.a.slime_rapid && now < (S.rapidUntil ?? 0)) { want = 'slime_rapid'; S.t.slime_rapid = (S.t.slime_rapid + dt) % SET.clips.slime_rapid.dur; }
+    else if (S.charging) { want = 'slime_charged'; S.t.slime_charged += dt; if (S.t.slime_charged >= SET.clips.slime_charged.dur) { S.charging = false; S.t.slime_charged = 0; } }
+    else if (S.firing) { want = 'slime_fire'; S.t.slime_fire += dt * SET.fire.rate; if (S.t.slime_fire >= SET.clips.slime_fire.dur) { S.firing = false; S.t.slime_fire = 0; } }
+    S.t.slime_aim = (S.t.slime_aim + dt) % SET.clips.slime_aim.dur;
     if (want !== 'slime_rapid') S.t.slime_rapid = 0;
     let total = 0;
     for (const k in S.a) { S.wt[k] = damp(S.wt[k], k === want ? 1 : 0, want === 'slime_fire' || k === 'slime_fire' ? 30 : 12, dt); total += S.wt[k]; }
@@ -1582,7 +1597,7 @@ export class Character {
     // The gun's own parts, on the gun in the hands (its own mixer, made again if the gun changes).
     if (S.gunObj !== this.rifle) {
       S.gunObj = this.rifle; S.gunMixer = new THREE.AnimationMixer(this.rifle); S.ga = {};
-      for (const k in S.a) { S.ga[k] = S.gunMixer.clipAction(SLIME.clips[k].gun); S.ga[k].play(); }
+      for (const k in S.a) { S.ga[k] = S.gunMixer.clipAction(SET.clips[k].gun); S.ga[k].play(); }
     }
     for (const k in S.ga) { S.ga[k].time = S.t[k]; S.ga[k].setEffectiveWeight(total > 0 ? S.wt[k] / total : 0); }
     S.gunMixer.update(0);
