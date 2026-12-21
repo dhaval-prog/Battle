@@ -175,6 +175,17 @@ export function createHud() {
         slots.heal.classList.toggle('dry', v.bandages === 0);
         slots.heal.classList.toggle('sel', s.healP != null);
         invFill.style.transform = `scaleX(${s.healP ?? 0})`;
+        // Crimson's Arc Shield: there with some left; its seconds and what's left of it.
+        const sh = s.shield, se = slots.shield;
+        if (se) {
+          se.classList.toggle('has', !!sh);
+          if (sh) {
+            se.classList.toggle('sel', sh.on);
+            text('[data-scount]', `${Math.ceil(sh.left)}s`);
+            se.querySelector('.fill').style.transform = `scaleX(${Math.min(sh.left / sh.max, sh.hp).toFixed(3)})`;
+            se.classList.toggle('weak', Math.min(sh.left / sh.max, sh.hp) < 0.35);
+          }
+        }
       }
       btn('peekL').classList.toggle('on', s.peek < 0);
       btn('peekR').classList.toggle('on', s.peek > 0);

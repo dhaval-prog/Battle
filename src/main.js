@@ -47,6 +47,7 @@ import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { createHudPro } from './ui/hudPro.js';
+import { createArcShield, ARC_SHIELD } from './player/arcShield.js';
 import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO, BLAST } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
@@ -229,6 +230,8 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 
 const scene = new THREE.Scene();
+// Crimson's Arc Shield (player/arcShield.js): found in the loot boxes, up for ARC_SHIELD.seconds in all (vitals.shield).
+const arcShield = createArcShield(THREE, scene);
 flashLights.attach(scene); // (the CPU soldiers' shared muzzle-flash lights: in from the start, so no material is compiled again for them)
 const camera = new THREE.PerspectiveCamera(55, viewSize()[0] / viewSize()[1], 0.1, 1500);
 // Portrait phones are narrow: widen the view so the whole player fits.
@@ -1407,7 +1410,7 @@ function loadGame() {
     places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]),
   });
   // The loot boxes (world/lootbox.js): put out for each match (emptyHanded); opened by whoever walks up.
-  lootBoxes = createLootBoxes({ scene, solids, gearDrops, loader, lite: VLOW, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
+  lootBoxes = createLootBoxes({ scene, solids, gearDrops, loader, lite: VLOW, extra: () => (shieldBody() && Math.random() < SHIELD_ODDS ? 'shield' : null), onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
   // (one at a time, a breath before each: the guns made in code paint their textures, a moment each)
   (async () => { for (const id of new Set([...LOOT_BOX.guns, 'grenades', 'smokes', 'bandages'])) { await breathe(); loadGear(loader, id).catch(() => {}); } })(); // (ready before the first box is opened: it fills at once)
   if (pendingRoom) { const code = pendingRoom; pendingRoom = null; startOnline(code); } // (an invite link, or Play online pressed while loading)
@@ -1752,6 +1755,7 @@ function keyAction(act) {
   if (act === 'grenade') grenadeDown(); // hold to aim, let go to throw
   if (act === 'quickNade' && grenadeDown()) grenadeUp(false); // a throw straight ahead, no aiming
   if (act === 'heal') toggleHeal();
+  if (act === 'shield') toggleShield();
   if (act === 'nadeSwitch') nadeSwitch(); // frag <-> Red Smoke
   if (act === 'roll') ctl.input.dodge = 'roll'; // roll the way you're moving
   if (act === 'sight') swapSight();
@@ -1959,6 +1963,7 @@ const hudPro = createHudPro({
   get camera() { return camera; }, get vitals() { return vitals; },
   hero: () => hero, ctl: () => ctl, solids: () => solids, enemies: () => enemies, portrait: () => portraitUrl,
   lootBoxes: () => lootBoxes, gearDrops: () => gearDrops, nadeKind: () => nadeKind,
+  shield: () => (shieldBody() && (vitals.shield > 0 || arcShield.on) ? { on: arcShield.on, left: vitals.shield, max: ARC_SHIELD.seconds, hp: vitals.shieldHp / ARC_SHIELD.hp } : null),
   // (the clock and the line over it: an online match's time left; a round's time left and the score; a battle
   // royale's players left and the time till the zone closes in)
   match: () => (online && mode === 'play' && !matchDone ? { left: online.timeLeft ?? MODES.time.ms }
@@ -2222,6 +2227,7 @@ for (const el of document.querySelectorAll('#inv .slot')) {
     if (!ctl || ctl.dead || paused || mode !== 'play') return;
     lastButtonTouch = performance.now();
     if (k === 'heal') toggleHeal();
+    else if (k === 'shield') { if (!toggleShield()) return; }
     else if (k === 'grenade') { if (!nadeSwitch()) return; }
     else if (!slotTap(+k)) return;
     el.classList.remove('tapped'); void el.offsetWidth; el.classList.add('tapped');
@@ -2233,6 +2239,7 @@ for (const el of document.querySelectorAll('#inv .slot')) {
     if (!f.on || f.done) return;
     const held = (performance.now() - f.t0) / 1000;
     el.classList.toggle('lift', held > FLICK.hold);
+    if (k === 'shield') return; // (not put down)
     if (held > FLICK.hold && f.y0 - y > FLICK.up) { f.done = true; el.classList.remove('lift'); dropSlot(k === 'grenade' || k === 'heal' ? k : +k); }
   };
   const up = () => { if (!f.on) return; f.on = false; el.classList.remove('lift'); if (!f.done && performance.now() - f.t0 < FLICK.hold * 1000) go(); };
@@ -2336,7 +2343,7 @@ function showAimUi(on) {
 }
 function grenadeDown() {
   nadeAuto();
-  if (mode !== 'play' || !ctl || gren.down || ctl.dead || nadeLeft() <= 0) return false;
+  if (mode !== 'play' || !ctl || gren.down || ctl.dead || nadeLeft() <= 0 || arcShield.on) return false;
   if (!ctl.startGrenade()) return false;
   Object.assign(gren, { active: true, down: true, aiming: false, thrown: false, t: 0, cook: 0, kind: nadeKind });
   ctl.input.grenadeHeld = true;
@@ -2401,6 +2408,8 @@ const boxPeople = [];
 // (Not while busy: reloading, bandaging, throwing, putting a gun away.)
 function gearSwap(def) {
   // Grenades and bandages: added to what you carry.
+  // The Arc Shield: back up to its full time (not on top of what's left); only Crimson can use it.
+  if (def.give === 'shield') { if (!shieldBody() || (vitals.shield >= def.n && vitals.shieldHp >= ARC_SHIELD.hp)) return false; vitals.shield = def.n; vitals.shieldHp = ARC_SHIELD.hp; play('squeak', { volume: 0.5, rate: 1.4, wet: 0.05, echo: 0 }); buzz(15); showCard('ARC SHIELD', `${def.n} s · K to raise`, 'epic'); return true; }
   if (def.kind === 'supply') { vitals[def.give] += def.n; play('click', { volume: 0.4, rate: 1.1, wet: 0.05, echo: 0 }); buzz(15); return true; }
   if (def.kind === 'scope') return pickScope(def.mag);
   if (def.kind !== 'gun') return true;
@@ -2512,6 +2521,8 @@ function blast(at, by = null) {
   if (!ctl || ctl.dead || mode !== 'play' || online) return; // (online: the server's 'hit')
   const chest = hero.root.position.clone().setY(hero.root.position.y + (ctl.prone ? 0.3 : ctl.crouched ? 0.7 : 1.1));
   const d = blastDamage(chest.distanceTo(at));
+  // In front of the Arc Shield: it takes the blast (a shockwave over it, knocked back) and the body is shoved back.
+  if (d > 0 && arcShield.covers(at)) { shieldHeavy(at, d); return; }
   if (d > 0) hurt(d, { why: 'grenade', from: at });
   if (by && ctl.dead) killed(by, meCb, 'grenade'); // (a CPU soldier's grenade)
 }
@@ -2717,13 +2728,18 @@ function enemyShot(e, from, dir) {
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
   const onMe = hit && t > dist - 0.7;
-  if (onMe) {
+  const blocked = onMe && arcShield.on && arcShield.blocks(from); // (from in front: it lands on the Arc Shield)
+  if (blocked) {
+    at = _eHit.copy(arcShield.hit(from));
+    shieldDamage(rand(9, 13));
+    play('click', { volume: 0.5, rate: rand(1.6, 1.9), pos: at, camera, wet: 0.1, echo: 0 }); buzz(8);
+  } else if (onMe) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
     if (!wasDead && ctl.dead && e.cb) killed(e.cb, meCb, 'tommy');
     // (No dust where it hit you: a cartoon "POW!" on your chest, on the side it came from.)
     at = _eHit.copy(hero.root.position).add(_eSide.set(rand(-0.12, 0.12), rand(1.1, 1.4), rand(-0.12, 0.12))).addScaledVector(_eDir, -0.2);
   }
-  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onMe ? 'me' : false });
+  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onMe && !blocked ? 'me' : false });
   play('gun', { volume: 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
 }
 
@@ -2862,6 +2878,7 @@ function backIn() {
   deathEl.classList.add('hidden');
   if (ctl.dead) ctl.revive();
   vitals.reset();
+  shieldReset();
   hud.reset();
   hudPro.reset();
   if (ctl.sky) endDrop(true);
@@ -3157,8 +3174,80 @@ function botShot(e, from, dir) {
 }
 
 // Med inject: tap to start (if hurt and you have one), tap again to stop.
+// ---- the Arc Shield (Crimson only): K (or its slot) raises it, the gun goes on the back and nothing fires until
+// it's down again; it's up for ARC_SHIELD.seconds in all, then gone till another is picked up from a loot box.
+const SHIELD_ODDS = 0.6; // the chance a loot box has one (Crimson's matches only)
+const shieldBody = () => BODY === 'crimson';
+let shieldGun = false; // the gun was in the hands when it went up (back into them after)
+function toggleShield(on = !arcShield.on) {
+  if (!ctl || ctl.dead || mode !== 'play' || ctl.sky || !shieldBody() || on === arcShield.on) return false;
+  if (!on) { shieldDown(); return true; }
+  if (vitals.shield <= 0 || ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
+  ctl.input.fire = false; ctl.input.aim = false;
+  shieldGun = hero.armed && !hero.holstered && !hero.rifleGone;
+  if (shieldGun && !hero.holster(true)) return false;
+  arcShield.set(true);
+  play('squeak', { volume: 0.55, rate: 0.6, wet: 0.15, echo: 0.1 }); buzz(18);
+  return true;
+}
+function shieldDown(draw = true) {
+  if (!arcShield.on) return;
+  arcShield.set(false);
+  if (draw && shieldGun && ctl && !ctl.dead && hero.holstered) hero.holster(false);
+  shieldGun = false;
+}
+// Its health (vitals.shieldHp): bullets and blasts it stops wear it down; weak (under ARC_SHIELD.weak of its time or
+// health) it flickers and loses tiles, and at 0 (either) it breaks: every tile flies off, and it's gone.
+const shieldStrength = () => Math.min(vitals.shield / ARC_SHIELD.seconds, vitals.shieldHp / ARC_SHIELD.hp);
+function shieldBreak() {
+  if (!arcShield.on) return;
+  const gun = shieldGun;
+  arcShield.shatter();
+  shieldGun = false;
+  vitals.shield = 0; vitals.shieldHp = 0;
+  const at = hero.root.position;
+  play('glass', { volume: 0.9, rate: rand(1.25, 1.4), pos: at, camera, wet: 0.3, echo: 0.2 });
+  buzz([30, 20, 60]);
+  if (gun && ctl && !ctl.dead && hero.holstered) hero.holster(false); // (the gun back into the hands)
+}
+function shieldHeavy(at, d) {
+  arcShield.heavy(at);
+  _pushDir.subVectors(hero.root.position, at).setY(0);
+  if (_pushDir.lengthSq() < 1e-4) _pushDir.set(-Math.sin(hero.root.rotation.y), 0, -Math.cos(hero.root.rotation.y));
+  shieldPush.copy(_pushDir.normalize()).multiplyScalar(3 + Math.min(d, 100) * 0.025); // (m/s: about 0.6 to 1.1 m in all)
+  effects.shake = Math.max(effects.shake, 0.3);
+  play('glass', { volume: 0.5, rate: 0.55, pos: at, camera, wet: 0.35, echo: 0.3 });
+  buzz([50, 30, 80]);
+  shieldDamage(60);
+}
+function shieldDamage(n) { vitals.shieldHp = Math.max(0, vitals.shieldHp - n); if (vitals.shieldHp <= 0) shieldBreak(); }
+// A heavy hit's push: the body shoved back (m/s, fading), stopped by walls.
+const shieldPush = new THREE.Vector3(), _pushFrom = new THREE.Vector3(), _pushDir = new THREE.Vector3();
+function pushBack(dt) {
+  const sp = shieldPush.length();
+  if (sp < 0.05 || ctl.dead) { shieldPush.set(0, 0, 0); return; }
+  const step = sp * dt;
+  _pushDir.copy(shieldPush).divideScalar(sp);
+  _pushFrom.copy(hero.root.position); _pushFrom.y += 0.9;
+  const free = solids.ray(_pushFrom, _pushDir, step + 0.45, 'shot');
+  if (free > step + 0.4) { hero.root.position.addScaledVector(_pushDir, step); }
+  else shieldPush.set(0, 0, 0); // (up against a wall)
+  shieldPush.multiplyScalar(Math.exp(-dt * 5));
+}
+function shieldTick(dt) {
+  if (arcShield.on) {
+    ctl.input.fire = false; ctl.input.aim = false; ctl.shotFired = false; // (no shooting behind it)
+    vitals.shield = Math.max(0, vitals.shield - dt);
+    if (ctl.dead || mode !== 'play') shieldDown(false);
+    else if (vitals.shield <= 0) shieldBreak();
+    arcShield.weak((ARC_SHIELD.weak - shieldStrength()) / ARC_SHIELD.weak);
+  }
+  if (mode === 'play') pushBack(dt);
+  arcShield.update(dt, hero);
+}
+function shieldReset() { shieldDown(false); arcShield.reset(); vitals.shield = 0; vitals.shieldHp = 0; shieldPush.set(0, 0, 0); }
 function toggleHeal() {
-  if (!ctl || ctl.dead || mode !== 'play') return;
+  if (!ctl || ctl.dead || mode !== 'play' || arcShield.on) return;
   if (ctl.healing) { ctl.cancelHeal(); return; }
   if (vitals.bandages <= 0 || vitals.hp >= MAX_HP) return;
   if (ctl.startHeal(HEAL_TIME)) hero.startInject(HEAL_TIME);
@@ -3206,7 +3295,7 @@ function invSync() {
 // With the hands' slot empty, the gun of slot i into the hands (from the back, or straight in).
 function gunIn(i) {
   const g = inv.s[i];
-  if (!isGun(g) || inv.a !== null) return false;
+  if (!isGun(g) || inv.a !== null || arcShield.on) return false;
   if (hero.rifle.userData.gun !== g && hero.backGun?.userData.gun !== g) hero.setGunKind('hand', g); // (neither model is that gun: the hands' takes it)
   if (hero.rifle.userData.gun === g) { if (!hero.setRifleCarried(true)) return false; }
   else { hero.setBackCarried(true); if (!hero.swapGuns()) { hero.setBackCarried(false); return false; } }
@@ -3218,7 +3307,7 @@ function gunIn(i) {
 // Weapon slot i tapped (or 1 / 2): its gun into the hands (the one in them is put away), or, already the
 // hands' gun, put away / taken out.
 function slotTap(i) {
-  if (!ctl || ctl.dead || mode !== 'play') return false;
+  if (!ctl || ctl.dead || mode !== 'play' || arcShield.on) return false;
   const g = inv.s[i];
   if (!isGun(g)) return false;
   if (inv.a === i) return toggleHolster();
@@ -3249,7 +3338,7 @@ function changeGun() {
   return o !== null && isGun(inv.s[o]) ? slotTap(o) : toggleHolster();
 }
 function toggleHolster() {
-  if (!ctl || ctl.dead || mode !== 'play') return false;
+  if (!ctl || ctl.dead || mode !== 'play' || arcShield.on) return false;
   if (hero.rifleGone) { const i = inv.s.findIndex(isGun); return i >= 0 && gunIn(i); }
   if (hero.armed) {
     if (ctl.busy || ctl.reloading || ctl.healing || gren.active) return false;
@@ -3310,6 +3399,7 @@ function emptyHanded() {
   inv.s = [null, null]; inv.a = null; inv.o = [0, 0]; inv.spare = 0;
   hero.setBackCarried(false);
   vitals.reset();
+  shieldReset();
   vitals.grenades = vitals.bandages = vitals.smokes = 0;
   redSmoke.clear();
   footprints.clear();
@@ -3415,6 +3505,7 @@ function respawn() {
   deathEl.classList.add('hidden');
   for (const e of enemies) e.spawn(); // back where they started too
   vitals.reset();
+  shieldReset();
   gunInHands = null; // (the refilled ammo is the Thompson's: matched to the gun in the hands next frame)
   hud.reset();
   hudPro.reset();
@@ -4137,6 +4228,7 @@ function updatePlay(dt) {
     peek,
     healAdd: HEAL_HP,
     inv: { hand: hero.holstered || hero.rifleGone ? null : inv.a, slots: inv.s, optics: inv.o },
+    shield: shieldBody() && (vitals.shield > 0 || arcShield.on) ? { on: arcShield.on, left: vitals.shield, max: ARC_SHIELD.seconds, hp: vitals.shieldHp / ARC_SHIELD.hp } : null,
   });
   hudPro.update(dt);
   actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);
@@ -4473,6 +4565,7 @@ const nameOf = (id) => (id === online?.id ? 'You' : online?.names.get(id) ?? 'So
 function placeAt([x, z]) {
   deathEl.classList.add('hidden');
   vitals.reset();
+  shieldReset();
   gunInHands = null;
   hud.reset();
   hudPro.reset();
@@ -4932,6 +5025,7 @@ function tick(dt, render = true) {
     updateAfterShot(dt);
     projectiles.update(dt);
     hero.update(dt);
+    shieldTick(dt); // (its arm raised over the pose)
     if (enemies.length) soldierDetail();
     if (teamOn() && enemies.length) updateTeams(dt);
     else if (enemies.length) {
@@ -4990,4 +5084,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { projectiles, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { arcShield, toggleShield, blast, shieldPush, projectiles, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

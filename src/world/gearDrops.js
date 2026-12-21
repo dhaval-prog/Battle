@@ -10,6 +10,7 @@ import { useDualQuatSkinning } from '../player/dqskin.js';
 import { makeInjector } from './injector.js';
 import { makeSmokeGrenade } from '../weapons/smokeGrenade.js';
 import { makeNewGun, NEW_GUNS, makeScope, SCOPE_COLOUR } from './newGuns.js';
+import { makeArcShieldItem, ARC_SHIELD } from '../player/arcShield.js';
 
 export const GEAR = [
   // (helmets 1, 3, 4, 5, 7 and 9 of the release were taken out; the ids of the others stay as they were)
@@ -32,6 +33,8 @@ export const SUPPLY = {
   grenades: { id: 'grenades', kind: 'supply', name: 'Grenades', give: 'grenades', n: 2, model: 'grenade', size: 0.2 },
   smokes: { id: 'smokes', kind: 'supply', name: 'Red Smoke', give: 'smokes', n: 2, model: 'smoke', size: 0.16 }, // (built in code: weapons/smokeGrenade.js)
   bandages: { id: 'bandages', kind: 'supply', name: 'Med injects', give: 'bandages', n: 2, model: 'injector', size: 0.2 }, // (built in code: world/injector.js)
+  // Crimson's Arc Shield (player/arcShield.js): n seconds of it, all told (a pick-up fills it back up to that, not on top).
+  shield: { id: 'shield', kind: 'supply', name: 'Arc Shield', give: 'shield', n: ARC_SHIELD.seconds, model: 'arcshield', size: 0.3, unit: 's' },
 };
 // Scopes (world/newGuns.js makeScope): fitted to a gun they suit when picked up (main.js), carried spare if none.
 export const SCOPE_ITEMS = {
@@ -50,6 +53,7 @@ export function loadGear(loader, id) {
   if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
   if (!models.has(id) && SUPPLY[id]?.model === 'smoke') models.set(id, Promise.resolve(makeSmokeGrenade()));
   if (!models.has(id) && SUPPLY[id]?.model === 'injector') models.set(id, Promise.resolve(makeInjector()));
+  if (!models.has(id) && SUPPLY[id]?.model === 'arcshield') models.set(id, Promise.resolve(makeArcShieldItem(THREE)));
   if (!models.has(id) && SUPPLY[id]) { const m = SUPPLY[id].model; models.set(id, loader.loadAsync(`/models/${m}.glb`).then((g) => g.scene.getObjectByName(m) || g.scene)); }
   if (!models.has(id)) models.set(id, loader.loadAsync(`/models/gear/${id}.glb`).then((g) => g.scene));
   return models.get(id);
@@ -357,7 +361,7 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
       if (best !== near) {
         near = best;
         button.classList.toggle('show', !!best);
-        if (best) { label.textContent = best.def.name + (best.def.n ? ` ×${best.def.n}` : ''); icon.dataset.kind = best.def.model ?? best.def.kind; }
+        if (best) { label.textContent = best.def.name + (best.def.n ? (best.def.unit ? ` ${best.def.n}${best.def.unit}` : ` ×${best.def.n}`) : ''); icon.dataset.kind = best.def.model ?? best.def.kind; }
       }
     },
   };
