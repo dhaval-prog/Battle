@@ -306,9 +306,12 @@ export class Character {
     for (const clip of gltf.animations) {
       // Root motion off: keep the hips over the spot horizontally (the game
       // moves the character), but keep their height (crouch, jump, fall).
-      for (const t of clip.tracks) {
+      // (Once per clip: the clips are shared by every character made from the same model, and the mantle's lift
+      // taken off again for each one sank the body underground while climbing, by more the more soldiers there were.)
+      if (clip.userData?.fixed) { if (clip.userData.climbPath) this.climbPath = clip.userData.climbPath; }
+      else for (const t of clip.tracks) {
         // (The mantle clip: its way forward and its lift out, kept as its path; the controller moves the body along it.)
-        if (clip.name === WALL_CLIMB.name && /Hips\.position$/.test(t.name)) this.climbPath = wallClimbPath(t);
+        if (clip.name === WALL_CLIMB.name && /Hips\.position$/.test(t.name)) this.climbPath = (clip.userData ??= {}).climbPath = wallClimbPath(t);
         if (/Hips\.position$/.test(t.name)) {
           const v = t.values;
           for (let i = 0; i < v.length; i += 3) { v[i] = v[0]; v[i + 2] = v[2]; }
@@ -322,6 +325,7 @@ export class Character {
           for (let i = 0; i < n; i++) v[i * 3 + 1] -= drop * (T[i] - T[0]) / span;
         }
       }
+      (clip.userData ??= {}).fixed = true;
       this.clips[clip.name] = clip;
       this.actions[clip.name] = this.mixer.clipAction(clip);
     }

@@ -1,15 +1,16 @@
 // A shipping container standing on the room's floor (made in code, no model file): green corrugated steel,
 // darker corner posts and rails, a plank floor a step up, one door leaf shut (its locking rods and handles on
 // it) and the other folded right back against the side, so you can walk in through the open half and hide
-// inside. Its roof is flat and solid, low enough (2.4 m, about 1.35 bodies) to catch its edge from a
-// standing jump and climb up. A 20-foot container's footprint (2.5 x 6.1 m), a little lower than a real one, against a 1.78 m body.
+// inside. Its roof is flat and solid, tall (3.2 m, about 1.8 bodies) but still low enough to catch its edge at the top of a
+// running jump (a jump rises about 1.6 m, the hands reach about 2 m over the feet) and climb up. A 20-foot
+// container's footprint (2.5 x 6.1 m), a little taller than a high-cube one, against a 1.78 m body.
 //   buildContainer(scene, solids, { x, z, w, l, h, door })  (x, z required: main.js gives them) -> THREE.Box3 (its footprint, for roomFree)
 // x, z: the middle of its footprint; w: across (x), l: along (z), h: high; the doors are at the +z end.
 import * as THREE from 'three';
 
 // room: its middle in the room's own metres (main.js scales it with the room, so it stays in its corner when the
 // room grows round smaller characters); w, l, h in game metres, the characters' own, so it keeps to their size.
-export const CONTAINER = { room: [1.9084, 1.8857], w: 2.5, l: 6.1, h: 2.4 };
+export const CONTAINER = { room: [1.9084, 1.8857], w: 2.5, l: 6.1, h: 3.2 };
 
 const GREEN = '#2f7f45', DARK = '#1f5a30', LIGHT = '#3c9654';
 
