@@ -20,6 +20,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { breathe } from '../breathe.js';
 import { LOD_VERT, LOD_VERT_SET, LOD_FRAG, LOD_CUT } from './cull.js';
 import { buildForestSun, FOREST_SUN } from './forestSun.js';
+import { FOREST_BREAK } from './forestBreak.js';
 
 // The marked area (room metres): the room's whole front half, from the left sofa's front end round to the TV
 // unit's and the front right corner, and in towards the middle round the mountain (twice the first forest).
@@ -372,6 +373,8 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
 
   // ---- rocks, stumps and a fallen trunk (drawn, and solid: low cover) ----
   const hit = [], wood = [], covers = [], rockSets = [];
+  const breakables = []; // (what can break: world/forestBreak.js; each with its collision's geometries, `geos`)
+  let barkMat = null, cutMat = null;
   {
     // (their own seed: what's solid is the same whatever the graphics setting, for the server's map)
     const rk = seeded(4242), rocks = [];
@@ -390,12 +393,14 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
         M.compose(P.set(x * K, floor(x, z), z * K), Q.setFromAxisAngle(UP, yaw), S.setScalar(sc));
         m.setMatrixAt(i, M);
         const c = g.clone(); c.deleteAttribute('color'); hit.push(c.applyMatrix4(M));
+        breakables.push({ kind: 'rock', pos: P.clone(), size: sc, r: sc * 0.8, hp: 0, meshes: [m], idx: i, mat: M.toArray(), geos: [c] });
         covers.push(new THREE.Box3().setFromCenterAndSize(P.clone(), new THREE.Vector3(sc * 2, sc * 1.2, sc * 2)));
       });
       m.castShadow = m.receiveShadow = true; m.name = 'forest_rocks';
       root.add(m); rockSets.push({ m, bake: [{ geo: g, mat: rockMat }], s });
     });
     const bark = forestMaterial(new THREE.MeshStandardMaterial({ color: 0x9a4418, roughness: 0.95 }), { amp: 0, fade: true, grade: true }), cut = forestMaterial(new THREE.MeshStandardMaterial({ color: 0xe8a060, roughness: 0.9 }), { amp: 0, fade: true, grade: true });
+    barkMat = bark; cutMat = cut;
     const place = (geo, pos, rot) => {
       const m = new THREE.Mesh(geo, [bark, cut, cut]);
       m.position.copy(pos); if (rot) m.rotation.copy(rot);
@@ -403,10 +408,15 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       root.add(m);
       const c = geo.clone().applyMatrix4(m.matrix); hit.push(c); wood.push(c);
       c.computeBoundingBox(); covers.push(c.boundingBox.clone());
+      return { m, c };
     };
-    for (const [x, z] of FOREST.stumps) if (floor(x, z) < 0.6 && clear(x, z)) place(new THREE.CylinderGeometry(0.45, 0.6, 0.8, 12), new THREE.Vector3(x * K, floor(x, z) + 0.4, z * K));
+    for (const [x, z] of FOREST.stumps) if (floor(x, z) < 0.6 && clear(x, z)) {
+      const { m, c } = place(new THREE.CylinderGeometry(0.45, 0.6, 0.8, 12), new THREE.Vector3(x * K, floor(x, z) + 0.4, z * K));
+      breakables.push({ kind: 'stump', pos: new THREE.Vector3(x * K, floor(x, z), z * K), r: 0.6, hp: 0, mesh: m, geos: [c] });
+    }
     const [lx, lz] = FOREST.log.at;
-    place(new THREE.CylinderGeometry(0.4, 0.55, FOREST.log.len, 12), new THREE.Vector3(lx * K, floor(lx, lz) + 0.5, lz * K), new THREE.Euler(0, FOREST.log.yaw, Math.PI / 2));
+    { const rot = new THREE.Euler(0, FOREST.log.yaw, Math.PI / 2), { m, c } = place(new THREE.CylinderGeometry(0.4, 0.55, FOREST.log.len, 12), new THREE.Vector3(lx * K, floor(lx, lz) + 0.5, lz * K), rot);
+      breakables.push({ kind: 'log', pos: m.position.clone(), axis: new THREE.Vector3(0, 1, 0).applyEuler(rot).normalize(), len: FOREST.log.len, r: 0.48, hp: 0, mesh: m, geos: [c] }); }
   }
 
   // ---- sunlight through gaps in the canopy: beams, pools of sun on the ground, dust (world/forestSun.js) ----
@@ -450,6 +460,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       const at = new THREE.Vector3(q.x * K + ox, q.y + hh / 2 - 0.3, q.z * K + oz);
       const g = new THREE.BoxGeometry(r * 2, hh + 0.6, r * 2); g.rotateY(q.yaw); g.translate(at.x, at.y, at.z);
       hit.push(g); wood.push(g); trunks.push({ at, r });
+      (q.posts ??= []).push(g); q.r = Math.max(q.r ?? 0, r);
       covers.push(new THREE.Box3().setFromCenterAndSize(at, new THREE.Vector3(r * 2, hh, r * 2)));
     }
   }
@@ -465,6 +476,38 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   root.updateMatrixWorld(true);
   solids.add(solid);
   const [f0] = solids.ranges.get(solid) ?? [0, 0], woodEnd = f0 + woodTris.reduce((a, b) => a + b, 0);
+  // (each piece of the collision's faces, in the order merged: wood, then the rest)
+  {
+    const order = [...wood, ...hit.filter((g) => !wood.includes(g))], faces = new Map();
+    let at = f0;
+    order.forEach((g, i) => { const n = solidGeos[i].attributes.position.count / 3; faces.set(g, [at, at + n]); at += n; });
+    // The trees: each copy, its posts' faces, and a model of it to fall in its place (forestBreak's proxy).
+    const tintOf = (q) => { const u = (q.x * 917 + q.z * 311) % 1; return u < 0.5 ? 0.1 * u : u < 0.82 ? 0.9 + (u - 0.5) * 0.3 : 1.6 + (u - 0.82); };
+    kinds.forEach((kd, k) => {
+      if (!kd) return;
+      kd.list.forEach((q, i) => {
+        const mat = new THREE.Matrix4(); kd.meshes[0].getMatrixAt(i, mat);
+        const tint = k === 0 ? tintOf(q) : 0;
+        const proxy = () => {
+          const g = new THREE.Group();
+          for (const mesh of kd.meshes) {
+            const src = mesh.geometry, geo = new THREE.BufferGeometry();
+            for (const [n, a] of Object.entries(src.attributes)) if (!a.isInstancedBufferAttribute) geo.setAttribute(n, a);
+            geo.index = src.index;
+            geo.setAttribute('iLod', new THREE.InstancedBufferAttribute(new Float32Array(1), 1));
+            if (src.attributes.iTint) geo.setAttribute('iTint', new THREE.InstancedBufferAttribute(new Float32Array([tint]), 1));
+            const m = new THREE.InstancedMesh(geo, mesh.material, 1);
+            m.setMatrixAt(0, new THREE.Matrix4()); m.frustumCulled = false; m.castShadow = mesh.castShadow; m.receiveShadow = true;
+            g.add(m);
+          }
+          return g;
+        };
+        const leafColor = new THREE.Color(k === 0 ? (tint > 1.5 ? PALETTE.orange : tint > 0.8 ? PALETTE.peach : PALETTE.lime) : 0x2f5a2a);
+        breakables.push({ kind: 'tree', young: !!q.young, pos: new THREE.Vector3(q.x * K, q.y, q.z * K), h: q.h, r: q.young ? 0.25 : q.r ?? 0.4, hp: 0, meshes: kd.meshes, idx: i, mat: mat.toArray(), proxy, leafColor, faces: (q.posts ?? []).map((g) => faces.get(g)) });
+      });
+    });
+    for (const it of breakables) { if (it.geos) it.faces = it.geos.map((g) => faces.get(g)).filter(Boolean); delete it.geos; it.hp = FOREST_BREAK.hp[it.kind === 'tree' && it.young ? 'young' : it.kind] * (it.kind === 'rock' ? it.size : 1); }
+  }
 
   // ---- far away: impostors (every tree, fern and rock drawn from every side into one texture); what can't be
   // seen (off the view, behind the ground) not drawn at all (world/impostor.js, world/cull.js) ----
@@ -517,6 +560,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
 
   return {
     root, solid, spots, trunks, sunlight,
+    breakables, breakMats: { bark: barkMat, cut: cutMat }, leafMap: leafTexture(), // (world/forestBreak.js)
     boxes: covers, // (loot and the soldiers' homes keep clear of these: main.js furniture)
     surfaceAt, inGrass, presence, kindOf,
     update(dt) { wind.uWindT.value += dt; },

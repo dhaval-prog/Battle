@@ -50,7 +50,7 @@ export function showHome({ character = 'cyborg', onCharacter, styles = {}, lite 
   let pick = character;
   const key = () => pick;
   const mem = { ...styles }; // (each card's last style: tapping the card wears it again)
-  // The character cards: one with styles (the Cyborg: Classic, Detailed, Tattoo, each with a picture) or a plain one.
+  // The character cards: one with styles (the Cyborg: Classic, Detailed, each with a picture) or a plain one.
   const shown = (c) => (familyOf(pick) === c ? pick : mem[c.key]) ?? c.styles[0].key;
   const card = (c) => !c.styles
     ? `<button type="button" role="radio" data-char="${c.key}"><b>${c.name}</b><small>${c.look}</small></button>`

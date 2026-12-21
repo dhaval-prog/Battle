@@ -9,6 +9,7 @@ import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER, containerTextures } from './world/container.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
+import { createForestBreak } from './world/forestBreak.js';
 import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
@@ -48,7 +49,7 @@ import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { createHudPro } from './ui/hudPro.js';
 import { createArcShield, ARC_SHIELD } from './player/arcShield.js';
-import { Vitals, blastDamage, fallDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
+import { Vitals, blastDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
@@ -143,11 +144,11 @@ const FULL = GFX !== 'low'; // the full textures and models (they stay compresse
 // human limbs and their finish; otherwise always the original; saved as settings.look; the CPU soldiers get looks at random). It plays the
 // soldier's animations (tools/pack-character.mjs: public/models/soldier.glb is loaded for its clips only; its body is
 // never shown). The CPU soldiers wear the player's body; online, each player is seen in the body they picked.
-// (Picked on the home screen: a card, or one of the Cyborg card's styles (Classic, Detailed, Tattoo), settings.character; until the character has started
+// (Picked on the home screen: a card, or one of the Cyborg card's styles (Classic, Detailed), settings.character; until the character has started
 // loading it can change in place, after that the page loads again with the new one: pickCharacter.)
 let BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
 // (limbs: the robot or human limbs swapped only on the original Cyborg, the model player/lookLimbs.js is made for: on the
-// Cyborg Boy, Crimson Cruzeiro, the Tattoo Cyborg and Sentinel it cut their shins at the knee and hung a mirrored one in the
+// Cyborg Boy, Crimson Cruzeiro and Sentinel it cut their shins at the knee and hung a mirrored one in the
 // wrong place. They keep their own arms and legs.)
 const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: 'outline', outfit, limbs: b === 'cyborg' });
 // Your look as you made it, less anything not unlocked yet (stars: awardStars).
@@ -396,7 +397,7 @@ function openCharSelect() {
     character: BODY,
     onCharacter: pickCharacter,
     styles: settings.charStyle, // (the Cyborg card's last style)
-    lite: GFX === 'low', // (Detailed and Tattoo marked heavier)
+    lite: GFX === 'low', // (Detailed marked heavier)
     look: myLook(),
     stars: settings.stars | 0,
     slots: settings.lookSlots,
@@ -765,6 +766,7 @@ function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 's
 function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
+let forestBreak = null; // its trees, stumps, log and rocks breaking (world/forestBreak.js; offline matches)
 let scenery = null; // the static scenery's impostors and its culling, copy by copy on the GPU (world/scenery.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
 let collideMesh = null; // the furniture's collision boxes (12 faces each, in order: hullOf)
@@ -1176,6 +1178,11 @@ function loadWorld() {
     try {
       roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
       roomFurniture.push(...roomForest.boxes);
+      forestBreak = createForestBreak({
+        root: roomForest.root, solids, items: roomForest.breakables, mats: roomForest.breakMats, leafMap: roomForest.leafMap,
+        culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,
+        sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
+      });
     } catch (e) { console.warn('room forest', e); }
     // Far off, the trees, ferns and rocks are drawn as impostors; what's out of the view or
     // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
@@ -1345,9 +1352,7 @@ function loadGame() {
     play('inject', { volume: 0.7, wet: 0.1, echo: 0.05 });
     healGlow.classList.remove('on'); void healGlow.offsetWidth; healGlow.classList.add('on');
   };
-  ctl.onLand = (h) => {
-    const d = fallDamage(h);
-    if (d > 0) hurt(d, { why: 'fall', pierce: true });
+  ctl.onLand = (h) => { // (no fall damage: a fall from any height only lands hard)
     // Coming down: the boots slamming down, the weight and the gear (the harder the further it fell).
     if (h > 0.3) play('land', { volume: Math.min(1, 0.4 + h * 0.22), rate: rand(0.94, 1.04) * (h > 2.5 ? 0.92 : 1), wet: 0.05, echo: 0.03 });
   };
@@ -1441,6 +1446,7 @@ function loadGame() {
   grenades.onExplode = (at, by = null) => {
     if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
+    if (!online) forestBreak?.blast(at); // (trees, stumps and rocks near it: offline only, the server's map stays whole)
     blastHurt(at, by, 'grenade');
   };
 
@@ -2416,6 +2422,7 @@ function blowUpInHand() {
   effects.explode(at, camera);
   if (online) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (those near it are hurt too)
   blastMarks.blast(at);
+  if (!online) forestBreak?.blast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
 
@@ -2747,11 +2754,13 @@ function enemyShot(e, from, dir) {
     _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
+  const rayId = solids.lastId, rayT = t;
   const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
+  if (at && !hit && t === rayT && !online && mode === 'play') forestBreak?.shot(rayId, at, from, rand(9, 13)); // (or into a tree)
   const onMe = hit && t > dist - 0.7;
   const blocked = onMe && arcShield.on; // (the Arc Shield takes it: from in front it lands on it, from anywhere it wears it)
   if (blocked) {
@@ -3184,11 +3193,13 @@ function botShot(e, from, dir) {
     _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
+  const rayId = solids.lastId, rayT = t;
   const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
+  if (at && !hit && t === rayT && !online && mode === 'play') forestBreak?.shot(rayId, at, from, rand(9, 13)); // (or into a tree)
   const onIt = hit && t > dist - 0.7 && !foe.dead;
   if (onIt) {
     at = foe.chest(_eHit);
@@ -3436,6 +3447,7 @@ function emptyHanded() {
   footprints.clear();
   gunAnim?.clear();
   blastMarks.clear(); // (the furniture as new for the next match)
+  forestBreak?.reset(); // (and the forest: every tree standing again)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
   hud.reset();
@@ -4414,6 +4426,7 @@ function shootRound(G, spread, k, n) {
   shotDir.z += rand(-spread, spread);
   shotDir.normalize();
   let hit = null, t = solids.ray(shotFrom, shotDir, range, 'shot'); // walls first, then the ground
+  const rayId = solids.lastId, rayT = t; // (what it hit: a tree's trunk breaks: forestBreak)
   const furnT = t < range && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1; // (into the furniture: it wears, and breaks out)
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(shotFrom).addScaledVector(shotDir, g.t), shotDir); // through the glass
   if (shotDir.y < -1e-3) t = Math.min(t, -shotFrom.y / shotDir.y);
@@ -4424,6 +4437,7 @@ function shootRound(G, spread, k, n) {
   for (const r of remotes.values()) { const h = r.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
   if (t < range) hit = shotHit.copy(shotFrom).addScaledVector(shotDir, t);
   if (!online && !eh && hit && t === furnT) shotBreak(hit, shotDir, gunInHands === 'sniper' ? 3 : 1);
+  if (!online && !eh && hit && t === rayT && mode === 'play') forestBreak?.shot(rayId, hit, shotFrom, G.damage);
   // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
   let onLand = null, out = null;
   if (!online && eh) {
@@ -5013,6 +5027,7 @@ function tick(dt, render = true) {
     if (scenery) { camera.updateMatrixWorld(); scenery.update(camera); } // (before it's drawn: which copies, near or far)
     if (roomForest) {
       roomForest.update(dt);
+      forestBreak?.update(dt, camera);
       // Its birds and rustling leaves (as far in among the trees as the camera is), and the grass brushing
       // against you as you push through it.
       const inPlay = mode === 'play' && hero && !paused, grass = inPlay && ctl && !ctl.sky ? roomForest.inGrass(hero.root.position) : 0;
@@ -5121,4 +5136,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { arcShield, toggleShield, blast, shieldPush, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { arcShield, toggleShield, blast, shieldPush, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
