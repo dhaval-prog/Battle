@@ -9,7 +9,7 @@ import { fitGear, characterMeshes, headUnderHelmet } from '../player/fitprofile.
 import { useDualQuatSkinning } from '../player/dqskin.js';
 import { makeInjector } from './injector.js';
 import { makeSmokeGrenade } from '../weapons/smokeGrenade.js';
-import { makeNewGun, NEW_GUNS, makeScope, SCOPE_COLOUR } from './newGuns.js';
+import { makeNewGun, NEW_GUNS, makeScope, SCOPE_COLOUR, shotgunReady } from './newGuns.js';
 import { makeArcShieldItem, ARC_SHIELD } from '../player/arcShield.js';
 
 export const GEAR = [
@@ -25,7 +25,8 @@ export const ON_GROUND = [];
 // The guns can lie on the ground too (the one in the hands is put down to make room for another).
 export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Slime Gun', size: 0.76 },
   // (built in code: world/newGuns.js)
-  sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 } };
+  sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
+  shotgun: { id: 'shotgun', kind: 'gun', name: 'Love Shotgun', size: 0.78 } }; // (a model file: world/newGuns.js)
 // Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
@@ -48,7 +49,7 @@ const SIZE = { helmet: 0.3, armor: 0.62 }; // m: the item's largest side, lying 
 const models = new Map();
 export function loadGear(loader, id) {
   if (!models.has(id) && SCOPE_ITEMS[id]) models.set(id, Promise.resolve(makeScope(SCOPE_ITEMS[id].mag)));
-  if (!models.has(id) && NEW_GUNS.includes(id)) models.set(id, Promise.resolve(makeNewGun(id)));
+  if (!models.has(id) && NEW_GUNS.includes(id)) models.set(id, id === 'shotgun' ? shotgunReady.then(() => makeNewGun(id)) : Promise.resolve(makeNewGun(id)));
   if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
   if (!models.has(id) && SUPPLY[id]?.model === 'smoke') models.set(id, Promise.resolve(makeSmokeGrenade()));
   if (!models.has(id) && SUPPLY[id]?.model === 'injector') models.set(id, Promise.resolve(makeInjector()));
@@ -114,7 +115,7 @@ export function createWearer(character, charId) {
 // A gun on the ground glows in its rarity colour (a soft pool of light on the floor under it and a faint column
 // over it, pulsing) and, lying loose, turns slowly round, bobbing a little (spin(dt) each frame).
 const _up = new THREE.Vector3(0, 1, 0);
-export const GUN_RARITY = { tommy: 0xa855f7, pistol: 0x3b9bff, sniper: 0xf5b70a };
+export const GUN_RARITY = { tommy: 0xa855f7, pistol: 0x3b9bff, sniper: 0xf5b70a, shotgun: 0xa855f7 };
 let glowTex = null;
 function glowTexture() {
   if (glowTex) return glowTex;

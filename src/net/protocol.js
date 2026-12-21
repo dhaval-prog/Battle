@@ -7,7 +7,7 @@
 //   { t: 'hello', name? }                          first thing after connecting
 //   { t: 'st', p: [x, y, z], f, pi, c, u, k, a, g, rtt }   your state, SEND_HZ times a second:
 //        f facing (radians), pi aim pitch, c the legs' clip, u the upper body's clip (or null),
-//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | null), rtt your ping in ms,
+//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | 'shotgun' | null), rtt your ping in ms,
 //        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet,
 //        sh 1 with Crimson's Arc Shield up (SHIELD: every shot and blast stops on it, from any side)
 //   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head, tree? }   you fired: where from,
@@ -74,6 +74,9 @@ export const GUN = {
   tommy: { damage: 22, interval: 0.085 },
   pistol: { damage: 28, interval: 0.18 },
   sniper: { damage: 75, interval: 1.25 }, // the sniper rifle: one heavy round, a bolt worked between
+  // The Love Shotgun: a double-barrel, 9 pellets a shot (each pellet its own shot message), each 11 a hit, out to
+  // 26 m.
+  shotgun: { damage: 11, interval: 0.55, pellets: 9, range: 26 },
 };
 // Postures.
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };

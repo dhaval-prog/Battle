@@ -3,7 +3,7 @@
 // hit-direction arcs round the crosshair, and button states (reload and
 // med inject progress rings, grenade countdown).
 import { MAX_HP, MAG, GUN_AMMO } from '../player/vitals.js';
-const RAR = { sniper: 'legendary', tommy: 'epic', pistol: 'rare' };
+const RAR = { sniper: 'legendary', tommy: 'epic', pistol: 'rare', shotgun: 'epic' };
 
 export function createHud() {
   const q = (s) => document.querySelector(s);
