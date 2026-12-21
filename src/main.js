@@ -1139,12 +1139,14 @@ function loadWorld() {
     }
     await breathe(); step(0.72);
     // The shipping containers on the floor (world/container.js): the one in the front right corner and three in
-    // the forest (world/roomForest.js FOREST_CONTAINERS, where no tree grows): solid, kept clear of.
+    // the forest (world/roomForest.js FOREST_CONTAINERS, where no tree grows): solid, kept clear of. (Not in the
+    // scenery's culling: its horizon test read a container's own top off the heightmap and hid it from a camera
+    // lower than that, jumping up its side; a few boxes, the view's own culling does.)
     scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
     const before = scene.children.length;
     for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
     for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
-    for (const c of scene.children.slice(before)) { scenery.addObject(c, { name: 'container' }); toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+    for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
     for (const d of ASCENDERS) {
       const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
       const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
