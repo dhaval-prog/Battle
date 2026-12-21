@@ -1,6 +1,6 @@
 // Effects shared by everything that bangs or burns: the particle systems
 // (fire + smoke flipbooks), marks on the ground, and the grenade explosion
-// itself: the cartoon blast (fx/cartoonBlast.js: star flash, puffy cloud,
+// itself: the cartoon blast (fx/cartoonBlast.js: fireball flash, puffy cloud,
 // breaking into puffs and crescents), light burst, camera shake and sound, and
 // what it leaves round it (fx/blastExtras.js: dust ring, star-shaped scorch,
 // hot fragments and embers, lingering smoke).

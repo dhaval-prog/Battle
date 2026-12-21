@@ -1,5 +1,5 @@
-// The grenade blast as a hand-drawn cartoon flipbook: a white star flash, puffy yellow and orange balls
-// (lit top left, shaded bottom right) swelling into a mushroom over a bright star, the cloud turning
+// The grenade blast as a cartoon flipbook: a fireball flash of soft light, puffy yellow and orange balls
+// (lit top left, shaded bottom right) swelling into a mushroom, the cloud turning
 // orange-red and breaking into separate puffs with flying dots, and the puffs thinning into crescents
 // that vanish. Every frame is drawn here on a canvas (once, the first time), from one set of balls that
 // moves through the frames, so it reads as one animation. Shown as a picture facing the camera, standing
@@ -22,15 +22,6 @@ function rnd(seed) {
 const mix = (a, b, t) => a + (b - a) * t;
 const ease = (t) => 1 - (1 - t) * (1 - t);
 
-// A spiky star (the flash, and the bright core under the cloud).
-function star(g, x, y, R, r, points, fill, rot = 0) {
-  g.beginPath();
-  for (let i = 0; i < points * 2; i++) {
-    const a = rot + (i / (points * 2)) * Math.PI * 2, k = i % 2 ? r : R * (0.75 + ((i * 37) % 10) / 40);
-    g[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * k, y + Math.sin(a) * k);
-  }
-  g.closePath(); g.fillStyle = fill; g.fill();
-}
 // A cartoon ball: its colour, a lighter top left, a darker crescent bottom right; `bite` (0..1) eats it into a
 // crescent from the top left (how the puffs end).
 function ball(g, x, y, r, [base, light, dark], bite = 0) {
@@ -62,14 +53,39 @@ function makeBalls() {
 }
 
 // Frame i of FRAMES: t from 0 (the flash) to 1 (the last crescents).
+// The flash: a fireball glow, not a shape. Uneven lobes of soft light (white-hot in the middle, through yellow and
+// orange to nothing), a hot core and faint streaks of light thrown out, added together so it brightens where they
+// overlap. k: 1 at the flash, fading to 0 behind the cloud.
+function flash(g, x, y, R, k, seed = 7) {
+  const r = rnd(seed);
+  g.save();
+  g.globalCompositeOperation = 'lighter';
+  const glow = (cx, cy, rr, a) => {
+    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, rr);
+    gr.addColorStop(0, `rgba(255,250,225,${a})`); gr.addColorStop(0.18, `rgba(255,226,140,${a * 0.85})`);
+    gr.addColorStop(0.45, `rgba(255,160,50,${a * 0.45})`); gr.addColorStop(0.75, `rgba(230,90,20,${a * 0.14})`); gr.addColorStop(1, 'rgba(200,60,10,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); g.fill();
+  };
+  glow(x, y, R, 0.9 * k); // (the whole of it)
+  for (let i = 0; i < 7; i++) { // (lumpy, not round)
+    const a = r() * Math.PI * 2, d = R * (0.2 + r() * 0.35);
+    glow(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.75, R * (0.35 + r() * 0.3), (0.35 + r() * 0.3) * k);
+  }
+  // streaks of light thrown out, thin and soft, of uneven length
+  for (let i = 0; i < 16; i++) {
+    const a = r() * Math.PI * 2, len = R * (0.7 + r() * 0.9), w = R * (0.012 + r() * 0.02);
+    const gr = g.createLinearGradient(x, y, x + Math.cos(a) * len, y + Math.sin(a) * len);
+    gr.addColorStop(0, `rgba(255,240,190,${0.5 * k})`); gr.addColorStop(1, 'rgba(255,170,60,0)');
+    g.strokeStyle = gr; g.lineWidth = w; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); g.stroke();
+  }
+  glow(x, y, R * 0.28, k); // (the white-hot core)
+  g.restore();
+}
+
 function drawFrame(g, i, { B, dots }) {
   const W = PX, gx = W / 2, gy = W * (1 - BASE); // the ground point
   const t = i / (FRAMES - 1);
-  if (i === 0) { // the flash: a white star over a yellow one
-    star(g, gx, gy - W * 0.12, W * 0.2, W * 0.07, 7, C.yellow, 0.3);
-    star(g, gx, gy - W * 0.12, W * 0.15, W * 0.05, 7, C.white, 0.1);
-    return;
-  }
   // The cloud: swells to t = 0.45, then the balls fly apart, shrink and turn to crescents.
   const grow = ease(Math.min(1, t / 0.45)), apart = Math.max(0, (t - 0.42) / 0.58);
   const R = W * mix(0.12, 0.24, grow); // the cloud's size
@@ -77,12 +93,9 @@ function drawFrame(g, i, { B, dots }) {
   // Colours: yellow and gold at first, orange, then orange-red.
   const pal = t < 0.3 ? [C.yellow, C.white, C.gold] : t < 0.6 ? [C.orange, C.pale, C.deep] : [C.deep, null, C.red];
   const pal2 = t < 0.3 ? [C.gold, C.pale, C.orange] : t < 0.6 ? [C.gold, C.pale, C.orange] : [C.orange, null, C.deep];
-  // The bright star under the cloud, while it's young.
-  if (t < 0.5) {
-    const k = 1 - t / 0.5;
-    star(g, gx, gy - W * 0.05, W * 0.17 * k + W * 0.04, W * 0.05 * k + W * 0.015, 6, C.pale, 0.2);
-    star(g, gx, gy - W * 0.05, W * 0.1 * k + W * 0.02, W * 0.03 * k + W * 0.01, 6, C.white, 0.5);
-  }
+  // The flash (the first frame), then its glow fading behind the young cloud.
+  if (i === 0) { flash(g, gx, gy - W * 0.13, W * 0.3, 1); return; }
+  if (t < 0.4) flash(g, gx, gy - W * 0.1, W * mix(0.3, 0.2, t / 0.4), 0.55 * (1 - t / 0.4));
   // Flying dots, once it starts to break up.
   if (t > 0.3) {
     g.fillStyle = t < 0.6 ? C.orange : C.deep;
