@@ -8,13 +8,11 @@ import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER, containerTextures } from './world/container.js';
-import { buildSnowPeaks } from './world/snowPeak.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
 import { BlastMarks } from './fx/blastMarks.js';
-import { BLAST_DIRS } from './world/blastHole.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
@@ -27,7 +25,7 @@ import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
-import { Character } from './player/character.js';
+import { Character, setSlimeClips } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
@@ -35,7 +33,7 @@ import { flashLights } from './fx/flashlights.js';
 import { TEAMS, TEAM_SIZES, TEAM, NAMES, armbands, teamTag, pickTarget, standing, botLineup, canSee, ROUNDS, roundTimeout, matchResult, ROYALE, ROYALE_NAMES, zoneAt, zoneCircles, royaleStanding } from './ai/teams.js';
 import { TACTICS, planSquad } from './ai/tactics.js';
 import { NavGrid, solidsSampler } from './ai/navgrid.js';
-import { mergeVertices, deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices, deinterleaveGeometry, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { capTextures, freeImagesAfterUpload, reloadOnContextLoss } from './memory.js';
 import { prepareProneClips } from './player/prone.js';
@@ -59,6 +57,7 @@ import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
 import { showHome } from './ui/home.js';
+import { charName } from './ui/characters.js';
 import { fixLook, randomLook, packLook, unpackLook, allowLook, STARS, unlockedBetween } from './player/look.js';
 import { deployWipe } from './ui/deployWipe.js';
 import { actionsOf, held, keyLabel, keysOf, keyName, openKeysEditor } from './ui/keybinds.js';
@@ -69,10 +68,9 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { play, jetSound, skySound, soundLog, mountainSound, forestSound } from './fx/audio.js';
+import { play, skySound, soundLog, forestSound } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
-import { setFlames } from './world/jetpack.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
@@ -145,7 +143,9 @@ const FULL = GFX !== 'low'; // the full textures and models (they stay compresse
 // human limbs and their finish; otherwise always the original; saved as settings.look; the CPU soldiers get looks at random). It plays the
 // soldier's animations (tools/pack-character.mjs: public/models/soldier.glb is loaded for its clips only; its body is
 // never shown). The CPU soldiers wear the player's body; online, each player is seen in the body they picked.
-const BODY = BODIES[0];
+// (Picked on the home screen: the Cyborg or the Cyborg Boy, settings.character; until the character has started
+// loading it can change in place, after that the page loads again with the new one: pickCharacter.)
+let BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
 const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: 'outline', outfit });
 // Your look as you made it, less anything not unlocked yet (stars: awardStars).
 const myLook = () => allowLook(settings.look, settings.stars | 0);
@@ -346,7 +346,7 @@ renderer.info.autoReset = false;
 // The device test (?bench, perf/bench.js): the readout is on for it too.
 const BENCH_ON = new URLSearchParams(location.search).has('bench');
 // The home screen (ui/home.js): the game's own view with a panel at the top left, shown as the app opens (while the
-// game loads) and on leaving a match. Customize character dresses the player in the game as it changes (setLook,
+// game loads: the character alone on its stage, homeStage; the map loads on Deploy, loadWorld) and on leaving a match. Customize character dresses the player in the game as it changes (setLook,
 // saved in settings.look); Deploy starts play (once loaded). DEPLOY_KEY (an old reload into play) skips the home
 // screen once and goes straight in.
 const DEPLOY_KEY = 'battle.deploy', ONLINE_KEY = 'battle.online';
@@ -363,6 +363,7 @@ const deployed = BENCH_ON ? null : quickDeploy ? Promise.resolve() : new Promise
   resolveDeploy = resolve;
   if (openCharSelect() && pendingRoom) charSel.lobby({ link: '', text: 'Connecting…' });
 });
+if (deployed && !quickDeploy) document.getElementById('loading').classList.add('hidden'); // (the home screen at once: nothing to wait for)
 // Into play from the character screen (Deploy, or the lobby's countdown).
 function goPlay() {
   resolveDeploy?.();
@@ -372,23 +373,29 @@ function goPlay() {
 // starts under it and shows once it's running.
 function deployIn(kind) {
   if (document.getElementById('deployWipe')) return;
-  const name = 'CYBORG';
+  loadWorld(); // (the character and the map: loading from now, under the card)
+  const name = charName(BODY).toUpperCase();
   deployWipe({
     sub: `${name}  ·  THE ROOM  ·  ${kind}`,
     portrait: portraitUrl,
     covered: () => { charSel?.close(); goPlay(); },
     ready: () => mode === 'play',
+    progress: loadProgress, // (the character and the map loading: the bar follows them)
   });
 }
+// How far the character and the map have loaded, 0..1 (the deploy card's bar).
+const loadProgress = () => Math.min(heroProgress, 0.3 * heroProgress + 0.7 * worldProgress);
 function openCharSelect() {
   if (charSel?.isConnected && !charSel.classList.contains('hm-out')) return charSel;
   charSel = showHome({
+    character: BODY,
+    onCharacter: pickCharacter,
     look: myLook(),
     stars: settings.stars | 0,
     slots: settings.lookSlots,
     onLook: setLook,
     onSlots: (sl) => { settings.lookSlots = sl; saveSettings(); },
-    onCustomize: (on) => { showcase = on ? { t: 0 } : null; hero?.pose(on ? 'show' : null); if (!on) viewerHome(); },
+    onCustomize: (on) => { if (on) loadGame(); showcase = on ? { t: 0 } : null; hero?.pose(on ? 'show' : null); if (!on) viewerHome(); }, // (the character loads for it)
     mode: matchMode,
     onMode: (k) => { matchMode = k; },
     onOnline() { goOnline(newRoomCode()); },
@@ -400,6 +407,15 @@ function openCharSelect() {
     onDeploy() { deployIn('SOLO'); return 'keep'; },
   });
   return charSel;
+}
+// The character picked on the home screen: before anything of it has loaded, the body to load; after, saved and
+// the page loads again (straight back to the home screen) with it.
+function pickCharacter(key) {
+  if (!BODIES.includes(key) || key === settings.character) return;
+  settings.character = key;
+  saveSettings();
+  if (!gameP) { BODY = key; portraitDirty = true; return; }
+  location.reload();
 }
 // A new look from Customize character: saved, and the player wears it now (online, others see it from the next room).
 function setLook(look) {
@@ -592,7 +608,7 @@ const MAP = [];
 // away while anyone is in the sky (the drop comes in from above), and nobody flies up into it (roof).
 const CHARACTER_SIZE = 0.54 * 0.6; // a character's height against the map, from what it was (46% shorter, then 40% more)
 const ROOM_GROW = 1 / CHARACTER_SIZE; // the room that much bigger round them (as net/protocol.js ROOM_GROW, for the online spawns)
-const ROOM = { url: '/models/room.glb', scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8 };
+const ROOM = { url: '/models/room.glb', bytes: 5.9e6, scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8 };
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
 const ROOM_BOUNDS = ROOM.half * ROOM.scale - 0.35, ROOM_TOP = ROOM.ceiling * ROOM.scale;
 const ROOM_ROOF = ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
@@ -620,6 +636,73 @@ const ascenders = [];
 // floor, in game metres, from the model once it's loaded. Loot, the soldiers' homes and where they come down
 // keep clear of them (roomFree), so nothing ends up inside a sofa.
 const FURNITURE = /^(sofa_back|sofa_left|tv_)/;
+// The meshes under `group` that pass `test`, merged into one mesh for each material (in the group's own space).
+// The pieces must be plain (one material, not skinned, not see-through); each mesh takes the first piece's name
+// (with _merged), shadows and userData.
+function mergeByMaterial(group, test = () => true) {
+  group.updateMatrixWorld(true);
+  const inv = group.matrixWorld.clone().invert(), sets = new Map();
+  group.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material) || o.material.transparent || o.userData.outline || !test(o)) return;
+    const key = [o.material.uuid, Object.keys(o.geometry.attributes).sort().join(), !!o.geometry.index, o.castShadow, o.receiveShadow, o.visible].join('|');
+    (sets.get(key) ?? sets.set(key, []).get(key)).push(o);
+  });
+  const plain = (o) => { // (a copy in float numbers, in the group's space: quantized ones can't hold it)
+    const g = new THREE.BufferGeometry();
+    for (const [k, a] of Object.entries(o.geometry.attributes)) {
+      const f = new Float32Array(a.count * a.itemSize);
+      for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) f[i * a.itemSize + c] = a.getComponent(i, c);
+      g.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize));
+    }
+    if (o.geometry.index) g.setIndex(Array.from(o.geometry.index.array));
+    g.applyMatrix4(inv.clone().multiply(o.matrixWorld));
+    return g;
+  };
+  for (const list of sets.values()) {
+    if (list.length < 2) continue;
+    const merged = mergeGeometries(list.map(plain), false);
+    if (!merged) continue;
+    const one = new THREE.Mesh(merged, list[0].material);
+    one.name = list[0].name + '_merged';
+    one.castShadow = list[0].castShadow; one.receiveShadow = list[0].receiveShadow; one.userData = { ...list[0].userData };
+    group.add(one);
+    for (const o of list) o.removeFromParent();
+  }
+}
+const NO_OUTLINE = /^(sofa_|tv_unit_)/; // (furniture drawn without the dark outline: see the room's load)
+// A stand-in that only throws a shadow: the triangles of `src` (a mesh of plain boxes) whose middles are inside
+// any of `boxes` (world space), in world space. Drawn into the shadow map, never seen (no colour, no depth).
+function shadowProxy(src, boxes) {
+  if (!boxes.length) return null;
+  src.updateMatrixWorld(true);
+  const g = src.geometry, P = g.attributes.position, idx = g.index, n = idx ? idx.count : P.count, out = [];
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), mid = new THREE.Vector3();
+  const big = boxes.map((x) => x.clone().expandByScalar(0.05));
+  // Box by box (12 triangles each, in order), each shrunk a little inside the piece's real surface, so the
+  // stand-in never shades the piece's own top (a cushion lying inside a box would go dark).
+  const at = (k) => (idx ? idx.getX(k) : k), bx = new THREE.Box3(), ctr = new THREE.Vector3(), half = new THREE.Vector3(), k3 = new THREE.Vector3();
+  const vs = [a, b, c];
+  for (let i = 0; i + 36 <= n; i += 36) {
+    bx.makeEmpty();
+    for (let j = 0; j < 36; j++) bx.expandByPoint(a.fromBufferAttribute(P, at(i + j)).applyMatrix4(src.matrixWorld));
+    if (!big.some((x) => x.containsPoint(bx.getCenter(mid)))) continue;
+    bx.getCenter(ctr); bx.getSize(half).multiplyScalar(0.5);
+    k3.set(...['x', 'y', 'z'].map((q) => (half[q] > 1e-4 ? Math.max(0.5, (half[q] - Math.min(0.4, half[q] * 0.25)) / half[q]) : 1)));
+    for (let j = 0; j < 36; j += 3) {
+      for (let v = 0; v < 3; v++) vs[v].fromBufferAttribute(P, at(i + j + v)).applyMatrix4(src.matrixWorld).sub(ctr).multiply(k3).add(ctr);
+      out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    }
+  }
+  if (!out.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+  mesh.name = 'sofa_shadow';
+  mesh.castShadow = true; mesh.receiveShadow = false;
+  mesh.userData = { ghost: true, noAO: true, outline: true }; // (outline: left alone by the looks, like an outline shell)
+  return mesh;
+}
 const furniture = [];
 // Furniture between the camera and the player fades (screen-door: every pixel of a 4x4 pattern above the fade
 // is dropped) rather than pushing the camera in: the camera keeps its place, so the view doesn't jump about
@@ -672,7 +755,6 @@ function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 's
 // the order, again now and then (what's picked up later).
 function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
-let snowPeaks = null; // the snow peak and the rock cliff in the middle of the room (world/snowPeak.js)
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
 let scenery = null; // the static scenery's impostors and its culling, copy by copy on the GPU (world/scenery.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
@@ -899,11 +981,11 @@ function breakTv(pane, at, dir) {
   play('glass', { volume: 1, rate: rand(0.8, 0.9), pos: at, camera, wet: 0.35, echo: 0.35 });
 }
 grenadeSolids(solids);
-// Very Low: the mountains', the forest's and the props' lit materials (physically based: the costliest to shade,
+// Very Low: the forest's and the props' lit materials (physically based: the costliest to shade,
 // per pixel; the room and the furniture are already toon, world/look.js) become plain Lambert ones with the same colours and pictures, one for each (shared stays shared). Materials
 // with their own shader changes (the ground's blending, the sway, the fades) are left as they are.
 const lamberts = new Map();
-const WORLD_PART = /^(snow_peaks|room_forest|rope_bridge|container|decor|ascender|scenery|forest|wall)/; // (the map's own, not what moves)
+const WORLD_PART = /^(room_forest|rope_bridge|container|decor|ascender|scenery|forest|wall)/; // (the map's own, not what moves)
 const plainHook = THREE.Material.prototype.onBeforeCompile;
 function lambertOf(m) {
   if (!m || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) || m.onBeforeCompile !== plainHook || m.userData.keepPbr) return m;
@@ -929,145 +1011,195 @@ function lambertize(root) {
 // A model used more than once (the two houses) is loaded and prepared once; each copy is a clone that
 // shares its geometry and textures (on a phone two separate copies cost over 100 MB of memory).
 const mapModels = new Map();
-const mapModel = (url, open) => mapModels.get(url) ?? mapModels.set(url, loader.loadAsync(url).then((g) => {
+const mapModel = (url, open, onProgress) => mapModels.get(url) ?? mapModels.set(url, loader.loadAsync(url, onProgress).then((g) => {
   const m = g.scene;
   for (const b of open) cutOut(m, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])));
   splitGlass(m);
   return m;
 })).get(url);
-// (What the soldiers' walkable grid waits for: every map model.)
-const mapLoads = [];
-for (const [url, x, y, z, deg, open = [], flagColor = null] of MAP) {
-  mapLoads.push(mapModel(url, open).then((src) => {
-    const m = MAP.filter((e) => e[0] === url).length > 1 ? src.clone() : src;
-    m.position.set(x, y, z);
-    m.rotation.y = THREE.MathUtils.degToRad(deg);
-    m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
+// The map: loaded only once it's wanted (Deploy, a match online, the device test), not behind the home screen,
+// which shows the character alone (homeStage). worldProgress: 0..1 for the loading card (ui/deployWipe.js).
+let worldP = null, worldProgress = 0;
+const homeStage = new THREE.Group(); // (filled in below, once the scene's look is set: buildHomeStage)
+homeStage.name = 'home_stage';
+scene.add(homeStage);
+// Customize character's stage (the map not loaded yet): the character on a round plinth on a grey floor that fades
+// into a grey studio backdrop, the home screen's grey (HOME_STAGE), round SPAWN where the home screen's camera looks.
+const HOME_STAGE = { sky: [0x7c7f83, 0x6e7175, 0x55585c], floor: ['#8d9094', '#7c7f83', '#6e7175'], r: 12, plinth: 1.1, ring: 0xe0662e }; // (greys: the home screen's)
+(function buildHomeStage() {
+  const S = HOME_STAGE, top = new THREE.Color(S.sky[0]), mid = new THREE.Color(S.sky[1]), low = new THREE.Color(S.sky[2]);
+  // The backdrop: a dome round it all, pale cream above, warm orange at the horizon, brown below.
+  const dome = new THREE.SphereGeometry(S.r, 32, 16), P = dome.attributes.position, C = [];
+  for (let i = 0; i < P.count; i++) {
+    const y = P.getY(i) / S.r, c = y > 0 ? mid.clone().lerp(top, Math.min(1, y * 1.6)) : mid.clone().lerp(low, Math.min(1, -y * 3));
+    C.push(c.r, c.g, c.b);
+  }
+  dome.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  const sky = new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false })); // (solid: anything further off, the empty field and the soldiers waiting, stays behind it)
+  // The floor: a soft round pool of light under the character, fading out to the horizon's colour.
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const x = cv.getContext('2d'), g = x.createRadialGradient(128, 128, 4, 128, 128, 128);
+  g.addColorStop(0, S.floor[0]); g.addColorStop(0.35, S.floor[1]); g.addColorStop(1, '#' + mid.getHexString());
+  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(S.r, 64), new THREE.MeshBasicMaterial({ map: tex, fog: false }));
+  floor.rotation.x = -Math.PI / 2;
+  // The character's shadow on it, and a low round plinth with a glowing orange rim (the Deploy button's).
+  const shade = new THREE.Mesh(new THREE.CircleGeometry(S.r, 64), new THREE.ShadowMaterial({ opacity: 0.25 }));
+  shade.rotation.x = -Math.PI / 2; shade.position.y = 0.002; shade.receiveShadow = true;
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(S.plinth, S.plinth * 1.04, 0.06, 64), new THREE.MeshBasicMaterial({ color: 0x45484c, fog: false }));
+  plinth.position.y = -0.03;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(S.plinth * 1.02, 0.018, 8, 96), new THREE.MeshBasicMaterial({ color: S.ring, fog: false }));
+  rim.rotation.x = -Math.PI / 2; rim.position.y = 0.003;
+  homeStage.add(sky, floor, plinth, shade, rim);
+  homeStage.position.set(SPAWN.x, 0, SPAWN.z);
+  floor.position.y = -0.06; // (under the plinth)
+  field.ground.visible = false; // (the field under the room: not till the map's in)
+})();
+function loadWorld() {
+  if (worldP) return worldP;
+  loadGame(); // (the character with it)
+  skyDrop.load().then(warmSoon); // (and the drop's plane)
+  // (What the soldiers' walkable grid waits for: every map model.)
+  const mapLoads = [];
+  for (const [url, x, y, z, deg, open = [], flagColor = null] of MAP) {
+    mapLoads.push(mapModel(url, open).then((src) => {
+      const m = MAP.filter((e) => e[0] === url).length > 1 ? src.clone() : src;
+      m.position.set(x, y, z);
+      m.rotation.y = THREE.MathUtils.degToRad(deg);
+      m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.transparent) o.castShadow = false; } });
+      scene.add(m);
+      solids.add(m);
+      m.updateMatrixWorld(true);
+      if (flagColor !== null) addFlag(m, flagColor);
+    }).catch((e) => console.warn('map model', url, e)));
+  }
+  // (Made in steps with a breath between them, breathe.js, so the character screen keeps moving; its furniture's
+  // boxes go into `furniture` together at the end, once the forest is in too.)
+  // (the download about half of the wait, the building the rest: worldProgress moves on at each breath)
+  const step = (k) => { worldProgress = Math.max(worldProgress, k); };
+  mapLoads.push(mapModel(ROOM.url, [], (e) => step(0.5 * Math.min(1, e.loaded / (e.total || ROOM.bytes)))).then(async (m) => {
+    step(0.5);
+    const roomFurniture = [], worldFrom = new Set(scene.children); // (what's added from here on is the map: lambertize)
+    // The fourth wall (the model leaves the front open): a side wall and its skirting turned across the front.
+    for (const [name, at] of [['left_wall', [0, 1.4, 2.45]], ['skirting_left', [0, 0.04, 2.39]]]) {
+      const src = m.getObjectByName(name);
+      if (!src) continue;
+      const w = src.clone();
+      w.name = name.replace('left', 'front');
+      w.rotation.set(0, Math.PI / 2, 0);
+      w.position.set(...at);
+      w.scale.set(1, 1, name === 'left_wall' ? 5 / 4.9 : 1); // (from wall to wall: 5 m across, the side walls' outsides)
+      src.parent.add(w);
+    }
+    m.scale.setScalar(ROOM.scale);
+    m.traverse((o) => {
+      if (!o.isMesh) return;
+      // The low sun: the walls and furniture throw their long shadows across the room (not the floor, the ceiling,
+      // the sky past the balcony or the dust, which would only cost).
+      o.castShadow = !/^(ceiling|floor|tile|balcony_sky|play_mat)/.test(o.name) && !o.material?.transparent;
+      o.receiveShadow = true;
+      if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
+      // The furniture's collision: plain boxes (tools/pack-room.mjs COLLIDE), solid but never drawn.
+      if (o.name === 'collide_furniture') { o.visible = false; o.receiveShadow = false; o.userData.furniture = true; collideMesh = o; }
+      // The TV's screen: a pane of glass in front of the panel's box (shots break it: TV_BREAK).
+      if (o.name === 'tv_set_tv_screen') { o.userData.glass = true; o.userData.tvScreen = true; o.userData.furniture = true; }
+      if (/^ceiling/.test(o.name)) roomCeiling.push(o);
+    });
+    m.updateMatrixWorld(true);
+    // In the characters' style (world/look.js): toon materials, and a dark outline round the furniture (before
+    // the fades are made: an outline fades with its piece).
+    toonify(m, { skip: (o) => o === collideMesh }); // (the collision boxes keep their own, never-drawn material)
+    await breathe(); step(0.61);
+    // (Not round the sofas and the TV unit: their meshes are big, and an outline draws each one a second time.)
+    const outlined = [];
+    m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !NO_OUTLINE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
+    for (const o of outlined) outlineShell(o);
+    const boxes = new Map();
+    m.traverse((o) => {
+      const k = o.isMesh && !o.userData.outline && o.name.match(FURNITURE)?.[1];
+      if (k) (boxes.get(k) ?? boxes.set(k, new THREE.Box3()).get(k)).expandByObject(o);
+    });
+    roomFurniture.push(...boxes.values());
+    makeFades(m, boxes);
+    // The sofas' shadows: thrown by their plain collision boxes (a few hundred triangles) instead of their fine
+    // meshes (tens of thousands, drawn again into the shadow map each frame).
+    if (collideMesh) {
+      const shadow = shadowProxy(collideMesh, [...boxes].filter(([k]) => /^sofa/.test(k)).map(([, b]) => b));
+      if (shadow) { scene.add(shadow); m.traverse((o) => { if (o.isMesh && /^sofa_/.test(o.name)) o.castShadow = false; }); }
+    }
+    await breathe(); step(0.72);
+    // The shipping containers on the floor (world/container.js): the one in the front right corner and three in
+    // the forest (world/roomForest.js FOREST_CONTAINERS, where no tree grows): solid, kept clear of.
+    scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
+    const before = scene.children.length;
+    for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
+    for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
+    for (const c of scene.children.slice(before)) { scenery.addObject(c, { name: 'container' }); toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+    for (const d of ASCENDERS) {
+      const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
+      const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
+      foot.y = solids.groundAt(foot.x, foot.z, 2);
+      const rig = new Ascender(scene, { foot, top: foot.clone().setY(deck + DAVIT_RISE), dir, edge: d.edge * k });
+      const exit = foot.clone().addScaledVector(dir, (d.edge + d.exit) * k);
+      ascenders.push({ foot, top: rig.top, dir, deck, exit: exit.setY(deck), rig });
+      // (and for the multiplayer server's map: the ride's path, foot to top to the way off)
+      solids.ascents.push({ stand: foot, y0: foot.y, top: deck + 0.2, exit });
+    }
+    if (ctl) ctl.ascenders = ascenders;
+    // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
+    decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale });
+    for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
+    // The floor's tiles, the play mat's panels and hinges and the curtains' rings: each kind one mesh (a draw
+    // each, not one per piece; once their looks are on: world/decor.js).
+    for (const n of ['tile_floor', 'play_mat', 'curtains']) { const g = m.getObjectByName(n); if (g) mergeByMaterial(g, (o) => n !== 'curtains' || /_ring_|_rod$/.test(o.name)); }
     scene.add(m);
     solids.add(m);
-    m.updateMatrixWorld(true);
-    if (flagColor !== null) addFlag(m, flagColor);
-  }).catch((e) => console.warn('map model', url, e)));
+    // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
+    const nb = scene.children.length;
+    for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
+    for (const c of scene.children.slice(nb)) toonify(c);
+    // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
+    // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
+    await breathe(); step(0.84);
+    try {
+      roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
+      roomFurniture.push(...roomForest.boxes);
+    } catch (e) { console.warn('room forest', e); }
+    // Far off, the trees, ferns and rocks are drawn as impostors; what's out of the view or
+    // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
+    await breathe(); step(0.95);
+    if (VLOW) {
+      for (const c of scene.children) if (!worldFrom.has(c) && WORLD_PART.test(c.name)) lambertize(c);
+      // (the lit materials nothing wears any more: their shaders let go)
+      const used = new Set(); scene.traverse((o) => { for (const mt of [].concat(o.material ?? [])) used.add(mt); });
+      for (const mt of lamberts.keys()) if (!used.has(mt)) mt.dispose();
+    }
+    try { await scenery.finish({ renderer, solids, root: scene }); } catch (e) { console.warn('scenery', e); scenery = null; }
+    furniture.push(...roomFurniture);
+    // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge. On a
+    // phone only round the player (36 m across): the shadow pass is the frame's other half, and over the whole room
+    // it draws the whole map again every frame.
+    field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, 0), ROOM.half * ROOM.scale * 1.5, isTouch ? 18 : 0);
+    // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
+    // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
+    // grenade breaks each its own way: world/blastHole.js).
+    const drawn = fades.flatMap((f) => f.meshes.map((o) => ({ box: new THREE.Box3().setFromObject(o).expandByScalar(0.4), mat: /^tv_set/.test(o.name) ? 3 : /sofa_fabric|sofa_foam|sofa_thread/.test(o.name) ? 1 : 2, key: f.key })));
+    drawn.forEach((d) => { const v = d.box.getSize(new THREE.Vector3()); d.vol = v.x * v.y * v.z; });
+    const [f0, f1] = solids.ranges.get(collideMesh) ?? [0, 0], cv = new THREE.Vector3();
+    for (let id = f0; id < f1; id++) {
+      const P = solids.pos, o = id * 9;
+      cv.set((P[o] + P[o + 3] + P[o + 6]) / 3, (P[o + 1] + P[o + 4] + P[o + 7]) / 3, (P[o + 2] + P[o + 5] + P[o + 8]) / 3);
+      let best = null;
+      for (const d of drawn) if (d.box.containsPoint(cv) && (!best || d.vol < best.vol)) best = d;
+      solids.furn[id] = best ? best.mat : 1;
+    }
+  }).catch((e) => console.warn('room', e)));
+  // Under the room's floor: the field (its tiles sit at 0).
+  field.ground.position.y = -0.4;
+  worldP = Promise.allSettled(mapLoads).then(() => { startNav(); worldProgress = 1; homeStage.removeFromParent(); field.ground.visible = true; });
+  return worldP;
 }
-// (Made in steps with a breath between them, breathe.js, so the character screen keeps moving; its furniture's
-// boxes go into `furniture` together at the end, once the mountains are in too.)
-mapLoads.push(mapModel(ROOM.url, []).then(async (m) => {
-  const roomFurniture = [], worldFrom = new Set(scene.children); // (what's added from here on is the map: lambertize)
-  // The fourth wall (the model leaves the front open): a side wall and its skirting turned across the front.
-  for (const [name, at] of [['left_wall', [0, 1.4, 2.45]], ['skirting_left', [0, 0.04, 2.39]]]) {
-    const src = m.getObjectByName(name);
-    if (!src) continue;
-    const w = src.clone();
-    w.name = name.replace('left', 'front');
-    w.rotation.set(0, Math.PI / 2, 0);
-    w.position.set(...at);
-    w.scale.set(1, 1, name === 'left_wall' ? 5 / 4.9 : 1); // (from wall to wall: 5 m across, the side walls' outsides)
-    src.parent.add(w);
-  }
-  m.scale.setScalar(ROOM.scale);
-  m.traverse((o) => {
-    if (!o.isMesh) return;
-    // The low sun: the walls and furniture throw their long shadows across the room (not the floor, the ceiling,
-    // the sky past the balcony or the dust, which would only cost).
-    o.castShadow = !/^(ceiling|floor|tile|balcony_sky|play_mat)/.test(o.name) && !o.material?.transparent;
-    o.receiveShadow = true;
-    if (ROOM_GHOST.test(o.name)) o.userData.ghost = true;
-    // The furniture's collision: plain boxes (tools/pack-room.mjs COLLIDE), solid but never drawn.
-    if (o.name === 'collide_furniture') { o.visible = false; o.receiveShadow = false; o.userData.furniture = true; collideMesh = o; }
-    // The TV's screen: a pane of glass in front of the panel's box (shots break it: TV_BREAK).
-    if (o.name === 'tv_set_tv_screen') { o.userData.glass = true; o.userData.tvScreen = true; o.userData.furniture = true; }
-    if (/^ceiling/.test(o.name)) roomCeiling.push(o);
-  });
-  m.updateMatrixWorld(true);
-  // In the characters' style (world/look.js): toon materials, and a dark outline round the furniture (before
-  // the fades are made: an outline fades with its piece).
-  toonify(m, { skip: (o) => o === collideMesh }); // (the collision boxes keep their own, never-drawn material)
-  await breathe();
-  const outlined = [];
-  m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
-  for (const o of outlined) outlineShell(o);
-  const boxes = new Map();
-  m.traverse((o) => {
-    const k = o.isMesh && !o.userData.outline && o.name.match(FURNITURE)?.[1];
-    if (k) (boxes.get(k) ?? boxes.set(k, new THREE.Box3()).get(k)).expandByObject(o);
-  });
-  roomFurniture.push(...boxes.values());
-  makeFades(m, boxes);
-  await breathe();
-  // The shipping containers on the floor (world/container.js): the one in the front right corner and three in
-  // the forest (world/roomForest.js FOREST_CONTAINERS, where no tree grows): solid, kept clear of.
-  scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
-  const before = scene.children.length;
-  for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
-  for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
-  for (const c of scene.children.slice(before)) { scenery.addObject(c, { name: 'container' }); toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
-  for (const d of ASCENDERS) {
-    const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
-    const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
-    foot.y = solids.groundAt(foot.x, foot.z, 2);
-    const rig = new Ascender(scene, { foot, top: foot.clone().setY(deck + DAVIT_RISE), dir, edge: d.edge * k });
-    const exit = foot.clone().addScaledVector(dir, (d.edge + d.exit) * k);
-    ascenders.push({ foot, top: rig.top, dir, deck, exit: exit.setY(deck), rig });
-    // (and for the multiplayer server's map: the ride's path, foot to top to the way off)
-    solids.ascents.push({ stand: foot, y0: foot.y, top: deck + 0.2, exit });
-  }
-  if (ctl) ctl.ascenders = ascenders;
-  // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
-  decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale });
-  for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
-  scene.add(m);
-  solids.add(m);
-  // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
-  const nb = scene.children.length;
-  for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
-  for (const c of scene.children.slice(nb)) toonify(c);
-  // The snow peak and the rock cliff in the middle of the room (world/snowPeak.js): climbed by the peak's ridge,
-  // the saddle and the cliff's steps, a zip-line from the ledge to the cliff; kept clear of by loot and the
-  // soldiers' homes (furniture), a loot box on each.
-  await breathe();
-  snowPeaks = await buildSnowPeaks({ scene, solids, at: (x, z) => [x * ROOM.scale, z * ROOM.scale], floorAt: (x, z) => solids.groundAt(x, z, 2), quality: GFX, scenery });
-  roomFurniture.push(...snowPeaks.boxes);
-  // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
-  // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
-  await breathe();
-  try {
-    roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
-    roomFurniture.push(...roomForest.boxes);
-  } catch (e) { console.warn('room forest', e); }
-  // Far off, the trees, ferns, rocks and the mountain's pines are drawn as impostors; what's out of the view or
-  // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
-  await breathe();
-  if (VLOW) {
-    for (const c of scene.children) if (!worldFrom.has(c) && WORLD_PART.test(c.name)) lambertize(c);
-    // (the lit materials nothing wears any more: their shaders let go)
-    const used = new Set(); scene.traverse((o) => { for (const mt of [].concat(o.material ?? [])) used.add(mt); });
-    for (const mt of lamberts.keys()) if (!used.has(mt)) mt.dispose();
-  }
-  try { await scenery.finish({ renderer, solids, root: scene }); } catch (e) { console.warn('scenery', e); scenery = null; }
-  furniture.push(...roomFurniture);
-  snowPeaks.onIcicle = icicleLanded;
-  if (ctl) { ctl.ziplines = [snowPeaks.zip]; ctl.terrainSpeed = (p) => snowPeaks.slowAt(p); }
-  // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge. On a
-  // phone only round the player (36 m across): the shadow pass is the frame's other half, and over the whole room
-  // it draws the whole map again every frame.
-  field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, 0), ROOM.half * ROOM.scale * 1.5, isTouch ? 18 : 0);
-  // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
-  // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
-  // grenade breaks each its own way: world/blastHole.js).
-  const drawn = fades.flatMap((f) => f.meshes.map((o) => ({ box: new THREE.Box3().setFromObject(o).expandByScalar(0.4), mat: /^tv_set/.test(o.name) ? 3 : /sofa_fabric|sofa_foam|sofa_thread/.test(o.name) ? 1 : 2, key: f.key })));
-  drawn.forEach((d) => { const v = d.box.getSize(new THREE.Vector3()); d.vol = v.x * v.y * v.z; });
-  const [f0, f1] = solids.ranges.get(collideMesh) ?? [0, 0], cv = new THREE.Vector3();
-  for (let id = f0; id < f1; id++) {
-    const P = solids.pos, o = id * 9;
-    cv.set((P[o] + P[o + 3] + P[o + 6]) / 3, (P[o + 1] + P[o + 4] + P[o + 7]) / 3, (P[o + 2] + P[o + 5] + P[o + 8]) / 3);
-    let best = null;
-    for (const d of drawn) if (d.box.containsPoint(cv) && (!best || d.vol < best.vol)) best = d;
-    solids.furn[id] = best ? best.mat : 1;
-  }
-}).catch((e) => console.warn('room', e)));
-// Under the room's floor: the field (its tiles sit at 0).
-field.ground.position.y = -0.4;
-Promise.allSettled(mapLoads).then(() => startNav());
 
 // A flag on the house's roof: on the highest point near its middle.
 function addFlag(house, color) {
@@ -1086,7 +1218,12 @@ function addFlag(house, color) {
   flags.push(f);
 }
 
-Promise.all([
+// The character and everything the match needs (guns, clips, the soldiers): loaded with the map on Deploy (loadWorld),
+// or for Customize character, not behind the home screen (a plain grey backdrop). heroProgress: 0..1, for the card.
+let gameP = null, heroProgress = 0;
+function loadGame() {
+  if (gameP) return gameP;
+  const parts = [
   // The soldier's clips alone (tools/pack-anims.mjs: its skeleton and animations, no body: 1.4 MB, not 5.6).
   loader.loadAsync('/models/soldier-anims.glb'),
   // The Thompson submachine gun (falls back to the simple box rifle if it can't load).
@@ -1096,7 +1233,7 @@ Promise.all([
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
   // A 4x scope (switch with the sight button or V). (The injector for healing is built in code: world/injector.js.)
   loader.loadAsync('/models/scope4x.glb').then((g) => g.scene.getObjectByName('scope4x') || g.scene).catch(() => null), Promise.resolve(null),
-  // The second gun, the plasma pistol (put away until you change to it).
+  // The second gun, the slime gun (still 'pistol' in the code; put away until you change to it).
   loader.loadAsync('/models/pistol.glb').then((g) => g.scene.getObjectByName('pistol') || g.scene).catch(() => null),
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
@@ -1115,8 +1252,14 @@ Promise.all([
   loader.loadAsync('/models/climb.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/zip.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
-]).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips]) => {
+  // The slime gun's own clips (tools/pack-slime-anims.mjs): aim, fire, rapid fire, charged shot, reload.
+  loader.loadAsync('/models/slime-anims.glb').catch(() => null),
+  ];
+  let settled = 0;
+  for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
+  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, slimeAnims]) => {
   joinVertices(body.scene);
+  if (slimeAnims) setSlimeClips(slimeAnims);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
@@ -1183,7 +1326,6 @@ Promise.all([
     else play('rollSlap', { volume: 0.3, rate: rand(1.1, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 });
   };
   ctl.ascenders = ascenders; // (filled once the room is in)
-  if (snowPeaks) { ctl.ziplines = [snowPeaks.zip]; ctl.terrainSpeed = (p) => snowPeaks.slowAt(p); }
   ctl.onZip = (what) => { play('trolley', { volume: what === 'start' ? 0.8 : 0.5, rate: what === 'start' ? 1 : 0.85, pos: hero.root.position, camera, wet: 0.1 }); };
   ctl.onAscend = (what) => {
     const at = hero.root.position;
@@ -1254,8 +1396,8 @@ Promise.all([
   gearDrops = createGearDrops({
     scene, loader, hero, charId: BODY, button: document.getElementById('pickBtn'),
     groundAt: (x, z, y = 5) => solids.groundAt(x, z, y),
-    swap: jetSwap, lite: VLOW,
-    places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]), // (the jetpack: just ahead)
+    swap: gearSwap, lite: VLOW,
+    places: ON_GROUND.map(() => [SPAWN.x + Math.sin(SPAWN.facing + 0.5) * 3.5, SPAWN.z + Math.cos(SPAWN.facing + 0.5) * 3.5]),
   });
   // The loot boxes (world/lootbox.js): put out for each match (emptyHanded); opened by whoever walks up.
   lootBoxes = createLootBoxes({ scene, solids, gearDrops, loader, lite: VLOW, onOpen: (b) => { if (b.pos.distanceTo(hero.root.position) < 40) play('click', { volume: 0.6, rate: 0.55, pos: b.pos, camera, wet: 0.2, echo: 0.2 }); } });
@@ -1267,7 +1409,6 @@ Promise.all([
   grenades.onExplode = (at, by = null) => {
     if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
-    iceBlast(at);
     blastHurt(at, by, 'grenade');
   };
 
@@ -1321,6 +1462,8 @@ Promise.all([
     try { ripple.pass.render(renderer, rt[0], rt[1]); } catch (e) { console.warn('ripple warm', e); }
     renderer.setRenderTarget(null); rt.forEach((r) => r.dispose());
   }
+  heroProgress = 1;
+  if (mode !== 'play') viewerHome(); // (the camera on the character, now it's here)
   document.getElementById('loading').classList.add('hidden');
   loadMarks.playable = performance.now() / 1000;
   // Every body, for the CPU soldiers (each one a different character at random): once the game is ready, so they
@@ -1331,12 +1474,16 @@ Promise.all([
   if (fellBack) toast(`Graphics set to ${{ medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[fellBack]}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
   else if (toVeryLow) toast('Graphics set to Very Low, made for this phone: smooth and light on memory. Higher settings are in Settings.');
   else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
-  deployed?.then(() => { if (mode !== 'play') setMode('play'); });
+  // (Deploy pressed: into play, the map first if it's still loading, under the loading card)
+  deployed?.then(() => { if (mode !== 'play') { if (worldProgress < 1 && !document.getElementById('deployWipe')) deployIn('SOLO'); else setMode('play'); } });
 }).catch((err) => {
   localStorage.removeItem(LOAD_KEY); // an error, not a crash
-  document.getElementById('loading').textContent = 'Could not load the character: ' + err.message;
+  toast('Could not load the character: ' + err.message);
   console.error(err);
-});
+}));
+}
+// (straight into play, the device test, an invite link: the character at once)
+if (BENCH_ON || quickDeploy || pendingRoom) loadGame();
 
 // ---- modes ------------------------------------------------------------------------------
 let yaw = Math.PI; // camera yaw: camera looks along (-sin yaw, -cos yaw)
@@ -1351,8 +1498,8 @@ document.addEventListener('visibilitychange', () => markPlaying());
 addEventListener('pagehide', () => localStorage.removeItem(PLAY_KEY));
 function setMode(m) {
   queueMicrotask(markPlaying);
-  jetSound(0);
   if (!hero) return;
+  if (m === 'play' && worldProgress < 1) { loadWorld().then(() => { if (mode !== 'play') setMode('play'); }); return; } // (the map first)
   if (m === 'play' && mode !== 'play') { soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
   if (m !== 'play') { showScores(false); controlsCard(false); clearMark(); }
   mode = m;
@@ -1457,7 +1604,7 @@ const exitNote = document.getElementById('exitNote');
 let exitArmed = 0;
 let pausedAt = 0;
 function setPaused(on) {
-  if (on) { jetSound(0); pausedAt = performance.now(); }
+  if (on) { pausedAt = performance.now(); }
   paused = on;
   pauseEl.classList.toggle('hidden', !on);
   document.getElementById('pauseOnline').hidden = !!online;
@@ -1498,8 +1645,7 @@ for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, 
 
 // ---- input: keyboard + mouse --------------------------------------------------------
 const keys = new Set();
-let jumpTouch = false; // the Jump button held (the jetpack thrusts while it is)
-let jetTouch = false; // the Jetpack button held (flies at once, from the ground too)
+let jumpTouch = false; // the Jump button held
 const look = (dx, dy, k) => {
   if (freeLook) {
     freeYaw -= dx * k;
@@ -1840,7 +1986,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
   let id = null, lx = 0, ly = 0;
   const turn = fingerLook();
-  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') { jumpTouch = false; jr = null; } if (act === 'jet') jetTouch = false; });
+  buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') { jumpTouch = false; jr = null; } });
   btn.addEventListener('touchstart', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1875,7 +2021,6 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     else if (act === 'shoulder') switchShoulder();
     else if (act === 'eye') setFreeLook(!freeLook); // tap on, drag to look round, tap off
     else if (act === 'swap') changeGun();
-    else if (act === 'jet') jetTouch = true;
     else if (act === 'jump' && jumpRolls()) jr = { x: t.clientX, y: t.clientY, done: false };
     else { ctl.input[act] = true; if (act === 'jump') jumpTouch = true; }
   }, { passive: false });
@@ -1923,7 +2068,6 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     if (act === 'fire') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0 && !scopeFire.pending; btn.classList.remove('on'); }
     if (act === 'fireL') scopeFireUp(btn);
     if (act === 'jump') { jumpTouch = false; if (jr && !jr.done && e.type !== 'touchcancel') ctl.input.jump = true; jr = null; } // (a tap: a jump)
-    if (act === 'jet') jetTouch = false;
     if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
     if (act === 'dodge') flick = null;
     if (act === 'peek') { if (pk && !pk.done && e.type !== 'touchcancel') peek = 0; pk = null; } // (a tap: upright again)
@@ -2061,8 +2205,8 @@ function pickRelease(act, btn, cancelled) {
 function pickSlide(btn, y) { if (!picker.btn && btn.dataset.act === 'aim' && aimHold() && picker.y0 - y > 40) openPicker(btn); }
 // Inventory slots over the health bar: a gun's slot takes that gun into the hands (or puts it away);
 // the first-aid slot starts (or stops) bandaging. The grenade slot only counts: grenades are held to throw.
-// Hold a slot and flick it up: what's in it goes down on the ground at your feet (a gun, the jetpack in a
-// gun's slot, or all your grenades or bandages), so you can pick up another. (So a slot's tap happens when the
+// Hold a slot and flick it up: what's in it goes down on the ground at your feet (a gun, or all your
+// grenades or bandages), so you can pick up another. (So a slot's tap happens when the
 // finger comes up from a short press: a long one is for the flick.)
 const FLICK = { hold: 0.3, up: 30 }; // s held before a flick counts; px up
 for (const el of document.querySelectorAll('#inv .slot')) {
@@ -2102,9 +2246,6 @@ function dropSlot(k) {
     if (k === 'heal' && ctl.healing) toggleHeal();
     vitals[give] = 0;
     gearDrops.drop(give, n);
-  } else if (inv.s[k] === 'jet') {
-    if (gearDrops.worn.jetpack) gearDrops.takeOff('jetpack');
-    inv.s[k] = null;
   } else {
     const g = inv.s[k];
     if (!isGun(g)) return false;
@@ -2238,7 +2379,7 @@ function blowUpInHand() {
   vitals.grenades = Math.max(0, vitals.grenades - 1);
   effects.explode(at, camera);
   if (online) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (those near it are hurt too)
-  blastMarks.blast(at); iceBlast(at);
+  blastMarks.blast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
 
@@ -2248,18 +2389,16 @@ const hud = createHud();
 let gearDrops = null; // helmets and armour on the ground (world/gearDrops.js)
 let lootBoxes = null; // the loot boxes (world/lootbox.js)
 const boxPeople = [];
-let jetFx = 0; // the jetpack's flames, easing after the thrust (0-1)
 // Picking up. A gun goes into an empty weapon slot (into the hands if they're empty); with both slots full it
-// takes the place of the gun in the hands, which goes down on the ground. The jetpack takes a weapon slot the
-// same way, so with it on you can still carry (and fire) a gun from the other slot, flying too.
+// takes the place of the gun in the hands, which goes down on the ground.
 // (Not while busy: reloading, bandaging, throwing, putting a gun away.)
-function jetSwap(def) {
+function gearSwap(def) {
   // Grenades and bandages: added to what you carry.
   if (def.kind === 'supply') { vitals[def.give] += def.n; play('click', { volume: 0.4, rate: 1.1, wet: 0.05, echo: 0 }); buzz(15); return true; }
   if (def.kind === 'scope') return pickScope(def.mag);
-  if (def.kind !== 'jetpack' && def.kind !== 'gun') return true;
+  if (def.kind !== 'gun') return true;
   if (busyHands()) return false;
-  const item = def.kind === 'jetpack' ? 'jet' : def.id;
+  const item = def.id;
   let i = inv.s.indexOf(null);
   if (i < 0) {
     // Both slots full: the gun in the hands makes room (or, with none in them, the gun slot).
@@ -2279,11 +2418,6 @@ function jetSwap(def) {
     play('click', { volume: 0.4, rate: 0.7, wet: 0.05, echo: 0 });
   }
   inv.s[i] = item;
-  if (item === 'jet') {
-    ctl.fuel = 1; // (a full tank; it doesn't fill again)
-    if (inv.a === null) { const o = inv.s.findIndex(isGun); if (o >= 0) gunIn(o); } // (the other slot's gun into the hands)
-    return true;
-  }
   vitals.fresh('s' + i, item);
   opticSpare(i); // (a spare scope that suits it goes on)
   if (inv.a === null) gunIn(i);
@@ -2292,50 +2426,6 @@ function jetSwap(def) {
   equipFeel(item);
   return true;
 }
-// The jetpack's smoke (fx/explosion.js smoke: soft, lit puffs), white. While it thrusts, a thin trail from each
-// nozzle, pushed down by the exhaust and left hanging in the air behind; near the ground the blast also kicks
-// up dust round the feet. When the flame cuts out (let go, or the tank runs dry) each nozzle lets out a small
-// white puff that rolls out and drifts off on the wind.
-const jet = { acc: 0, was: 0, at: [new THREE.Vector3(), new THREE.Vector3()] };
-function jetSmoke(pack, dt) {
-  const on = ctl.thrust, noz = pack.userData.flames.map((f, i) => { const v = f.parent.getWorldPosition(jet.at[i]); v.y -= 0.06; return v; });
-  if (on > 0) {
-    jet.acc += dt * (on >= 1 ? 26 : 10); // puffs a second, per nozzle
-    for (; jet.acc >= 1; jet.acc--) for (const at of noz) {
-      effects.smoke.spawn({
-        pos: at.clone().add(new THREE.Vector3(rand(-0.03, 0.03), -rand(0.25, 0.45) * on, rand(-0.03, 0.03))),
-        vel: new THREE.Vector3(rand(-0.35, 0.35), -rand(2.2, 3.4) * on, rand(-0.35, 0.35)),
-        drag: 2.4, gravity: -0.12, size: rand(0.14, 0.22), size1: rand(0.8, 1.3), grow: 0.45, life: rand(1.6, 2.4),
-        frame0: 4, frame1: 56, color: [1.75, 1.75, 1.78], color1: [1.9, 1.9, 1.92], alpha: 0.6 * on, // (over 1: the texture's own shading is grey) fadeIn: 0.06, fadeOut: 0.65,
-        wind: 0.5, spin: rand(-0.8, 0.8),
-      });
-    }
-    // Close over the ground the blast stirs up dust in a ring round the feet.
-    const p = hero.root.position, floor = solids.ground(p.x, p.z, p.y), h = p.y - floor;
-    if (h < 2.5 && Math.random() < dt * 30 * (1 - h / 2.5)) {
-      const a = Math.random() * Math.PI * 2, sp = rand(2, 3.5);
-      effects.smoke.spawn({
-        pos: new THREE.Vector3(p.x + Math.cos(a) * 0.3, floor + 0.08, p.z + Math.sin(a) * 0.3),
-        vel: new THREE.Vector3(Math.cos(a) * sp, rand(0.2, 0.5), Math.sin(a) * sp),
-        drag: 2.2, gravity: 0.02, size: rand(0.25, 0.35), size1: rand(1.1, 1.6), grow: 0.4, life: rand(1.2, 1.8),
-        frame0: 8, frame1: 50, color: [0.58, 0.54, 0.47], color1: [0.7, 0.67, 0.6], alpha: 0.3, fadeIn: 0.06, fadeOut: 0.6, wind: 0.3, spin: rand(-0.6, 0.6),
-      });
-    }
-  } else jet.acc = 0;
-  if (jet.was > 0 && on === 0) { // the flame went out: a last, darker puff from each nozzle
-    for (const at of noz) for (let i = 0; i < 4; i++) {
-      effects.smoke.spawn({
-        pos: at.clone().add(new THREE.Vector3(rand(-0.05, 0.05), -rand(0, 0.15), rand(-0.05, 0.05))),
-        vel: new THREE.Vector3(rand(-0.6, 0.6), rand(-1.2, 0.1), rand(-0.6, 0.6)),
-        drag: 1.8, gravity: -0.18, size: rand(0.14, 0.2), size1: rand(0.6, 0.9), grow: 0.35, life: rand(1.3, 1.9),
-        frame0: 2, frame1: 60, color: [1.7, 1.7, 1.72], color1: [1.9, 1.9, 1.92], alpha: rand(0.55, 0.7), fadeIn: 0.04, fadeOut: 0.7,
-        wind: 0.7, spin: rand(-0.5, 0.5), delay: i * 0.025,
-      });
-    }
-  }
-  jet.was = on;
-}
-const jetBtn = document.querySelector('[data-act="jet"]'), jetRing = jetBtn.querySelector('.ring .fuel');
 // A soldier down (you or a CPU one, offline): once the fall has played (FALLEN.smoke s) the body goes up in a puff
 // of grey smoke and is gone FALLEN.vanish s into it, and in its place a box (world/lootbox.js drop) holding what
 // it carried: its guns, grenades and med injects, there for anyone to take. Back in the game (a respawn, the next
@@ -2422,6 +2512,22 @@ function blast(at, by = null) {
 // Take damage (from a point, if known): health bar, red flash, which-way arc, flinch or death,
 // why 'bullet': `from` is where the shot came from.
 const senseSrc = [];
+// Hit by a slime gun: green acid splashed over the edges of the screen, running down in drips and fading
+// (styles.css #acidHit), with a sizzle.
+function acidScreen() {
+  document.getElementById('acidHit')?.remove();
+  const el = document.createElement('div');
+  el.id = 'acidHit';
+  for (let i = 0; i < 12; i++) {
+    const d = document.createElement('i');
+    const edge = i < 6 ? rand(0, 22) : rand(78, 100); // (down the left and right edges, mostly)
+    d.style.cssText = `left:${edge}%;--w:${rand(12, 26) | 0}px;--fall:${rand(25, 60) | 0}vh;animation-delay:${rand(0, 0.35).toFixed(2)}s`;
+    el.appendChild(d);
+  }
+  document.body.appendChild(el);
+  play('hit_fabric', { volume: 0.35, rate: 0.6 });
+  setTimeout(() => el.remove(), 2200);
+}
 function hurt(amount, { why = 'grenade', from = null, pierce = false, head = false, server = false } = {}) {
   if (!ctl || ctl.dead) return;
   // Online, only the server changes your health: a fall or a grenade in your hand is told to it, and its
@@ -2578,7 +2684,6 @@ async function warmUp() {
   } catch (e) { console.warn('warm up', e); }
   warming = false;
 }
-skyDrop.ready.then(warmSoon);
 function stepNav() {
   const t0 = performance.now();
   const ms = mode === 'play' ? NAV_BUDGET.play : NAV_BUDGET.menu;
@@ -2599,12 +2704,11 @@ function enemyShot(e, from, dir) {
     _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
-  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1, iceT = t < 300 && snowPeaks?.isIce(solids.lastId) ? t : -1;
+  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
-  if (at && !hit && t === iceT) iceShot(at, _eDir, 1);
   const onMe = hit && t > dist - 0.7;
   if (onMe) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
@@ -3031,12 +3135,11 @@ function botShot(e, from, dir) {
     _eDir.addScaledVector(_eSide, rand(0.025, 0.07) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
   }
   let t = solids.ray(from, _eDir, 300, 'shot');
-  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1, iceT = t < 300 && snowPeaks?.isIce(solids.lastId) ? t : -1;
+  const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
-  if (at && !hit && t === iceT) iceShot(at, _eDir, 1);
   const onIt = hit && t > dist - 0.7 && !foe.dead;
   if (onIt) {
     at = foe.chest(_eHit);
@@ -3057,8 +3160,8 @@ function toggleHeal() {
 // ---- the guns: one in the hands, the other put away (Change gun, or 1 / 2 / 3) --------------------
 // Nothing in the hands, but a gun to take: Fire takes it out.
 const handsEmpty = () => (hero.holstered && !hero.rifleGone) || (hero.rifleGone && hero.hasBackGun);
-// The two weapon slots (inv.s): each holds nothing (null), a gun ('tommy' / 'pistol', two of the same too) or
-// the jetpack ('jet'). inv.a: the slot whose gun is the hands' gun (drawn, or slung on the back with the hands
+// The two weapon slots (inv.s): each holds nothing (null), a gun ('tommy' / 'pistol', two of the same too).
+// inv.a: the slot whose gun is the hands' gun (drawn, or slung on the back with the hands
 // empty); null with no gun at all. The body has one model of each gun: hero.rifle the hands' one, hero.backGun
 // the other, carried (and hidden: put away) when the other slot holds the other kind of gun. A second gun of the
 // same kind needs no model of its own (it's put away): changing to it only changes the rounds (vitals, per slot).
@@ -3191,7 +3294,7 @@ const SOFA_ROOMS = [[-2.30, -0.774, -1.47, 1.715, 0.235], [-2.10, -1.156, -1.92,
 const inSofaRoom = (p) => SOFA_ROOMS.some(([x0, z0, x1, z1, y1]) => p.x > x0 * ROOM.scale && p.x < x1 * ROOM.scale && p.z > z0 * ROOM.scale && p.z < z1 * ROOM.scale && p.y < y1 * ROOM.scale);
 // (a battle royale: 20 players, so more boxes, on the floor anywhere clear round the room)
 const floorSpot = (k = 0.85, pad = 1.5) => freeSpot(() => [rand(-k, k) * ROOM_BOUNDS, rand(-k, k) * ROOM_BOUNDS], pad);
-const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]), ...(snowPeaks?.spots ?? []),
+const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]),
   ...(royaleOn() ? Array.from({ length: ROYALE.boxes }, () => floorSpot()) : [])];
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
@@ -3205,7 +3308,6 @@ function emptyHanded() {
   footprints.clear();
   gunAnim?.clear();
   blastMarks.clear(); // (the furniture as new for the next match)
-  snowPeaks?.restore?.(); iceWear.length = 0; // (and the ice mountain)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
   hud.reset();
@@ -3320,8 +3422,8 @@ document.getElementById('respawnBtn').addEventListener('click', respawn);
 function resetInput() {
   if (!ctl) return;
   if (gren.down) grenadeUp(true);
-  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jumpHeld: false, jetHeld: false, peek: 0 });
-  jumpTouch = jetTouch = false;
+  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jumpHeld: false, peek: 0 });
+  jumpTouch = false;
   peek = 0;
   setFreeLook(false);
   fireHeld.clear();
@@ -3374,16 +3476,16 @@ const SIGHTS = {
   '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 4x
   snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
-  // The 8x from the loot boxes on the Thompson (its 4x is '4x' above).
-  t8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'x4', scope: true },
-  iron: { zoom: 1.25, sway: 1, sens: 1, kind: 'dot' }, // the pistol's glowing dot
+  // The slime gun's glowing dot: aimed from behind the shoulder, not through a sight (third: the camera stays where
+  // it is and only zooms a little).
+  iron: { zoom: 1.2, sway: 1, sens: 1, kind: 'dot', third: true },
   rocket: { zoom: 1.5, sway: 1.2, sens: 0.9, kind: 'rocket' }, // the launcher's range-finder
 };
 let sniperZoom = 'snipe4';
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
 const GUN_SIGHT = { pistol: 'iron', rocket: 'rocket' };
-const OPTIC_SIGHT = { tommy: { 4: '4x', 8: 't8' } };
+const OPTIC_SIGHT = { tommy: { 4: '4x' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
   if (g === 'sniper') return mag === 8 ? sniperZoom : 'snipe4';
@@ -3396,6 +3498,7 @@ const viewSight = () => {
 // moves to the eye behind the sight; the red dot is drawn where the rifle
 // actually points, so recoil and sway move it, and shots go there.
 let adsT = 0, ads = 0, wasAim = false, swayT = 0;
+let adsEye = 0; // ads, through the sight's own eye (0 for the slime gun: it aims in third person, SIGHTS.iron.third)
 let thirdFov = 55;
 const thirdPos = new THREE.Vector3(), viewDir = new THREE.Vector3(), rayFrom = new THREE.Vector3();
 const sightEye = new THREE.Vector3(), lastEye = new THREE.Vector3(), sightFwd = new THREE.Vector3();
@@ -3538,7 +3641,7 @@ function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands =
   hitMarkEl.classList.toggle('kill', kill);
   hitMarkEl.style.setProperty('--hm', String(1 + Math.min(8, pellets - 1) * 0.12));
   hitMarkEl.style.scale = String(1 + Math.min(8, pellets - 1) * 0.06);
-  const r = ads > 0.5 ? null : crossEl.getBoundingClientRect();
+  const r = adsEye > 0.5 ? null : crossEl.getBoundingClientRect();
   hitMarkEl.style.left = `${r ? r.left + r.width / 2 : dotX}px`;
   hitMarkEl.style.top = `${r ? r.top + r.height / 2 : dotY}px`;
   hitMarkEl.classList.remove('show');
@@ -3685,7 +3788,7 @@ function placeCamera() {
   // A little apart to come back, so it doesn't flicker at the edge.)
   const near = thirdPos.distanceTo(headAt); // (from the head itself: squeezed, the camera rises over it)
   camHugsHead = ads < 0.3 && near < (camHugsHead ? TOO_CLOSE + 0.1 : TOO_CLOSE);
-  hero.setFirstPerson((ads > 0.55 && !S.back) || camHugsHead); // (the head hidden: the view is at the sight)
+  hero.setFirstPerson((ads > 0.55 && !S.back && !S.third) || camHugsHead); // (the head hidden: the view is at the sight)
   // Looking down a scope: the scope picture replaces the rifle.
   const scoped = !!S.scope && ads > 0.85;
   hero.hideRifle(scoped || !!ctl.sky); // (put away for the drop)
@@ -3700,7 +3803,7 @@ function placeCamera() {
   hero.rifle.updateMatrixWorld(true);
   hero.sightEye(sightEye);
   lastEye.copy(sightEye);
-  if (ads > 0) {
+  if (ads > 0 && !S.third) { // (third: the camera stays behind the shoulder; the zoom below is all)
     // The view's eye: behind the sight (pulled back over the shoulder for the red dot).
     rayFrom.copy(sightEye);
     // (Lying down the head is lower and further back behind the sight: the eye goes further back, up and right, over the head.)
@@ -3713,7 +3816,7 @@ function placeCamera() {
     camera.rotateZ(-hero.peek * PEEK_CAM.tilt * ads); // peeking tilts the view too
   }
   camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads);
-  camera.near = ads > 0.01 ? 0.02 : 0.1;
+  camera.near = ads > 0.01 && !S.third ? 0.02 : 0.1;
   camera.updateProjectionMatrix();
   if (effects.shake > 0.01) {
     const k = effects.shake * 0.06;
@@ -3728,17 +3831,17 @@ function placeCamera() {
   dotNdc.copy(sightEye).addScaledVector(sightFwd, 300).project(camera);
   dotX = (dotNdc.x * 0.5 + 0.5) * innerWidth;
   dotY = (-dotNdc.y * 0.5 + 0.5) * innerHeight;
-  const on = ads > 0.5;
+  const on = ads > 0.5 && !S.third; // (the slime gun: the crosshair stays, no sight drawn)
   document.body.classList.toggle('ads', on);
-  sightEl.style.opacity = Math.max(0, Math.min(1, S.scope ? (ads - 0.7) * 6 : (ads - 0.5) * 2.5));
+  sightEl.style.opacity = S.third ? 0 : Math.max(0, Math.min(1, S.scope ? (ads - 0.7) * 6 : (ads - 0.5) * 2.5));
   sightEl.style.setProperty('--x', `${dotX}px`);
   sightEl.style.setProperty('--y', `${dotY}px`);
   // Scopes: everything outside the lens is blurred; the other sights only soften the edges of the view.
-  sightBlurEl.style.opacity = S.scope ? sightEl.style.opacity : Math.max(0, Math.min(1, ads * 1.4 - 0.4)) * 0.8;
-  if (ads > 0.3) drawSight(S);
+  sightBlurEl.style.opacity = S.scope ? sightEl.style.opacity : S.third ? 0 : Math.max(0, Math.min(1, ads * 1.4 - 0.4)) * 0.8;
+  if (ads > 0.3 && !S.third) drawSight(S);
   sightBlurEl.style.setProperty('--x', `${dotX}px`);
   sightBlurEl.style.setProperty('--y', `${dotY}px`);
-  sightEl.style.setProperty('--dot', S.kind === 'dot' ? '#3fa9ff' : DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red); // (the pistol's dot: its bolts' colour)
+  sightEl.style.setProperty('--dot', S.kind === 'dot' ? '#7dff2a' : DOT_COLOURS[settings.dotColor] || DOT_COLOURS.red); // (the slime gun's dot: its blobs' colour)
   { const lbl = S.zoom >= 1.9 ? `${Math.round(S.zoom)}×` : '1×'; if (sightBtnTxt && sightBtnTxt.textContent !== lbl) sightBtnTxt.textContent = lbl; }
   // Low ammo shows right under the dot, so you never look away from the sight.
   const m = vitals.mag;
@@ -3852,8 +3955,7 @@ function updatePlay(dt) {
   inp.moveY = my;
   inp.sprint = held(keys, 'sprint');
   inp.walk = held(keys, 'walk');
-  inp.jumpHeld = held(keys, 'jump') || jumpTouch; // (held in the air: the jetpack flies)
-  inp.jetHeld = jetTouch;
+  inp.jumpHeld = held(keys, 'jump') || jumpTouch;
   inp.peek = peek;
   if (bench?.running) driveBench(dt, inp);
   if (ctl.sky) updateDrop(dt);
@@ -3881,6 +3983,7 @@ function updatePlay(dt) {
   const adsWanted = sightView && inp.aim && !freeLook && !ctl.sky && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
   adsT = adsWanted ? Math.min(1, adsT + dt / 0.18) : Math.max(0, adsT - dt / 0.12);
   ads = adsT * adsT * (3 - 2 * adsT);
+  adsEye = SIGHTS[viewSight()].third ? 0 : ads;
   scopeFireTick(dt);
   // Holding the rifle up: a slow breathing drift, steadier crouched, steadier still lying down, more when moving.
   swayT += dt;
@@ -3986,11 +4089,11 @@ function updatePlay(dt) {
   // Where the crosshair points: the ground, or far away into the sky (seen
   // from the eye behind the sight when aiming through it).
   aimRay.copy(lookDir);
-  if (lowTilt > 1e-4) aimRay.applyAxisAngle(right, lowTilt * (1 - ads)); // (the crosshair is where the view looks)
-  rayFrom.lerpVectors(aimFromCam, lastEye, ads);
+  if (lowTilt > 1e-4) aimRay.applyAxisAngle(right, lowTilt * (1 - adsEye)); // (the crosshair is where the view looks)
+  rayFrom.lerpVectors(aimFromCam, lastEye, adsEye);
   // (From level with the player, not the camera: furniture between them fades and is no longer a wall the
   // camera stays in front of, so the crosshair's ray mustn't stop at it.)
-  rayFrom.addScaledVector(aimRay, Math.max(0, _lookAt.subVectors(headAt, rayFrom).dot(aimRay)) * (1 - ads));
+  rayFrom.addScaledVector(aimRay, Math.max(0, _lookAt.subVectors(headAt, rayFrom).dot(aimRay)) * (1 - adsEye));
   rayTarget(aimPoint, rayFrom, aimRay);
   // The body aims along the crosshair's line at a point at least AIM_POSE.near away: with the crosshair on
   // something right in front (a sofa cushion a metre off), aiming at the hit itself bent the body back and up,
@@ -4014,23 +4117,6 @@ function updatePlay(dt) {
     for (const e of enemies) if (!e.dead && !e.ctl.sky) boxPeople.push({ pos: e.root.position });
     lootBoxes.update(dt, boxPeople);
   }
-  // The jetpack: flames and roar while it thrusts, and its fuel gauge while it's worn.
-  const pack = gearDrops?.worn.jetpack?.mesh;
-  ctl.jetpack = !!pack;
-  jetFx += ((ctl.thrust ?? 0) - jetFx) * (1 - Math.exp(-(ctl.thrust ? 18 : 10) * dt));
-  setFlames(pack, jetFx, performance.now() / 1000);
-  if (pack) jetSmoke(pack, dt);
-  jetSound(paused ? 0 : jetFx);
-  document.body.classList.toggle('has-jet', !!pack);
-  if (pack) {
-    jetRing.style.strokeDashoffset = (100 - ctl.fuel * 100).toFixed(1);
-    jetBtn.classList.toggle('low', ctl.fuel < 0.25);
-    jetBtn.classList.toggle('burn', jetFx > 0.1);
-  } else jetTouch = false;
-  // The tank empty: the jetpack is spent, gone from its slot (flying on, the last of the flight still lands softly).
-  if (gearDrops?.worn.jetpack && ctl.fuel <= 0 && !ctl.dead) { gearDrops.discard('jetpack'); toast('Jetpack empty', 2000); }
-  // (the jetpack taken off some other way: its slot is free)
-  if (!gearDrops?.worn.jetpack) { const j = inv.s.indexOf('jet'); if (j >= 0) inv.s[j] = null; }
   nadeAuto();
   hud.update(dt, {
     v: vitals,
@@ -4043,7 +4129,7 @@ function updatePlay(dt) {
     proneOn: ctl.prone,
     peek,
     healAdd: HEAL_HP,
-    inv: { hand: hero.holstered || hero.rifleGone ? null : inv.a, slots: inv.s, fuel: ctl.fuel, optics: inv.o },
+    inv: { hand: hero.holstered || hero.rifleGone ? null : inv.a, slots: inv.s, optics: inv.o },
   });
   hudPro.update(dt);
   actionsEl.classList.toggle('idle', performance.now() - lastButtonTouch > 3000);
@@ -4066,7 +4152,7 @@ const GUNS = {
   // Rocket launcher: a slow rocket with a smoke trail that goes off on whatever it meets (as a grenade does).
   rocket: { interval: GUN.rocket.interval, climb: 3, kick: 1.5, sound: 'rocket', rate: 1, volume: 1, low: 0, damage: 0, flies: 'rocket', shake: 0.025, punch: 3, buzz: 45 },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher' };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Slime Gun', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher' };
 // Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
 const afterShot = [];
 const after = (sec, fn) => afterShot.push([sec, fn]);
@@ -4101,7 +4187,7 @@ function fire(inp) {
   sKick.v = Math.min(1.4, sKick.v + (G.heavy ? 1 : G.pellets ? 0.7 : G.flies ? 0.5 : 0.3) * (1 - ADS_RECOIL.reticle * ads)); sKick.settle = G.heavy ? 0.5 : G.pellets ? 0.3 : 0.16; sKick.side = rand(-1, 1);
   burstShots++;
   // Through the sight, the shot goes where the red dot is.
-  const aimAt = ads > 0.5 ? dotPoint : aimPoint;
+  const aimAt = adsEye > 0.5 ? dotPoint : aimPoint;
   _aimDir.copy(aimAt).sub(muzzlePos).normalize();
   // From the muzzle, unless something (a sofa's edge, a wall's corner) is between it and what the crosshair is on
   // while the eye sees past it: then from the eye, so the shot goes where you see it go (SHOT_FROM_EYE).
@@ -4110,7 +4196,7 @@ function fire(inp) {
   if (toAim > SHOT_FROM_EYE.min && solids.ray(muzzlePos, _aimDir, toAim, 'shot') < toAim - SHOT_FROM_EYE.slack) {
     // (the sight's eye or the crosshair's ray, then the camera itself: the first near the player that sees it)
     const p = hero.root.position;
-    for (const eye of [ads > 0.5 ? lastEye : rayFrom, camera.position]) {
+    for (const eye of [adsEye > 0.5 ? lastEye : rayFrom, camera.position]) {
       const toEye = eye.distanceTo(aimAt);
       _eyeDir.copy(aimAt).sub(eye).normalize();
       if (Math.hypot(eye.x - p.x, eye.z - p.z) < SHOT_FROM_EYE.reach && Math.abs(eye.y - p.y - 1) < 1.8 && solids.ray(eye, _eyeDir, toEye, 'shot') >= toEye - SHOT_FROM_EYE.slack) { shotFrom.copy(eye); _aimDir.copy(_eyeDir); break; }
@@ -4150,46 +4236,6 @@ const _aimDir = new THREE.Vector3(), _eyeDir = new THREE.Vector3(), shotFrom = n
 // A shot whose muzzle is blocked short of the crosshair's point (by more than slack m, the point over min m off)
 // goes from the eye instead (if the eye is within reach m of the player, so the server takes it).
 const SHOT_FROM_EYE = { min: 1, slack: 0.6, reach: 2 };
-// The ice mountain knocked about (offline; world/snowPeak.js dent): rounds wear it where they hit, and every
-// `need` near the same spot knock a crater into it (r m across, depth m deep); a grenade's blast within `reach` m
-// of it knocks a bigger one (blast: r, depth at the closest), with a burst of snow and ice either way.
-const ICE_BREAK = { need: 3, near: 1.2, r: 2, depth: 1.3, reach: 5, blast: [3.6, 3], keep: 30 };
-const iceWear = [];
-function iceShot(at, dir, power) {
-  if (online || mode !== 'play' || !snowPeaks?.dent) return;
-  let w = iceWear.find((x) => x.p.distanceTo(at) < ICE_BREAK.near);
-  if (!w) { w = { p: at.clone(), n: 0 }; iceWear.push(w); if (iceWear.length > ICE_BREAK.keep) iceWear.shift(); }
-  w.n += power;
-  if (w.n < ICE_BREAK.need) return;
-  iceWear.splice(iceWear.indexOf(w), 1);
-  iceBreak(at, dir, ICE_BREAK.r, ICE_BREAK.depth);
-}
-function iceBreak(at, dir, r, depth) {
-  if (!snowPeaks.dent(at, dir, r, depth)) return;
-  for (let i = 0; i < 14; i++) {
-    effects.smoke.spawn({
-      pos: at.clone().add(new THREE.Vector3(rand(-0.4, 0.4) * r, rand(-0.2, 0.4) * r, rand(-0.4, 0.4) * r)),
-      vel: dir.clone().multiplyScalar(-rand(1, 3)).add(new THREE.Vector3(rand(-1.2, 1.2), rand(0.3, 1.8), rand(-1.2, 1.2))),
-      drag: 2.2, gravity: 0.25, size: rand(0.3, 0.6) * r, size1: rand(1, 1.6) * r, grow: 0.5, life: rand(1, 1.8),
-      frame0: 4, frame1: 56, color: [1.9, 1.95, 2], color1: [2, 2, 2], alpha: rand(0.5, 0.75), fadeIn: 0.04, fadeOut: 0.6, wind: 0.4, spin: rand(-0.8, 0.8),
-    });
-  }
-  const n = dir.clone().negate();
-  for (let i = 0; i < 6; i++) gunFx.impacts.hit(at.clone().add(new THREE.Vector3(rand(-0.3, 0.3) * r, rand(-0.3, 0.3) * r, rand(-0.3, 0.3) * r)), n, 'wall', null, false);
-  play('creak', { volume: 1, rate: 1.5, pos: at, camera, wet: 0.2 });
-}
-// A grenade (or rocket) went off at `at`: the ice mountain near it knocked in (the nearest of its faces round it).
-function iceBlast(at) {
-  if (online || !snowPeaks?.dent) return;
-  let best = Infinity, bd = null;
-  for (const d of BLAST_DIRS) {
-    const t = solids.ray(at, d, ICE_BREAK.reach, 'solid');
-    if (t < best && snowPeaks.isIce(solids.lastId)) { best = t; bd = d; }
-  }
-  if (!bd) return;
-  const k = 1 - best / ICE_BREAK.reach, [r, depth] = ICE_BREAK.blast;
-  iceBreak(at.clone().addScaledVector(bd, best), bd, r * (0.6 + 0.4 * k), depth * (0.4 + 0.6 * k));
-}
 // A round into the furniture (offline): it wears there, and enough of them break that part out (fx/blastMarks.js
 // bullet, BULLET_BREAK: the hole cut through the meshes and the collision, the bits flying off), with a crack.
 function shotBreak(at, dir, power) {
@@ -4207,10 +4253,8 @@ function shootRound(G, spread, k, n) {
   shotDir.normalize();
   let hit = null, t = solids.ray(shotFrom, shotDir, range, 'shot'); // walls first, then the ground
   const furnT = t < range && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1; // (into the furniture: it wears, and breaks out)
-  const iceT = t < range && snowPeaks?.isIce(solids.lastId) ? t : -1; // (into the ice mountain: it's knocked in)
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(shotFrom).addScaledVector(shotDir, g.t), shotDir); // through the glass
   if (shotDir.y < -1e-3) t = Math.min(t, -shotFrom.y / shotDir.y);
-  { const ice = snowPeaks?.shoot(shotFrom, shotDir, t); if (ice) play('creak', { volume: 0.7, rate: 1.3, pos: ice, camera, wet: 0.2 }); } // (an icicle in the way: it snaps and falls)
   t = Math.min(t, range);
   const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
   let eh = null, hitEnemy = null; // the nearest soldier (or online, player) the shot meets before anything else
@@ -4218,7 +4262,6 @@ function shootRound(G, spread, k, n) {
   for (const r of remotes.values()) { const h = r.hitTest(shotFrom, shotDir, t); if (h && h.t < t) { eh = h; t = h.t; hitEnemy = r; } }
   if (t < range) hit = shotHit.copy(shotFrom).addScaledVector(shotDir, t);
   if (!online && !eh && hit && t === furnT) shotBreak(hit, shotDir, gunInHands === 'sniper' ? 3 : 1);
-  if (!online && !eh && hit && t === iceT) iceShot(hit, shotDir, gunInHands === 'sniper' ? 3 : 1);
   // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
   let onLand = null, out = null;
   if (!online && eh) {
@@ -4243,7 +4286,7 @@ function fireFlying(G, aimAt, spread) {
   shotDir.copy(_aimDir);
   shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
   shotDir.normalize();
-  projectiles.spawn(G.flies, shotFrom, shotDir, { owner: meCb, thin: ads > 0.5 }); // (from the eye if the muzzle is blocked: fire)
+  projectiles.spawn(G.flies, shotFrom, shotDir, { owner: meCb, thin: adsEye > 0.5 }); // (from the eye if the muzzle is blocked: fire)
   if (G.flies === 'rocket') {
     // The back-blast: a burst of smoke out of the back of the tube.
     const back = hero.rifle.getObjectByName('back');
@@ -4271,7 +4314,7 @@ function rocketBlast(at, by = null) {
   const near = at.distanceTo(hero.root.position);
   effects.shake = Math.max(effects.shake, near < 25 ? 0.06 * (1 - near / 25) + 0.01 : 0);
   if (online && !by) { roundCm(at); online.send({ t: 'rocket', at: at.toArray() }); blastMarks.blast(at); return; }
-  blastMarks.blast(at); iceBlast(at);
+  blastMarks.blast(at);
   blastHurt(at, by, 'rocket');
 }
 
@@ -4294,6 +4337,7 @@ function startOnline(code) {
   history.replaceState(null, '', u);
   onlineEl.classList.remove('hidden');
   document.body.classList.add('online');
+  loadWorld(); // (the map, while waiting in the lobby)
   if (inLobby()) charSel.lobby({ link: roomLink(), text: 'Connecting…' });
   else setMode('play');
 }
@@ -4303,7 +4347,7 @@ function goOnline(code) {
   if (!SERVER) { cs.lobby({ link: '', text: 'Online play isn’t switched on yet: no multiplayer server.' }); return; }
   cs.lobby({ link: '', text: 'Connecting…' });
   if (mode === 'play') setMode('viewer'); // (from the pause menu: the screen covers the game)
-  if (!hero) { pendingRoom = code; return; } // (still loading: joins once loaded)
+  if (!hero) { pendingRoom = code; loadWorld(); return; } // (still loading: joins once loaded)
   startOnline(code);
 }
 const roomLink = () => {
@@ -4472,6 +4516,7 @@ function netMessage(m) {
         const from = m.from ? new THREE.Vector3(...m.from) : null;
         const lose = Math.max(0, vitals.hp - m.hp);
         if (lose > 0) hurt(lose, { why: m.why === 'grenade' || m.why === 'rocket' ? 'grenade' : m.why === 'fall' ? 'fall' : 'bullet', from, head: m.head, server: true });
+        if (lose > 0 && m.why === 'bullet' && remotes.get(m.by)?.lastGun === 'pistol') acidScreen();
         vitals.hp = m.hp;
       }
       break;
@@ -4485,6 +4530,7 @@ function netMessage(m) {
       sense.gunfire(from, 'r' + m.id);
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
+      r.lastGun = m.gun; // (for their hits on you: the slime gun's acid, acidScreen)
       if (G.flies) { // their rocket: seen flying here (their game sends the blast)
         projectiles.spawn(G.flies, from, dir, { visual: true });
         play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
@@ -4558,8 +4604,9 @@ function benchOffer() {
     <button data-b="start" class="primary">Start</button>`);
   benchEl.querySelector('[data-b="start"]').onclick = startBench;
 }
-function startBench() {
+async function startBench() {
   benchEl.classList.add('hidden');
+  await loadWorld();
   setMode('play');
   respawn();
   hero.root.position.set(SPAWN.x, 0, SPAWN.z);
@@ -4628,12 +4675,51 @@ function finishBench() {
   window.__benchReport = report;
 }
 
-function menuCovers() { return mode !== 'play' && !!charSel?.covers && charSel.isConnected && !charSel.classList.contains('hm-out'); } // (the home panel covers nothing: false)
+// The home screen: a plain grey backdrop (body.home-grey, styles.css), no character and no map behind the panel (and
+// so nothing drawn); Customize character shows the character (once it's loaded), on its grey stage (homeStage).
+const homeGrey = () => mode !== 'play' && !!charSel?.isConnected && !charSel.classList.contains('hm-out') && !(hero && charSel.classList.contains('hm-customizing')) && !document.getElementById('results');
+// The ammo arc (#ammoArc, ui/hud.js): small, at the top right corner of the gun in your hands on the screen (the
+// corner of its box seen from the camera), following it as it moves; kept on the screen.
+const ARC_AT = { dx: 6, dy: -4, edge: 24 }; // (px: nudged off the corner; kept this far in from the screen's edges)
+const _arcP = new THREE.Vector3(), ammoArcEl = document.getElementById('ammoArc');
+let arcX = -1, arcY = -1;
+// The gun's own box, in its space, from its vertices, once per model (some models' stored bounds are far too small).
+function gunBox(g) {
+  const inv = g.matrixWorld.clone().invert(), m = new THREE.Matrix4(), b = new THREE.Box3();
+  g.traverse((o) => {
+    const P = o.isMesh && !o.isSkinnedMesh && o.geometry.attributes.position;
+    if (!P || o.name.startsWith('glow')) return;
+    m.multiplyMatrices(inv, o.matrixWorld);
+    for (let i = 0; i < P.count; i++) b.expandByPoint(_arcP.fromBufferAttribute(P, i).applyMatrix4(m));
+  });
+  return b;
+}
+function placeAmmoArc() {
+  const g = hero.rifle;
+  if (!ammoArcEl || !g || hero.rifleGone) return;
+  camera.updateMatrixWorld(); g.updateWorldMatrix(true, true); // (this frame's, not the last drawn)
+  const box = g.userData.arcBox ??= gunBox(g);
+  if (box.isEmpty()) return;
+  let x = -Infinity, y = Infinity;
+  for (let i = 0; i < 8; i++) {
+    _arcP.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).applyMatrix4(g.matrixWorld).project(camera);
+    if (_arcP.z > 1) continue; // (behind the camera)
+    x = Math.max(x, (_arcP.x + 1) / 2 * innerWidth); y = Math.min(y, (1 - _arcP.y) / 2 * innerHeight);
+  }
+  if (!isFinite(x)) return;
+  x = THREE.MathUtils.clamp(x + ARC_AT.dx, ARC_AT.edge, innerWidth - ARC_AT.edge); y = THREE.MathUtils.clamp(y + ARC_AT.dy, ARC_AT.edge, innerHeight - ARC_AT.edge);
+  if (Math.abs(x - arcX) + Math.abs(y - arcY) < 0.5) return;
+  arcX = x; arcY = y;
+  ammoArcEl.style.left = x.toFixed(1) + 'px'; ammoArcEl.style.top = y.toFixed(1) + 'px';
+}
+function menuCovers() { return mode !== 'play' && ((!!charSel?.covers && charSel.isConnected && !charSel.classList.contains('hm-out')) || homeGrey()); }
 function frame() {
   const raw = clock.getDelta(), dt = Math.min(raw, 0.05);
   renderer.info.reset(); // (counted over the whole frame: the composer renders several passes)
   // Under a screen that covers the game (a solid backdrop: `covers`) it isn't drawn: it goes on, but the GPU rests.
   // (The home panel covers nothing: the game is drawn under it.)
+  const grey = homeGrey();
+  if (grey !== document.body.classList.contains('home-grey')) document.body.classList.toggle('home-grey', grey);
   if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
   if (bench?.running) benchFrame(raw * 1000);
@@ -4651,42 +4737,10 @@ let gunAnim = null;
 let stepAt = null, stepYaw = 0, crawlAcc = 0, stepGap = 0, stepCount = 0, stepKind = null; // (counted, for tests)
 const _stepDown = new THREE.Vector3(0, -1, 0), _stepP = new THREE.Vector3(), _footP = new THREE.Vector3();
 function surfaceAt(p) {
-  if (snowPeaks?.onSnow(p)) return 'snow';
   const fs = roomForest?.surfaceAt(p); if (fs) return fs; // (the forest: its grass, or leaves and needles)
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
   return 'tile';
-}
-// The ground's slope at `at` (its up), from the heights round it.
-const _gUp = new THREE.Vector3();
-function groundUp(at) {
-  const e = 0.3, h = (x, z) => solids.groundAt(x, z, at.y + 0.6);
-  const hx = h(at.x + e, at.z) - h(at.x - e, at.z), hz = h(at.x, at.z + e) - h(at.x, at.z - e);
-  if (Math.abs(hx) > 1.2 || Math.abs(hz) > 1.2) return null; // (an edge, not a slope)
-  return _gUp.set(-hx, 2 * e, -hz).normalize();
-}
-// Running in snow kicks a little of it up off the boots: a white puff, quick to settle.
-function snowKick(p, speed) {
-  for (let i = 0, n = speed > 5.8 ? 2 : 1; i < n; i++) {
-    effects.smoke.spawn({
-      pos: new THREE.Vector3(p.x + rand(-0.15, 0.15), p.y + 0.08, p.z + rand(-0.15, 0.15)), vel: new THREE.Vector3(rand(-0.5, 0.5), rand(0.4, 0.9), rand(-0.5, 0.5)),
-      drag: 2.2, gravity: 0.35, size: rand(0.12, 0.2), size1: rand(0.45, 0.7), grow: 0.4, life: rand(0.5, 0.8), frame0: 8, frame1: 50,
-      color: [0.93, 0.95, 0.98], color1: [0.96, 0.97, 1], alpha: 0.5, fadeIn: 0.05, fadeOut: 0.5, wind: 0.2, spin: rand(-0.6, 0.6),
-    });
-  }
-}
-// An icicle shot down has hit the ground at `at` (l: how long it was): it shatters, with a crash and a burst of
-// ice; anyone right under it is hurt a little (you, and offline the CPU soldiers).
-const ICICLE = { reach: 1.0, dmg: 6, per: 8 };
-function icicleLanded(at, l) {
-  play('iceBreak', { volume: 0.9, rate: rand(0.95, 1.1), pos: at, camera, wet: 0.25, echo: 0.2 });
-  gunFx.smoke.puffs(at.clone().setY(at.y + 0.1), { n: 6, size: 0.12, speed: 1.6, up: 0.6, life: 0.7, color: [0.9, 0.95, 1], alpha: 0.6, grow: 2 });
-  const dmg = ICICLE.dmg + l * ICICLE.per;
-  if (ctl && !ctl.dead && mode === 'play') {
-    const p = hero.root.position;
-    if (Math.hypot(p.x - at.x, p.z - at.z) < ICICLE.reach && p.y < at.y + 1.0 && p.y > at.y - 1.5) hurt(dmg, { why: 'ice', from: at });
-  }
-  if (!online) for (const e of enemies) { const p = e.root.position; if (!e.dead && Math.hypot(p.x - at.x, p.z - at.z) < ICICLE.reach && Math.abs(p.y - at.y) < 1.5) e.damage(dmg, at.clone(), null); }
 }
 // Running and sprinting kick up a little dust off the floor and the play mat where each foot comes down: a
 // few soft puffs, pale, low and gone in under a second (more and bigger on the sprint).
@@ -4743,15 +4797,13 @@ function updateSteps(dt) {
   play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: hollow ? 0.5 : 0.04, echo: hollow ? 0.3 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
   const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
   if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
-  if (kind !== 'sand' && kind !== 'snow' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed);
-  if (kind === 'snow' && speed > 3 && !ctl.prone) snowKick(p, speed);
+  if (kind !== 'sand' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed);
   // A print where the foot came down, if the boots picked something up (fx/footprints.js).
   if (!ctl.prone) {
     const fb = foot ? hero.bones.RightFoot : hero.bones.LeftFoot, at = fb ? fb.getWorldPosition(_footP) : _footP.copy(p);
     at.y = p.y;
     const dirt = bits ? 'dust' : effects.extras.scorchAt(at) ? 'scorch' : redSmoke.residueAt(at) ? 'red' : null;
-    if (kind === 'snow' && !dirt) { const up = groundUp(at); at.y += snowPeaks.snowDepth(at); footprints.print(at, stepYaw, foot, 'snow', 1, up); } // (a print in the snow, on top of it, along its slope)
-    else footprints.step(at, stepYaw, foot, dirt);
+    footprints.step(at, stepYaw, foot, dirt);
   }
   if (kind === 'sand' && speed > 4.5) {
     for (let i = 0; i < 2; i++) {
@@ -4793,35 +4845,6 @@ function soldierDetail() {
   }
 }
 
-// Round the snow mountains: their wind (louder higher up) and the zip-line's whirr, an icicle creaking now and
-// then near the cliff, and breath showing as a little mist in the cold, yours and the soldiers' near them.
-const BREATH = { every: [2.4, 3.6] };
-let creakIn = 6;
-const _brAt = new THREE.Vector3(), _brFwd = new THREE.Vector3();
-function mountainFeel(dt) {
-  const p = hero.root.position, zipV = ctl?.move?.kind === 'zip' ? Math.min(1, (ctl.move.v ?? 0) / 12) : 0;
-  mountainSound(mode === 'play' ? snowPeaks.windAt(camera.position) : 0, zipV);
-  const near = snowPeaks.nearIce(p);
-  if (near > 0 && (creakIn -= dt) < 0) {
-    creakIn = rand(5, 12);
-    const ic = snowPeaks.icicles.filter((c) => !c.down), c = ic[Math.floor(Math.random() * ic.length)];
-    if (c) play('creak', { volume: 0.25 + 0.5 * near, rate: rand(0.85, 1.15), pos: c.at, camera, wet: 0.3 });
-  }
-  const breathe = (who, head, facing) => {
-    if (!head || (who._breath = (who._breath ?? rand(...BREATH.every)) - dt) > 0) return;
-    who._breath = rand(...BREATH.every);
-    if (snowPeaks.windAt(who.root.position) < 0.2 && !snowPeaks.onSnow(who.root.position)) return;
-    head.getWorldPosition(_brAt); _brFwd.set(Math.sin(facing), 0, Math.cos(facing));
-    _brAt.addScaledVector(_brFwd, 0.15).y += 0.02;
-    for (let i = 0; i < 3; i++) effects.smoke.spawn({
-      pos: _brAt.clone(), vel: _brFwd.clone().multiplyScalar(rand(0.4, 0.7)).add(new THREE.Vector3(0, rand(0.05, 0.15), 0)),
-      drag: 2.5, gravity: -0.05, size: rand(0.04, 0.07), size1: rand(0.22, 0.32), grow: 0.6, life: rand(0.9, 1.3), frame0: 8, frame1: 50,
-      color: [0.94, 0.96, 1], color1: [0.97, 0.98, 1], alpha: 0.32, fadeIn: 0.1, fadeOut: 0.7, wind: 0.15, spin: rand(-0.5, 0.5),
-    });
-  };
-  if (ctl && !ctl.dead && mode === 'play') breathe(hero, hero.bones.Head, hero.root.rotation.y);
-  for (const e of enemies) if (!e.dead && e.root.visible && e.root.position.distanceTo(camera.position) < 30) breathe(e, e.c?.bones?.Head, e.root.rotation.y);
-}
 
 const _skyAt = new THREE.Vector3(), _skyV = new THREE.Vector3();
 const enemyView = { pos: null, alive: true, crouched: false, prone: false, moving: false };
@@ -4846,8 +4869,6 @@ function tick(dt, render = true) {
     gearDrops?.spin(dt, camera); // (the guns on the ground turning and glowing)
     decor?.update(dt, camera, renderer);
     if (scenery) { camera.updateMatrixWorld(); scenery.update(camera); } // (before it's drawn: which copies, near or far)
-    snowPeaks?.update(dt, renderer);
-    if (snowPeaks && hero) mountainFeel(dt);
     if (roomForest) {
       roomForest.update(dt);
       // Its birds and rustling leaves (as far in among the trees as the camera is), and the grass brushing
@@ -4930,6 +4951,7 @@ function tick(dt, render = true) {
   }
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
   flashLights.update(dt, camera.position); // (the CPU soldiers' muzzle flashes share a few lights)
+  if (render && mode === 'play' && hero) placeAmmoArc();
   if (!render) return;
   if (composer) composer.render();
   else renderer.render(scene, camera);
@@ -4961,4 +4983,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { projectiles, get snowPeaks() { return snowPeaks; }, iceShot, iceBlast, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { projectiles, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

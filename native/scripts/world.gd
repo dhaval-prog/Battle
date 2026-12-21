@@ -15,6 +15,14 @@ const FAR_PAD := 1.6 # a kind's own hand-over distance (the web game's impostors
 
 var meta: Dictionary = {}
 var spawns: Array[Vector3] = []
+var sun: DirectionalLight3D
+
+# The rides and the crate spots read from the web game (tools/export-rides.cjs): null if not exported.
+static var _rides = null
+static func rides():
+	if _rides == null and FileAccess.file_exists("res://assets/world/rides.json"):
+		_rides = JSON.parse_string(FileAccess.get_file_as_string("res://assets/world/rides.json"))
+	return _rides
 
 func build(mobile: bool) -> void:
 	meta = JSON.parse_string(FileAccess.get_file_as_string(DIR + "meta.json"))
@@ -44,16 +52,20 @@ func _light(mobile: bool) -> void:
 	# (its studio reflections light everything from all round, about as much as a white sky would: most of the
 	# shadowed sides' light)
 	var hemi_c := _col(h.sky).lerp(_col(h.ground), 0.4) if h else Color(0.8, 0.8, 0.85)
-	env.ambient_light_color = Color(0.92, 0.9, 0.88).lerp(hemi_c, 0.35)
+	env.ambient_light_color = Color(0.9, 0.92, 0.95).lerp(hemi_c, 0.35)
+	env.adjustment_enabled = true # (a little less saturation: leaves and ferns came out neon)
+	env.adjustment_saturation = 0.92
 	env.ambient_light_energy = (h.intensity if h else 1.0) / PI + float(meta.get("environment", 0.7)) * 0.8
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = float(meta.get("exposure", 0.95))
+	env.tonemap_exposure = float(meta.get("exposure", 0.95)) * 0.85
 	env.tonemap_white = 6.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	var sun := DirectionalLight3D.new()
-	sun.light_color = _col(meta.sun.color)
+	sun = DirectionalLight3D.new()
+	# The web game's sun is a warm orange that its toon shading and colour grade tone down; drawn plainly here it
+	# turned everything yellow, so it is mostly white with a touch of warmth.
+	sun.light_color = _col(meta.sun.color).lerp(Color(1, 0.98, 0.95), 0.65)
 	sun.light_energy = float(meta.sun.intensity) / PI
 	var d := _v(meta.sun.dir).normalized()
 	sun.look_at_from_position(d * 10.0, Vector3.ZERO, Vector3.UP if absf(d.y) < 0.99 else Vector3.FORWARD)

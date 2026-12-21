@@ -5,7 +5,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #1d2b1f; fon
    at least the large viewport's height (main.js viewSize). */
 #game { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; height: max(100%, 100lvh); }
 .hidden { display: none !important; }
-#loading { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font-size: 20px; background: #1d2b1f; letter-spacing: .05em; }
+#loading { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font-size: 20px; background: #6e7175; letter-spacing: .05em; }
+/* The home screen: a plain grey backdrop behind the panel, no character and no map (main.js homeGrey). */
+body.home-grey::before { content: ''; position: fixed; inset: 0; z-index: 20; background: #6e7175; pointer-events: none; }
 #panel { position: fixed; left: 16px; top: 16px; padding: 14px; border-radius: 12px; background: rgba(15, 20, 15, .72); color: #eee; display: flex; flex-direction: column; gap: 10px; backdrop-filter: blur(6px); }
 #panel .title { font-weight: 700; letter-spacing: .12em; font-size: 13px; color: #d9c98f; }
 #panel .row { display: flex; gap: 8px; }
@@ -553,18 +555,6 @@ body.touch #inv .slot .key { display: none; }
 #inv .slot.dry:not(.gun) { opacity: .45; }
 #inv .slot.gone { opacity: .3; pointer-events: none; }
 #inv .slot.gone .n { visibility: hidden; }
-/* The jetpack in the slot of the gun it replaced: its picture and a fuel bar along the bottom. */
-#inv .slot .jet-art, #inv .slot .jfuel { display: none; }
-#inv .slot.jet { opacity: 1; pointer-events: auto; --rar: #2fb5a9; }
-#inv .slot.jet .art, #inv .slot.jet .n, #inv .slot.jet .key { visibility: hidden; }
-#inv .slot.jet { border-color: transparent; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
-#inv .slot.jet .jet-art { display: block; position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; object-fit: contain; transform: translate(-50%, -50%); filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); pointer-events: none; }
-/* The fuel: the slot's border, going round from the top middle; it shrinks back as the fuel is used. */
-#inv .slot.jet .jfuel { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-#inv .slot .jfuel path { fill: none; stroke-width: 2.5px; stroke-linecap: round; }
-#inv .slot .jfuel .track { stroke: rgba(255,255,255,.16); }
-#inv .slot .jfuel .fuel { stroke: #f2a33a; stroke-dasharray: 100 100; stroke-dashoffset: 0; filter: drop-shadow(0 0 2px rgba(242,163,58,.7)); transition: stroke-dashoffset .08s linear; }
-#inv .slot.jet.jlow .jfuel .fuel { stroke: #e53935; filter: drop-shadow(0 0 2px rgba(229,57,53,.8)); }
 #inv .slot.tapped { animation: slotTap .18s ease-out; }
 @keyframes slotTap { 50% { transform: translateY(-2px) scale(.92); } }
 #inv .slot.nade { cursor: pointer; } /* (a tap switches frag <-> Red Smoke) */
@@ -710,7 +700,8 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 
 /* The bullet curve beside the crosshair, neon: rounded cyan bars with a pale core and a soft glow,
    bright at the first rounds and fading toward the last, with a few sparks off the bright end. */
-#ammoArc { --r: min(8.3vw, 16vh); --c: #35dcff; filter: drop-shadow(0 0 1.5px var(--c)) drop-shadow(0 0 5px rgba(30,190,255,.75)); }
+/* (small, at the top right corner of the gun: main.js placeAmmoArc sets left/top; turned to sweep up over it) */
+#ammoArc { --r: min(3.2vw, 6.2vh); transform: translate(-50%, -50%) scaleY(-1); --c: #35dcff; filter: drop-shadow(0 0 1.5px var(--c)) drop-shadow(0 0 5px rgba(30,190,255,.75)); }
 #ammoArc .ticks line { stroke: var(--c); stroke-linecap: round; opacity: calc(var(--f) * .16); }
 #ammoArc .ticks line.on { stroke: #aef4ff; opacity: var(--f); }
 #ammoArc.low { --c: #ffc93a; } #ammoArc.low .ticks line.on { stroke: #ffe9a6; }
@@ -728,7 +719,7 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 #pickBtn:active { background: rgba(60,70,84,.75); }
 #pickBtn .pk-ico { width: 38px; height: 38px; border-radius: 10px; background: rgba(255,255,255,.12); display: grid; place-items: center; }
 #pickBtn .pk-ico svg { width: 26px; height: 26px; display: none; }
-#pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor, #pickBtn .pk-ico[data-kind="jetpack"] .i-jetpack, #pickBtn .pk-ico[data-kind="gun"] .i-gun, #pickBtn .pk-ico[data-kind="grenade"] .i-grenade, #pickBtn .pk-ico[data-kind="bandage"] .i-bandage, #pickBtn .pk-ico[data-kind="scope"] .i-scope { display: block; }
+#pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor, #pickBtn .pk-ico[data-kind="gun"] .i-gun, #pickBtn .pk-ico[data-kind="grenade"] .i-grenade, #pickBtn .pk-ico[data-kind="bandage"] .i-bandage, #pickBtn .pk-ico[data-kind="scope"] .i-scope { display: block; }
 #pickBtn .pk-txt { display: flex; flex-direction: column; align-items: flex-start; }
 #pickBtn .pk-txt b { font-weight: 600; font-size: 14px; }
 #pickBtn .pk-txt small { font-size: 11px; opacity: .75; letter-spacing: .04em; text-transform: uppercase; }
@@ -743,15 +734,6 @@ body.ads #pickBtn { display: none; }
 #skyAlt.hidden { display: none; }
 #skyAlt b { font-size: 17px; }
 body.sky #actions .act:not(.eye), body.sky #inv, body.sky #crosshair, body.sky #ammoArc, body.sky #pickBtn, body.sky #ammoHud, body.sky #grenadeTimer, body.sky #healBar { display: none !important; }
-/* The jetpack button: only while one is worn (body.has-jet); a ring round it shows the fuel. */
-body:not(.has-jet) .act.jet { display: none !important; }
-#layoutEditor .stage .act.jet { display: grid !important; }
-.act.jet .jet-img { width: 70%; height: 70%; object-fit: contain; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
-.act.jet .ring { opacity: 1; }
-.act.jet .ring .track { stroke: rgba(255,255,255,.18); stroke-dashoffset: 0; }
-.act.jet .ring .fuel { stroke: #f2a33a; stroke-dashoffset: 0; transition: stroke-dashoffset .08s linear; }
-.act.jet.low .ring .fuel { stroke: #e53935; }
-.act.jet.burn { box-shadow: 0 0 14px rgba(255,170,60,.75), 0 2px 8px rgba(0,0,0,.45); }
 /* Held long enough to flick up (main.js FLICK): the slot lifts, ready to drop what's in it. */
 #inv .slot.lift { transform: translateY(-6px) scale(1.06); box-shadow: 0 0 0 2px #fff, 0 6px 14px rgba(0, 0, 0, 0.35); transition: transform 0.12s ease-out; }
 /* Online match: time left, players in the room, your kills. Placed by the button layout (ui/layout.js 'match': by
@@ -898,3 +880,13 @@ body.outzone::after { content: ''; position: fixed; inset: 0; z-index: 3; pointe
 #results .rs-new { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 6px; justify-content: center; color: #eee; }
 #results .rs-new span { width: 100%; font-size: 12px; opacity: .8; }
 #results .rs-new i { font-style: normal; background: #2b3550; border-radius: 6px; padding: 2px 7px; font-size: 12px; }
+
+/* Hit by a slime gun (main.js acidScreen): green acid over the screen's edges, running down in drips, fading. */
+#acidHit { position: fixed; inset: 0; z-index: 25; pointer-events: none; overflow: hidden; animation: acidFade 2.1s ease-in forwards;
+  background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 48%, rgba(110,230,20,.45) 75%, rgba(70,190,10,.8) 100%); }
+#acidHit i { position: absolute; top: 1vh; width: var(--w); height: calc(var(--w) * 2.4); border-radius: 50% 50% 50% 50% / 30% 30% 70% 70%;
+  background: linear-gradient(#b8ff4a, #5fd616 60%, #3a9e08); box-shadow: 0 0 10px rgba(140,255,40,.7), inset -2px -3px 0 rgba(0,0,0,.18);
+  animation: acidDrip 1.9s cubic-bezier(.5,0,.8,.6) forwards; }
+#acidHit i::before { content: ''; position: absolute; left: 30%; bottom: 100%; width: 40%; height: var(--fall); background: linear-gradient(transparent, #6fe01e); border-radius: 4px; }
+@keyframes acidDrip { from { transform: translateY(0); } to { transform: translateY(var(--fall)); } }
+@keyframes acidFade { 0% { opacity: 1; } 55% { opacity: .9; } 100% { opacity: 0; } }

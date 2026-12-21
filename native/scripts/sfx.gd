@@ -15,6 +15,15 @@ func _ready() -> void:
 	clips.step = _shot(0.05, 300.0, 0.18)
 	clips.reload = _clicks()
 	clips.hurt = _tone(0.12, 180.0, 0.5)
+	clips.shotgun = _shot(0.45, 700.0, 0.75)
+	clips.sniper = _shot(0.6, 1100.0, 0.8)
+	clips.rocket = _shot(0.5, 260.0, 0.6)
+	clips.laser = _zap()
+	clips.boom = _boom()
+	clips.pick = _tone(0.08, 1250.0, 0.3)
+	clips.hiss = _hiss()
+	clips.inject = _tone(0.25, 520.0, 0.3)
+	clips.throw = _shot(0.08, 220.0, 0.25)
 
 func _wav(data: PackedFloat32Array) -> AudioStreamWAV:
 	var w := AudioStreamWAV.new()
@@ -47,6 +56,44 @@ func _tone(len_s: float, f: float, vol: float) -> AudioStreamWAV:
 	for i in n:
 		var t := float(i) / RATE
 		d[i] = sin(TAU * f * t) * exp(-t * 40.0) * vol
+	return _wav(d)
+
+# The energy cannon's bolt: a falling buzz.
+func _zap() -> AudioStreamWAV:
+	var n := int(0.12 * RATE)
+	var d := PackedFloat32Array()
+	d.resize(n)
+	var ph := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		ph += TAU * (1400.0 - t * 7000.0) / RATE
+		d[i] = (signf(sin(ph)) * 0.25 + randf_range(-0.1, 0.1)) * exp(-t * 22.0)
+	return _wav(d)
+
+# An explosion: a long rumble of low noise and a deep thump.
+func _boom() -> AudioStreamWAV:
+	var n := int(1.6 * RATE)
+	var d := PackedFloat32Array()
+	d.resize(n)
+	var lp := 0.0
+	var k := 1.0 - exp(-TAU * 180.0 / RATE)
+	for i in n:
+		var t := float(i) / RATE
+		lp += (randf_range(-1, 1) - lp) * k
+		d[i] = (lp * 3.5 * exp(-t * 2.6) + sin(TAU * (48.0 - t * 12.0) * t) * exp(-t * 5.0)) * 0.8
+	return _wav(d)
+
+# Red Smoke pouring out: a steady hiss, fading.
+func _hiss() -> AudioStreamWAV:
+	var n := int(2.0 * RATE)
+	var d := PackedFloat32Array()
+	d.resize(n)
+	var hp := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var x := randf_range(-1, 1)
+		hp = x - hp * 0.2
+		d[i] = hp * 0.18 * minf(1.0, t * 8.0) * (1.0 - t / 2.0)
 	return _wav(d)
 
 func _clicks() -> AudioStreamWAV:

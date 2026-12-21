@@ -156,9 +156,9 @@ export function createHud() {
 
       // Inventory: the gun in the hands is picked out; a gun's count is all its rounds (magazine and carried).
       if (inv && s.inv) {
-        // The two weapon slots: either gun (or the jetpack) in each.
+        // The two weapon slots: either gun in each.
         for (let i = 0; i < 2; i++) {
-          const el = slots[i], g = s.inv.slots[i], gun = GUN_AMMO[g] !== undefined, jet = g === 'jet';
+          const el = slots[i], g = s.inv.slots[i], gun = GUN_AMMO[g] !== undefined;
           if (el.dataset.gun !== (gun ? g : '')) { el.dataset.gun = gun ? g : ''; el.dataset.rar = RAR[g] ?? 'common'; }
           const a = gun ? v.ammo('s' + i, g) : null;
           text(`[data-ammo="${i}"]`, a ? String(a.mag + a.reserve) : '');
@@ -167,9 +167,6 @@ export function createHud() {
           const o = gun ? s.inv.optics?.[i] ?? 0 : 0;
           if (el.dataset.optic !== String(o)) { el.dataset.optic = String(o); const b = el.querySelector('.optic'); if (b) b.textContent = o ? `${o}×` : ''; }
           el.classList.toggle('gone', !g);
-          // The jetpack in this slot: its picture and fuel.
-          el.classList.toggle('jet', jet);
-          if (jet) { el.querySelector('.jfuel .fuel').style.strokeDashoffset = (100 - s.inv.fuel * 100).toFixed(1); el.classList.toggle('jlow', s.inv.fuel < 0.25); }
           el.classList.toggle('dry', !!a && a.mag + a.reserve === 0);
           el.classList.toggle('low', !!a && 's' + i === v.key && v.mag > 0 && v.mag <= v.magSize * 0.3);
         }

@@ -29,7 +29,6 @@ export function customize(el, { look, stars = 0, slots = [null, null, null], onL
     <div class="hm-cbody">
       <div class="hm-cpane" data-pane="presets">
         <div class="hm-cpart"><span>My looks</span><div class="hm-slots">${[0, 1, 2].map((i) => `<div class="hm-slot" data-slot="${i}"><b>Look ${i + 1}</b><small></small><button type="button" data-load="${i}">Wear</button><button type="button" data-save="${i}">Save</button></div>`).join('')}</div></div>
-        <p class="hm-stars">★ <b>${stars}</b> stars: win rounds (1★) and matches (3★) to unlock more.</p>
       </div>
       ${TABS.map((t) => `<div class="hm-cpane" data-pane="${t.key}" hidden>${FIELDS.filter((f) => f.tab === t.key).map(row).join('')}</div>`).join('')}
     </div>

@@ -1,6 +1,6 @@
 import './home.css';
 import { qrSvg } from './qr.js';
-import { MATCH_TYPES, typeName } from './characters.js';
+import { MATCH_TYPES, typeName, CHARACTERS, charName } from './characters.js';
 import { customize } from './customize.js';
 import { IN_APP } from '../net/config.js';
 // The home screen: the game's own 3D view with a panel at the top left (the character and the way into a match).
@@ -46,14 +46,16 @@ const APP_HINT = {
   macZip: 'Or download the zip',
 };
 
-export function showHome({ look = null, stars = 0, slots = null, mode = 'time', onLook, onSlots, onCustomize, onDeploy, onOnline, onJoin, onReady, onMode, onScan, onInvite, onLeave } = {}) {
-  const key = () => 'cyborg';
+export function showHome({ character = 'cyborg', onCharacter, look = null, stars = 0, slots = null, mode = 'time', onLook, onSlots, onCustomize, onDeploy, onOnline, onJoin, onReady, onMode, onScan, onInvite, onLeave } = {}) {
+  let pick = character;
+  const key = () => pick;
   const el = document.createElement('div');
   el.id = 'home';
   el.covers = false;
   el.innerHTML = `
+    <div class="hm-chars" role="radiogroup" aria-label="Character">${CHARACTERS.map((c) => `<button type="button" role="radio" data-char="${c.key}" aria-checked="${c.key === character}"${c.key === character ? ' class="on"' : ''}><b>${c.name}</b><small>${c.look}</small></button>`).join('')}</div>
     <div class="hm-pick">
-      <button type="button" class="hm-sel" aria-expanded="false"><span class="hm-sl">Customize character</span><b>Cyborg</b><i>▾</i></button>
+      <button type="button" class="hm-sel" aria-expanded="false"><span class="hm-sl">Customize character</span><b>${charName(character)}</b><i>▾</i></button>
       <div class="hm-list hm-cust" hidden></div>
     </div>
     <div class="hm-btns">
@@ -94,6 +96,14 @@ export function showHome({ look = null, stars = 0, slots = null, mode = 'time', 
     onCustomize?.(show); // (the game's camera comes round to the front of the character)
   };
   sel.addEventListener('click', () => openList(list.hidden));
+  // The character: the Cyborg or the Cyborg Boy (onCharacter: the game changes the player's body).
+  el.querySelectorAll('[data-char]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.char === pick) return;
+    pick = b.dataset.char;
+    el.querySelectorAll('[data-char]').forEach((x) => { const on = x.dataset.char === pick; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+    sel.querySelector('b').textContent = charName(pick);
+    onCharacter?.(pick);
+  }));
   el.customizer = customize(list, { look, stars, slots, onLook, onSlots });
   list.querySelector('[data-c="done"]').addEventListener('click', () => openList(false));
 

@@ -1,4 +1,4 @@
-# A character's body: the cyborg model playing the soldier's animations (the same Mixamo skeleton, as in the web
+# A character's body: the Cyborg, Sayan or Nini model playing the soldier's animations (the same Mixamo skeleton, as in the web
 # game), a gun in the right hand, and which clip plays for how it moves. Used by the player and the bots.
 class_name Body
 extends Node3D
@@ -19,8 +19,10 @@ var guns := {}
 var muzzle := Node3D.new()
 var current := ""
 
-func setup(lite: bool) -> void:
-	model = load("res://assets/models/cyborg%s.glb" % ("-lite" if lite else "")).instantiate()
+# who: "cyborg", "sayan" or "nini" (the web game's BODIES; the same Mixamo skeleton, so the same clips and hold).
+func setup(lite: bool, who := "cyborg") -> void:
+	if not who in Settings.CHARACTERS: who = "cyborg"
+	model = load("res://assets/models/%s%s.glb" % [who, "-lite" if lite else ""]).instantiate()
 	model.rotation.y = PI # (the model faces +z; the body's front is -z)
 	add_child(model)
 	skel = model.find_children("*", "Skeleton3D", true, false)[0]
@@ -32,54 +34,87 @@ func setup(lite: bool) -> void:
 	gun_slot = BoneAttachment3D.new()
 	gun_slot.bone_name = "mixamorig1RightHand"
 	skel.add_child(gun_slot)
-	for g in ["tommy", "pistol"]:
-		var s: Node3D = load("res://assets/models/%s.glb" % g).instantiate()
-		var named := s.find_child(g, true, false) as Node3D
-		if named: named.transform = Transform3D.IDENTITY # (the web game holds this node itself, at scale 1)
-		var holder := Node3D.new()
-		holder.transform = Transform3D(Basis(GRIP_ROT).scaled(Vector3.ONE * GRIP_SCALE), GRIP_POS)
-		holder.add_child(s)
-		holder.visible = false
-		gun_slot.add_child(holder)
-		guns[g] = holder
 	play("idle_aiming")
 
-# The soldier's clips, their tracks pointed at this model's skeleton (made once, shared by every body).
+# Files of clips for the same skeleton, beside the soldier's own: the drop (skydive, skydive_2), the dive roll,
+# lying down, climbing and hanging (as the web game's public/models).
+const CLIP_FILES := ["skydive", "roll", "prone", "climb", "hang", "jump", "zip"]
+# Clips played once (the rest loop).
+const ONCE := ["reloading", "hit_reaction", "toss_grenade", "crouch_reload", "dive_roll", "roll", "crouch_to_prone", "prone_reloading", "throw_grenade", "wall_climb", "hang_push", "run_jump", "prone_to_crouch", "prone_firing_rifle", "prone_firing_rifle_2"]
+
+# Every clip, its tracks pointed at this model's skeleton (made once, shared by every body).
 func _library(skel_path: NodePath) -> AnimationLibrary:
 	if _lib: return _lib
-	var src: Node = load(SOLDIER).instantiate()
-	var ap: AnimationPlayer = src.find_children("*", "AnimationPlayer", true, false)[0]
-	var from := String(src.get_path_to(src.find_children("*", "Skeleton3D", true, false)[0]))
 	_lib = AnimationLibrary.new()
+	_add_clips(SOLDIER, skel_path)
+	for f in CLIP_FILES: _add_clips("res://assets/models/%s.glb" % f, skel_path)
+	return _lib
+
+func _add_clips(file: String, skel_path: NodePath) -> void:
+	var src: Node = load(file).instantiate()
+	var aps := src.find_children("*", "AnimationPlayer", true, false)
+	if aps.is_empty():
+		src.free()
+		return
+	var ap: AnimationPlayer = aps[0]
 	for n in ap.get_animation_list():
+		if _lib.has_animation(n): continue
 		var a: Animation = ap.get_animation(n).duplicate(true)
 		for t in range(a.get_track_count() - 1, -1, -1):
 			var p := String(a.track_get_path(t))
-			var bone := p.get_slice(":", 1)
+			# "Skeleton3D:bone" (a skinned file) or ".../bone" (a file of clips alone, its bones plain nodes).
+			var bone := p.get_slice(":", 1) if ":" in p else p.get_file()
+			if not bone.begins_with("mixamorig"):
+				a.remove_track(t)
+				continue
 			# Only the hips move the body up and down; their sideways and forward drift is dropped (in place).
 			a.track_set_path(t, NodePath(String(skel_path) + ":" + bone))
-			if a.track_get_type(t) == Animation.TYPE_POSITION_3D and bone != "mixamorig1Hips":
+			if a.track_get_type(t) == Animation.TYPE_SCALE_3D or (a.track_get_type(t) == Animation.TYPE_POSITION_3D and bone != "mixamorig1Hips"):
 				a.remove_track(t)
-		a.loop_mode = Animation.LOOP_NONE if (n.begins_with("death") or n.begins_with("jump") or n == "reloading" or n == "hit_reaction" or n == "toss_grenade" or n == "crouch_reload") else Animation.LOOP_LINEAR
+			elif a.track_get_type(t) == Animation.TYPE_POSITION_3D and a.track_get_key_count(t) > 0:
+				# (as the web game: the hips kept over the spot, x and z at their first key; the game moves the body)
+				var v0: Vector3 = a.track_get_key_value(t, 0)
+				for k in a.track_get_key_count(t):
+					var v: Vector3 = a.track_get_key_value(t, k)
+					a.track_set_key_value(t, k, Vector3(v0.x, v.y, v0.z))
+		a.loop_mode = Animation.LOOP_NONE if (n.begins_with("death") or n.begins_with("jump") or n in ONCE) else Animation.LOOP_LINEAR
 		_lib.add_animation(n, a)
 	src.free()
-	return _lib
 
+# The gun in the right hand ("" for none), its model made the first time it's held.
 func hold(gun: String) -> void:
+	if gun != "" and not gun in guns:
+		var holder := Node3D.new()
+		holder.transform = Transform3D(Basis(GRIP_ROT).scaled(Vector3.ONE * GRIP_SCALE), GRIP_POS)
+		holder.add_child(Guns.make(gun))
+		holder.visible = false
+		gun_slot.add_child(holder)
+		guns[gun] = holder
 	for g in guns: guns[g].visible = g == gun
-	var m: Node3D = guns[gun]
 	if muzzle.get_parent(): muzzle.get_parent().remove_child(muzzle)
+	if gun == "":
+		gun_slot.add_child(muzzle) # (empty-handed: shots, none, would leave from the hand)
+		muzzle.position = Vector3.ZERO
+		return
+	var m: Node3D = guns[gun]
 	m.add_child(muzzle)
-	# The barrel's end: the gun's front (+z) edge, a little above its middle.
+	# The barrel's end: the model's own mark if it has one, else its front (+z) edge, a little above its middle.
+	var mark := m.find_child("muzzle", true, false) as Node3D
+	if mark:
+		muzzle.transform = _chain(mark, m)
+		return
 	var mi := m.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
 	var bb := mi.get_aabb()
 	var front := Vector3(bb.get_center().x, bb.position.y + bb.size.y * 0.72, bb.end.z)
+	muzzle.position = _chain(mi, m) * front
+
+# The transform from `n`'s space to `up`'s (an ancestor).
+static func _chain(n: Node, up: Node) -> Transform3D:
 	var t := Transform3D.IDENTITY
-	var n: Node = mi
-	while n != m:
+	while n != up:
 		t = (n as Node3D).transform * t
 		n = n.get_parent()
-	muzzle.position = t * front
+	return t
 
 func play(n: String, blend := -1.0, speed := 1.0) -> void:
 	if n == current and anim.is_playing(): 

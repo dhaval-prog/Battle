@@ -59,7 +59,7 @@ const OUT = path.join(__dirname, '..', 'assets', 'world');
       if (o.isMesh && [].concat(o.material).some((m) => m?.side === THREE.BackSide)) return hide(o);
       // Glows and light pools drawn by adding light (additive blending): glTF has no such blend, so each would land
       // as a solid coloured sheet (the yellow patch on the floor).
-      // The web player's own gear left standing where it starts (its guns, sight, jetpack): the native game has its own.
+      // The web player's own gear left standing where it starts (its guns and sight): the native game has its own.
       if (o.isMesh && heroAt) { o.geometry.computeBoundingSphere(); const c = o.geometry.boundingSphere.center.clone().applyMatrix4(o.matrixWorld); if (o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis() < 2.5 && c.distanceTo(heroAt) < 3) { log('gear left out', o.name || o.parent?.name || '-'); return hide(o); } }
       if (o.isMesh && [].concat(o.material).some((m) => m?.blending === THREE.AdditiveBlending)) { log('glow left out', o.name || o.parent?.name || '-'); return hide(o); }
     });

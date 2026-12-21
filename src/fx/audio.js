@@ -834,30 +834,6 @@ function rack(d, sr, fwd) {
   }
 }
 
-// The jetpack's roar: filtered noise, looped, its loudness following the thrust (0-1). Quiet until called.
-let jet = null;
-export function jetSound(level) {
-  if (!ctx || ctx.state !== 'running') return;
-  if (!jet) {
-    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
-    let b = 0;
-    for (let i = 0; i < n; i++) { b = b * 0.82 + (Math.random() * 2 - 1) * 0.18; d[i] = b; } // (a rumble, not a hiss)
-    const src = ctx.createBufferSource();
-    src.buffer = buf; src.loop = true;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = 900; lp.Q.value = 0.7;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    src.connect(lp).connect(gain).connect(master);
-    gain.connect(reverbIn);
-    src.start();
-    jet = { gain, lp };
-  }
-  const t = ctx.currentTime;
-  jet.gain.gain.setTargetAtTime(level * 0.55, t, 0.05);
-  jet.lp.frequency.setTargetAtTime(500 + level * 900, t, 0.08);
-}
-
 // A smoke grenade pouring out (fx/redSmoke.js): a loud hiss that settles, sputters and dies away over `dur`
 // seconds; quieter and duller the further it is from the camera.
 export function smokeHiss(pos, camera, dur) {
@@ -911,33 +887,6 @@ export function skySound(engine, wind) {
   sky.eg.gain.setTargetAtTime(engine * 0.5, t, 0.3);
   sky.wg.gain.setTargetAtTime(wind * 0.45, t, 0.15);
   sky.bp.frequency.setTargetAtTime(400 + wind * 1400, t, 0.2);
-}
-
-// The wind round the snow mountains (level 0-1: near them, more the higher you are): low noise through a slowly
-// wandering band-pass, gusting; and the zip-line's whirr (speed 0-1: the trolley's wheels on the cable).
-let mtn = null;
-export function mountainSound(wind, zip = 0) {
-  if (!ctx || ctx.state !== 'running') return;
-  if (!mtn) {
-    if (!wind && !zip) return;
-    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
-    const src = () => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(0, Math.random() * 2); return s; };
-    const wg = ctx.createGain(); wg.gain.value = 0;
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 420; bp.Q.value = 0.9;
-    src().connect(bp).connect(wg).connect(master);
-    const zg = ctx.createGain(); zg.gain.value = 0;
-    const zb = ctx.createBiquadFilter(); zb.type = 'bandpass'; zb.frequency.value = 1500; zb.Q.value = 3;
-    src().connect(zb).connect(zg).connect(master);
-    const hum = ctx.createOscillator(); hum.type = 'sawtooth'; hum.frequency.value = 120; const hg = ctx.createGain(); hg.gain.value = 0.25; hum.connect(hg).connect(zb); hum.start();
-    mtn = { wg, bp, zg, zb, hum, t: 0 };
-  }
-  const t = ctx.currentTime, gust = 0.75 + 0.25 * Math.sin(t * 0.7) * Math.sin(t * 0.23 + 1);
-  mtn.wg.gain.setTargetAtTime(wind * 0.22 * gust, t, 0.4);
-  mtn.bp.frequency.setTargetAtTime(300 + wind * 500 * gust, t, 0.5);
-  mtn.zg.gain.setTargetAtTime(zip * 0.18, t, 0.08);
-  mtn.zb.frequency.setTargetAtTime(900 + zip * 1600, t, 0.1);
-  mtn.hum.frequency.setTargetAtTime(80 + zip * 160, t, 0.1);
 }
 
 // The forest in the room's front corner (world/roomForest.js): leaves rustling in the wind (a soft, airy hiss that
