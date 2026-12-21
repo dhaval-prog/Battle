@@ -3807,8 +3807,14 @@ const headAt = new THREE.Vector3(); // the camera's pivot by the head, before a 
 // the head: clearPts) are posed each frame, and any in front of the eye within CLEAR.angle of the line of sight
 // pushes the eye away from it, up and out, just as far as clears it (at most CLEAR.max). Eased, so the view
 // doesn't jump. Returns the offset.
-const CLEAR = { angle: Math.tan(THREE.MathUtils.degToRad(20)), max: 0.45, ease: 12, n: 600 };
-const clearPush = new THREE.Vector3(), _cp = new THREE.Vector3(), _cq = new THREE.Vector3(), _cr = new THREE.Vector3();
+// Through a sight (the eye on the gun's sight line, not pulled back), a broad body (Crimson's jacket) can put the
+// shoulder a few cm in front of the eye, filling the view: the eye first slides forward along the line of sight
+// past it (at most CLEAR.slide m; on the line, so the sight stays centred; at once, eased back), and only what's
+// left pushes it out. Anything still right against the eye (CLEAR.touch m: sprinting with the sight up) hides the
+// body, the gun kept, for CLEAR.hide s (rather than a view of the inside of the jacket).
+const CLEAR = { angle: Math.tan(THREE.MathUtils.degToRad(20)), max: 0.45, ease: 12, n: 600, slide: 0.1, near: 0.008, back: 8, touch: 0.05, hide: 0.3 };
+const clearPush = new THREE.Vector3(), _cp = new THREE.Vector3(), _cq = new THREE.Vector3(), _cr = new THREE.Vector3(), _cs = new THREE.Vector3();
+let clearSlide = 0, clearHide = 0;
 let clearPts = null; // { mesh, idx }
 function clearPoints() {
   const { body } = characterMeshes(hero.model);
@@ -3824,8 +3830,9 @@ function clearPoints() {
   const step = Math.max(1, Math.floor(all.length / CLEAR.n));
   return { mesh: body, idx: all.filter((_, k) => k % step === 0) };
 }
-function clearView(eye, w) {
+function clearView(eye, w, slide = 0) {
   const want = _cr.set(0, 0, 0);
+  if (!(w > 0) || !(slide > 0)) clearSlide = 0; // (a scope, or no sight line to slide along)
   if (w > 0) {
     clearPts ??= clearPoints();
     const { mesh, idx } = clearPts;
@@ -3833,13 +3840,27 @@ function clearView(eye, w) {
       // The points this frame (world), then a few rounds of: the worst one, pushed clear.
       const pts = clearView.pts ??= [];
       for (let k = 0; k < idx.length; k++) pts[k] = mesh.getVertexPosition(idx[k], pts[k] ?? new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
+      // Through a sight: forward along the line of sight, past what is close in front (CLEAR.slide).
+      {
+        let fwd = 0;
+        for (let k = 0; k < idx.length; k++) {
+          const p = pts[k];
+          const t = (p.x - eye.x) * viewDir.x + (p.y - eye.y) * viewDir.y + (p.z - eye.z) * viewDir.z;
+          if (!(slide > 0) || t < -0.01 || t > slide) continue;
+          const dx = eye.x + viewDir.x * t - p.x, dy = eye.y + viewDir.y * t - p.y, dz = eye.z + viewDir.z * t - p.z;
+          if (Math.hypot(dx, dy, dz) < Math.max(0, t) * CLEAR.angle + 0.03) fwd = Math.max(fwd, t + 0.03);
+        }
+        fwd = Math.min(slide, fwd);
+        clearSlide = fwd >= clearSlide ? fwd : clearSlide + (fwd - clearSlide) * (1 - Math.exp(-CLEAR.back * camDt));
+        want.addScaledVector(viewDir, clearSlide);
+      }
       for (let round = 0; round < 3; round++) {
         let worst = 0, wp = null;
         const e = _cq.copy(eye).add(want);
         for (let k = 0; k < idx.length; k++) {
           const p = pts[k];
           const t = (p.x - e.x) * viewDir.x + (p.y - e.y) * viewDir.y + (p.z - e.z) * viewDir.z;
-          if (t < 0.03) continue; // (behind the eye, or at it)
+          if (t < CLEAR.near) continue; // (behind the eye, or at it)
           const dx = e.x + viewDir.x * t - p.x, dy = e.y + viewDir.y * t - p.y, dz = e.z + viewDir.z * t - p.z;
           const miss = t * CLEAR.angle - Math.hypot(dx, dy, dz);
           if (miss > worst) { worst = miss; wp = p; }
@@ -3854,8 +3875,27 @@ function clearView(eye, w) {
       }
     }
   }
+  // (the slide as it is; the push out eased)
+  _cs.copy(viewDir).multiplyScalar(clearSlide);
+  want.sub(_cs);
   clearPush.lerp(want, 1 - Math.exp(-CLEAR.ease * camDt));
-  return clearPush;
+  return _cs.add(clearPush);
+}
+// The camera where it is (in the sight, or on its way in or out of it): any of those points right against it
+// (CLEAR.touch m in front) hides the body for CLEAR.hide s. Returns whether it is hidden.
+function clearTouch(e, on) {
+  clearHide = Math.max(0, clearHide - camDt);
+  const pts = clearView.pts;
+  if (on && clearPts?.mesh && pts) {
+    for (let k = 0; k < clearPts.idx.length; k++) {
+      const p = pts[k];
+      const t = (p.x - e.x) * viewDir.x + (p.y - e.y) * viewDir.y + (p.z - e.z) * viewDir.z;
+      if (t < -0.005 || t > CLEAR.touch) continue;
+      const dx = e.x + viewDir.x * t - p.x, dy = e.y + viewDir.y * t - p.y, dz = e.z + viewDir.z * t - p.z;
+      if (Math.hypot(dx, dy, dz) < 0.02 + Math.max(0, t) * CLEAR.angle) { clearHide = CLEAR.hide; break; }
+    }
+  }
+  return clearHide > 0;
 }
 // ---- the sights drawn over the view (#sight; section "Sights" in the README) ----
 const rktDistEl = sightEl.querySelector('.rk-d');
@@ -3893,7 +3933,6 @@ function placeCamera() {
   // A scope is the whole view: the body hidden too, so no hand or shoulder (however big) gets into it.
   const scopeHide = scoped;
   if (hero.model.visible === scopeHide) hero.model.visible = !scopeHide;
-  hero.hideBody(ads > 0.7 && gunInHands === 'rocket');
   sightEl.classList.toggle('x4', !!S.scope);
   if (sightEl.dataset.k !== S.kind) sightEl.dataset.k = S.kind;
   sightBlurEl.classList.toggle('soft', !S.scope);
@@ -3901,18 +3940,23 @@ function placeCamera() {
   hero.rifle.updateMatrixWorld(true);
   hero.sightEye(sightEye);
   lastEye.copy(sightEye);
+  let touching = false; // (the shoulder right against the camera: the body hidden, clearTouch)
   if (ads > 0 && !S.third) { // (third: the camera stays behind the shoulder; the zoom below is all)
     // The view's eye: behind the sight (pulled back over the shoulder for the red dot).
     rayFrom.copy(sightEye);
     // (Lying down the head is lower and further back behind the sight: the eye goes further back, up and right, over the head.)
     if (S.back) { const pk = ctl.prone ? 1 : 0; rayFrom.addScaledVector(viewDir, -(S.back + pk * 0.3)).addScaledVector(right, S.right + pk * 0.3).y += S.up + pk * 0.2; }
     // (and never with the shoulder, the upper arm or the head across the middle of the view: eased up and out)
-    rayFrom.add(clearView(rayFrom, S.back ? 1 : 0));
+    // (through a sight, its eye on the line of sight: slid forward first, so the sight stays centred; not a scope, its
+    // picture is the whole view and the body is hidden)
+    rayFrom.add(clearView(rayFrom, S.scope ? 0 : 1, S.back || S.scope ? 0 : CLEAR.slide));
     camera.position.lerpVectors(thirdPos, rayFrom, ads);
+    touching = clearTouch(camera.position, !S.scope && ads > 0.3);
     camera.lookAt(rayFrom.copy(camera.position).add(viewDir));
     if (lowTilt > 1e-4) camera.rotateX(lowTilt * (1 - ads)); // (under a low ceiling: eased off into the sight)
     camera.rotateZ(-hero.peek * PEEK_CAM.tilt * ads); // peeking tilts the view too
   }
+  hero.hideBody((ads > 0.7 && gunInHands === 'rocket') || touching);
   camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads);
   camera.near = ads > 0.01 && !S.third ? 0.02 : 0.1;
   camera.updateProjectionMatrix();
