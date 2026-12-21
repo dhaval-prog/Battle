@@ -57,7 +57,7 @@ import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
 import { showHome } from './ui/home.js';
-import { charName } from './ui/characters.js';
+import { charName, familyOf } from './ui/characters.js';
 import { fixLook, randomLook, packLook, unpackLook, allowLook, STARS, unlockedBetween } from './player/look.js';
 import { deployWipe } from './ui/deployWipe.js';
 import { actionsOf, held, keyLabel, keysOf, keyName, openKeysEditor } from './ui/keybinds.js';
@@ -143,7 +143,7 @@ const FULL = GFX !== 'low'; // the full textures and models (they stay compresse
 // human limbs and their finish; otherwise always the original; saved as settings.look; the CPU soldiers get looks at random). It plays the
 // soldier's animations (tools/pack-character.mjs: public/models/soldier.glb is loaded for its clips only; its body is
 // never shown). The CPU soldiers wear the player's body; online, each player is seen in the body they picked.
-// (Picked on the home screen: the Cyborg or the Cyborg Boy, settings.character; until the character has started
+// (Picked on the home screen: a card, or one of the Cyborg card's styles (Classic, Detailed, Tattoo), settings.character; until the character has started
 // loading it can change in place, after that the page loads again with the new one: pickCharacter.)
 let BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
 // (limbs: the robot or human limbs swapped only on the original Cyborg, the model player/lookLimbs.js is made for: on the
@@ -393,6 +393,8 @@ function openCharSelect() {
   charSel = showHome({
     character: BODY,
     onCharacter: pickCharacter,
+    styles: settings.charStyle, // (the Cyborg card's last style)
+    lite: GFX === 'low', // (Detailed and Tattoo marked heavier)
     look: myLook(),
     stars: settings.stars | 0,
     slots: settings.lookSlots,
@@ -416,6 +418,8 @@ function openCharSelect() {
 function pickCharacter(key) {
   if (!BODIES.includes(key) || key === settings.character) return;
   settings.character = key;
+  const fam = familyOf(key);
+  if (fam.styles) settings.charStyle = { ...settings.charStyle, [fam.key]: key };
   saveSettings();
   if (!gameP) { BODY = key; portraitDirty = true; return; }
   location.reload();
