@@ -88,7 +88,7 @@ export class GunAnim {
       P.pos.y += -0.012 * j; P.rot.multiply(_q.setFromEuler(_e.set(0.06 * j, 0, -0.04 * j)));
     }
     // Reloading: the gun tipped a little so the side being worked on shows.
-    if (this.reload && kind !== 'pistol') { // (the slime gun's own clip moves it)
+    if (this.reload && kind !== 'pistol' && kind !== 'shotgun') { // (the slime gun's and the shotgun's own clips move them)
       const k = bump(this.reload.p, 0.04, 0.3, 0.95);
       P.rot.multiply(_q.setFromEuler(_e.set(0.12 * k, 0, -0.35 * k)));
     }

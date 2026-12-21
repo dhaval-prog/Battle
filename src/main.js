@@ -26,7 +26,7 @@ import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
-import { Character, setSlimeClips } from './player/character.js';
+import { Character, setSlimeClips, setShotgunClips } from './player/character.js';
 import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
@@ -1296,6 +1296,8 @@ function loadGame() {
   // The Love Shotgun (tools/pack-shotgun.mjs): each copy a clone of it (world/newGuns.js).
   loader.loadAsync('/models/shotgun.glb').then((g) => setShotgunModel(g.scene.getObjectByName('shotgun'))).catch(() => setShotgunModel(null)),
   gunFx.love.load(loader), // (and its bursts and pellets: fx/loveFx.js)
+  // How it's held, shot and reloaded (tools/pack-shotgun-anims.mjs: the pack's Sentinel clips, on every body).
+  loader.loadAsync('/models/shotgun-anims.glb').then(setShotgunClips).catch(() => null),
   ];
   let settled = 0;
   for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
