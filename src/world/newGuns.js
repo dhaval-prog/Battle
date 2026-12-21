@@ -5,10 +5,19 @@
 // the barrel along +Z, the top +Y, metres; marks: muzzle (where the shot leaves), gripL (the left hand), eye
 // (behind the sight, for aiming through it). The launcher is held its own way, on the shoulder
 // (weapons/heldPose.js).
-// makeNewGun(kind): a new copy ('sniper' | 'rocket'), named after its kind.
+// makeNewGun(kind): a new copy ('sniper' | 'rocket' | 'shotgun'), named after its kind.
+// The shotgun (the Love Shotgun, a cartoon double-barrel) is a model file, public/models/shotgun.glb
+// (tools/pack-shotgun.mjs), already in the held frame with its marks; main.js loads it (setShotgunModel) and each
+// copy is a clone of it. Its barrels ("barrels") hinge open about their own Z for a reload (openShotgun).
 import * as THREE from 'three';
 
-export const NEW_GUNS = ['sniper', 'rocket'];
+export const NEW_GUNS = ['sniper', 'rocket', 'shotgun'];
+let shotgunModel = null, shotgunDone;
+// Resolved once the shotgun's model has loaded (or failed to: then a plain stand-in is used).
+export const shotgunReady = new Promise((r) => { shotgunDone = r; });
+export function setShotgunModel(m) { shotgunModel = m ?? null; shotgunDone(); }
+// The barrels broken open by `t` (0 shut, 1 fully open, 38 degrees: the muzzles drop).
+export function openShotgun(g, t) { const b = g?.getObjectByName('barrels'); if (b) b.rotation.z = -0.663 * Math.max(0, Math.min(1, t)); }
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 function cv(w, hh, fn) { const c = document.createElement('canvas'); c.width = w; c.height = hh; fn(c.getContext('2d'), w, hh); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; }
 function noise(x, w, hh, n, a, col) { for (let i = 0; i < n; i++) { x.fillStyle = `rgba(${col},${a * rnd()})`; x.fillRect(rnd() * w, rnd() * hh, 1 + rnd() * 2, 1 + rnd() * 2); } }
@@ -113,8 +122,16 @@ GUN.rocket = () => { const M = mats2(), G = new THREE.Group(); const cy = 0.13;
   add(G, Bx(0.04, 0.055, 0.12), M.oliveDark, [-0.085, cy + 0.04, 0.2]); add(G, Cy(0.016, 0.03, 24), M.blackMatte, [-0.085, cy + 0.045, 0.125], X90); add(G, new THREE.CircleGeometry(0.018, 24), M.lens, [-0.085, cy + 0.045, 0.261]);
   mark(G, 'muzzle', [0, cy, 0.72]); mark(G, 'back', [0, cy, -0.52]); mark(G, 'gripR', [0, 0.0, 0.0]); mark(G, 'gripF', [0, 0.02, 0.29]); return G; };
 
+// The shotgun: a clone of its model (sharing its geometry and material); a plain stand-in if it didn't load.
+GUN.shotgun = () => {
+  if (shotgunModel) { const g = shotgunModel.clone(true); g.position.set(0, 0, 0); g.quaternion.identity(); return g; }
+  const M = mats(), G = new THREE.Group();
+  add(G, Bx(0.2, 0.12, 0.5), M.blued, [0, 0.2, 0.2]); add(G, Bx(0.07, 0.12, 0.3), M.wood, [0, 0.05, -0.2]);
+  return G;
+};
 // Marks for the hands and the eye, per gun (the muzzles are marked in the makers).
 const MARKS = {
+  shotgun: { muzzle: [0, 0.203, 0.443], gripL: [0, 0.07, 0.23], eye: [0, 0.37, -0.22] }, // (as tools/pack-shotgun.mjs marks the model)
   sniper: { gripL: [0, 0.0, 0.3], eye: [0, 0.118, -0.02] }, // (the eye at the scope itself: with 4x and the rifle hidden, nothing of the hands in the view)
   rocket: { gripL: [0, 0.02, 0.29], eye: [-0.085, 0.175, -0.04] },
 };

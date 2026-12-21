@@ -77,7 +77,7 @@ import { Trajectory } from './weapons/trajectory.js';
 import { GunFx, HIT_GLOW } from './weapons/gunfx.js';
 import { GunAnim } from './weapons/gunAnim.js';
 import { createProjectiles } from './weapons/projectiles.js';
-import { NEW_GUNS, scopeFits } from './world/newGuns.js';
+import { NEW_GUNS, scopeFits, setShotgunModel } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
 import { HitFx } from './fx/hits.js';
 import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
@@ -1254,6 +1254,9 @@ function loadGame() {
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
   // The slime gun's own clips (tools/pack-slime-anims.mjs): aim, fire, rapid fire, charged shot, reload.
   loader.loadAsync('/models/slime-anims.glb').catch(() => null),
+  // The Love Shotgun (tools/pack-shotgun.mjs): each copy a clone of it (world/newGuns.js).
+  loader.loadAsync('/models/shotgun.glb').then((g) => setShotgunModel(g.scene.getObjectByName('shotgun'))).catch(() => setShotgunModel(null)),
+  gunFx.love.load(loader), // (and its bursts and pellets: fx/loveFx.js)
   ];
   let settled = 0;
   for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
@@ -1713,7 +1716,7 @@ function inspectGun() {
 }
 // A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
 const gunCard = document.getElementById('gunCard');
-const RARITY = { tommy: 'epic', pistol: 'rare', sniper: 'legendary', rocket: 'legendary' };
+const RARITY = { tommy: 'epic', pistol: 'rare', sniper: 'legendary', rocket: 'legendary', shotgun: 'epic' };
 function equipFeel(g, card = true) {
   if (hero.rifle?.userData.gun === g && hero.armed) gunAnim?.draw();
   if (!card || !gunCard) return;
@@ -3484,7 +3487,7 @@ const SIGHTS = {
 let sniperZoom = 'snipe4';
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
-const GUN_SIGHT = { pistol: 'iron', rocket: 'rocket' };
+const GUN_SIGHT = { pistol: 'iron', rocket: 'rocket', shotgun: 'iron' }; // (the Love Shotgun's fat barrels: aimed over the shoulder, as the slime gun)
 const OPTIC_SIGHT = { tommy: { 4: '4x' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
@@ -4151,8 +4154,11 @@ const GUNS = {
   sniper: { interval: GUN.sniper.interval, climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
   // Rocket launcher: a slow rocket with a smoke trail that goes off on whatever it meets (as a grenade does).
   rocket: { interval: GUN.rocket.interval, climb: 3, kick: 1.5, sound: 'rocket', rate: 1, volume: 1, low: 0, damage: 0, flies: 'rocket', shake: 0.025, punch: 3, buzz: 45 },
+  // The Love Shotgun: two barrels, a wide cone of nine pellets that only carries 26 m; colourful bursts at the
+  // muzzle and where the pellets land (gunfx.js loveBurst), the barrels break open to reload.
+  shotgun: { interval: GUN.shotgun.interval, climb: 3.2, kick: 2.2, sound: 'shotgun', rate: 1, volume: 1, low: 1, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.05, range: GUN.shotgun.range, shake: 0.02, punch: 2.5, buzz: 35, love: true },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Slime Gun', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher' };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Slime Gun', sniper: 'Sniper Rifle', rocket: 'Rocket Launcher', shotgun: 'Love Shotgun' };
 // Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
 const afterShot = [];
 const after = (sec, fn) => afterShot.push([sec, fn]);
@@ -4536,8 +4542,11 @@ function netMessage(m) {
         play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
         break;
       }
-      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma && !G.heavy, smoke: false, plasma: !!G.plasma, gun: m.gun });
-      play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
+      // (a gun with pellets sends each as a shot: the first of a shot, over 0.1 s after the last, makes the sound)
+      const firstPellet = !G.pellets || performance.now() - (r.pelletAt ?? -1e9) > 100;
+      if (G.pellets) r.pelletAt = performance.now();
+      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma && !G.heavy && !G.pellets, smoke: !!G.pellets && firstPellet, pellet: !!G.pellets, plasma: !!G.plasma, gun: m.gun });
+      if (firstPellet) play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
     case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); blastMarks.blast(at); break; }

@@ -25,10 +25,10 @@ export const LOOT_BOX = {
   size: [1.903 * CRATE_MODEL.scale, 0.777 * CRATE_MODEL.scale, 1.312 * CRATE_MODEL.scale], // m: length, height, depth
   open: 2.2, // m: anyone this near (and level with it) opens it
   lid: 0.45, // s the lid takes to swing open
-  guns: ['tommy', 'pistol', 'sniper', 'rocket'], // every gun there is (world/gearDrops.js GUN_ITEMS)
+  guns: ['tommy', 'pistol', 'sniper', 'rocket', 'shotgun'], // every gun there is (world/gearDrops.js GUN_ITEMS)
   // How often each gun is picked for a box, relative to the others: the rocket launcher is rare (about one gun in
   // 25, so one box in 13 or so has one).
-  odds: { tommy: 10, pistol: 7, sniper: 6, rocket: 1 },
+  odds: { tommy: 10, pistol: 7, sniper: 6, rocket: 1, shotgun: 7 },
   wall: 0.05, // m: the sides' thickness
   scope: 0.6, // the chance a box has a scope in it (world/newGuns.js makeScope)
 };

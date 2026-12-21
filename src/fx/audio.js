@@ -88,6 +88,13 @@ function buildGraph() {
   buffers.rocket = [0, 1].map((i) => make(1.6, (d, sr) => rocketLaunch(d, sr, i)));
   buffers.boltUp = make(0.3, (d, sr) => metal(d, sr, [[0, 0.7, 2200], [0.05, 0.35, 0, 0.1], [0.16, 0.9, 1700]], 120));
   buffers.boltDown = make(0.25, (d, sr) => metal(d, sr, [[0, 0.4, 0, 0.07], [0.08, 1, 2500], [0.1, 0.6, 1300]], 110));
+  // The Love Shotgun: a big double-barrel boom with a bright cartoon chime on top; its reload: the barrels
+  // breaking open, the shells popping out, a shell pushed in, the barrels snapped shut.
+  buffers.shotgun = [0, 1].map((i) => make(1.6, (d, sr) => loveShot(d, sr, i)));
+  buffers.breakOpen = make(0.25, (d, sr) => metal(d, sr, [[0, 0.8, 1900], [0.04, 0.5, 2700]], 110));
+  buffers.shellPop = make(0.3, (d, sr) => { metal(d, sr, [[0, 0.5, 3200]], 60); zap(d, sr, 0, 0.12, 900, 2200, 0.25); });
+  buffers.shellIn = make(0.2, (d, sr) => metal(d, sr, [[0, 0.3, 0, 0.05], [0.05, 0.9, 2100]], 120));
+  buffers.snapShut = make(0.3, (d, sr) => metal(d, sr, [[0, 1, 1500], [0.012, 0.8, 2800]], 160));
   buffers.tubeSlide = make(0.7, (d, sr) => { hiss(d, sr, 0, 0.5, 0.4, 600); metal(d, sr, [[0.5, 1, 700], [0.52, 0.6, 1500]], 90, 0.04); });
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
@@ -349,6 +356,23 @@ function sniperShot(d, sr, variant) {
     let tail = rum * Math.exp(-t / 1.1) * 1.8 * Math.min(1, t / 0.1);
     for (const [et, a] of [[0.22, 0.6], [0.45, 0.4], [0.8, 0.25], [1.2, 0.15]]) { const dt = t - et; if (dt > 0) tail += rum * Math.exp(-dt / 0.15) * a * 3; }
     d[i] = softClip(crack + boom + sub + tail, 1.7);
+  }
+}
+// The Love Shotgun: a deep, wide boom (two barrels' worth) and a rising sparkle of bells on top (it shoots love).
+function loveShot(d, sr, variant) {
+  let lp = 0, lp2 = 0, rum = 0;
+  const bells = [1568, 1976, 2349, 3136].map((f) => f * (1 + variant * 0.06));
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = noise();
+    const cut = 250 + 5000 * Math.exp(-t / 0.02);
+    lp += (n - lp) * Math.min(1, (2 * Math.PI * cut) / sr); lp2 += (lp - lp2) * Math.min(1, (2 * Math.PI * cut) / sr);
+    const boom = lp2 * Math.exp(-t / 0.12) * 3.6 + n * Math.exp(-t / 0.004) * 0.9;
+    const sub = Math.sin(2 * Math.PI * (60 - variant * 6) * t) * Math.exp(-t / 0.14) * 0.9;
+    rum += (n - rum) * 0.01;
+    const tail = rum * Math.exp(-t / 0.6) * 1.4;
+    let chime = 0;
+    bells.forEach((f, k) => { const dt = t - 0.03 - k * 0.045; if (dt > 0) chime += Math.sin(2 * Math.PI * f * dt) * Math.exp(-dt / 0.18) * 0.16; });
+    d[i] = softClip(boom + sub + tail + chime, 1.5);
   }
 }
 // Rocket launch: a deep thump of the charge, then the motor's rushing hiss going away.

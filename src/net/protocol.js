@@ -7,7 +7,7 @@
 //   { t: 'hello', name? }                          first thing after connecting
 //   { t: 'st', p: [x, y, z], f, pi, c, u, k, a, g, rtt }   your state, SEND_HZ times a second:
 //        f facing (radians), pi aim pitch, c the legs' clip, u the upper body's clip (or null),
-//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | 'rocket' | null), rtt your ping in ms,
+//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | 'rocket' | 'shotgun' | null), rtt your ping in ms,
 //        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet
 //   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head }   you fired: where from,
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone)
@@ -67,6 +67,9 @@ export const GUN = {
   // The rocket launcher: its shot message is only for the others to see it go (damage 0); the blast is its own
   // message ({ t: 'rocket', at }), hurting everyone near like a grenade's.
   rocket: { damage: 0, interval: 2.2 },
+  // The Love Shotgun: a double-barrel, 9 pellets a shot (each pellet its own shot message), each 11 a hit, out to
+  // 26 m.
+  shotgun: { damage: 11, interval: 0.55, pellets: 9, range: 26 },
 };
 // Postures.
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };
