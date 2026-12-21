@@ -4507,7 +4507,7 @@ function leaveOnline() {
   mapChecked = false;
   online.close();
   online = null;
-  for (const r of remotes.values()) r.dispose(scene);
+  for (const r of remotes.values()) { r.arc?.dispose(); r.dispose(scene); }
   remotes.clear();
   onlineEl.classList.add('hidden');
   matchEl.classList.add('hidden');
@@ -4601,7 +4601,22 @@ function netMessage(m) {
     case 'lost': toast('Lost the connection to the server.', 5000); leaveOnline(); break;
     case 'join': if (m.id !== me) toast(`${m.name} joined`, 2000); break;
     case 'owner': if (m.id === me) toast(inLobby() ? 'The host left: you are the owner now. Press Ready to start.' : 'The host left: you are the owner now.', 6000); break;
-    case 'leave': { const r = remotes.get(m.id); if (r) { r.dispose(scene); remotes.delete(m.id); } break; }
+    case 'leave': { const r = remotes.get(m.id); if (r) { r.arc?.dispose(); r.dispose(scene); remotes.delete(m.id); } break; }
+    // A shot or a blast that stopped on someone's Arc Shield: shown landing on it; yours wears down (and may break).
+    case 'shield': {
+      const from = new THREE.Vector3(...m.from);
+      if (m.target === me) {
+        if (!arcShield.on) break;
+        if (m.heavy) shieldHeavy(from, m.dmg ?? 60);
+        else { arcShield.hit(from); shieldDamage(m.dmg ?? 10); play('click', { volume: 0.5, rate: rand(1.6, 1.9), wet: 0.1, echo: 0 }); buzz(8); }
+      } else {
+        const r = remotes.get(m.target);
+        if (!r?.arc) break;
+        const at = m.heavy ? r.arc.heavy(from) : r.arc.hit(from);
+        if (at) play('click', { volume: m.heavy ? 0.7 : 0.45, rate: m.heavy ? 0.6 : rand(1.6, 1.9), pos: at, camera, wet: 0.2, echo: 0.1 });
+      }
+      break;
+    }
     case 'hit':
       if (m.by === me && m.target !== me) {
         hitMark(1, { head: !!m.head, kill: m.hp === 0 });
@@ -4660,6 +4675,7 @@ function updateOnline(dt) {
     o: hero.holstered || hero.rifleGone ? 0 : (hero.rifle.userData.gun === 'tommy' && sight !== '4x' ? 0 : hero.rifle.userData.opticMag ?? 0), // (the scope in use: others see it on your gun)
   });
   [_onSt.hm, _onSt.ar] = gearDrops?.wornIds() ?? [null, null];
+  _onSt.sh = arcShield.on && arcShield.level >= 0.6 ? 1 : 0; // (Crimson's Arc Shield: the server stops shots from in front on it)
   online.update(dt, _onSt); // (dead, the server keeps you where you fell)
   // The others: made when they first show up in a snapshot, gone when they leave.
   const t = online.viewTime(), seen = new Set();
@@ -4671,9 +4687,13 @@ function updateOnline(dt) {
       if (!b) continue; // (their character is still loading)
       r = makeRemote(id, online.names.get(id) ?? `Player ${id}`, b, online.looks.get(id)); remotes.set(id, r); scene.add(r.root);
     }
-    r.update(dt, stateAt(online.snaps, id, t));
+    const s = stateAt(online.snaps, id, t);
+    r.update(dt, s);
+    // Their Arc Shield (Crimson), made the first time it goes up.
+    if (s?.sh && !r.arc) r.arc = createArcShield(THREE, scene);
+    if (r.arc) { r.arc.set(!!s?.sh && s.alive); r.arc.update(dt, r.c); }
   }
-  for (const [id, r] of remotes) if (!seen.has(id)) { r.dispose(scene); remotes.delete(id); }
+  for (const [id, r] of remotes) if (!seen.has(id)) { r.arc?.dispose(); r.dispose(scene); remotes.delete(id); }
   // Health: the server's (unless you've just put on a bandage and its answer is on the way).
   const mine = online.mine();
   if (mine && performance.now() - healedAt > 1500 && mine[12] && Math.abs(mine[11] - vitals.hp) >= 1 && !ctl.dead) vitals.hp = mine[11];
