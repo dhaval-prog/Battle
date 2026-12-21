@@ -67,6 +67,15 @@ body.hudpro.touch #coords { display: none; }
 #hudPro .ab .k { font: 900 15px/20px 'HudSaira', sans-serif; min-width: 26px; padding: 0 6px; text-align: center; border: 2px solid #fff; transform: skewX(-10deg); background: rgba(16,23,42,.35); }
 #hudPro .ab .bar { width: 92px; height: 8px; transform: skewX(-10deg); background: rgba(16,23,42,.45); box-shadow: 0 0 0 1.5px rgba(255,255,255,.8); }
 #hudPro .ab .bar i { display: block; height: 100%; background: #fff; }
+#hudPro .ab.shield { display: none; }
+#hudPro .ab.shield.has { display: flex; }
+#hudPro .ab.shield .tile { position: relative; background: linear-gradient(180deg, rgba(20,48,96,.82), rgba(10,20,44,.86)); }
+#hudPro .ab.shield .ic { width: 50px; height: 44px; margin-top: -8px; }
+#hudPro .ab.shield .sec { position: absolute; right: 8px; bottom: 3px; transform: skewX(10deg); font: 900 14px/1 'HudSaira', sans-serif; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+#hudPro .ab.shield .bar { width: 76px; height: 6px; }
+#hudPro .ab.shield .bar i { background: #6cc4ff; box-shadow: 0 0 6px #4aa8ff; }
+#hudPro .ab.shield.on .tile { box-shadow: 0 0 0 2px #8fd0ff, 0 0 0 4px rgba(16,23,42,.5), 0 0 18px rgba(80,170,255,.8); animation: hpShield 1.2s ease-in-out infinite; }
+@keyframes hpShield { 50% { box-shadow: 0 0 0 2px #e6f6ff, 0 0 0 4px rgba(16,23,42,.5), 0 0 26px rgba(80,170,255,1); } }
 
 /* Phones: no bottom-right block (the buttons are there); the minimap and your health are placed by the button
    layout (Settings > Layout: move, resize, fade or hide them): centred on left / top, scaled by --s. */

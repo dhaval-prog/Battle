@@ -33,16 +33,18 @@ export const LOOT_BOX = {
   scope: 0.6, // the chance a box has a scope in it (world/newGuns.js makeScope)
 };
 // What a box holds: two guns at random (by LOOT_BOX.odds), a lot of grenades, a lot of Red Smoke, two of bandages (and maybe a scope).
-export function boxContents(rnd = Math.random) {
+// extra: one more thing to put in it (or null): Crimson's Arc Shield, for one (main.js), in a slot of its own.
+export function boxContents(rnd = Math.random, extra = null) {
   const g = LOOT_BOX.guns, w = g.map((k) => LOOT_BOX.odds[k] ?? 1), sum = w.reduce((a, b) => a + b, 0);
   const gun = () => { let r = rnd() * sum; for (let i = 0; i < g.length; i++) if ((r -= w[i]) < 0) return g[i]; return g[0]; };
   const out = [gun(), gun(), 'grenades', 'smokes', 'bandages', 'bandages'];
   // Most boxes have a scope too: a 2x often, a 4x sometimes, an 8x now and then.
   if (rnd() < LOOT_BOX.scope) { const r = rnd(); out.push(r < 0.6 ? 'scope4' : 'scope8'); }
+  if (extra) { while (out.length < 7) out.push(null); out.push(extra); }
   return out;
 }
 // Where each of the six lies inside, in the box's own frame (x along its length, z across), and which way.
-const SLOTS = [[-0.17, -0.13, 'gun'], [-0.17, 0.13, 'gun'], [0.36, -0.14], [0.36, 0.14], [0.53, -0.14], [0.53, 0.14], [0.15, 0]];
+const SLOTS = [[-0.17, -0.13, 'gun'], [-0.17, 0.13, 'gun'], [0.36, -0.14], [0.36, 0.14], [0.53, -0.14], [0.53, 0.14], [0.15, 0], [0.15, 0.2]];
 
 // The crate's model, loaded once and shared by every box (base, lid and the lining).
 // lite (Very Low graphics): its base and lid in light versions (about CRATE_LITE triangles; the full ones are
@@ -103,7 +105,7 @@ function makeCrate(loader) {
   return { group: g, lid: pivot };
 }
 
-export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () => {}, lite = false }) {
+export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () => {}, lite = false, extra = () => null }) {
   liteCrates = lite;
   const boxes = [];
   const [L, , D] = LOOT_BOX.size;
@@ -153,7 +155,7 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
       const ready = [crateModel(loader).catch(() => {})];
       for (const [x, z, y, yaw] of spots) {
         const { group, lid } = makeCrate(loader);
-        const b = { pos: new THREE.Vector3(x, groundAt(x, z, y ?? 5), z), yaw: yaw ?? Math.random() * Math.PI * 2, group, lid, open: 0, opened: false, contents: boxContents().map((id) => ({ id, it: null, taken: false })) };
+        const b = { pos: new THREE.Vector3(x, groundAt(x, z, y ?? 5), z), yaw: yaw ?? Math.random() * Math.PI * 2, group, lid, open: 0, opened: false, contents: boxContents(Math.random, extra()).map((id) => ({ id, it: null, taken: !id })) };
         group.position.copy(b.pos);
         group.rotation.y = b.yaw;
         scene.add(group);
