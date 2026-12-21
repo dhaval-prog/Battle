@@ -2,7 +2,7 @@
 // the map): big maples and pines from the project's models (maple, pine-a, pine-b, tall-pine; their -lite
 // versions), young pines between them, and what lies under them: a forest floor of earth, needles and leaves
 // fading out over the tiles, fallen maple leaves, beech ferns, rocks, stumps and a fallen trunk, and a
-// few soft shafts of the room's low sun through the canopy.
+// the room's low sun falling in through gaps in the canopy (world/forestSun.js).
 //
 //  - The trees and the ferns sway in the wind (a shared time in their shaders), and a tree close to the camera
 //    dissolves (screen-door), so it never hides you.
@@ -19,6 +19,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { breathe } from '../breathe.js';
 import { LOD_VERT, LOD_VERT_SET, LOD_FRAG, LOD_CUT } from './cull.js';
+import { buildForestSun, FOREST_SUN } from './forestSun.js';
 
 // The marked area (room metres): the room's whole front half, from the left sofa's front end round to the TV
 // unit's and the front right corner, and in towards the middle round the mountain (twice the first forest).
@@ -46,7 +47,6 @@ export const FOREST = {
   ferns: { high: 1600, medium: 1000, low: 440 }, fernH: [0.9, 1.7], // beech ferns (game m tall)
   gap: 0.3, youngGap: [0.18, 0.14], // room m between big trees; between a young one and a big / young one
   rocks: 32, stumps: [[-0.95, 2.25], [0.85, 1.95], [-1.95, 2.3], [1.3, 1.5], [1.6, 0.2], [-0.9, 0.7], [2.2, 0.95]], log: { at: [-0.3, 2.28], yaw: 0.5, len: 9 },
-  shafts: { high: 24, medium: 14, low: 0 },
   mist: 40,
   // m from the camera where each kind starts handing over to its impostor (world/impostor.js), and where it's
   // all impostor (cross-faded between)
@@ -214,16 +214,6 @@ function leafTexture() {
   g.fill(); g.fillRect(31, 34, 2, 28);
   return new THREE.CanvasTexture(cv);
 }
-function shaftTexture() {
-  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256;
-  const g = cv.getContext('2d'), v = g.createLinearGradient(0, 0, 0, 256);
-  v.addColorStop(0, 'rgba(255,232,170,0)'); v.addColorStop(0.2, 'rgba(255,232,170,0.8)'); v.addColorStop(1, 'rgba(255,232,170,0)');
-  g.fillStyle = v; g.fillRect(0, 0, 64, 256);
-  const s = g.createLinearGradient(0, 0, 64, 0); s.addColorStop(0, 'rgba(0,0,0,1)'); s.addColorStop(0.5, 'rgba(0,0,0,0)'); s.addColorStop(1, 'rgba(0,0,0,1)');
-  g.globalCompositeOperation = 'destination-out'; g.fillStyle = s; g.fillRect(0, 0, 64, 256);
-  return new THREE.CanvasTexture(cv);
-}
-
 // scene, solids, loader (a GLTFLoader with KTX2), K: game m per room m, floorAt(x, z) in game m (the ground,
 // the mat and the mountain under it), quality 'high' | 'medium' | 'low'.
 export async function buildRoomForest({ scene, solids, loader, K, floorAt, quality = 'high', scenery = null }) {
@@ -419,24 +409,20 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     place(new THREE.CylinderGeometry(0.4, 0.55, FOREST.log.len, 12), new THREE.Vector3(lx * K, floor(lx, lz) + 0.5, lz * K), new THREE.Euler(0, FOREST.log.yaw, Math.PI / 2));
   }
 
-  // ---- soft shafts of the low sun through the canopy ----
-  const nShafts = FOREST.shafts[quality];
-  if (nShafts) {
+  // ---- sunlight through gaps in the canopy: beams, pools of sun on the ground, dust (world/forestSun.js) ----
+  let sunlight = null;
+  {
     let sun = null;
     scene.traverse((o) => { if (o.isDirectionalLight && (!sun || o.castShadow)) sun = o; });
     const sd = sun ? sun.position.clone().sub(sun.target.position).normalize() : new THREE.Vector3(-0.5, 0.7, -0.4);
-    const mat = new THREE.MeshBasicMaterial({ map: shaftTexture(), transparent: true, color: PALETTE.peach, opacity: 0.34, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
-    const big = spots.filter((q) => !q.young);
-    for (let i = 0; i < nShafts; i++) {
-      const q = big[Math.floor(rr() * big.length)], L = 34;
-      const base = new THREE.Vector3((q.x + (rr() - 0.5) * 0.15) * K, q.y, (q.z + (rr() - 0.5) * 0.15) * K);
-      for (const turn of [0, 1.57]) {
-        const m = new THREE.Mesh(new THREE.PlaneGeometry(3 + rr() * 4, L), mat);
-        m.position.copy(base).addScaledVector(sd, L / 2); m.quaternion.setFromUnitVectors(UP, sd); m.rotateY(turn + rr());
-        m.name = 'forest_shaft'; m.renderOrder = 2;
-        root.add(m);
-      }
-    }
+    const big = spots.filter((q) => !q.young), G = FOREST_SUN.gap;
+    const gaps = (r) => {
+      const x = sx(r()), z = sz(r());
+      if (!inArea(x, z) || SOFA(x, z) || !clear(x, z) || toSeg(x, z, ...BRIDGE) < 0.1 || floor(x, z) > 0.6) return null;
+      let d = 9; for (const q of big) d = Math.min(d, Math.hypot(q.x - x, q.z - z));
+      return d >= G[0] && d <= G[1] ? { x: x * K, y: floor(x, z), z: z * K } : null;
+    };
+    sunlight = buildForestSun({ root, sunDir: sd, gaps, rnd: seeded(4242), time: wind.uWindT, quality });
   }
 
   // ---- soft mist in the trees: peach and pink in the canopy, teal near the ground ----
@@ -530,7 +516,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
   const kindOf = (id) => (id >= f0 && id < woodEnd ? 'wood' : solids.ranges.get(solid) && id < solids.ranges.get(solid)[1] && id >= f0 ? 'stone' : null);
 
   return {
-    root, solid, spots, trunks,
+    root, solid, spots, trunks, sunlight,
     boxes: covers, // (loot and the soldiers' homes keep clear of these: main.js furniture)
     surfaceAt, inGrass, presence, kindOf,
     update(dt) { wind.uWindT.value += dt; },
