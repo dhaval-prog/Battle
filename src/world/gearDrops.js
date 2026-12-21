@@ -93,14 +93,16 @@ export function createWearer(character, charId) {
       if (!mesh) return undefined;
       for (const m of [].concat(mesh.material)) useDualQuatSkinning(m);
       const old = worn[kind];
-      old?.mesh.removeFromParent();
+      if (old) { character.removeGearSpring?.(old.mesh); old.mesh.removeFromParent(); }
       worn[kind] = { id, mesh };
+      if (kind === 'armor') character.addGearSpring?.(mesh); // (its front swings: player/character.js)
       if (kind === 'helmet') shown();
       return old?.id ?? null;
     },
     take(kind) {
       const old = worn[kind];
       if (!old) return null;
+      character.removeGearSpring?.(old.mesh);
       old.mesh.removeFromParent();
       worn[kind] = null;
       if (kind === 'helmet') shown();
