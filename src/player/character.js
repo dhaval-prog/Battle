@@ -4,6 +4,9 @@
 //  - left hand stays on the rifle's front grip (two-bone IK)
 //  - legs stand less sideways when standing still
 //  - breathing, leaning into turns, bouncing hair, rifle recoil
+//  - feet planted on uneven ground (foot IK: hips down to the lower foot, each foot up or down to the floor under
+//    it and tilted to its slope), the body swaying with its own momentum (speeding up, stopping, turning), and the
+//    head looking round where the camera looks when not aiming
 import * as THREE from 'three';
 import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8 } from '../world/newGuns.js';
 import { rollShape } from './roll.js';
@@ -35,6 +38,14 @@ export const GUN_KICK = { back: 0.075, up: 0.014, pitch: 0.17, twist: 0.035, rol
 const PEEK_ANGLE = 37 * Math.PI / 180; // sideways lean when peeking (at the chest and head)
 // How it's shared down the spine: more of it low, so a deep lean bends the whole back, not just the chest.
 const SPINE_SHARE = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
+
+// Feet on uneven ground (_footIK): each foot at most `up` m up or `down` m down from where the clip has it; the hips
+// down by at most `drop` m (to the lower foot); a foot tilted to the floor's slope by at most `tilt` rad; a foot this
+// far (m) above its rest height counts as lifted (a step), and is lifted with the floor but not tilted.
+export const FOOT_IK = { up: 0.35, down: 0.3, drop: 0.28, tilt: 0.45, lifted: 0.14, ease: 14 };
+// The body's own momentum (_momentum): a spring that leans the chest into speeding up and back on stopping,
+// sideways on a quick change of way, overshooting a little; the head steadied against it.
+export const MOMENTUM = { pitch: 0.011, roll: 0.008, max: 0.16, k: 90, c: 11, head: 0.6 };
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
@@ -282,6 +293,8 @@ const _rq = new THREE.Quaternion(), _rp = new THREE.Vector3(), _ra = new THREE.V
 const _cl = { up: new THREE.Vector3(), side: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), sh: new THREE.Vector3(), a: new THREE.Vector3(), f: new THREE.Vector3(), n: new THREE.Vector3() };
 
 export class Character {
+  // The floor under (x, z) at most a step above y, for the feet (_footIK): the world's (main.js), shared by all.
+  static groundAt = null;
   // opts.gun: a gun model (barrel +Z, origin at the pistol grip, 'muzzle' child).
   // opts.quality: 'high' adds skin/fabric shading.
   // opts.scope: a
@@ -386,6 +399,10 @@ export class Character {
     this.skyPose = 0; // the drop (player/controller.js sky): 1..2 falling face down (2: diving head first)
     this._sky = { fall: 0, dive: 0, bank: 0 }; // eased
     this.recoil = 0;
+    this.lookDir = null; // where the head looks when not aiming (the camera's way, for the player), or null
+    this._freeW = 0;
+    this._fik = { w: 0, vy: 0, lastY: null, hipsSave: null, off: [0, 0] }; // foot IK (_footIK)
+    this._mo = { last: null, v: new THREE.Vector3(), s: new THREE.Vector2(), sv: new THREE.Vector2() }; // momentum
     this.recoilScale = 1; // less visible kick while looking through the sight
     this._stow = null; // the gun going from the hands to its place on the back
     this._hold = 0; // 0..1: the pistol held out in front (eased)
@@ -775,6 +792,7 @@ export class Character {
   update(dt) {
     const lite = !!this.lite;
     if (this._rollSave) { this.model.quaternion.copy(this._rollSave.q); this.model.position.copy(this._rollSave.p); this._rollSave = null; }
+    if (this._fik.hipsSave) { this.bones.Hips.position.copy(this._fik.hipsSave); this._fik.hipsSave = null; } // (the clip's own, if it has none)
     this._applyBlend(dt);
     this.mixer.update(dt);
     this._updateArmsRun(dt);
@@ -801,6 +819,7 @@ export class Character {
     }
 
     this.model.updateMatrixWorld(true);
+    if (!lite) this._footIK(dt);
     if (this.aimDir && this.rifleHand === 'right') {
       const ready = (this._slimeW ?? 0) * (this._slime?.ready ?? 0); // (the slime gun held low and ready: its clip's own angle kept)
       this._aimUpperBody(this.aimDir, w.yaw, w.pitch * (1 - ready));
@@ -827,7 +846,10 @@ export class Character {
       for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(this._turnAxis(this.bones[n]), dy * share));
       this.model.updateMatrixWorld(true);
     }
-    if (!lite) this._settle(dt);
+    // Not aiming, the head looks round where the camera looks (as far as a neck turns).
+    this._freeW = damp(this._freeW, this.lookDir && !lite && !this.prone && !this.rollPose && !(this.skyPose >= 1) ? 1 - w.head : 0, 5, dt);
+    if (this._freeW > 0.01 && this.lookDir) { this._lookHead(this.lookDir, this._freeW * 0.8); this.model.updateMatrixWorld(true); }
+    if (!lite) { this._settle(dt); this._momentum(dt, w); }
     else { this._lastYaw = null; this._land = this._landV = 0; if (this._hair) this._hair.p = null; } // (picked up afresh when back to full)
     // Peek: tilt the spine sideways about the way the body faces.
     this.peek = damp(this.peek, this.peekTarget, 10, dt);
@@ -1265,6 +1287,113 @@ export class Character {
   // Follow-through: a landing dips the chest and nods the head, then springs back; a quick turn of the
   // body leaves the head a moment behind. land(v): called on touching down, v = fall height (m).
   land(v, moving = false) { this._landV -= Math.min(1, 0.25 + v * 0.15) * 2; this._landMoving = moving; }
+  // Feet on uneven ground (FOOT_IK), on top of the clips: the floor under each foot found (Character.groundAt, the
+  // world's: main.js), each foot moved up or down to it from where the clip has it (it was made on flat ground at
+  // the body's own height), the hips lowered to the lower foot so the leg reaches, the leg bent to it (two-bone IK,
+  // the knee kept pointing where it did), and a foot on the ground turned to the floor's slope. Only standing on
+  // something (not in the air, climbing, lying down, rolling or falling from the plane); eased in and out.
+  _footIK(dt) {
+    const G = Character.groundAt, F = this._fik, B = this.bones, root = this.root.position;
+    if (!G || !B.Hips || this._legs.length < 2 || dt <= 0) return;
+    // (on the ground: not moving up or down fast, the floor under it right there)
+    const vy = F.lastY === null ? 0 : (root.y - F.lastY) / dt;
+    F.lastY = root.y;
+    F.vy = damp(F.vy, vy, 10, dt);
+    const n = this.currentName ?? '';
+    const free = !this.prone && !this.rollPose && !this.climbPose && !(this.skyPose >= 1) && !/^(death|hang|climb|jump|run_jump|skydive|rope|wall)/.test(n);
+    const on = free && Math.abs(F.vy) < 2.5 && Math.abs(G(root.x, root.z, root.y + 0.05) - root.y) < 0.2;
+    F.w = damp(F.w, on ? 1 : 0, on ? 6 : 14, dt);
+    if (F.w < 0.01) { F.off[0] = F.off[1] = 0; return; }
+    const ry = this.root.rotation.y, right = _v5.set(Math.cos(ry), 0, -Math.sin(ry));
+    const feet = this._ikFeet ??= this._legs.map(() => ({ f: new THREE.Vector3(), t: new THREE.Vector3(), q: new THREE.Quaternion(), g: 0, n: new THREE.Vector3(0, 1, 0), plant: 0 }));
+    let drop = 0;
+    for (let i = 0; i < 2; i++) {
+      const L = this._legs[i], o = feet[i];
+      L.foot.getWorldPosition(o.f); L.toe.getWorldPosition(o.t); L.foot.getWorldQuaternion(o.q);
+      // the floor under the ankle (from a step above the body's own floor), and under the toes and to the side
+      const top = root.y + FOOT_IK.up;
+      const g = G(o.f.x, o.f.z, top), gt = G(o.t.x, o.t.z, top);
+      const sx = o.f.x + right.x * 0.12, sz = o.f.z + right.z * 0.12, gs = G(sx, sz, top);
+      const want = THREE.MathUtils.clamp(g - root.y, -FOOT_IK.down, FOOT_IK.up);
+      F.off[i] = damp(F.off[i], want, FOOT_IK.ease, dt);
+      drop = Math.min(drop, F.off[i]);
+      // the floor's slope there (its normal), for a foot on it
+      const ax = o.t.x - o.f.x, az = o.t.z - o.f.z;
+      if (ax * ax + az * az > 0.003) {
+        _v1.set(ax, gt - g, az); _v2.set(sx - o.f.x, gs - g, sz - o.f.z);
+        o.n.crossVectors(_v1, _v2).normalize(); if (o.n.y < 0) o.n.negate();
+        if (o.n.y < Math.cos(FOOT_IK.tilt)) o.n.set(0, 1, 0); // (a ledge's edge, not a slope)
+      } else o.n.set(0, 1, 0);
+      // planted: the ankle near its standing height over the body's own floor (not in a step)
+      o.plant = THREE.MathUtils.clamp(1 - (o.f.y - root.y - (this._ankleH ??= this._measureAnkle())) / FOOT_IK.lifted, 0, 1);
+    }
+    drop = Math.max(drop, -FOOT_IK.drop) * F.w;
+    if (Math.abs(drop) < 1e-3 && Math.abs(F.off[0]) < 2e-3 && Math.abs(F.off[1]) < 2e-3 && feet.every((o) => o.n.y > 0.999)) return; // (flat: as the clip has it)
+    // The hips down (in their parent's space; put back at the start of the next frame).
+    const hips = B.Hips;
+    F.hipsSave = hips.position.clone();
+    const hp = hips.getWorldPosition(_v3); hp.y += drop;
+    hips.position.copy(hips.parent.worldToLocal(hp));
+    this.model.updateMatrixWorld(true);
+    for (let i = 0; i < 2; i++) {
+      const L = this._legs[i], o = feet[i];
+      const target = _v4.copy(o.f); target.y += F.off[i] * F.w;
+      // the knee kept pointing where the clip has it: off the hip-to-ankle line
+      const h = L.up.getWorldPosition(_v1), k = L.knee.getWorldPosition(_v2), a = L.foot.getWorldPosition(_v3);
+      const mid = h.add(a).multiplyScalar(0.5), pole = k.sub(mid);
+      if (pole.lengthSq() < 1e-6) pole.set(Math.sin(ry), 0, Math.cos(ry));
+      this._armIK(L.up, L.knee, L.foot, target, pole.clone(), 1, 0.999, 8 * DEG);
+      // the foot as the clip turned it, then tilted to the floor (planted only)
+      const tilt = _q2.setFromUnitVectors(UP, o.n);
+      _q3.identity().slerp(tilt, o.plant * F.w * 0.85);
+      setWorldQuat(L.foot, _q1.copy(_q3).multiply(o.q));
+    }
+    this.model.updateMatrixWorld(true);
+  }
+  // The ankle's height over the floor standing (the rest pose), measured once.
+  _measureAnkle() {
+    const L = this._legs[0];
+    this.model.updateMatrixWorld(true);
+    const a = L.foot.getWorldPosition(_v1).y - this.root.position.y;
+    return THREE.MathUtils.clamp(a, 0.04, 0.2);
+  }
+
+  // The body's own momentum (MOMENTUM): from how the body's speed changes (in its own frame: forward and to its
+  // right), a damped spring leans the chest forward speeding up and back on stopping (a little past, then
+  // back), and sideways changing way; the head steadied against it. Less while aiming (the gun stays on).
+  _momentum(dt, w) {
+    const M = this._mo, B = this.bones, p = this.root.position;
+    if (dt <= 0 || !B.Spine1) return;
+    if (!M.last) { M.last = p.clone(); return; }
+    let vx = (p.x - M.last.x) / dt, vz = (p.z - M.last.z) / dt;
+    M.last.copy(p);
+    if (Math.hypot(vx, vz) > 30) { vx = M.v.x; vz = M.v.z; } // (put somewhere: not a move)
+    // (the speed eased over a moment, so a sudden stop pushes for a moment, not one frame)
+    const k8 = 1 - Math.exp(-8 * dt), nx = M.v.x + (vx - M.v.x) * k8, nz = M.v.z + (vz - M.v.z) * k8;
+    const ax = (nx - M.v.x) / dt, az = (nz - M.v.z) / dt;
+    M.v.set(nx, 0, nz);
+    const ry = this.root.rotation.y, fx = Math.sin(ry), fz = Math.cos(ry);
+    const aF = THREE.MathUtils.clamp(ax * fx + az * fz, -40, 40), aR = THREE.MathUtils.clamp(ax * fz - az * fx, -40, 40);
+    // the spring towards the lean the push asks for
+    const tF = aF * MOMENTUM.pitch, tR = -aR * MOMENTUM.roll; // (into the push: a runner leans into speeding up and into a change of way)
+    M.sv.x += ((tF - M.s.x) * MOMENTUM.k - M.sv.x * MOMENTUM.c) * dt;
+    M.sv.y += ((tR - M.s.y) * MOMENTUM.k - M.sv.y * MOMENTUM.c) * dt;
+    M.s.x = THREE.MathUtils.clamp(M.s.x + M.sv.x * dt, -MOMENTUM.max, MOMENTUM.max);
+    M.s.y = THREE.MathUtils.clamp(M.s.y + M.sv.y * dt, -MOMENTUM.max, MOMENTUM.max);
+    if (this.prone || this.rollPose || this.climbPose || this.skyPose >= 1) return;
+    const k = 1 - 0.35 * Math.max(w.pitch, w.yaw); // (a moment's sway of the gun with it, as a real body's)
+    const pitch = M.s.x * k, roll = M.s.y * k;
+    if (Math.abs(pitch) + Math.abs(roll) < 1e-3) return;
+    const side = _v4.set(fz, 0, -fx), fwd = _v1.set(fx, 0, fz); // the body's right, and forward
+    for (const [n, share] of [['Spine', 0.35], ['Spine1', 0.65]]) {
+      if (!B[n]) continue;
+      rotateWorld(B[n], _q1.setFromAxisAngle(side, pitch * share));
+      rotateWorld(B[n], _q1.setFromAxisAngle(fwd, roll * share));
+    }
+    if (B.Head) { rotateWorld(B.Head, _q1.setFromAxisAngle(side, -pitch * MOMENTUM.head)); rotateWorld(B.Head, _q1.setFromAxisAngle(fwd, -roll * MOMENTUM.head)); }
+    this.model.updateMatrixWorld(true);
+  }
+
   _settle(dt) {
     // landing: a damped spring (overshoots a little)
     this._landV += (-this._land * 140 - this._landV * 14) * dt;
