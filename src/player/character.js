@@ -7,6 +7,8 @@
 //  - feet planted on uneven ground (foot IK: hips down to the lower foot, each foot up or down to the floor under
 //    it and tilted to its slope), the body swaying with its own momentum (speeding up, stopping, turning), and the
 //    head looking round where the camera looks when not aiming
+//  - spring bones (player/springBones.js): the hair (made here: the models' hair is part of the head) and worn
+//    armour's front swing and settle with the body's moves
 import * as THREE from 'three';
 import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8 } from '../world/newGuns.js';
 import { rollShape } from './roll.js';
@@ -14,6 +16,7 @@ import { tintPants } from './pants.js';
 import { dressUp } from './look.js';
 import { cartoon } from './cartoon.js';
 import { dualQuatSkinning } from './dqskin.js';
+import { addSpringBone, weightIn } from './springBones.js';
 import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
 import { GUN_STYLE } from '../fx/style.js';
@@ -45,6 +48,14 @@ const SPINE_SHARE = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
 export const FOOT_IK = { up: 0.35, down: 0.3, drop: 0.28, tilt: 0.45, lifted: 0.14, ease: 14 };
 // The body's own momentum (_momentum): a spring that leans the chest into speeding up and back on stopping,
 // sideways on a quick change of way, overshooting a little; the head steadied against it.
+// The hair's springs (_makeHairSprings): the top of the hair from `top` (of the head's height over its joint:
+// from..to), the back from `back` and behind the middle by `behind` (of the head's half depth); the most of a
+// vertex they take.
+export const HAIR_SPRING = { top: [0.6, 0.98], back: [0.3, 0.78], behind: [0.15, 0.75], most: 0.45 };
+// Worn armour's spring (addGearSpring): its lower part (from `low` of its height up from the bottom: weight full
+// at low[0], none at low[1]), in front (`front`, of its half depth), pivoting `pivot` of the way up; the most of
+// a vertex it takes.
+export const GEAR_SPRING = { low: [0.05, 0.45], front: [0.1, 0.7], pivot: 0.55, most: 0.6 };
 export const MOMENTUM = { pitch: 0.011, roll: 0.008, max: 0.16, k: 90, c: 11, head: 0.6 };
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
@@ -443,6 +454,82 @@ export class Character {
     this.root.traverse((o) => {
       if (o.isMesh && !o.userData.outline) for (const m of [].concat(o.material)) if (m.alphaTest > 0 && !m.transparent) m.alphaToCoverage = true;
     });
+    this._springs = []; // spring bones (player/springBones.js): the hair's, and worn gear's
+    this._gearSprings = new Map(); // worn mesh -> its Spring
+    this._makeHairSprings();
+  }
+
+  // The hair's spring bones: two, under the head (the models' hair is part of the head's mesh, with no bones of its
+  // own). Measured on the head's own vertices in the bind pose: the top of the hair (above the brow) follows one,
+  // pivoting at the middle of the skull, the back of the hair (behind the ears) the other, hanging back; each
+  // vertex given to the one it's more in, at most HAIR_SPRING.most of it (the head keeps the rest: the scalp
+  // stays on, only the hair's outer part moves much).
+  _makeHairSprings() {
+    const B = this.bones, meshes = [];
+    if (!B.Head) return;
+    this.model.traverse((o) => { if (o.isSkinnedMesh && o.skeleton && !o.userData.gear) meshes.push(o); });
+    const body = meshes.find((m) => !m.userData.outline && m.skeleton.bones.includes(B.Head));
+    if (!body) return;
+    const sk = body.skeleton, hi = sk.bones.indexOf(B.Head);
+    // the head in the bind pose: its joint, and its own vertices' bounds
+    const g = body.geometry, P = g.attributes.position, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight;
+    if (!P || !SI || !SW) return;
+    const joint = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(sk.boneInverses[hi]).invert());
+    const box = new THREE.Box3(), v = new THREE.Vector3();
+    for (let i = 0; i < P.count; i++) {
+      let own = 0;
+      for (let c = 0; c < 4; c++) if (SI.getComponent(i, c) === hi) own += SW.getComponent(i, c);
+      if (own < 0.5) continue;
+      box.expandByPoint(v.fromBufferAttribute(P, i).applyMatrix4(body.bindMatrix));
+    }
+    if (box.isEmpty()) return;
+    const H = box.max.y - joint.y, D = (box.max.z - box.min.z) / 2, cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+    if (!(H > 0) || !(D > 0)) return;
+    const S = HAIR_SPRING, sm = THREE.MathUtils.smoothstep;
+    const top = (p) => sm((p.y - joint.y) / H, S.top[0], S.top[1]);
+    const back = (p) => sm((p.y - joint.y) / H, S.back[0], S.back[1]) * sm(-(p.z - cz) / D, S.behind[0], S.behind[1]);
+    const wTop = (p) => { const a = top(p), b = back(p); return a >= b ? a : 0; };
+    const wBack = (p) => { const a = top(p), b = back(p); return b > a ? b : 0; };
+    const mid = joint.y + H * 0.5;
+    const s1 = addSpringBone(meshes, B.Head, new THREE.Vector3(cx, mid, cz), wTop, { kind: 'hair', most: S.most, tag: 'hairTop', tip: new THREE.Vector3(cx, box.max.y, cz) });
+    const first = s1?.index ?? null;
+    const s2 = addSpringBone(meshes, B.Head, new THREE.Vector3(cx, joint.y + H * 0.62, cz), wBack, { kind: 'hair', most: S.most, tag: 'hairBack', first, tip: new THREE.Vector3(cx, joint.y + H * 0.2, box.min.z) });
+    this._hairWeigh = [[s1, wTop, 'hairTop'], [s2, wBack, 'hairBack']].filter(([sp]) => sp);
+    for (const [sp] of this._hairWeigh) this._springs.push(sp);
+  }
+  // A new body geometry (another look's limbs): the hair weighted on it too, for the same bones.
+  _reweighHair() {
+    for (const [sp, weigh, tag] of this._hairWeigh ?? []) {
+      weigh.parent = this.bones.Head; weigh.first = this._hairWeigh[0][0].index;
+      this.model.traverse((o) => { if (o.isSkinnedMesh && !o.userData.gear && o.skeleton?.bones[sp.index] === sp.bone) weightIn(o, sp.index, weigh, HAIR_SPRING.most, tag); });
+    }
+  }
+
+  // Worn armour (world/gearDrops.js wear): its lower front (the pouches, the plate's bottom edge) on a spring bone
+  // under the chest, so it bounces with a run and swings with a turn. Its own skeleton (the body's bones and
+  // the spring), so the body is left as it is. take: the armour taken off (its spring goes too).
+  addGearSpring(mesh) {
+    const B = this.bones, parent = B.Spine1 ?? B.Spine;
+    if (!parent || !mesh?.isSkinnedMesh || !mesh.skeleton?.bones.includes(parent)) return;
+    const g = mesh.geometry, P = g.attributes.position;
+    const box = new THREE.Box3(), v = new THREE.Vector3();
+    for (let i = 0; i < P.count; i++) box.expandByPoint(v.fromBufferAttribute(P, i).applyMatrix4(mesh.bindMatrix));
+    const H = box.max.y - box.min.y, D = (box.max.z - box.min.z) / 2, cz = (box.min.z + box.max.z) / 2, cx = (box.min.x + box.max.x) / 2;
+    if (!(H > 0) || !(D > 0)) return;
+    const S = GEAR_SPRING, sm = THREE.MathUtils.smoothstep;
+    const weigh = (p) => sm(-(p.y - box.min.y) / H, -S.low[1], -S.low[0]) * sm((p.z - cz) / D, S.front[0], S.front[1]);
+    const pivot = new THREE.Vector3(cx, box.min.y + H * S.pivot, box.max.z - D * 0.3);
+    const sp = addSpringBone([mesh], parent, pivot, weigh, { kind: 'gear', most: S.most, tag: 'vest', anyBone: true, first: mesh.skeleton.bones.length, tip: new THREE.Vector3(cx, box.min.y, box.max.z) });
+    if (!sp) return;
+    this._gearSprings.set(mesh, sp);
+    this._springs.push(sp);
+  }
+  removeGearSpring(mesh) {
+    const sp = this._gearSprings.get(mesh);
+    if (!sp) return;
+    this._gearSprings.delete(mesh);
+    this._springs = this._springs.filter((s) => s !== sp);
+    sp.bone.removeFromParent();
   }
 
   // Where the grenade leaves the right hand in the throw, relative to the
@@ -875,6 +962,15 @@ export class Character {
     this._updateLand();
     if (!lite) this._spreadTwist();
     this._skyLate();
+    // The spring bones last, on the body as it ends up (full detail only: far off they rest).
+    if (!lite && this._springs.length) {
+      // (where the body stands this frame: the root may have been moved since its matrices were last made)
+      this.root.updateWorldMatrix(true, false);
+      this.model.updateMatrixWorld(true);
+      for (const sp of this._springs) sp.update(dt);
+    }
+    else if (!this._springsStill) for (const sp of this._springs) sp.still();
+    this._springsStill = lite;
 
     this._sinceFlash = (this._sinceFlash ?? 9) + dt;
     if (this.flashTime > 0) {
@@ -1877,6 +1973,7 @@ export class Character {
   setOutfit(look) {
     if (!this.outfit) return;
     this.outfit.set(look);
+    this._reweighHair(); // (other limbs: another geometry, its hair on the springs too)
   }
 
   // Red dot on top of the gun's receiver (its "rail" mark).
