@@ -10,8 +10,9 @@
 //        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | null), rtt your ping in ms,
 //        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet,
 //        sh 1 with Crimson's Arc Shield up (SHIELD: every shot and blast stops on it, from any side)
-//   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head }   you fired: where from,
-//        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone)
+//   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head, tree? }   you fired: where from,
+//        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone);
+//        tree: the forest piece it went into instead (world/forestBreak.js items, server/map/forest.json)
 //   { t: 'boom', at: [x, y, z] }                   your grenade went off there
 //   { t: 'self', dmg, why }                        you hurt yourself (a fall)
 //   { t: 'heal' }                                  you finished injecting a med inject
@@ -33,6 +34,8 @@
 //        the target's game takes dmg off the shield's own health, everyone shows it landing there
 //   { t: 'kill', target, by, head }
 //   { t: 'boom', id, at }                          someone's grenade (for the blast)
+//   { t: 'tree', d: [[i, hp], ...], from, at?, b? }  forest pieces hurt (hp now; 0 broken) by a shot from `from` into
+//        `at`, or (b: 1) a blast at `from`; welcome carries trees: [[i, hp], ...], those hurt before you came
 //   { t: 'spawn', id, spawn: [x, z] }              back in the game there, with full health
 //   { t: 'hp', hp }                                your health now (after a med inject)
 //   { t: 'fix', p: [x, y, z] }                     your position wasn't accepted: you're put back here

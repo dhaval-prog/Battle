@@ -11,13 +11,14 @@
 //  - A stump bursts into chips, the fallen trunk splits into three logs that roll apart, a rock cracks into
 //    stones. All of it sinks away after a while.
 //  - A grenade hurts everything near it, by how near (FOREST_BREAK.blast); young pines go in one blast.
-// Offline matches only (as the furniture's wear from bullets: the online server's map stays as it is). All put
-// back for the next match (reset).
+// Offline, the game works it all out; online, the server keeps every piece's health (server/src/forest.js) and
+// each player's game shows what it says (net: 'tree' messages, and the forest as it is for those who join late).
+// All put back for the next match (reset).
 import * as THREE from 'three';
+import { FOREST_RULES, forestBlast, fallTurn } from './forestRules.js';
 
 export const FOREST_BREAK = {
-  hp: { tree: 640, young: 90, stump: 240, log: 420, rock: 110 }, // (a rock: times its size, 0.5..1.9)
-  blast: { full: 2.5, none: 9, damage: 360 }, // m: a grenade's damage to them, full within `full`, none past `none`
+  ...FOREST_RULES, // hp, blast (shared with the online server: world/forestRules.js)
   lean: 0.06, // rad: how far a badly hurt tree leans
   creak: 0.55, // s: cracking at the foot before it goes over
   apart: 0.45, // s on the ground before it comes apart
@@ -95,7 +96,7 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
   const logs = []; // logs rolling and lying, then sinking
   const stumps = []; // the splintered stumps left where trees broke
   const byFace = items.filter((it) => it.faces?.length).flatMap((it) => it.faces.map(([a, b]) => [a, b, it]));
-  for (const it of items) { it.max = it.hp; it.shake = 0; it.lean = 0; it.leanDir = new THREE.Vector3(1, 0, 0); }
+  for (const [i, it] of items.entries()) { it.i = i; it.max = it.hp; it.shake = 0; it.lean = 0; it.leanDir = new THREE.Vector3(1, 0, 0); }
 
   const C = () => culler?.() ?? null;
   // An instanced copy (a tree, a rock) put at matrix m (16 numbers), or gone.
@@ -180,7 +181,7 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
     if (it.kind === 'tree') {
       const dir = new THREE.Vector3().subVectors(it.pos, from ?? _v.set(it.pos.x - 1, 0, it.pos.z)).setY(0);
       if (dir.lengthSq() < 1e-4) dir.set(rand(-1, 1), 0, rand(-1, 1));
-      dir.normalize().applyAxisAngle(UP, rand(-0.35, 0.35));
+      dir.normalize().applyAxisAngle(UP, fallTurn(it.i)); // (the same for every player online)
       // (the copy away; a model of it falling in its place)
       hide(it);
       const pivot = new THREE.Group(), body = it.proxy();
@@ -238,6 +239,13 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
     }
   }
 
+  // A blast's damage to one (and leaves shaken down from a tree near it).
+  function blastHit(it, amount, at) {
+    if (amount <= 0) return;
+    damage(it, amount, at, null);
+    if (it.kind === 'tree' && !it.broken && amount > F.blast.damage * 0.45) burstLeaves(_v.copy(it.pos).setY(it.pos.y + it.h * 0.6), 10, it.h * 0.25, it.leafColor);
+  }
+
   return {
     items,
     // A bullet's hit on face id (solids.lastId) at `at`, along dir, from `from`, doing `amount`.
@@ -247,15 +255,34 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
     },
     // A grenade at `at`.
     blast(at) {
-      const B = F.blast;
-      for (const it of items) {
-        if (it.broken) continue;
-        const dy = Math.max(0, it.pos.y - at.y, at.y - (it.pos.y + (it.kind === 'tree' ? Math.min(it.h * 0.4, 6) : 1.5)));
-        const d = Math.max(0, Math.hypot(it.pos.x - at.x, it.pos.z - at.z, dy) - (it.r ?? 0.5));
-        if (d >= B.none) continue;
-        damage(it, B.damage * Math.min(1, (B.none - d) / (B.none - B.full)), at, null);
-        if (it.kind === 'tree' && !it.broken && d < 6) burstLeaves(_v.copy(it.pos).setY(it.pos.y + it.h * 0.6), 10, it.h * 0.25, it.leafColor);
+      for (const it of items) if (!it.broken) blastHit(it, forestBlast(it, at), at);
+    },
+    // The face id (solids.lastId) a shot hit: the number of the item it's part of, or -1.
+    itemOf(id) {
+      for (const [a, b, it] of byFace) if (id >= a && id < b) return it.i;
+      return -1;
+    },
+    // Online: the server's word on item i: its health now, from a shot (from, at) or a blast (at = blast: 1).
+    net(i, hp, from, at, blast = false) {
+      const it = items[i];
+      if (!it || it.broken) return;
+      const amount = Math.max(0, it.hp - hp);
+      if (blast) blastHit(it, amount, from); else damage(it, amount, from, at);
+      if (!it.broken) { if (hp <= 0) breakIt(it, from); else it.hp = hp; }
+    },
+    // Online, joining a match under way: item i as it is (hp; 0 broken), at once, without the show.
+    settle(i, hp) {
+      const it = items[i];
+      if (!it || it.broken || hp >= it.hp) return;
+      if (hp > 0) {
+        it.hp = hp;
+        if (it.kind === 'tree') { it.lean = F.lean * Math.max(0, (1 - hp / it.max - 0.5) / 0.5); it.moved = it.lean > 0; }
+        return;
       }
+      it.broken = true; it.hp = 0;
+      for (const [a, b] of it.faces ?? []) solids.hide(a, b);
+      hide(it);
+      if (it.kind === 'tree') makeStump(it);
     },
     update(dt, camera) {
       // Shaken and leaning trees (their copy moved about its foot).
