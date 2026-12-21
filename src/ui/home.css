@@ -130,11 +130,23 @@
   #home .hm-list, #home .hm-menu { top: auto; bottom: calc(100% + 6px); }
 }
 
-/* The character: the Cyborg or the Cyborg Boy (two chips over Customize character). */
+/* The character: the Cyborg card (all across, with its three styles as pictures) and the other cards two by two,
+   over Customize character. */
 #home .hm-chars { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
 #home .hm-chars button { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border-radius: 10px; text-align: left;
   border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.06); color: #fff; cursor: pointer; }
 #home .hm-chars button b { font-size: 15px; }
 #home .hm-chars button small { font-size: 11px; opacity: .7; }
 #home .hm-chars button.on { border-color: #d9c98f; background: rgba(217,201,143,.18); box-shadow: 0 0 0 1px #d9c98f inset; }
+#home .hm-fam { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: stretch; }
+#home .hm-fam > button { justify-content: center; }
+#home .hm-styles { display: flex; gap: 6px; }
+#home .hm-chars .hm-styles button { width: 64px; padding: 3px 3px 4px; align-items: center; gap: 1px; text-align: center; position: relative; }
+#home .hm-styles img { display: block; width: 56px; height: 56px; border-radius: 7px; object-fit: cover; background: #2b2d4a; }
+#home .hm-styles span { font-size: 11px; font-weight: 700; }
+#home .hm-chars .hm-styles small { position: absolute; top: 2px; left: 2px; right: 2px; padding: 1px 0; border-radius: 5px; font-size: 9px; opacity: 1;
+  background: rgba(20,16,40,.78); color: #ffd36a; }
+#home .hm-styles button.cur:not(.on) { border-color: rgba(217,201,143,.55); }
+#home .hm-cpart.hm-off .hm-chips { opacity: .4; }
+#home .hm-cnote { display: block; margin-top: 4px; font-size: 11px; opacity: .75; }
 #home.hm-customizing .hm-chars, #home.hm-inlobby .hm-chars { display: none; }

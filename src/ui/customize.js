@@ -3,7 +3,9 @@
 // named options as chips (a colour field would show swatches with a full colour picker after them). Choices earned with stars show a lock and how many it takes. Every change calls
 // onLook(look) (the game dresses the player at once and saves it).
 //
-//   customize(el, { look, stars, slots, onLook(look), onSlots(slots) }) -> { open(on), get open, set(look) }
+//   customize(el, { look, stars, slots, onLook(look), onSlots(slots) }) -> { set(look), limbs(on), get look }
+//   (limbs(false): the body's robot arm and leg are its own, as on the Cyborg's Detailed and Tattoo styles: Robot parts
+//   is greyed out with a note; the metal finish still paints them.)
 //   (slots: 3 saved looks or nulls.) The panel is el's.
 import { FIELDS, TABS, fixLook, randomLook, option } from '../player/lookData.js';
 
@@ -54,5 +56,16 @@ export function customize(el, { look, stars = 0, slots = [null, null, null], onL
     });
   }
   render();
-  return { set(l) { look = fixLook(l); render(); }, get look() { return look; } };
+  const robotRow = el.querySelector('button[data-k="robot"]')?.closest('.hm-cpart');
+  return {
+    set(l) { look = fixLook(l); render(); }, get look() { return look; },
+    limbs(on) {
+      if (!robotRow) return;
+      robotRow.classList.toggle('hm-off', !on);
+      robotRow.querySelectorAll('button').forEach((b) => { b.disabled = !on || b.classList.contains('hm-lock'); });
+      let note = robotRow.querySelector('.hm-cnote');
+      if (!on && !note) { note = document.createElement('small'); note.className = 'hm-cnote'; note.textContent = 'This style’s robot arm and leg are built in.'; robotRow.append(note); }
+      if (note) note.hidden = on;
+    },
+  };
 }
