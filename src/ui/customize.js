@@ -4,7 +4,7 @@
 // onLook(look) (the game dresses the player at once and saves it).
 //
 //   customize(el, { look, stars, slots, onLook(look), onSlots(slots) }) -> { set(look), limbs(on), get look }
-//   (limbs(false): the body's robot arm and leg are its own, as on the Cyborg's Detailed and Tattoo styles: Robot parts
+//   (limbs(false): the body's robot arm and leg are its own, as on the Cyborg's Detailed style: Robot parts
 //   is greyed out with a note; the metal finish still paints them.)
 //   (slots: 3 saved looks or nulls.) The panel is el's.
 import { FIELDS, TABS, fixLook, randomLook, option } from '../player/lookData.js';

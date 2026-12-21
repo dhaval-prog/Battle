@@ -1,6 +1,6 @@
 // The playable character (the cyborg: its name, look and colours; dressed on the home screen, player/look.js) and the online match types, for the home screen
 // (ui/home.js), the deploy card and the game (main.js).
-// The home screen's character cards. The Cyborg is one card with three styles (the body that's actually loaded and
+// The home screen's character cards. The Cyborg is one card with two styles (the body that's actually loaded and
 // saved, settings.character, is the style's key: online and the CPU soldiers go by it, unchanged). heavy: a body with
 // more triangles and textures (shown as "Heavier" on low graphics).
 export const CHARACTERS = [
@@ -12,8 +12,6 @@ export const CHARACTERS = [
       { key: 'cyborg', name: 'Classic', look: 'Low-poly, red vest' },
       // The detailed one (public/models/cyborgboy.glb: tools/simplify-skinned.mjs, pack-character.mjs, ktx2.mjs, meshopt-glb.mjs).
       { key: 'cyborgboy', name: 'Detailed', look: 'Detailed, red tank top', heavy: true },
-      // Packed the same way from a rigged Meshy model (no simplify step: 10k triangles).
-      { key: 'tattoo', name: 'Tattoo', look: 'Shirtless and inked', heavy: true },
     ] },
   // Two more, packed the same way from rigged Meshy models (no simplify step: 10k triangles each).
   { key: 'crimson', name: 'Crimson Cruzeiro', role: 'Assault', look: 'Red armoured suit',

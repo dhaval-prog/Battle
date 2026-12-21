@@ -120,8 +120,11 @@ function buildGraph() {
   buffers.trolley = make(0.3, (d, sr) => metal(d, sr, [[0, 1, 1700], [0.03, 0.6, 2600], [0.08, 0.4, 0, 0.08]], 120));
   // A med inject going in: the spring's click, then the medicine hissing in.
   buffers.inject = make(0.6, inject);
-  // Trees that are shot or blown down: the trunk splitting, then the crash of branches on the ground; and a
-  // bullet knocking into one.
+  // Trees that are shot or blown down (world/forestBreak.js): the trunk splitting at the foot with a groan, the
+  // crash of the trunk and its branches on the ground; a rock cracking apart.
+  buffers.treeCrack = [0, 1, 2].map((i) => make(1.3, (d, sr) => treeCrack(d, sr, i)));
+  buffers.treeFall = [0, 1].map((i) => make(2.6, (d, sr) => treeFall(d, sr, i)));
+  buffers.rockBreak = [0, 1].map((i) => make(1, (d, sr) => rockBreak(d, sr, i)));
 }
 
 // ---- playback ------------------------------------------------------------------------------
@@ -912,5 +915,52 @@ export function forestSound(level, moving = 0) {
       g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.5, at + 0.008); g.gain.exponentialRampToValueAtTime(0.001, at + len);
       o.connect(g).connect(out); o.start(at); o.stop(at + len + 0.02);
     }
+  }
+}
+
+// A trunk splitting: sharp splintering cracks coming faster, and the wood's low groan under them.
+function treeCrack(d, sr, variant) {
+  const rnd = seeded(811 + variant * 37), cracks = [];
+  let at = 0;
+  for (let k = 0; k < 14; k++) { cracks.push({ at, a: 0.5 + rnd() * 0.6, dec: 0.004 + rnd() * 0.01 }); at += 0.12 * Math.exp(-k * 0.18) * (0.5 + rnd()); }
+  const f0 = 95 + rnd() * 40;
+  let hp = 0, prev = 0, lp = 0, ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = rnd() * 2 - 1; hp = 0.75 * (hp + n - prev); prev = n; lp += (n - lp) * 0.08;
+    let s = 0;
+    for (const c of cracks) { const u = t - c.at; if (u > 0 && u < 0.08) s += (hp * 0.9 + lp * 1.5) * Math.exp(-u / c.dec) * c.a; }
+    ph += (2 * Math.PI * f0 * (1 - 0.3 * Math.min(1, t / 1.2)) * (1 + 0.04 * Math.sin(t * 23))) / sr; // (the groan)
+    s += (Math.sin(ph) + 0.4 * Math.sin(ph * 2.03)) * Math.sin(Math.PI * Math.min(1, t / 1.25)) * 0.22;
+    d[i] = softClip(s, 1.6);
+  }
+}
+// A tree hitting the ground: a deep thud, then branches thrashing and snapping, settling.
+function treeFall(d, sr, variant) {
+  const rnd = seeded(907 + variant * 53), snaps = [];
+  for (let k = 0; k < 18; k++) snaps.push({ at: 0.03 + rnd() ** 1.6 * 1.4, a: 0.2 + rnd() * 0.4 });
+  let lp = 0, lp2 = 0, hp = 0, prev = 0, bp = 0, bp2 = 0, ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = rnd() * 2 - 1;
+    lp += (n - lp) * 0.02; lp2 += (n - lp2) * 0.004; hp = 0.8 * (hp + n - prev); prev = n;
+    bp += (n - bp) * 0.25; bp2 += (bp - bp2) * 0.25; // (the leaves' rush: a band of noise)
+    ph += (2 * Math.PI * (38 + 60 * Math.exp(-t / 0.06))) / sr;
+    let s = Math.sin(ph) * Math.exp(-t / 0.35) * Math.min(1, t / 0.004) * 2.4; // (the thud)
+    s += lp2 * Math.exp(-t / 0.5) * 6 + lp * Math.exp(-t / 0.25) * 1.2;
+    s += (bp - bp2) * Math.exp(-t / 0.9) * Math.min(1, t / 0.05) * 1.6;
+    for (const c of snaps) { const u = t - c.at; if (u > 0 && u < 0.05) s += hp * Math.exp(-u / 0.006) * c.a; }
+    d[i] = softClip(s, 1.5) * (t > 2.3 ? Math.max(0, 1 - (t - 2.3) / 0.3) : 1);
+  }
+}
+// A rock cracking apart: a hard knock, then stones clattering down.
+function rockBreak(d, sr, variant) {
+  const rnd = seeded(997 + variant * 61), bits = [];
+  for (let k = 0; k < 22; k++) bits.push({ at: 0.02 + rnd() ** 1.3 * 0.75, a: 0.15 + rnd() * 0.4, f: 900 + rnd() * 2600 });
+  let lp = 0, hp = 0, prev = 0, ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = rnd() * 2 - 1; lp += (n - lp) * 0.05; hp = 0.7 * (hp + n - prev); prev = n;
+    ph += (2 * Math.PI * (70 + 160 * Math.exp(-t / 0.02))) / sr;
+    let s = Math.sin(ph) * Math.exp(-t / 0.12) * 1.6 + (hp * 1.2 + lp * 2) * Math.exp(-t / 0.05);
+    for (const b of bits) { const u = t - b.at; if (u > 0 && u < 0.06) s += (hp * 0.6 + Math.sin(2 * Math.PI * b.f * u) * 0.5) * Math.exp(-u / 0.008) * b.a; }
+    d[i] = softClip(s, 1.6);
   }
 }

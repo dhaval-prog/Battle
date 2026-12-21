@@ -219,6 +219,7 @@ export class Culler {
       let nm = 0, ns = 0;
       const ni = s.imps.map(() => 0), sm = s.shadow?.instanceMatrix.array;
       for (let i = 0; i < s.n; i++) {
+        if (s.gone?.[i]) { s.why[i] = 1; continue; } // (felled: not drawn, no shadow)
         const o = (s.first + i) * 4, vis = !this.off ? f[o] > 127 : true, inView = !this.off ? f[o + 1] > 127 : true;
         s.why[i] = vis ? 0 : inView ? 2 : 1; // (0 drawn, 1 off the view, 2 behind the ground)
         st.objects++; st.tris += s.tris;
@@ -247,6 +248,29 @@ export class Culler {
       if (s.shadow) { s.shadow.count = ns; used(s.shadow.instanceMatrix, ns); }
       s.drawn = nm; s.imp = ni.reduce((a, b) => a + b, 0);
     }
+  }
+
+  // Copy i of the set drawing `mesh` gone (a tree felled: world/forestBreak.js) or back. False if no set draws it.
+  hideCopy(mesh, i, gone = true) {
+    const s = this.sets.find((t) => t.meshes?.includes(mesh));
+    if (!s || i >= s.n) return false;
+    (s.gone ??= new Uint8Array(s.n))[i] = gone ? 1 : 0;
+    this._dirty = true;
+    return true;
+  }
+  // Copy i's matrix (16 numbers) for now (a tree shaken by hits, leaning), or null: as it was placed.
+  moveCopy(mesh, i, m) {
+    const s = this.sets.find((t) => t.meshes?.includes(mesh));
+    if (!s || i >= s.n) return false;
+    s.orig ??= Float32Array.from(s.src);
+    s.src.set(m ?? s.orig.subarray(i * 16, i * 16 + 16), i * 16);
+    this._dirty = true;
+    return true;
+  }
+  // Every copy as placed and drawn again (a new match).
+  restoreCopies() {
+    for (const s of this.sets) { if (s.orig) s.src.set(s.orig); s.gone = null; }
+    this._dirty = true;
   }
 
   // (copy i of set s into slot k of its meshes: matrix, colour, the other attributes, how far handed over)

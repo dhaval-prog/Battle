@@ -362,6 +362,18 @@ export class Solids {
   // Is face id one of `range`'s (or what a dent made of them)?
   inRange(id, range) { return (range && id >= range[0] && id < range[1]) || !!this.dented?.has(id); }
 
+  // Faces [a, b) out of the grid (a tree felled, a rock broken: world/forestBreak.js); they stop nothing.
+  // Put back by unhide().
+  hide(a, b) {
+    this._hidden ??= new Set();
+    for (let id = a; id < b; id++) if (!this._hidden.has(id)) { this._hidden.add(id); this._unlist(id); }
+  }
+  unhide() {
+    if (!this._hidden) return;
+    for (const id of this._hidden) this._relist(id);
+    this._hidden = null;
+  }
+
   // Every hole carved put back (a new match).
   uncarve() {
     this.dented?.clear();

@@ -13,9 +13,6 @@ export function blastDamage(dist) {
   return BLAST.damage * k;
 }
 
-// Falling: free up to 3.5 m, then 30 HP per extra metre.
-export const fallDamage = (h) => (h > 3.5 ? (h - 3.5) * 30 : 0);
-
 export class Vitals {
   constructor() { this.reset(); }
 
