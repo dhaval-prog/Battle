@@ -17,6 +17,7 @@ import { dressUp } from './look.js';
 import { cartoon } from './cartoon.js';
 import { dualQuatSkinning } from './dqskin.js';
 import { addSpringBone, weightIn } from './springBones.js';
+import { fingerChains, restTurns, solveGrip, gripKey } from './handGrip.js';
 import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
 import { GUN_STYLE } from '../fx/style.js';
@@ -182,6 +183,8 @@ function boneAxis(bone, out) {
   return out.y < 0 ? out.negate() : out;
 }
 const _qa = new THREE.Quaternion();
+const _gq = new THREE.Quaternion(), _gs = new THREE.Vector3(), _gs2 = new THREE.Vector3();
+const GRIPS = new Map(); // the hands' grips worked out (handGrip.js gripKey -> grip, or null), shared by everyone
 
 function rotateWorld(bone, q) {
   bone.parent.getWorldQuaternion(_q2);
@@ -948,7 +951,8 @@ export class Character {
     this._applyRecoil(dt);
     this._holdPistol(dt);
     const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)) * (1 - (this._slimeW ?? 0)); // (an inspect or a draw: the left hand lets go; the slime gun's clips hold it themselves)
-    if (ik > 0.01 && this.rifleHand === 'right') { this._leftHandIK(ik); if (!lite) this._curlLeft(ik); }
+    if (ik > 0.01 && this.rifleHand === 'right') this._leftHandIK(ik);
+    if (!lite) this._gripHands(dt, ik);
     this._updateInject(dt);
     this._updateSway(dt);
     this._updateHolster(dt);
@@ -1573,6 +1577,8 @@ export class Character {
     this.rifle.position.copy(home.pos).addScaledVector(_v1.applyQuaternion(home.quat), s);
     this.rifle.quaternion.copy(home.quat).multiply(_q1.setFromEuler(_e1.set(-K.pitch * r + (vib > 0 ? Math.sin(performance.now() * 0.11) * 0.006 * vib : 0), K.twist * r * (this._kickSide ?? 0), K.roll * r * (this._kickSide ?? 0))));
     if (gp) this.rifle.quaternion.multiply(gp.rot);
+    const gR = this._grips?.Right;
+    if (gR?.sol?.seat && gR.gun === this.rifle) this.rifle.position.addScaledVector(gR.sol.seat, gR.w); // (seated in the hand: handGrip.js)
     this.rifle.updateMatrixWorld(true);
   }
 
@@ -1586,7 +1592,10 @@ export class Character {
     const grip = this.rifle.localToWorld(_v1.copy(hold.point));
     const palm = _v2.copy(hold.palm).applyQuaternion(wantQ);
     const curC = C.getWorldPosition(new THREE.Vector3());
-    const target = grip.sub(palm).lerp(curC, 1 - weight);
+    grip.sub(palm);
+    const gL = this._grips?.Left;
+    if (gL?.sol?.seat && gL.gun === this.rifle) grip.sub(_gs.copy(gL.sol.seat).applyQuaternion(wantQ).multiplyScalar(C.getWorldScale(_gs2).x)); // (seated: handGrip.js)
+    const target = grip.lerp(curC, 1 - weight);
 
     const a = A.getWorldPosition(new THREE.Vector3());
     const bp = B.getWorldPosition(new THREE.Vector3());
@@ -1641,6 +1650,72 @@ export class Character {
     this._armIK(R, this.bones.RightForeArm, hand, target, pole, 1);
     setWorldQuat(hand, handQ);
     this.rifle.updateMatrixWorld(true);
+  }
+
+  // The fingers on the gun (player/handGrip.js): each hand's grip worked out once per body and gun (cached),
+  // laid over the animation. Left: round the front grip while the left hand is on it (ik). Right: round the
+  // pistol grip while the gun is in that hand, the index along the frame (off the trigger) until aiming or
+  // shooting, then on the trigger, squeezing it on each shot. A gun with no grip worked out (nothing near
+  // the hand) falls back to the left fingers' fixed curl.
+  _gripHands(dt, ik) {
+    const gp = this.gunPose; // (the gun where it sits in the hand: no reload's tilt, no inspect, no kick)
+    const calm = (!gp || (gp.pos.lengthSq() < 1e-8 && Math.abs(gp.rot.w) > 0.99999 && !(gp.ikOff > 0.01))) && (this.recoil ?? 0) < 0.03;
+    if (ik > 0.01 && this.rifleHand === 'right') {
+      const g = this._gripOf('Left');
+      if (g && calm && ik > 0.98) this._gripFind(g, 'Left');
+      if (g?.sol && g.gun === this.rifle) this._gripApply(g, ik, 1, 0);
+      else this._curlLeft(ik);
+    }
+    const g = this._gripOf('Right');
+    if (!g) return;
+    const hold = this.rifleHand === 'right' && this.rifle?.visible && this.rifle.parent === g.hand && !this._hol;
+    g.w = damp(g.w, hold ? 1 - (this._slimeW ?? 0) : 0, 12, dt); // (the slime gun's clips hold it themselves)
+    g.trig = damp(g.trig, hold && (this.trigger || (this._sinceFlash ?? 9) < 1.2) ? 1 : 0, 14, dt);
+    if (hold && calm && !(this._slimeW > 0.01)) this._gripFind(g, 'Right');
+    if (g.w > 0.01 && g.sol && g.gun === this.rifle) this._gripApply(g, g.w, g.trig, this.flashTime > 0 ? this.flashTime / FLASH_TIME : 0);
+  }
+  _gripOf(side) {
+    const grips = (this._grips ??= {});
+    if (side in grips) return grips[side];
+    const hand = this.bones[side + 'Hand'];
+    let g = null;
+    if (hand) {
+      const chains = fingerChains(hand, side), joints = chains.flatMap((c) => c.js);
+      let sk = null;
+      this.model.traverse((o) => { if (!sk && o.isSkinnedMesh && o.skeleton.bones.includes(hand)) sk = o.skeleton; });
+      if (joints.length) g = { hand, chains, joints, rest: sk ? restTurns(sk, joints) : new Map(joints.map((j) => [j, j.quaternion.clone()])), sol: null, gun: null, base: joints.map((j) => j.quaternion.clone()), set: joints.map(() => new THREE.Quaternion()), w: 0, trig: 0 };
+    }
+    return (grips[side] = g);
+  }
+  // The grip on the gun now in the hands (looked up, or worked out the first time this body holds it so).
+  _gripFind(g, side) {
+    if (g.gun === this.rifle) return;
+    this.model.updateMatrixWorld(true);
+    const key = gripKey(side, this.rifle.userData.gun ?? '?', g.hand, this.rifle, g.chains);
+    let sol = GRIPS.get(key);
+    if (sol === undefined) {
+      const s = solveGrip(g.hand, g.chains, g.rest, this.rifle);
+      sol = s && { q: s.q, seat: s.seat, through: s.through, tris: s.tris, index: s.index && { from: s.joints.indexOf(s.index.joints[0]), off: s.index.off, on: s.index.on, axes: s.index.axes } };
+      GRIPS.set(key, sol);
+    }
+    g.sol = sol; g.gun = this.rifle;
+  }
+  // Lay the grip over the clip's fingers by w; the index between off and on the trigger (trig), squeezed.
+  _gripApply(g, w, trig, squeeze) {
+    const s = g.sol, ix = s.index;
+    for (let i = 0; i < g.joints.length; i++) {
+      const j = g.joints[i];
+      if (!j.quaternion.equals(g.set[i])) g.base[i].copy(j.quaternion); // (a clip without finger keys: from its last pose)
+      let want = s.q[i];
+      const k = ix ? i - ix.from : -1;
+      if (ix && k >= 0 && k < ix.on.length) {
+        want = _gq.slerpQuaternions(ix.off[k], ix.on[k], trig);
+        if (squeeze > 0 && k > 0) want.multiply(_q1.setFromAxisAngle(ix.axes[k], 0.25 * squeeze * trig));
+      }
+      j.quaternion.slerpQuaternions(g.base[i], want, w);
+      g.set[i].copy(j.quaternion);
+    }
+    g.hand.updateMatrixWorld(true);
   }
 
   // The left fingers close round the gun's front grip (the clips hold that hand open, which on a gun reads

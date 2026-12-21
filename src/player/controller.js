@@ -1204,6 +1204,7 @@ export class PlayerController {
     if (this.prone) {
       // Lying down: the clips hold the gun; the body (not the spine) turns to aim, only a little
       // correction on top, and none while crawling, reloading or throwing.
+      c.trigger = !!(inp.aim || shooting) && !this.reloading && !this.busy;
       if (this.busy || this.reloading) Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.3 });
       else if (inp.aim || shooting) Object.assign(t, { yaw: 1, pitch: 0.55, ik: 1, head: 1 });
       else if (moving) Object.assign(t, { yaw: 0, pitch: 0, ik: 1, head: 0.5 });
@@ -1214,6 +1215,7 @@ export class PlayerController {
       if (!this.busy) this._proneAnim(dt, crawl, turn, shooting, inp.aim, semi);
       return;
     }
+    c.trigger = !!(inp.aim || shooting) && !this.reloading && !sprinting; // (the index finger on the trigger: aiming or shooting)
     if (this.reloading) Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
     else if (this.healing) Object.assign(t, { yaw: 0.4, pitch: 0, ik: 1, head: 0.3 });
     else if (this._toss) Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.6 });
