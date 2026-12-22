@@ -1707,7 +1707,7 @@ function setFreeLook(on) {
   document.querySelector('[data-act="eye"]')?.classList.toggle('on', on);
 }
 // The keyboard by action (ui/keybinds.js: Settings > Key bindings moves any of them).
-const press = { jump: 'jump', crouch: 'crouch', prone: 'prone', reload: 'reload' };
+const press = { jump: 'jump', crouch: 'crouch', prone: 'prone', reload: 'reload', cover: 'cover' };
 const PEEK_KEYS = { peekL: -1, peekR: 1 }; // hold to peek
 // Peeking (a 37° lean: character.js PEEK_ANGLE), the camera goes with the head: `side` m to that side over the
 // shoulder, and through the sight the view tilts `tilt` rad (about 17°).
@@ -1925,7 +1925,7 @@ function controlsCard(on, secs = 0) {
   const one = (id) => `<kbd>${keyLabel(id)}</kbd>`;
   const items = [
     [`${one('forward')}${one('left')}${one('back')}${one('right')}`, 'Move'], [one('sprint'), 'Sprint'], [one('jump'), 'Jump / fly'],
-    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'],
+    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'], [one('cover'), 'Cover'],
     ['<kbd>LMB</kbd>', 'Fire'], ['<kbd>RMB</kbd>', 'Aim'], [one('reload'), 'Reload'],
     [`${one('slot1')}${one('slot2')}<kbd>Wheel</kbd>`, 'Guns'], [one('grenade'), 'Grenade (hold)'], [one('quickNade'), 'Quick grenade'],
     [one('pickup'), 'Pick up'], [one('heal'), 'Med inject'], [`${one('peekL')}${one('peekR')}`, 'Peek'],
@@ -4074,8 +4074,16 @@ const _fwdFlat = new THREE.Vector3();
 // Smoothed body centre, so the camera keeps the player in the middle of the screen.
 const focus = new THREE.Vector3();
 const focusTarget = new THREE.Vector3();
+// In cover the camera's centre stands out from the wall this far (m): with the back to a wall and looking along it,
+// the camera behind the shoulder would be in the wall and get pulled in onto the head.
+const COVER_CAM = { out: 0.45 };
+const coverCam = new THREE.Vector3();
 function updateFocus(dt) {
   hero.getCenter(focusTarget);
+  const C = ctl?.cover, k = 1 - Math.exp(-6 * dt);
+  coverCam.x += ((C && !C.run ? C.n.x * COVER_CAM.out : 0) - coverCam.x) * k;
+  coverCam.z += ((C && !C.run ? C.n.z * COVER_CAM.out : 0) - coverCam.z) * k;
+  focusTarget.x += coverCam.x; focusTarget.z += coverCam.z;
   focus.x += (focusTarget.x - focus.x) * (1 - Math.exp(-10 * dt));
   focus.z += (focusTarget.z - focus.z) * (1 - Math.exp(-10 * dt));
   // The height eases (stairs, jumps) and dips a little on a hard landing; climbing and falls are followed closely.
@@ -4116,6 +4124,39 @@ const copyCoords = (e) => {
 coordsEl.addEventListener('click', copyCoords);
 coordsEl.addEventListener('touchstart', copyCoords, { passive: false });
 
+// Cover (player/cover.js, controller takeCover): what the Cover button would do now, looked for COVER_UI.every s:
+// the hint (desktop), the button dim or lit (phone), a ring on the ground where a dash from cover would go; and in
+// high cover the camera looks over the shoulder on the side the body last moved along it (round its edge), back as it
+// was on leaving.
+const COVER_UI = { every: 0.12, along: 0.35 }; // (along: the camera's right this much along the wall's normal to pick a shoulder)
+const coverUi = { t: 0, ahead: null, text: '', btn: document.querySelector('[data-act="cover"]'), hint: document.getElementById('coverHint'), ring: null, shoulder: null };
+function updateCoverUi(dt) {
+  const C = ctl.cover;
+  if ((coverUi.t -= dt) <= 0) { coverUi.t = COVER_UI.every; coverUi.ahead = ctl.dead || ctl.sky ? null : ctl.coverAhead(yaw + Math.PI); }
+  const inCover = !!C && !C.run, ahead = coverUi.ahead;
+  const text = ctl.dead || ctl.sky ? '' : !C ? (ahead ? 'Take cover' : '') : C.run ? '' : ahead ? 'Run to cover' : 'Leave cover';
+  if (text !== coverUi.text) {
+    coverUi.text = text;
+    if (coverUi.hint) { coverUi.hint.innerHTML = text ? `<kbd>${keyLabel('cover')}</kbd>${text}` : ''; coverUi.hint.classList.toggle('hidden', !text); }
+  }
+  coverUi.btn?.classList.toggle('dim', !inCover && !ahead);
+  coverUi.btn?.classList.toggle('on', !!C);
+  // The ring where a dash would go.
+  if (!coverUi.ring) {
+    coverUi.ring = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 32), new THREE.MeshBasicMaterial({ color: 0x8fd4ff, transparent: true, opacity: 0.8, depthWrite: false }));
+    coverUi.ring.rotation.x = -Math.PI / 2; coverUi.ring.renderOrder = 5; coverUi.ring.visible = false; scene.add(coverUi.ring);
+  }
+  coverUi.ring.visible = inCover && !!ahead;
+  if (coverUi.ring.visible) coverUi.ring.position.set(ahead.spot.x, ahead.spot.y + 0.03, ahead.spot.z);
+  // The camera's shoulder in high cover: the one away from the wall (looking along it; straight at it or away, as it
+  // was), so the camera isn't pushed into the wall onto the head.
+  if (inCover && C.high) {
+    if (coverUi.shoulder === null) coverUi.shoulder = shoulder.want;
+    const cy = yaw + Math.PI, away = C.n.x * -Math.cos(cy) + C.n.z * Math.sin(cy); // (the wall's normal along the camera's right)
+    if (Math.abs(away) > COVER_UI.along) { const want = away > 0 ? 1 : -1; if (shoulder.want !== want) { shoulder.want = want; showShoulder(); } }
+  } else if (!C && coverUi.shoulder !== null) { shoulder.want = coverUi.shoulder; coverUi.shoulder = null; showShoulder(); }
+}
+
 function updatePlay(dt) {
   syncGun();
   showCoords();
@@ -4144,6 +4185,7 @@ function updatePlay(dt) {
   if (ctl.sky) updateDrop(dt);
 
   ctl.update(dt, yaw + Math.PI);
+  updateCoverUi(dt);
   if (ctl.sky?.dYaw) { yaw += ctl.sky.dYaw; ctl.sky.dYaw = 0; } // (the camera turns with the dive's turns)
   if (ctl.sky?.phase === 'roll') pitch += (0.32 - pitch) * (1 - Math.exp(-4 * dt)); // (eases up off the ground to watch the roll)
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
@@ -4355,6 +4397,8 @@ function syncGun() {
 }
 // How far a shot is thrown off the aim (radians): more on the move and in a long burst, less aimed,
 // crouched or lying down.
+// Shooting blind from cover: the spread this many times wider, and this much more (rad).
+const COVER_BLIND = { k: 3, add: 0.035 };
 function aimSpread(inp, moving) {
   let spread = 0.004 + (moving ? 0.018 : 0) + Math.min(0.02, burstShots * 0.0015);
   if (inp.aim) spread *= 0.5;
@@ -4387,7 +4431,14 @@ function fire(inp) {
       if (Math.hypot(eye.x - p.x, eye.z - p.z) < SHOT_FROM_EYE.reach && Math.abs(eye.y - p.y - 1) < 1.8 && solids.ray(eye, _eyeDir, toEye, 'shot') >= toEye - SHOT_FROM_EYE.slack) { shotFrom.copy(eye); _aimDir.copy(_eyeDir); break; }
     }
   }
-  else {
+  // Shooting blind from behind cover (player/cover.js, controller _coverMove): out over its top or round its edge,
+  // wherever the crosshair is, and much wilder (COVER_BLIND).
+  if (ctl.cover?.blind) {
+    shotFrom.copy(ctl.cover.shot);
+    _aimDir.copy(aimAt).sub(shotFrom).normalize();
+    spread = spread * COVER_BLIND.k + COVER_BLIND.add;
+  }
+  {
     const n = G.pellets ?? 1;
     let hits = 0, heads = 0, kills = 0;
     for (let k = 0; k < n; k++) {

@@ -17,6 +17,7 @@ export const ACTIONS = [
   { id: 'crouch', name: 'Crouch', group: 'Move', keys: ['KeyC'] },
   { id: 'prone', name: 'Lie down', group: 'Move', keys: ['KeyZ'] },
   { id: 'roll', name: 'Roll', group: 'Move', keys: ['ControlLeft', 'KeyN'] },
+  { id: 'cover', name: 'Cover (take it, run to the next, leave)', group: 'Move', keys: ['KeyY'] },
   { id: 'peekL', name: 'Peek left', group: 'Move', keys: ['KeyQ'] },
   { id: 'peekR', name: 'Peek right', group: 'Move', keys: ['KeyE'] },
   { id: 'reload', name: 'Reload', group: 'Fight', keys: ['KeyR'] },
