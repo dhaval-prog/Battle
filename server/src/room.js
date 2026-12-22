@@ -20,6 +20,7 @@
 import { findHole, BLAST } from '../../src/world/blastHole.js';
 import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook, SHIELD } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
+import { ANCHORS, GRAPPLE, anchorAt, onRope } from '../../src/net/grapple.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
 const HISTORY_MS = 1000; // positions kept for looking back
@@ -157,6 +158,17 @@ export class Room {
   _state(p, m, out) {
     if (!isVec(m.p)) return;
     const now = this.now();
+    // The grappling rope (net/grapple.js): [phase, x, y, z, anchor]. Held (phase 2) only on an anchor, with the body
+    // where hanging from it could put it: then (and for a moment after letting go: in flight off the swing) the body
+    // goes faster and higher off the ground than on foot.
+    p.rp = null;
+    if (Array.isArray(m.rp) && m.rp.length === 5 && [1, 2, 3, 4].includes(m.rp[0]) && isVec(m.rp.slice(1, 4))) {
+      const tip = m.rp.slice(1, 4).map(Number), ai = anchorAt(tip);
+      if (m.rp[0] === 2) {
+        if (p.alive && ai >= 0 && onRope(m.p.map(Number), ai)) { p.rp = [2, ...ANCHORS[ai].at, ai]; p.ropeT = now; }
+      } else if (Math.hypot(tip[0] - m.p[0], tip[1] - m.p[1], tip[2] - m.p[2]) <= GRAPPLE.far) p.rp = [m.rp[0], ...tip.map(r2), ai];
+    }
+    const swing = !!p.ropeT && now - p.ropeT < GRAPPLE.air * 1000;
     // Coming in by plane: in the plane (sky 1) only within the drop's time; falling from it (sky 2) until down, however
     // long that takes on a slow device, but only ever down (no higher than the lowest it's been, give or take).
     const inPlane = m.sky === 1 && p.drop > now;
@@ -178,11 +190,11 @@ export class Room {
       if (p.placed) {
         const dt = Math.max(0.001, (now - p.last) / 1000);
         const flat = Math.hypot(m.p[0] - p.pos[0], m.p[2] - p.pos[2]);
-        if (flat > MOVE.speed * Math.min(dt, 1) + MOVE.slack || Math.abs(m.p[1] - p.pos[1]) > 40 * Math.min(dt, 1) + MOVE.slack) {
+        if (flat > (swing ? GRAPPLE.speed2 : MOVE.speed) * Math.min(dt, 1) + MOVE.slack || Math.abs(m.p[1] - p.pos[1]) > 40 * Math.min(dt, 1) + MOVE.slack) {
           out.reply.push({ t: 'fix', p: p.pos.map(r2) });
           return;
         }
-        const back = this.map && this._mapMove(p, m, dt);
+        const back = this.map && this._mapMove(p, m, dt, swing);
         if (back) { out.reply.push({ t: 'fix', p: back.map(r2) }); return; }
       } else {
         // The first position after a spawn: near the spawn point (any height: the client puts it on the ground).
@@ -216,7 +228,7 @@ export class Room {
   }
 
   // A move from p.pos to m.p checked against the map: where to put the player back to, or null if it's fine.
-  _mapMove(p, m, dt) {
+  _mapMove(p, m, dt, swing = false) {
     const M = this.map, np = m.p.map(Number);
     if (np[1] < -2) return p.lastGround; // (under the field)
     // On or by a climb (an ascender), climbers go up walls, over edges and through the hatches in floors: only the speed
@@ -227,6 +239,8 @@ export class Room {
     const k = m.k === POSTURE.prone || m.k === POSTURE.crouch ? m.k : POSTURE.stand, h = CHEST[k];
     const line = (y) => M.clear([p.pos[0], p.pos[1] + y, p.pos[2]], [np[0], np[1] + y, np[2]], 'body');
     if (!line(h) && !line(OVER)) return p.pos;
+    // (on the grappling rope, or just off it: up in the air as the swing goes)
+    if (swing) { p.air = 0; p.groundY = np[1]; p.lastGround = np; return null; }
     const g = M.ground(np[0], np[2], np[1]);
     if (np[1] <= g + ON_FLOOR) {
       p.air = 0; p.groundY = g; p.lastGround = np;
@@ -391,7 +405,7 @@ export class Room {
   // Everyone's state, for the snapshot sent to all.
   snapshot() {
     const pl = [];
-    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0, p.sh ? 1 : 0]);
+    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0, p.sh ? 1 : 0, p.rp ?? null]);
     return { t: 'snap', ts: this.now(), pl };
   }
 }

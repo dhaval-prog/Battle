@@ -14,6 +14,14 @@ import { createWearer } from '../world/gearDrops.js';
 import { DROP } from '../world/skydrop.js';
 import { DODGE } from '../player/controller.js';
 import { ROLL_CLIP as ROLL_ANIM, LAND_ROLL, rollClipTime } from '../player/roll.js';
+import { GrappleRope } from '../world/ropeSwing.js';
+import { ROPE_NET } from './grapple.js';
+
+// Their grappling rope (rp: net/grapple.js): drawn from their hand to where they threw it, their body hanging from
+// it the way their own game hangs it (Character._ropePose, from how they move); further than ROPE_FAR m away
+// it's worked out more roughly, past ROPE_HIDE not at all.
+const ROPE_FAR = 40, ROPE_HIDE = 90;
+const _rh = new THREE.Vector3();
 
 const ROLL_CLIP = /^roll_(stand|crouch|prone|land|mantle)_([fblr])$/; // a roll, sent as its kind and way (main.js updateOnline)
 
@@ -136,7 +144,35 @@ export class RemotePlayer {
       this.c.rollPose = R.t < len ? { kind: R.kind, dir: R.dir, u: R.t / len, clip: R.clip } : null;
       if (R.clip && R.t < len && this.c.actions[ROLL_ANIM.name]) this.c.actions[ROLL_ANIM.name].time = rollClipTime(R.kind, R.t / len);
     } else this.c.rollPose = null;
+    this._ropeUpdate(dt);
     this.c.update(dt);
+  }
+
+  // Their rope and their body on it (see ROPE_FAR).
+  _ropeUpdate(dt) {
+    const s = this.state, rp = this.alive && s ? s.rp : null, r = this.c.root.position;
+    if (!rp && !this.rope) return;
+    if (!this.rope) { if (!r || !this.c.root.parent) return; this.rope = new GrappleRope(this.c.root.parent); }
+    const rope = this.rope, cam = this.viewFrom;
+    const far = cam ? cam.distanceTo(r) : 0;
+    rope.far = far > ROPE_FAR;
+    const held = rp && rp[0] === ROPE_NET.held;
+    const hand = held ? _rh.set(r.x, r.y + 2.05, r.z) : this.c.bones.RightHand ? this.c.bones.RightHand.getWorldPosition(_rh) : _rh.set(r.x, r.y + 1.5, r.z);
+    rope.net(rp ? rp[0] : 0, rp ? [rp[1], rp[2], rp[3]] : null, !!rp && rp[4] >= 0, hand);
+    if (far > ROPE_HIDE) { rope.tube.visible = false; rope.hook.visible = false; }
+    else if (rope.busy) { rope.tube.visible = true; rope.hook.visible = true; rope.update(dt, hand); }
+    // Hanging from it: their body along the rope, its legs and arms as the swing goes (their speed from how they
+    // move here).
+    const v = this._ropeV ?? (this._ropeV = new THREE.Vector3()), last = this._ropeAt ?? (this._ropeAt = r.clone());
+    if (dt > 0) v.lerp(_rh.subVectors(r, last).multiplyScalar(1 / dt), 1 - Math.exp(-8 * dt));
+    last.copy(r);
+    if (held) {
+      const cp = this._ropePoseObj ?? (this._ropePoseObj = { kind: 'rope', grip: new THREE.Vector3(), u: new THREE.Vector3(), w: 1, v: new THREE.Vector3(), a: null, pivot: new THREE.Vector3(), R: 0 });
+      cp.pivot.set(rp[1], rp[2], rp[3]); cp.grip.set(r.x, r.y + 2.05, r.z);
+      cp.u.subVectors(cp.grip, cp.pivot); cp.R = cp.u.length(); cp.u.normalize();
+      cp.v.copy(v);
+      this.c.climbPose = cp;
+    } else this.c.climbPose = null;
   }
 
   // Their plane: shown while they sit in it (over their seat, nose along f), gone once they jump.
@@ -163,6 +199,7 @@ export class RemotePlayer {
 
   dispose(scene) {
     this.gone = true;
+    this.rope?.dispose();
     scene.remove(this.c.root);
     if (this.plane) this.plane.removeFromParent();
     this.tag.material.map.dispose(); this.tag.material.dispose();
