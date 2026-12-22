@@ -20,6 +20,7 @@ import { addSpringBone, weightIn } from './springBones.js';
 import { steadyHead, shoulders } from './headShoulders.js';
 import { spine, newSpineState, posture, newPostureState } from './spine.js';
 import { FOOT_SPEED, WARP, cadenceOf } from './gaitFit.js';
+import { Ragdoll } from './ragdoll.js';
 import { fingerChains, restTurns, solveGrip, gripKey } from './handGrip.js';
 import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
@@ -67,6 +68,8 @@ export const AIR_LIFE = { tuck: 0.32, knee: 0.5, lean: 0.08, back: 0.05, look: 0
 // `period` s), a lower leg lifts off the ground now and then (lift, rad at the knee, every `every` s or so, for
 // `hold` s), and the head looks round a little (look, rad) when not aiming.
 export const PRONE_LIFE = { roll: 0.045, period: 7.5, lift: 0.55, every: 9, hold: 3.5, look: 0.12 };
+// Killed: how fast (m/s) the body is pushed the way the shot went (at the chest) or a blast (at the hips, and up).
+export const RAG_PUSH = { shot: 2.2, blast: 3.5 };
 export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
 // Planted feet kept where they were put down (_footIK): a foot planted past `plant` with the body going slower
 // than `speed` (m/s) stays where it landed while the clip's foot slides (a blend, a stop, a turn on the spot),
@@ -923,6 +926,14 @@ export class Character {
     const lite = !!this.lite;
     if (this._rollSave) { this.model.quaternion.copy(this._rollSave.q); this.model.position.copy(this._rollSave.p); this._rollSave = null; }
     if (this._fik.hipsSave) { this.bones.Hips.position.copy(this._fik.hipsSave); this._fik.hipsSave = null; } // (the clip's own, if it has none)
+    // Dead and limp (ragdoll.js): the body falls as a body; no clip, nothing laid over it but the hair's and gear's
+    // springs.
+    if (this._rag) {
+      this._rag.update(dt);
+      this.model.updateMatrixWorld(true);
+      if (!lite && this._springs.length) { this.root.updateWorldMatrix(true, false); this.model.updateMatrixWorld(true); for (const sp of this._springs) sp.update(dt); }
+      return;
+    }
     this._applyBlend(dt);
     // The gait clips at a real person's pace (gaitFit.js CADENCE; full detail on the ground, moving: the stride
     // warp in _footIK keeps the feet from sliding).
@@ -1706,6 +1717,30 @@ export class Character {
     }
     this.model.updateMatrixWorld(true);
   }
+  // Killed: the body goes limp and falls as a body does (ragdoll.js), from the pose it's in, going the way it was
+  // going and pushed the way the shot or blast pushed it. o: { from (where it came from, world), power (1 a shot,
+  // 2 a blast) }. False (and the death clip plays) far off (light detail), or with Character.ragdoll = false.
+  startRagdoll(o = {}) {
+    if (this.lite || Character.ragdoll === false || this._rag) return !!this._rag;
+    try {
+      this.model.updateMatrixWorld(true);
+      const B = this.bones, ry = this.root.rotation.y, at = B.Spine2?.getWorldPosition(new THREE.Vector3());
+      let dir = null;
+      if (o.from && at) { dir = new THREE.Vector3(at.x - o.from.x, 0, at.z - o.from.z); if (dir.lengthSq() < 1e-4) dir = null; else dir.normalize(); }
+      if (!dir) dir = new THREE.Vector3(Math.sin(ry), 0, Math.cos(ry)).multiplyScalar(o.back ? 1 : -1); // (a shot from in front: pushed back)
+      const power = o.power ?? 1;
+      if (power > 1) dir.y = 0.45; // (a blast: up as well)
+      const leg = B.LeftUpLeg && B.LeftLeg && B.LeftFoot ? B.LeftUpLeg.getWorldPosition(new THREE.Vector3()).distanceTo(B.LeftLeg.getWorldPosition(new THREE.Vector3())) + B.LeftLeg.getWorldPosition(new THREE.Vector3()).distanceTo(B.LeftFoot.getWorldPosition(new THREE.Vector3())) : 0.9;
+      this._rag = new Ragdoll(this.model, (n) => this.model.getObjectByName('mixamorig1' + n), {
+        vel: o.vel ?? this._mo.v.clone(), push: { dir: dir.normalize(), speed: RAG_PUSH[power > 1 ? 'blast' : 'shot'] * Math.min(2, power), at: power > 1 ? 'hips' : 'chest' },
+        ground: Character.groundAt, wall: Character.wallRay, height: leg / 0.503,
+      });
+      return true;
+    } catch (e) { this._rag = null; return false; }
+  }
+  stopRagdoll() { this._rag?.dispose(); this._rag = null; }
+  // Where the body lies (its hips), into out; the root's place if not limp.
+  bodyAt(out) { return this._rag ? this._rag.center(out) : out.copy(this.root.position); }
   // Hit (hitKick): the body gives the way the shot pushes it, on a quick spring (HIT_KICK): the chest pushed back
   // from a shot in front, forwards from behind, turned away at the side the shot came in, tipped away from it,
   // the head snapping a little more. Over the clip's own flinch.

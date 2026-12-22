@@ -1948,7 +1948,7 @@ export class PlayerController {
   }
 
   // Killed (e.g. a grenade going off in the hand): fall down and stay down.
-  die(clip = 'death_from_the_front') {
+  die(clip = 'death_from_the_front', from = null, power = 1) {
     if (this.dead) return;
     const wasProne = this.prone;
     // Going at a run: the body carries on a little the way it went as it falls (DEATH_SLIDE), and falls forwards.
@@ -1970,6 +1970,8 @@ export class PlayerController {
     this.c.stanceTarget = 0;
     this.c.leanTarget = 0;
     this.c.peekTarget = 0;
+    // Limp: the body falls as a body does (character.js startRagdoll; the clip below only if it can't)
+    if (this.c.startRagdoll({ from, power, back: clip === 'death_from_the_back', vel: this._deadV ? new THREE.Vector3(this._deadV.x, 0, this._deadV.z) : undefined })) { this._deadV = null; this.c.play(this.c.has(clip) ? clip : 'death_from_the_back', { fade: 0.15, once: true }); return; }
     // Lying down already: it doesn't get up to fall: it stays down and goes limp (character.js deadProne).
     if (wasProne && this.c.has('prone_idle')) {
       this.c.prone = true; this.c.deadProne = true;
@@ -1981,6 +1983,7 @@ export class PlayerController {
 
   revive() {
     this.dead = false;
+    this.c.stopRagdoll?.();
     this._deadV = null;
     if (this.c.deadProne) { this.c.deadProne = false; this.c.prone = false; }
     if (this.sky) { this.sky = null; this.c.skyPose = 0; this.onSky?.('off'); }
