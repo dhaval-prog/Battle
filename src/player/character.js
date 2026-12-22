@@ -17,6 +17,7 @@ import { dressUp } from './look.js';
 import { cartoon } from './cartoon.js';
 import { dualQuatSkinning } from './dqskin.js';
 import { addSpringBone, weightIn } from './springBones.js';
+import { steadyHead, shoulders } from './headShoulders.js';
 import { fingerChains, restTurns, solveGrip, gripKey } from './handGrip.js';
 import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
@@ -379,7 +380,7 @@ export class Character {
 
     const bone = (n) => this.model.getObjectByName('mixamorig1' + n);
     this.bones = {};
-    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'LeftHandThumb1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1', 'RightHandThumb1', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) this.bones[n] = bone(n);
+    for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'LeftHandThumb1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1', 'RightHandThumb1', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) this.bones[n] = bone(n);
     this._restHead = this._restWorldQuat('Head');
     // Legs: hip, knee, ankle, toe per side, and the knee's rest turn (for lying down).
     this._legs = ['Left', 'Right'].map((s) => {
@@ -387,7 +388,7 @@ export class Character {
       return up && knee && foot && toe ? { up, knee, foot, toe, kneeRest: knee.quaternion.clone() } : null;
     }).filter(Boolean);
     this._land = 0; this._landV = 0; // landing dip (a spring)
-    this._yawLag = 0; this._lastYaw = null; // the head lags a quick turn a little
+    this._yawLag = 0; this._lastYaw = null; // the head leads a quick turn a little
     // Forearm twist: each hand's rest turn, and the forearm's long axis (in the forearm's frame).
     this._twist = ['Left', 'Right'].map((s) => {
       const f = this.bones[s + 'ForeArm'], h = this.bones[s + 'Hand'];
@@ -416,6 +417,7 @@ export class Character {
     this.lookDir = null; // where the head looks when not aiming (the camera's way, for the player), or null
     this._freeW = 0;
     this._fik = { w: 0, vy: 0, lastY: null, hipsSave: null, off: [0, 0] }; // foot IK (_footIK)
+    this._steady = { q: null }; this._sh = { L: 0, R: 0, Lf: 0, Rf: 0 }; // head steadied, shoulders (headShoulders.js)
     this._mo = { last: null, v: new THREE.Vector3(), s: new THREE.Vector2(), sv: new THREE.Vector2() }; // momentum
     this.recoilScale = 1; // less visible kick while looking through the sight
     this._stow = null; // the gun going from the hands to its place on the back
@@ -910,6 +912,17 @@ export class Character {
 
     this.model.updateMatrixWorld(true);
     if (!lite) this._footIK(dt);
+    // The head kept steady over the step's rock, and the shoulders following the arms, the breath and the kick
+    // (headShoulders.js): before the aim and the left hand's IK, which then work on them.
+    if (!lite) {
+      const free = this.headShoulders !== false && !this.prone && !this.rollPose && !this.climbPose && !(this.skyPose >= 1) && !/^death/.test(this.currentName ?? '');
+      this._bodyFree = damp(this._bodyFree ?? 0, free ? 1 : 0, 8, dt);
+      steadyHead(this._steady, this.bones, this.root, dt, this._bodyFree);
+      const ry = this.root.rotation.y;
+      shoulders(this._sh, this.bones, _v4.set(Math.sin(ry), 0, Math.cos(ry)), dt, this._bodyFree,
+        this.rifleHand === 'right' ? this.recoil * this.recoilScale : 0, Math.sin(this._breath), THREE.MathUtils.clamp((this.breathRate - 0.28) * 2, 0, 1));
+      this.model.updateMatrixWorld(true);
+    } else this._steady.q = null;
     if (this.aimDir && this.rifleHand === 'right') {
       const ready = (this._slimeW ?? 0) * (this._slime?.ready ?? 0); // (the slime gun held low and ready: its clip's own angle kept)
       this._aimUpperBody(this.aimDir, w.yaw, w.pitch * (1 - ready));
@@ -1501,7 +1514,7 @@ export class Character {
     const yaw = this.root.rotation.y;
     if (this._lastYaw !== null && dt > 0) {
       const vel = wrap(yaw - this._lastYaw) / dt;
-      this._yawLag = damp(this._yawLag, THREE.MathUtils.clamp(-vel * 0.045, -0.18, 0.18), 10, dt);
+      this._yawLag = damp(this._yawLag, THREE.MathUtils.clamp(vel * 0.04, -0.15, 0.15), 10, dt); // (the head leads a turn: a person looks where they turn to)
     }
     this._lastYaw = yaw;
     if (this.prone) return;
