@@ -65,6 +65,10 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   assert.ok(M.shotRange([11, 1.4, 30], [0, 0, -1]).t > 40, 'no cliff in the middle');
   assert.ok(M.shotRange([-5, 1.4, 30], [0, 0, -1]).t > 40, 'no peak in the middle');
   assert.equal(M.nearPath([-3.59, 8.89, 6.9]), false);
+  // The low cover on the open floor (src/world/coverProps.js): a sandbag wall stops a shot at waist height, and
+  // one over its top (1 m) goes on.
+  near(M.shotRange([-14, 0.8, -4], [0, 0, -1]).t, 3.8, 0.35); // (the floor there is the play mat, 0.31 m up)
+  assert.ok(M.shotRange([-14, 1.5, -4], [0, 0, -1]).t > 5, 'over the sandbags');
   // The ascender cable is a climb path to the server: half way up the TV unit's (foot near 46.0, -23.3) and on the
   // unit's top where it lets you off, a climber is near it; where the back sofa's was (taken out), and in the middle
   // of the room, not.

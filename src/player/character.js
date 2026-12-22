@@ -29,6 +29,7 @@ import { createHealAura } from '../fx/healAura.js';
 import { flashLights } from '../fx/flashlights.js';
 import { PRONE_TOSS } from './prone.js';
 import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
+import { TURN_CLIPS, stripTurnYaw } from './turnStep.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
 
@@ -50,16 +51,18 @@ const SPINE_SHARE = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
 // down by at most `drop` m (to the lower foot); a foot tilted to the floor's slope by at most `tilt` rad; a foot this
 // far (m) above its rest height counts as lifted (a step), and is lifted with the floor but not tilted.
 export const FOOT_IK = { up: 0.35, down: 0.3, drop: 0.28, tilt: 0.45, lifted: 0.14, ease: 14, gap: 0.1, reach: 0.06, toe: 0.7 };
-// Standing still: a foot steps when it's this far (m) off where the body would have it or this much (rad) turned
-// from it, taking `time` s, lifted `lift` m; the weight shifts from foot to foot over `period` s, the hips
-// `side` m over, the pelvis tipped by `tip` rad a metre of it.
-export const STEP = { far: 0.14, turn: 0.6, time: 0.32, lift: 0.07 };
+// Standing still: the weight shifts from foot to foot over `period` s, the hips `side` m over, the pelvis tipped by
+// `tip` rad a metre of it.
 export const IDLE_SHIFT = { period: 9, side: 0.018, tip: 1.6 };
 // Dead: the body tipped to lie along the slope under it (rad most) from `from` to `to` of the fall, the ground
 // measured `span` m round the hips; killed lying down, the neck and head down by so much (rad), the arms slack.
 export const DEAD_POSE = { from: 0.45, to: 0.95, span: 0.45, most: 0.6, neck: 0.25, head: 0.35, arms: 0.15 };
 // Hit: the chest's give (rad/s at the start), the turn and the tip as shares of it, the spring (stiffness, damping).
 export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
+// Planted feet kept where they were put down (_footIK): a foot planted past `plant` with the body going slower
+// than `speed` (m/s) stays where it landed while the clip's foot slides (a blend, a stop, a turn on the spot),
+// until it lifts (under `lift`) or the clip's foot is `slip` m away; `on`/`off`: how fast it holds and lets go.
+export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12 };
 // The body's own momentum (_momentum): a spring that leans the chest into speeding up and back on stopping,
 // sideways on a quick change of way, overshooting a little; the head steadied against it.
 // The hair's springs (_makeHairSprings): the top of the hair from `top` (of the head's height over its joint:
@@ -166,6 +169,10 @@ const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, 
 // (the head in towards the wall, the feet out from it; the legs going on in line with the back, not bent at the
 // hips), less as it pulls up; the spine's lean in (deg) hanging, more pulling up, more over the top; the head up
 // at the edge (deg); the legs' swing (m).
+// Shooting one-handed hanging from a ledge (controller LEDGE, climbPose.shoot): turn, the chest opened round to the
+// right as the aim goes out behind (rad, at full); hips, the share of it in the hips (the rest up the spine);
+// reach, the right arm this much of its length out along the aim; drop (m), the hand that much below the aim line.
+const HANG_SHOOT = { turn: 1.15, hips: 0.35, reach: 0.9, drop: 0.04 };
 const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0, lean: 58, nod: 34 } };
 // (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the bend forward, the chest
 // tips this much further forward (deg) and the head nods down (deg), into the roll.)
@@ -430,6 +437,12 @@ export class Character {
     this.lookDir = null; // where the head looks when not aiming (the camera's way, for the player), or null
     this._freeW = 0;
     this._fik = { w: 0, vy: 0, lastY: null, hipsSave: null, off: [0, 0] }; // foot IK (_footIK)
+    // The turn clips' own turn out of the hips, kept as a curve the controller turns the body along (turnStep.js).
+    if (this.bones.Hips?.parent) {
+      this.root.updateMatrixWorld(true);
+      const pq = this.bones.Hips.parent.getWorldQuaternion(new THREE.Quaternion()).premultiply(this.root.getWorldQuaternion(new THREE.Quaternion()).invert());
+      for (const n of Object.values(TURN_CLIPS)) if (this.clips[n]) stripTurnYaw(this.clips[n], pq);
+    }
     this._spine = newSpineState(); this._posture = newPostureState();
     this._steady = { q: null }; this._sh = { L: 0, R: 0, Lf: 0, Rf: 0 }; // head steadied, shoulders (headShoulders.js)
     this._mo = { last: null, v: new THREE.Vector3(), s: new THREE.Vector2(), sv: new THREE.Vector2() }; // momentum
@@ -1447,16 +1460,20 @@ export class Character {
     const free = !this.prone && !this.rollPose && !this.climbPose && !(this.skyPose >= 1) && !/^(death|hang|climb|jump|run_jump|skydive|rope|wall)/.test(n);
     const on = free && Math.abs(F.vy) < 2.5 && Math.abs(G(root.x, root.z, root.y + 0.05) - root.y) < 0.2;
     F.w = damp(F.w, on ? 1 : 0, on ? 6 : 14, dt);
-    if (F.w < 0.01) { F.off[0] = F.off[1] = 0; F.anchor = null; F.k = 1; F.still = 0; return; }
+    if (F.w < 0.01) { F.off[0] = F.off[1] = 0; F.k = 1; F.still = 0; if (this._ikFeet) for (const o of this._ikFeet) { o.locked = false; o.lw = 0; } return; }
     const ry = this.root.rotation.y, right = _v5.set(Math.cos(ry), 0, -Math.sin(ry));
-    const feet = this._ikFeet ??= this._legs.map((L) => ({ f: new THREE.Vector3(), t: new THREE.Vector3(), q: new THREE.Quaternion(), g: 0, n: new THREE.Vector3(0, 1, 0), plant: 0, tg: new THREE.Vector3(), yaw: 0, len: L.up.getWorldPosition(new THREE.Vector3()).distanceTo(L.knee.getWorldPosition(new THREE.Vector3())) + L.knee.getWorldPosition(new THREE.Vector3()).distanceTo(L.foot.getWorldPosition(new THREE.Vector3())) }));
-    // How it's going: the body's speed over the ground, the stride warp (gaitFit.js), standing still.
+    const feet = this._ikFeet ??= this._legs.map((L) => ({ f: new THREE.Vector3(), t: new THREE.Vector3(), q: new THREE.Quaternion(), g: 0, n: new THREE.Vector3(0, 1, 0), plant: 0, tg: new THREE.Vector3(), lock: new THREE.Vector3(), locked: false, lw: 0, len: L.up.getWorldPosition(new THREE.Vector3()).distanceTo(L.knee.getWorldPosition(new THREE.Vector3())) + L.knee.getWorldPosition(new THREE.Vector3()).distanceTo(L.foot.getWorldPosition(new THREE.Vector3())) }));
+    // (how fast the body goes over the ground, for the planted feet)
+    const spR = F.lastX === undefined ? 0 : Math.hypot(root.x - F.lastX, root.z - F.lastZ) / dt;
+    F.lastX = root.x; F.lastZ = root.z;
+    F.speed = spR > 20 ? 99 : damp(F.speed ?? 0, spR, 12, dt); // (put somewhere: let go)
+    // How it's going: the body's speed over the ground (eased), the stride warp (gaitFit.js), standing still.
     const v = this._mo.v, sp = Math.hypot(v.x, v.z);
     const fit = Character.fit !== false; // (the fitting to a person's step and stance: off only to compare, in tests)
     F.k = damp(F.k ?? 1, sp > 0.3 && fit ? this._strideK(sp) : 1, 8, dt);
     const still = fit && sp < 0.15 && /^idle/.test(n);
     F.still = damp(F.still ?? 0, still ? 1 : 0, still ? 3 : 12, dt);
-    let drop = 0;
+    let drop = 0, locks = false;
     for (let i = 0; i < 2; i++) {
       const L = this._legs[i], o = feet[i];
       L.foot.getWorldPosition(o.f); L.toe.getWorldPosition(o.t); L.foot.getWorldQuaternion(o.q);
@@ -1507,40 +1524,24 @@ export class Character {
         moved = true;
       }
     }
-    // - standing still: the feet stay where they're put while the body turns on them, and step (one at a
-    //   time, a little lifted) when they're too far round or too far off where the body would have them; and the
-    //   weight shifts slowly from foot to foot (the hips over one, then the other, as a person standing does).
+    // - the planted feet kept where they were put down (a blend, a stop, a turn on the spot: FOOT_LOCK), or let go
+    for (const o of feet) {
+      const L2 = FOOT_LOCK, slip = o.locked ? Math.hypot(o.tg.x - o.lock.x, o.tg.z - o.lock.z) : 0;
+      if (o.locked && (o.plant < L2.lift || F.speed > L2.speed || slip > L2.slip || F.w < 0.5)) o.locked = false;
+      else if (!o.locked && o.plant > L2.plant && F.speed < L2.speed && F.w > 0.5 && o.lw < 0.05) { o.locked = true; o.lock.copy(o.tg); }
+      o.lw = damp(o.lw, o.locked ? 1 : 0, o.locked ? L2.on : L2.off, dt);
+      if (!o.locked && o.lw > 0.001) o.lock.lerp(o.tg, 1 - Math.exp(-L2.off * dt)); // (letting go: drifting back to the clip's foot)
+      if (o.lw > 0.01 && Math.hypot(o.tg.x - o.lock.x, o.tg.z - o.lock.z) > 0.002) locks = true;
+      if (o.lw > 0.001) { const k = o.lw * F.w; o.tg.x += (o.lock.x - o.tg.x) * k; o.tg.z += (o.lock.z - o.tg.z) * k; } // (held where it was put down)
+    }
+    // - standing still: the weight shifts slowly from foot to foot (the hips over one, then the other, as a
+    //   person standing does)
     let shift = 0;
     if (F.still > 0.01) {
-      if (!F.anchor) F.anchor = feet.map((o) => ({ p: o.f.clone(), yaw: ry, step: -1, from: new THREE.Vector3(), fromYaw: 0 }));
-      const stepping = F.anchor.some((a) => a.step >= 0);
-      let worst = -1, worstE = 0;
-      F.anchor.forEach((a, i) => {
-        const o = feet[i];
-        const e = Math.hypot(a.p.x - o.f.x, a.p.z - o.f.z) / STEP.far + Math.abs(wrap(ry - a.yaw)) / STEP.turn;
-        if (a.step < 0 && e > 1 && e > worstE) { worst = i; worstE = e; }
-      });
-      if (!stepping && worst >= 0) { const a = F.anchor[worst]; a.step = 0; a.from.copy(a.p); a.fromYaw = a.yaw; }
-      F.anchor.forEach((a, i) => {
-        const o = feet[i];
-        let px, pz, lift = 0, yaw;
-        if (a.step >= 0) {
-          a.step = Math.min(1, a.step + dt / STEP.time);
-          const s = a.step * a.step * (3 - 2 * a.step);
-          px = a.from.x + (o.f.x - a.from.x) * s; pz = a.from.z + (o.f.z - a.from.z) * s;
-          lift = Math.sin(Math.PI * a.step) * STEP.lift;
-          yaw = a.fromYaw + wrap(ry - a.fromYaw) * s;
-          if (a.step >= 1) { a.p.copy(o.f); a.yaw = ry; a.step = -1; }
-        } else { px = a.p.x; pz = a.p.z; yaw = a.yaw; }
-        const w = F.still * F.w;
-        o.tg.x += (px - o.tg.x) * w; o.tg.z += (pz - o.tg.z) * w; o.tg.y += lift * w;
-        o.yaw = wrap(yaw - ry) * w;
-        if (lift > 0) o.plant *= 1 - Math.sin(Math.PI * a.step);
-      });
       const t = (this._shiftT = (this._shiftT ?? Math.random() * 100) + dt);
       shift = (Math.sin(t * 2 * Math.PI / IDLE_SHIFT.period) * 0.8 + Math.sin(t * 2 * Math.PI / (IDLE_SHIFT.period * 0.41) + 1.3) * 0.2) * IDLE_SHIFT.side * F.still * F.w;
       moved = true;
-    } else F.anchor = null;
+    }
     // - the toes: not into the floor
     let toes = false;
     for (let i = 0; i < 2; i++) {
@@ -1549,7 +1550,7 @@ export class Character {
       if (fit && pt.y < G(pt.x, pt.z, root.y + FOOT_IK.up) - 0.005) toes = true;
     }
     drop = Math.max(drop, -FOOT_IK.drop) * F.w;
-    if (!moved && !toes && Math.abs(drop) < 1e-3 && Math.abs(F.off[0]) < 2e-3 && Math.abs(F.off[1]) < 2e-3 && feet.every((o) => o.n.y > 0.999)) return; // (flat, as the clip has it)
+    if (!moved && !locks && !toes && Math.abs(drop) < 1e-3 && Math.abs(F.off[0]) < 2e-3 && Math.abs(F.off[1]) < 2e-3 && feet.every((o) => o.n.y > 0.999)) return; // (flat, as the clip has it)
     // - the hips down a little more where a longer step can't otherwise reach
     for (let i = 0; i < 2; i++) {
       const hj = this._legs[i].up.getWorldPosition(_v1); hj.y += drop;
@@ -2957,6 +2958,9 @@ export class Character {
     }
   }
 
+  // Metres in the world for a cm of the clips' hips moves (the body's size: the cover clips' paths, coverAnim.js).
+  cmScale() { return this.bones.Hips.parent.getWorldScale(_cu).y; }
+
   // Where the mantle clip's path is at time t (WALL_CLIMB), in metres: { fwd, up }.
   climbAt(t) {
     const u = this.bones.Hips.parent.getWorldScale(_cu).y / this.root.scale.y, P = wallClimbAt(this.climbPath, t);
@@ -2991,9 +2995,19 @@ export class Character {
     // in and push down on their heels, the elbows swinging back and up; as the knee comes up, the hand on its
     // side lifts and goes down again further on; standing, the hands peel off, the front one first, the
     // back one pushing off last.
-    const P = HANG_HANDS;
+    const P = HANG_HANDS, shoot = (h.shoot ?? 0) * W;
+    // Aiming hanging: the chest (and a little the hips) opened round to the right, towards where the aim goes.
+    if (shoot > 0.01 && this.aimDir) {
+      const ax = this.aimDir.x * h.dir.x + this.aimDir.z * h.dir.z; // (1: into the wall, -1: straight out behind)
+      const as = this.aimDir.x * side.x + this.aimDir.z * side.z; // (+: to the climber's right)
+      const k = HANG_SHOOT.turn * shoot * smooth(-0.2, 1, (1 - ax) / 2 + Math.max(0, as) * 0.3) * (as < -0.6 ? 0.4 : 1);
+      if (B.Hips) rotateWorld(B.Hips, _q1.setFromAxisAngle(up, -k * HANG_SHOOT.hips));
+      for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(up, -k * (1 - HANG_SHOOT.hips) * share));
+      this.model.updateMatrixWorld(true);
+    }
     for (const hd of h.hands ?? []) {
       const sd = hd.sd, nm = sd > 0 ? 'Right' : 'Left', A = B[nm + 'Arm'], F = B[nm + 'ForeArm'], Hd = B[nm + 'Hand'];
+      if (sd > 0 && shoot > 0.01) { this._hangAim(A, F, Hd, shoot); if (shoot > 0.99) continue; }
       if (!A || !F || !Hd) continue;
       const t0 = hd.tc - P.reachT, gin = smooth(t0, hd.tc, h.t);
       // The press: by where the shoulder is (the chest come up to the edge), or the controller's press.
@@ -3011,7 +3025,7 @@ export class Character {
       const rel = sd === h.knee ? smooth(0, 0.45, h.up) : smooth(0.2, 0.8, h.up);
       at.y += P.peel * rel;
       at.y = Math.max(at.y, (k > 0 ? hd.plant.y : hd.press.y) + 0.01); // (never down through the top)
-      const w = gin * (1 - smooth(0.35, 1, rel)) * W;
+      const w = gin * (1 - smooth(0.35, 1, rel)) * W * (sd > 0 ? 1 - shoot : 1);
       if (w < 0.01) continue;
       const pull = h.lift * (1 - pr);
       // (Pressing: the elbows flared out to the sides, a little back and up: from behind, < and >.)
@@ -3063,6 +3077,26 @@ export class Character {
         if (into > 0 && kn.y < h.top) { t.addScaledVector(h.dir, -into * 1.5); this._armIK(U, L, F, t, pole, lw, CLIMB_REACH, CLIMB_FOLD); }
       }
     }
+  }
+
+  // The right arm out along the aim with the gun, one-handed, hanging (HANG_SHOOT): the hand turned so the barrel
+  // points where the aim does; the head looking along it.
+  _hangAim(A, F, Hd, w) {
+    if (!A || !F || !Hd || !this.aimDir) return;
+    const sh = A.getWorldPosition(_cl.sh), el = F.getWorldPosition(_cl.a), hd = Hd.getWorldPosition(_cl.n);
+    const len = sh.distanceTo(el) + el.distanceTo(hd);
+    const at = _cl.t.copy(sh).addScaledVector(this.aimDir, len * HANG_SHOOT.reach);
+    at.y -= HANG_SHOOT.drop;
+    const pole = _cl.pole.set(0, -1, 0).addScaledVector(this.aimDir, -0.3).normalize();
+    this._armIK(A, F, Hd, at, pole, w, CLIMB_REACH, CLIMB_FOLD);
+    this.model.updateMatrixWorld(true);
+    // (the barrel: from the hand to the muzzle, turned onto the aim)
+    if (this.muzzle && this.rifleHand === 'right' && !this._hol) {
+      const h0 = Hd.getWorldPosition(_cl.a), mz = this.muzzle.getWorldPosition(_cl.f), bar = mz.sub(h0).normalize();
+      if (bar.lengthSq() > 0.5) rotateWorld(Hd, _q1.setFromUnitVectors(bar, this.aimDir).slerp(_q2.identity(), 1 - w));
+      this.model.updateMatrixWorld(true);
+    }
+    this._lookHead(this.aimDir, w);
   }
 
   // Two-bone IK with an elbow direction (pole), blended by w.

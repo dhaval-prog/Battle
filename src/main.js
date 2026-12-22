@@ -9,6 +9,9 @@ import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER, containerTextures } from './world/container.js';
+import { buildCoverProps, coverPropTextures } from './world/coverProps.js';
+import { MIRRORED } from './player/coverAnim.js';
+import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { createForestBreak } from './world/forestBreak.js';
 import { Scenery } from './world/scenery.js';
@@ -28,7 +31,7 @@ import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { Character, setSlimeClips, setShotgunClips } from './player/character.js';
-import { PlayerController } from './player/controller.js';
+import { PlayerController, LEDGE } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
@@ -997,7 +1000,7 @@ grenadeSolids(solids);
 // per pixel; the room and the furniture are already toon, world/look.js) become plain Lambert ones with the same colours and pictures, one for each (shared stays shared). Materials
 // with their own shader changes (the ground's blending, the sway, the fades) are left as they are.
 const lamberts = new Map();
-const WORLD_PART = /^(room_forest|rope_bridge|container|decor|ascender|scenery|forest|wall)/; // (the map's own, not what moves)
+const WORLD_PART = /^(room_forest|rope_bridge|container|cover_props|decor|ascender|scenery|forest|wall)/; // (the map's own, not what moves)
 const plainHook = THREE.Material.prototype.onBeforeCompile;
 function lambertOf(m) {
   if (!m || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) || m.onBeforeCompile !== plainHook || m.userData.keepPbr) return m;
@@ -1185,6 +1188,13 @@ function loadWorld() {
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
       });
     } catch (e) { console.warn('room forest', e); }
+    // Low cover on the open floor: crates and sandbag walls (world/coverProps.js), solid, kept clear of.
+    {
+      const before = scene.children.length;
+      roomFurniture.push(...buildCoverProps(scene, solids, { K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2) }).boxes);
+      for (const t of coverPropTextures()) renderer.initTexture(t);
+      for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+    }
     // Far off, the trees, ferns and rocks are drawn as impostors; what's out of the view or
     // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
     await breathe(); step(0.95);
@@ -1292,6 +1302,8 @@ function loadGame() {
   loader.loadAsync('/models/climb.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/zip.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
+  // Taking cover and moving, looking and shooting from behind it (tools/convert.mjs cover; player/coverAnim.js).
+  loader.loadAsync('/models/cover.glb').then((g) => g.animations).catch(() => []),
   // The slime gun's own clips (tools/pack-slime-anims.mjs): aim, fire, rapid fire, charged shot, reload.
   loader.loadAsync('/models/slime-anims.glb').catch(() => null),
   // The Love Shotgun (tools/pack-shotgun.mjs): each copy a clone of it (world/newGuns.js).
@@ -1302,13 +1314,15 @@ function loadGame() {
   ];
   let settled = 0;
   for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
-  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, slimeAnims]) => {
+  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, coverClips, slimeAnims]) => {
   joinVertices(body.scene);
   if (slimeAnims) { scaleGunTracks(slimeAnims.animations, SLIME_GUN_SCALE); setSlimeClips(slimeAnims); }
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
-  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips, ...climbClips, ...zipClips, ...stairClips);
+  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips, ...climbClips, ...zipClips, ...stairClips, ...coverClips);
+  // (the cover clips made looking one way along the wall: their mirror images, for the other side)
+  for (const c of coverClips) if (MIRRORED.includes(c.name)) gltf.animations.push(mirrorClip(c));
   for (const c of rifle2) {
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
@@ -1710,7 +1724,7 @@ function setFreeLook(on) {
   document.querySelector('[data-act="eye"]')?.classList.toggle('on', on);
 }
 // The keyboard by action (ui/keybinds.js: Settings > Key bindings moves any of them).
-const press = { jump: 'jump', crouch: 'crouch', prone: 'prone', reload: 'reload' };
+const press = { jump: 'jump', crouch: 'crouch', prone: 'prone', reload: 'reload', cover: 'cover' };
 const PEEK_KEYS = { peekL: -1, peekR: 1 }; // hold to peek
 // Peeking (a 37° lean: character.js PEEK_ANGLE), the camera goes with the head: `side` m to that side over the
 // shoulder, and through the sight the view tilts `tilt` rad (about 17°).
@@ -1928,7 +1942,7 @@ function controlsCard(on, secs = 0) {
   const one = (id) => `<kbd>${keyLabel(id)}</kbd>`;
   const items = [
     [`${one('forward')}${one('left')}${one('back')}${one('right')}`, 'Move'], [one('sprint'), 'Sprint'], [one('jump'), 'Jump / fly'],
-    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'],
+    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'], [one('cover'), 'Cover'],
     ['<kbd>LMB</kbd>', 'Fire'], ['<kbd>RMB</kbd>', 'Aim'], [one('reload'), 'Reload'],
     [`${one('slot1')}${one('slot2')}<kbd>Wheel</kbd>`, 'Guns'], [one('grenade'), 'Grenade (hold)'], [one('quickNade'), 'Quick grenade'],
     [one('pickup'), 'Pick up'], [one('heal'), 'Med inject'], [`${one('peekL')}${one('peekR')}`, 'Peek'],
@@ -2619,7 +2633,9 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
     return;
   }
   buzz(40);
-  // Flinch (upper body), unless the hands are busy.
+  // Behind a low wall, shot at: ducking right down (player/coverAnim.js duck); else a flinch (upper body), unless
+  // the hands are busy.
+  if (ctl.coverDuck?.()) return;
   if (!ctl.reloading && !ctl.busy && !ctl.healing) hero.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
   if (from) hero.hitKick(from, amount / 25); // (the body gives the way the shot pushes it)
 }
@@ -4078,8 +4094,16 @@ const _fwdFlat = new THREE.Vector3();
 // Smoothed body centre, so the camera keeps the player in the middle of the screen.
 const focus = new THREE.Vector3();
 const focusTarget = new THREE.Vector3();
+// In cover the camera's centre stands out from the wall this far (m): with the back to a wall and looking along it,
+// the camera behind the shoulder would be in the wall and get pulled in onto the head.
+const COVER_CAM = { out: 0.45 };
+const coverCam = new THREE.Vector3();
 function updateFocus(dt) {
   hero.getCenter(focusTarget);
+  const C = ctl?.cover, k = 1 - Math.exp(-6 * dt);
+  coverCam.x += ((C && !C.run ? C.n.x * COVER_CAM.out : 0) - coverCam.x) * k;
+  coverCam.z += ((C && !C.run ? C.n.z * COVER_CAM.out : 0) - coverCam.z) * k;
+  focusTarget.x += coverCam.x; focusTarget.z += coverCam.z;
   focus.x += (focusTarget.x - focus.x) * (1 - Math.exp(-10 * dt));
   focus.z += (focusTarget.z - focus.z) * (1 - Math.exp(-10 * dt));
   // The height eases (stairs, jumps) and dips a little on a hard landing; climbing and falls are followed closely.
@@ -4120,11 +4144,44 @@ const copyCoords = (e) => {
 coordsEl.addEventListener('click', copyCoords);
 coordsEl.addEventListener('touchstart', copyCoords, { passive: false });
 
+// Cover (player/cover.js, controller takeCover): what the Cover button would do now, looked for COVER_UI.every s:
+// the hint (desktop), the button dim or lit (phone), a ring on the ground where a dash from cover would go; and in
+// high cover the camera looks over the shoulder on the side the body last moved along it (round its edge), back as it
+// was on leaving.
+const COVER_UI = { every: 0.12, along: 0.35 }; // (along: the camera's right this much along the wall's normal to pick a shoulder)
+const coverUi = { t: 0, ahead: null, text: '', btn: document.querySelector('[data-act="cover"]'), hint: document.getElementById('coverHint'), ring: null, shoulder: null };
+function updateCoverUi(dt) {
+  const C = ctl.cover;
+  if ((coverUi.t -= dt) <= 0) { coverUi.t = COVER_UI.every; coverUi.ahead = ctl.dead || ctl.sky ? null : ctl.coverAhead(yaw + Math.PI); }
+  const inCover = !!C && !C.run, ahead = coverUi.ahead;
+  const text = ctl.dead || ctl.sky ? '' : !C ? (ahead ? 'Take cover' : '') : C.run ? '' : ahead ? 'Run to cover' : 'Leave cover';
+  if (text !== coverUi.text) {
+    coverUi.text = text;
+    if (coverUi.hint) { coverUi.hint.innerHTML = text ? `<kbd>${keyLabel('cover')}</kbd>${text}` : ''; coverUi.hint.classList.toggle('hidden', !text); }
+  }
+  coverUi.btn?.classList.toggle('dim', !inCover && !ahead);
+  coverUi.btn?.classList.toggle('on', !!C);
+  // The ring where a dash would go.
+  if (!coverUi.ring) {
+    coverUi.ring = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 32), new THREE.MeshBasicMaterial({ color: 0x8fd4ff, transparent: true, opacity: 0.8, depthWrite: false }));
+    coverUi.ring.rotation.x = -Math.PI / 2; coverUi.ring.renderOrder = 5; coverUi.ring.visible = false; scene.add(coverUi.ring);
+  }
+  coverUi.ring.visible = inCover && !!ahead;
+  if (coverUi.ring.visible) coverUi.ring.position.set(ahead.spot.x, ahead.spot.y + 0.03, ahead.spot.z);
+  // The camera's shoulder in high cover: the one away from the wall (looking along it; straight at it or away, as it
+  // was), so the camera isn't pushed into the wall onto the head.
+  if (inCover && C.high) {
+    if (coverUi.shoulder === null) coverUi.shoulder = shoulder.want;
+    const cy = yaw + Math.PI, away = C.n.x * -Math.cos(cy) + C.n.z * Math.sin(cy); // (the wall's normal along the camera's right)
+    if (Math.abs(away) > COVER_UI.along) { const want = away > 0 ? 1 : -1; if (shoulder.want !== want) { shoulder.want = want; showShoulder(); } }
+  } else if (!C && coverUi.shoulder !== null) { shoulder.want = coverUi.shoulder; coverUi.shoulder = null; showShoulder(); }
+}
+
 function updatePlay(dt) {
   syncGun();
   showCoords();
   const inp = ctl.input;
-  if (hero.holstered || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground
+  if ((hero.holstered && !ctl.move?.ledge?.on) || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground (hanging from a ledge, aiming brings it out: controller LEDGE)
   // Keyboard or joystick -> camera-relative move input.
   let mx = 0, my = 0;
   if (held(keys, 'forward')) my += 1;
@@ -4148,6 +4205,7 @@ function updatePlay(dt) {
   if (ctl.sky) updateDrop(dt);
 
   ctl.update(dt, yaw + Math.PI);
+  updateCoverUi(dt);
   if (ctl.sky?.dYaw) { yaw += ctl.sky.dYaw; ctl.sky.dYaw = 0; } // (the camera turns with the dive's turns)
   if (ctl.sky?.phase === 'roll') pitch += (0.32 - pitch) * (1 - Math.exp(-4 * dt)); // (eases up off the ground to watch the roll)
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
@@ -4205,7 +4263,7 @@ function updatePlay(dt) {
   skyCam += ((sp === 'plane' ? 7 : sp === 'fall' ? 3.4 - diveK * 0.9 : sp === 'roll' ? 2.2 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
-  { const hk = ctl.move?.kind === 'hang' || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
+  { const hk = (ctl.move?.kind === 'hang' && !(ctl.move.ledge?.on && ctl.input.aim)) || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
   const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
@@ -4359,6 +4417,8 @@ function syncGun() {
 }
 // How far a shot is thrown off the aim (radians): more on the move and in a long burst, less aimed,
 // crouched or lying down.
+// Shooting blind from cover: the spread this many times wider, and this much more (rad).
+const COVER_BLIND = { k: 3, add: 0.035 };
 function aimSpread(inp, moving) {
   let spread = 0.004 + (moving ? 0.018 : 0) + Math.min(0.02, burstShots * 0.0015);
   if (inp.aim) spread *= 0.5;
@@ -4391,7 +4451,16 @@ function fire(inp) {
       if (Math.hypot(eye.x - p.x, eye.z - p.z) < SHOT_FROM_EYE.reach && Math.abs(eye.y - p.y - 1) < 1.8 && solids.ray(eye, _eyeDir, toEye, 'shot') >= toEye - SHOT_FROM_EYE.slack) { shotFrom.copy(eye); _aimDir.copy(_eyeDir); break; }
     }
   }
-  else {
+  // Shooting blind from behind cover (player/cover.js, controller _coverMove): out over its top or round its edge,
+  // wherever the crosshair is, and much wilder (COVER_BLIND).
+  // Hanging from a ledge, one-handed: wilder (controller LEDGE.spread).
+  if (ctl.move?.ledge?.on) spread = spread * LEDGE.spread.k + LEDGE.spread.add;
+  if (ctl.cover?.blind) {
+    shotFrom.copy(ctl.cover.shot);
+    _aimDir.copy(aimAt).sub(shotFrom).normalize();
+    spread = spread * COVER_BLIND.k + COVER_BLIND.add;
+  }
+  {
     const n = G.pellets ?? 1;
     let hits = 0, heads = 0, kills = 0;
     for (let k = 0; k < n; k++) {
@@ -5083,7 +5152,9 @@ function tick(dt, render = true) {
       yaw += wrapAngle(ctl.facing - Math.PI - yaw) * e;
       pitch += ((am.kind === 'zip' ? ASC_CAM.zip : am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
     }
-    const hm = ctl?.move?.kind === 'hang' || ctl?.move?.kind === 'wall' ? ctl.move : null;
+    // (hanging from a ledge, controller LEDGE: the camera free to look round and aim; turned to the wall only
+    // once it climbs)
+    const hm = (ctl?.move?.kind === 'hang' && !ctl.move.ledge?.on) || ctl?.move?.kind === 'wall' ? ctl.move : null;
     if (hm) {
       const e = 1 - Math.exp(-HANG_CAM.turn * dt);
       yaw += wrapAngle(hm.dir ? Math.atan2(hm.dir.x, hm.dir.z) - Math.PI - yaw : 0) * e;

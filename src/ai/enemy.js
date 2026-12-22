@@ -251,6 +251,7 @@ export class Enemy {
     this.hitT = 0;
     if (by) { this.hitBy = by; this.hitByT = 0; }
     if (this.peekT > 0) this.duckT = COVER.duck;
+    else if (this.hp > 0) this.ctl.coverDuck?.(); // (behind something low, waiting: ducking right down, its arms over its head)
     if (this.ctl.healing && this.hp - amount > 0 && amount > 4) { this.ctl.cancelHeal(); this.c.cancelInject?.(); } // (hit: it stops to fight back)
     if (from) {
       this.lastSeen.copy(from); this.know = 2.5; this.alerted = 2; // it turns to the shooter
@@ -309,6 +310,8 @@ export class Enemy {
       } else if (d < 1.1) { this._dropLoot(); this._arm(); }
       else this._runTo(dt, l.x, l.z, 1);
     } else if (active && player.alive) { if (this.loot && this.armed) this.loot = null; this._think(dt, player); }
+    // (done with cover, or off somewhere else: away from the wall, with the clip for it unless it's in a hurry)
+    if (ctl.cover && !(this.cover && this.inCover) && !this.dead) ctl.leaveCover(!this.cover && !ctl.input.sprint);
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {
       ctl.shotFired = false;
@@ -638,13 +641,17 @@ export class Enemy {
         return true;
       }
       this.inCover = true;
+      // Against a wall or something low between it and you there: taken as the player takes cover (the controller's
+      // cover, with its clips: the walk up and turn, the back to it, popping up over low cover to shoot).
+      if (!ctl.cover && !ctl.busy && ctl.grounded) ctl.takeCover(Math.atan2(player.pos.x - p.x, player.pos.z - p.z));
     }
+    const wall = !!ctl.cover; // (in the controller's cover: it crouches and stands, and faces, by itself)
     // There: crouched, turned your way, reloading if the drum isn't full.
     if (this.coverT > 0) {
       this.coverT -= dt;
       this.c.aimDir = null;
       this.yaw = Math.atan2(player.pos.x - p.x, player.pos.z - p.z);
-      this._crouch(true);
+      if (!wall) this._crouch(true);
       if (this.ammo.mag < MAG && !ctl.reloading) inp.reload = true;
       if (this.coverT <= 0) {
         if (c.low) this.peekT = rand(...COVER.peek);
@@ -658,6 +665,7 @@ export class Enemy {
       c.out += dt;
       const back = () => { c.cycles--; c.out = undefined; this.inCover = false; this.coverRun = 0; this.coverT = rand(...COVER.between); this.peekT = 0; return true; };
       if (this.hitT < 0.25 && this.hp < COVER.hurt) return back(); // (hit hard out there: straight back in)
+      if (ctl.cover) ctl.leaveCover(); // (out round it: on its feet, not against the wall)
       this._crouch(false);
       if (this._los) {
         c.shootT -= dt;
@@ -674,10 +682,10 @@ export class Enemy {
     // Behind something low: up over it to shoot, ducking for a moment when hit.
     this.peekT -= dt;
     if (this.peekT <= 0 || ctl.reloading) { this.cover = null; return false; }
-    if (this.duckT > 0) { this.duckT -= dt; this._crouch(true); return true; }
-    this._crouch(false);
+    if (this.duckT > 0) { this.duckT -= dt; if (!wall) this._crouch(true); return true; }
+    if (!wall) this._crouch(false);
     if (this._los) this._shoot(dt, tgt);
-    else this.yaw = Math.atan2(player.pos.x - p.x, player.pos.z - p.z);
+    else { this.yaw = Math.atan2(player.pos.x - p.x, player.pos.z - p.z); if (wall) inp.aim = true; } // (in cover: up over it, looking)
     return true;
   }
 }
