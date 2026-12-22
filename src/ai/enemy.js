@@ -290,7 +290,7 @@ export class Enemy {
   // player: { pos (feet), alive, crouched, prone, moving }; active: false outside play (it stands still).
   update(dt, player, active) {
     const ctl = this.ctl, inp = ctl.input, p = this.c.root.position;
-    Object.assign(inp, { moveX: 0, moveY: 0, aim: false, fire: false, sprint: false, walk: false, jump: false });
+    Object.assign(inp, { moveX: 0, moveY: 0, aim: false, fire: false, walk: false, jump: false });
     if (ctl.dead) {
       this.deadT += dt;
       if (this.deadT > RESPAWN && active && !this.noRespawn) { if (this.o.respawn) this.o.respawn(this); else this.spawn(); } // (main.js: in by the plane)
@@ -311,7 +311,7 @@ export class Enemy {
       else this._runTo(dt, l.x, l.z, 1);
     } else if (active && player.alive) { if (this.loot && this.armed) this.loot = null; this._think(dt, player); }
     // (done with cover, or off somewhere else: away from the wall, with the clip for it unless it's in a hurry)
-    if (ctl.cover && !(this.cover && this.inCover) && !this.dead) ctl.leaveCover(!this.cover && !ctl.input.sprint);
+    if (ctl.cover && !(this.cover && this.inCover) && !this.dead) ctl.leaveCover(!this.cover);
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {
       ctl.shotFired = false;
@@ -347,7 +347,6 @@ export class Enemy {
     this.c.aimDir = null;
     this._crouch(false);
     this._goTo(dt, g.x, p.y, g.z, gd);
-    this.ctl.input.sprint = out && gd > 6;
     return true;
   }
 
@@ -607,9 +606,8 @@ export class Enemy {
     if (this.alerted > 0 && !this._los) { this.yaw = Math.atan2(gx, gz); inp.aim = true; return; }
     if (gd < 2) { this.yaw = Math.atan2(this.lastSeen.x - p.x, this.lastSeen.z - p.z); return; } // there, and they're not: look round
     this._goTo(dt, this.goal.x, this.goal.y, this.goal.z, gd);
-    if (stance === 'push' && gd > 18 && role !== 'support') inp.sprint = true; // (ahead: it hurries)
     // (near where the enemy was, not pushing: it walks, quieter and steadier, ready for them)
-    else if (!this.following && this.lostT > 1.5 && Math.hypot(this.lastSeen.x - p.x, this.lastSeen.z - p.z) < 16 && stance !== 'push') inp.walk = true;
+    if (!this.following && this.lostT > 1.5 && Math.hypot(this.lastSeen.x - p.x, this.lastSeen.z - p.z) < 16 && stance !== 'push') inp.walk = true;
   }
 
   // Aim at tgt and fire short bursts with pauses (once it has had you in sight a moment).
