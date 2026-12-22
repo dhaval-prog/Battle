@@ -273,6 +273,11 @@ body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .
 .act.cover .ico-svg { width: 66%; height: 66%; }
 .act.cover.dim { opacity: .38; }
 .act.cover.on { background: rgba(120, 200, 255, .85); color: #0d1a24; }
+.act.cover.pulse { animation: coverPulse 1.4s ease-in-out infinite; } /* (cover in reach) */
+.act.cover.seek { box-shadow: 0 0 0 3px rgba(255, 160, 64, .85); } /* (shot at: the cover from the shots, marked orange) */
+@keyframes coverPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(143, 212, 255, .0); } 50% { box-shadow: 0 0 0 6px rgba(143, 212, 255, .45); } }
+.act.cover.seek.pulse { animation-name: coverPulseSeek; }
+@keyframes coverPulseSeek { 0%, 100% { box-shadow: 0 0 0 2px rgba(255, 160, 64, .7); } 50% { box-shadow: 0 0 0 7px rgba(255, 160, 64, .35); } }
 .act.grapple .ico-svg { width: 64%; height: 64%; }
 .act.grapple.dim { opacity: .38; }
 .act.grapple.on { background: rgba(255, 205, 120, .88); color: #24170a; }

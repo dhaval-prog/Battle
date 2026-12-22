@@ -189,6 +189,15 @@ const LAND = { depth: 1.7, max: 0.17, moving: 0.45, heavy: 0.7, deeper: 0.6 }; /
 // up at full pull, and back out and down riding down at full speed; metres the feet tuck up (and forward) riding
 // up, reach down (and back) riding down, and, within `landAt` m of the floor, come forward and up as the knees
 // give for the landing.
+// Running into cover and the arrival (the controller's _coverMove: lowRunTarget, slideTarget, coverHit, coverWall,
+// glanceDir; the same from a remote player's state). Low: the hips `drop` m down and the spine `lean`° forward, the
+// knees giving (the foot IK keeps the feet on the ground). The knee slide (crouched already): the hips `slideDrop` m down, the spine
+// `slideBack`° back, the front leg out ahead (`legOut` m) and the back knee down under the body (`kneeBack` m behind).
+// The back hitting high cover: a spring (`hitK`, `hitDamp`) that rocks the spine `hitBack`° back into the wall and
+// drops the hips `hitDrop` m, and the free hand slapped flat on it for `slap` s. At the wall, still and hands free:
+// one hand put on it (`palm`: up the wall, m; `palmOut`: along it), or on a low wall's top; eased in at `plantRate`.
+const COVER_POSE = { drop: 0.2, lean: 22, slideDrop: 0.1, slideBack: 24, legOut: 0.62, kneeBack: 0.28, hitK: 160, hitDamp: 11, hitBack: 9, hitDrop: 0.05, slap: 0.45, palm: 1.25, palmOut: 0.34, plantRate: 6 };
+const _cv = { a: new THREE.Vector3(), h: new THREE.Vector3(), side: new THREE.Vector3(), f: new THREE.Vector3(), r: new THREE.Vector3(), up: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3() };
 const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, tuckFwd: 0.14, reach: 0.06, reachBack: 0.03, landAt: 1.2, landBend: 0.16, landFwd: 0.08 };
 // Hanging from a ledge (_hangPose): tilt (deg): the whole body tilted back as one straight line from the hands
 // (the head in towards the wall, the feet out from it; the legs going on in line with the back, not bent at the
@@ -957,6 +966,7 @@ export class Character {
     for (const [a] of this._blend) if (a._ts0 !== undefined && FOOT_SPEED[a._clipName]) a.timeScale = a._ts0 * (fitPace ? cadenceOf(a._clipName) : 1);
     this._scrubRopeSwing(dt);
     this.mixer.update(dt);
+    this._coverBody(dt);
     this._updateArmsRun(dt);
     this._updateJumpGun(dt);
     this._updateUpper(dt);
@@ -3070,6 +3080,7 @@ export class Character {
     }
     if (this._ropeW > 0.01 && this._lastRope) this._ropePose(this._lastRope, this._ropeW, dt);
     this._ropeExtras(dt);
+    this._coverLimbs(dt);
     // Caught on a ledge out of a jump (the controller's _updateHang): c: { edge, dir, top, grip (hands on: 0..1),
     // lift (pulled up: 0..1), over (a knee on the top and the body over: 0..1), up (standing: 0..1), knee (which
     // goes first: 1 the right), phase, t }. Both hands on the top of the edge (held there: only the arms bend), the
@@ -3567,6 +3578,76 @@ export class Character {
       (this._armPrev[a.nm] ??= new THREE.Vector3()).copy(t);
       this._curlHand(a.nm, a.fist, aw);
     }
+  }
+  // The back hitting high cover at a sprint (the controller's _arriveCover; k: 0..1, how hard).
+  coverHit(k = 1) { this._hitV = (this._hitV ?? 0) + 6 * k; this._slapT = COVER_POSE.slap; }
+  // Running low into cover, the knee slide, the hit on the wall (COVER_POSE): the hips down and the spine leaning,
+  // before the legs' own fixes and the foot IK (which keeps the feet on the ground under it).
+  _coverBody(dt) {
+    const B = this.bones, hips = B.Hips, P = COVER_POSE;
+    if (!hips) return;
+    if (this._lrAt && hips.position.equals(this._lrAt)) hips.position.sub(this._lrBy); // (last frame's, if no clip set the hips since)
+    this._lrAt = null;
+    this._lowRun = damp(this._lowRun ?? 0, this.lowRunTarget ?? 0, 9, dt);
+    this._slideW = damp(this._slideW ?? 0, this.slideTarget ?? 0, (this.slideTarget ?? 0) > (this._slideW ?? 0) ? 18 : 7, dt);
+    // (the hit: a spring kicked by coverHit)
+    if (this._hitV || this._hitX) {
+      this._hitX = this._hitX ?? 0;
+      this._hitV += (-P.hitK * this._hitX - P.hitDamp * this._hitV) * dt;
+      this._hitX += this._hitV * dt;
+      if (Math.abs(this._hitX) < 1e-4 && Math.abs(this._hitV) < 1e-3) this._hitX = this._hitV = 0;
+    }
+    const low = this._lowRun, sl = this._slideW, hit = Math.max(0, this._hitX ?? 0);
+    if (low < 0.01 && sl < 0.01 && hit < 1e-3) return;
+    if (this.prone || this.rollPose || this.climbPose) return;
+    this.model.updateMatrixWorld(true);
+    const drop = P.drop * low * (1 - sl) + P.slideDrop * sl + P.hitDrop * Math.min(1, hit * 4);
+    const before = _cv.a.copy(hips.position), h = hips.getWorldPosition(_cv.h);
+    h.y -= drop;
+    hips.parent.worldToLocal(h);
+    hips.position.copy(h);
+    this._lrBy = (this._lrBy ?? new THREE.Vector3()).subVectors(h, before);
+    this._lrAt = (this._lrAt0 ??= new THREE.Vector3()).copy(h);
+    const ry = this.root.rotation.y, side = _cv.side.set(Math.cos(ry), 0, -Math.sin(ry)); // (about it, + leans forward)
+    const lean = (P.lean * low * (1 - sl) - P.slideBack * sl - P.hitBack * Math.min(1, hit * 4)) * DEG;
+    if (Math.abs(lean) > 1e-4) for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, lean * share));
+  }
+  // The legs in the knee slide, the hand on the wall, the glance across during a dash: last, on the body as the clip,
+  // the foot IK and the aim left it.
+  _coverLimbs(dt) {
+    const B = this.bones, P = COVER_POSE, root = this.root.position;
+    const ry = this.root.rotation.y, f = _cv.f.set(Math.sin(ry), 0, Math.cos(ry)), right = _cv.r.set(-Math.cos(ry), 0, Math.sin(ry));
+    const sl = this._slideW ?? 0;
+    if (sl > 0.02 && !this.prone && !this.climbPose) {
+      this.model.updateMatrixWorld(true);
+      const up = _cv.up.set(0, 1, 0);
+      // (the right leg out ahead, nearly straight, the heel skimming the ground; the left knee down under the body)
+      const t = _cv.t.copy(root).addScaledVector(f, P.legOut).addScaledVector(right, 0.1).setY(root.y + 0.07);
+      this._armIK(B.RightUpLeg, B.RightLeg, B.RightFoot, t, _cv.pole.copy(up).addScaledVector(f, 0.4).normalize(), sl, CLIMB_REACH, CLIMB_FOLD);
+      const k = _cv.t.copy(root).addScaledVector(f, -P.kneeBack).addScaledVector(right, -0.1).setY(root.y + 0.12);
+      this._armIK(B.LeftUpLeg, B.LeftLeg, B.LeftFoot, k, _cv.pole.copy(f).addScaledVector(up, -0.6).normalize(), sl, CLIMB_REACH, CLIMB_FOLD);
+    }
+    // A hand on the wall: put there standing still at it with the hands free, or slapped on it by the hit.
+    const W = this.coverWall;
+    this._slapT = Math.max(0, (this._slapT ?? 0) - dt);
+    const want = W && ((W.still && W.free) || (this._slapT > 0 && W.high && W.free)) ? 1 : 0;
+    this._plantW = damp(this._plantW ?? 0, want, this._slapT > 0 ? 30 : P.plantRate, dt);
+    if (W) this._plantLast = W;
+    const L = this._plantLast;
+    if (this._plantW > 0.01 && L && !this.prone && !this.climbPose) {
+      this.model.updateMatrixWorld(true);
+      // (body facing out of the wall: tangentOf(n) is the body's left; side +1 that way)
+      const tx = L.n.z * L.side, tz = -L.n.x * L.side, left = L.side > 0;
+      const t = _cv.t.set(root.x - L.n.x * 0.22 + tx * P.palmOut, L.high ? root.y + P.palm : L.top + 0.03, root.z - L.n.z * 0.22 + tz * P.palmOut);
+      if (!L.high) { t.x -= L.n.x * 0.06; t.z -= L.n.z * 0.06; }
+      const pole = _cv.pole.set(tx - L.n.x * 0.3, -0.7, tz - L.n.z * 0.3).normalize();
+      if (left) this._armIK(B.LeftArm, B.LeftForeArm, B.LeftHand, t, pole, this._plantW, CLIMB_REACH, CLIMB_FOLD);
+      else this._armIK(B.RightArm, B.RightForeArm, B.RightHand, t, pole, this._plantW, CLIMB_REACH, CLIMB_FOLD);
+    }
+    // A glance across, the way the shots would come from, running between covers.
+    this._glanceW = damp(this._glanceW ?? 0, this.glanceDir ? 1 : 0, 6, dt);
+    if (this.glanceDir) (this._glanceAt ??= new THREE.Vector3()).copy(this.glanceDir);
+    if (this._glanceW > 0.02 && this._glanceAt && this.bones.Head) { this.model.updateMatrixWorld(true); this._lookHead(this._glanceAt, 0.75 * this._glanceW); }
   }
   _updateLand() {
     const B = this.bones, hips = B.Hips;

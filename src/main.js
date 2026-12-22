@@ -1415,6 +1415,33 @@ function loadGame() {
       if ((info?.hard ?? 0) > U.hardBump) { camShake(U.shake.bump); buzz(U.buzz.bump); }
     }
   };
+  // Running into cover: the knee slide (dust, the scrape), the back hitting high cover (thud, shake, buzz), the
+  // skid pulling up short, settling in (a breath out): COVER_UI.
+  ctl.onCover = (what, at, info) => {
+    const pos = at ?? hero.root.position, surf = surfaceAt(pos), o = { pos, camera, wet: 0.05, echo: 0.02 }, U = COVER_UI;
+    const col = surf === 'grass' || surf === 'needles' ? [0.45, 0.42, 0.33] : surf === 'sand' ? [0.62, 0.55, 0.44] : [0.55, 0.52, 0.48];
+    const dust = (n, k) => { for (let i = 0; i < n; i++) effects.smoke.spawn({
+      pos: new THREE.Vector3(pos.x + rand(-0.3, 0.3), pos.y + 0.06, pos.z + rand(-0.3, 0.3)), vel: new THREE.Vector3(rand(-0.7, 0.7), rand(0.15, 0.5), rand(-0.7, 0.7)).multiplyScalar(0.5 + k),
+      drag: 2.2, gravity: 0.05, size: rand(0.2, 0.3), size1: rand(0.8, 1.2) * (0.6 + 0.5 * k), grow: 0.4, life: rand(0.8, 1.3), frame0: 8, frame1: 50,
+      color: col, color1: col.map((c) => c + 0.08), alpha: (surf === 'tile' || surf === 'wood' || surf === 'fabric' ? 0.12 : 0.26) * (0.6 + 0.5 * k), fadeIn: 0.06, fadeOut: 0.6, wind: 0.3, spin: rand(-0.6, 0.6),
+    }); };
+    if (what === 'slide') {
+      play('rollSlide', { ...o, volume: 0.7, rate: rand(0.85, 0.95) }); play('gear', { ...o, volume: 0.35, rate: rand(0.95, 1.1) });
+      dust(4, 0.8); buzz(20);
+      coverFx.slideDust = 0.35;
+    } else if (what === 'skid') {
+      play('rollSlide', { ...o, volume: 0.45, rate: rand(1.05, 1.2) }); dust(2, 0.5);
+    } else if (what === 'impact') {
+      const k = info?.hit ?? 1;
+      play('rollThud', { ...o, volume: 0.6 + 0.35 * k, rate: rand(0.85, 0.95) }); play('rollSlap', { ...o, volume: 0.45, rate: rand(0.95, 1.05) }); play('gear', { ...o, volume: 0.45, rate: rand(0.9, 1.05) });
+      camShake(U.shake * k); buzz(U.buzz);
+      coverFx.breath = U.breath + 0.15;
+    } else if (what === 'arrive') {
+      play('gear', { ...o, volume: info?.slid ? 0.25 : 0.18, rate: rand(1.0, 1.15) });
+      if (info?.slid) dust(2, 0.4);
+      coverFx.breath = U.breath;
+    }
+  };
   ctl.onZip = (what) => { play('trolley', { volume: what === 'start' ? 0.8 : 0.5, rate: what === 'start' ? 1 : 0.85, pos: hero.root.position, camera, wet: 0.1 }); };
   ctl.onAscend = (what) => {
     const at = hero.root.position;
@@ -1981,7 +2008,7 @@ function controlsCard(on, secs = 0) {
   const k = (id) => `<kbd>${keysOf(id).map(keyName).join('</kbd><kbd>') || '—'}</kbd>`;
   const one = (id) => `<kbd>${keyLabel(id)}</kbd>`;
   const items = [
-    [`${one('forward')}${one('left')}${one('back')}${one('right')}`, 'Move'], [one('sprint'), 'Sprint'], [one('jump'), 'Jump / fly'],
+    [`${one('forward')}${one('left')}${one('back')}${one('right')}`, 'Move'], [one('walk'), 'Walk (hold)'], [one('jump'), 'Jump / fly'],
     [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'], [one('cover'), 'Cover'], [one('grapple'), 'Grapple rope (hold to aim; again: let go)'], [one('peekL') + one('peekR'), 'On the rope: reel in / out (or the wheel)'],
     ['<kbd>LMB</kbd>', 'Fire'], ['<kbd>RMB</kbd>', 'Aim'], [one('reload'), 'Reload'],
     [`${one('slot1')}${one('slot2')}<kbd>Wheel</kbd>`, 'Guns'], [one('grenade'), 'Grenade (hold)'], [one('quickNade'), 'Quick grenade'],
@@ -2667,6 +2694,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
       ang = Math.atan2(_hitV.x * -fz + _hitV.z * fx, _hitV.x * fx + _hitV.z * fz);
       hud.hitFrom(ang);
       sense.damage(from);
+      ctl.threatAt(from); // (shot at: the cover that shields from there, controller COVER_AUTO)
     }
   }
   if (!vitals.alive) {
@@ -2817,7 +2845,7 @@ function stepNav() {
 const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THREE.Vector3();
 function enemyShot(e, from, dir) {
   if (teamOn() && e.target?.bot) { botShot(e, from, dir); return; }
-  if (!isMate(e)) sense.gunfire(from, 'e' + enemies.indexOf(e));
+  if (!isMate(e)) { sense.gunfire(from, 'e' + enemies.indexOf(e)); ctl.threatAt(from); } // (shot at, hit or not)
   const wasDead = ctl.dead;
   const me = hero.root.position, dist = from.distanceTo(me);
   const moving = Math.hypot(ctl.input.moveX, ctl.input.moveY) > 0.15;
@@ -3472,10 +3500,6 @@ function toggleHolster() {
 let skyCam = 0; // how much further back the camera is in the drop (eased)
 let rollDip = 0; // a roll's hardest contacts: the camera dips a little (and comes back)
 let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
-// Sprinting the camera drops back a little and lower, the view a touch wider, and leans into the turns: eased in
-// and out (slower out), so the body pulls ahead as it gets going and the camera catches up as it stops.
-const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 5, lean: 0.022, leanMax: 0.05, in: 3, out: 2 };
-let sprintCam = 0, sprintLean = 0, lastYaw = 0;
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 // The grappling rope: the camera further back on it (back, m), wider the faster it swings (fov, degrees at about
 // 9 m/s).
@@ -3688,7 +3712,7 @@ document.getElementById('respawnBtn').addEventListener('click', respawn);
 function resetInput() {
   if (!ctl) return;
   if (gren.down) grenadeUp(true);
-  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jumpHeld: false, peek: 0 });
+  Object.assign(ctl.input, { moveX: 0, moveY: 0, walk: false, aim: false, fire: false, jumpHeld: false, peek: 0 });
   jumpTouch = false;
   peek = 0;
   setFreeLook(false);
@@ -4247,6 +4271,12 @@ coordsEl.addEventListener('touchstart', copyCoords, { passive: false });
 // high cover the camera looks over the shoulder on the side the body last moved along it (round its edge), back as it
 // was on leaving.
 const COVER_UI = { every: 0.12, along: 0.35 }; // (along: the camera's right this much along the wall's normal to pick a shoulder)
+// Running into cover (ctl.onCover): the knee slide's dust and scrape, the hard hit on high cover (`shake`, `buzz` ms),
+// the breath out once settled (`breath` s after); the steps running low (`step`: their volume and pace, the gear's
+// rattle). The marks: where the Cover button would put you (a ring and a ghost of the body, standing or crouched, at
+// `ghost` opacity; orange with an arrow over it when it's the cover from the shots, `seekColor`). The phone's Cover
+// button pulses while cover is in reach.
+Object.assign(COVER_UI, { shake: 0.32, buzz: 35, breath: 0.35, step: { vol: 0.65, rate: 1.08, gear: 0.2 }, ghost: 0.22, color: 0x8fd4ff, seekColor: 0xffa040 });
 // The HUD's rope button on a desktop: a click fires the grappling hook (and takes the mouse back for looking).
 document.getElementById('ropeHud')?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -4357,9 +4387,17 @@ function updateRopePreview(dt, onRope) {
   if (cd !== gr.cd) { gr.cd = cd; for (const b of coverUi.gbtns) b.style.setProperty('--cd', cd); }
   if (document.body.classList.contains('on-rope') !== onRope) document.body.classList.toggle('on-rope', onRope);
 }
+const coverFx = { breath: 0, slideDust: 0, ghost: null, arrow: null };
 const coverUi = { t: 0, ahead: null, anchor: null, targets: [], text: '', btn: document.querySelector('[data-act="cover"]'), gbtns: document.querySelectorAll('[data-act="grapple"]'), hint: document.getElementById('coverHint'), ring: null, shoulder: null };
 function updateCoverUi(dt) {
   const C = ctl.cover;
+  ctl.autoCover = settings.autoCover ?? 'assist';
+  // (settled in: a breath out; the slide's dust trailing)
+  if (coverFx.breath > 0 && (coverFx.breath -= dt) <= 0 && C && !C.run) play('huff', { volume: 0.22, rate: rand(1.05, 1.2), wet: 0.03, echo: 0 });
+  if (coverFx.slideDust > 0) {
+    coverFx.slideDust -= dt;
+    if (Math.random() < dt * 25) { const p = hero.root.position; effects.smoke.spawn({ pos: new THREE.Vector3(p.x + rand(-0.2, 0.2), p.y + 0.05, p.z + rand(-0.2, 0.2)), vel: new THREE.Vector3(rand(-0.3, 0.3), rand(0.1, 0.35), rand(-0.3, 0.3)), drag: 2.4, gravity: 0.04, size: 0.18, size1: 0.7, grow: 0.4, life: rand(0.7, 1.1), frame0: 8, frame1: 50, color: [0.56, 0.52, 0.46], color1: [0.62, 0.58, 0.52], alpha: 0.2, fadeIn: 0.05, fadeOut: 0.5, wind: 0.3, spin: rand(-0.5, 0.5) }); }
+  }
   const onRope = ctl.move?.kind === 'rope';
   if ((coverUi.t -= dt) <= 0) {
     coverUi.t = COVER_UI.every; coverUi.ahead = ctl.dead || ctl.sky ? null : ctl.coverAhead(yaw + Math.PI);
@@ -4377,8 +4415,8 @@ function updateCoverUi(dt) {
     else if (coverUi.anchor?.arc) { gr.arc = coverUi.anchor.arc; gr.arcN = coverUi.anchor.arc.length; }
   }
   updateRopePreview(dt, onRope);
-  const inCover = !!C && !C.run, ahead = coverUi.ahead;
-  let text = ctl.dead || ctl.sky ? '' : !C ? (ahead ? 'Take cover' : '') : C.run ? '' : ahead ? 'Run to cover' : 'Leave cover', key = 'cover';
+  const inCover = !!C && !C.run, ahead = coverUi.ahead, seek = !C && ctl.seekTarget && !(ahead && ahead.safe) ? ctl.seekTarget : null;
+  let text = ctl.dead || ctl.sky ? '' : !C ? (seek ? 'Cover from fire' : ahead ? 'Take cover' : '') : C.run ? '' : ahead ? 'Run to cover' : 'Leave cover', key = 'cover';
   if (!text && !ctl.dead && (onRope || coverUi.anchor)) { text = onRope ? (ctl.move.auto ? 'Let go now (else at the best moment)' : 'Let go') : gr.manual ? 'Let go of the key to fire' : 'Tap: swing to the ring · hold: aim'; key = 'grapple'; }
   if (text !== coverUi.text) {
     coverUi.text = text;
@@ -4387,8 +4425,11 @@ function updateCoverUi(dt) {
   for (const b of coverUi.gbtns) { b.classList.toggle('dim', !onRope && !coverUi.anchor); b.classList.toggle('on', onRope); }
   // (the crosshair goes orange with a ring round it where the hook would bite)
   document.body.classList.toggle('hookable', !!coverUi.anchor && !onRope && gr.manual);
-  coverUi.btn?.classList.toggle('dim', !inCover && !ahead);
+  coverUi.btn?.classList.toggle('dim', !inCover && !ahead && !seek);
   coverUi.btn?.classList.toggle('on', !!C);
+  coverUi.btn?.classList.toggle('pulse', !C && !!(ahead || seek)); // (cover in reach: the phone's button breathes)
+  coverUi.btn?.classList.toggle('seek', !C && !!seek);
+  updateCoverMarks(dt, C, ahead, seek);
   // The ring where a dash would go.
   if (!coverUi.ring) {
     coverUi.ring = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 32), new THREE.MeshBasicMaterial({ color: 0x8fd4ff, transparent: true, opacity: 0.8, depthWrite: false }));
@@ -4398,11 +4439,38 @@ function updateCoverUi(dt) {
   if (coverUi.ring.visible) coverUi.ring.position.set(ahead.spot.x, ahead.spot.y + 0.03, ahead.spot.z);
   // The camera's shoulder in high cover: the one away from the wall (looking along it; straight at it or away, as it
   // was), so the camera isn't pushed into the wall onto the head.
-  if (inCover && C.high) {
+  // Running to it, the camera eases over to that shoulder on the way in.
+  const runIn = C?.run && !C.run.dash ? C.run : null;
+  if ((inCover && C.high) || runIn) {
     if (coverUi.shoulder === null) coverUi.shoulder = shoulder.want;
-    const cy = yaw + Math.PI, away = C.n.x * -Math.cos(cy) + C.n.z * Math.sin(cy); // (the wall's normal along the camera's right)
+    const n = runIn ? runIn.n : C.n, cy = yaw + Math.PI, away = n.x * -Math.cos(cy) + n.z * Math.sin(cy); // (the wall's normal along the camera's right)
     if (Math.abs(away) > COVER_UI.along) { const want = away > 0 ? 1 : -1; if (shoulder.want !== want) { shoulder.want = want; showShoulder(); } }
   } else if (!C && coverUi.shoulder !== null) { shoulder.want = coverUi.shoulder; coverUi.shoulder = null; showShoulder(); }
+}
+
+// Where the Cover button would put you: a ring on the ground and a faint ghost of the body there (standing at high
+// cover, crouched at low), blue; the cover from the shots, orange with an arrow bobbing over it.
+function updateCoverMarks(dt, C, ahead, seek) {
+  if (!coverFx.ghost) {
+    const mat = new THREE.MeshBasicMaterial({ color: COVER_UI.color, transparent: true, opacity: COVER_UI.ghost, depthWrite: false });
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.31, 32), mat); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; ring.name = 'ring';
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 1, 4, 12), mat); body.name = 'body';
+    g.add(ring, body); g.visible = false; g.renderOrder = 5; scene.add(g);
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 4), new THREE.MeshBasicMaterial({ color: COVER_UI.seekColor, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false }));
+    arrow.rotation.x = Math.PI; arrow.renderOrder = 7; arrow.visible = false; scene.add(arrow);
+    coverFx.ghost = g; coverFx.arrow = arrow; coverFx.mat = mat;
+  }
+  const c = !C ? (seek ?? ahead) : null, g = coverFx.ghost;
+  g.visible = !!c && !ctl.dead && ads < 0.5;
+  coverFx.arrow.visible = g.visible && !!seek;
+  if (!g.visible) return;
+  coverFx.mat.color.setHex(seek ? COVER_UI.seekColor : COVER_UI.color);
+  const h = c.high ? 1.55 : 0.95, body = g.getObjectByName('body');
+  body.scale.set(1, h / 1.34, 1); body.position.y = h / 2; // (the capsule: 1 m plus its round ends)
+  g.position.set(c.spot.x, c.spot.y, c.spot.z);
+  coverFx.mat.opacity = COVER_UI.ghost * (0.75 + 0.25 * Math.sin(performance.now() / 260));
+  if (seek) coverFx.arrow.position.set(c.spot.x, c.spot.y + h + 0.45 + 0.1 * Math.sin(performance.now() / 180), c.spot.z);
 }
 
 function updatePlay(dt) {
@@ -4417,15 +4485,15 @@ function updatePlay(dt) {
   if (held(keys, 'right')) mx += 1;
   if (held(keys, 'left')) mx -= 1;
   if (mx || my) {
-    const l = Math.hypot(mx, my) / 0.9; // keyboard = run; Shift sprints, Alt walks
+    const l = Math.hypot(mx, my) / 0.9; // keyboard = run; Alt walks
     mx /= l; my /= l;
   } else {
-    mx = touch.stick.x; // phone: push the stick all the way up to sprint
+    mx = touch.stick.x; // phone: pushed a little, a walk; further, a run
     my = touch.stick.y;
   }
   inp.moveX = mx;
   inp.moveY = my;
-  inp.sprint = held(keys, 'sprint');
+  const holdBreath = held(keys, 'breath');
   inp.walk = held(keys, 'walk');
   inp.jumpHeld = held(keys, 'jump') || jumpTouch;
   { const onRope = ctl.move?.kind === 'rope';
@@ -4471,10 +4539,10 @@ function updatePlay(dt) {
   // The sniper's scope: Shift holds the breath, the sway all but stops for 3 s; then it shakes for 2 s (and can't
   // be held again until then and Shift let go).
   const scopeS = SIGHTS[viewSight()];
-  breath.holding = scopeS.kind === 'sniper' && ads > 0.8 && inp.sprint && breath.tired <= 0 && breath.left > 0 && !breath.spent;
+  breath.holding = scopeS.kind === 'sniper' && ads > 0.8 && holdBreath && breath.tired <= 0 && breath.left > 0 && !breath.spent;
   if (breath.holding) { breath.left -= dt; if (breath.left <= 0) { breath.tired = 2; breath.spent = true; play('huff', { volume: 0.5, wet: 0, echo: 0 }); } }
   else { breath.left = Math.min(3, breath.left + dt * (breath.tired > 0 ? 0.5 : 0.9)); breath.tired = Math.max(0, breath.tired - dt); }
-  if (!inp.sprint) breath.spent = false;
+  if (!holdBreath) breath.spent = false;
   const breathK = breath.holding ? 0.08 : breath.tired > 0 ? 2.2 : 1;
   const amp = (ctl.prone ? 0.0006 : ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * scopeS.sway * breathK;
   const swayYaw = (Math.sin(swayT * 0.9) + 0.3 * Math.sin(swayT * 2.3)) * amp;
@@ -4483,11 +4551,6 @@ function updatePlay(dt) {
   // Close over-the-shoulder camera; zooms in while aiming.
   const aim = inp.aim ? 1 : 0;
   camDt = dt;
-  { const on = inp.sprint && moving && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.crouched && !ctl.prone ? 1 : 0;
-    sprintCam += (on - sprintCam) * (1 - Math.exp(-(on ? SPRINT_CAM.in : SPRINT_CAM.out) * dt));
-    const turn = dt > 0 ? THREE.MathUtils.euclideanModulo(yaw - lastYaw + Math.PI, Math.PI * 2) - Math.PI : 0; lastYaw = yaw;
-    const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
-    sprintLean += (leanWant - sprintLean) * (1 - Math.exp(-5 * dt)); }
   { const rm = ctl.move?.kind === 'rope' ? ctl.move : null, sp = rm ? rm.vel.length() : 0;
     ropeCam.k += ((rm || ctl.grappleState ? 1 : 0) - ropeCam.k) * (1 - Math.exp(-(rm ? 3 : 1.5) * dt));
     ropeCam.fov += (Math.min(1, sp / 9) - ropeCam.fov) * (1 - Math.exp(-3 * dt));
@@ -4501,7 +4564,7 @@ function updatePlay(dt) {
     const fly = ctl.grappleState?.phase === 'fly' && ctl.grappleState.hit ? 1 : 0;
     if (fly) ropeCam.at.copy(ctl.grappleState.at);
     ropeCam.fly += (fly - ropeCam.fly) * (1 - Math.exp(-(fly ? 4 : 2.5) * dt)); }
-  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + sprintCam * SPRINT_CAM.fov + ropeCam.fov * ROPE_CAM.fov + ropeCam.bite * 2 + ropeCam.sweet * ROPE_CAM.sweetFov - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
+  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + ropeCam.fov * ROPE_CAM.fov + ropeCam.bite * 2 + ropeCam.sweet * ROPE_CAM.sweetFov - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
@@ -4512,7 +4575,7 @@ function updatePlay(dt) {
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
   { const hk = (ctl.move?.kind === 'hang' && !(ctl.move.ledge?.on && ctl.input.aim)) || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back + ropeCam.k * ROPE_CAM.back + ropeCam.sweet * ROPE_CAM.sweetBack; // lying down: a little further back, to see over the body
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + ropeCam.k * ROPE_CAM.back + ropeCam.sweet * ROPE_CAM.sweetBack; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -4521,7 +4584,7 @@ function updatePlay(dt) {
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
   pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up;
-  rollDip *= Math.exp(-7 * dt); pivot.y -= rollDip * 0.1 + sprintCam * SPRINT_CAM.down; // (a roll's hard contact: a small dip)
+  rollDip *= Math.exp(-7 * dt); pivot.y -= rollDip * 0.1; // (a roll's hard contact: a small dip)
   if (!sp) {
     pivot.add(ropeCam.ahead);
     if (ropeCam.fly > 0.01) { _flyTo.subVectors(ropeCam.at, pivot); const l = _flyTo.length(); if (l > 0.5) pivot.addScaledVector(_flyTo, ropeCam.fly * Math.min(ROPE_CAM.fly, l * 0.08) / l); }
@@ -4580,7 +4643,6 @@ function updatePlay(dt) {
   // Standing rolls: the view leans a little with the body (into a roll to the side; a touch, forward or back).
   if (ctl.dodge?.kind === 'stand' || ctl.dodge?.kind === 'land' || ctl.dodge?.kind === 'mantle') { const d = ctl.dodge; camera.rotateZ(Math.sin(Math.PI * Math.min(1, d.t / d.len)) * (d.dir === 'l' ? 0.05 : d.dir === 'r' ? -0.05 : 0.02)); }
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
-  if (Math.abs(sprintLean) > 1e-4) camera.rotateZ(sprintLean); // (sprinting: into the turn)
   updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5, _feetAt.copy(hero.root.position));
   thirdPos.copy(camera.position);
   // Where the crosshair points: the ground, or far away into the sky (seen
@@ -5028,6 +5090,10 @@ function netMessage(m) {
       if (!r) break;
       const from = new THREE.Vector3(...m.from), dir = new THREE.Vector3(...m.dir);
       sense.gunfire(from, 'r' + m.id);
+      { // (a shot passing within COVER_UI.near m of you: shot at)
+        const me = hero.root.position, t = Math.max(0, _thr.subVectors(me, from).dot(dir));
+        if (t > 0 && _thr.copy(from).addScaledVector(dir, t).distanceTo(me) < 4) ctl.threatAt(from);
+      }
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
       const G = GUNS[m.gun] ?? GUNS.tommy;
       r.lastGun = m.gun; // (for their hits on you: the slime gun's acid, acidScreen)
@@ -5054,6 +5120,7 @@ function netMessage(m) {
   }
 }
 // Each frame online: send your state, move the others, keep your health in step with the server's.
+const _thr = new THREE.Vector3();
 const _onSt = { p: [0, 0, 0], f: 0, pi: 0, c: 'idle', u: null, k: 0, a: 0, g: 'tommy', hm: null, ar: null, sky: 0, o: 0 };
 function updateOnline(dt) {
   const p = hero.root.position, up = hero.upper && !hero.upper.ending ? hero.upper.action.getClip().name : null;
@@ -5064,6 +5131,9 @@ function updateOnline(dt) {
     sky: ctl.sky ? (ctl.sky.phase === 'plane' ? 1 : 2) : 0,
     o: hero.holstered || hero.rifleGone ? 0 : (hero.rifle.userData.gun === 'tommy' && sight !== '4x' ? 0 : hero.rifle.userData.opticMag ?? 0), // (the scope in use: others see it on your gun)
   });
+  // (running low into cover, or the knee slide: others see it, cvl_ / cvs_ before the clip: net/remote.js)
+  { const sl = (hero.slideTarget ?? 0) > 0.5, lo = (hero.lowRunTarget ?? 0) > 0.3;
+    if ((sl || lo) && _onSt.c.length <= 36 && !_onSt.c.startsWith('roll_')) _onSt.c = (sl ? 'cvs_' : 'cvl_') + _onSt.c; }
   [_onSt.hm, _onSt.ar] = gearDrops?.wornIds() ?? [null, null];
   _onSt.rp = ctl.ropeNet(); // (the grappling rope: the server checks it's on an anchor)
   _onSt.sh = arcShield.on && arcShield.level >= 0.6 ? 1 : 0; // (Crimson's Arc Shield: the server keeps every shot and blast off your health)
@@ -5140,7 +5210,7 @@ function driveBench(dt, inp) {
   bench.phase = o.phase;
   if (o.yaw !== null) yaw += wrapAngle(o.yaw - yaw) * Math.min(1, dt * (o.phase === 'look' ? 20 : 5));
   pitch = 0.04;
-  inp.moveX = 0; inp.moveY = o.move * 0.9; inp.sprint = inp.walk = false;
+  inp.moveX = 0; inp.moveY = o.move * 0.9; inp.walk = false;
   inp.fire = o.fire;
   vitals.hp = MAX_HP; // (nobody dies during the test)
 }
@@ -5255,9 +5325,9 @@ function surfaceAt(p) {
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
   return 'tile';
 }
-// Running and sprinting kick up a little dust off the floor and the play mat where each foot comes down: a
-// few soft puffs, pale, low and gone in under a second (more and bigger on the sprint).
-const STEP_DUST = { from: 4.5, sprint: 5.8, color: [0.76, 0.67, 0.54], color1: [0.88, 0.83, 0.74], alpha: 0.34, alphaSprint: 0.5 };
+// Running kicks up a little dust off the floor and the play mat where each foot comes down: a few soft puffs,
+// pale, low and gone in under a second (more and bigger faster, coming off a rope or a roll).
+const STEP_DUST = { from: 3.8, sprint: 5.8, color: [0.76, 0.67, 0.54], color1: [0.88, 0.83, 0.74], alpha: 0.34, alphaSprint: 0.5 };
 const _dustFwd = new THREE.Vector3();
 function stepDust(p, foot, speed) {
   const bone = foot ? hero.bones.RightFoot : hero.bones.LeftFoot;
@@ -5307,7 +5377,9 @@ function updateSteps(dt) {
   const gait = ctl.prone || ctl.crouched || speed < 3 ? 'step_' : speed > 5.8 ? 'sprint_' : 'run_';
   const vol = gait === 'sprint_' ? 0.85 : gait === 'run_' ? 0.6 + (speed - 3) * 0.05 : Math.min(1, 0.2 + speed * 0.09) * (ctl.prone ? 0.25 : ctl.crouched ? 0.45 : 0.6);
   const hollow = blastMarks.inHollow(p) || inSofaRoom(p); // (in a hole blown in the furniture, or the left sofa's room: dull, boomy)
-  play(gait + kind, { volume: vol, rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06), wet: hollow ? 0.5 : 0.04, echo: hollow ? 0.3 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
+  const low = (hero.lowRunTarget ?? 0) > 0.3; // (running low into cover: softer, quicker steps, the gear rattling: COVER_UI.step)
+  play(gait + kind, { volume: vol * (low ? COVER_UI.step.vol : 1), rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06) * (low ? COVER_UI.step.rate : 1), wet: hollow ? 0.5 : 0.04, echo: hollow ? 0.3 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
+  if (low) play('gear', { volume: COVER_UI.step.gear, rate: rand(1.05, 1.25), wet: 0.03, echo: 0 });
   const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
   if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
   if (kind !== 'sand' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed);

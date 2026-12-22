@@ -24,6 +24,7 @@ const ROPE_FAR = 40, ROPE_HIDE = 90;
 const _rh = new THREE.Vector3(), _rh2 = new THREE.Vector3(), _rh3 = new THREE.Vector3();
 
 const ROLL_CLIP = /^roll_(stand|crouch|prone|land|mantle)_([fblr])$/; // a roll, sent as its kind and way (main.js updateOnline)
+const COVER_RUN_CLIP = /^cv([ls])_(.+)$/; // running low into cover (l) or the knee slide (s), before the clip (main.js updateOnline)
 
 // A name tag: the text drawn once on a small canvas, shown as a sprite that always faces the camera.
 function nameTag(text) {
@@ -106,7 +107,11 @@ export class RemotePlayer {
         if ((this.c.rifle.userData.opticMag ?? 0) !== (s.o || 0) || this._o !== s.o) { this._o = s.o; this.c.wantSight = s.o ? '4x' : 'red'; this.c.fitOptic(s.o || 0); if (kind === 'tommy') this.c.setSight(s.o ? '4x' : 'red'); }
         if (!s.g && this.c.rifleHand === 'right') this.c.holster(true);
         else if (s.g && this.c.rifleHand === 'holster') this.c.holster(false);
-        const roll = ROLL_CLIP.exec(s.c);
+        // (running low into cover or sliding into it: the body's pose, Character.lowRunTarget / slideTarget; then the clip)
+        const cv = COVER_RUN_CLIP.exec(s.c);
+        this.c.lowRunTarget = cv ? 1 : 0; this.c.slideTarget = cv?.[1] === 's' ? 1 : 0;
+        const sc = cv ? cv[2] : s.c;
+        const roll = ROLL_CLIP.exec(sc);
         if (roll && s.c !== this.clip) {
           const kind = roll[1], dir = roll[2], clip = dir === 'f' && kind !== 'prone' && this.c.has(ROLL_ANIM.name);
           this.clip = s.c; this._roll = { kind, dir, t: 0, clip };
@@ -119,10 +124,10 @@ export class RemotePlayer {
           this._roll = null; this.clip = s.c;
           this.c.play(ROLL_ANIM.name, { fade: 0.1, once: true, restart: true, timeScale: LAND_ROLL.rate });
           this.c.actions[ROLL_ANIM.name].time = LAND_ROLL.from;
-        } else if (!roll && s.c !== this.clip && this.c.has(s.c)) {
+        } else if (!roll && sc !== this.clip && this.c.has(sc)) {
           this._roll = null;
-          this.clip = s.c;
-          this.c.play(s.c, { fade: 0.2, timeScale: clipScale(s.c) });
+          this.clip = sc;
+          this.c.play(sc, { fade: 0.2, timeScale: clipScale(sc) });
         }
         if (s.u !== this.upper) {
           this.upper = s.u;

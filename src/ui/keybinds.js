@@ -11,7 +11,7 @@ export const ACTIONS = [
   { id: 'back', name: 'Move back', group: 'Move', keys: ['KeyS', 'ArrowDown'] },
   { id: 'left', name: 'Move left', group: 'Move', keys: ['KeyA', 'ArrowLeft'] },
   { id: 'right', name: 'Move right', group: 'Move', keys: ['KeyD', 'ArrowRight'] },
-  { id: 'sprint', name: 'Sprint (hold)', group: 'Move', keys: ['ShiftLeft', 'ShiftRight'] },
+  { id: 'breath', name: 'Hold breath (sniper scope)', group: 'Fight', keys: ['ShiftLeft', 'ShiftRight'] },
   { id: 'walk', name: 'Walk (hold)', group: 'Move', keys: ['AltLeft', 'AltRight'] },
   { id: 'jump', name: 'Jump', group: 'Move', keys: ['Space'] },
   { id: 'crouch', name: 'Crouch', group: 'Move', keys: ['KeyC'] },
