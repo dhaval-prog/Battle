@@ -68,7 +68,7 @@ export const clipScale = (clip) => { const k = clip.split('_')[0]; return CLIP_S
 // step 1.41 m/s (left) and 0.76 m/s (right); played at the pace's speed.
 // The sprint's clip in the air (a jump on the sprint) at this share of its pace: the strides long and slow.
 const AIR_RUN = 0.7;
-export const AIM_STRAFE = { speed: 1.3, left: 1.41, right: 0.76 };
+export const AIM_STRAFE = { speed: 1.3, left: 1.13, right: 0.81 }; // (both stepping about every 0.45 s: the right clip's own pace is much slower than the left's)
 
 // The legs' clip (not prone, not a one-shot). s: { grounded, vy, current (the clip playing), moving, gait,
 // dir (a DIRS name, forward diagonals already folded into 'forward'), crouched, aim, fire, shooting, turning,

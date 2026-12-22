@@ -258,12 +258,13 @@ export class Enemy {
     }
     if (this.hp > 0) {
       if (!this.ctl.reloading && !this.ctl.busy) this.c.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
+      this.c.hitKick?.(from, amount / 25); // (the body gives the way the shot pushes it: character.js)
       return false;
     }
     let behind = false;
     if (from) behind = Math.abs(wrap(Math.atan2(from.x - this.c.root.position.x, from.z - this.c.root.position.z) - this.ctl.facing)) > Math.PI / 2;
     this.ctl.input.fire = false;
-    this.ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front');
+    this.ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front', from, amount >= 60 ? 2 : 1); // (a big hit, a blast: thrown harder)
     this.deadT = 0;
     this.o.onDeath?.(this);
     return true;

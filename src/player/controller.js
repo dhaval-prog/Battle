@@ -98,6 +98,10 @@ const ROPE = { hands: 2.05, follow: 5, pump: 3.0, start: 2.0, steer: 0.9, maxAng
 // hand `release` s in (as the arm comes over); turning to the anchor at `turn` /s; the knees' dip before the leap
 // (Character.land), and the hands met on the rope `lift` m higher than standing (the arms reaching up).
 const GRAP = { from: 1.25, rate: 1.7, release: (1.82 - 1.25) / 1.7, turn: 12, dip: 0.7, lift: 0.35 };
+// Killed going faster than `min` m/s: it slides on, slowing by `slow` /s (a sprint: about 2 m); faster than
+// `forward` going forwards, it falls forwards.
+const DEATH_SLIDE = { min: 1.2, slow: 3.5, forward: 3 };
+const BACKPEDAL = 0.72; // running backwards (and backwards at a slant): this share of the run's speed
 const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5, pull: 0.24 };
 // (pull: going up, the hands come this much nearer the feet at full speed, the elbows bent: the body pulled up
 // to the clamp, not hanging off straight arms.)
@@ -247,7 +251,7 @@ export class PlayerController {
   boardPlane() {
     this.dodge = null; this.c.rollPose = null;
     this.cancel();
-    this.crouched = this.prone = false; this.c.prone = false;
+    this.crouched = this.prone = false; this.c.prone = false; this.c.deadProne = false;
     this.busy = null; this.move = null;
     this.grounded = false; this.vy = 0;
     this.sky = { phase: 'plane', vel: new THREE.Vector3(), bank: 0, dYaw: 0, dive: 0 }; // (dive: 0..1, eased) // (dYaw: how far it turned, for the camera)
@@ -1395,6 +1399,19 @@ export class PlayerController {
     if (this.dead) {
       this.state = 'dead'; this.move = null;
       if (this.dodge) { this.dodge = null; c.rollPose = null; } // (killed mid-roll)
+      // Killed at a run: it carries on a little as it falls, slowing, stopped by walls.
+      if (this._deadV) {
+        const D = this._deadV, k = Math.exp(-DEATH_SLIDE.slow * dt), x0 = root.position.x, z0 = root.position.z;
+        root.position.x += D.x * dt; root.position.z += D.z * dt;
+        this.solids?.push(root.position, false, true);
+        if (this.grounded && this.solids) {
+          const g = this.solids.ground(root.position.x, root.position.z, root.position.y + 0.3);
+          if (g >= root.position.y - 0.3) root.position.y = g;
+          else { root.position.x = x0; root.position.z = z0; D.x = D.z = 0; } // (not off a ledge: it stops at the edge)
+        }
+        D.x *= k; D.z *= k;
+        if (Math.hypot(D.x, D.z) < 0.05) this._deadV = null;
+      }
       // Killed in the air (flying, or mid-jump): the body falls to the ground.
       if (!this.grounded) {
         const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
@@ -1477,10 +1494,10 @@ export class PlayerController {
       if (!this.busy && !this.reloading && !this.healing && this.c.armed !== false && (!this.vitals || this.vitals.canReload())) {
         if (this.prone) {
           // Lying down the whole body reloads (the clip rolls onto its side).
-          if (!this.busy && c.play('prone_reloading', { fade: 0.25, once: true, timeScale: 1.6, restart: true, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = 'prone_reloading';
+          if (!this.busy && c.play('prone_reloading', { fade: 0.25, once: true, timeScale: 2, restart: true, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = 'prone_reloading';
         } else {
           const name = this.crouched && c.has('crouch_reload') ? 'crouch_reload' : 'reloading';
-          if (c.playUpper(name, { timeScale: name === 'crouch_reload' ? 1.8 : 1.15, fade: 0.25, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = name;
+          if (c.playUpper(name, { timeScale: name === 'crouch_reload' ? 2.4 : 1.15, fade: 0.25, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = name;
         }
       }
     }
@@ -1585,6 +1602,8 @@ export class PlayerController {
       dirName = DIRS[this._dirIdx];
       const aimSide = gait === 'walk' && (inp.aim || inp.fire) && (dirName === 'left' || dirName === 'right') && this.c.has('strafe_aim_' + dirName);
       let speed = runToss ? RUN_TOSS.speed : (aimSide ? AIM_STRAFE.speed : SPEED[gait] * (this.c.rifleGone || this.c.holstered ? 1 : PACE.armed)) * (gait === 'walk' || gait === 'crouch' ? 1 : Math.max(0.6, amount)) * (this.healing ? 0.5 : 1);
+      // Backing up at a run: a person backpedals at about 3 m/s, not at a forward run's pace.
+      if (gait === 'run' && dirName.startsWith('backward')) speed *= BACKPEDAL;
       if (this.grounded && this.terrainSpeed) speed *= this.terrainSpeed(root.position);
       // On stairs, slower: up more than down, eased in and out so the change isn't a jolt (STAIR_PACE).
       this._stairK = THREE.MathUtils.damp(this._stairK ?? 1, this.grounded && this._stairOn ? STAIR_PACE[this._stairOn] : 1, STAIR_PACE.ease, dt);
@@ -2217,11 +2236,19 @@ export class PlayerController {
   }
 
   // Killed (e.g. a grenade going off in the hand): fall down and stay down.
-  die(clip = 'death_from_the_front') {
+  die(clip = 'death_from_the_front', from = null, power = 1) {
     if (this.dead) return;
     // (on the rope, or throwing it: it's let go of)
     if (this.move?.kind === 'rope') { this.rope?.letGo(); this.c.climbPose = null; this.move = null; this.grounded = false; }
     if (this.grappleState) { this.grappleState = null; this.rope?.reel(); this.c.ropeLook = null; this.c.ropeReach = 0; }
+    const wasProne = this.prone;
+    // Going at a run: the body carries on a little the way it went as it falls (DEATH_SLIDE), and falls forwards.
+    const v = this.c._mo?.v, sp = v ? Math.hypot(v.x, v.z) : 0;
+    this._deadV = !wasProne && sp > DEATH_SLIDE.min ? { x: v.x, z: v.z } : null;
+    if (sp > DEATH_SLIDE.forward && !wasProne) {
+      const fwd = (v.x * Math.sin(this.c.root.rotation.y) + v.z * Math.cos(this.c.root.rotation.y)) / sp;
+      if (fwd > 0.5) clip = 'death_from_the_back'; // (the clip that falls forwards)
+    }
     this.cancel();
     this.dead = true;
     if (this.sky) { this.sky = null; this.c.skyPose = 0; this.onSky?.('dead'); }
@@ -2234,11 +2261,22 @@ export class PlayerController {
     this.c.stanceTarget = 0;
     this.c.leanTarget = 0;
     this.c.peekTarget = 0;
+    // Limp: the body falls as a body does (character.js startRagdoll; the clip below only if it can't)
+    if (this.c.startRagdoll({ from, power, back: clip === 'death_from_the_back', vel: this._deadV ? new THREE.Vector3(this._deadV.x, 0, this._deadV.z) : undefined })) { this._deadV = null; this.c.play(this.c.has(clip) ? clip : 'death_from_the_back', { fade: 0.15, once: true }); return; }
+    // Lying down already: it doesn't get up to fall: it stays down and goes limp (character.js deadProne).
+    if (wasProne && this.c.has('prone_idle')) {
+      this.c.prone = true; this.c.deadProne = true;
+      this.c.play('prone_idle', { fade: 0.3, timeScale: 0 });
+      return;
+    }
     this.c.play(this.c.has(clip) ? clip : 'death_from_the_back', { fade: 0.15, once: true });
   }
 
   revive() {
     this.dead = false;
+    this.c.stopRagdoll?.();
+    this._deadV = null;
+    if (this.c.deadProne) { this.c.deadProne = false; this.c.prone = false; }
     if (this.sky) { this.sky = null; this.c.skyPose = 0; this.onSky?.('off'); }
     this.busy = null;
     this.state = 'idle';

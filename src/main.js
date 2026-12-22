@@ -1,5 +1,6 @@
 // The soldier on an empty field: browse every animation in the viewer, or
 // tap "Walk around" to control them (keyboard + mouse, or touch on phones).
+import { fixLoops } from './player/gaitFit.js';
 import './assetv.js'; // (first: every file's URL gets its fingerprint, before anything loads)
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -1340,6 +1341,8 @@ function loadGame() {
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
   }
+  // Loops made to end where they start (no hitch each lap: player/gaitFit.js).
+  window.__loopsFixed = fixLoops(gltf.animations, THREE);
   // The other bodies (the CPU soldiers, other players online): copies of a character taken before the player's
   // gear goes on (one kept aside per character, each copy with its own materials). The player's is here
   // already; another player's loads when they first show up (bodyFor: null until it's in).
@@ -1360,6 +1363,7 @@ function loadGame() {
     return null;
   };
   Character.groundAt = (x, z, y) => solids.ground(x, z, y); // (feet planted on the floor under them: Character._footIK)
+  Character.wallRay = (from, dir, max) => solids.raycast(from, dir, max)?.distance ?? null; // (a limp body against the walls: ragdoll.js)
   hero = new Character({ scene: body.scene, animations: gltf.animations }, { gun, scope, scope4x, pistol, quality: FULL ? 'high' : 'low', ...bodyLook(BODY, myLook()) });
   setSight(settings.sight);
   grenades = new Grenades(scene, grenadeModel, effects);
@@ -2522,6 +2526,7 @@ function gearSwap(def) {
 // round), the body shows again.
 const FALLEN = { smoke: 1.7, vanish: 0.45, puffs: 16 };
 const fallenOf = new Map(); // soldier -> { t, smoked, gone }
+const _fallenAt = new THREE.Vector3();
 function fallenPuff(at) {
   for (let i = 0; i < FALLEN.puffs; i++) {
     const a = Math.random() * Math.PI * 2, r = rand(0, 0.5), sp = rand(0.4, 1.4);
@@ -2554,11 +2559,14 @@ function fallen(dt) {
     }
     if (!f) fallenOf.set(who, (f = { t: 0, smoked: false, gone: false }));
     f.t += dt;
-    if (!f.smoked && f.t > FALLEN.smoke) { f.smoked = true; fallenPuff(root.position); }
+    // (where the body lies: a limp one may have fallen a way from where it stood)
+    const body = (who.c ?? who).bodyAt?.(_fallenAt) ?? root.position;
+    if (!f.smoked && f.t > FALLEN.smoke) { f.smoked = true; fallenPuff(body); }
     if (!f.gone && f.t > FALLEN.smoke + FALLEN.vanish) {
       f.gone = true;
       root.visible = false;
-      const p = root.position, kit = fallenKit(who);
+      (who.c ?? who).stopRagdoll?.(); // (gone: nothing left to fall)
+      const p = body, kit = fallenKit(who);
       if (lootBoxes && kit.some(Boolean)) lootBoxes.drop(p.x, p.z, solids.groundAt(p.x, p.z, p.y + 1), kit, root.rotation.y + Math.PI / 2);
     }
   }
@@ -2647,7 +2655,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
     buzz([60, 40, 160]);
     // Fall the way the blast pushes you.
     const behind = ang !== null && Math.abs(ang) > Math.PI / 2;
-    ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front');
+    ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front', from, why === 'grenade' ? 2 : 1);
     resetInput();
     document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
     if (teamOn()) setTimeout(() => { if (ctl.dead && mode === 'play' && !teamOver) spectate(1); }, 1600); // (a team match: no coming back; watch a teammate)
@@ -2659,6 +2667,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   // the hands are busy.
   if (ctl.coverDuck?.()) return;
   if (!ctl.reloading && !ctl.busy && !ctl.healing) hero.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
+  if (from) hero.hitKick(from, amount / 25); // (the body gives the way the shot pushes it)
 }
 
 // The CPU soldier fired from `from` along dir (straight at you): rolled for a hit, less likely the further
