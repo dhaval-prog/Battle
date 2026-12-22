@@ -44,6 +44,13 @@ export class MapCollision {
     return this.solids.ray(_a, _d, len, mode) >= len;
   }
 
+  // How far along dir ([x, y, z], length 1) from `from` the first solid face is (any: grilles and glass too, as
+  // the grappling hook bites them), up to max; Infinity if none.
+  firstHit(from, dir, max) {
+    _a.set(from[0], from[1], from[2]); _d.set(dir[0], dir[1], dir[2]);
+    return this.solids.ray(_a, _d, max);
+  }
+
   // The floor under (x, z): the highest at most a step above y (0, the field, if none), as the game's.
   ground(x, z, y) { return this.solids.ground(x, z, y); }
 

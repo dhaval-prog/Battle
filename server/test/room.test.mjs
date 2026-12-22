@@ -352,3 +352,28 @@ test('room: Crimson\'s Arc Shield stops every shot, blast and fall from any side
   for (let i = 0; i < 45; i++) { r.tick(1000); up(b.id, [0, 0, -20], { f: 0 }); }
   assert.equal(b.sh, 0);
 });
+
+test('room + map: on the grappling rope a body swings high and fast; only from where a hook can bite; others see it', () => {
+  const r = mroom(), p = r.join().player;
+  const move = (pos, o) => { r.tick(50); return r.receive(p.id, st(pos, o)).reply[0]; };
+  // Without a rope: rising 5 m off the ground is put back.
+  mput(r, p.id, 30, 0, 0);
+  let back;
+  for (let y = 0.5; y <= 5 && !back; y += 0.5) back = move([30, y, 0]);
+  assert.ok(back);
+  // Hooked under the platform (3 m up, x 10..14): the swing up and fast across (8 m/s) is fine, and goes on a
+  // moment after letting go.
+  const A = [12, 2.88, 0.5];
+  mput(r, p.id, 12, 0, 0);
+  assert.equal(move([12, 0, 0], { rp: [2, ...A, 1], c: 'rope_hang' }), undefined);
+  assert.deepEqual(r.snapshot().pl[0][18], [2, ...A, 1]);
+  for (let i = 1; i <= 8; i++) assert.equal(move([12 - i * 0.4, Math.min(4, i * 0.5), i * 0.4], { rp: [2, ...A, 1], c: 'rope_hang' }), undefined);
+  assert.equal(move([8, 1.5, 3.6], { rp: [3, ...A, 1] }), undefined);
+  // A rope "held" on thin air: not taken, and the body held to the ground as usual.
+  const q = r.join().player;
+  mput(r, q.id, 40, 0, 0);
+  let fixed;
+  for (let y = 0.5; y <= 5 && !fixed; y += 0.5) { r.tick(50); fixed = r.receive(q.id, st([40, y, 0], { rp: [2, 40, 9, 2, 1] })).reply[0]; }
+  assert.ok(fixed);
+  assert.equal(r.snapshot().pl.find(([id]) => id === q.id)[18], null);
+});

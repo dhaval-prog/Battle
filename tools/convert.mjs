@@ -139,8 +139,13 @@ if (mode === 'gun') {
   console.log('wrote public/models/climb.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'zip') {
   // Riding the ascender (the zip line) up and down: a Mixamo "Rope Hang Idle" (bones mixamorig<Bone>, in metres;
-  // put at raw/zip/rope_hang.fbx), hanging off both hands, its hips at the soldier's height at rest: public/models/zip.glb.
-  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/zip/rope_hang.fbx', pick: { Rope_Hang_Idle: 'rope_hang' }, hips: 102.55, center: true, rest: true }] });
+  // put at raw/zip/rope_hang.fbx), hanging off both hands, its hips at the soldier's height at rest; and swinging
+  // on the grappling rope: the project owner's Mixamo "Rope Swinging" (raw/zip/rope_swing.fbx, bones
+  // mixamorig1<Bone>), the same way: public/models/zip.glb.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [
+    { url: '/raw/zip/rope_hang.fbx', pick: { Rope_Hang_Idle: 'rope_hang' }, hips: 102.55, center: true, rest: true },
+    { url: '/raw/zip/rope_swing.fbx', pick: { 'mixamo.com': 'rope_swing' }, hips: 102.55, center: true, rest: true },
+  ] });
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/zip.glb', buf);
   console.log('wrote public/models/zip.glb', (buf.length / 1e6).toFixed(2), 'MB');
