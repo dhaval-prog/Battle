@@ -1,4 +1,4 @@
-// What a grenade leaves around it, on top of the cartoon blast (fx/explosion.js):
+// What a grenade leaves around it, on top of the blast (fx/explosion.js):
 //  - a ring of dust racing out low across the floor (stopped short by the furniture in its way);
 //  - a ragged, star-shaped scorch: a dark burnt middle with streaks running outward, and a clean gap
 //    behind anything that shielded the floor (worked out with rays along the floor);
@@ -165,7 +165,7 @@ export class BlastExtras {
         pos: new THREE.Vector3(pos.x + _d.x * 0.35, floor + rand(0.12, 0.3), pos.z + _d.z * 0.35),
         vel: new THREE.Vector3(_d.x * v, rand(0.15, 0.45), _d.z * v),
         drag, gravity: 0.03, size: rand(0.3, 0.45), size1: rand(1.2, 1.8), grow: 0.4, life: rand(1.5, 2.4),
-        frame0: 6, frame1: 52, color: [1.3, 1.17, 1.0], color1: [1.5, 1.42, 1.3], alpha: rand(0.5, 0.65) * (0.6 + 0.4 * k),
+        frame0: 6, frame1: 52, color: [0.62, 0.56, 0.48], color1: [0.82, 0.78, 0.72], alpha: rand(0.5, 0.65) * (0.6 + 0.4 * k),
         fadeIn: 0.04, fadeOut: 0.5, wind: 0.3, spin: rand(-0.8, 0.8), floor: floor + 0.05,
       });
     }
@@ -175,7 +175,7 @@ export class BlastExtras {
       this.smoke.spawn({
         pos: new THREE.Vector3(pos.x, floor + 0.2, pos.z), vel: new THREE.Vector3(Math.cos(a) * v, rand(0.3, 0.9), Math.sin(a) * v),
         drag: 1.8, size: rand(0.5, 0.8), size1: rand(1.6, 2.4), grow: 0.4, life: rand(1.8, 2.8),
-        frame0: 4, frame1: 56, color: [1.2, 1.08, 0.94], color1: [1.45, 1.38, 1.26], alpha: 0.45 * k, fadeIn: 0.05, fadeOut: 0.55, wind: 0.4, spin: rand(-0.5, 0.5),
+        frame0: 4, frame1: 56, color: [0.58, 0.53, 0.46], color1: [0.78, 0.75, 0.7], alpha: 0.45 * k, fadeIn: 0.05, fadeOut: 0.55, wind: 0.4, spin: rand(-0.5, 0.5),
       });
     }
   }
@@ -324,7 +324,7 @@ export class BlastExtras {
           pos: new THREE.Vector3(sm.at.x + Math.cos(a) * r, sm.at.y + rand(0.1, 0.5), sm.at.z + Math.sin(a) * r),
           vel: new THREE.Vector3(rand(-0.15, 0.15), rand(0.8, 1.6), rand(-0.15, 0.15)),
           drag: 0.25, gravity: 0.05, size: rand(0.4, 0.7), size1: rand(2.6, 4), grow: 0.55, life: rand(...SM.life),
-          frame0: 2, frame1: 60, color: [0.85, 0.83, 0.8], color1: [1.35, 1.33, 1.3], alpha: rand(0.3, 0.42) * (0.5 + 0.5 * k),
+          frame0: 2, frame1: 60, color: [0.32, 0.31, 0.3], color1: [0.7, 0.69, 0.68], alpha: rand(0.3, 0.42) * (0.5 + 0.5 * k),
           fadeIn: 0.08, fadeOut: 0.45, wind: 1, spin: rand(-0.3, 0.3),
         });
       }

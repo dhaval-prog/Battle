@@ -1,13 +1,13 @@
 // Effects shared by everything that bangs or burns: the particle systems
 // (fire + smoke flipbooks), marks on the ground, and the grenade explosion
-// itself: the cartoon blast (fx/cartoonBlast.js: fireball flash, puffy cloud,
-// breaking into puffs and crescents), light burst, camera shake and sound, and
-// what it leaves round it (fx/blastExtras.js: dust ring, star-shaped scorch,
-// hot fragments and embers, lingering smoke).
+// itself, done for real (BLAST): a split-second white-hot flash, a rolling fireball
+// of the fire flipbook that burns out in under a second, a column of dark, sooty
+// smoke pushed up through it and thinning to grey, dirt thrown up off the floor and
+// sparks; a light burst, camera shake and sound; and what it leaves round it
+// (fx/blastExtras.js: dust ring, scorch, hot fragments and embers, lingering smoke).
 import * as THREE from 'three';
 import { Particles, Decals } from './particles.js';
 import { play } from './audio.js';
-import { CartoonBlasts } from './cartoonBlast.js';
 import { BlastExtras } from './blastExtras.js';
 
 export { unlockAudio } from './audio.js';
@@ -54,6 +54,14 @@ const HOLE_TEX = canvasTex(64, (g, S) => {
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
+// The blast, real: how many of each and how big (m), how fast (m/s), how long (s).
+export const BLAST = {
+  flash: { n: 3, size: [1.6, 3.4], life: 0.14 }, // the white-hot core, gone almost at once
+  fire: { n: 16, size: [0.7, 2.3], speed: [4, 9], life: [0.45, 0.85] }, // the fireball, rolling out and up
+  soot: { n: 16, size: [1, 3.6], speed: [1.5, 4], rise: [1.5, 3.2], life: [2.6, 4.2] }, // dark smoke through it
+  dirt: { n: 12, size: [0.4, 1.7], speed: [2, 5], rise: [4, 8], life: [1.2, 2] }, // earth and dust thrown up (low blasts)
+};
+
 export class Effects {
   constructor(scene) {
     this.scene = scene;
@@ -69,7 +77,6 @@ export class Effects {
     this.smoke = new Particles(scene, { map: tex('/fx/smoke.webp', false), max: 600, soft: 0.45, renderOrder: 2 });
     this.scorch = new Decals(scene, { map: SCORCH_TEX, max: 12, life: 30, fade: 6 });
     this.holes = new Decals(scene, { map: HOLE_TEX, max: 150, life: 20, fade: 4 });
-    this.blasts = new CartoonBlasts(scene);
     // Dust ring, star scorch, hot fragments and embers, lingering smoke and haze (fx/blastExtras.js).
     // extras.world = { solids } is set once the map's solids exist (main.js).
     this.extras = new BlastExtras(scene, this.smoke, null);
@@ -87,7 +94,6 @@ export class Effects {
   // Shows every pooled object once so the renderer can compile its shaders before play.
   warmup(on) {
     this.flash.intensity = this.glow.intensity = on ? 0.001 : 0;
-    if (on) this.blasts.warmup();
   }
 
   _add(obj, life, update, done) {
@@ -97,8 +103,8 @@ export class Effects {
   explode(pos, camera) {
     const P = (x = 0, y = 0, z = 0) => new THREE.Vector3(pos.x + x, pos.y + y, pos.z + z);
 
-    // The blast itself: the cartoon flipbook (fx/cartoonBlast.js).
-    this.blasts.spawn(pos);
+    // The blast itself, real (BLAST).
+    this._fireball(pos);
     // Light: white-hot flash, then an orange glow from the fireball (the newest blast owns them).
     const { flash, glow } = this;
     const owner = (this._lightGen = (this._lightGen ?? 0) + 1);
@@ -118,6 +124,50 @@ export class Effects {
     this.onShockwave?.(pos);
   }
 
+  _fireball(pos) {
+    const B = BLAST, d = new THREE.Vector3();
+    const floor = this.extras.solids ? this.extras.solids.groundAt(pos.x, pos.z, pos.y + 0.3) : pos.y - 0.1;
+    const low = pos.y - floor < 1.4, y0 = Math.max(pos.y, floor + 0.15);
+    // The white-hot core.
+    for (let i = 0; i < B.flash.n; i++) this.fire.spawn({
+      pos: new THREE.Vector3(pos.x, y0 + 0.3, pos.z), size: B.flash.size[0], size1: B.flash.size[1] * rand(0.8, 1.1), grow: 0.3,
+      life: B.flash.life * rand(0.8, 1.2), color: [3, 2.7, 2.2], color1: [2.2, 1.3, 0.6], alpha: 1, fadeIn: 0.01, fadeOut: 0.3, frame0: 0, frame1: 12,
+    });
+    // The fireball: billows rolling out and up, yellow-white to deep orange, burning out.
+    for (let i = 0; i < B.fire.n; i++) {
+      d.set(rand(-1, 1), rand(0.15, 1), rand(-1, 1)).normalize();
+      const sp = rand(...B.fire.speed);
+      this.fire.spawn({
+        pos: new THREE.Vector3(pos.x + d.x * 0.2, y0 + 0.2 + d.y * 0.2, pos.z + d.z * 0.2), vel: d.clone().multiplyScalar(sp).setY(d.y * sp * 0.7 + 1.2),
+        drag: 5.5, gravity: 1.5, size: B.fire.size[0] * rand(0.8, 1.2), size1: B.fire.size[1] * rand(0.75, 1.15), grow: 0.35,
+        life: rand(...B.fire.life), color: [2.2, 1.6, 1], color1: [1.2, 0.42, 0.12], alpha: 1, fadeIn: 0.02, fadeOut: 0.45,
+        frame0: rand(0, 10), frame1: rand(48, 63), spin: rand(-1.5, 1.5), delay: rand(0, 0.06),
+      });
+    }
+    // Sooty smoke: black where the fireball was, pushed up through it, spreading and greying as it thins.
+    for (let i = 0; i < B.soot.n; i++) {
+      d.set(rand(-1, 1), 0, rand(-1, 1)).normalize();
+      const sp = rand(...B.soot.speed);
+      this.smoke.spawn({
+        pos: new THREE.Vector3(pos.x + d.x * 0.3, y0 + rand(0.2, 1), pos.z + d.z * 0.3), vel: new THREE.Vector3(d.x * sp, rand(...B.soot.rise), d.z * sp),
+        drag: 1.6, gravity: 0.25, size: B.soot.size[0] * rand(0.8, 1.2), size1: B.soot.size[1] * rand(0.8, 1.2), grow: 0.45,
+        life: rand(...B.soot.life), color: [0.05, 0.045, 0.04], color1: [0.3, 0.29, 0.28], alpha: 1, fadeIn: 0.04, fadeOut: 0.45,
+        frame0: rand(0, 6), frame1: rand(50, 63), wind: 0.5, spin: rand(-0.6, 0.6), delay: rand(0.04, 0.22),
+      });
+    }
+    // Dirt and dust thrown up off the floor (not from high in the air).
+    if (low) for (let i = 0; i < B.dirt.n; i++) {
+      d.set(rand(-1, 1), 0, rand(-1, 1)).normalize();
+      const sp = rand(...B.dirt.speed);
+      this.smoke.spawn({
+        pos: new THREE.Vector3(pos.x + d.x * 0.25, floor + 0.15, pos.z + d.z * 0.25), vel: new THREE.Vector3(d.x * sp, rand(...B.dirt.rise), d.z * sp),
+        drag: 2.4, gravity: -3, size: B.dirt.size[0] * rand(0.8, 1.2), size1: B.dirt.size[1] * rand(0.8, 1.2), grow: 0.4,
+        life: rand(...B.dirt.life), color: [0.36, 0.3, 0.23], color1: [0.62, 0.57, 0.5], alpha: rand(0.6, 0.8), fadeIn: 0.03, fadeOut: 0.5,
+        frame0: rand(2, 8), frame1: rand(44, 58), wind: 0.3, spin: rand(-0.8, 0.8), floor: floor + 0.05,
+      });
+    }
+  }
+
   update(dt, camera) {
     this.shake *= Math.exp(-5 * dt);
     for (let i = this.items.length - 1; i >= 0; i--) {
@@ -130,7 +180,6 @@ export class Effects {
         it.update(it.age, dt);
       }
     }
-    this.blasts.update(dt);
     this.extras.update(dt, camera);
     this.fire.update(dt, camera);
     this.smoke.update(dt, camera);

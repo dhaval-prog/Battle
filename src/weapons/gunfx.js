@@ -1,9 +1,9 @@
 // Everything a rifle shot leaves behind: brass casings flying out of the
 // right side, tracer streaks, dust puffs and holes where bullets land, gas
-// at the muzzle and a smoke wisp from the barrel after a burst. Cartoon style:
-// the bullets are fat yellow streaks with a black outline, the smoke and dust
-// are outlined puffs that pop (fx/pop.js), and a body hit bursts into a star
-// with a "POW!" bubble.
+// at the muzzle and a smoke wisp from the barrel after a burst. Done for real:
+// the bullets are thin glowing streaks, hot white at the head fading to orange
+// down the tail, the brass is life-size, and a body hit is a puff of dark red
+// mist out of the far side (BODY_MIST).
 import * as THREE from 'three';
 import { play } from '../fx/audio.js';
 import { Pops, TILE } from '../fx/pop.js';
@@ -15,7 +15,7 @@ const MAX_CASINGS = 60;
 const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
 const MAX_TRACERS = 32;
 const TRACER_SPEED = 220; // m/s (much slower than a real bullet so the eye can follow it)
-const TRACER_LEN = 0.9; // (a short, fat cartoon bullet)
+const TRACER_LEN = 2.4; // m: a thin glowing streak
 // Buckshot has no tracer: each pellet only shows as a faint 2.5 m blur out of the muzzle, flying
 // faster than a tracer round.
 const PELLET_SPEED = 400, PELLET_BLUR = 2.5;
@@ -30,12 +30,14 @@ const BRASS = new THREE.Color(0xe8b64c), HULL = new THREE.Color(0xa8231c);
 const rand = (a, b) => a + Math.random() * (b - a);
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3(1, 1, 1);
 const Y = new THREE.Vector3(0, 1, 0);
-const ROUND = [1, 0.72, 0], PLASMA = [0.45, 1, 0.12], WHITE = [1, 1, 0.94]; // (WHITE: the sniper's long streak) // bullet colours (a flat fill inside the ink outline)
+const ROUND = [1, 0.5, 0.16], PLASMA = [0.45, 1, 0.12], WHITE = [1, 0.85, 0.7]; // (WHITE: the sniper's long streak) // bullet colours (the glow; the head is white-hot)
 const DUST = [0.96, 0.88, 0.72], SMOKE = [1, 1, 1], DIRT = [0.62, 0.48, 0.33];
 const TOON_CASING = 1.4; // cartoon casings: this much bigger
-const BIG_BRASS = 1.55; // the brass drawn this much bigger than life (easy to see, cartoon-chunky)
+const BIG_BRASS = 1; // the brass at its real size
 // Each gun's mark where its rounds go in: a glowing hole in its colour (fx/impacts.js glow).
 export const HIT_GLOW = { tommy: { c: [1, 0.45, 0.08], size: 0.11 }, pistol: { c: [0.5, 1, 0.15], size: 0.2 }, sniper: { c: [1, 0.6, 0.2], size: 0.15 } };
+// A body hit's mist (_mist): how many puffs, their size (m), speed (m/s) and life (s), and colour.
+const BODY_MIST = { n: 4, size: 0.13, speed: [1.2, 2.6], life: [0.28, 0.5], color: [0.32, 0.03, 0.03], alpha: 0.75 };
 const LONG_BURST = 7; // shots: a burst this long leaves a curling wisp of smoke over the barrel
 const _ts = new THREE.Vector3();
 const SHORT_LEN = 0.45; // m: the bullets between two full streaks (GUN_STYLE.tracerEvery)
@@ -63,15 +65,13 @@ varying float vT;
 varying float vS;
 #include <fog_pars_fragment>
 void main() {
-  // A cartoon bullet: round at the head, tapering to a point at the tail, a flat colour with a pale streak
-  // down its middle and a black outline.
+  // A tracer round, real: a thin glowing line, white-hot at its core and head, its colour round the edge,
+  // fading away down the tail (added onto what's behind it: light, not paint).
   float across = abs(vS);
-  float w = mix(0.15, 1.0, smoothstep(0.0, 0.85, vT));
-  if (vT > 0.85) w = sqrt(max(0.0, 1.0 - pow((vT - 0.85) / 0.15, 2.0))); // the rounded nose
-  if (across > w) discard;
-  vec3 c = across > w - 0.3 ? vec3(0.06) : mix(vC, vec3(1.0, 0.98, 0.9), step(across, w * 0.14));
+  float core = exp(-across * across * 7.0);
+  float along = smoothstep(0.0, 0.9, vT) * (1.0 - smoothstep(0.97, 1.0, vT) * 0.5);
+  vec3 c = mix(vC, vec3(1.0, 0.96, 0.86), core * core * (0.35 + 0.65 * vT)) * core * along * 1.6;
   gl_FragColor = vec4(c, 1.0);
-  #include <colorspace_fragment>
 }`;
 
 export class GunFx {
@@ -118,6 +118,7 @@ export class GunFx {
     const tm = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog]),
       vertexShader: TRACER_VERT, fragmentShader: TRACER_FRAG, fog: true, side: THREE.DoubleSide,
+      transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     });
     this.tracerMesh = new THREE.Mesh(tg, tm);
     this.tracerMesh.frustumCulled = false;
@@ -281,7 +282,7 @@ export class GunFx {
     const s = this.surfaceAt?.(p, dir) ?? { normal: new THREE.Vector3(0, 1, 0), kind: 'floor' };
     this.impacts.hit(p, s.normal, s.kind, dir, small, { chunky: gun === 'tommy', thin: this._thin });
     if (gun === 'pistol') this.plasmaSplash(p, s.normal);
-    if (gun && HIT_GLOW[gun] && !small) this.impacts.glow(p, s.normal, HIT_GLOW[gun].c, HIT_GLOW[gun].size * rand(0.85, 1.15));
+    if (gun === 'pistol' && !small) this.impacts.glow(p, s.normal, HIT_GLOW[gun].c, HIT_GLOW[gun].size * rand(0.85, 1.15));
     return s.kind; // (for its sound: audio.js hit_<kind>)
   }
 
@@ -302,6 +303,7 @@ export class GunFx {
   _bodyImpact(p, plasma, me, dir, camera) {
     if (me) return;
     if (plasma) this.acidBody(p, dir);
+    else this._mist(p, dir);
     if (HIT_STYLE.spark) {
       // The bullet's way across the screen, for the spray's angle.
       const a = _v.copy(p).project(camera), b = _v2.copy(p).addScaledVector(dir, 0.5).project(camera);
@@ -314,6 +316,16 @@ export class GunFx {
       }
     }
     if (HIT_STYLE.words) this._words(p, plasma);
+  }
+
+  // A round into someone, real: a quick puff of dark red mist out of the far side, the way it went, and a little
+  // spray back out of the near side; gone in a moment (BODY_MIST).
+  _mist(p, dir) {
+    const M = BODY_MIST;
+    for (let i = 0; i < M.n; i++) {
+      const back = i === 0, v = dir.clone().multiplyScalar(back ? -rand(0.4, 0.8) : rand(...M.speed)).add(_v.set(rand(-0.5, 0.5), rand(-0.1, 0.5), rand(-0.5, 0.5)));
+      this.smoke.spawn({ pos: p.clone().addScaledVector(dir, back ? -0.08 : 0.12), vel: v, drag: 6, gravity: -1.2, size: M.size * rand(0.7, 1.2) * (back ? 0.7 : 1), life: rand(...M.life), tile: Math.floor(rand(0, 4)), spin: rand(-1, 1), color: M.color, alpha: M.alpha, grow: 2.6 });
+    }
   }
 
   _words(p, plasma) {
@@ -441,7 +453,7 @@ export class GunFx {
       const reach = t.pellet ? Math.min(t.dist, PELLET_BLUR) : Math.min(t.traveled, t.dist);
       const head = _v.copy(t.start).addScaledVector(t.dir, reach);
       const tail = _v2.copy(t.start).addScaledVector(t.dir, t.pellet ? 0.4 : Math.min(t.dist, Math.max(0.5, t.traveled - (t.short ? SHORT_LEN : t.white ? 7 : TRACER_LEN))));
-      const width = (t.pellet ? 0.012 : 0.085 + head.distanceTo(camPos) * 0.004) * (t.plasma ? 1.5 : t.short ? 0.6 : t.white ? 0.5 : 1); // stays visible far away
+      const width = (t.pellet ? 0.008 : 0.028 + head.distanceTo(camPos) * 0.0022) * (t.plasma ? 1.5 : t.short ? 0.6 : t.white ? 0.5 : 1); // stays visible far away
       const c = t.plasma ? PLASMA : t.white ? WHITE : ROUND;
       if (!t.pellet) this.pops.once(head, 0.07 + head.distanceTo(camPos) * 0.004, TILE.BALL, c); // (round from the front too)
       for (let k = 0; k < 4; k++) C.set(c, n * 12 + k * 3);

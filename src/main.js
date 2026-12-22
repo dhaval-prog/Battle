@@ -2853,7 +2853,7 @@ function enemyShot(e, from, dir) {
   if (onMe) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
     if (!wasDead && ctl.dead && e.cb) killed(e.cb, meCb, 'tommy');
-    // (No dust where it hit you: a cartoon "POW!" on your chest, on the side it came from.)
+    // (No dust where it hit you: the screen's hit marks say it; the point on your chest, on the side it came from.)
     at = _eHit.copy(hero.root.position).add(_eSide.set(rand(-0.12, 0.12), rand(1.1, 1.4), rand(-0.12, 0.12))).addScaledVector(_eDir, -0.2);
   }
   gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onMe ? 'me' : false });
@@ -3825,7 +3825,7 @@ function rayTarget(out, from, dir) {
 // heavy: the sniper's, bigger and slower to fade (a slow-motion feel), with a deeper tick.
 function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands === 'sniper' } = {}) {
   if (!HIT_STYLE.marker) return; // (off: the hit shows on the target itself, fx/hits.js)
-  hitMarkEl.classList.toggle('toon', HIT_STYLE.marker);
+  hitMarkEl.classList.toggle('toon', !!HIT_STYLE.toonMarker);
   hitMarkEl.classList.toggle('heavy', heavy);
   hitMarkEl.classList.toggle('head', head && !kill);
   hitMarkEl.classList.toggle('kill', kill);
