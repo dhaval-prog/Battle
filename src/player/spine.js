@@ -83,3 +83,53 @@ export function spine(S, o) {
     if (Math.abs(pitch) > 1e-4) rotateWorld(b, _q1.setFromAxisAngle(right, pitch));
   }
 }
+
+// Posture (POSTURE): the clips' stance put closer to a real person's, with a gun or without (not while aiming:
+// the aim holds the chest).
+//  - Sprint: the clip leans the chest 30-34° forward the whole way; a sprinter at speed leans 10-15° (more only
+//    speeding up: _momentum adds that). Some of it is taken back.
+//  - Leaning sideways: the rifle clips tilt the body 8-18° to one side all along (walking, running, reloading
+//    crouched); a person stays within about 5°. The steady part of the tilt (slow-averaged) is mostly taken out;
+//    the step-by-step sway is kept.
+//  - The chest swinging with the hips: in the rifle runs and walks the shoulders turn with the pelvis each step
+//    (the chest and the gun wag ~21° side to side); a person's chest stays square to where they go and the hips
+//    turn under it. The quick part of the chest's turn is mostly taken out (not the hands-empty run: its chest
+//    already turns against its hips, as a person's).
+//  - Reloading and throwing: the torso turns 37-45° in the clip; a person turns 10-20°. Half the turn from where
+//    the chest was as it started is taken back.
+export const POSTURE = { sprint: 0.38, tilt: { keep: 0.25, slow: 1.2, max: 0.3 }, wag: { keep: 0.4, slow: 2.5, max: 0.3 }, act: 0.5 };
+const ACT = /reload|toss_grenade|throw_grenade/;
+
+export function newPostureState() { return { tilt: null, wag: null, act: null, actName: null }; }
+
+// o: { dt, root, B, free, aim, sprint (0..1: the sprint clips' share now), clip (the clip's name), moving }
+export function posture(P, o) {
+  const { dt, root, B } = o;
+  if (dt <= 0 || !B.Spine || !B.Neck || !B.Hips || !B.LeftArm || !B.RightArm) return;
+  const w = o.free * (1 - o.aim);
+  const ry = root.rotation.y, right = _v2.set(Math.cos(ry), 0, -Math.sin(ry)), fwd = new THREE.Vector3(Math.sin(ry), 0, Math.cos(ry));
+  const share = (f) => { for (let i = 0; i < 3; i++) { const b = B[NAMES[i]]; if (b) f(b, [0.3, 0.35, 0.35][i]); } };
+  // sprint lean, taken back
+  if (o.sprint > 0.01 && w > 0.01) share((b, s) => rotateWorld(b, _q1.setFromAxisAngle(right, -POSTURE.sprint * o.sprint * w * s)));
+  // sideways tilt: the hips-to-neck line's lean to the side, slow part mostly taken out
+  const hp = B.Hips.getWorldPosition(new THREE.Vector3()), nk = B.Neck.getWorldPosition(new THREE.Vector3());
+  const d = nk.sub(hp), tilt = Math.atan2(d.dot(right), d.y);
+  const k = (r) => 1 - Math.exp(-r * dt);
+  P.tilt = P.tilt === null ? tilt : P.tilt + (tilt - P.tilt) * k(POSTURE.tilt.slow);
+  const tc = THREE.MathUtils.clamp(-P.tilt * (1 - POSTURE.tilt.keep), -POSTURE.tilt.max, POSTURE.tilt.max) * w;
+  if (Math.abs(tc) > 1e-4) share((b, s) => rotateWorld(b, _q1.setFromAxisAngle(fwd, -tc * s))); // (against the tilt)
+  // the chest's turn (the shoulders' line against the way the body faces): its quick part taken out, moving
+  const l = B.LeftArm.getWorldPosition(new THREE.Vector3()), r = B.RightArm.getWorldPosition(new THREE.Vector3());
+  const sl = r.sub(l); const yawC = Math.atan2(-sl.z, sl.x) - ry;
+  const yc = Math.atan2(Math.sin(yawC), Math.cos(yawC)); // (only its changes count)
+  P.wag = P.wag === null ? yc : P.wag + Math.atan2(Math.sin(yc - P.wag), Math.cos(yc - P.wag)) * k(POSTURE.wag.slow);
+  const quick = Math.atan2(Math.sin(yc - P.wag), Math.cos(yc - P.wag));
+  let turn = o.moving && o.clip !== 'run_empty' ? -quick * (1 - POSTURE.wag.keep) : 0;
+  // reloading and throwing: half the turn from where the chest was as it started
+  if (ACT.test(o.clip ?? '')) {
+    if (P.actName !== o.clip) { P.actName = o.clip; P.act = yc; }
+    turn += -Math.atan2(Math.sin(yc - P.act), Math.cos(yc - P.act)) * POSTURE.act;
+  } else P.actName = null;
+  turn = THREE.MathUtils.clamp(turn, -POSTURE.wag.max, POSTURE.wag.max) * w;
+  if (Math.abs(turn) > 1e-4) for (const [n, s] of [['Spine1', 0.45], ['Spine2', 0.55]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(axisOf(B[n], _v1), turn * s));
+}

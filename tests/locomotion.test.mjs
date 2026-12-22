@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickGait, pickDir, locomotionClip, DIRS, GAIT_EDGE } from '../src/player/locomotion.js';
+import { pickGait, pickDir, locomotionClip, DIRS, GAIT_EDGE, AIM_STRAFE } from '../src/player/locomotion.js';
 
 const base = { amount: 0, aim: false, walk: false, sprint: false, crouched: false, prone: false, fire: false, forward: 1, busy: false, peek: 0, handsEmpty: false, runToss: false };
 const g = (prev, o) => pickGait(prev, { ...base, ...o });
@@ -72,6 +72,6 @@ test('clips: standing, moving, aiming, turning, in the air', () => {
   assert.equal(c({ grounded: false, vy: 3, current: 'run_forward' }), 'jump_loop');
   // Speeds: the run clip played to match the 4.2 m/s pace; the aimed strafe to 1.3 m/s.
   assert.ok(Math.abs(locomotionClip({ ...s, moving: true, gait: 'run' }).timeScale - 4.2 / 4.6) < 1e-9);
-  assert.ok(Math.abs(locomotionClip({ ...s, moving: true, gait: 'walk', dir: 'left', aim: true }).timeScale - 1.3 / 1.41) < 1e-9);
+  assert.ok(Math.abs(locomotionClip({ ...s, moving: true, gait: 'walk', dir: 'left', aim: true }).timeScale - AIM_STRAFE.speed / AIM_STRAFE.left) < 1e-9);
   assert.equal(locomotionClip({ ...s, moving: true, gait: 'crouch' }).timeScale, 1);
 });

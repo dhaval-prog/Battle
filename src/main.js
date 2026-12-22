@@ -1,5 +1,6 @@
 // The soldier on an empty field: browse every animation in the viewer, or
 // tap "Walk around" to control them (keyboard + mouse, or touch on phones).
+import { fixLoops } from './player/gaitFit.js';
 import './assetv.js'; // (first: every file's URL gets its fingerprint, before anything loads)
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -1312,6 +1313,8 @@ function loadGame() {
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
   }
+  // Loops made to end where they start (no hitch each lap: player/gaitFit.js).
+  window.__loopsFixed = fixLoops(gltf.animations, THREE);
   // The other bodies (the CPU soldiers, other players online): copies of a character taken before the player's
   // gear goes on (one kept aside per character, each copy with its own materials). The player's is here
   // already; another player's loads when they first show up (bodyFor: null until it's in).
@@ -2618,6 +2621,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   buzz(40);
   // Flinch (upper body), unless the hands are busy.
   if (!ctl.reloading && !ctl.busy && !ctl.healing) hero.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
+  if (from) hero.hitKick(from, amount / 25); // (the body gives the way the shot pushes it)
 }
 
 // The CPU soldier fired from `from` along dir (straight at you): rolled for a hit, less likely the further
