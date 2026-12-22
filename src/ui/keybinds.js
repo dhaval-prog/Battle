@@ -32,7 +32,7 @@ export const ACTIONS = [
   { id: 'sight', name: 'Red dot / 4x scope', group: 'Fight', keys: ['KeyV'] },
   { id: 'pickup', name: 'Pick up / use', group: 'Fight', keys: ['KeyF'] },
   { id: 'heal', name: 'Med inject', group: 'Fight', keys: ['KeyH'] },
-  { id: 'shield', name: 'Arc Shield (Crimson)', group: 'Fight', keys: ['KeyK'] },
+  { id: 'shield', name: 'Arc Shield', group: 'Fight', keys: ['KeyK'] },
   { id: 'shoulder', name: 'Switch shoulder', group: 'View', keys: ['KeyT'] },
   { id: 'freeLook', name: 'Look around (hold)', group: 'View', keys: ['KeyX'] },
   { id: 'score', name: 'Scores (hold)', group: 'View', keys: ['Tab'] },

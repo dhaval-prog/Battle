@@ -42,8 +42,8 @@ export const MIRRORED = [...new Set(Object.values(COVER_ANIM).flatMap((s) => Obj
 // How long the one-off clips take (s, at the speed played: the clip's length / COVER_PLAY's rate) and when the
 // body may break off them (fraction): the walk up is let through once its turn is done.
 export const COVER_PLAY = {
-  rate: { enter: 1.35, enterGun: 1.6, leave: 1.3, leaveAim: 1.5, dash: 1.15, turn: 1.3, look: 1, fidget: 1, popShot: 1.2, duck: 1.2 },
-  free: { enter: 0.55, enterGun: 0.45, leave: 0.45, leaveAim: 0.4, dash: 1, turn: 0, look: 0, fidget: 0, popShot: 0, duck: 0.6 },
+  rate: { enter: 2.1, enterGun: 2.9, leave: 1.6, leaveAim: 1.8, dash: 1.6, turn: 1.6, look: 1, fidget: 1, popShot: 1.2, duck: 1.2 },
+  free: { enter: 0.4, enterGun: 0.35, leave: 0.45, leaveAim: 0.4, dash: 1, turn: 0, look: 0, fidget: 0, popShot: 0, duck: 0.6 },
   fidget: [6, 11], // s between the looks round (high) or the shifting (low), standing still in cover
   strideAt: 0.75, // the stick pushed along the wall this far (or further): the long-stride sneak (high cover, hands free)
   // How fast each sneak's feet go along the wall (cm/s of the clip's hips); played faster or slower to match the

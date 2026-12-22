@@ -18,9 +18,9 @@
 import * as THREE from 'three';
 
 export const COVER = {
-  reach: 3.5, // m: how far in front a wall can be to take cover at it (from a standstill; the suggestion shows this far)
-  reachMove: 7, // ...when running at it (or looking at it from cover: dash)
-  dash: 10, // m: from cover, another cover the camera points at this far away: run to it
+  reach: 6, // m: how far in front a wall can be to take cover at it (from a standstill; the suggestion shows this far)
+  reachMove: 10, // ...when running at it (or looking at it from cover: dash)
+  dash: 14, // m: from cover, another cover the camera points at this far away: run to it
   probeLow: [0.5, 0.8], // the heights that must meet the wall (a crouched body's hips and chest)
   min: 0.85, // m: lower than this isn't cover (just a step or a kerb)
   high: 1.55, // m: this tall hides a standing body's chest and head enough to stand behind (high cover)
@@ -32,6 +32,9 @@ export const COVER = {
   drop: 0.35, // m: the floor dropping more than this beside the wall: an edge too
   fan: [0, 0.35, -0.35, 0.7, -0.7], // rad: the ways tried round the asked one (finding it a little to the side)
   stepOut: 0.55, // m: aiming at high cover near its edge, the body steps this far past the edge
+  edgeOut: 1.2, // m: ...an edge this near (either way) is stepped out past
+  fireOut: true, // shooting from cover pops out as aiming does (not blind), the shots held till it's clear of it
+  clearPop: 0.75, // ...out this share of the way: clear
   pace: 0.85, // moving along cover: this share of the walk's (or crouch's) pace
   turn: 0.35, // rad: back to a high wall, the body turned this much towards the way it last moved along it
   blindTop: 1.95, // m: shooting blind over the top of high cover only if it is lower than this

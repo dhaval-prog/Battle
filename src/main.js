@@ -59,7 +59,7 @@ import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
-import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL } from './net/protocol.js';
+import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL, SHIELD } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
@@ -1914,7 +1914,6 @@ canvas.addEventListener('mousedown', (e) => {
   if (e.button === 1) { e.preventDefault(); markSpot(); return; } // middle click: mark the spot you're aiming at
   if (e.button === 0 && handsEmpty()) { toggleHolster(); return; }
   if (ctl.dead) return;
-  if (e.button === 2 && ctl.move?.kind === 'rope') { ctl.input.jump = true; return; } // (right click on the rope: let go)
   if (e.button === 0) ctl.input.fire = true;
   if (e.button === 2) ctl.input.aim = aimHold() ? true : !ctl.input.aim;
 });
@@ -3316,7 +3315,7 @@ function botShot(e, from, dir) {
 // ---- the Arc Shield (Crimson only): K (or its slot) raises it, the gun goes on the back and nothing fires until
 // it's down again; it's up for ARC_SHIELD.seconds in all, then gone till another is picked up from a loot box.
 const SHIELD_ODDS = 0.6; // the chance a loot box has one (Crimson's matches only)
-const shieldBody = () => BODY === 'crimson';
+const shieldBody = () => BODY === SHIELD.body; // (the Cyborg: Crimson, who had it, is gone)
 let shieldGun = false; // the gun was in the hands when it went up (back into them after)
 function toggleShield(on = !arcShield.on) {
   if (!ctl || ctl.dead || mode !== 'play' || ctl.sky || !shieldBody() || on === arcShield.on) return false;
@@ -3545,9 +3544,9 @@ function ropeTip() {
   try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch { return; }
   const el = document.getElementById('ropeTip');
   if (!el) return;
-  el.innerHTML = gr.auto ? `It swings and lets go by itself at the longest throw · tap <b>${isTouch ? 'the rope' : keyLabel('grapple')}</b> again to let go sooner · tap it in the air for the next swing (the ring marks it)`
+  el.innerHTML = gr.auto ? `It swings and lets go by itself at the longest throw · shoot with your free hand meanwhile · tap <b>${isTouch ? 'the rope' : keyLabel('grapple')}</b> again to let go sooner · tap it in the air for the next swing (the ring marks it)`
     : isTouch ? 'Push the stick forward to swing · <b>Let go</b> on the way up to fly furthest · tap the rope again in the air for the next swing'
-    : `<kbd>${keyLabel('forward')}</kbd> swing · <kbd>${keyLabel('jump')}</kbd> or right click: let go (best on the way up) · wheel or <kbd>${keyLabel('peekL')}</kbd> <kbd>${keyLabel('peekR')}</kbd> rope in / out · <kbd>${keyLabel('grapple')}</kbd> in the air: the next swing`;
+    : `<kbd>${keyLabel('forward')}</kbd> swing · <kbd>${keyLabel('jump')}</kbd>: let go (best on the way up) · click: shoot with the free hand · wheel or <kbd>${keyLabel('peekL')}</kbd> <kbd>${keyLabel('peekR')}</kbd> rope in / out · <kbd>${keyLabel('grapple')}</kbd> in the air: the next swing`;
   el.classList.remove('hidden');
   setTimeout(() => el.classList.add('hidden'), 6500);
 }
@@ -4477,7 +4476,7 @@ function updatePlay(dt) {
   syncGun();
   showCoords();
   const inp = ctl.input;
-  if ((hero.holstered && !ctl.move?.ledge?.on) || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground (hanging from a ledge, aiming brings it out: controller LEDGE)
+  if ((hero.holstered && !ctl.move?.ledge?.on && ctl.move?.kind !== 'rope') || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground (hanging from a ledge, aiming brings it out: controller LEDGE)
   // Keyboard or joystick -> camera-relative move input.
   let mx = 0, my = 0;
   if (held(keys, 'forward')) my += 1;
@@ -4768,7 +4767,7 @@ function fire(inp) {
   // Shooting blind from behind cover (player/cover.js, controller _coverMove): out over its top or round its edge,
   // wherever the crosshair is, and much wilder (COVER_BLIND).
   // Hanging from a ledge, one-handed: wilder (controller LEDGE.spread).
-  if (ctl.move?.ledge?.on) spread = spread * LEDGE.spread.k + LEDGE.spread.add;
+  if (ctl.move?.ledge?.on || ctl.move?.kind === 'rope') spread = spread * LEDGE.spread.k + LEDGE.spread.add; // (and one-handed on the rope)
   if (ctl.cover?.blind) {
     shotFrom.copy(ctl.cover.shot);
     _aimDir.copy(aimAt).sub(shotFrom).normalize();
@@ -5568,4 +5567,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { get grUi() { return { coverUi, gr, hookMarks }; }, loader, arcShield, toggleShield, blast, shieldPush, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { gearSwap: (...a) => gearSwap(...a), get grUi() { return { coverUi, gr, hookMarks }; }, loader, arcShield, toggleShield, blast, shieldPush, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

@@ -35,10 +35,10 @@ test('cover: a high wall hides a standing body', () => {
 });
 
 test('cover: not out of reach, not a kerb, found a little to the side', () => {
-  assert.ok(findCover(S, at(0, -1), 0, 1)); // 2.8 m off: in reach standing still
-  assert.equal(findCover(S, at(0, -3), 0, 1), null); // 4.8 m off: out of reach standing still
-  assert.ok(findCover(S, at(0, -3), 0, 1, COVER.reachMove)); // running at it: in reach
-  assert.equal(findCover(S, at(0, -6), 0, 1, COVER.reachMove), null); // 7.8 m off: too far even running
+  assert.ok(findCover(S, at(0, -3), 0, 1)); // 4.8 m off: in reach standing still
+  assert.equal(findCover(S, at(0, -5), 0, 1), null); // 6.8 m off: out of reach standing still
+  assert.ok(findCover(S, at(0, -6), 0, 1, COVER.reachMove)); // running at it: in reach
+  assert.equal(findCover(S, at(0, -9), 0, 1, COVER.reachMove), null); // 10.8 m off: too far even running
   assert.equal(findCover(S, at(-10, 0.8), 0, 1), null); // the kerb is too low
   assert.ok(findCover(S, at(0, 0.6), 0.45, 1)); // looking a little to the side of it: still found
 });
