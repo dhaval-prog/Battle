@@ -28,6 +28,7 @@ import { createHealAura } from '../fx/healAura.js';
 import { flashLights } from '../fx/flashlights.js';
 import { PRONE_TOSS } from './prone.js';
 import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
+import { TURN_CLIPS, stripTurnYaw } from './turnStep.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
 
@@ -49,6 +50,10 @@ const SPINE_SHARE = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
 // down by at most `drop` m (to the lower foot); a foot tilted to the floor's slope by at most `tilt` rad; a foot this
 // far (m) above its rest height counts as lifted (a step), and is lifted with the floor but not tilted.
 export const FOOT_IK = { up: 0.35, down: 0.3, drop: 0.28, tilt: 0.45, lifted: 0.14, ease: 14 };
+// Planted feet kept where they were put down (_footIK): a foot planted past `plant` with the body going slower
+// than `speed` (m/s) stays where it landed while the clip's foot slides (a blend, a stop, a turn on the spot),
+// until it lifts (under `lift`) or the clip's foot is `slip` m away; `on`/`off`: how fast it holds and lets go.
+export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12 };
 // The body's own momentum (_momentum): a spring that leans the chest into speeding up and back on stopping,
 // sideways on a quick change of way, overshooting a little; the head steadied against it.
 // The hair's springs (_makeHairSprings): the top of the hair from `top` (of the head's height over its joint:
@@ -422,6 +427,12 @@ export class Character {
     this.lookDir = null; // where the head looks when not aiming (the camera's way, for the player), or null
     this._freeW = 0;
     this._fik = { w: 0, vy: 0, lastY: null, hipsSave: null, off: [0, 0] }; // foot IK (_footIK)
+    // The turn clips' own turn out of the hips, kept as a curve the controller turns the body along (turnStep.js).
+    if (this.bones.Hips?.parent) {
+      this.root.updateMatrixWorld(true);
+      const pq = this.bones.Hips.parent.getWorldQuaternion(new THREE.Quaternion()).premultiply(this.root.getWorldQuaternion(new THREE.Quaternion()).invert());
+      for (const n of Object.values(TURN_CLIPS)) if (this.clips[n]) stripTurnYaw(this.clips[n], pq);
+    }
     this._spine = newSpineState();
     this._steady = { q: null }; this._sh = { L: 0, R: 0, Lf: 0, Rf: 0 }; // head steadied, shoulders (headShoulders.js)
     this._mo = { last: null, v: new THREE.Vector3(), s: new THREE.Vector2(), sv: new THREE.Vector2() }; // momentum
@@ -1425,10 +1436,14 @@ export class Character {
     const free = !this.prone && !this.rollPose && !this.climbPose && !(this.skyPose >= 1) && !/^(death|hang|climb|jump|run_jump|skydive|rope|wall)/.test(n);
     const on = free && Math.abs(F.vy) < 2.5 && Math.abs(G(root.x, root.z, root.y + 0.05) - root.y) < 0.2;
     F.w = damp(F.w, on ? 1 : 0, on ? 6 : 14, dt);
-    if (F.w < 0.01) { F.off[0] = F.off[1] = 0; return; }
+    if (F.w < 0.01) { F.off[0] = F.off[1] = 0; if (this._ikFeet) for (const o of this._ikFeet) { o.locked = false; o.lw = 0; } return; }
     const ry = this.root.rotation.y, right = _v5.set(Math.cos(ry), 0, -Math.sin(ry));
-    const feet = this._ikFeet ??= this._legs.map(() => ({ f: new THREE.Vector3(), t: new THREE.Vector3(), q: new THREE.Quaternion(), g: 0, n: new THREE.Vector3(0, 1, 0), plant: 0 }));
-    let drop = 0;
+    const feet = this._ikFeet ??= this._legs.map(() => ({ f: new THREE.Vector3(), t: new THREE.Vector3(), q: new THREE.Quaternion(), g: 0, n: new THREE.Vector3(0, 1, 0), plant: 0, lock: new THREE.Vector3(), locked: false, lw: 0 }));
+    // (how fast the body goes over the ground, for the planted feet)
+    const sp = F.lastX === undefined ? 0 : Math.hypot(root.x - F.lastX, root.z - F.lastZ) / dt;
+    F.lastX = root.x; F.lastZ = root.z;
+    F.speed = sp > 20 ? 99 : damp(F.speed ?? 0, sp, 12, dt); // (put somewhere: let go)
+    let drop = 0, locks = false;
     for (let i = 0; i < 2; i++) {
       const L = this._legs[i], o = feet[i];
       L.foot.getWorldPosition(o.f); L.toe.getWorldPosition(o.t); L.foot.getWorldQuaternion(o.q);
@@ -1448,9 +1463,16 @@ export class Character {
       } else o.n.set(0, 1, 0);
       // planted: the ankle near its standing height over the body's own floor (not in a step)
       o.plant = THREE.MathUtils.clamp(1 - (o.f.y - root.y - (this._ankleH ??= this._measureAnkle())) / FOOT_IK.lifted, 0, 1);
+      // kept where it was put down, or let go
+      const L2 = FOOT_LOCK, slip = o.locked ? Math.hypot(o.f.x - o.lock.x, o.f.z - o.lock.z) : 0;
+      if (o.locked && (o.plant < L2.lift || F.speed > L2.speed || slip > L2.slip || F.w < 0.5)) o.locked = false;
+      else if (!o.locked && o.plant > L2.plant && F.speed < L2.speed && F.w > 0.5 && o.lw < 0.05) { o.locked = true; o.lock.copy(o.f); }
+      o.lw = damp(o.lw, o.locked ? 1 : 0, o.locked ? L2.on : L2.off, dt);
+      if (!o.locked && o.lw > 0.001) o.lock.lerp(o.f, 1 - Math.exp(-L2.off * dt)); // (letting go: drifting back to the clip's foot)
+      if (o.lw > 0.01 && Math.hypot(o.f.x - o.lock.x, o.f.z - o.lock.z) > 0.002) locks = true;
     }
     drop = Math.max(drop, -FOOT_IK.drop) * F.w;
-    if (Math.abs(drop) < 1e-3 && Math.abs(F.off[0]) < 2e-3 && Math.abs(F.off[1]) < 2e-3 && feet.every((o) => o.n.y > 0.999)) return; // (flat: as the clip has it)
+    if (!locks && Math.abs(drop) < 1e-3 && Math.abs(F.off[0]) < 2e-3 && Math.abs(F.off[1]) < 2e-3 && feet.every((o) => o.n.y > 0.999)) return; // (flat: as the clip has it)
     // The hips down (in their parent's space; put back at the start of the next frame).
     const hips = B.Hips;
     F.hipsSave = hips.position.clone();
@@ -1460,6 +1482,7 @@ export class Character {
     for (let i = 0; i < 2; i++) {
       const L = this._legs[i], o = feet[i];
       const target = _v4.copy(o.f); target.y += F.off[i] * F.w;
+      if (o.lw > 0.001) { const k = o.lw * F.w; target.x += (o.lock.x - o.f.x) * k; target.z += (o.lock.z - o.f.z) * k; } // (held where it was put down)
       // the knee kept pointing where the clip has it: off the hip-to-ankle line
       const h = L.up.getWorldPosition(_v1), k = L.knee.getWorldPosition(_v2), a = L.foot.getWorldPosition(_v3);
       const mid = h.add(a).multiplyScalar(0.5), pole = k.sub(mid);

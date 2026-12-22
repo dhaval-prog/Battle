@@ -12,6 +12,7 @@ import { WALL_CLIMB, wallClimbFrom } from './climbclip.js';
 import { DIRS, SPEED, PACE, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './locomotion.js';
 import { COVER, findCover, snapTo, coverSides, tangentOf } from './cover.js';
 import { COVER_ANIM, COVER_PLAY, sided } from './coverAnim.js';
+import { TURN, pickTurn, turnAt } from './turnStep.js';
 
 
 // Moving forward at an angle (up to 45° either side), the legs and hips turn into the way you go
@@ -1246,10 +1247,30 @@ export class PlayerController {
       moving = crawl !== 0;
     } else {
       const d = wrap(camYaw - this.facing);
-      if (Math.abs(d) > 0.75) this._turning = true;
-      else if (Math.abs(d) < 0.1) this._turning = false;
-      if (moving || inp.aim || inp.fire || this._toss || this._turning) {
-        this.facing += d * (1 - Math.exp(-(this._turning && !moving ? 8 : 14) * dt));
+      // Still, nothing in hand to point: the feet step round with a turn clip (turnStep.js), the body turned
+      // along the clip's own turn, as far as the look asks. Moving, aiming or shooting: straight round.
+      const still = !moving && this.grounded && !inp.aim && !inp.fire && !this._toss && !this.busy && !this.sky;
+      let T = this._turnStep;
+      if (T && (!still || T.crouched !== this.crouched)) T = this._turnStep = null;
+      if (!T && still) {
+        const pick = pickTurn(d, this.crouched, (n) => c.has(n) && !!c.clips[n]?.userData?.turnYaw);
+        if (pick) T = this._turnStep = { ...pick, from: this.facing, t: 0, fresh: true, crouched: this.crouched, curve: c.clips[pick.clip].userData.turnYaw };
+      }
+      if (T) {
+        // (the look moved on the same way while turning: as far as that, up to the most one step turns)
+        const want = wrap(camYaw - T.from);
+        if (Math.sign(want) === Math.sign(T.ang) && Math.abs(want) > Math.abs(T.ang)) T.ang = Math.sign(want) * Math.min(Math.abs(want), TURN.max);
+        T.t += dt * T.rate;
+        const dur = T.curve.times[T.curve.times.length - 1];
+        this.facing = wrap(T.from + T.ang * turnAt(T.curve, T.t));
+        if (T.t >= dur) this._turnStep = null; // (done: another if the look is still far off)
+        this._turning = false;
+      } else {
+        if (Math.abs(d) > 0.75) this._turning = true;
+        else if (Math.abs(d) < 0.1) this._turning = false;
+        if (moving || inp.aim || inp.fire || this._toss || this._turning) {
+          this.facing += d * (1 - Math.exp(-(this._turning && !moving ? 8 : 14) * dt));
+        }
       }
     }
     if (!moving) this._dirIdx = null;
@@ -1417,6 +1438,12 @@ export class PlayerController {
     // (in cover, or stepping out of it: its own clips, player/coverAnim.js)
     const cc = this._coverClip(dt, inp, cov);
     if (cc) { clip = cc.clip; scale = cc.ts; arms = false; }
+    // (stepping round on the spot: the turn clip, from its start for each step)
+    const ts = !cc && this.grounded && !animMoving ? this._turnStep : null;
+    if (ts) {
+      clip = ts.clip; scale = ts.rate; arms = false;
+      if (ts.fresh) { ts.fresh = false; c.play(clip, { fade: TURN.fade, timeScale: scale, restart: true }); }
+    }
     c.armsRun = !!arms;
     c.stillCrouch = !cc && this.grounded && this.crouched && !this.prone && !animMoving; // (crouched still, turning on the spot too: character.js keeps the guard)
     if (cc && (clip !== c.currentName || cc.restart)) c.play(clip, { fade: cc.fade, timeScale: scale, once: !!cc.once, restart: !!cc.restart });
