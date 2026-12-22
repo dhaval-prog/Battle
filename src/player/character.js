@@ -71,14 +71,19 @@ export const PRONE_LIFE = { roll: 0.045, period: 7.5, lift: 0.55, every: 9, hold
 // Killed: how fast (m/s) the body is pushed the way the shot went (at the chest) or a blast (at the hips, and up).
 export const RAG_PUSH = { shot: 2.2, blast: 3.5 };
 export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
-// Planted feet kept where they were put down (_footIK): a foot planted past `plant` with the body going slower
-// than `speed` (m/s) stays where it landed while the clip's foot slides (a blend, a stop, a turn on the spot),
-// until it lifts (under `lift`) or the clip's foot is `slip` m away; `on`/`off`: how fast it holds and lets go.
+// The rope swing clip (rope_swing, models/zip.glb; _scrubRopeSwing), its times (s): `jump` up to the rope (the leap's
+// first moments, over `leap` s, from there on into the swing), `back` the back swing (out behind the hook by `span`
+// of the rope's length or more), `hang` hanging under it, `front` the front swing; `ease`: how fast it follows (/s);
+// `lean`: how much less the body's turned to the rope under it (the clip leans its own way).
+export const ROPE_CLIP = { jump: 0.75, leap: 0.35, back: 1.05, hang: 1.3, front: 1.8, span: 0.6, ease: 8, lean: 0.5 };
 // On the grappling rope (_ropePose): the legs swing ahead `lead` rad per m/s the body goes forward and back `lag`
 // rad per m/s² it speeds up that way, at most `most`; the knees bent `knee` rad hanging, `tuck` more through the
 // bottom of a fast swing; the chest's breath (rad); the hands this far down the rope from the grip (right, left),
 // closed `fist` (0..1); the lower hand's shift of grip takes `regrip` s.
 export const ROPE_POSE = { lead: 0.07, lag: 0.025, most: 0.55, knee: 0.22, tuck: 0.55, breath: 0.025, right: -0.05, left: 0.14, fist: 0.9, regrip: 0.45 };
+// Planted feet kept where they were put down (_footIK): a foot planted past `plant` with the body going slower
+// than `speed` (m/s) stays where it landed while the clip's foot slides (a blend, a stop, a turn on the spot),
+// until it lifts (under `lift`) or the clip's foot is `slip` m away; `on`/`off`: how fast it holds and lets go.
 export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12 };
 // The body's own momentum (_momentum): a spring that leans the chest into speeding up and back on stopping,
 // sideways on a quick change of way, overshooting a little; the head steadied against it.
@@ -97,7 +102,7 @@ const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 const _sq = { p: new THREE.Quaternion(), l: new THREE.Quaternion() };
 const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
-const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', WALL_CLIMB.name, 'rope_hang', 'stairs_up', 'stairs_down']);
+const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', WALL_CLIMB.name, 'rope_hang', 'rope_swing', 'stairs_up', 'stairs_down']);
 // (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
 // Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
 // stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
@@ -330,7 +335,7 @@ export function setShotgunClips(gltf) {
   CLIP_SETS.shotgun = { ...readClips(gltf, 'sg_hold', { sg_aim: 'slime_aim', sg_fire: 'slime_fire', sg_reload: 'slime_reload' }), fire: { rate: 1.15, rapidGap: 0, rapidHold: 0 } };
 }
 const SLIME_KINDS = ['slime_idle', 'slime_walk', 'slime_run', 'slime_aim', 'slime_fire', 'slime_rapid', 'slime_charged', 'slime_reload'];
-const SLIME_OFF = /^(rope_hang|hang_push|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
+const SLIME_OFF = /^(rope_hang|rope_swing|hang_push|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
 
 const _e1 = new THREE.Euler();
 
@@ -392,6 +397,8 @@ export class Character {
         // (The running jump: its leaps' own rise and fall of the hips out, the jump lifts the body; the crouch
         // into each push-off and landing kept.)
         if (clip.name === 'run_jump' && /Hips\.position$/.test(t.name)) flatLeaps(t, RUN_JUMP_LEAPS);
+        // (The rope swing: none of its hips' rise and fall either, the rope puts the body where it swings.)
+        if (clip.name === 'rope_swing' && /Hips\.position$/.test(t.name)) { const v = t.values; for (let i = 1; i < v.length; i += 3) v[i] = v[1]; }
         // (The stairs loops: the climb or the drop over each loop out of the hips' height, the stairs move the body.)
         if ((clip.name === 'stairs_up' || clip.name === 'stairs_down') && /Hips\.position$/.test(t.name)) {
           const v = t.values, n = v.length / 3, T = t.times, drop = v[(n - 1) * 3 + 1] - v[1], span = T[n - 1] - T[0];
@@ -945,6 +952,7 @@ export class Character {
     // warp in _footIK keeps the feet from sliding).
     const fitPace = Character.fit !== false && !lite && this._fik.w > 0.5 && Math.hypot(this._mo.v.x, this._mo.v.z) > 0.3;
     for (const [a] of this._blend) if (a._ts0 !== undefined && FOOT_SPEED[a._clipName]) a.timeScale = a._ts0 * (fitPace ? cadenceOf(a._clipName) : 1);
+    this._scrubRopeSwing(dt);
     this.mixer.update(dt);
     this._updateArmsRun(dt);
     this._updateJumpGun(dt);
@@ -3095,12 +3103,32 @@ export class Character {
   //           it speeds up (they lag), the knees tucked through the bottom and straightening toward each end,
   //           where it slows: at the top of a swing the body hangs almost still before it comes back;
   //   the head looks on along the way it goes, down a little when it's fast.
+  // The rope swing clip (rope_swing, the project owner's "Rope Swinging", ROPE_CLIP) on the grappling rope: not
+  // played through but put each frame at the point of it that matches the swing (climbPose: the hands from the
+  // hook, along the way the body faces): out behind the hook its back swing, the legs trailing; under it the
+  // hang, knees up; out in front its front swing, lying back, the legs out ahead. The first moments on the rope
+  // (a leap: climbPose.t) from its jump up to the rope. Others' bodies too (their climbPose from the network).
+  _scrubRopeSwing(dt) {
+    const a = this.actions.rope_swing, c = this.climbPose;
+    if (!a || c?.kind !== 'rope' || this.currentName !== 'rope_swing') { this._rsT = null; return; }
+    const S = ROPE_CLIP, ry = this.root.rotation.y;
+    const f = ((c.grip.x - c.pivot.x) * Math.sin(ry) + (c.grip.z - c.pivot.z) * Math.cos(ry)) / Math.max(1, c.R || 1);
+    const x = THREE.MathUtils.clamp(f / S.span, -1, 1);
+    let want = S.hang + x * (x > 0 ? S.front - S.hang : S.hang - S.back);
+    if (c.t !== undefined && c.t < S.leap) want = THREE.MathUtils.lerp(S.jump + c.t, want, smooth(0, S.leap, c.t));
+    this._rsT = this._rsT == null ? want : damp(this._rsT, want, S.ease, dt);
+    a.time = this._rsT; a.timeScale = 0;
+  }
+
   _ropePose(c, w, dt) {
     const m = this.model, root = this.root, B = this.bones, P = ROPE_POSE;
     root.updateMatrixWorld(true);
     const G = _cl.a.copy(root.position).add(c.off);
+    // (Under the swing clip, rope_swing: its own legs and lean, so the body only part turned to the rope, and none of
+    // the legs and knees made up here)
+    const cw = this.currentName === 'rope_swing' ? (this.actions.rope_swing?.getEffectiveWeight() ?? 0) : 0;
     const Q = _q1.setFromUnitVectors(_cl.up.set(0, -1, 0), c.u);
-    _q2.identity().slerp(Q, w);
+    _q2.identity().slerp(Q, w * (1 - ROPE_CLIP.lean * cw));
     this._ropeSave = { q: m.quaternion.clone(), p: m.position.clone() };
     // (the model about G in the world, then back into the root's space)
     const wp = m.getWorldPosition(_cl.t).sub(G).applyQuaternion(_q2).add(G);
@@ -3123,11 +3151,11 @@ export class Character {
     // The knees: a little bent hanging; tucked through the bottom of a fast swing; straightening out at the ends.
     const kneeWant = P.knee + P.tuck * fast * (1 - smooth(0.2, 0.6, out)) - 0.1 * smooth(0.45, 0.8, out);
     st.knee = damp(st.knee, Math.max(0.05, kneeWant), 6, dt);
-    const lead = st.lead * w;
-    for (const [L, K, k] of [[B.LeftUpLeg, B.LeftLeg, 1], [B.RightUpLeg, B.RightLeg, 1.25]]) {
-      if (L && Math.abs(lead) > 1e-3) rotateWorld(L, _q1.setFromAxisAngle(right, -lead - st.knee * 0.45 * k * w));
-      else if (L) rotateWorld(L, _q1.setFromAxisAngle(right, -st.knee * 0.45 * k * w));
-      if (K) { K.updateMatrixWorld(true); rotateWorld(K, _q1.setFromAxisAngle(right, st.knee * k * w)); }
+    const lw = w * (1 - cw), lead = st.lead * lw; // (none under the clip)
+    if (lw > 0.01) for (const [L, K, k] of [[B.LeftUpLeg, B.LeftLeg, 1], [B.RightUpLeg, B.RightLeg, 1.25]]) {
+      if (L && Math.abs(lead) > 1e-3) rotateWorld(L, _q1.setFromAxisAngle(right, -lead - st.knee * 0.45 * k * lw));
+      else if (L) rotateWorld(L, _q1.setFromAxisAngle(right, -st.knee * 0.45 * k * lw));
+      if (K) { K.updateMatrixWorld(true); rotateWorld(K, _q1.setFromAxisAngle(right, st.knee * k * lw)); }
     }
     // The chest: breathing (a slow rise and fall in the spine), more after a fast swing; leaning back a little
     // into the rope as it's pulled through the bottom.
@@ -3194,8 +3222,13 @@ export class Character {
       const pole = _cl.pole.set(0, -1, 0).addScaledVector(right, 0.6).normalize();
       this._armIK(B.RightArm, B.RightForeArm, B.RightHand, t, pole, aw, CLIMB_REACH, CLIMB_FOLD);
       this._curlHand('Right', 0.9, aw);
-      // (the left hand under the right wrist)
-      t.addScaledVector(dir, -0.07).addScaledVector(right, -0.04); t.y -= 0.06;
+      // (the left hand on the launcher's barrel, at its gripL mark (ropeGripL: in the launcher's frame, from the
+      // grip in the right hand; the wrist a hand's breadth behind the palm); the plain launcher: under the right wrist)
+      const gl = this.ropeGripL;
+      if (gl) {
+        const up = _cl.pole.set(0, 1, 0).addScaledVector(dir, -dir.y).normalize();
+        t.addScaledVector(dir, gl.z - 0.06).addScaledVector(up, gl.y - 0.03).addScaledVector(right, -0.02);
+      } else { t.addScaledVector(dir, -0.07).addScaledVector(right, -0.04); t.y -= 0.06; }
       const lp = _cl.pole.set(0, -1, 0).addScaledVector(right, -0.7).normalize();
       this._armIK(B.LeftArm, B.LeftForeArm, B.LeftHand, t, lp, aw * 0.85, CLIMB_REACH, CLIMB_FOLD);
       this._curlHand('Left', 0.7, aw * 0.85);

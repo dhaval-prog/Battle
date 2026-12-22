@@ -26,7 +26,7 @@ import { decorateRoom } from './world/decor.js';
 import { Footprints } from './fx/footprints.js';
 import { Flag } from './world/flag.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
-import { GrappleRope, HookLauncher } from './world/ropeSwing.js';
+import { GrappleRope, HookLauncher, LAUNCHER_MODEL } from './world/ropeSwing.js';
 import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
@@ -1391,6 +1391,11 @@ function loadGame() {
   ctl.rope = new GrappleRope(scene);
   ctl.launcher = new HookLauncher(scene); // (the grappling hook launcher: in the hand while the rope's out)
   for (const m of ctl.launcher.group.children) toonify(m);
+  // (the real launcher's model, after the start: every launcher and rope, others' too, takes it up when it comes)
+  loader.loadAsync('/models/grapple-gun.glb').then((g) => {
+    const m = g.scene.getObjectByName('grapple-gun') || g.scene;
+    toonify(m); LAUNCHER_MODEL.model = m;
+  }).catch(() => {});
   ctl.aim = { get from() { return rayFrom; }, get dir() { return aimRay; } }; // (the crosshair's line, kept up to date by the camera: the hook goes there)
   // The rope's sounds, the camera's nod as it bites, its hint.
   ctl.onRope = (what, at) => {
