@@ -87,6 +87,12 @@ export const ROPE_POSE = { lead: 0.07, lag: 0.025, most: 0.55, knee: 0.22, tuck:
 // Planted feet kept where they were put down (_footIK): a foot planted past `plant` with the body going slower
 // than `speed` (m/s) stays where it landed while the clip's foot slides (a blend, a stop, a turn on the spot),
 // until it lifts (under `lift`) or the clip's foot is `slip` m away; `on`/`off`: how fast it holds and lets go.
+// The stride centred (_footIK): going faster than `from` m/s (fully by `from` + `full`), each foot's average place
+// along the way it goes (over `avg` s) is moved to the two feet's average, at most `most` m.
+// Facing straight (_straight): in these clips, on its feet and not aiming, the shoulders' average turn off the body's
+// way (over `avg` s) is twisted back out, at most `most` rad, eased in and out at `ease` /s.
+export const STRAIGHT = { clips: /^(idle|walk_|run_)/, avg: 0.8, most: 0.7, ease: 5 };
+export const STRIDE_EVEN = { from: 1, full: 1.5, avg: 0.6, most: 0.15 };
 export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12 };
 // The body's own momentum (_momentum): a spring that leans the chest into speeding up and back on stopping,
 // sideways on a quick change of way, overshooting a little; the head steadied against it.
@@ -195,7 +201,7 @@ const LAND = { depth: 1.7, max: 0.17, moving: 0.45, heavy: 0.7, deeper: 0.6 }; /
 // `slideBack`° back, the front leg out ahead (`legOut` m) and the back knee down under the body (`kneeBack` m behind).
 // The back hitting high cover: a spring (`hitK`, `hitDamp`) that rocks the spine `hitBack`° back into the wall and
 // drops the hips `hitDrop` m, and the free hand slapped flat on it for `slap` s. At the wall, still and hands free:
-// one hand put on it (`palm`: up the wall, m; `palmOut`: along it), or on a low wall's top; eased in at `plantRate`.
+// one hand put on it (`palm`: up the wall, m; `palmOut`: along it) (high cover only); eased in at `plantRate`.
 const COVER_POSE = { drop: 0.2, lean: 22, slideDrop: 0.1, slideBack: 24, legOut: 0.62, kneeBack: 0.28, hitK: 160, hitDamp: 11, hitBack: 9, hitDrop: 0.05, slap: 0.45, palm: 1.25, palmOut: 0.34, plantRate: 6 };
 const _cv = { a: new THREE.Vector3(), h: new THREE.Vector3(), side: new THREE.Vector3(), f: new THREE.Vector3(), r: new THREE.Vector3(), up: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3() };
 const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, tuckFwd: 0.14, reach: 0.06, reachBack: 0.03, landAt: 1.2, landBend: 0.16, landFwd: 0.08 };
@@ -1025,6 +1031,7 @@ export class Character {
       for (const [n, share] of SPINE_SHARE) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(this._turnAxis(this.bones[n]), back * share));
       this.model.updateMatrixWorld(true);
     }
+    if (!lite) this._straight(dt); // (after the aim: straight ahead unless aiming or shooting)
     // ...and the head looks the way you are going (not while aiming or shooting): turned the rest of
     // the way from wherever the aim left it, by the neck and the head.
     this._headTravel = damp(this._headTravel ?? 0, this.headTravelTarget ?? 0, 8, dt);
@@ -1552,6 +1559,22 @@ export class Character {
         const along = (o.f.x - root.x) * ux + (o.f.z - root.z) * uz; // (from the body's point on the ground, not the hips: they sway along it, side-stepping)
         o.tg.x += ux * along * (F.k - 1) * F.w; o.tg.z += uz * along * (F.k - 1) * F.w;
       }
+    }
+    // - the stride centred: a clip whose body is a little twisted (the run's) has one foot reach further ahead and
+    //   the other trail further behind, so that leg looks to drag; each foot's average place along the way it goes
+    //   (over STRIDE_EVEN.avg s) is brought to the two feet's average
+    {
+      const E = STRIDE_EVEN, on = fit && sp > E.from ? Math.min(1, (sp - E.from) / E.full) : 0;
+      if (sp > 0.3) {
+        const ux = v.x / sp, uz = v.z / sp, a = 1 - Math.exp(-dt / E.avg);
+        for (const o of feet) { o.along = (o.f.x - root.x) * ux + (o.f.z - root.z) * uz; o.avg = (o.avg ?? o.along) + (o.along - (o.avg ?? o.along)) * a; }
+        const mid = (feet[0].avg + feet[1].avg) / 2;
+        F.even = damp(F.even ?? 0, on, 6, dt);
+        if (F.even > 0.01) {
+          for (const o of feet) { const d = THREE.MathUtils.clamp(mid - o.avg, -E.most, E.most) * F.even * F.w; o.tg.x += ux * d; o.tg.z += uz * d; }
+          moved = true;
+        }
+      } else { F.even = 0; for (const o of feet) o.avg = undefined; }
     }
     // - the feet kept a foot's width apart sideways (the left on the left), so the legs don't brush or cross
     {
@@ -3665,7 +3688,9 @@ export class Character {
     // A hand on the wall: put there standing still at it with the hands free, or slapped on it by the hit.
     const W = this.coverWall;
     this._slapT = Math.max(0, (this._slapT ?? 0) - dt);
-    const want = W && ((W.still && W.free) || (this._slapT > 0 && W.high && W.free)) ? 1 : 0;
+    // (high cover only: crouched at a low wall, the hand up on its top raised the arm over the shoulder; it hangs
+    // down beside the body like the other one)
+    const want = W && W.high && ((W.still && W.free) || (this._slapT > 0 && W.free)) ? 1 : 0;
     this._plantW = damp(this._plantW ?? 0, want, this._slapT > 0 ? 30 : P.plantRate, dt);
     if (W) this._plantLast = W;
     const L = this._plantLast;
@@ -3683,6 +3708,27 @@ export class Character {
     this._glanceW = damp(this._glanceW ?? 0, this.glanceDir ? 1 : 0, 6, dt);
     if (this.glanceDir) (this._glanceAt ??= new THREE.Vector3()).copy(this.glanceDir);
     if (this._glanceW > 0.02 && this._glanceAt && this.bones.Head) { this.model.updateMatrixWorld(true); this._lookHead(this._glanceAt, 0.75 * this._glanceW); }
+  }
+  // Facing straight (STRAIGHT): the standing idle and the walk hold the shoulders turned ~27° to the right of the
+  // way the body faces and goes, the run doesn't, so the body swung round each time it went from one to the other.
+  // On its feet and not aiming or shooting (the aim layer blades them for the gun then), the shoulders' turn off the body's way (averaged over `avg` s, so the stride's own
+  // swing stays) is twisted back out along the spine: chest and head straight ahead, standing, walking or running.
+  _straight(dt) {
+    const B = this.bones, S = STRAIGHT, n = this.currentName ?? '';
+    const on = (this._bodyFree ?? 0) > 0.5 && S.clips.test(n) && !this.trigger && !this.prone && !this.rollPose && !this.climbPose && !this.coverWall;
+    this._strW = damp(this._strW ?? 0, on ? 1 : 0, S.ease, dt);
+    if (!B.LeftArm || !B.RightArm) return;
+    const ry = this.root.rotation.y, a = B.LeftArm.getWorldPosition(_v1), b = B.RightArm.getWorldPosition(_v2);
+    const dx = a.x - b.x, dz = a.z - b.z, lx = dx * Math.cos(ry) - dz * Math.sin(ry), lz = dx * Math.sin(ry) + dz * Math.cos(ry);
+    const twist = Math.atan2(-lz, lx);
+    this._strAvg = this._strAvg === undefined ? twist : this._strAvg + (twist - this._strAvg) * (1 - Math.exp(-dt / S.avg));
+    const back = THREE.MathUtils.clamp(-this._strAvg, -S.most, S.most) * this._strW;
+    if (Math.abs(back) < 1e-3) return;
+    for (const [nm, share] of SPINE_SHARE) if (B[nm]) rotateWorld(B[nm], _q1.setFromAxisAngle(this._turnAxis(B[nm]), back * share));
+    // (the head had already looked where it looks: the neck turned back as much, so it still does)
+    const nk = B.Neck ?? B.Head;
+    if (nk) rotateWorld(nk, _q1.setFromAxisAngle(UP, -back));
+    this.model.updateMatrixWorld(true);
   }
   _updateLand() {
     const B = this.bones, hips = B.Hips;

@@ -4119,14 +4119,26 @@ const focusTarget = new THREE.Vector3();
 // the camera behind the shoulder would be in the wall and get pulled in onto the head.
 const COVER_CAM = { out: 0.45 };
 const coverCam = new THREE.Vector3();
+// On foot (standing, walking, running), the camera holds the same place behind the body whatever its pace: it
+// follows the body's own spot on the ground, not the chest (which sways and bobs with each step and leans into a
+// run), and exactly (not trailing further behind the faster it goes). Climbing, hanging, rolling,
+// lying down and in cover it follows the chest as before, eased in and out over `blend` /s.
+const FOOT_CAM = { blend: 6 };
+let footCam = 0;
 function updateFocus(dt) {
   hero.getCenter(focusTarget);
+  const onFoot = !!ctl && mode === 'play' && ctl.grounded && !ctl.move && !ctl.prone && !ctl.dodge && !ctl.cover && !ctl._covSeq && !ctl.dead && !ctl.sky;
+  footCam += ((onFoot ? 1 : 0) - footCam) * (1 - Math.exp(-FOOT_CAM.blend * dt));
+  if (footCam > 1e-3) { const r = hero.root.position; focusTarget.x += (r.x - focusTarget.x) * footCam; focusTarget.z += (r.z - focusTarget.z) * footCam; }
   const C = ctl?.cover, k = 1 - Math.exp(-6 * dt);
   coverCam.x += ((C && !C.run ? C.n.x * COVER_CAM.out : 0) - coverCam.x) * k;
   coverCam.z += ((C && !C.run ? C.n.z * COVER_CAM.out : 0) - coverCam.z) * k;
   focusTarget.x += coverCam.x; focusTarget.z += coverCam.z;
-  focus.x += (focusTarget.x - focus.x) * (1 - Math.exp(-10 * dt));
-  focus.z += (focusTarget.z - focus.z) * (1 - Math.exp(-10 * dt));
+  const fr = 1 - Math.exp(-10 * dt);
+  focus.x += (focusTarget.x - focus.x) * fr;
+  focus.z += (focusTarget.z - focus.z) * fr;
+  // (on foot: exactly where the body is, so it's framed the same standing, walking or running)
+  focus.x += (focusTarget.x - focus.x) * footCam; focus.z += (focusTarget.z - focus.z) * footCam;
   // The height eases (stairs, jumps) and dips a little on a hard landing; climbing and falls are followed closely.
   if (ctl?.sky) { camHeight.reset(hero.root.position.y); focus.copy(focusTarget); return; } // (up high, followed exactly)
   focus.y = ctl && mode === 'play'
@@ -4300,6 +4312,9 @@ function updateCoverUi(dt) {
   const onRope = ctl.move?.kind === 'rope';
   if ((coverUi.t -= dt) <= 0) {
     coverUi.t = COVER_UI.every; coverUi.ahead = ctl.dead || ctl.sky ? null : ctl.coverAhead(yaw + Math.PI);
+    // (the cover at the crosshair's + goes first; the one near the body still shown, dimmer, beside it)
+    coverUi.near = coverUi.ahead?.crosshair && !ctl.cover ? ctl.coverAhead(yaw + Math.PI, false) : null;
+    if (coverUi.near && coverUi.near.spot.distanceTo(coverUi.ahead.spot) < 1) coverUi.near = null;
     // (the grappling rope's anchor in reach, if it could be thrown now)
     const ropeOut = ctl.rope?.busy && ctl.rope.state !== 'loose' && ctl.rope.state !== 'reel'; // (hanging or coming back: it can fire again)
     const can = !(ctl.dead || ctl.sky || ctl.move || ctl.grappleState || ropeOut || ctl.prone);
@@ -4359,6 +4374,18 @@ function updateCoverMarks(dt, C, ahead, seek) {
     const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 4), new THREE.MeshBasicMaterial({ color: COVER_UI.seekColor, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false }));
     arrow.rotation.x = Math.PI; arrow.renderOrder = 7; arrow.visible = false; scene.add(arrow);
     coverFx.ghost = g; coverFx.arrow = arrow; coverFx.mat = mat;
+  }
+  // (the other one: near the body, while the + has its own)
+  if (!coverFx.ghost2) {
+    coverFx.mat2 = coverFx.mat.clone(); coverFx.ghost2 = coverFx.ghost.clone(true);
+    coverFx.ghost2.traverse((o) => { if (o.isMesh) o.material = coverFx.mat2; }); scene.add(coverFx.ghost2);
+  }
+  const n2 = !C && !seek && ahead?.crosshair ? coverUi.near : null, g2 = coverFx.ghost2;
+  g2.visible = !!n2 && !ctl.dead && ads < 0.5;
+  if (g2.visible) {
+    const h2 = n2.high ? 1.55 : 0.95, b2 = g2.getObjectByName('body');
+    b2.scale.set(1, h2 / 1.34, 1); b2.position.y = h2 / 2; g2.position.set(n2.spot.x, n2.spot.y, n2.spot.z);
+    coverFx.mat2.opacity = COVER_UI.ghost * 0.45;
   }
   const c = !C ? (seek ?? ahead) : null, g = coverFx.ghost;
   g.visible = !!c && !ctl.dead && ads < 0.5;

@@ -243,6 +243,7 @@ const _gs = { v: new THREE.Vector3(), from: new THREE.Vector3(), dir: new THREE.
 const _ga = { from: new THREE.Vector3(), dir: new THREE.Vector3(), d: new THREE.Vector3(), side: new THREE.Vector3(), up: new THREE.Vector3() }; // (grappleTarget's)
 const _cs = new THREE.Vector3(), _cs2 = new THREE.Vector3(), _cs3 = new THREE.Vector3(), _cs4 = new THREE.Vector3(), _cs5 = new THREE.Vector3();
 
+const _xcv = new THREE.Vector3(); // (the crosshair cover's search point)
 export class PlayerController {
   // bounds: how far from the middle you can go, either way along x and z. roof: the highest the feet go (under
   // a ceiling). skyTop: falling from above this height the bounds open out
@@ -2133,11 +2134,15 @@ export class PlayerController {
   // ---- cover (player/cover.js) ----------------------------------------------------------------
   // What cover the Cover button would take now: the wall the stick points at (running at it: further), else the
   // one the camera looks at; from cover, another one the camera looks at further off (a dash to it). Or null.
-  coverAhead(camYaw) {
+  coverAhead(camYaw, cross = true) {
     if (!this.solids || !this.grounded || this.busy || this.move || this.dodge || this.dead || this.prone || this.sky) return null;
     const p = this.c.root.position, inp = this.input;
+    if (this.cover?.run) return null;
+    // First the cover the crosshair is on, if it's within COVER.crosshair m: the suggestion and the Cover button go
+    // there; further off (or none there), the cover found round the body as before.
+    const X = cross ? this._crossCover(p) : null;
+    if (X) return X;
     if (this.cover) {
-      if (this.cover.run) return null;
       const c = findCover(this.solids, p, Math.sin(camYaw), Math.cos(camYaw), COVER.dash);
       // (not the wall it's at: a dash goes somewhere else, a few metres off or another face)
       if (!c) return null;
@@ -2152,6 +2157,31 @@ export class PlayerController {
     }
     return findCover(this.solids, p, Math.sin(camYaw), Math.cos(camYaw), COVER.reach, th)
       ?? findCover(this.solids, p, Math.sin(this.facing), Math.cos(this.facing), COVER.reach, th);
+  }
+  // The cover where the crosshair is (coverAhead): the line from the camera through it meets something within
+  // COVER.crosshair m of the body; the cover the body would take going that way (not the wall it's already at).
+  _crossCover(p) {
+    const A = this.aim;
+    if (!A?.from || !A.dir) return null;
+    const h = this.solids.raycast(A.from, A.dir, COVER.crosshair + 8);
+    if (!h) return null;
+    const hx = A.from.x + A.dir.x * h.distance, hz = A.from.z + A.dir.z * h.distance;
+    const dx = hx - p.x, dz = hz - p.z, d = Math.hypot(dx, dz);
+    if (d > COVER.crosshair || d < 0.8) return null;
+    // Looked for from just short of the + (at the feet's height): ahead, to either side and back, the one nearest it.
+    const ux = dx / d, uz = dz / d, back = Math.min(1.2, d * 0.5), from = _xcv.set(hx - ux * back, p.y, hz - uz * back);
+    const th = this.underFire ? this.threat.at : null;
+    let best = null, bd = COVER.crossNear;
+    for (const [ax, az] of [[ux, uz], [-uz, ux], [uz, -ux], [-ux, -uz]]) {
+      const c = findCover(this.solids, from, ax, az, back + COVER.crossNear, th);
+      if (!c) continue;
+      const e = Math.hypot(c.spot.x - hx, c.spot.z - hz);
+      if (e < bd && Math.hypot(c.spot.x - p.x, c.spot.z - p.z) <= COVER.crosshair) { bd = e; best = c; }
+    }
+    if (!best) return null;
+    if (this.cover) { const dd = best.spot.distanceTo(this.cover.anchor), same = best.n.x * this.cover.n.x + best.n.z * this.cover.n.z > 0.95; if (!(dd > 2.5 || (dd > 1.2 && !same))) return null; }
+    best.crosshair = true;
+    return best;
   }
   // Shot at from `from` (main.js: a hit, or a CPU soldier's shot at the body): kept as the threat a while (COVER_AUTO).
   threatAt(from) { if (from) { this.threat.at.set(from.x, from.y ?? 0, from.z); this.threat.t = 0; } }
