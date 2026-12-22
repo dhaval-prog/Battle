@@ -4229,8 +4229,9 @@ function updateHookMarks(dt, targets) {
     if (!t) { h.m.visible = false; h.on = false; continue; }
     if (!h.on) h.at.copy(t.at); else h.at.lerp(t.at, k);
     h.on = true;
-    const best = i === 0, color = best ? (t.quality === 'good' ? '#6cff8a' : '#ffb347') : '#ffffff', key = color + (best ? Math.round(t.dist) : '');
-    if (h.key !== key) { h.key = key; h.m.material.map.dispose(); h.m.material.map = hookMarkTex(color, best ? `${Math.round(t.dist)} m` : ''); h.m.material.needsUpdate = true; }
+    // (the best one's distance, with the way its swing curves: ◀ a left arc, ▶ a right one)
+    const best = i === 0, color = best ? (t.quality === 'good' ? '#6cff8a' : '#ffb347') : '#ffffff', label = !best ? '' : t.arcSide === 'left' ? `◀ ${Math.round(t.dist)} m` : t.arcSide === 'right' ? `${Math.round(t.dist)} m ▶` : `${Math.round(t.dist)} m`, key = color + label;
+    if (h.key !== key) { h.key = key; h.m.material.map.dispose(); h.m.material.map = hookMarkTex(color, label); h.m.material.needsUpdate = true; }
     const size = camera.position.distanceTo(h.at) * HOOK_MARK.px * (best ? pulse : HOOK_MARK.alt);
     h.m.scale.set(size, size * 1.25, 1);
     h.m.position.copy(h.at);
@@ -4331,7 +4332,7 @@ function updateCoverUi(dt) {
   updateRopePreview(dt, onRope);
   const inCover = !!C && !C.run, ahead = coverUi.ahead, seek = !C && ctl.seekTarget && !(ahead && ahead.safe) ? ctl.seekTarget : null;
   let text = ctl.dead || ctl.sky ? '' : !C ? (seek ? 'Cover from fire' : ahead ? 'Take cover' : '') : C.run ? '' : ahead ? 'Run to cover' : 'Leave cover', key = 'cover';
-  if (!text && !ctl.dead && (onRope || coverUi.anchor)) { text = onRope ? (ctl.move.auto ? 'Let go now (else at the best moment)' : 'Let go') : gr.manual ? 'Let go of the key to fire' : 'Tap: swing to the ring · hold: aim'; key = 'grapple'; }
+  if (!text && !ctl.dead && (onRope || coverUi.anchor)) { text = onRope ? (ctl.move.auto ? 'Let go now (else at the best moment)' : 'Let go') : gr.manual ? 'Let go of the key to fire' : coverUi.anchor?.arcSide ? `Tap: ${coverUi.anchor.arcSide} arc swing · hold: aim` : 'Tap: swing to the ring · hold: aim'; key = 'grapple'; }
   if (text !== coverUi.text) {
     coverUi.text = text;
     if (coverUi.hint) { coverUi.hint.innerHTML = text ? `<kbd>${keyLabel(key)}</kbd>${text}` : ''; coverUi.hint.classList.toggle('hidden', !text); }
