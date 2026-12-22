@@ -9,6 +9,9 @@
 //  - snapTo(solids, at, n): the wall behind the body again, from where it stands now (moving along it, round a
 //    gentle bend): the new spot and normal, or null where it ends.
 //  - coverSides(solids, at, n): how far the wall goes on to each side before it ends (an edge to peek round), capped.
+//  - shields(spot, n, threat): whether a wall faced that way stands between the spot and a shooter at threat.
+//  - seekCover(solids, pos, threat, reach): the nearest cover round the body that stands between it and the
+//    shooter (looked for all round, SEEK.ways ways), not reached by running at the shooter; or null.
 //
 // Heights are above the floor under the feet. A face counts as a wall when it stands up (its normal's up part
 // under maxNy); floors, glass and see-through grilles don't count (mode 'wall').
@@ -32,9 +35,17 @@ export const COVER = {
   pace: 0.85, // moving along cover: this share of the walk's (or crouch's) pace
   turn: 0.35, // rad: back to a high wall, the body turned this much towards the way it last moved along it
   blindTop: 1.95, // m: shooting blind over the top of high cover only if it is lower than this
+  close: 1.5, // m: cover this near is taken whichever way it means going
   near: 0.4, // m: running into cover and held off its spot by its face's bumps this near: there
   niche: 0.6, // m: a face this far past a low wall's top, just over it and facing the same way: a shelf in a wall (high cover), not a low wall
 };
+
+// Looking for cover from a shooter (seekCover): `ways` directions round the body; a wall shields from the shooter
+// when the way to them is at least `shield` into the wall (its normal's dot with the way to them, negated); a wall
+// that doesn't costs `open` m in the choice between candidates (findCover with a threat); the run there mustn't head
+// at the shooter more than `toward` (cos of the angle between the way there and the way to them), unless it's
+// within COVER.close m or `towardShare` of the way to them.
+export const SEEK = { ways: 12, shield: 0.3, open: 3, toward: 0.5, towardShare: 0.25 };
 
 const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _at = new THREE.Vector3();
 
@@ -72,7 +83,7 @@ export function coverTop(solids, fx, y, fz, nx, nz) {
 
 // The cover the way (dx, dz) points from pos (feet), within reach: { spot (where the feet go, Vector3), n
 // ({ x, z }), top, high, dist } or null.
-export function findCover(solids, pos, dx, dz, reach = COVER.reach) {
+export function findCover(solids, pos, dx, dz, reach = COVER.reach, threat = null) {
   const l = Math.hypot(dx, dz);
   if (l < 1e-6) return null;
   dx /= l; dz /= l;
@@ -92,8 +103,10 @@ export function findCover(solids, pos, dx, dz, reach = COVER.reach) {
     if (Math.abs(g - pos.y) > COVER.drop) continue; // (the floor there isn't the one under the feet)
     spot.y = g;
     // A little to the side costs a little (the one straight ahead wins a tie).
-    const score = hi.t + Math.abs(a) * 0.6;
-    if (!best || score < best.score) best = { spot, n: { x: hi.nx, z: hi.nz }, top, high: top >= COVER.high, dist: hi.t, score };
+    // (shot at: a wall between it and the shooter is worth more than a nearer one that isn't)
+    const n = { x: hi.nx, z: hi.nz }, safe = threat ? shields(spot, n, threat) : true;
+    const score = hi.t + Math.abs(a) * 0.6 + (safe ? 0 : SEEK.open);
+    if (!best || score < best.score) best = { spot, n, top, high: top >= COVER.high, dist: hi.t, score, safe };
   }
   return best;
 }
@@ -131,4 +144,28 @@ export function coverSides(solids, at, n) {
     }
   }
   return out;
+}
+
+// Whether a wall with normal n (out of it, at the body) at spot stands between the spot and a shooter at threat
+// (only the flat way to them counts).
+export function shields(spot, n, threat) {
+  const dx = threat.x - spot.x, dz = threat.z - spot.z, l = Math.hypot(dx, dz);
+  if (l < 1e-6) return false;
+  return -(n.x * dx + n.z * dz) / l >= SEEK.shield;
+}
+
+// The nearest cover from pos (feet) within reach that shields it from a shooter at threat: { ...findCover's, dist }
+// or null. Looked for every way round (SEEK.ways); not one that means running at the shooter (unless it's close).
+export function seekCover(solids, pos, threat, reach = 8) {
+  let best = null;
+  const tx = threat.x - pos.x, tz = threat.z - pos.z, tl = Math.hypot(tx, tz) || 1;
+  for (let i = 0; i < SEEK.ways; i++) {
+    const a = (i / SEEK.ways) * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
+    const c = findCover(solids, pos, dx, dz, reach, threat);
+    if (!c || !c.safe) continue;
+    const ox = c.spot.x - pos.x, oz = c.spot.z - pos.z, d = Math.hypot(ox, oz);
+    if (d > Math.max(COVER.close, tl * SEEK.towardShare) && (ox * tx + oz * tz) / (d * tl) > SEEK.toward) continue; // (out at the shooter, far)
+    if (!best || d < best.dist) best = { ...c, dist: d };
+  }
+  return best;
 }

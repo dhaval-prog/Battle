@@ -10,7 +10,7 @@ import { PRONE, PRONE_TOSS } from './prone.js';
 import { ROLL_CLIP, LAND_ROLL, rollAlong, rollContacts, rollClipLen, rollClipTime } from './roll.js';
 import { WALL_CLIMB, wallClimbFrom } from './climbclip.js';
 import { DIRS, SPEED, PACE, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './locomotion.js';
-import { COVER, findCover, snapTo, coverSides, tangentOf } from './cover.js';
+import { COVER, findCover, snapTo, coverSides, tangentOf, seekCover } from './cover.js';
 import { COVER_ANIM, COVER_PLAY, sided } from './coverAnim.js';
 import { TURN, pickTurn, turnAt } from './turnStep.js';
 import { swingStep, swingAngle } from '../world/ropeSwing.js';
@@ -101,6 +101,22 @@ const ROPE = { hands: 2.05, follow: 5, pump: 3.0, start: 2.0, steer: 0.9, maxAng
 // A wall ahead within `brace` m of the chest as it swings at it: the legs come up to meet it (move.brace 0..1),
 // and hitting it so braced pushes off it at `kick` m/s. Aim assist (grappleTarget's assist, on a touch screen):
 // rays round the aim `assist` rad out, two rings of eight.
+// The run into cover (_coverMove, while cover.run): the body goes low (Character.lowRun: `low` for a low wall,
+// `lowHigh` for a high one, eased in over `ramp` s of the run); at a low wall, after `slideRun` s of running at least
+// `slideSpeed` m/s, `slideAt` m out (no nearer than `slideMin`) it drops into a knee slide of `slideLen` s the rest of
+// the way, turning its back to it; arriving at high cover after `hitRun` s at a sprint, its back hits the wall
+// (Character.coverHit, main.js: the thud). Arriving fast the turn's clip goes up to `turnFast` times quicker, so the
+// turn is in the last strides. Pulled back mid-run: a skid of `skid` s, carried on `skidCarry` of its speed. A dash
+// from cover to cover goes `dashFast` times a sprint, right down, glancing across (Character.glanceDir), and dives
+// into a slide at the end when the next cover is a low wall.
+export const COVER_RUN = { low: 1, lowHigh: 0.45, ramp: 0.35, slideRun: 0.35, slideSpeed: 3.6, slideAt: 1.9, slideMin: 0.55, slideLen: 0.45, hitRun: 0.2, turnFast: 1.3, skid: 0.3, skidCarry: 0.45, dashFast: 1.12 };
+// Cover by itself (_coverThink; Settings › Auto cover: 'off' | 'assist' | 'full'). Assist: running straight at a wall
+// within `snapReach` m (plus as far as it runs in `snapHold` s; the stick at least `snapDot` into its face) for
+// `snapHold` s takes cover at it; shot at
+// (threatAt) in the last `threatFor` s, the nearest cover within `seek` m that shields from the shooter is found
+// (every `every` s: seekTarget, shown by the game) and the Cover button runs to it. Full: also, shot at and standing
+// still `still` s, it runs there by itself if it's within `full` m. After leaving cover, none for `cool` s.
+export const COVER_AUTO = { snapReach: 1.1, snapDot: 0.75, snapHold: 0.22, threatFor: 3.5, seek: 8, every: 0.25, still: 0.45, full: 6, cool: 0.8 };
 const ROPE_PLAY = { reel: 3.2, sweet: 4, brace: 1.6, kick: 1.6, assist: [0.035, 0.075] };
 // Firing the launcher (grapple): the arm up and on the anchor for `aim` s (less in the air), then it fires; turning
 // to the anchor at `turn` /s; the knees' dip before the leap
@@ -255,6 +271,12 @@ export class PlayerController {
     // off (how far stepped out), edges ({ left, right }: how far the wall goes on), blind (shooting from behind
     // it without aiming), shot (where those shots come out: over its top or round its edge) }.
     this.cover = null;
+    // Cover by itself (_coverThink): the setting, where the last shots at the body came from and how long ago (s), the
+    // cover that would shield from them (or null), and the timers.
+    this.autoCover = 'assist';
+    this.threat = { at: new THREE.Vector3(), t: 1e9 };
+    this.seekTarget = null;
+    this._seekT = 0; this._snapT = 0; this._snapCheck = 0; this._stillT = 0; this._coverCool = 0; this._skid = null;
   }
 
   // ---- the drop from the plane ------------------------------------------------------------------------
@@ -1556,8 +1578,9 @@ export class PlayerController {
       if (this.dodge) return; // (up over an edge into a roll: it has the body from here)
     }
     if (this.grappleState && this._updateGrapple(dt)) { root.rotation.y = this.facing; return; } // (onto the rope: the swing has the body from here)
-    // The Cover button (player/cover.js): into cover, a dash to the next, or out.
+    // The Cover button (player/cover.js): into cover, a dash to the next, or out; and cover by itself (_coverThink).
     if (inp.cover) { inp.cover = false; this.takeCover(camYaw); }
+    else this._coverThink(dt, camYaw);
 
     // ---- triggers ------------------------------------------------------------------
     // Prone: Z lies down, and from lying down gets up into a crouch; Crouch gets up into a crouch too,
@@ -1663,6 +1686,15 @@ export class PlayerController {
     const prevFacing = this.facing;
     let dirName = 'forward', twist = 0, crawl = 0, turn = 0;
     // In cover: it moves the body along the wall and turns it (_coverMove); null if it just left cover.
+    c.lowRunTarget = 0; c.slideTarget = 0; c.glanceDir = this.cover?.run?.dash && !this.cover.run.clip ? c.glanceDir : null; // (the run into cover sets them: _coverMove)
+    // At the wall, still: the free hand put on it (Character._coverHand); not moving along it, aiming, shooting or busy.
+    { const C = this.cover;
+      if (C?.arrived && !C.run) {
+        const W = c.coverWall ?? (c.coverWall = { anchor: new THREE.Vector3(), n: { x: 0, z: 1 }, top: 1, high: false, side: 1, still: false, free: false });
+        W.anchor.copy(C.anchor); W.n.x = C.n.x; W.n.z = C.n.z; W.top = C.top; W.high = C.high; W.side = C.side;
+        W.still = !(this.cover?.arrived && Math.hypot(inp.moveX, inp.moveY) > 0.15) && !inp.aim && !inp.fire && !C.blind && C.pop < 0.1 && !this._covSeq && !this.reloading && !this.healing && !this._toss;
+        W.free = !!(c.rifleGone || c.holstered || c._rifleHidden);
+      } else if (c.coverWall) c.coverWall = null; }
     const cov = this.cover && this.grounded ? this._coverMove(dt, camYaw, mx, my, amount) : this._covSeq?.out && this.grounded ? this._coverOut(dt, amount) : null;
     if (cov) { moving = cov.moving; dirName = cov.dirName; gait = this._gaitNow = cov.gait; this._turning = false; this._free = 1; }
     else if (this.prone) {
@@ -1746,6 +1778,11 @@ export class PlayerController {
       // (going down stairs: down each step, not a little fall off every one)
       if (g >= root.position.y - (this._stairOn === 'down' ? STEP_UP + 0.05 : 0.3)) root.position.y = this._stairOn ? this._stairRamp(g, dt) : g;
       else { this.grounded = false; this.vy = 0; this._peakY = root.position.y; }
+    }
+    if (this._skid) { // pulled up short of cover: sliding to a stop
+      const S = this._skid;
+      if ((S.t -= dt) <= 0 || !this.grounded) this._skid = null;
+      else { const k = S.t / S.dur; root.position.x += S.x * k * dt; root.position.z += S.z * k * dt; this.solids?.push(root.position, false, true); }
     }
     if (this._fling) { // carried on out of a window
       if (this.grounded || (this._fling.t -= dt) <= 0) this._fling = null;
@@ -1894,20 +1931,69 @@ export class PlayerController {
       const d = c.spot.distanceTo(this.cover.anchor), same = c.n.x * this.cover.n.x + c.n.z * this.cover.n.z > 0.95;
       return d > 2.5 || (d > 1.2 && !same) ? c : null;
     }
-    const amount = Math.hypot(inp.moveX, inp.moveY);
+    const amount = Math.hypot(inp.moveX, inp.moveY), th = this.underFire ? this.threat.at : null; // (shot at: one between the body and the shooter first)
     if (amount > 0.3) {
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw), wx = fx * inp.moveY - fz * inp.moveX, wz = fz * inp.moveY + fx * inp.moveX;
-      const c = findCover(this.solids, p, wx, wz, COVER.reachMove);
+      const c = findCover(this.solids, p, wx, wz, COVER.reachMove, th);
       if (c) return c;
     }
-    return findCover(this.solids, p, Math.sin(camYaw), Math.cos(camYaw), COVER.reach)
-      ?? findCover(this.solids, p, Math.sin(this.facing), Math.cos(this.facing), COVER.reach);
+    return findCover(this.solids, p, Math.sin(camYaw), Math.cos(camYaw), COVER.reach, th)
+      ?? findCover(this.solids, p, Math.sin(this.facing), Math.cos(this.facing), COVER.reach, th);
+  }
+  // Shot at from `from` (main.js: a hit, or a CPU soldier's shot at the body): kept as the threat a while (COVER_AUTO).
+  threatAt(from) { if (from) { this.threat.at.set(from.x, from.y ?? 0, from.z); this.threat.t = 0; } }
+  get underFire() { return this.threat.t < COVER_AUTO.threatFor; }
+  // Cover by itself (Settings › Auto cover; COVER_AUTO): the cover that shields from a shooter looked for; running
+  // straight at a wall takes cover at it (assist and full); standing still under fire runs to cover (full).
+  _coverThink(dt, camYaw) {
+    const A = COVER_AUTO, inp = this.input, p = this.c.root.position;
+    this.threat.t += dt; this._coverCool = Math.max(0, this._coverCool - dt);
+    const free = this.solids && this.grounded && !this.cover && !this.busy && !this.move && !this.dodge && !this.dead && !this.prone && !this.sky && !this.grappleState && !this.healing && !this._toss && !this._covSeq;
+    if ((this._seekT -= dt) <= 0) {
+      this._seekT = A.every;
+      this.seekTarget = free && this.underFire ? seekCover(this.solids, p, this.threat.at, A.seek) : null;
+    }
+    const mode = this.autoCover;
+    if (mode !== 'assist' && mode !== 'full') { this._snapT = 0; this._stillT = 0; return; }
+    const ok = free && this._coverCool <= 0 && !inp.aim && !inp.fire && !this.reloading;
+    const mx = inp.moveX, my = inp.moveY, amount = Math.min(1, Math.hypot(mx, my));
+    // Running straight at a wall a step off: into cover at it.
+    if (ok && amount > 0.6) {
+      if ((this._snapCheck -= dt) <= 0) {
+        const fx = Math.sin(camYaw), fz = Math.cos(camYaw), wx = (fx * my - fz * mx) / amount, wz = (fz * my + fx * mx) / amount;
+        // (looked for further out the faster it goes, so the hold is done about snapReach out)
+        const v = this.c._mo ? Math.hypot(this.c._mo.v.x, this.c._mo.v.z) : 0;
+        const c = findCover(this.solids, p, wx, wz, A.snapReach + v * A.snapHold, this.underFire ? this.threat.at : null);
+        const into = c ? -(c.n.x * wx + c.n.z * wz) : 0;
+        this._snapHit = into >= A.snapDot ? c : null;
+        this._snapCheck = 0.06;
+        if (!this._snapHit) this._snapT = 0;
+      }
+      if (this._snapHit && (this._snapT += dt) >= A.snapHold) {
+        const c = this._snapHit; this._snapHit = null; this._snapT = 0;
+        const v = this.c._mo ? Math.hypot(this.c._mo.v.x, this.c._mo.v.z) : 0, ok = this._takeCoverAt(c, camYaw), R = this.cover?.run;
+        // (the run carried on into it: as fast as it was going, so a sprint still slides or hits the wall)
+        if (R) { R.sp = v; R.t = COVER_RUN.slideRun; if (v >= SPEED.sprint * 0.9) R.fastT = COVER_RUN.hitRun; }
+        return ok;
+      }
+    } else { this._snapT = 0; this._snapHit = null; }
+    // Full: shot at and standing still: off to the cover that shields (never out at the shooter: seekCover).
+    if (mode === 'full' && ok && amount < 0.1 && this.seekTarget && this.seekTarget.dist <= A.full) {
+      if ((this._stillT += dt) >= A.still) { this._stillT = 0; this.onCover?.('auto', p); return this._takeCoverAt(this.seekTarget, camYaw); }
+    } else this._stillT = 0;
+    return false;
   }
   // The Cover button: into cover (running to it if it's a step or more away), from cover a dash to the next one,
   // or out of cover.
   takeCover(camYaw) {
-    const c = this.coverAhead(camYaw);
+    let c = this.coverAhead(camYaw);
+    // (shot at: the cover that shields from the shooter, unless what's ahead does)
+    if (!this.cover && this.seekTarget && (!c || !c.safe)) c = this.seekTarget;
     if (!c) { if (this.cover && !this.cover.run) this.leaveCover(true); return false; }
+    return this._takeCoverAt(c, camYaw);
+  }
+  // Into cover c (findCover's): running to it (from cover, a dash).
+  _takeCoverAt(c, camYaw) {
     const C = this.cover ?? (this.cover = { wasCrouched: this.crouched, side: 1, pop: 0, off: 0, edges: { left: 0, right: 0 }, edgeT: 0, away: 0, blind: false, shot: new THREE.Vector3(), anchor: new THREE.Vector3() });
     C.run = { to: c.spot, n: c.n, top: c.top, high: c.high, t: 0, stuck: 0, dash: !!C.arrived };
     // Which way along it to face first: the side the camera looks towards.
@@ -1931,6 +2017,7 @@ export class PlayerController {
     const C = this.cover;
     if (!C) return;
     this.cover = null;
+    this._coverCool = COVER_AUTO.cool; this._snapT = 0; this._stillT = 0;
     this._covSeq = null;
     if (anim && C.arrived && !C.run && this.c.has('cover_cover_idle')) {
       const A = C.high ? COVER_ANIM.high : COVER_ANIM.low, key = this.input.aim && C.pop > 0.5 ? 'leaveAim' : 'leave';
@@ -1946,10 +2033,10 @@ export class PlayerController {
   }
   // A one-off cover clip (key: COVER_PLAY's; entry: [clip, look]) for side; extra: its own (out: stepping away,
   // carried along { dx, dz } over it; dash: carried to the next cover). Returns what to play now, or null.
-  _covStart(key, entry, side, extra = {}) {
+  _covStart(key, entry, side, extra = {}, rate = 1) {
     const clip = sided(entry, side);
     if (!this.c.has(clip)) return null;
-    const ts = COVER_PLAY.rate[key] ?? 1, dur = this.c.clips[clip].duration / ts;
+    const ts = (COVER_PLAY.rate[key] ?? 1) * rate, dur = this.c.clips[clip].duration / ts;
     this._covSeq = { key, clip, t: 0, dur, ts, free: COVER_PLAY.free[key] ?? 0, fade: 0.15, first: true, ...extra };
     return this._covSeq;
   }
@@ -2026,7 +2113,10 @@ export class PlayerController {
       if (this._covStart(key, A[key], C.side)) this.facing = Math.atan2(C.n.x, C.n.z);
     }
     C.anim = { side: C.side, idleT: COVER_PLAY.fidget[0] };
-    this.onCover?.(C);
+    // (into high cover at a sprint: the back hits the wall; the free hand slaps flat on it)
+    const hit = C.high && (R.fastT ?? 0) >= COVER_RUN.hitRun ? Math.min(1, 0.5 + R.fastT) : 0;
+    if (hit) this.c.coverHit?.(hit);
+    this.onCover?.(hit ? 'impact' : 'arrive', this.c.root.position, { hit, high: C.high, slid: !!R.slide });
   }
   // A frame in cover: running into it, or against it (moving along it, stepping out past an edge or standing up
   // over it to aim). Moves the body; returns { moving, dirName, amount } for the rest of update(), or null if it
@@ -2035,6 +2125,22 @@ export class PlayerController {
     const C = this.cover, root = this.c.root, p = root.position, inp = this.input;
     const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
     const l = Math.hypot(mx, my) || 1, wx = (fx * my - fz * mx) / l, wz = (fz * my + fx * mx) / l;
+    if (C.run && C.run.slide) {
+      // The knee slide into a low wall: carried the rest of the way, slowing (eased out), the body down low and
+      // leaning back, turning its back to the wall as it comes to a stop (crouched).
+      const R = C.run, S = R.slide;
+      S.t = Math.min(S.dur, S.t + dt);
+      const f = S.t / S.dur, e = 1 - (1 - f) * (1 - f);
+      p.x = S.x0 + (R.to.x - S.x0) * e; p.z = S.z0 + (R.to.z - S.z0) * e;
+      this.solids.push(p, false, true);
+      const g = this.solids.ground(p.x, p.z, p.y + 0.5);
+      if (g > p.y - 0.3) p.y = g;
+      this.crouched = true;
+      if (f > 0.45) this.facing = dampAngle(this.facing, Math.atan2(R.n.x, R.n.z), 14, dt);
+      this.c.slideTarget = f < 0.75 ? 1 : 0; this.c.lowRunTarget = 1 - f;
+      if (f >= 1) { R.to.set(p.x, p.y, p.z); R.entered = true; this._arriveCover(R); }
+      else { this._dirIdx = 0; return { moving: false, dirName: 'forward', amount: 0, gait: 'walk' }; }
+    }
     if (C.run && C.run.clip) {
       // The last steps to it, or a short dash along it, with the clip for them (player/coverAnim.js): carried
       // the rest of the way over the clip, facing straight out from where it ends up (the clip turns the body).
@@ -2053,19 +2159,42 @@ export class PlayerController {
       // Running to it: straight there, at a run (a sprint from far), facing the way; the stick pulled back stops it.
       const R = C.run, dx = R.to.x - p.x, dz = R.to.z - p.z, d = Math.hypot(dx, dz);
       R.t += dt;
-      // (near enough: the last steps with the clip for them, turning the back to it)
+      // (running low: right down for a low wall or a dash, half way for a high one; eased in)
+      this.c.lowRunTarget = (R.high && !R.dash ? COVER_RUN.lowHigh : COVER_RUN.low) * Math.min(1, R.t / COVER_RUN.ramp);
+      if ((R.sp ?? 0) >= SPEED.sprint * 0.9) R.fastT = (R.fastT ?? 0) + dt;
+      // (a low wall coming up fast after a run at it: down into a knee slide the rest of the way)
+      if (!R.high && (R.t > COVER_RUN.slideRun || R.dash) && (R.sp ?? 0) >= COVER_RUN.slideSpeed && d <= COVER_RUN.slideAt && d >= COVER_RUN.slideMin) {
+        R.slide = { t: 0, dur: COVER_RUN.slideLen, x0: p.x, z0: p.z };
+        this.onCover?.('slide', p, { speed: R.sp });
+        return this._coverMove(dt, camYaw, mx, my, amount);
+      }
+      // (near enough: the last steps with the clip for them, turning the back to it; quicker coming in fast)
       if (!R.dash && this.c.has('cover_cover_idle')) {
         const A = R.high ? COVER_ANIM.high : COVER_ANIM.low, gun = !(this.c.rifleGone || this.c.holstered || this.c._rifleHidden);
         const key = R.high && gun ? 'enterGun' : 'enter', P = COVER_PLAY.path[A[key][0]];
-        if (d <= Math.hypot(P.move[0], P.move[1]) * this.c.cmScale()) {
-          const q = this._covStart(key, A[key], C.side);
+        const fast = THREE.MathUtils.clamp(((R.sp ?? 0) - SPEED.run) / (SPEED.sprint - SPEED.run), 0, 1);
+        if (d <= Math.hypot(P.move[0], P.move[1]) * this.c.cmScale() * (1 + 0.15 * fast)) {
+          const q = this._covStart(key, A[key], C.side, {}, 1 + (COVER_RUN.turnFast - 1) * fast);
           if (q) { R.clip = { t: 0, dur: q.dur, x0: p.x, z0: p.z }; R.entered = true; q.fade = 0.12; this.crouched = false; this.facing = Math.atan2(R.n.x, R.n.z); return this._coverMove(dt, camYaw, mx, my, amount); }
         }
       }
-      if (amount > 0.3 && wx * dx + wz * dz < -0.5 * d) { this.leaveCover(); return null; }
+      if (amount > 0.3 && wx * dx + wz * dz < -0.5 * d) {
+        // (pulled back: a skid to a stop, the knees giving, then free to go the other way)
+        const v = (R.sp ?? 0) * COVER_RUN.skidCarry;
+        if (v > 1 && d > 0.01) { this._skid = { x: dx / d * v, z: dz / d * v, t: COVER_RUN.skid, dur: COVER_RUN.skid }; this.c.land?.(Math.min(0.6, v * 0.2), true); this.onCover?.('skid', p, { speed: R.sp }); }
+        this.leaveCover(); return null;
+      }
       if (d < 0.06) { this._arriveCover(R); }
       else {
-        const sp = Math.min(d / dt, (R.dash || d > 3 ? SPEED.sprint : SPEED.run));
+        // (sprint held, or coming in at a sprint: a sprint all the way in)
+        if (this.input.sprint || (R.sp ?? 0) >= SPEED.sprint * 0.9) R.fast = true;
+        const sp = Math.min(d / dt, R.dash ? SPEED.sprint * COVER_RUN.dashFast : d > 3 || R.fast ? SPEED.sprint : SPEED.run);
+        R.sp = sp;
+        // (a dash between covers: a glance across the open, the way the shots would come from)
+        if (R.dash) {
+          const g = this.c.glanceDir ?? (this.c.glanceDir = new THREE.Vector3());
+          if (this.underFire) g.set(this.threat.at.x - p.x, 0, this.threat.at.z - p.z).normalize(); else g.set(-R.n.x, 0, -R.n.z);
+        }
         const x0 = p.x, z0 = p.z;
         p.x += dx / d * sp * dt; p.z += dz / d * sp * dt;
         this.solids.push(p, false, true);

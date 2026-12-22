@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Solids } from '../src/world/solids.js';
-import { findCover, snapTo, coverSides, tangentOf, COVER } from '../src/player/cover.js';
+import { findCover, snapTo, coverSides, tangentOf, shields, seekCover, COVER } from '../src/player/cover.js';
 
 // A floor, a low wall (1 m) 2 m ahead along +Z, a high wall (2.4 m) 10 m off along +X, and a kerb (0.4 m).
 function map() {
@@ -74,4 +74,23 @@ test('cover: a low wall with something a metre behind it is still a low wall', (
   const s = new Solids(); s.add(g);
   const c = findCover(s, new THREE.Vector3(0, 0, 0.4), 0, 1);
   assert.ok(c && !c.high, `high ${c?.high} top ${c?.top}`);
+});
+
+test('cover: shot at, the wall between the body and the shooter', () => {
+  const lowN = { x: 0, z: -1 };
+  assert.equal(shields(at(0, 1.5), lowN, at(0, 20)), true); // the shooter across the low wall
+  assert.equal(shields(at(0, 1.5), lowN, at(0, -20)), false); // the shooter on the same side
+  assert.equal(shields(at(0, 1.5), lowN, at(20, 1.5)), false); // off along the wall: no shelter
+  // Seeking: across the low wall from a shooter to the north, it's found; from one to the south, nothing near shields.
+  const c = seekCover(S, at(0.5, -1), at(0, 20));
+  assert.ok(c && !c.high && c.safe, 'the low wall');
+  assert.ok(Math.abs(c.spot.z - (1.8 - COVER.gap)) < 0.05);
+  assert.equal(seekCover(S, at(0.5, -1), at(0, -20)), null);
+  // A shooter far to the east: the high wall between, a few metres toward them, is taken; one only 6 m off isn't run at.
+  const h = seekCover(S, at(6, 0), at(40, 0));
+  assert.ok(h && h.high, 'the high wall');
+  assert.equal(seekCover(S, at(6, 0), at(14, 0)), null);
+  // findCover with the threat: the safe one wins over a nearer one that isn't.
+  assert.equal(findCover(S, at(0, 0.4), 0, 1, COVER.reach, at(0, 20)).safe, true);
+  assert.equal(findCover(S, at(0, 0.4), 0, 1, COVER.reach, at(0, -20)).safe, false);
 });
