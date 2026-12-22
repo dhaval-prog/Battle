@@ -18,8 +18,8 @@
 import * as THREE from 'three';
 
 export const COVER = {
-  reach: 1.7, // m: how far in front a wall can be to take cover at it (from a standstill)
-  reachMove: 4.5, // ...when running at it (or looking at it from cover: dash)
+  reach: 3.5, // m: how far in front a wall can be to take cover at it (from a standstill; the suggestion shows this far)
+  reachMove: 7, // ...when running at it (or looking at it from cover: dash)
   dash: 10, // m: from cover, another cover the camera points at this far away: run to it
   probeLow: [0.5, 0.8], // the heights that must meet the wall (a crouched body's hips and chest)
   min: 0.85, // m: lower than this isn't cover (just a step or a kerb)
