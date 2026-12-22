@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Room } from '../src/room.js';
 import { MAX_PLAYERS, GUN, HEAD_MULT, POSTURE, MODES, bodyHit } from '../../src/net/protocol.js';
-import { ANCHORS } from '../../src/net/grapple.js';
 
 // A room on a clock we move by hand.
 function room() {
@@ -354,26 +353,27 @@ test('room: Crimson\'s Arc Shield stops every shot, blast and fall from any side
   assert.equal(b.sh, 0);
 });
 
-test('room + map: on the grappling rope a body swings high and fast; only from a real anchor; others see the rope', () => {
+test('room + map: on the grappling rope a body swings high and fast; only from where a hook can bite; others see it', () => {
   const r = mroom(), p = r.join().player;
-  const A = ANCHORS[0].at, [ax, , az] = A;
   const move = (pos, o) => { r.tick(50); return r.receive(p.id, st(pos, o)).reply[0]; };
   // Without a rope: rising 5 m off the ground is put back.
-  mput(r, p.id, ax, 0, az - 4);
+  mput(r, p.id, 30, 0, 0);
   let back;
-  for (let y = 0.5; y <= 5 && !back; y += 0.5) back = move([ax, y, az - 4]);
+  for (let y = 0.5; y <= 5 && !back; y += 0.5) back = move([30, y, 0]);
   assert.ok(back);
-  // Held on the anchor: the same swing up and fast across (8 m/s) is fine, and goes on a moment after letting go.
-  mput(r, p.id, ax, 0, az - 4);
-  const held = [2, ...A, 0];
-  for (let i = 1; i <= 10; i++) assert.equal(move([ax, i * 0.5, az - 4 + i * 0.4], { rp: held, c: 'rope_hang' }), undefined);
-  assert.deepEqual(r.snapshot().pl[0][18], [2, ...A, 0]);
-  assert.equal(move([ax, 4.6, az + 0.4], { rp: [3, ...A, 0] }), undefined);
-  // A rope "held" on nothing: not taken, and the body held to the ground as usual.
+  // Hooked under the platform (3 m up, x 10..14): the swing up and fast across (8 m/s) is fine, and goes on a
+  // moment after letting go.
+  const A = [12, 2.88, 0.5];
+  mput(r, p.id, 12, 0, 0);
+  assert.equal(move([12, 0, 0], { rp: [2, ...A, 1], c: 'rope_hang' }), undefined);
+  assert.deepEqual(r.snapshot().pl[0][18], [2, ...A, 1]);
+  for (let i = 1; i <= 8; i++) assert.equal(move([12 - i * 0.4, Math.min(4, i * 0.5), i * 0.4], { rp: [2, ...A, 1], c: 'rope_hang' }), undefined);
+  assert.equal(move([8, 1.5, 3.6], { rp: [3, ...A, 1] }), undefined);
+  // A rope "held" on thin air: not taken, and the body held to the ground as usual.
   const q = r.join().player;
-  mput(r, q.id, ax + 30, 0, az);
+  mput(r, q.id, 40, 0, 0);
   let fixed;
-  for (let y = 0.5; y <= 5 && !fixed; y += 0.5) { r.tick(50); fixed = r.receive(q.id, st([ax + 30, y, az], { rp: [2, ax + 30, 12, az, 0] })).reply[0]; }
+  for (let y = 0.5; y <= 5 && !fixed; y += 0.5) { r.tick(50); fixed = r.receive(q.id, st([40, y, 0], { rp: [2, 40, 9, 2, 1] })).reply[0]; }
   assert.ok(fixed);
   assert.equal(r.snapshot().pl.find(([id]) => id === q.id)[18], null);
 });

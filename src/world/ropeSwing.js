@@ -1,34 +1,37 @@
 // The grappling rope (player/controller.js startGrapple, 'rope' moves; net/grapple.js the anchors and limits).
 //
-// AnchorFrame: a timber A-frame, its beam across the way the swing goes, a steel ring bolted under the beam's
-// middle: what the rope's hook catches on. Its legs stop a body (solid).
+// HookLauncher: the grappling hook launcher held in the right hand: it shoots the hook out to where it aims.
 //
-// GrappleRope: one player's rope, thrown from the right hand to an anchor and back. A chain of points (verlet:
+// GrappleRope: one player's rope, shot from the launcher to whatever the hook bit (or at nothing) and back. A chain of points (verlet:
 // each kept its share of the rope's length from the next, pulled down, a little drag), its two ends pinned as
 // the rope is used:
-//   fly   the hook flies from the hand to where it was thrown along a shallow arc, the rope paying out behind it;
-//   held  hooked on: from the ring to the hands, taut (a twang along it as it bites, dying away);
-//   loose let go: hanging from the ring, the free end swinging and falling (missed: the hook falls too);
+//   fly   the hook flies from the launcher's muzzle to where it was shot, nearly straight, the rope paying out;
+//   held  hooked on: from where it bit to the hands, taut (a twang along it as it bites, dying away);
+//   loose let go: hanging from the hook, the free end swinging and falling (missed: the hook falls too);
 //   reel  the hook pulled back to the hand, the rope coming in after it; then put away (off).
 // Drawn as a tube round the points (a braided texture along it), its vertices rewritten in place each frame: no
 // new geometry, nothing made per frame. A small steel hook at the tip, and a puff of dust where it bites.
 //
-// swingStep: the swing itself, a pendulum (the hands kept the rope's length from the ring).
+// swingStep: the swing itself, a pendulum (the hands kept the rope's length from the anchor).
 import * as THREE from 'three';
 
 const _d = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _n = new THREE.Vector3(), _bn = new THREE.Vector3();
 
-// One step of a pendulum: pos (the bob) kept R from pivot, vel its velocity, force (m/s², besides gravity) pushing
-// it, damp the drag (/s). Both vectors changed in place.
+// One step of a pendulum on a rope: pos (the bob) held no further than R from pivot (a rope pulls, it never
+// pushes: nearer than R, as when thrown up over the pivot or bounced off a wall, it's slack and the bob falls
+// free till it's taut again), vel its velocity, force (m/s², besides gravity) pushing it, damp the drag (/s). Both
+// vectors changed in place.
 export function swingStep(pos, vel, pivot, R, force, damp, dt, g = 9.8) {
   vel.x += force.x * dt; vel.y += (force.y - g) * dt; vel.z += force.z * dt;
   vel.multiplyScalar(Math.exp(-damp * dt));
   pos.addScaledVector(vel, dt);
   _d.subVectors(pos, pivot);
   const l = _d.length() || 1;
+  if (l < R) return pos; // (slack)
   _d.multiplyScalar(1 / l);
   pos.copy(pivot).addScaledVector(_d, R);
-  vel.addScaledVector(_d, -vel.dot(_d)); // (along the rope: none)
+  const out = vel.dot(_d);
+  if (out > 0) vel.addScaledVector(_d, -out); // (taut: none of it going on out along the rope)
   return pos;
 }
 
@@ -38,68 +41,81 @@ export function swingAngle(pos, pivot) {
   return Math.acos(Math.max(-1, Math.min(1, -_d.y / (_d.length() || 1))));
 }
 
-// ---- the anchor frame ------------------------------------------------------------------------------------------
-
-// span: from the ring to each A-frame (along the beam); splay: each A-frame's legs apart at the foot, half (along
-// the swing); over: the beam this far over the ring.
-export const FRAME = { span: 3.6, splay: 2.3, over: 0.42 };
-const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 0.85 });
-const woodDark = new THREE.MeshStandardMaterial({ color: 0x5e3b22, roughness: 0.9 });
+// ---- the launcher ----------------------------------------------------------------------------------------------
 const steel = new THREE.MeshStandardMaterial({ color: 0x8e959c, roughness: 0.35, metalness: 0.8 });
-const lashMat = new THREE.MeshStandardMaterial({ color: 0xb08a55, roughness: 0.95 });
+const gunmetal = new THREE.MeshStandardMaterial({ color: 0x2f3438, roughness: 0.5, metalness: 0.6 });
+const orange = new THREE.MeshStandardMaterial({ color: 0xd8742a, roughness: 0.55, metalness: 0.1 });
+const gripMat = new THREE.MeshStandardMaterial({ color: 0x1c1d1f, roughness: 0.9 });
 
-export class AnchorFrame {
-  // at: the ring (Vector3); dir: the way the swing goes (level); floor(x, z): the ground's height there.
-  constructor(scene, { at, dir, floor = () => 0 }) {
-    this.at = at.clone(); this.dir = new THREE.Vector3(dir.x, 0, dir.z).normalize();
-    this.group = new THREE.Group(); this.group.name = 'grapple_anchor';
-    this.solid = new THREE.Group(); this.solid.name = 'grapple_anchor_frame'; // (the legs: what stops a body)
-    this.group.add(this.solid);
-    scene.add(this.group);
-    const S = FRAME, side = new THREE.Vector3(-this.dir.z, 0, this.dir.x), top = at.y + S.over;
-    const up = new THREE.Vector3(0, 1, 0);
-    const beam = (a, b, r, mat, solid = false) => {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.08, a.distanceTo(b), 8), mat);
-      m.position.copy(a).add(b).multiplyScalar(0.5);
-      m.quaternion.setFromUnitVectors(up, _d.subVectors(b, a).normalize());
-      m.castShadow = true; m.receiveShadow = true;
-      (solid ? this.solid : this.group).add(m);
-      return m;
-    };
-    beam(at.clone().addScaledVector(side, S.span + 0.5).setY(top), at.clone().addScaledVector(side, -S.span - 0.5).setY(top), 0.2, wood);
-    for (const sd of [1, -1]) {
-      const head = at.clone().addScaledVector(side, sd * S.span).setY(top);
-      const feet = [1, -1].map((f) => { const v = head.clone().addScaledVector(this.dir, f * S.splay); v.y = floor(v.x, v.z) - 0.3; return v; });
-      for (const f of feet) beam(f, head, 0.17, wood, true);
-      const mid = feet.map((f) => f.clone().lerp(head, 0.42));
-      beam(mid[0], mid[1], 0.1, woodDark);
-      // (a brace from each A-frame's head in along the beam: it doesn't rack)
-      beam(head.clone().setY(top - 1.3), head.clone().addScaledVector(side, -sd * 1.3).setY(top - 0.05), 0.07, woodDark);
-    }
-    // The ring: a steel eye on a shank through a plate under the beam, lashed on with rope, hanging open along
-    // the swing (what the hook bites into).
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.32), steel);
-    plate.position.set(at.x, top - 0.22, at.z); plate.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.dir);
-    const eye = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.03, 8, 18), steel);
-    eye.position.set(at.x, at.y + 0.08, at.z); eye.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), side);
-    const sh = top - 0.22 - (at.y + 0.2);
-    const shank = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, Math.max(0.05, sh), 6), steel);
-    shank.position.set(at.x, at.y + 0.2 + sh / 2, at.z);
-    const lash = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.06, 6, 14), lashMat);
-    lash.position.set(at.x, top, at.z); lash.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), side);
-    for (const m of [plate, eye, shank, lash]) { m.castShadow = true; this.group.add(m); }
-    this.ring = eye;
+// A small steel hook: a shank with three curved tines, an eye at its foot where the rope's tied on (pointing +y).
+function makeHook(s = 1) {
+  const g = new THREE.Group();
+  const shank = new THREE.Mesh(new THREE.CylinderGeometry(0.018 * s, 0.022 * s, 0.2 * s, 6), steel); shank.position.y = 0.1 * s;
+  const eye = new THREE.Mesh(new THREE.TorusGeometry(0.03 * s, 0.01 * s, 5, 10), steel); eye.position.y = -0.01 * s;
+  g.add(shank, eye);
+  for (let k = 0; k < 3; k++) {
+    const a = k * Math.PI * 2 / 3, tine = new THREE.Mesh(new THREE.TorusGeometry(0.06 * s, 0.012 * s, 5, 8, Math.PI * 0.9), steel);
+    tine.position.set(Math.cos(a) * 0.06 * s, 0.2 * s, Math.sin(a) * 0.06 * s);
+    tine.rotation.set(0, -a, Math.PI);
+    g.add(tine);
   }
+  for (const m of g.children) m.castShadow = true;
+  return g;
 }
 
-// ---- the rope -------------------------------------------------------------------------------------------------
+// LAUNCHER: how it sits in the hand: the grip this far (m) under and behind the barrel's line; the muzzle this far
+// ahead of the hand; `kick`: how far it jumps back firing (m), easing back at `settle` /s.
+export const LAUNCHER = { drop: 0.07, back: 0.04, muzzle: 0.36, kick: 0.07, settle: 9 };
+
+// The grappling hook launcher: a stubby pistol-gripped launcher (an orange body, a short barrel, a drum of rope
+// on its side), the hook sitting in its muzzle till it's fired. Held in the right hand while the rope's out:
+// placed each frame at the hand, pointing where it aims (at the anchor; up the rope while swinging). Its barrel
+// along +z; the hand holds its grip (the group's origin).
+export class HookLauncher {
+  constructor(scene) {
+    const g = this.group = new THREE.Group(); g.name = 'hook_launcher';
+    const L = LAUNCHER, y = L.drop, z = -L.back;
+    const add = (geo, mat, x, yy, zz, rx = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, yy, zz); m.rotation.x = rx; m.castShadow = true; g.add(m); return m; };
+    add(new THREE.BoxGeometry(0.035, 0.11, 0.045), gripMat, 0, 0, 0, -0.25); // (the grip, in the hand)
+    add(new THREE.BoxGeometry(0.055, 0.065, 0.2), orange, 0, y, z + 0.08); // the body
+    add(new THREE.CylinderGeometry(0.024, 0.026, 0.17, 10), gunmetal, 0, y + 0.005, z + 0.25, Math.PI / 2); // the barrel
+    add(new THREE.TorusGeometry(0.028, 0.007, 6, 12), gunmetal, 0, y + 0.005, z + 0.335); // its muzzle ring
+    add(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 14), gunmetal, -0.045, y - 0.005, z + 0.06).rotation.z = Math.PI / 2; // the rope drum
+    add(new THREE.BoxGeometry(0.012, 0.03, 0.03), gunmetal, 0, y - 0.045, z + 0.06); // trigger guard
+    this.head = makeHook(0.55); this.head.rotation.x = Math.PI / 2; this.head.position.set(0, y + 0.005, z + 0.34); // (the hook in the muzzle)
+    g.add(this.head);
+    g.visible = false;
+    this.kick = 0;
+    this.muzzleLocal = new THREE.Vector3(0, y + 0.005, z + 0.38);
+    scene.add(g);
+  }
+
+  // Each frame: in the hand (`hand`, world) pointing along `dir` (world, unit), the hook in it while `loaded`.
+  place(hand, dir, loaded, dt) {
+    const g = this.group;
+    this.kick = Math.max(0, this.kick - dt * LAUNCHER.settle * this.kick - dt * 0.2);
+    g.position.copy(hand);
+    _d.copy(dir);
+    g.quaternion.setFromUnitVectors(_z, _d);
+    g.position.addScaledVector(_d, -this.kick * LAUNCHER.kick);
+    this.head.visible = loaded;
+    g.updateMatrixWorld(true);
+  }
+
+  fire() { this.kick = 1; }
+  muzzle(out) { return out.copy(this.muzzleLocal).applyMatrix4(this.group.matrixWorld); }
+  show(on) { this.group.visible = on; }
+  dispose() { this.group.removeFromParent(); }
+}
+const _z = new THREE.Vector3(0, 0, 1);
 
 // N: points along it; radius (m); braid: the texture's repeat along it (m); iters: the length kept, passes a step;
-// drag (/s); fly: the hook's speed (m/s), arc: its path bowed up (of the distance); twang: how far (m) the middle
+// drag (/s); fly: the hook's speed out of the launcher (m/s), arc: its path bowed up (of the distance: nearly
+// straight); twang: how far (m) the middle
 // jumps sideways as the hook bites (dying away with the drag); hang: how long (s) a let-go rope hangs from the ring
 // before it's pulled back; reel: the hook coming back (m/s); slack: the rope paid out in flight, more than the
 // hand to the hook; puff: the dust where it bites (s).
-export const ROPE_LOOK = { N: 18, radius: 0.026, sides: 6, braid: 0.11, iters: 6, drag: 1.2, fly: 30, arc: 0.12, twang: 0.22, hang: 0.6, reel: 26, slack: 1.12, puff: 0.45 };
+export const ROPE_LOOK = { N: 18, radius: 0.026, sides: 6, braid: 0.11, iters: 6, drag: 1.2, fly: 60, arc: 0.015, twang: 0.22, hang: 0.6, reel: 26, slack: 1.12, puff: 0.45 };
 
 let braidTex = null;
 function braid() {
@@ -143,17 +159,7 @@ export class GrappleRope {
     this.tube = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, map: braid(), roughness: 0.95 }));
     this.tube.name = 'grapple_rope'; this.tube.castShadow = true; this.tube.frustumCulled = false; this.tube.visible = false;
     // The hook: a steel shank with three curved tines, an eye at its foot where the rope's tied on.
-    this.hook = new THREE.Group(); this.hook.name = 'grapple_hook';
-    const shank = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.2, 6), steel); shank.position.y = 0.1;
-    const eye = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.01, 5, 10), steel); eye.position.y = -0.01;
-    this.hook.add(shank, eye);
-    for (let k = 0; k < 3; k++) {
-      const a = k * Math.PI * 2 / 3, tine = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.012, 5, 8, Math.PI * 0.9), steel);
-      tine.position.set(Math.cos(a) * 0.06, 0.2, Math.sin(a) * 0.06);
-      tine.rotation.set(0, -a, Math.PI);
-      this.hook.add(tine);
-    }
-    for (const m of this.hook.children) m.castShadow = true;
+    this.hook = makeHook(); this.hook.name = 'grapple_hook';
     this.hook.visible = false;
     // The puff: a soft ball of dust, growing and fading.
     this.puff = new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 8), new THREE.MeshBasicMaterial({ color: 0xcdb48e, transparent: true, opacity: 0, depthWrite: false }));

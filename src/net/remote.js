@@ -14,14 +14,14 @@ import { createWearer } from '../world/gearDrops.js';
 import { DROP } from '../world/skydrop.js';
 import { DODGE } from '../player/controller.js';
 import { ROLL_CLIP as ROLL_ANIM, LAND_ROLL, rollClipTime } from '../player/roll.js';
-import { GrappleRope } from '../world/ropeSwing.js';
+import { GrappleRope, HookLauncher } from '../world/ropeSwing.js';
 import { ROPE_NET } from './grapple.js';
 
 // Their grappling rope (rp: net/grapple.js): drawn from their hand to where they threw it, their body hanging from
 // it the way their own game hangs it (Character._ropePose, from how they move); further than ROPE_FAR m away
 // it's worked out more roughly, past ROPE_HIDE not at all.
 const ROPE_FAR = 40, ROPE_HIDE = 90;
-const _rh = new THREE.Vector3();
+const _rh = new THREE.Vector3(), _rh2 = new THREE.Vector3(), _rh3 = new THREE.Vector3();
 
 const ROLL_CLIP = /^roll_(stand|crouch|prone|land|mantle)_([fblr])$/; // a roll, sent as its kind and way (main.js updateOnline)
 
@@ -152,13 +152,24 @@ export class RemotePlayer {
   _ropeUpdate(dt) {
     const s = this.state, rp = this.alive && s ? s.rp : null, r = this.c.root.position;
     if (!rp && !this.rope) return;
-    if (!this.rope) { if (!r || !this.c.root.parent) return; this.rope = new GrappleRope(this.c.root.parent); }
+    if (!this.rope) { if (!r || !this.c.root.parent) return; this.rope = new GrappleRope(this.c.root.parent); this.launcher = new HookLauncher(this.c.root.parent); }
     const rope = this.rope, cam = this.viewFrom;
     const far = cam ? cam.distanceTo(r) : 0;
     rope.far = far > ROPE_FAR;
     const held = rp && rp[0] === ROPE_NET.held;
-    const hand = held ? _rh.set(r.x, r.y + 2.05, r.z) : this.c.bones.RightHand ? this.c.bones.RightHand.getWorldPosition(_rh) : _rh.set(r.x, r.y + 1.5, r.z);
-    rope.net(rp ? rp[0] : 0, rp ? [rp[1], rp[2], rp[3]] : null, !!rp && rp[4] >= 0, hand);
+    // Their launcher in the right hand while the rope's out, pointing at where the hook is (aiming as it flies).
+    const L = this.launcher, show = (!!rp || rope.busy) && far <= ROPE_HIDE;
+    L.show(show);
+    this.c.ropeAim = rp && rp[0] === ROPE_NET.fly ? 1 : 0;
+    this.c.ropeLook = rp && rp[0] !== ROPE_NET.held ? (this._ropeTip ?? (this._ropeTip = new THREE.Vector3())).set(rp[1], rp[2], rp[3]) : null;
+    if (show) {
+      const rh = this.c.bones.RightHand ? this.c.bones.RightHand.getWorldPosition(_rh2) : _rh2.set(r.x, r.y + 1.5, r.z);
+      const to = rp ? _rh3.set(rp[1], rp[2], rp[3]) : rope.tip;
+      L.place(rh, _rh3.subVectors(to, rh).normalize(), !rope.busy, dt);
+    }
+    if (rp && rp[0] === ROPE_NET.fly && rope.state !== 'fly') L.fire();
+    const hand = held ? _rh.set(r.x, r.y + 2.05, r.z) : show ? L.muzzle(_rh) : this.c.bones.RightHand ? this.c.bones.RightHand.getWorldPosition(_rh) : _rh.set(r.x, r.y + 1.5, r.z);
+    rope.net(rp ? rp[0] : 0, rp ? [rp[1], rp[2], rp[3]] : null, !!rp && rp[4] > 0, hand);
     if (far > ROPE_HIDE) { rope.tube.visible = false; rope.hook.visible = false; }
     else if (rope.busy) { rope.tube.visible = true; rope.hook.visible = true; rope.update(dt, hand); }
     // Hanging from it: their body along the rope, its legs and arms as the swing goes (their speed from how they
@@ -199,7 +210,7 @@ export class RemotePlayer {
 
   dispose(scene) {
     this.gone = true;
-    this.rope?.dispose();
+    this.rope?.dispose(); this.launcher?.dispose();
     scene.remove(this.c.root);
     if (this.plane) this.plane.removeFromParent();
     this.tag.material.map.dispose(); this.tag.material.dispose();

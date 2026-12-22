@@ -3179,6 +3179,28 @@ export class Character {
       rotateWorld(B.Head, _q2);
       if (B.Spine2) rotateWorld(B.Spine2, _q3.identity().slerp(q, w * k * 0.4));
     }
+    // Aiming the grappling hook launcher (ropeAim: 1 while aiming and the hook flies): the right arm straight out at
+    // the anchor (the launcher in the hand along it, controller.js), the left hand under it steadying it; firing
+    // (ropeRecoil, dying away) kicks the hand back and up, the elbow giving.
+    this._ropeAimW = damp(this._ropeAimW ?? 0, this.ropeAim ? 1 : 0, this.ropeAim ? 14 : 6, dt);
+    if (this.ropeRecoil > 0) this.ropeRecoil = Math.max(0, this.ropeRecoil - dt * 4);
+    const aw = smooth(0, 1, this._ropeAimW);
+    if (aw > 0.01 && this._ropeLookAt && B.RightArm) {
+      this.model.updateMatrixWorld(true);
+      const sh = B.RightArm.getWorldPosition(_cl.sh), dir = _cl.n.subVectors(this._ropeLookAt, sh).normalize();
+      const r = this.ropeRecoil ?? 0, kick = Math.sin(Math.PI * Math.min(1, (1 - r) * 1.6)) * r;
+      const t = _cl.t.copy(sh).addScaledVector(dir, 0.56 - kick * 0.1);
+      t.y += kick * 0.06;
+      const pole = _cl.pole.set(0, -1, 0).addScaledVector(right, 0.6).normalize();
+      this._armIK(B.RightArm, B.RightForeArm, B.RightHand, t, pole, aw, CLIMB_REACH, CLIMB_FOLD);
+      this._curlHand('Right', 0.9, aw);
+      // (the left hand under the right wrist)
+      t.addScaledVector(dir, -0.07).addScaledVector(right, -0.04); t.y -= 0.06;
+      const lp = _cl.pole.set(0, -1, 0).addScaledVector(right, -0.7).normalize();
+      this._armIK(B.LeftArm, B.LeftForeArm, B.LeftHand, t, lp, aw * 0.85, CLIMB_REACH, CLIMB_FOLD);
+      this._curlHand('Left', 0.7, aw * 0.85);
+      if (B.Spine2 && kick > 0.01) rotateWorld(B.Spine2, _q1.setFromAxisAngle(right, -kick * 0.08));
+    }
     const reach = smooth(0, 1, this.ropeReach ?? 0);
     if (reach > 0.01 && this._ropeLookAt) {
       this.model.updateMatrixWorld(true);

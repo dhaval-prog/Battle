@@ -20,7 +20,7 @@
 import { findHole, BLAST } from '../../src/world/blastHole.js';
 import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook, SHIELD } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
-import { ANCHORS, GRAPPLE, anchorAt, onRope } from '../../src/net/grapple.js';
+import { GRAPPLE, onRope } from '../../src/net/grapple.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
 const HISTORY_MS = 1000; // positions kept for looking back
@@ -155,19 +155,35 @@ export class Room {
     return out;
   }
 
+  // Could a grappling hook have bitten at `tip` (a body at pos)? With no map, anywhere; with it, the line from the
+  // chest toward it meets a face (any solid) within GRAPPLE.bite of it, and it's high enough over the feet.
+  _bites(pos, tip) {
+    if (tip[1] < pos[1] + 1) return false;
+    const M = this.map;
+    if (!M) return true;
+    const from = [pos[0], pos[1] + 1.45, pos[2]], dx = tip[0] - from[0], dy = tip[1] - from[1], dz = tip[2] - from[2];
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.5) return true;
+    const t = M.firstHit(from, [dx / len, dy / len, dz / len], len + GRAPPLE.bite);
+    return t < Infinity && Math.abs(t - len) <= GRAPPLE.bite;
+  }
+
   _state(p, m, out) {
     if (!isVec(m.p)) return;
     const now = this.now();
-    // The grappling rope (net/grapple.js): [phase, x, y, z, anchor]. Held (phase 2) only on an anchor, with the body
-    // where hanging from it could put it: then (and for a moment after letting go: in flight off the swing) the body
-    // goes faster and higher off the ground than on foot.
+    // The grappling rope (net/grapple.js): [phase, x, y, z, bit]. Held (phase 2) only where its hook can be: a new anchor
+    // only with the map's face there (the line from the body's chest to it stopped within GRAPPLE.bite of it), and
+    // the body where hanging from it could put it: then (and for a moment after letting go: in flight off the
+    // swing) the body goes faster and higher off the ground than on foot.
     p.rp = null;
-    if (Array.isArray(m.rp) && m.rp.length === 5 && [1, 2, 3, 4].includes(m.rp[0]) && isVec(m.rp.slice(1, 4))) {
-      const tip = m.rp.slice(1, 4).map(Number), ai = anchorAt(tip);
-      if (m.rp[0] === 2) {
-        if (p.alive && ai >= 0 && onRope(m.p.map(Number), ai)) { p.rp = [2, ...ANCHORS[ai].at, ai]; p.ropeT = now; }
-      } else if (Math.hypot(tip[0] - m.p[0], tip[1] - m.p[1], tip[2] - m.p[2]) <= GRAPPLE.far) p.rp = [m.rp[0], ...tip.map(r2), ai];
+    if (Array.isArray(m.rp) && m.rp.length >= 4 && [1, 2, 3, 4].includes(m.rp[0]) && isVec(m.rp.slice(1, 4))) {
+      const tip = m.rp.slice(1, 4).map(Number), pos = m.p.map(Number);
+      if (!onRope(pos, tip)) { /* (too far: not drawn, not taken) */ } else if (m.rp[0] === 2) {
+        const same = p.anchor && Math.hypot(tip[0] - p.anchor[0], tip[1] - p.anchor[1], tip[2] - p.anchor[2]) < 0.05;
+        if (p.alive && (same || this._bites(pos, tip))) { p.anchor = tip; p.rp = [2, ...tip.map(r2), 1]; p.ropeT = now; }
+      } else p.rp = [m.rp[0], ...tip.map(r2), m.rp[4] ? 1 : 0];
     }
+    if (!p.rp || p.rp[0] !== 2) p.anchor = null;
     const swing = !!p.ropeT && now - p.ropeT < GRAPPLE.air * 1000;
     // Coming in by plane: in the plane (sky 1) only within the drop's time; falling from it (sky 2) until down, however
     // long that takes on a slow device, but only ever down (no higher than the lowest it's been, give or take).

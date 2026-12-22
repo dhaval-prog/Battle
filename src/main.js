@@ -26,8 +26,7 @@ import { decorateRoom } from './world/decor.js';
 import { Footprints } from './fx/footprints.js';
 import { Flag } from './world/flag.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
-import { AnchorFrame, GrappleRope } from './world/ropeSwing.js';
-import { ANCHORS } from './net/grapple.js';
+import { GrappleRope, HookLauncher } from './world/ropeSwing.js';
 import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
@@ -648,10 +647,6 @@ const ASCENDERS = [
   { foot: [1.872, -0.95], dir: [1, 0], deck: 0.555, edge: 0.075, exit: 0.1 }, // the TV unit, in front of the TV
 ];
 const ascenders = [];
-// The grappling rope's anchors (net/grapple.js ANCHORS: a timber A-frame with a steel ring under its beam,
-// world/ropeSwing.js AnchorFrame), built with the room; the rings for the controller (ctl.anchors).
-const anchorFrames = [];
-const anchorAts = ANCHORS.map((a) => new THREE.Vector3(...a.at));
 // The furniture standing on the room's floor (the two sofas, the TV unit with the TV): one box each on the
 // floor, in game metres, from the model once it's loaded. Loot, the soldiers' homes and where they come down
 // keep clear of them (roomFree), so nothing ends up inside a sofa.
@@ -1170,14 +1165,6 @@ function loadWorld() {
       solids.ascents.push({ stand: foot, y0: foot.y, top: deck + 0.2, exit });
     }
     if (ctl) ctl.ascenders = ascenders;
-    for (const a of ANCHORS) {
-      const nb = scene.children.length;
-      const frame = new AnchorFrame(scene, { at: new THREE.Vector3(...a.at), dir: { x: a.dir[0], z: a.dir[1] }, floor: (x, z) => solids.ground(x, z, 2) });
-      for (const c of scene.children.slice(nb)) toonify(c);
-      solids.add(frame.solid);
-      anchorFrames.push(frame);
-    }
-    if (ctl) ctl.anchors = anchorAts;
     // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
     decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale });
     for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
@@ -1401,8 +1388,10 @@ function loadGame() {
     else play('rollSlap', { volume: 0.3, rate: rand(1.1, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 });
   };
   ctl.ascenders = ascenders; // (filled once the room is in)
-  ctl.anchors = anchorFrames.length ? anchorAts : [];
   ctl.rope = new GrappleRope(scene);
+  ctl.launcher = new HookLauncher(scene); // (the grappling hook launcher: in the hand while the rope's out)
+  for (const m of ctl.launcher.group.children) toonify(m);
+  ctl.aim = { get from() { return rayFrom; }, get dir() { return aimRay; } }; // (the crosshair's line, kept up to date by the camera: the hook goes there)
   // The rope's sounds, the camera's nod as it bites, its hint.
   ctl.onRope = (what, at) => {
     const pos = at ?? hero.root.position;
@@ -1987,6 +1976,7 @@ function keyLabels() {
   if (pk) pk.textContent = keyLabel('pickup');
   const h = document.getElementById('keysHint');
   if (h) h.textContent = `${keyLabel('help')} controls · ${keyLabel('score')} scores · Esc pause`;
+  for (const k of document.querySelectorAll('kbd[data-key]')) k.textContent = keyLabel(k.dataset.key);
 }
 keyLabels();
 document.getElementById('keysEdit')?.addEventListener('click', () => openKeysEditor({ onClose: keyLabels }));
@@ -3460,8 +3450,8 @@ const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 5, lean: 0.022, leanMax: 0.05,
 let sprintCam = 0, sprintLean = 0, lastYaw = 0;
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 // The grappling rope: the camera further back on it (back, m), wider the faster it swings (fov, degrees at about
-// 9 m/s), and while throwing turned round a little toward the anchor and up to it (turn /s, of the way: look).
-const ROPE_CAM = { back: 1.3, fov: 12, turn: 3, look: 0.45 };
+// 9 m/s).
+const ROPE_CAM = { back: 1.3, fov: 12 };
 const ropeCam = { k: 0, fov: 0, bite: 0 };
 const DODGE_CAM = { back: 1.5, up: -0.75 }; // m (down: the body is low, so the view looks lower to keep it in the middle)
 const skyBtn = document.getElementById('skyBtn');
@@ -4183,24 +4173,32 @@ coordsEl.addEventListener('touchstart', copyCoords, { passive: false });
 // high cover the camera looks over the shoulder on the side the body last moved along it (round its edge), back as it
 // was on leaving.
 const COVER_UI = { every: 0.12, along: 0.35 }; // (along: the camera's right this much along the wall's normal to pick a shoulder)
-const coverUi = { t: 0, ahead: null, anchor: null, text: '', btn: document.querySelector('[data-act="cover"]'), gbtn: document.querySelector('[data-act="grapple"]'), hint: document.getElementById('coverHint'), ring: null, shoulder: null };
+// The HUD's rope button on a desktop: a click fires the grappling hook (and takes the mouse back for looking).
+document.getElementById('ropeHud')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!ctl || mode !== 'play' || paused) return;
+  ctl.input.grapple = true;
+  if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {});
+});
+const coverUi = { t: 0, ahead: null, anchor: null, text: '', btn: document.querySelector('[data-act="cover"]'), gbtns: document.querySelectorAll('[data-act="grapple"]'), hint: document.getElementById('coverHint'), ring: null, shoulder: null };
 function updateCoverUi(dt) {
   const C = ctl.cover;
   const onRope = ctl.move?.kind === 'rope';
   if ((coverUi.t -= dt) <= 0) {
     coverUi.t = COVER_UI.every; coverUi.ahead = ctl.dead || ctl.sky ? null : ctl.coverAhead(yaw + Math.PI);
     // (the grappling rope's anchor in reach, if it could be thrown now)
-    coverUi.anchor = ctl.dead || ctl.sky || ctl.move || ctl.grappleState || ctl.rope?.busy || ctl.prone || !ctl.anchors.length ? null : ctl.grappleTarget(yaw + Math.PI);
+    coverUi.anchor = ctl.dead || ctl.sky || ctl.move || ctl.grappleState || ctl.rope?.busy || ctl.prone ? null : ctl.grappleTarget(yaw + Math.PI);
   }
   const inCover = !!C && !C.run, ahead = coverUi.ahead;
   let text = ctl.dead || ctl.sky ? '' : !C ? (ahead ? 'Take cover' : '') : C.run ? '' : ahead ? 'Run to cover' : 'Leave cover', key = 'cover';
-  if (!text && !ctl.dead && (onRope || coverUi.anchor)) { text = onRope ? 'Let go' : 'Grapple rope'; key = 'grapple'; }
+  if (!text && !ctl.dead && (onRope || coverUi.anchor)) { text = onRope ? 'Let go' : 'Fire grappling hook'; key = 'grapple'; }
   if (text !== coverUi.text) {
     coverUi.text = text;
     if (coverUi.hint) { coverUi.hint.innerHTML = text ? `<kbd>${keyLabel(key)}</kbd>${text}` : ''; coverUi.hint.classList.toggle('hidden', !text); }
   }
-  coverUi.gbtn?.classList.toggle('dim', !onRope && !coverUi.anchor);
-  coverUi.gbtn?.classList.toggle('on', onRope);
+  for (const b of coverUi.gbtns) { b.classList.toggle('dim', !onRope && !coverUi.anchor); b.classList.toggle('on', onRope); }
+  // (the crosshair goes orange with a ring round it where the hook would bite)
+  document.body.classList.toggle('hookable', !!coverUi.anchor && !onRope);
   coverUi.btn?.classList.toggle('dim', !inCover && !ahead);
   coverUi.btn?.classList.toggle('on', !!C);
   // The ring where a dash would go.
@@ -5208,13 +5206,6 @@ function tick(dt, render = true) {
       yaw += wrapAngle(hm.dir ? Math.atan2(hm.dir.x, hm.dir.z) - Math.PI - yaw : 0) * e;
       pitch += (HANG_CAM.pitch - pitch) * e * 0.6;
     }
-    // Throwing the grappling rope at an anchor: the camera comes round toward it and up, to see it bite.
-    const gs = ctl?.grappleState;
-    if (gs?.hit && gs.phase !== 'set') {
-      const p = hero.root.position, e = 1 - Math.exp(-ROPE_CAM.turn * dt), flat = Math.hypot(gs.at.x - p.x, gs.at.z - p.z);
-      yaw += wrapAngle(Math.atan2(gs.at.x - p.x, gs.at.z - p.z) - Math.PI - yaw) * e * 0.5;
-      pitch += (-Math.atan2(gs.at.y - p.y - 1.6, Math.max(1, flat)) * ROPE_CAM.look - pitch) * e * 0.6;
-    }
     skyDrop.update(dt, effects);
     // The room's ceiling (not in the menu's view from above).
     const ceil = mode === 'play';
@@ -5296,4 +5287,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { loader, arcShield, toggleShield, blast, shieldPush, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, anchorFrames, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { loader, arcShield, toggleShield, blast, shieldPush, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

@@ -36,3 +36,20 @@ test('rope swing: drag takes the swing down, a push along it builds it up', () =
   assert.ok(swing(0, 0.1) < 0.4 * 0.6);
   assert.ok(swing(2, 0.04) > 0.8);
 });
+
+test('rope swing: a rope only pulls: nearer the pivot than its length the bob falls free till it is taut', () => {
+  const pivot = new THREE.Vector3(0, 12, 0), R = 5, dt = 1 / 120, zero = new THREE.Vector3();
+  // (thrown up level with the pivot, inward: it goes slack, rises no higher than a free throw, and comes taut again)
+  const pos = new THREE.Vector3(4, 12, 0), vel = new THREE.Vector3(-1, 4, 0);
+  let top = 0, slack = false;
+  for (let i = 0; i < 240; i++) {
+    swingStep(pos, vel, pivot, R, zero, 0, dt);
+    const l = pos.distanceTo(pivot);
+    assert.ok(l <= R + 1e-9);
+    if (l < R - 0.05) slack = true;
+    top = Math.max(top, pos.y);
+  }
+  assert.ok(slack, 'went slack');
+  assert.ok(top <= 12 + 16 / (2 * 9.8) + 0.05, `top ${top}`);
+  assert.ok(Math.abs(pos.distanceTo(pivot) - R) < 1e-6, 'taut again');
+});

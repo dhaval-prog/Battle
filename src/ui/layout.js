@@ -21,7 +21,7 @@ const DEFAULTS = {
   jump: { r: 146, b: 123, d: 62 },
   dodge: { r: 228, b: 82, d: 56 }, // tap: roll the way the stick points
   cover: { r: 236, b: 160, d: 50 }, // tap: take cover at the wall ahead, again to run to the next or leave (dim: none near)
-  grapple: { r: 182, b: 206, d: 50 }, // tap: throw the grappling rope at the anchor in reach, again to let go (dim: none in reach)
+  grapple: { r: 182, b: 206, d: 50 }, // tap: fire the grappling hook where the crosshair is, again to let go (dim: nothing there it can bite)
   reload: { r: 242, b: -5, d: 36 },
   grenade: { r: 222, b: 160, d: 52, h: true }, // hold to aim, let go to throw
   heal: { r: 70, b: 250, d: 48, h: true },
@@ -41,7 +41,7 @@ const DEFAULTS = {
   map: { r: 112, t: 46, d: 104, hud: true },
   hp: { l: 137, t: 22, d: 56, w: 254, hud: true },
 };
-const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll', cover: 'Cover', grapple: 'Grapple rope', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Med inject', peekL: 'Peek left', peekR: 'Peek right', peek: 'Peek', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun', match: 'Match info', map: 'Minimap', hp: 'Health' };
+const LABEL = { fire: 'Fire', fireL: 'Left fire', aim: 'Aim', jump: 'Jump', dodge: 'Roll', cover: 'Cover', grapple: 'Grappling hook', crouch: 'Crouch', reload: 'Reload', grenade: 'Grenade', heal: 'Med inject', peekL: 'Peek left', peekR: 'Peek right', peek: 'Peek', sight: 'Sight', shoulder: 'Switch shoulder', eye: 'Free look', swap: 'Change gun', match: 'Match info', map: 'Minimap', hp: 'Health' };
 
 // Starting points for the editor. Buttons not listed stay where the default puts them.
 export const PRESETS = {

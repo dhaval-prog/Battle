@@ -1,22 +1,34 @@
-// The grappling rope: the shared anchor checks (net/grapple.js) and the rope's life from throw to put away
-// (world/ropeSwing.js GrappleRope).
+// The grappling rope: the shared reach check (net/grapple.js), the launcher, and the rope's life from shot to put
+// away (world/ropeSwing.js GrappleRope).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ANCHORS, GRAPPLE, anchorAt, onRope } from '../src/net/grapple.js';
-import { GrappleRope, ROPE_LOOK } from '../src/world/ropeSwing.js';
+import { GRAPPLE, onRope } from '../src/net/grapple.js';
+import { GrappleRope, HookLauncher, ROPE_LOOK } from '../src/world/ropeSwing.js';
 
-test('anchors: found near the ring only; a body counts as on it within reach', () => {
-  const a = ANCHORS[0].at;
-  assert.equal(anchorAt(a), 0);
-  assert.equal(anchorAt([a[0] + 0.3, a[1], a[2]]), 0);
-  assert.equal(anchorAt([a[0] + 3, a[1], a[2]]), -1);
-  assert.ok(onRope([a[0], a[1] - 11, a[2]], 0));
-  assert.ok(!onRope([a[0] + GRAPPLE.far + 1, a[1], a[2]], 0));
-  assert.ok(!onRope(a, 5));
+test('reach: a body counts as on a rope within GRAPPLE.far of its anchor', () => {
+  const a = [5, 12, 5];
+  assert.ok(onRope([a[0], a[1] - 11, a[2]], a));
+  assert.ok(!onRope([a[0] + GRAPPLE.far + 1, a[1], a[2]], a));
 });
 
-test('rope: flies to the anchor, bites, holds taut, lets go, comes back and is put away', () => {
+test('launcher: in the hand pointing where it aims, the muzzle ahead along it, kicking back as it fires', () => {
+  const L = new HookLauncher(new THREE.Scene());
+  const hand = new THREE.Vector3(1, 1.5, 2), dir = new THREE.Vector3(0, 1, 1).normalize();
+  L.show(true);
+  L.place(hand, dir, true, 1 / 60);
+  const m = L.muzzle(new THREE.Vector3()), along = m.clone().sub(hand).dot(dir);
+  assert.ok(along > 0.25 && along < 0.45, `muzzle ${along}`);
+  assert.ok(L.head.visible);
+  L.fire(); L.place(hand, dir, false, 1 / 60);
+  const kicked = L.muzzle(new THREE.Vector3()).sub(hand).dot(dir);
+  assert.ok(kicked < along - 0.03, 'kicks back');
+  assert.ok(!L.head.visible, 'the hook gone from it once fired');
+  for (let i = 0; i < 60; i++) L.place(hand, dir, false, 1 / 60);
+  assert.ok(Math.abs(L.muzzle(new THREE.Vector3()).sub(hand).dot(dir) - along) < 0.01, 'and settles');
+});
+
+test('rope: shot out to where it bites, bites, holds taut, lets go, comes back and is put away', () => {
   const rope = new GrappleRope(new THREE.Scene());
   const hand = new THREE.Vector3(0, 1.6, 0), at = new THREE.Vector3(3, 10, 4);
   rope.throwTo(hand, at, true);
