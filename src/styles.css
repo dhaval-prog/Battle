@@ -587,16 +587,7 @@ body.touch #inv .slot .key { display: none; }
 @keyframes slotTap { 50% { transform: translateY(-2px) scale(.92); } }
 #inv .slot.nade { cursor: pointer; } /* (a tap switches frag <-> Red Smoke) */
 /* Crimson's Arc Shield (K): only there with some left; its seconds, a bar of what's left, glowing while it's up */
-#inv .slot.shield { --rar: #3b9bff; display: none; }
-#inv .slot.shield.has { display: block; }
-#inv .slot.shield .art { width: 22px; height: 22px; top: 44%; }
-#inv .slot.shield .art .hx { fill: rgba(59,155,255,.28); stroke: #8fd0ff; stroke-width: 1.6; stroke-linejoin: round; }
-#inv .slot.shield .art .hx2 { fill: #bfe6ff; }
-#inv .slot.shield .fill { background: #5fc0ff; height: 3px; }
-#inv .slot.shield.weak .fill { background: #ff6a5a; animation: hpShWeak .25s steps(2) infinite; }
 @keyframes hpShWeak { 50% { opacity: .35; } }
-#inv .slot.shield.sel { animation: shieldOn 1.2s ease-in-out infinite; }
-@keyframes shieldOn { 50% { box-shadow: 0 0 18px rgba(80,170,255,.75), inset 0 -2px 0 #5fc0ff; } }
 #inv .slot.nade.smoke .n, .act.grenade.smoke .badge { color: #ff8a8a; }
 /* The health bar steps down to make room. */
 .vitals { bottom: calc(5px + env(safe-area-inset-bottom)); }
@@ -759,7 +750,6 @@ body.picking #actions .act.picking { box-shadow: 0 0 0 3px rgba(255,255,255,.14)
 #pickBtn .pk-ico { width: 38px; height: 38px; border-radius: 10px; background: rgba(255,255,255,.12); display: grid; place-items: center; }
 #pickBtn .pk-ico svg { width: 26px; height: 26px; display: none; }
 #pickBtn .pk-ico[data-kind="helmet"] .i-helmet, #pickBtn .pk-ico[data-kind="armor"] .i-armor, #pickBtn .pk-ico[data-kind="gun"] .i-gun, #pickBtn .pk-ico[data-kind="grenade"] .i-grenade, #pickBtn .pk-ico[data-kind="bandage"] .i-bandage, #pickBtn .pk-ico[data-kind="scope"] .i-scope, #pickBtn .pk-ico[data-kind="arcshield"] .i-shield { display: block; }
-#pickBtn .pk-ico[data-kind="arcshield"] { color: #8fd0ff; }
 #pickBtn .pk-txt { display: flex; flex-direction: column; align-items: flex-start; }
 #pickBtn .pk-txt b { font-weight: 600; font-size: 14px; }
 #pickBtn .pk-txt small { font-size: 11px; opacity: .75; letter-spacing: .04em; text-transform: uppercase; }

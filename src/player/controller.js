@@ -125,7 +125,9 @@ const ROPE_PLAY = { reel: 3.2, sweet: 4, brace: 1.6, kick: 1.6, assist: [0.035, 
 // (pitch); a wall's face hit less than `edgeUp` m under its top taken up to its edge; scored best at `near`..`far` m,
 // an edge `edge` better, an underside `under`, the last best `stick`, a swing walls get in the way of `blocked`
 // worse; `keep` kept, at least `apart` m apart; a swing on less than `goodRope` m of rope is only 'ok'.
-export const HOOK_SCAN = { yaw: [-5, 0, 5, -12, 12, -20, 20, -28, 28], pitch: [-6, 1, 8, 15, 21], edgeUp: 1.6, near: 7, far: 18, edge: 0.3, under: 0.12, stick: 0.25, blocked: 0.6, keep: 3, apart: 2.5, goodRope: 3.5, curve: 0.2 };
+export const HOOK_SCAN = { yaw: [-5, 0, 5, -12, 12, -20, 20, -28, 28], pitch: [-6, 1, 8, 15, 21], edgeUp: 1.6, near: 7, far: 18, edge: 0.3, under: 0.12, stick: 0.25, blocked: 0.6, keep: 3, apart: 2.5, goodRope: 3.5, curve: 0.2, longest: 12, rope: 9, span: 14 };
+// (short swings only: no hook further than `longest` m, no rope longer than `rope` m, no swing reaching more than `span` m
+// off from where it starts; every swing it can make is a curve, left or right, when there's room for one)
 // A swing played for you (a tap on the hook: _updateRope): pumped at `pump` of a full push; let go once the throw
 // is `past` m off its best, if that was at least `least` m (else swung again), or anyway after `most` s.
 // A curve along a wall (a hook with a wall under it and room to swing along it): set off at `curveKick` m/s along
@@ -135,7 +137,7 @@ export const HOOK_SCAN = { yaw: [-5, 0, 5, -12, 12, -20, 20, -28, 28], pitch: [-
 // How far (m, along the ground) a body let go at horizontal speed hs and vertical vy (m/s), h m over the floor,
 // flies before it comes down.
 export const throwLength = (hs, vy, h, g = 9.8) => hs * (vy + Math.sqrt(vy * vy + 2 * g * h)) / g;
-export const AUTO_SWING = { pump: 0.85, past: 0.05, least: 5, most: 6, pull: 7, near: 0.4, vault: [2.6, 8.2], fast: 7, curveKick: 3.5, curveOut: 1.2, curveRoom: 1.2, curvePush: 3 };
+export const AUTO_SWING = { pump: 0.85, past: 0.05, least: 5, most: 6, pull: 7, near: 0.4, vault: [2.6, 8.2], fast: 7, curveKick: 3.5, curveOut: 1.2, curveRoom: 1.2, curvePush: 3, curveLeast: 1, curveLet: 0.45, curveTries: [[1.2, 3.5], [2.5, 3.5], [2.5, 5], [4, 5]] };
 // Shooting on the rope with the free (left) hand (_ropeShoot): the arm out at `in` /s (back at `out`), shots once
 // it's `ready` of the way up; put away `keep` s after the last aim or shot. Wilder than standing (main.js: LEDGE.spread).
 const ROPE_SHOOT = { in: 6, out: 4, ready: 0.75, keep: 0.8 };
@@ -243,6 +245,27 @@ const _gs = { v: new THREE.Vector3(), from: new THREE.Vector3(), dir: new THREE.
 const _ga = { from: new THREE.Vector3(), dir: new THREE.Vector3(), d: new THREE.Vector3(), side: new THREE.Vector3(), up: new THREE.Vector3() }; // (grappleTarget's)
 const _cs = new THREE.Vector3(), _cs2 = new THREE.Vector3(), _cs3 = new THREE.Vector3(), _cs4 = new THREE.Vector3(), _cs5 = new THREE.Vector3();
 
+// How far round a path turns (rad), as seen from above: its heading at the start to the most it turns from that.
+// (up to its forward peak: past the bottom, where it stops rising; that's where it's let go)
+function swingPeak(arc, n = arc.length) {
+  let lo = 0;
+  for (let i = 1; i < n; i++) if (arc[i].y < arc[lo].y) lo = i;
+  for (let i = lo + 1; i < n; i++) if (arc[i].y < arc[i - 1].y - 1e-3) return i;
+  return n;
+}
+function turnOf(arc, end = swingPeak(arc)) {
+  if (end < 3) return 0;
+  const h0 = Math.atan2(arc[1].x - arc[0].x, arc[1].z - arc[0].z);
+  let most = 0;
+  for (let i = 2; i < end; i++) {
+    const dx = arc[i].x - arc[i - 1].x, dz = arc[i].z - arc[i - 1].z;
+    if (dx * dx + dz * dz < 1e-4) continue;
+    let d = Math.atan2(dx, dz) - h0; d = Math.atan2(Math.sin(d), Math.cos(d));
+    most = Math.max(most, Math.abs(d));
+  }
+  return most;
+}
+const _xcv = new THREE.Vector3(); // (the crosshair cover's search point)
 export class PlayerController {
   // bounds: how far from the middle you can go, either way along x and z. roof: the highest the feet go (under
   // a ceiling). skyTop: falling from above this height the bounds open out
@@ -1226,7 +1249,7 @@ export class PlayerController {
         }
       }
       const t = this._grappleCheck(pt, n);
-      if (!t) continue;
+      if (!t || t.dist > S.longest) continue; // (a long swing: never suggested)
       const off = t.hit.clone().sub(from).normalize().angleTo(dir);
       let score = off / (S.yaw[S.yaw.length - 1] * DEG);
       if (t.dist < S.near) score += (S.near - t.dist) / S.near * 0.5; else if (t.dist > S.far) score += (t.dist - S.far) / 12 * 0.4;
@@ -1242,6 +1265,7 @@ export class PlayerController {
       if (out.some((o) => o.at.distanceTo(t.at) < S.apart)) continue;
       // the swing it would make: its path ahead, walls in the way of it checked a few points along
       const st = this.swingStart(t.at);
+      if (st.R > S.rope) continue;
       // a wall under it (a face's edge, a wall: the body swings into it, no full swing): pulled up it instead
       // (AUTO_SWING: the rope taken in, then a vault up over the top)
       const fx = t.at.x - p.x, fz = t.at.z - p.z, fl = Math.hypot(fx, fz) || 1, fwd = _gs.q.set(fx / fl, 0, fz / fl);
@@ -1253,27 +1277,52 @@ export class PlayerController {
       // (its path ahead, run from `vel`: clear of walls? checked a few points along)
       const arcClear = (arc, vel) => {
         const n = swingArc(arc, t.at, st.hands, vel, st.R, Math.min(st.R, st.most), { n: 30, dt: 1 / 20 });
-        for (let i = 3; i < n; i += 3) {
+        arc.length = n;
+        const peak = swingPeak(arc, n);
+        for (let i = 1; i < peak; i++) if (Math.hypot(arc[i].x - arc[0].x, arc[i].z - arc[0].z) > S.span) { long = true; return false; } // (too long a swing)
+        // (to its forward peak, where it's let go: not the way back after, which it never swings)
+        const end = Math.min(n, peak + 3);
+        for (let i = 3; i < end; i += 3) {
           const a = arc[i - 3], b = arc[i], seg = _gs.q.subVectors(b, a), l = seg.length();
           if (l < 0.05) continue;
           if (this.solids.raycast(_gs.pt.copy(a).setY(a.y - GRAPPLE.hands + 1), seg.multiplyScalar(1 / l), l)) return false;
         }
+        arc.length = end; // (the path shown: to where it's let go)
         return true;
       };
       t.arc = [];
-      let clear = arcClear(t.arc, st.vel);
+      let long = false, clear = arcClear(t.arc, st.vel);
+      const straightLong = long;
       // A wall under it: a curve instead, swung sideways along the wall (a half circle at most round under the hook,
       // kept off the wall), the way the camera looks along it first; else pulled up it (an edge) as before.
       t.curve = 0;
+      // (left or right, as the camera sees it: right = the camera's right)
+      const cy = camYaw, rx = -Math.cos(cy), rz = Math.sin(cy);
       if (t.wall) {
         const nn = _gs.n.set(t.normal.x, 0, t.normal.z); if (nn.lengthSq() < 1e-4) nn.set(-fwd.x, 0, -fwd.z); nn.normalize();
         const tx = -nn.z, tz = nn.x, look = Math.sign((this.aim?.dir.x ?? fwd.x) * tx + (this.aim?.dir.z ?? fwd.z) * tz) || 1;
-        for (const sd of [look, -look]) {
-          const v = _gs.v.copy(st.vel).addScaledVector(nn, AUTO_SWING.curveOut); v.x += tx * sd * AUTO_SWING.curveKick; v.z += tz * sd * AUTO_SWING.curveKick;
+        // (set off further out from the wall, and harder along it, until one clears: the gentlest that does)
+        tries: for (const [ko, kk] of AUTO_SWING.curveTries) for (const sd of [look, -look]) {
+          const v = _gs.v.copy(st.vel).addScaledVector(nn, ko); v.x += tx * sd * kk; v.z += tz * sd * kk;
           const arc = [];
-          if (arcClear(arc, v)) { t.curve = sd; t.arc = arc; t.side = { x: tx * sd, z: tz * sd }; t.out = { x: nn.x, z: nn.z }; clear = true; break; }
+          if (arcClear(arc, v) && turnOf(arc) <= Math.PI) { t.curve = sd; t.arc = arc; t.side = { x: tx * sd, z: tz * sd }; t.out = { x: nn.x, z: nn.z }; t.kick = [ko, kk]; clear = true; break tries; }
+        }
+      } else {
+        // In the open: a curve too, round under the hook to the left or the right (half a circle at most), the side
+        // the hook is off the middle of the view first (straight ahead: to the right), the other if that's blocked.
+        const tx = -fwd.z, tz = fwd.x, first = Math.sign((t.at.x - from.x) * rx + (t.at.z - from.z) * rz) * Math.sign(tx * rx + tz * rz) || Math.sign(tx * rx + tz * rz) || 1;
+        for (const sd of [first, -first]) {
+          const v = _gs.v.copy(st.vel); v.x += tx * sd * AUTO_SWING.curveKick; v.z += tz * sd * AUTO_SWING.curveKick;
+          const arc = [];
+          if (arcClear(arc, v) && turnOf(arc) <= Math.PI) {
+            // (let go the way it's heading at the top of the curve)
+            const k = swingPeak(arc), a = arc[Math.max(0, k - 4)], b = arc[Math.max(1, k - 1)], lx = b.x - a.x, lz = b.z - a.z, ll = Math.hypot(lx, lz) || 1;
+            t.curve = sd; t.arc = arc; t.side = { x: tx * sd, z: tz * sd }; t.out = { x: 0, z: 0 }; t.leave = { x: lx / ll, z: lz / ll }; clear = true; break;
+          }
         }
       }
+      if (t.curve) t.arcSide = t.side.x * rx + t.side.z * rz > 0 ? 'right' : 'left';
+      else if (straightLong) continue; // (only a long swing from it: not suggested)
       // good: a full swing with nothing in its way (straight under it, or a curve along a wall), or a pull up a wall
       // onto the top of it
       t.quality = t.curve || (!t.wall && clear && st.R >= S.goodRope) || (t.wall && t.edge) ? 'good' : 'ok';
@@ -1306,7 +1355,7 @@ export class PlayerController {
     const p = this.c.root.position;
     const tgt = (o.target && this._grappleCheck(o.target.hit.clone(), o.target.normal) && { ...o.target }) || this.grappleTarget(camYaw, this.aimAssist ? 1 : 0);
     this._ropeAuto = o.auto && tgt ? (tgt.curve ? 'curve' : tgt.wall ? 'pull' : 'swing') : false;
-    this._ropeCurve = tgt?.curve ? { side: tgt.side, out: tgt.out } : null;
+    this._ropeCurve = tgt?.curve ? { side: tgt.side, out: tgt.out, leave: tgt.leave, kick: tgt.kick } : null;
     if (again) this.rope.off();
     let at;
     if (tgt) at = tgt.at;
@@ -1418,8 +1467,9 @@ export class PlayerController {
     if (this.move.auto && this._ropeAuto === 'curve' && this._ropeCurve) {
       // (a curve along the wall: off sideways along it, pushed out from it, released the way it goes along it)
       const C = this._ropeCurve;
-      this.move.fwd.set(C.side.x, 0, C.side.z); this.move.out = new THREE.Vector3(C.out.x, 0, C.out.z);
-      this.move.vel.x += C.side.x * AUTO_SWING.curveKick + C.out.x * AUTO_SWING.curveOut; this.move.vel.z += C.side.z * AUTO_SWING.curveKick + C.out.z * AUTO_SWING.curveOut;
+      this.move.fwd.set(C.leave?.x ?? C.side.x, 0, C.leave?.z ?? C.side.z); this.move.out = new THREE.Vector3(C.out.x, 0, C.out.z);
+      const [ko, kk] = C.kick ?? [AUTO_SWING.curveOut, AUTO_SWING.curveKick];
+      this.move.vel.x += C.side.x * kk + C.out.x * ko; this.move.vel.z += C.side.z * kk + C.out.z * ko;
     }
     this._ropeAuto = false; this._ropeCurve = null;
     // (none of the speed along the rope: only across it, as the hands take the weight)
@@ -1554,6 +1604,7 @@ export class PlayerController {
     // coming down to the floor under it); it grows as the body rises, then falls off past the best angle: let go
     // there, its best. A throw too short (`least` m) swings again for more (not past `most` s: then let go at the
     // next best anyway).
+    if (m.out) m.peakF = Math.max(m.peakF ?? 0, m.vel.x * m.fwd.x + m.vel.z * m.fwd.z); // (a curve's fastest along it, from the start)
     if (m.auto && m.pull && m.t > m.grab) {
       // Pulled up a wall (a hook on its face or its top edge): the rope taken in fast, the body drawn up to the hook
       // (the feet on the wall: brace), and near it a vault, up and over the top (or catching the edge: the climb).
@@ -1570,11 +1621,16 @@ export class PlayerController {
       }
     } else if (m.auto && m.t > m.grab + 0.15) {
       const A = AUTO_SWING, v = m.vel, fwd = v.x * m.fwd.x + v.z * m.fwd.z, ahead = (m.pos.x - pivot.x) * m.fwd.x + (m.pos.z - pivot.z) * m.fwd.z;
+      // A curve: let go at the end of its first sweep round (past the hook, slowed to `curveLet` of its fastest
+      // along it), on its way out: never swung back the way it came.
+      if (m.out) {
+        if (m.peakF > 1.5 && ahead > 0 && fwd < m.peakF * A.curveLet) { m.throwD = Math.max(m.bestD, 1); return this._ropeLetGo(null, false); }
+      }
       if (fwd > 0.5 && (ahead > 0 || m.t > A.most) && v.y > -0.2) {
         const feetY = m.pos.y - R.hands, g = this.solids ? this.solids.ground(m.pos.x, m.pos.z, feetY) : feetY - 2;
         const D = throwLength(Math.hypot(v.x, v.z), v.y, Math.max(0, feetY - (Number.isFinite(g) ? g : feetY - 2)));
         if (D > m.bestD) { m.bestD = D; m.throwT = m.t; }
-        else if (D < m.bestD - A.past && (m.bestD >= A.least || m.t > A.most)) { m.throwD = m.bestD; return this._ropeLetGo(null, false); }
+        else if (D < m.bestD - A.past && (m.bestD >= (m.out ? A.curveLeast : A.least) || m.t > A.most)) { m.throwD = m.bestD; return this._ropeLetGo(null, false); } // (a curve: let go at the top of its first sweep)
       } else if (m.bestD > 0 && m.t - m.throwT > 0.2) m.bestD = 0; // (swung back: the next time up)
       if (m.t > A.most + 3) return this._ropeLetGo(null, false); // (never a good moment: let go)
     }
@@ -2133,11 +2189,15 @@ export class PlayerController {
   // ---- cover (player/cover.js) ----------------------------------------------------------------
   // What cover the Cover button would take now: the wall the stick points at (running at it: further), else the
   // one the camera looks at; from cover, another one the camera looks at further off (a dash to it). Or null.
-  coverAhead(camYaw) {
+  coverAhead(camYaw, cross = true) {
     if (!this.solids || !this.grounded || this.busy || this.move || this.dodge || this.dead || this.prone || this.sky) return null;
     const p = this.c.root.position, inp = this.input;
+    if (this.cover?.run) return null;
+    // First the cover the crosshair is on, if it's within COVER.crosshair m: the suggestion and the Cover button go
+    // there; further off (or none there), the cover found round the body as before.
+    const X = cross ? this._crossCover(p) : null;
+    if (X) return X;
     if (this.cover) {
-      if (this.cover.run) return null;
       const c = findCover(this.solids, p, Math.sin(camYaw), Math.cos(camYaw), COVER.dash);
       // (not the wall it's at: a dash goes somewhere else, a few metres off or another face)
       if (!c) return null;
@@ -2152,6 +2212,31 @@ export class PlayerController {
     }
     return findCover(this.solids, p, Math.sin(camYaw), Math.cos(camYaw), COVER.reach, th)
       ?? findCover(this.solids, p, Math.sin(this.facing), Math.cos(this.facing), COVER.reach, th);
+  }
+  // The cover where the crosshair is (coverAhead): the line from the camera through it meets something within
+  // COVER.crosshair m of the body; the cover the body would take going that way (not the wall it's already at).
+  _crossCover(p) {
+    const A = this.aim;
+    if (!A?.from || !A.dir) return null;
+    const h = this.solids.raycast(A.from, A.dir, COVER.crosshair + 8);
+    if (!h) return null;
+    const hx = A.from.x + A.dir.x * h.distance, hz = A.from.z + A.dir.z * h.distance;
+    const dx = hx - p.x, dz = hz - p.z, d = Math.hypot(dx, dz);
+    if (d > COVER.crosshair || d < 0.8) return null;
+    // Looked for from just short of the + (at the feet's height): ahead, to either side and back, the one nearest it.
+    const ux = dx / d, uz = dz / d, back = Math.min(1.2, d * 0.5), from = _xcv.set(hx - ux * back, p.y, hz - uz * back);
+    const th = this.underFire ? this.threat.at : null;
+    let best = null, bd = COVER.crossNear;
+    for (const [ax, az] of [[ux, uz], [-uz, ux], [uz, -ux], [-ux, -uz]]) {
+      const c = findCover(this.solids, from, ax, az, back + COVER.crossNear, th);
+      if (!c) continue;
+      const e = Math.hypot(c.spot.x - hx, c.spot.z - hz);
+      if (e < bd && Math.hypot(c.spot.x - p.x, c.spot.z - p.z) <= COVER.crosshair) { bd = e; best = c; }
+    }
+    if (!best) return null;
+    if (this.cover) { const dd = best.spot.distanceTo(this.cover.anchor), same = best.n.x * this.cover.n.x + best.n.z * this.cover.n.z > 0.95; if (!(dd > 2.5 || (dd > 1.2 && !same))) return null; }
+    best.crosshair = true;
+    return best;
   }
   // Shot at from `from` (main.js: a hit, or a CPU soldier's shot at the body): kept as the threat a while (COVER_AUTO).
   threatAt(from) { if (from) { this.threat.at.set(from.x, from.y ?? 0, from.z); this.threat.t = 0; } }

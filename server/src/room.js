@@ -18,7 +18,7 @@
 //    a jump, a climb or a fall can (climbs aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { findHole, BLAST } from '../../src/world/blastHole.js';
-import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook, SHIELD } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
 import { blastDamage } from '../../src/player/vitals.js';
 import { GRAPPLE, onRope } from '../../src/net/grapple.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
@@ -69,7 +69,6 @@ export class Room {
       history: [], shots: [], grenades: GRENADES, bandages: HEAL.count, healedAt: -1e9,
       air: 0, groundY: 0, lastGround: [x, 0, z], // (with the map: time off the ground, the floor last stood on)
       drop: 0, sky: 0, landing: false, skyMin: null, // (until when it may come in by plane; 1 in the plane, 2 falling from it)
-      sh: 0, shUsed: 0, // (the Arc Shield up; s it's been up this life)
     };
     this.players.set(id, p);
     // The room's type and owner are its first player's (the owner's Ready starts the match); joining a match that's
@@ -227,11 +226,6 @@ export class Room {
     p.u = typeof m.u === 'string' && CLIPS.test(m.u) ? m.u : null;
     if (m.k === POSTURE.stand || m.k === POSTURE.crouch || m.k === POSTURE.prone) p.k = m.k;
     p.a = m.a ? 1 : 0;
-    // The Arc Shield: Crimson only, alive and on their feet, and for at most SHIELD.perLife s a life.
-    const shDt = Math.max(0, Math.min(1, (now - (p.shAt ?? now)) / 1000));
-    if (p.sh) p.shUsed += shDt;
-    p.shAt = now;
-    p.sh = m.sh === 1 && p.body === SHIELD.body && p.alive && !p.sky && p.shUsed < SHIELD.perLife ? 1 : 0;
     p.g = m.g in GUN ? m.g : null;
     // What they wear (the client fits it to its body): a helmet and an armour vest, each one of the set or none.
     p.hm = typeof m.hm === 'string' && HELMET.test(m.hm) ? m.hm : null;
@@ -326,8 +320,6 @@ export class Room {
     const hit = bodyHit(at.pos, at.k, m.from, dir, reach, 0.2) || bodyHit(q.pos, q.k, m.from, dir, reach, 0.2);
     if (!hit) return;
     const head = !!m.head && hit.head !== false && at.k !== POSTURE.prone;
-    // From in front of a raised Arc Shield: it stops on that, not the body.
-    if (q.sh) { this._shield(q, p, m.from, gun.damage, false, out); return; } // (the Arc Shield takes it, from any side)
     this._damage(q, gun.damage * (head ? HEAD_MULT : 1), p, { head, from: m.from }, out);
   }
 
@@ -361,8 +353,7 @@ export class Room {
       const chest = [q.pos[0], q.pos[1] + (q.k === POSTURE.prone ? 0.3 : q.k === POSTURE.crouch ? 0.7 : 1.1), q.pos[2]];
       const d = blastDamage(Math.hypot(chest[0] - m.at[0], chest[1] - m.at[1], chest[2] - m.at[2]));
       if (d <= 0) continue;
-      if (q.sh) this._shield(q, p, m.at, d, true, out); // (taken by the Arc Shield)
-      else this._damage(q, d, p, { from: m.at, why }, out);
+      this._damage(q, d, p, { from: m.at, why }, out);
     }
   }
 
@@ -375,14 +366,8 @@ export class Room {
     out.all.push(msg); out.reply.push(msg);
   }
 
-  // A shot (heavy: a blast) stopped on q's Arc Shield: nobody is hurt; q's game wears the shield down, everyone shows it.
-  _shield(q, by, from, dmg, heavy, out) {
-    const msg = { t: 'shield', target: q.id, by: by?.id ?? null, from: from.map(r2), dmg: Math.round(dmg * 10) / 10, heavy: heavy ? 1 : 0 };
-    out.all.push(msg); out.reply.push(msg);
-  }
-
   _self(p, m, out) {
-    if (!p.alive || !Number.isFinite(m.dmg) || m.dmg <= 0 || p.sh) return; // (the Arc Shield up: no harm to health)
+    if (!p.alive || !Number.isFinite(m.dmg) || m.dmg <= 0) return;
     this._damage(p, Math.min(m.dmg, MAX_HP * 10), null, { why: m.why === 'fall' ? 'fall' : 'self' }, out);
   }
 
@@ -412,7 +397,7 @@ export class Room {
   _respawn(p, out) {
     if (p.alive || this.now() - p.diedAt < RESPAWN_MS) return;
     const [x, z] = this.spawnPoint();
-    Object.assign(p, { drop: this.now() + DROP_MS, pos: [x, 0, z], hp: MAX_HP, alive: true, sh: 0, shUsed: 0, placed: false, history: [], shots: [], grenades: GRENADES, bandages: HEAL.count, healedAt: -1e9, last: this.now(), air: 0, lastGround: [x, 0, z] });
+    Object.assign(p, { drop: this.now() + DROP_MS, pos: [x, 0, z], hp: MAX_HP, alive: true, placed: false, history: [], shots: [], grenades: GRENADES, bandages: HEAL.count, healedAt: -1e9, last: this.now(), air: 0, lastGround: [x, 0, z] });
     const msg = { t: 'spawn', id: p.id, spawn: [x, z] };
     out.reply.push(msg);
     out.all.push(msg);
@@ -421,7 +406,7 @@ export class Room {
   // Everyone's state, for the snapshot sent to all.
   snapshot() {
     const pl = [];
-    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0, p.sh ? 1 : 0, p.rp ?? null]);
+    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0, 0, p.rp ?? null]);
     return { t: 'snap', ts: this.now(), pl };
   }
 }

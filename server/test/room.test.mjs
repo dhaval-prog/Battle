@@ -315,41 +315,13 @@ test('room: the sniper hits hard; there is no rocket launcher', () => {
   assert.equal(GUN.rocket, undefined);
 });
 
-test('room: the Arc Shield stops every shot, blast and fall from any side (the Cyborg: SHIELD.body), 40 s a life', () => {
-  const r = room(), a = r.join('A').player, b = r.join('B', 'cyborg').player, c = r.join('C', 'crimson').player; // (an old client's Crimson: the Cyborg)
-  put(r, a.id, 0, 0); put(r, b.id, 0, -20); put(r, c.id, 20, 0);
-  const up = (id, pos, o = {}) => r.receive(id, st(pos, { sh: 1, ...o }));
-  up(b.id, [0, 0, -20], { f: 0 }); // (facing +z: towards a)
-  assert.equal(b.sh, 1);
-  assert.equal(r.snapshot().pl.find((row) => row[0] === b.id)[17], 1);
-  const shot = (o = {}) => r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], g: 'tommy', wall: 300, hit: b.id, head: false, ...o });
-  let out = shot();
-  assert.equal(b.hp, 100, 'stopped on the shield');
-  const sm = out.all.find((m) => m.t === 'shield');
-  assert.ok(sm && sm.target === b.id && sm.by === a.id && !sm.heavy && sm.dmg === GUN.tommy.damage);
-  assert.ok(!out.all.some((m) => m.t === 'hit'));
-  // Turned away: stopped all the same (from any side).
-  r.tick(200); up(b.id, [0, 0, -20], { f: Math.PI });
-  out = shot();
-  assert.equal(b.hp, 100);
-  assert.ok(out.all.some((m) => m.t === 'shield' && m.target === b.id));
-  // Grenades in front and behind: taken by the shield (heavy hits), not the body; and a fall does no harm.
-  r.tick(200); up(b.id, [0, 0, -20], { f: 0 });
-  out = r.receive(a.id, { t: 'boom', at: [0, 0.2, -18.5] });
-  assert.ok(out.all.some((m) => m.t === 'shield' && m.target === b.id && m.heavy === 1));
-  r.receive(a.id, { t: 'boom', at: [0, 0.2, -21.5] });
-  r.receive(b.id, { t: 'self', dmg: 30, why: 'fall' });
-  assert.equal(b.hp, 100);
-  // Lowered: shots go in again.
-  r.tick(200); r.receive(b.id, st([0, 0, -20], { f: 0, sh: 0 }));
-  assert.equal(b.sh, 0);
-  shot();
+test('room: no Arc Shield (removed): a client saying it is up is still hit', () => {
+  const r = room(), a = r.join('A').player, b = r.join('B').player;
+  put(r, a.id, 0, 0); put(r, b.id, 0, -20);
+  r.receive(b.id, st([0, 0, -20], { f: 0, sh: 1 }));
+  const out = r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], g: 'tommy', wall: 300, hit: b.id, head: false });
   assert.equal(b.hp, 100 - GUN.tommy.damage);
-  // A body that's gone (Crimson) is the Cyborg now: the shield works for it too.
-  assert.equal(c.body, 'cyborg');
-  // At most SHIELD.perLife s a life.
-  for (let i = 0; i < 45; i++) { r.tick(1000); up(b.id, [0, 0, -20], { f: 0 }); }
-  assert.equal(b.sh, 0);
+  assert.ok(!out.all.some((m) => m.t === 'shield'));
 });
 
 test('room + map: on the grappling rope a body swings high and fast; only from where a hook can bite; others see it', () => {

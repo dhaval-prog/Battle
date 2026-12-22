@@ -190,15 +190,17 @@ export class HitFx {
       // Flinch: squash and lean away, then a springy settle (on top of whatever the body is doing).
       const root = target.c.root;
       if (s.flinch < 1) {
-        s.flinch = Math.min(1, s.flinch + dt / FLINCH);
-        const k = s.flinch, e = Math.sin(k * Math.PI) * (1 - k * 0.6) * s.amp; // out and back with a little overshoot
-        const sq = 0.1 * e;
-        root.scale.set(s.base.x * (1 + sq * 0.5), s.base.y * (1 - sq), s.base.z * (1 + sq * 0.5));
+        s.flinch = Math.min(1, s.flinch + dt / (HIT_STYLE.squash ? FLINCH : FLINCH * 1.6));
+        // (cartoon: out and back with a little overshoot; real: a sharp jolt back, a slower recovery)
+        const k = s.flinch, e = (HIT_STYLE.squash ? Math.sin(k * Math.PI) * (1 - k * 0.6) : k < 0.15 ? k / 0.15 : (1 - (k - 0.15) / 0.85) ** 2) * s.amp;
+        const sq = HIT_STYLE.squash ? 0.1 * e : 0;
+        if (sq) root.scale.set(s.base.x * (1 + sq * 0.5), s.base.y * (1 - sq), s.base.z * (1 + sq * 0.5));
         // Lean: the body tips away from the shot (in its own frame).
         const lx = s.dir.x, lz = s.dir.z, c = Math.cos(root.rotation.y), sn = Math.sin(root.rotation.y);
         const fx = c * lx - sn * lz, fz = sn * lx + c * lz;
-        root.rotation.x = fz * 0.2 * e;
-        root.rotation.z = -fx * 0.2 * e;
+        const lean = HIT_STYLE.squash ? 0.2 : 0.12; // (a jolt, not a wobble)
+        root.rotation.x = fz * lean * e;
+        root.rotation.z = -fx * lean * e;
         if (k >= 1) { root.scale.copy(s.base); root.rotation.x = root.rotation.z = 0; }
       }
       // The blue arc over the head: sweeps across, holds, fades (sized to the distance).

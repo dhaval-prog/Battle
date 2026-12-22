@@ -9,7 +9,6 @@
 //        f facing (radians), pi aim pitch, c the legs' clip, u the upper body's clip (or null),
 //        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | 'shotgun' | null), rtt your ping in ms,
 //        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet,
-//        sh 1 with Crimson's Arc Shield up (SHIELD: every shot and blast stops on it, from any side)
 //   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head, tree? }   you fired: where from,
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone);
 //        tree: the forest piece it went into instead (world/forestBreak.js items, server/map/forest.json)
@@ -27,11 +26,9 @@
 //   to its start), left (ms to its end), start, end (server clock) } or null (not started); its players are [id, name, body, kills]
 //   { t: 'go', match }                             the owner pressed Ready: the match is on, everyone drops in by plane
 //   { t: 'over', why: 'time' | 'alone', board: [[id, name, kills], ...] }   the match ended (most kills first)
-//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive, helmet, armour, sky, scope, shield], ...] }   SNAP_HZ times a second
+//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive, helmet, armour, sky, scope, 0 (was the Arc Shield, removed)], ...] }   SNAP_HZ times a second
 //   { t: 'shot', id, from, dir, end, gun }         someone else fired (for the flash, the tracer, the sound)
 //   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
-//   { t: 'shield', target, by, from, dmg, heavy }  a shot (heavy: a blast) that stopped on target's Arc Shield: no hit;
-//        the target's game takes dmg off the shield's own health, everyone shows it landing there
 //   { t: 'kill', target, by, head }
 //   { t: 'boom', id, at }                          someone's grenade (for the blast)
 //   { t: 'tree', d: [[i, hp], ...], from, at?, b? }  forest pieces hurt (hp now; 0 broken) by a shot from `from` into
@@ -60,11 +57,6 @@ export const INTERP_MS = 100; // other players are shown this far in the past, e
 export const MAX_REWIND_MS = 250; // the server looks back at most this far to check a hit (lag compensation)
 export const RESPAWN_MS = 3000; // dead at least this long before coming back
 export const MAX_HP = 100;
-// Crimson's Arc Shield (player/arcShield.js): while a player says it's up (st sh: 1), every shot and blast on them
-// stops on it, whichever way it comes from, and nothing harms their health.
-// The shield's time and health are kept by the player's own game; the server lets it be up only for Crimson and
-// for at most `perLife` s a life (a few loot boxes' worth).
-export const SHIELD = { body: 'cyborg', perLife: 40 }; // (Crimson, who had it, is gone: the Cyborg has it now)
 export const HEAD_MULT = 2.2;
 // Med injects (the field is still called bandages): each heals HEAL.hp, at most HEAL.count a life, one at a
 // time (HEAL.time s to take one out and inject; the server takes no more than one each HEAL.gap ms).
