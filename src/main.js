@@ -8,6 +8,7 @@ import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER, containerTextures } from './world/container.js';
+import { buildCoverProps, coverPropTextures } from './world/coverProps.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { createForestBreak } from './world/forestBreak.js';
 import { Scenery } from './world/scenery.js';
@@ -996,7 +997,7 @@ grenadeSolids(solids);
 // per pixel; the room and the furniture are already toon, world/look.js) become plain Lambert ones with the same colours and pictures, one for each (shared stays shared). Materials
 // with their own shader changes (the ground's blending, the sway, the fades) are left as they are.
 const lamberts = new Map();
-const WORLD_PART = /^(room_forest|rope_bridge|container|decor|ascender|scenery|forest|wall)/; // (the map's own, not what moves)
+const WORLD_PART = /^(room_forest|rope_bridge|container|cover_props|decor|ascender|scenery|forest|wall)/; // (the map's own, not what moves)
 const plainHook = THREE.Material.prototype.onBeforeCompile;
 function lambertOf(m) {
   if (!m || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) || m.onBeforeCompile !== plainHook || m.userData.keepPbr) return m;
@@ -1184,6 +1185,13 @@ function loadWorld() {
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
       });
     } catch (e) { console.warn('room forest', e); }
+    // Low cover on the open floor: crates and sandbag walls (world/coverProps.js), solid, kept clear of.
+    {
+      const before = scene.children.length;
+      roomFurniture.push(...buildCoverProps(scene, solids, { K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2) }).boxes);
+      for (const t of coverPropTextures()) renderer.initTexture(t);
+      for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+    }
     // Far off, the trees, ferns and rocks are drawn as impostors; what's out of the view or
     // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
     await breathe(); step(0.95);

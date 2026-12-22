@@ -132,7 +132,9 @@ export function outlineShell(mesh) {
     mat.customProgramCacheKey = () => 'outline1';
     outlineMats.set(key, mat);
   }
-  const shell = new THREE.Mesh(mesh.geometry, mat);
+  let shell;
+  if (mesh.isInstancedMesh) { shell = new THREE.InstancedMesh(mesh.geometry, mat, mesh.count); shell.instanceMatrix = mesh.instanceMatrix; shell.frustumCulled = mesh.frustumCulled; shell.boundingSphere = mesh.boundingSphere; }
+  else shell = new THREE.Mesh(mesh.geometry, mat);
   shell.name = mesh.name + '_outline';
   shell.userData = { outline: true, ghost: true, noAO: true };
   shell.castShadow = false;
