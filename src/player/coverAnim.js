@@ -14,6 +14,7 @@ export const COVER_ANIM = {
     turn: ['cover_standing_cover_turn', 1], // from looking one way along it to the other
     left: 'cover_left_cover_sneak', right: 'cover_right_cover_sneak', // stepping along it
     leftGun: 'cover_left_cover_sneak_w_rifle', rightGun: 'cover_right_cover_sneak_w_rifle',
+    stride: ['cover_left_cover_sneak_ideal', 1], // the stick pushed all the way, hands free: longer, quicker steps
     dash: ['cover_standing_cover_to_cover_ideal', 1], // a short dash along it to more cover, back to the wall again
     popShot: ['cover_shooting_pistol', 1], // shooting without aiming round the edge: out, a few shots, back
     leave: ['cover_cover_to_stand_4', 1], // stepping away from it
@@ -44,6 +45,13 @@ export const COVER_PLAY = {
   rate: { enter: 1.35, enterGun: 1.6, leave: 1.3, leaveAim: 1.5, dash: 1.15, turn: 1.3, look: 1, fidget: 1, popShot: 1.2, duck: 1.2 },
   free: { enter: 0.55, enterGun: 0.45, leave: 0.45, leaveAim: 0.4, dash: 1, turn: 0, look: 0, fidget: 0, popShot: 0, duck: 0.6 },
   fidget: [6, 11], // s between the looks round (high) or the shifting (low), standing still in cover
+  strideAt: 0.75, // the stick pushed along the wall this far (or further): the long-stride sneak (high cover, hands free)
+  // How fast each sneak's feet go along the wall (cm/s of the clip's hips); played faster or slower to match the
+  // body's pace, so the feet don't slide.
+  sneak: {
+    cover_left_cover_sneak: 119.6, cover_right_cover_sneak: 119.6, cover_left_cover_sneak_w_rifle: 119.6, cover_right_cover_sneak_w_rifle: 119.6,
+    cover_left_cover_sneak_ideal: 149.2, cover_crouched_sneaking_left: 106.4, cover_crouched_sneaking_right: 113.4,
+  },
   dashMax: 3.2, // m: a dash to more cover this near, mostly along the wall, plays the dash clip; further, a sprint
   blindTurn: 0.95, // rad: popping up over a low wall to shoot, the body faces this far left of the camera (the clip turns right)
   flip: 0.45, // the camera looking this far the other way along the wall (as a dot with it): the body turns to look that way

@@ -1280,6 +1280,7 @@ export class PlayerController {
     c.armsRun = !!arms;
     c.stillCrouch = !cc && this.grounded && this.crouched && !this.prone && !animMoving; // (crouched still, turning on the spot too: character.js keeps the guard)
     if (cc && (clip !== c.currentName || cc.restart)) c.play(clip, { fade: cc.fade, timeScale: scale, once: !!cc.once, restart: !!cc.restart });
+    else if (cc?.pace) c.actions[clip].timeScale = scale; // (a sneak: kept at the body's pace)
     else if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : clip.startsWith('stairs') ? 0.15 : 0.2, timeScale: scale });
     else if (clip.startsWith('stairs')) c.actions[clip].timeScale = scale;
     this.state = this.reloading ? this.reloading : clip;
@@ -1402,7 +1403,13 @@ export class PlayerController {
     if (C.blind === 'over' && !C.high) return { clip: A.blind, ts: 1.15, fade: 0.15 };
     if (C.blind === 'round' && C.high) { const q = this._covStart('popShot', A.popShot, C.blindSide); if (q) return this._coverClip(0, inp, cov); }
     if (inp.aim || C.blind || C.pop > 0.3) return null;
-    if (cov.moving) { an.side = C.side; an.idleT = Math.max(an.idleT, 2); return { clip: A[(C.side > 0 ? 'left' : 'right') + (gun && C.high ? 'Gun' : '')], ts: 1, fade: 0.2 }; }
+    if (cov.moving) {
+      an.side = C.side; an.idleT = Math.max(an.idleT, 2);
+      // (high cover, hands free, the stick all the way: the long-stride sneak; played at the body's pace)
+      const clip = C.high && !gun && C.push >= COVER_PLAY.strideAt && c.has(sided(A.stride, C.side)) ? sided(A.stride, C.side) : A[(C.side > 0 ? 'left' : 'right') + (gun && C.high ? 'Gun' : '')];
+      const v = COVER_PLAY.sneak[clip.replace(/_m$/, '')];
+      return { clip, ts: v ? THREE.MathUtils.clamp((C.pace ?? 1) / (v * c.cmScale()), 0.55, 1.4) : 1, fade: 0.2, pace: true };
+    }
     if (an.side !== C.side) { const from = an.side; an.side = C.side; if (this._covStart('turn', A.turn, from)) return this._coverClip(0, inp, cov); }
     if ((an.idleT -= dt) <= 0) {
       const [a, b] = COVER_PLAY.fidget; an.idleT = a + Math.random() * (b - a);
@@ -1507,7 +1514,8 @@ export class PlayerController {
     if (Math.abs(along) > 0.3 && C.pop < 0.5) {
       const s = Math.sign(along);
       C.side = s;
-      const step = (C.high && !this.crouched ? SPEED.walk : SPEED.crouch) * COVER.pace * Math.min(1, Math.abs(along) * 1.2) * dt;
+      const pace = (C.high && !this.crouched ? SPEED.walk : SPEED.crouch) * COVER.pace * Math.min(1, Math.abs(along) * 1.2), step = pace * dt;
+      C.pace = pace; C.push = Math.abs(along);
       _cv.set(C.anchor.x + t.x * s * (step + COVER.ahead), C.anchor.y, C.anchor.z + t.z * s * (step + COVER.ahead));
       if (snapTo(this.solids, _cv, n, true)) {
         _cv.set(C.anchor.x + t.x * s * step, C.anchor.y, C.anchor.z + t.z * s * step);
