@@ -81,9 +81,9 @@ export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
 export const ROPE_CLIP = { jump: 0.75, leap: 0.35, back: 1.05, hang: 1.3, front: 1.8, span: 0.6, ease: 8, lean: 0.5, fast: 0.6, slow: 0.55, rel: 2.0, relRate: 1.2, relLen: 0.38 };
 // On the grappling rope (_ropePose): the legs swing ahead `lead` rad per m/s the body goes forward and back `lag`
 // rad per m/s² it speeds up that way, at most `most`; the knees bent `knee` rad hanging, `tuck` more through the
-// bottom of a fast swing; the chest's breath (rad); the hands this far down the rope from the grip (right, left),
+// bottom of a fast swing (the legs trailing out `trail` rad per m/s across the body, at most `trailMost`); the chest's breath (rad); the hands this far down the rope from the grip (right, left),
 // closed `fist` (0..1); the lower hand's shift of grip takes `regrip` s.
-export const ROPE_POSE = { lead: 0.07, lag: 0.025, most: 0.55, knee: 0.22, tuck: 0.55, breath: 0.025, right: -0.05, left: 0.14, fist: 0.9, regrip: 0.45 };
+export const ROPE_POSE = { trail: 0.045, trailMost: 0.32, lead: 0.07, lag: 0.025, most: 0.55, knee: 0.22, tuck: 0.55, breath: 0.025, right: -0.05, left: 0.14, fist: 0.9, regrip: 0.45 };
 // Planted feet kept where they were put down (_footIK): a foot planted past `plant` with the body going slower
 // than `speed` (m/s) stays where it landed while the clip's foot slides (a blend, a stop, a turn on the spot),
 // until it lifts (under `lift`) or the clip's foot is `slip` m away; `on`/`off`: how fast it holds and lets go.
@@ -3221,6 +3221,10 @@ export class Character {
       else if (L) rotateWorld(L, _q1.setFromAxisAngle(right, -st.knee * 0.45 * k * lw));
       if (K) { K.updateMatrixWorld(true); rotateWorld(K, _q1.setFromAxisAngle(right, st.knee * k * lw)); }
     }
+    // The legs trailing out to the side of a curve (the way it's going across the body's front, under the clip too):
+    // swung round it, the hips carried out behind the turn.
+    st.trail = damp(st.trail ?? 0, THREE.MathUtils.clamp(-v.dot(right) * P.trail, -P.trailMost, P.trailMost), 5, dt);
+    if (Math.abs(st.trail) > 1e-3) for (const L of [B.LeftUpLeg, B.RightUpLeg]) if (L) rotateWorld(L, _q1.setFromAxisAngle(fwd, st.trail * w));
     // The chest: breathing (a slow rise and fall in the spine), more after a fast swing; leaning back a little
     // into the rope as it's pulled through the bottom.
     const breath = Math.sin(st.t * 2.1) * P.breath * (1 - 0.5 * fast);

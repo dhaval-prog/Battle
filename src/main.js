@@ -32,7 +32,7 @@ import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { Character, setSlimeClips, setShotgunClips } from './player/character.js';
-import { PlayerController, LEDGE } from './player/controller.js';
+import { PlayerController, LEDGE, HOOK_SCAN, ropeGoal } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
@@ -1407,7 +1407,9 @@ function loadGame() {
       play('trolley', { volume: 0.25, rate: 0.7, pos, camera, wet: 0.05 });
       if (what === 'land' && (info?.speed ?? 0) > U.hardLand) { camShake(U.shake.land); buzz(U.buzz.land); }
       if (what === 'go' && info?.sweet && !online) slowMo = U.slow.len; // (let go at the right moment: a breath of slow motion, playing alone)
-    } else if (what === 'bump') {
+    } else if (what === 'kick') { play('rollSlap', { volume: 0.5, rate: 1.15, pos, camera, wet: 0.05 }); camShake(U.shake.bump * 0.6); }
+    else if (what === 'wrap') play('ropeCreak', { volume: 0.4, rate: 1.3, pos, camera, wet: 0.05 });
+    else if (what === 'bump') {
       play('rollSlap', { volume: 0.4, pos, camera, wet: 0.05 });
       if ((info?.hard ?? 0) > U.hardBump) { camShake(U.shake.bump); buzz(U.buzz.bump); }
     }
@@ -3404,10 +3406,12 @@ let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 // The grappling rope: the camera further back on it (back, m), wider the faster it swings (fov, degrees at about
 // 9 m/s).
-const ROPE_CAM = { back: 1.3, fov: 12, ahead: 0.09, aheadMax: 0.9, fly: 0.7, sweetFov: 4, sweetBack: 0.35 };
+const ROPE_CAM = { back: 1.3, fov: 12, ahead: 0.09, aheadMax: 0.9, fly: 0.7, sweetFov: 4, sweetBack: 0.35, roll: 0.012, rollMost: 0.09, whoosh: 4 };
+// (roll: the view tilts into a curve, this much per m/s² across it, at most rollMost rad; whoosh: through the bottom of a
+// swing faster than this (m/s), the air rushing past)
 // (ahead: the camera's centre led along the swing this much per m/s, at most aheadMax m; fly: while the hook flies, drawn
 // toward where it will bite up to this far (m); sweet: the release window, a little wider and further back)
-const ropeCam = { k: 0, fov: 0, bite: 0, sweet: 0, fly: 0, ahead: new THREE.Vector3(), at: new THREE.Vector3() };
+const ropeCam = { k: 0, fov: 0, bite: 0, sweet: 0, fly: 0, roll: 0, vy: 0, ahead: new THREE.Vector3(), at: new THREE.Vector3() };
 const _flyTo = new THREE.Vector3();
 // The grappling hook's feel round the game: the wheel's notch (s of reeling) and the most saved up; the "why not"
 // shown missShow s after a shot that couldn't bite; how hard a bump or landing (m/s) to shake the view (shake) and buzz
@@ -3418,25 +3422,26 @@ const GRAPPLE_WHY = { far: 'Too far', none: 'Nothing to hook', low: 'Too low: ai
 // make drawn: updateCoverUi); let go, it fires; a tap fires at once. Swinging, or with the hook out, a press lets go.
 const gr = { downAt: 0, hold: false, wheel: 0, missT: 0, missWhy: null, tip: false, why: null, dist: 0, arc: [], arcN: 0, cd: -1 };
 let slowMo = 0;
-// A tap (let go within GRAPPLE_UI.tap s): fired at the marked target (the auto target: the best spot round the
-// view, grappleScan), the whole swing played (pumped, let go at the longest throw); with nothing marked, where the
-// crosshair is. Held longer: aimed by hand (the crosshair: the line and the swing shown), fired on letting go, swung
-// by hand. On the rope or with the hook flying, a press lets go (or calls it back).
+// Pressed: fired at once, at the hook where you aim (the one ring shown: a hook the scan found near the crosshair,
+// else where the crosshair is; nothing there, the scan's best), the swing pumped and curved for you. Held: on the
+// rope till it's let go of (Settings › Rope: letting go: Hold); a quick tap (let go before the hands take the rope)
+// plays it all, let go by itself at the best moment, as does Auto. On the rope (Auto), a press lets go; in the air
+// after letting go, a press fires the next one straight away (swing to swing).
 function grappleDown() {
   if (!ctl || ctl.dead || ctl.sky) return;
-  if (ctl.move?.kind === 'rope' || ctl.grappleState) { ctl.input.grapple = true; return; }
   gr.hold = true; gr.downAt = performance.now() / 1000;
+  ctl.input.ropeHold = true;
+  if (ctl.move?.kind === 'rope' || ctl.grappleState) { ctl.input.grapple = true; return; }
+  updateHookAim(); // (where it goes, now: not what was worked out a moment ago)
+  if (coverUi.anchor) { ctl.input.grappleTarget = coverUi.anchor; ctl.input.grappleAuto = true; }
+  ctl.input.grapple = true;
 }
 function grappleUp(cancel) {
   if (!gr.hold) return;
   gr.hold = false;
-  if (cancel || !ctl || ctl.dead) return;
-  const best = coverUi.targets[0];
-  if (!grAiming(true) && best) { ctl.input.grappleTarget = best; ctl.input.grappleAuto = true; }
-  ctl.input.grapple = true;
+  if (ctl) ctl.input.ropeHold = false;
 }
-// Held past a tap: aiming by hand.
-const grAiming = (up = false) => gr.hold || up ? performance.now() / 1000 - gr.downAt > GRAPPLE_UI.tap : false;
+const grAiming = () => false; // (no hold-to-aim any more: the hook goes where you aim, pressed)
 const camShake = (k) => { effects.shake = Math.max(effects.shake, k); };
 // The first swing: how to play it, once (kept in localStorage).
 function ropeTip() {
@@ -4187,7 +4192,8 @@ const COVER_UI = { every: 0.12, along: 0.35 }; // (along: the camera's right thi
 // rattle). The marks: where the Cover button would put you (a ring and a ghost of the body, standing or crouched, at
 // `ghost` opacity; orange with an arrow over it when it's the cover from the shots, `seekColor`). The phone's Cover
 // button pulses while cover is in reach.
-Object.assign(COVER_UI, { shake: 0.32, buzz: 35, breath: 0.35, step: { vol: 0.65, rate: 1.08, gear: 0.2 }, ghost: 0.22, color: 0x8fd4ff, seekColor: 0xffa040 });
+Object.assign(COVER_UI, { shake: 0.32, buzz: 35, breath: 0.35, step: { vol: 0.65, rate: 1.08, gear: 0.2 }, ghost: 0.22, color: 0x8fd4ff, seekColor: 0xffa040, safeColor: 0x6cff8a, openColor: 0xff6a4a, short: { take: 'Cover', seek: 'Cover', swap: 'Swap', dash: 'Dash', leave: 'Leave' } });
+// (shot at: the cover marked green where it shields from the shooter, red where it doesn't; `short`: the Cover button's label)
 // The HUD's rope button on a desktop: a click fires the grappling hook (and takes the mouse back for looking).
 document.getElementById('ropeHud')?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -4263,7 +4269,7 @@ function updateRopePreview(dt, onRope) {
     ropePrev.line = mk(64, 0xffb066, 5); ropePrev.arc = mk(40, 0xffffff, 4); // (px: seen as far as it reaches, over the leaves)
   }
   const a = coverUi.anchor, show = !!a && !onRope && !ctl.grappleState && ads < 0.5;
-  updateHookMarks(dt, show && !gr.manual ? coverUi.targets : null);
+  updateHookMarks(dt, show && coverUi.anchor ? [coverUi.anchor] : null); // (one ring: where it goes)
   ropePrev.line.visible = show && gr.manual; ropePrev.arc.visible = show && gr.arcN > 1;
   if (show) {
     // (dots every 0.45 m from the chest to the anchor, drifting along it so the line seems to run out to it)
@@ -4300,10 +4306,42 @@ function updateRopePreview(dt, onRope) {
   if (document.body.classList.contains('on-rope') !== onRope) document.body.classList.toggle('on-rope', onRope);
 }
 const coverFx = { breath: 0, slideDust: 0, ghost: null, arrow: null };
-const coverUi = { t: 0, ahead: null, anchor: null, targets: [], text: '', btn: document.querySelector('[data-act="cover"]'), gbtns: document.querySelectorAll('[data-act="grapple"]'), hint: document.getElementById('coverHint'), ring: null, shoulder: null };
+const coverUi = { t: 0, act: null, opts: [], optMarks: [], ropeText: '', rhint: document.getElementById('ropeHint'), jbtn: document.querySelector('[data-act="jump"]'), ahead: null, anchor: null, targets: [], text: '', btn: document.querySelector('[data-act="cover"]'), gbtns: document.querySelectorAll('[data-act="grapple"]'), hint: document.getElementById('coverHint'), ring: null, shoulder: null };
+// Where the hook would go if fired now (HOOK_AIM): a hook the scan found within `assist` rad of the crosshair (the
+// nearest to it), else where the crosshair itself is (no further than the scan's longest), else the scan's best;
+// one ring, its swing drawn.
+const HOOK_AIM = { assist: 0.21 };
+function updateHookAim() {
+  const ropeOut = ctl.rope?.busy && ctl.rope.state !== 'loose' && ctl.rope.state !== 'reel'; // (hanging or coming back: it can fire again)
+  const can = !(ctl.dead || ctl.sky || ctl.move || ctl.grappleState || ropeOut || ctl.prone);
+  gr.manual = false;
+  coverUi.targets = can ? ctl.grappleScan(yaw + Math.PI) : [];
+  let a = null;
+  if (can) {
+    for (const t of coverUi.targets) if (t.off < HOOK_AIM.assist && (!a || t.off < a.off)) a = t;
+    if (!a) {
+      const c = ctl.grappleTarget(yaw + Math.PI, isTouch ? 1 : 0);
+      if (c && c.dist <= HOOK_SCAN.longest) {
+        a = c; a.crosshair = true;
+        const st = ctl.swingStart(a.at); a.arc = []; const n = swingArc(a.arc, a.at, st.hands, st.vel, st.R, ropeGoal(st), { n: 30, dt: 1 / 20 }); a.arc.length = n;
+      }
+    }
+    a ??= coverUi.targets[0] ?? null;
+  }
+  coverUi.anchor = a;
+  gr.why = can ? ctl.grappleWhy : null; gr.dist = can ? (a?.dist ?? ctl.grappleDist) : 0;
+  if (a?.arc) { gr.arc = a.arc; gr.arcN = a.arc.length; } else gr.arcN = 0;
+}
+const setCtx = (b, txt) => {
+  if (!b) return;
+  let e = b.querySelector('.ctx');
+  if (!e) { e = document.createElement('b'); e.className = 'ctx'; b.append(e); }
+  if (e.textContent !== txt) e.textContent = txt;
+};
 function updateCoverUi(dt) {
   const C = ctl.cover;
   ctl.autoCover = settings.autoCover ?? 'assist';
+  ctl.ropeRelease = settings.ropeRelease ?? 'hold';
   // (settled in: a breath out; the slide's dust trailing)
   if (coverFx.breath > 0 && (coverFx.breath -= dt) <= 0 && C && !C.run) play('huff', { volume: 0.22, rate: rand(1.05, 1.2), wet: 0.03, echo: 0 });
   if (coverFx.slideDust > 0) {
@@ -4316,27 +4354,29 @@ function updateCoverUi(dt) {
     // (the cover at the crosshair's + goes first; the one near the body still shown, dimmer, beside it)
     coverUi.near = coverUi.ahead?.crosshair && !ctl.cover ? ctl.coverAhead(yaw + Math.PI, false) : null;
     if (coverUi.near && coverUi.near.spot.distanceTo(coverUi.ahead.spot) < 1) coverUi.near = null;
-    // (the grappling rope's anchor in reach, if it could be thrown now)
-    const ropeOut = ctl.rope?.busy && ctl.rope.state !== 'loose' && ctl.rope.state !== 'reel'; // (hanging or coming back: it can fire again)
-    const can = !(ctl.dead || ctl.sky || ctl.move || ctl.grappleState || ropeOut || ctl.prone);
-    // Aimed by hand (held): where the crosshair is. Otherwise the auto targets round the view (best first), the
-    // best one's swing shown.
-    gr.manual = can && grAiming();
-    coverUi.targets = can && !gr.manual ? ctl.grappleScan(yaw + Math.PI) : [];
-    coverUi.anchor = !can ? null : gr.manual ? ctl.grappleTarget(yaw + Math.PI, isTouch ? 1 : 0) : coverUi.targets[0] ?? null;
-    gr.why = can ? ctl.grappleWhy : null; gr.dist = can ? (coverUi.anchor?.dist ?? ctl.grappleDist) : 0;
-    // (the swing it would make, for the preview)
-    if (coverUi.anchor && gr.manual) { const a = coverUi.anchor.at, st = ctl.swingStart(a); gr.arcN = swingArc(gr.arc, a, st.hands, st.vel, st.R, Math.min(st.R, st.most), { n: 40, dt: 1 / 25 }); }
-    else if (coverUi.anchor?.arc) { gr.arc = coverUi.anchor.arc; gr.arcN = coverUi.anchor.arc.length; }
+    // (what the Cover button does now, and in cover the other covers a dash could go to)
+    coverUi.act = ctl.dead || ctl.sky ? null : ctl.coverAction(yaw + Math.PI);
+    coverUi.opts = ctl.dead || ctl.sky ? [] : ctl.coverOptions(yaw + Math.PI);
+    if (coverUi.act?.kind === 'swap' || coverUi.act?.kind === 'dash') coverUi.ahead = coverUi.act.c;
+    updateHookAim();
   }
   updateRopePreview(dt, onRope);
   const inCover = !!C && !C.run, ahead = coverUi.ahead, seek = !C && ctl.seekTarget && !(ahead && ahead.safe) ? ctl.seekTarget : null;
-  let text = ctl.dead || ctl.sky ? '' : !C ? (seek ? 'Cover from fire' : ahead ? 'Take cover' : '') : C.run ? '' : ahead ? 'Run to cover' : 'Leave cover', key = 'cover';
-  if (!text && !ctl.dead && (onRope || coverUi.anchor)) { text = onRope ? (ctl.move.auto ? 'Let go now (else at the best moment)' : 'Let go') : gr.manual ? 'Let go of the key to fire' : coverUi.anchor?.arcSide ? `Tap: ${coverUi.anchor.arcSide} arc swing · hold: aim` : 'Tap: swing to the ring · hold: aim'; key = 'grapple'; }
+  // The two hints, each on its own line (never one hiding the other): the cover's, and the rope's.
+  const act = coverUi.act, lowIn = inCover && !C.high;
+  let text = ctl.dead || ctl.sky || C?.run ? '' : act ? act.label + (lowIn && act.kind === 'leave' ? ' · Jump: vault over' : '') : '';
   if (text !== coverUi.text) {
     coverUi.text = text;
-    if (coverUi.hint) { coverUi.hint.innerHTML = text ? `<kbd>${keyLabel(key)}</kbd>${text}` : ''; coverUi.hint.classList.toggle('hidden', !text); }
+    if (coverUi.hint) { coverUi.hint.innerHTML = text ? `<kbd>${keyLabel('cover')}</kbd>${text}` : ''; coverUi.hint.classList.toggle('hidden', !text); }
   }
+  const rtext = ctl.dead ? '' : onRope ? (ctl.move.autoLet ? 'Let go now (else at the best moment)' : 'Release to let go') : coverUi.anchor ? `${coverUi.anchor.arcSide ? coverUi.anchor.arcSide[0].toUpperCase() + coverUi.anchor.arcSide.slice(1) + ' arc swing' : 'Swing'} · hold, release to let go` : '';
+  if (rtext !== coverUi.ropeText) {
+    coverUi.ropeText = rtext;
+    if (coverUi.rhint) { coverUi.rhint.innerHTML = rtext ? `<kbd>${keyLabel('grapple')}</kbd>${rtext}` : ''; coverUi.rhint.classList.toggle('hidden', !rtext); }
+  }
+  // (the buttons' own labels: what a press does now)
+  setCtx(coverUi.btn, act ? COVER_UI.short[act.kind] : '');
+  setCtx(coverUi.jbtn, lowIn ? 'Vault' : '');
   for (const b of coverUi.gbtns) { b.classList.toggle('dim', !onRope && !coverUi.anchor); b.classList.toggle('on', onRope); }
   // (the crosshair goes orange with a ring round it where the hook would bite)
   document.body.classList.toggle('hookable', !!coverUi.anchor && !onRope && gr.manual);
@@ -4352,6 +4392,14 @@ function updateCoverUi(dt) {
   }
   coverUi.ring.visible = inCover && !!ahead;
   if (coverUi.ring.visible) coverUi.ring.position.set(ahead.spot.x, ahead.spot.y + 0.03, ahead.spot.z);
+  // (in cover: the other covers a dash could go to, small and dim; the camera turned onto one makes it the ring)
+  for (let i = 0; i < Math.max(coverUi.optMarks.length, coverUi.opts.length); i++) {
+    let mk = coverUi.optMarks[i];
+    if (!mk) { mk = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.21, 24), new THREE.MeshBasicMaterial({ color: 0x8fd4ff, transparent: true, opacity: 0.4, depthWrite: false })); mk.rotation.x = -Math.PI / 2; mk.renderOrder = 5; scene.add(mk); coverUi.optMarks[i] = mk; }
+    const o = inCover ? coverUi.opts[i] : null;
+    mk.visible = !!o && !(ahead && o.spot.distanceTo(ahead.spot) < 1);
+    if (mk.visible) mk.position.set(o.spot.x, o.spot.y + 0.03, o.spot.z);
+  }
   // The camera's shoulder in high cover: the one away from the wall (looking along it; straight at it or away, as it
   // was), so the camera isn't pushed into the wall onto the head.
   // Running to it, the camera eases over to that shoulder on the way in.
@@ -4392,7 +4440,8 @@ function updateCoverMarks(dt, C, ahead, seek) {
   g.visible = !!c && !ctl.dead && ads < 0.5;
   coverFx.arrow.visible = g.visible && !!seek;
   if (!g.visible) return;
-  coverFx.mat.color.setHex(seek ? COVER_UI.seekColor : COVER_UI.color);
+  // (shot at: green where it shields from the shooter, red where it doesn't; else blue)
+  coverFx.mat.color.setHex(seek ? COVER_UI.safeColor : ctl.underFire ? (c.safe === false ? COVER_UI.openColor : COVER_UI.safeColor) : COVER_UI.color);
   const h = c.high ? 1.55 : 0.95, body = g.getObjectByName('body');
   body.scale.set(1, h / 1.34, 1); body.position.y = h / 2; // (the capsule: 1 m plus its round ends)
   g.position.set(c.spot.x, c.spot.y, c.spot.z);
@@ -4483,6 +4532,11 @@ function updatePlay(dt) {
     ropeCam.fov += (Math.min(1, sp / 9) - ropeCam.fov) * (1 - Math.exp(-3 * dt));
     ropeCam.bite = Math.max(0, ropeCam.bite - dt * 4);
     ropeCam.sweet += ((rm?.sweet ? 1 : 0) - ropeCam.sweet) * (1 - Math.exp(-6 * dt));
+    // (tilted into the curve: the pull across the view; and the whoosh at the bottom of a fast swing)
+    const cy = yaw + Math.PI, across = rm ? -(rm.acc.x * -Math.cos(cy) + rm.acc.z * Math.sin(cy)) : 0;
+    ropeCam.roll += (THREE.MathUtils.clamp(across * ROPE_CAM.roll, -ROPE_CAM.rollMost, ROPE_CAM.rollMost) - ropeCam.roll) * (1 - Math.exp(-4 * dt));
+    if (rm && ropeCam.vy < 0 && rm.vel.y >= 0 && sp > ROPE_CAM.whoosh) play('ropeWhoosh', { volume: Math.min(0.7, 0.2 + (sp - ROPE_CAM.whoosh) * 0.08), rate: rand(0.9, 1.1) + sp * 0.01, pos: hero.root.position, camera, wet: 0.05 });
+    ropeCam.vy = rm ? rm.vel.y : 0;
     // (led along the swing: the camera sees where the body is going, not where it's been)
     const e = 1 - Math.exp(-3 * dt), A = ROPE_CAM.aheadMax;
     ropeCam.ahead.x += ((rm ? THREE.MathUtils.clamp(rm.vel.x * ROPE_CAM.ahead, -A, A) : 0) - ropeCam.ahead.x) * e;
@@ -4569,6 +4623,7 @@ function updatePlay(dt) {
   }
   // Standing rolls: the view leans a little with the body (into a roll to the side; a touch, forward or back).
   if (ctl.dodge?.kind === 'stand' || ctl.dodge?.kind === 'land' || ctl.dodge?.kind === 'mantle') { const d = ctl.dodge; camera.rotateZ(Math.sin(Math.PI * Math.min(1, d.t / d.len)) * (d.dir === 'l' ? 0.05 : d.dir === 'r' ? -0.05 : 0.02)); }
+  if (Math.abs(ropeCam.roll) > 1e-4) camera.rotateZ(ropeCam.roll);
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
   updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5, _feetAt.copy(hero.root.position));
   thirdPos.copy(camera.position);
