@@ -30,7 +30,7 @@ import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { Character, setSlimeClips, setShotgunClips } from './player/character.js';
-import { PlayerController } from './player/controller.js';
+import { PlayerController, LEDGE } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
@@ -4177,7 +4177,7 @@ function updatePlay(dt) {
   syncGun();
   showCoords();
   const inp = ctl.input;
-  if (hero.holstered || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground
+  if ((hero.holstered && !ctl.move?.ledge?.on) || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground (hanging from a ledge, aiming brings it out: controller LEDGE)
   // Keyboard or joystick -> camera-relative move input.
   let mx = 0, my = 0;
   if (held(keys, 'forward')) my += 1;
@@ -4259,7 +4259,7 @@ function updatePlay(dt) {
   skyCam += ((sp === 'plane' ? 7 : sp === 'fall' ? 3.4 - diveK * 0.9 : sp === 'roll' ? 2.2 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
-  { const hk = ctl.move?.kind === 'hang' || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
+  { const hk = (ctl.move?.kind === 'hang' && !(ctl.move.ledge?.on && ctl.input.aim)) || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
   const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
@@ -4449,6 +4449,8 @@ function fire(inp) {
   }
   // Shooting blind from behind cover (player/cover.js, controller _coverMove): out over its top or round its edge,
   // wherever the crosshair is, and much wilder (COVER_BLIND).
+  // Hanging from a ledge, one-handed: wilder (controller LEDGE.spread).
+  if (ctl.move?.ledge?.on) spread = spread * LEDGE.spread.k + LEDGE.spread.add;
   if (ctl.cover?.blind) {
     shotFrom.copy(ctl.cover.shot);
     _aimDir.copy(aimAt).sub(shotFrom).normalize();
@@ -5146,7 +5148,9 @@ function tick(dt, render = true) {
       yaw += wrapAngle(ctl.facing - Math.PI - yaw) * e;
       pitch += ((am.kind === 'zip' ? ASC_CAM.zip : am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
     }
-    const hm = ctl?.move?.kind === 'hang' || ctl?.move?.kind === 'wall' ? ctl.move : null;
+    // (hanging from a ledge, controller LEDGE: the camera free to look round and aim; turned to the wall only
+    // once it climbs)
+    const hm = (ctl?.move?.kind === 'hang' && !ctl.move.ledge?.on) || ctl?.move?.kind === 'wall' ? ctl.move : null;
     if (hm) {
       const e = 1 - Math.exp(-HANG_CAM.turn * dt);
       yaw += wrapAngle(hm.dir ? Math.atan2(hm.dir.x, hm.dir.z) - Math.PI - yaw : 0) * e;

@@ -154,6 +154,10 @@ const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, 
 // (the head in towards the wall, the feet out from it; the legs going on in line with the back, not bent at the
 // hips), less as it pulls up; the spine's lean in (deg) hanging, more pulling up, more over the top; the head up
 // at the edge (deg); the legs' swing (m).
+// Shooting one-handed hanging from a ledge (controller LEDGE, climbPose.shoot): turn, the chest opened round to the
+// right as the aim goes out behind (rad, at full); hips, the share of it in the hips (the rest up the spine);
+// reach, the right arm this much of its length out along the aim; drop (m), the hand that much below the aim line.
+const HANG_SHOOT = { turn: 1.15, hips: 0.35, reach: 0.9, drop: 0.04 };
 const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0, lean: 58, nod: 34 } };
 // (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the bend forward, the chest
 // tips this much further forward (deg) and the head nods down (deg), into the roll.)
@@ -2792,9 +2796,19 @@ export class Character {
     // in and push down on their heels, the elbows swinging back and up; as the knee comes up, the hand on its
     // side lifts and goes down again further on; standing, the hands peel off, the front one first, the
     // back one pushing off last.
-    const P = HANG_HANDS;
+    const P = HANG_HANDS, shoot = (h.shoot ?? 0) * W;
+    // Aiming hanging: the chest (and a little the hips) opened round to the right, towards where the aim goes.
+    if (shoot > 0.01 && this.aimDir) {
+      const ax = this.aimDir.x * h.dir.x + this.aimDir.z * h.dir.z; // (1: into the wall, -1: straight out behind)
+      const as = this.aimDir.x * side.x + this.aimDir.z * side.z; // (+: to the climber's right)
+      const k = HANG_SHOOT.turn * shoot * smooth(-0.2, 1, (1 - ax) / 2 + Math.max(0, as) * 0.3) * (as < -0.6 ? 0.4 : 1);
+      if (B.Hips) rotateWorld(B.Hips, _q1.setFromAxisAngle(up, -k * HANG_SHOOT.hips));
+      for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(up, -k * (1 - HANG_SHOOT.hips) * share));
+      this.model.updateMatrixWorld(true);
+    }
     for (const hd of h.hands ?? []) {
       const sd = hd.sd, nm = sd > 0 ? 'Right' : 'Left', A = B[nm + 'Arm'], F = B[nm + 'ForeArm'], Hd = B[nm + 'Hand'];
+      if (sd > 0 && shoot > 0.01) { this._hangAim(A, F, Hd, shoot); if (shoot > 0.99) continue; }
       if (!A || !F || !Hd) continue;
       const t0 = hd.tc - P.reachT, gin = smooth(t0, hd.tc, h.t);
       // The press: by where the shoulder is (the chest come up to the edge), or the controller's press.
@@ -2812,7 +2826,7 @@ export class Character {
       const rel = sd === h.knee ? smooth(0, 0.45, h.up) : smooth(0.2, 0.8, h.up);
       at.y += P.peel * rel;
       at.y = Math.max(at.y, (k > 0 ? hd.plant.y : hd.press.y) + 0.01); // (never down through the top)
-      const w = gin * (1 - smooth(0.35, 1, rel)) * W;
+      const w = gin * (1 - smooth(0.35, 1, rel)) * W * (sd > 0 ? 1 - shoot : 1);
       if (w < 0.01) continue;
       const pull = h.lift * (1 - pr);
       // (Pressing: the elbows flared out to the sides, a little back and up: from behind, < and >.)
@@ -2864,6 +2878,26 @@ export class Character {
         if (into > 0 && kn.y < h.top) { t.addScaledVector(h.dir, -into * 1.5); this._armIK(U, L, F, t, pole, lw, CLIMB_REACH, CLIMB_FOLD); }
       }
     }
+  }
+
+  // The right arm out along the aim with the gun, one-handed, hanging (HANG_SHOOT): the hand turned so the barrel
+  // points where the aim does; the head looking along it.
+  _hangAim(A, F, Hd, w) {
+    if (!A || !F || !Hd || !this.aimDir) return;
+    const sh = A.getWorldPosition(_cl.sh), el = F.getWorldPosition(_cl.a), hd = Hd.getWorldPosition(_cl.n);
+    const len = sh.distanceTo(el) + el.distanceTo(hd);
+    const at = _cl.t.copy(sh).addScaledVector(this.aimDir, len * HANG_SHOOT.reach);
+    at.y -= HANG_SHOOT.drop;
+    const pole = _cl.pole.set(0, -1, 0).addScaledVector(this.aimDir, -0.3).normalize();
+    this._armIK(A, F, Hd, at, pole, w, CLIMB_REACH, CLIMB_FOLD);
+    this.model.updateMatrixWorld(true);
+    // (the barrel: from the hand to the muzzle, turned onto the aim)
+    if (this.muzzle && this.rifleHand === 'right' && !this._hol) {
+      const h0 = Hd.getWorldPosition(_cl.a), mz = this.muzzle.getWorldPosition(_cl.f), bar = mz.sub(h0).normalize();
+      if (bar.lengthSq() > 0.5) rotateWorld(Hd, _q1.setFromUnitVectors(bar, this.aimDir).slerp(_q2.identity(), 1 - w));
+      this.model.updateMatrixWorld(true);
+    }
+    this._lookHead(this.aimDir, w);
   }
 
   // Two-bone IK with an elbow direction (pole), blended by w.
