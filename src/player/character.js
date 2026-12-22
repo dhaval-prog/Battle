@@ -2146,7 +2146,7 @@ export class Character {
   // forward at about 45° and a little out from the body, instead of swinging wherever the throw takes the
   // hand. Turning it about its grip keeps the grip in the palm.
   _carryLeft(dt) {
-    const want = this.rifleHand === 'left' && this.rifle.parent === this.handL ? 1 : 0;
+    const want = this.rifleHand === 'left' && this.rifle.parent === this.handL && !this.ropeShoot ? 1 : 0;
     this._carryW = damp(this._carryW ?? 0, want, 8, dt);
     if (!want || this._carryW < 0.01) return;
     const ry = this.root.rotation.y;
@@ -2915,6 +2915,18 @@ export class Character {
     this._hol = { t: 0, on, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
     return true;
   }
+  // Off the back straight into the left hand (shooting one-handed on the grappling rope: controller _ropeShoot):
+  // held as the right hand holds it, mirrored; the hand turned onto the aim (_ropePose).
+  gunToLeft() {
+    if (this.rifleHand !== 'holster' || this.rifleGone || !this.handL) return;
+    this._hol = null;
+    const h = this._rifleHome;
+    this.handL.add(this.rifle);
+    this.rifle.position.set(-h.pos.x, h.pos.y, h.pos.z);
+    this.rifle.quaternion.set(h.quat.x, -h.quat.y, -h.quat.z, h.quat.w);
+    this.rifle.scale.setScalar(1 / this.handL.getWorldScale(new THREE.Vector3()).x);
+    this.rifleHand = 'left';
+  }
   // Straight into the hands, no animation (a grenade or a reload needs them now).
   drawNow() {
     if (this.rifleHand !== 'holster' || this.rifleGone) return;
@@ -3220,12 +3232,35 @@ export class Character {
     // The hands round the rope: one over the other, the elbows out and a little back, the shoulders carrying the
     // weight (bent more the more it pulls: the swing through the bottom).
     const down = c.u, pull = smooth(0, 6, speed);
+    const shoot = smooth(0, 1, c.shoot ?? 0) * w;
     for (const [sd, A, F, H, s, side] of [[1, B.RightArm, B.RightForeArm, B.RightHand, P.right, 'Right'], [-1, B.LeftArm, B.LeftForeArm, B.LeftHand, P.left - shift, 'Left']]) {
+      // (the left hand off the rope with the gun, out along the aim: _ropeAim)
+      if (sd < 0 && shoot > 0.99) { this._ropeAim(A, F, H, shoot); continue; }
       const t = _cl.t.copy(G).addScaledVector(down, s + 0.04 * pull).addScaledVector(fwd, -0.04).addScaledVector(right, sd * 0.03);
       const pole = _cl.pole.copy(right).multiplyScalar(sd).addScaledVector(fwd, -0.35).addScaledVector(down, 0.3).normalize();
       this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       this._curlHand(side, side === 'Left' && st.regrip > 0 ? 0.45 : P.fist, w);
+      if (sd < 0 && shoot > 0.01) { this.model.updateMatrixWorld(true); this._ropeAim(A, F, H, shoot); }
     }
+  }
+  // The left arm out along the aim with the gun (on the rope, shooting: c.shoot), the barrel turned onto it, the
+  // head looking down it.
+  _ropeAim(A, F, Hd, w) {
+    if (!A || !F || !Hd || !this.aimDir) return;
+    const sh = A.getWorldPosition(_cl.sh), el = F.getWorldPosition(_cl.a), hd = Hd.getWorldPosition(_cl.n);
+    const len = sh.distanceTo(el) + el.distanceTo(hd);
+    const at = _cl.t.copy(sh).addScaledVector(this.aimDir, len * HANG_SHOOT.reach);
+    at.y -= HANG_SHOOT.drop;
+    const pole = _cl.pole.set(0, -1, 0).addScaledVector(this.aimDir, -0.3).normalize();
+    this._armIK(A, F, Hd, at, pole, w, CLIMB_REACH, CLIMB_FOLD);
+    this.model.updateMatrixWorld(true);
+    if (this.muzzle && this.rifleHand === 'left') {
+      const h0 = Hd.getWorldPosition(_cl.a), mz = this.muzzle.getWorldPosition(_cl.f), bar = mz.sub(h0).normalize();
+      if (bar.lengthSq() > 0.5) rotateWorld(Hd, _q1.setFromUnitVectors(bar, this.aimDir).slerp(_q2.identity(), 1 - w));
+      this.model.updateMatrixWorld(true);
+    }
+    this._curlHand('Left', 0.8, w);
+    this._lookHead(this.aimDir, w * 0.8);
   }
 
   // The rest of the rope's body language, outside the swing itself: the head to the anchor throwing it (ropeLook:

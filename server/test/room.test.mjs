@@ -315,8 +315,8 @@ test('room: the sniper hits hard; there is no rocket launcher', () => {
   assert.equal(GUN.rocket, undefined);
 });
 
-test('room: Crimson\'s Arc Shield stops every shot, blast and fall from any side; only Crimson, 40 s a life', () => {
-  const r = room(), a = r.join('A').player, b = r.join('B', 'crimson').player, c = r.join('C').player;
+test('room: the Arc Shield stops every shot, blast and fall from any side (the Cyborg: SHIELD.body), 40 s a life', () => {
+  const r = room(), a = r.join('A').player, b = r.join('B', 'cyborg').player, c = r.join('C', 'crimson').player; // (an old client's Crimson: the Cyborg)
   put(r, a.id, 0, 0); put(r, b.id, 0, -20); put(r, c.id, 20, 0);
   const up = (id, pos, o = {}) => r.receive(id, st(pos, { sh: 1, ...o }));
   up(b.id, [0, 0, -20], { f: 0 }); // (facing +z: towards a)
@@ -345,9 +345,8 @@ test('room: Crimson\'s Arc Shield stops every shot, blast and fall from any side
   assert.equal(b.sh, 0);
   shot();
   assert.equal(b.hp, 100 - GUN.tommy.damage);
-  // Not Crimson: no shield, whatever the game says.
-  up(c.id, [20, 0, 0]);
-  assert.equal(c.sh, 0);
+  // A body that's gone (Crimson) is the Cyborg now: the shield works for it too.
+  assert.equal(c.body, 'cyborg');
   // At most SHIELD.perLife s a life.
   for (let i = 0; i < 45; i++) { r.tick(1000); up(b.id, [0, 0, -20], { f: 0 }); }
   assert.equal(b.sh, 0);

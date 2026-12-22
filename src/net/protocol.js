@@ -43,7 +43,7 @@
 
 export const MAX_PLAYERS = 20;
 // The bodies a player can play as (the character screen); each player's goes with their join, so the others see it.
-export const BODIES = ['cyborg', 'crimson', 'sentinel']; // (the playable characters: ui/characters.js)
+export const BODIES = ['cyborg']; // (the playable characters: ui/characters.js)
 // Each player's look (player/look.js packLook): kept to letters, digits and dots, and short.
 export const cleanLook = (s) => String(s ?? '').replace(/[^a-z0-9.]/gi, '').slice(0, 160);
 // Match types (the lobby's Match Type; the room takes its first player's). Only 'time' is playable yet: a match
@@ -64,7 +64,7 @@ export const MAX_HP = 100;
 // stops on it, whichever way it comes from, and nothing harms their health.
 // The shield's time and health are kept by the player's own game; the server lets it be up only for Crimson and
 // for at most `perLife` s a life (a few loot boxes' worth).
-export const SHIELD = { body: 'crimson', perLife: 40 };
+export const SHIELD = { body: 'cyborg', perLife: 40 }; // (Crimson, who had it, is gone: the Cyborg has it now)
 export const HEAD_MULT = 2.2;
 // Med injects (the field is still called bandages): each heals HEAL.hp, at most HEAL.count a life, one at a
 // time (HEAL.time s to take one out and inject; the server takes no more than one each HEAL.gap ms).
