@@ -2755,6 +2755,9 @@ export class Character {
     }
   }
 
+  // Metres in the world for a cm of the clips' hips moves (the body's size: the cover clips' paths, coverAnim.js).
+  cmScale() { return this.bones.Hips.parent.getWorldScale(_cu).y; }
+
   // Where the mantle clip's path is at time t (WALL_CLIMB), in metres: { fwd, up }.
   climbAt(t) {
     const u = this.bones.Hips.parent.getWorldScale(_cu).y / this.root.scale.y, P = wallClimbAt(this.climbPath, t);

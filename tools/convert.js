@@ -392,6 +392,9 @@ window.convertAnimPack = async ({ url, pick, packs = [{ url, pick }] }) => {
         // hanging, its hips where a standing body's are)
         if (t.name.endsWith('.position') && pk.rest) { const d = pk.hips - t.values[1]; for (let i = 1; i < t.values.length; i += 3) t.values[i] += d; }
         if (t.name.endsWith('.position') && pk.center) { const x0 = t.values[0], z0 = t.values[2]; for (let i = 0; i < t.values.length; i += 3) { t.values[i] -= x0; t.values[i + 2] -= z0; } }
+        // (turn: the whole clip turned round (half a turn about the vertical): one made facing the other way)
+        if (pk.turn && /Hips\.quaternion$/.test(t.name)) { const q = new THREE.Quaternion(), y = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI); for (let i = 0; i < t.values.length; i += 4) q.fromArray(t.values, i).premultiply(y).toArray(t.values, i); }
+        if (pk.turn && /Hips\.position$/.test(t.name)) for (let i = 0; i < t.values.length; i += 3) { t.values[i] = -t.values[i]; t.values[i + 2] = -t.values[i + 2]; }
       }
       clip.optimize();
       anims.push(clip);

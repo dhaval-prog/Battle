@@ -163,6 +163,24 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/unarmed.glb', buf);
   console.log('wrote public/models/unarmed.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'cover') {
+  // Taking cover and crouching behind it (Cover & Crouch Animation.zip, the project owner's Mixamo pack, unzipped
+  // into raw/cover/: one clip in each file, bones mixamorig1<Bone>, the hips at the soldier's height): every file,
+  // as cover_<file name> (e.g. "Right Cover Sneak W_ Rifle" -> cover_right_cover_sneak_w_rifle), the hips' moves
+  // kept (the game takes their way along the ground off: player/character.js): public/models/cover.glb.
+  // Left out: five files the same as another, only facing the other way (their bones' moves match to within
+  // rounding), and one that goes over the same ground as another ("Left Cover Sneak Ideal": "Left Cover Sneak").
+  // Turned round (turn): those made facing the wall, so that every clip has the wall behind the body as it faces
+  // (the way the game turns it in cover: player/coverAnim.js).
+  const SKIP = ['Cover To Stand-2', 'Cover To Stand-3', 'Crouched Sneaking Left-2', 'Crouched Sneaking Right-2', 'Right Cover Sneak-2', 'Left Cover Sneak Ideal'];
+  const TURN = ['Stand To Cover', 'Stand To Cover-2', 'Left Cover Sneak', 'Taking Cover Rifle', 'Emerge From Cover'];
+  const pick = {};
+  for (const f of readdirSync('raw/cover').filter((f) => f.endsWith('.fbx') && !SKIP.includes(f.slice(0, -4))).sort()) pick[f] = 'cover_' + f.replace(/\.fbx$/, '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const packs = Object.entries(pick).map(([f, to]) => ({ url: '/raw/cover/' + encodeURIComponent(f), pick: { 'mixamo.com': to }, hips: 102.55, turn: TURN.includes(f.slice(0, -4)) }));
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/cover.glb', buf);
+  console.log('wrote public/models/cover.glb', Object.values(pick).join(', '), (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'inspect') {
   console.log(JSON.stringify(await page.evaluate((u) => window.inspect(u), '/raw/character.fbx'), null, 1));
 } else {
