@@ -41,7 +41,6 @@ export function createHudPro(g) {
     <div class="abil">
       <div class="ab heal"><div class="tile"><img class="ic" src="${ICON.heal}" alt=""></div><div class="dots"></div><div class="k">H</div></div>
       <div class="ab nade"><div class="tile"><img class="ic" src="${ICON.grenade}" alt=""></div><div class="dots"></div><div class="k">G</div></div>
-      <div class="ab shield"><div class="tile"><img class="ic" src="${ICON.shield}" alt=""><b class="sec">8s</b></div><div class="bar"><i></i></div><div class="k">K</div></div>
     </div>
   </div>`;
   const map = document.createElement('div');
@@ -59,7 +58,7 @@ export function createHudPro(g) {
     lb: $('.top .lb'), t: $('.top .t'), row: $('.top .row'), l: $('.side.l'), r: $('.side.r'),
     hv: me.querySelector('.hv'), fl: me.querySelector('.fl'), gh: me.querySelector('.gh'), name: me.querySelector('.name'), fp: me.querySelector('.fp'),
     ammo: $('.ammo'), num: $('.ammo .num'), mag: $('.mag'), res: $('.res'), gun: $('.ammo .gun'),
-    heal: $('.ab.heal'), nade: $('.ab.nade'), nadeIc: $('.ab.nade .ic'), shield: $('.ab.shield'), shSec: $('.ab.shield .sec'), shBar: $('.ab.shield .bar i'),
+    heal: $('.ab.heal'), nade: $('.ab.nade'), nadeIc: $('.ab.nade .ic'),
     n: map.querySelector('.n'),
   };
   const cv = map.querySelector('canvas'), cx = cv.getContext('2d');
@@ -198,16 +197,6 @@ export function createHudPro(g) {
       set('nadeE', out.nade, (e, x) => e.classList.toggle('empty', x), !nades);
       set('healN', out.heal.querySelector('.dots'), (e, x) => { e.innerHTML = dots(x, 4); }, Math.min(4, v.bandages ?? 0));
       set('healE', out.heal, (e, x) => e.classList.toggle('empty', x), !v.bandages);
-      // Crimson's Arc Shield (K): only with some left; the seconds and a bar, glowing while it's up
-      const sh = g.shield?.();
-      set('shHas', out.shield, (e, x) => e.classList.toggle('has', x), !!sh);
-      if (sh) {
-        set('shOn', out.shield, (e, x) => e.classList.toggle('on', x), sh.on);
-        text('shSec', out.shSec, `${Math.ceil(sh.left)}s`);
-        const str = Math.min(sh.left / sh.max, sh.hp);
-        out.shBar.style.width = `${(str * 100).toFixed(1)}%`;
-        set('shWeak', out.shield, (e, x) => e.classList.toggle('weak', x), str < 0.35);
-      }
       // phones: the icons on the inventory slots
       for (const el of slots) {
         let i = el.querySelector('.hpi');

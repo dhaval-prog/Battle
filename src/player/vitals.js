@@ -22,8 +22,6 @@ export class Vitals {
     this.bandages = 5;
     this.grenades = 4;
     this.smokes = 2; // Red Smoke grenades
-    this.shield = 0; // s of Arc Shield left (Crimson, from a loot box: player/arcShield.js)
-    this.shieldHp = 0; // and its health
     this.gun = 'tommy'; // the gun whose rounds mag/reserve are
     this.key = 's0'; // and its inventory slot ('s0' / 's1'); the other slot's rounds wait in `stash`
     this.magSize = MAG;
