@@ -116,7 +116,7 @@ export const COVER_RUN = { low: 1, lowHigh: 0.45, ramp: 0.35, slideRun: 0.35, sl
 // (threatAt) in the last `threatFor` s, the nearest cover within `seek` m that shields from the shooter is found
 // (every `every` s: seekTarget, shown by the game) and the Cover button runs to it. Full: also, shot at and standing
 // still `still` s, it runs there by itself if it's within `full` m. After leaving cover, none for `cool` s.
-export const COVER_AUTO = { snapReach: 1.1, snapDot: 0.75, snapHold: 0.22, threatFor: 3.5, seek: 8, every: 0.25, still: 0.45, full: 6, cool: 0.8 };
+export const COVER_AUTO = { snapReach: 1.1, snapDot: 0.75, snapHold: 0.22, threatFor: 3.5, seek: 12, every: 0.25, still: 0.45, full: 9, cool: 0.8 };
 const ROPE_PLAY = { reel: 3.2, sweet: 4, brace: 1.6, kick: 1.6, assist: [0.035, 0.075] };
 // Firing the launcher (grapple): the arm up and on the anchor for `aim` s (less in the air), then it fires; turning
 // to the anchor at `turn` /s; the knees' dip before the leap
