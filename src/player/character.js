@@ -18,6 +18,7 @@ import { cartoon } from './cartoon.js';
 import { dualQuatSkinning } from './dqskin.js';
 import { addSpringBone, weightIn } from './springBones.js';
 import { steadyHead, shoulders } from './headShoulders.js';
+import { spine, newSpineState } from './spine.js';
 import { fingerChains, restTurns, solveGrip, gripKey } from './handGrip.js';
 import { buildRifle } from './rifle.js';
 import { createMuzzleFlash, FLASH_TIME } from '../fx/muzzle.js';
@@ -417,6 +418,7 @@ export class Character {
     this.lookDir = null; // where the head looks when not aiming (the camera's way, for the player), or null
     this._freeW = 0;
     this._fik = { w: 0, vy: 0, lastY: null, hipsSave: null, off: [0, 0] }; // foot IK (_footIK)
+    this._spine = newSpineState();
     this._steady = { q: null }; this._sh = { L: 0, R: 0, Lf: 0, Rf: 0 }; // head steadied, shoulders (headShoulders.js)
     this._mo = { last: null, v: new THREE.Vector3(), s: new THREE.Vector2(), sv: new THREE.Vector2() }; // momentum
     this.recoilScale = 1; // less visible kick while looking through the sight
@@ -921,8 +923,11 @@ export class Character {
       const ry = this.root.rotation.y;
       shoulders(this._sh, this.bones, _v4.set(Math.sin(ry), 0, Math.cos(ry)), dt, this._bodyFree,
         this.rifleHand === 'right' ? this.recoil * this.recoilScale : 0, Math.sin(this._breath), THREE.MathUtils.clamp((this.breathRate - 0.28) * 2, 0, 1));
+      // the waist and the spine: twisting into a turn, leaning into a slope, the landing's give running up it
+      // (spine.js); before the aim, which then keeps the gun on the crosshair.
+      spine(this._spine, { dt, root: this.root, B: this.bones, free: this._bodyFree, aim: w.yaw, vel: this._mo.v, ground: Character.groundAt, onGround: this._fik.w, land: this._land });
       this.model.updateMatrixWorld(true);
-    } else this._steady.q = null;
+    } else { this._steady.q = null; this._spine.yaw = null; }
     if (this.aimDir && this.rifleHand === 'right') {
       const ready = (this._slimeW ?? 0) * (this._slime?.ready ?? 0); // (the slime gun held low and ready: its clip's own angle kept)
       this._aimUpperBody(this.aimDir, w.yaw, w.pitch * (1 - ready));
