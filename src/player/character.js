@@ -58,6 +58,15 @@ export const IDLE_SHIFT = { period: 9, side: 0.018, tip: 1.6 };
 // measured `span` m round the hips; killed lying down, the neck and head down by so much (rad), the arms slack.
 export const DEAD_POSE = { from: 0.45, to: 0.95, span: 0.45, most: 0.6, neck: 0.25, head: 0.35, arms: 0.15 };
 // Hit: the chest's give (rad/s at the start), the turn and the tip as shares of it, the spring (stiffness, damping).
+// In the air on a plain jump or fall (_airLife): the jump's clip (jump_loop) is one held pose, the same going up
+// as coming down. A person's knees come up on the way up (tuck, rad at the hip and the knee) and the chest leans in
+// (lean); coming down the chest straightens (back) and the head looks down for the ground (look); falling longer
+// than `long` s, free arms come up and out for balance (arms, rad), moving a little (flail, rad at `rate` Hz).
+export const AIR_LIFE = { tuck: 0.32, knee: 0.5, lean: 0.08, back: 0.05, look: 0.3, long: 0.45, arms: 0.75, flail: 0.12, rate: 1.6 };
+// Lying still (_proneLife): the prone clip barely moves. The weight rolls slowly from side to side (roll, rad, over
+// `period` s), a lower leg lifts off the ground now and then (lift, rad at the knee, every `every` s or so, for
+// `hold` s), and the head looks round a little (look, rad) when not aiming.
+export const PRONE_LIFE = { roll: 0.045, period: 7.5, lift: 0.55, every: 9, hold: 3.5, look: 0.12 };
 export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
 // Planted feet kept where they were put down (_footIK): a foot planted past `plant` with the body going slower
 // than `speed` (m/s) stays where it landed while the clip's foot slides (a blend, a stop, a turn on the spot),
@@ -962,7 +971,7 @@ export class Character {
       spine(this._spine, { dt, root: this.root, B: this.bones, free: this._bodyFree, aim: w.yaw, vel: this._mo.v, ground: Character.groundAt, onGround: this._fik.w, land: this._land });
       this.model.updateMatrixWorld(true);
     } else { this._steady.q = null; this._spine.yaw = null; }
-    if (!lite) { this._deadLayer(dt); this._hitLayer(dt); }
+    if (!lite) { this._deadLayer(dt); this._hitLayer(dt); this._airLife(dt, w.yaw); this._proneLife(dt, w.yaw); }
     if (this.aimDir && this.rifleHand === 'right') {
       const ready = (this._slimeW ?? 0) * (this._slime?.ready ?? 0); // (the slime gun held low and ready: its clip's own angle kept)
       this._aimUpperBody(this.aimDir, w.yaw, w.pitch * (1 - ready));
@@ -1628,6 +1637,74 @@ export class Character {
     const nrm = _t4.set(-(gx1 - gx0) / (2 * r), 1, -(gz1 - gz0) / (2 * r)).normalize();
     if (nrm.y < Math.cos(DEAD_POSE.most)) return; // (a wall's edge or a ledge: not a slope)
     rotateWorld(B.Hips, _q2.identity().slerp(_q3.setFromUnitVectors(UP, nrm), w));
+  }
+  // A plain jump or fall (AIR_LIFE): the knees up on the way up, the chest in; coming down, the chest straight, the
+  // head looking for the ground, and on a long fall free arms out for balance. Over the jump's held pose; the legs
+  // reaching for the ground (_updateFall) come after and take them on the way down.
+  _airLife(dt, aim) {
+    const n = this.currentName ?? '', B = this.bones, A = AIR_LIFE;
+    const y = this.root.position.y, vy = this._alY === undefined ? 0 : (y - this._alY) / Math.max(dt, 1e-4);
+    this._alY = y;
+    const on = (n === 'jump_loop' || n === 'jump_up') && !this.airRun && !this.climbPose && !(this.skyPose > 0) && !this.prone && Math.abs(vy) < 40;
+    this._alW = damp(this._alW ?? 0, on ? 1 : 0, on ? 8 : 12, dt);
+    this._alVy = damp(this._alVy ?? 0, on ? vy : 0, 10, dt);
+    if (this._alW < 0.01 || !B.Hips) { this._alT = 0; return; }
+    this._alT = on ? (this._alT ?? 0) + dt : 0;
+    const w = this._alW, ry = this.root.rotation.y, left = _t1.set(Math.cos(ry), 0, -Math.sin(ry)), fwd = _t2.set(Math.sin(ry), 0, Math.cos(ry));
+    const up = THREE.MathUtils.clamp(this._alVy / 3, 0, 1), down = THREE.MathUtils.clamp(-this._alVy / 4, 0, 1);
+    // knees up on the way up, the most near the top (eased out as it comes down: the legs then reach for the ground)
+    this._alTuck = damp(this._alTuck ?? 0, on && this._alVy > -1.5 ? 1 : 0, 7, dt);
+    const tk = this._alTuck * w;
+    for (const s of ['Left', 'Right']) {
+      if (B[s + 'UpLeg']) rotateWorld(B[s + 'UpLeg'], _q1.setFromAxisAngle(left, -A.tuck * tk));
+      if (B[s + 'Leg']) rotateWorld(B[s + 'Leg'], _q1.setFromAxisAngle(left, A.knee * tk));
+    }
+    // the chest in going up, straight coming down; the head down for the ground (not aiming: the aim has the head)
+    const lean = (A.lean * up - A.back * down) * w;
+    if (B.Spine1 && lean) rotateWorld(B.Spine1, _q1.setFromAxisAngle(left, lean));
+    const free = 1 - aim;
+    if (B.Head && down > 0) rotateWorld(B.Head, _q1.setFromAxisAngle(left, A.look * down * w * free));
+    // a long fall: free arms up and out, moving a little
+    const fall = THREE.MathUtils.smoothstep(this.fallT ?? 0, A.long, A.long + 0.5) * w;
+    if (fall > 0.01 && (!this.armed || this.rifleGone)) {
+      const t = this._alT * A.rate * 2 * Math.PI;
+      for (const [s, sd] of [['Left', 1], ['Right', -1]]) {
+        const b = B[s + 'Arm']; if (!b) continue;
+        rotateWorld(b, _q1.setFromAxisAngle(fwd, sd * (A.arms + A.flail * Math.sin(t + (sd > 0 ? 0 : 2.1))) * fall));
+        if (B[s + 'ForeArm']) rotateWorld(B[s + 'ForeArm'], _q1.setFromAxisAngle(fwd, sd * 0.25 * fall));
+      }
+    }
+    this.model.updateMatrixWorld(true);
+  }
+  // Lying still (PRONE_LIFE): the weight rolling slowly side to side, a lower leg lifting off the ground now and then,
+  // the head looking round a little. Not dead, not crawling, the head and chest left to the aim while aiming.
+  _proneLife(dt, aim) {
+    const B = this.bones, P = PRONE_LIFE;
+    const on = this.prone && !this.deadProne && this.currentName === 'prone_idle';
+    this._plW = damp(this._plW ?? 0, on ? 1 : 0, on ? 2 : 10, dt);
+    if (this._plW < 0.01 || !B.Hips) return;
+    const L = (this._pl ??= { t: Math.random() * 50, seed: Math.random() * 10, leg: -1, legT: 0, next: 2 + Math.random() * P.every, lift: [0, 0] });
+    L.t += dt;
+    const w = this._plW, ry = this.root.rotation.y, left = _t1.set(Math.cos(ry), 0, -Math.sin(ry)), fwd = _t2.set(Math.sin(ry), 0, Math.cos(ry));
+    // the weight rolling from side to side (about the body's length), the shoulders a little behind the hips
+    const roll = (Math.sin(L.t * 2 * Math.PI / P.period + L.seed) * 0.75 + Math.sin(L.t * 2 * Math.PI / (P.period * 0.37) + L.seed * 2) * 0.25) * P.roll * w;
+    rotateWorld(B.Hips, _q1.setFromAxisAngle(fwd, roll));
+    if (B.Spine1) rotateWorld(B.Spine1, _q1.setFromAxisAngle(fwd, -roll * 0.6 * (1 - aim)));
+    if (B.Spine2) rotateWorld(B.Spine2, _q1.setFromAxisAngle(fwd, -roll * 0.35 * (1 - aim)));
+    // now and then a lower leg lifts off the ground (the knee bending, the foot up), held a while, then down
+    if (L.leg < 0 && (L.next -= dt) <= 0) { L.leg = Math.random() < 0.5 ? 0 : 1; L.legT = 0; L.hold = P.hold * (0.6 + Math.random() * 0.8); L.amt = 0.5 + Math.random() * 0.5; }
+    if (L.leg >= 0) { L.legT += dt; if (L.legT > L.hold) { L.leg = -1; L.next = P.every * (0.5 + Math.random()); } }
+    for (let i = 0; i < 2; i++) {
+      L.lift[i] = damp(L.lift[i], L.leg === i ? L.amt : 0, 2.2, dt);
+      const knee = B[i ? 'RightLeg' : 'LeftLeg'];
+      if (knee && L.lift[i] > 1e-3) rotateWorld(knee, _q1.setFromAxisAngle(left, P.lift * L.lift[i] * w));
+    }
+    // the head looking round a little (not aiming)
+    if (B.Head && aim < 0.99) {
+      const look = (Math.sin(L.t * 0.31 + L.seed) * 0.7 + Math.sin(L.t * 0.83 + L.seed * 3) * 0.3) * P.look * w * (1 - aim);
+      rotateWorld(B.Head, _q1.setFromAxisAngle(UP, look));
+    }
+    this.model.updateMatrixWorld(true);
   }
   // Hit (hitKick): the body gives the way the shot pushes it, on a quick spring (HIT_KICK): the chest pushed back
   // from a shot in front, forwards from behind, turned away at the side the shot came in, tipped away from it,
