@@ -84,6 +84,7 @@ const STANCE = 25 * Math.PI / 180;
 // platform and back over its edge onto the cable take `off` and `onto` s.
 // The ascender's ride, up and down (_startAscend): the clip it hangs in (public/models/zip.glb).
 const ZIP_CLIP = 'rope_hang';
+const SWING_CLIP = 'rope_swing'; // (on the grappling rope)
 // A zip-line (none on the map now): the jump up to it (s), gathering speed down it at `acc` up to `max` m/s,
 // braking at `brake` to come in at `min` m/s.
 const ZIP = { grab: 0.3, acc: 7, max: 12, brake: 6, min: 2.5 };
@@ -1217,7 +1218,7 @@ export class PlayerController {
     this.crouched = false;
     this.vy = 0;
     this._fling = null;
-    this.c.play(this.c.has(ZIP_CLIP) ? ZIP_CLIP : 'idle', { fade: 0.2 });
+    this.c.play(this.c.has(SWING_CLIP) ? SWING_CLIP : this.c.has(ZIP_CLIP) ? ZIP_CLIP : 'idle', { fade: 0.2 }); // (the swing clip, put to the swing: character.js _scrubRopeSwing)
     if (this.c.upper && !this.c.upper.ending) this.c.upper.action.fadeOut?.(0.15);
     this.onRope?.('grab', grip);
   }
@@ -1286,7 +1287,9 @@ export class PlayerController {
         if (l > 1e-4) {
           const into = (m.vel.x * nx + m.vel.z * nz) / l;
           if (into < 0) {
-            m.vel.x -= into * nx / l * 1.3; m.vel.z -= into * nz / l * 1.3; this.onRope?.('bump', chest);
+            m.vel.x -= into * nx / l * 1.3; m.vel.z -= into * nz / l * 1.3;
+            // (the thud: a real hit, not resting against it, and not again straight away)
+            if (into < -0.8 && m.t - (m.bumpAt ?? -1) > 0.3) { m.bumpAt = m.t; this.onRope?.('bump', chest); }
             if (into < -2) m.vel.multiplyScalar(Math.max(0.35, 1 + into * 0.08)); // (a hard hit takes the swing out of it)
           }
           m.pos.x += nx; m.pos.z += nz; swingStep(m.pos, m.vel, pivot, m.R, _c.set(0, 0, 0), 0, 0);
@@ -1416,6 +1419,7 @@ export class PlayerController {
         if (to) dir.subVectors(to, rh);
         if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
         L.place(rh, dir.normalize(), !this.rope.busy, dt);
+        c.ropeGripL = L.gripL ?? null;
       }
       const hand = held ? this.move.pos : L && L.group.visible ? L.muzzle(_cs2) : c.bones.RightHand ? c.bones.RightHand.getWorldPosition(_cs2) : _cs2.set(root.position.x, root.position.y + 1.5, root.position.z);
       this.rope.lastEvent = this.rope.update(dt, hand);

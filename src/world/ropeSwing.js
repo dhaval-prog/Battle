@@ -63,6 +63,23 @@ function makeHook(s = 1) {
   return g;
 }
 
+// The launcher's model (the project owner's grappling gun, packed by tools/pack-grapple.mjs into
+// models/grapple-gun.glb: its grip at the origin, the barrel +z; meshes "grapple-body" and "grapple-head", marks
+// "muzzle" and "gripL"), set by main.js once it's loaded. Every launcher and rope takes it up then (the plain
+// launcher and hook built here till it comes, or if it never does).
+export const LAUNCHER_MODEL = { model: null };
+
+// The hook out of the real launcher's muzzle, for the rope's end: a copy of its head, its foot (where the rope's
+// tied on) at the origin, pointing +y like makeHook's.
+function modelHook() {
+  const m = LAUNCHER_MODEL.model, h = m.getObjectByName('grapple-head').clone();
+  h.position.copy(m.getObjectByName('muzzle').position).negate();
+  h.castShadow = true;
+  const turn = new THREE.Group(); turn.rotation.x = -Math.PI / 2; // (+z up to +y)
+  turn.add(h);
+  return turn;
+}
+
 // LAUNCHER: how it sits in the hand: the grip this far (m) under and behind the barrel's line; the muzzle this far
 // ahead of the hand; `kick`: how far it jumps back firing (m), easing back at `settle` /s.
 export const LAUNCHER = { drop: 0.07, back: 0.04, muzzle: 0.36, kick: 0.07, settle: 9 };
@@ -90,8 +107,22 @@ export class HookLauncher {
     scene.add(g);
   }
 
+  // The real launcher (LAUNCHER_MODEL) in place of the plain one built above, once it's loaded: its body, the hook
+  // in its muzzle (`head`), the muzzle and the left hand's place from its marks.
+  _takeModel() {
+    const m = LAUNCHER_MODEL.model.clone(true);
+    for (const c of [...this.group.children]) this.group.remove(c);
+    m.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    this.group.add(m);
+    this.head = m.getObjectByName('grapple-head');
+    this.muzzleLocal.copy(m.getObjectByName('muzzle').position);
+    this.gripL = m.getObjectByName('gripL').position.clone();
+    this.real = true;
+  }
+
   // Each frame: in the hand (`hand`, world) pointing along `dir` (world, unit), the hook in it while `loaded`.
   place(hand, dir, loaded, dt) {
+    if (!this.real && LAUNCHER_MODEL.model) this._takeModel();
     const g = this.group;
     this.kick = Math.max(0, this.kick - dt * LAUNCHER.settle * this.kick - dt * 0.2);
     g.position.copy(hand);
@@ -104,6 +135,8 @@ export class HookLauncher {
 
   fire() { this.kick = 1; }
   muzzle(out) { return out.copy(this.muzzleLocal).applyMatrix4(this.group.matrixWorld); }
+  // Where the left hand steadies it (world), or null (the plain one: no place for it).
+  leftGrip(out) { return this.gripL ? out.copy(this.gripL).applyMatrix4(this.group.matrixWorld) : null; }
   show(on) { this.group.visible = on; }
   dispose() { this.group.removeFromParent(); }
 }
@@ -198,6 +231,10 @@ export class GrappleRope {
   // The rope's state each frame: hand: where the hand holding it is now (the right hand throwing, the grip on it
   // hanging). Returns 'attach' or 'miss' the frame the hook gets there, 'done' when it's put away, else null.
   update(dt, hand) {
+    if (!this.realHook && LAUNCHER_MODEL.model) { // (the real launcher's hook, once it's loaded)
+      for (const c of [...this.hook.children]) this.hook.remove(c);
+      this.hook.add(modelHook()); this.realHook = true;
+    }
     if (this.state === 'off') return null;
     const L = ROPE_LOOK, N = L.N, p = this.p;
     let ev = null;

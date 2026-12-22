@@ -166,6 +166,7 @@ export class RemotePlayer {
       const rh = this.c.bones.RightHand ? this.c.bones.RightHand.getWorldPosition(_rh2) : _rh2.set(r.x, r.y + 1.5, r.z);
       const to = rp ? _rh3.set(rp[1], rp[2], rp[3]) : rope.tip;
       L.place(rh, _rh3.subVectors(to, rh).normalize(), !rope.busy, dt);
+      this.c.ropeGripL = L.gripL ?? null;
     }
     if (rp && rp[0] === ROPE_NET.fly && rope.state !== 'fly') L.fire();
     const hand = held ? _rh.set(r.x, r.y + 2.05, r.z) : show ? L.muzzle(_rh) : this.c.bones.RightHand ? this.c.bones.RightHand.getWorldPosition(_rh) : _rh.set(r.x, r.y + 1.5, r.z);
