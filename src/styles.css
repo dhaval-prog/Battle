@@ -269,6 +269,14 @@ body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .
 .act.reload .small { font-size: 9px; }
 .act.crouch .ico-svg, .act.jump .ico-svg { width: 62%; height: 62%; }
 .act.dodge .ico-svg { width: 70%; height: 70%; }
+/* Cover: dim with no cover near, lit in cover (main.js updateCoverUi). */
+.act.cover .ico-svg { width: 66%; height: 66%; }
+.act.cover.dim { opacity: .38; }
+.act.cover.on { background: rgba(120, 200, 255, .85); color: #0d1a24; }
+.cover-hint { position: fixed; left: 50%; bottom: 23%; transform: translateX(-50%); padding: 5px 12px; border-radius: 14px;
+  background: rgba(10, 14, 20, .55); color: #fff; font: 600 13px/1.2 system-ui, sans-serif; letter-spacing: .02em; pointer-events: none; z-index: 5; }
+.cover-hint kbd { display: inline-block; min-width: 18px; margin-right: 6px; padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, .9); color: #111; font: 700 12px/1.3 system-ui, sans-serif; text-align: center; }
+
 .act.prone .ico-svg { width: 66%; height: 66%; }
 /* Grenade: the player's picture; a faint light edge keeps it readable on the dark button. */
 .act.grenade .gren-img { width: 40px; height: 40px; pointer-events: none; -webkit-user-drag: none; filter: drop-shadow(0 0 .6px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
