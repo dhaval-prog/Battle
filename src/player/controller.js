@@ -11,6 +11,7 @@ import { ROLL_CLIP, LAND_ROLL, rollAlong, rollContacts, rollClipLen, rollClipTim
 import { WALL_CLIMB, wallClimbFrom } from './climbclip.js';
 import { DIRS, SPEED, PACE, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './locomotion.js';
 import { COVER, findCover, snapTo, coverSides, tangentOf } from './cover.js';
+import { COVER_ANIM, COVER_PLAY, sided } from './coverAnim.js';
 
 
 // Moving forward at an angle (up to 45° either side), the legs and hips turn into the way you go
@@ -963,6 +964,7 @@ export class PlayerController {
     const root = c.root;
     c.climbPose = null;
     if (this.cover && (this.dead || this.sky || this.move || this.prone || !this.grounded)) this.leaveCover();
+    if (this._covSeq && !this.cover && (this.dead || this.sky || this.move || this.prone || !this.grounded || this.dodge)) this._covSeq = null;
     if (this.dead) {
       this.state = 'dead'; this.move = null;
       if (this.dodge) { this.dodge = null; c.rollPose = null; } // (killed mid-roll)
@@ -1097,7 +1099,7 @@ export class PlayerController {
     const prevFacing = this.facing;
     let dirName = 'forward', twist = 0, crawl = 0, turn = 0;
     // In cover: it moves the body along the wall and turns it (_coverMove); null if it just left cover.
-    const cov = this.cover && this.grounded ? this._coverMove(dt, camYaw, mx, my, amount) : null;
+    const cov = this.cover && this.grounded ? this._coverMove(dt, camYaw, mx, my, amount) : this._covSeq?.out && this.grounded ? this._coverOut(dt, amount) : null;
     if (cov) { moving = cov.moving; dirName = cov.dirName; gait = this._gaitNow = cov.gait; this._turning = false; this._free = 1; }
     else if (this.prone) {
       ({ crawl, turn } = this._proneMove(dt, camYaw, amount, mx, my));
@@ -1250,7 +1252,7 @@ export class PlayerController {
     else if (!this.grounded) Object.assign(t, { yaw: 1, pitch: 0.5, ik: 1, head: 1 });
     else if (this.cover && !this.cover.run && !inp.aim && !shooting) Object.assign(t, { yaw: 0, pitch: 0.2, ik: 1, head: 0.35 }); // (in cover: the body stays put, the head only glances round: the camera may be looking at the wall behind it)
     else Object.assign(t, { yaw: 1, pitch: inp.aim || shooting ? 1 : 0.75, ik: 1, head: 1 });
-    c.stanceTarget = !moving && this.grounded && !this.busy && !this.reloading ? STANCE : 0;
+    c.stanceTarget = !moving && this.grounded && !this.busy && !this.reloading && !(this.cover && !this.cover.run) && !this._covSeq ? STANCE : 0;
     c.hipTwistTarget = this.grounded && !this.busy ? twist : 0;
     c.headTravelTarget = inp.aim || shooting ? 0 : 1;
     // Peeking round a corner: lean the upper body (not while sprinting, jumping or busy).
@@ -1267,14 +1269,18 @@ export class PlayerController {
     const animMoving = moving && (!this.grounded || this._free > BLOCKED.stand);
     const animGait = this.grounded && this._free < BLOCKED.walk && (gait === 'run' || gait === 'sprint') ? 'walk' : gait;
     const st = this._stairs(dt, animMoving && this.grounded ? SPEED[animGait] * (this._stairK ?? 1) : 0);
-    const { clip, timeScale: scale, arms } = locomotionClip({
+    let { clip, timeScale: scale, arms } = locomotionClip({
       stairs: st.on, climb: st.climb,
       grounded: this.grounded, vy: this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched,
       aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden), airRun: !!this._airRun,
     });
+    // (in cover, or stepping out of it: its own clips, player/coverAnim.js)
+    const cc = this._coverClip(dt, inp, cov);
+    if (cc) { clip = cc.clip; scale = cc.ts; arms = false; }
     c.armsRun = !!arms;
-    c.stillCrouch = this.grounded && this.crouched && !this.prone && !animMoving; // (crouched still, turning on the spot too: character.js keeps the guard)
-    if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : clip.startsWith('stairs') ? 0.15 : 0.2, timeScale: scale });
+    c.stillCrouch = !cc && this.grounded && this.crouched && !this.prone && !animMoving; // (crouched still, turning on the spot too: character.js keeps the guard)
+    if (cc && (clip !== c.currentName || cc.restart)) c.play(clip, { fade: cc.fade, timeScale: scale, once: !!cc.once, restart: !!cc.restart });
+    else if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : clip.startsWith('stairs') ? 0.15 : 0.2, timeScale: scale });
     else if (clip.startsWith('stairs')) c.actions[clip].timeScale = scale;
     this.state = this.reloading ? this.reloading : clip;
   }
@@ -1306,21 +1312,103 @@ export class PlayerController {
   // or out of cover.
   takeCover(camYaw) {
     const c = this.coverAhead(camYaw);
-    if (!c) { if (this.cover && !this.cover.run) this.leaveCover(); return false; }
+    if (!c) { if (this.cover && !this.cover.run) this.leaveCover(true); return false; }
     const C = this.cover ?? (this.cover = { wasCrouched: this.crouched, side: 1, pop: 0, off: 0, edges: { left: 0, right: 0 }, edgeT: 0, away: 0, blind: false, shot: new THREE.Vector3(), anchor: new THREE.Vector3() });
     C.run = { to: c.spot, n: c.n, top: c.top, high: c.high, t: 0, stuck: 0, dash: !!C.arrived };
     // Which way along it to face first: the side the camera looks towards.
     const t = tangentOf(c.n);
     C.side = Math.sin(camYaw) * t.x + Math.cos(camYaw) * t.z >= 0 ? 1 : -1;
     C.pop = 0; C.off = 0; C.blind = false;
+    // From cover to more cover a few steps along the same wall: the dash clip (player/coverAnim.js dash).
+    if (C.arrived && this.c.has('cover_cover_idle')) {
+      const p = this.c.root.position, ox = c.spot.x - p.x, oz = c.spot.z - p.z, ct = tangentOf(C.n), al = ox * ct.x + oz * ct.z;
+      if (Math.hypot(ox, oz) <= COVER_PLAY.dashMax && Math.abs(ox * C.n.x + oz * C.n.z) < 0.5 && c.n.x * C.n.x + c.n.z * C.n.z > 0.9 && Math.abs(al) > 1) {
+        C.side = Math.sign(al);
+        const A = C.high ? COVER_ANIM.high : COVER_ANIM.low, q = this._covStart('dash', A.dash, C.side, { dash: true });
+        if (q) { C.run.clip = { t: 0, dur: q.dur, x0: p.x, z0: p.z }; C.run.dashClip = true; }
+      }
+    }
     return true;
   }
-  leaveCover() {
+  // anim: stepping away with the cover clip for it (player/coverAnim.js leave; from aiming, leaveAim), the body
+  // carried along the clip's own way; else (a roll, a jump, lying down...) just out.
+  leaveCover(anim = false) {
     const C = this.cover;
     if (!C) return;
     this.cover = null;
-    if (!C.run || C.arrived) this.crouched = this.prone ? false : C.wasCrouched && !this._lowRoof() ? true : this._lowRoof();
+    this._covSeq = null;
+    if (anim && C.arrived && !C.run && this.c.has('cover_cover_idle')) {
+      const A = C.high ? COVER_ANIM.high : COVER_ANIM.low, key = this.input.aim && C.pop > 0.5 ? 'leaveAim' : 'leave';
+      const clip = sided(A[key], C.side), P = COVER_PLAY.path[A[key][0]], m = clip.endsWith('_m') ? -1 : 1;
+      // (the clip's frame: straight out from the wall; from aiming, turned so that it starts facing as the body does)
+      const F = key === 'leaveAim' ? this.facing - (P.yaw[0] * m * Math.PI) / 180 : Math.atan2(C.n.x, C.n.z);
+      const u = this.c.cmScale(), c = Math.cos(F), s = Math.sin(F), mx = P.move[0] * m * u, mz = P.move[1] * u;
+      this._covStart(key, A[key], C.side, { out: true, F, m, yaw: P.yaw, dx: mx * c + mz * s, dz: -mx * s + mz * c });
+      this.facing = F;
+      this.crouched = false;
+    } else if (!C.run || C.arrived) this.crouched = this.prone ? false : C.wasCrouched && !this._lowRoof() ? true : this._lowRoof();
     this.c.peekTarget = 0;
+  }
+  // A one-off cover clip (key: COVER_PLAY's; entry: [clip, look]) for side; extra: its own (out: stepping away,
+  // carried along { dx, dz } over it; dash: carried to the next cover). Returns what to play now, or null.
+  _covStart(key, entry, side, extra = {}) {
+    const clip = sided(entry, side);
+    if (!this.c.has(clip)) return null;
+    const ts = COVER_PLAY.rate[key] ?? 1, dur = this.c.clips[clip].duration / ts;
+    this._covSeq = { key, clip, t: 0, dur, ts, free: COVER_PLAY.free[key] ?? 0, fade: 0.15, first: true, ...extra };
+    return this._covSeq;
+  }
+  // Behind a low wall, shot at (main.js hurt): ducking right down, unless aiming, shooting or busy. True if it did.
+  coverDuck() {
+    const C = this.cover, inp = this.input;
+    if (!C || C.run || C.high || inp.aim || inp.fire || this.busy || this.reloading || this._covSeq || C.pop > 0.3) return false;
+    return !!this._covStart('duck', COVER_ANIM.low.duck, C.side);
+  }
+  // Stepping away from cover with its clip: the body carried along the clip's way, facing as the clip began (the
+  // clip turns it); once far enough in, the stick breaks off it. When it ends the body faces as the clip did.
+  _coverOut(dt, amount) {
+    const S = this._covSeq, p = this.c.root.position, f = Math.min(1, S.t / S.dur), step = Math.min(dt, Math.max(0, S.dur - S.t)) / S.dur;
+    p.x += S.dx * step; p.z += S.dz * step;
+    this.solids?.push(p, false, true);
+    const g = this.solids?.ground(p.x, p.z, p.y + 0.5);
+    if (g !== undefined && g > p.y - 0.4) p.y = g;
+    if (f >= 1 || (amount > 0.3 && f >= S.free)) {
+      const k = f * 4, i = Math.min(3, Math.floor(k)), y = S.yaw[i] + (S.yaw[i + 1] - S.yaw[i]) * (k - i);
+      this.facing = wrap(S.F + (y * S.m * Math.PI) / 180);
+      this._covSeq = null;
+      return null;
+    }
+    this.facing = S.F;
+    this._dirIdx = 0;
+    return { moving: false, dirName: 'forward', amount: 0, gait: 'walk' };
+  }
+  // The clip in cover (player/coverAnim.js), or null for the usual ones (aiming, running to it): a one-off
+  // playing (walking up to it, turning, a look round, ducking, a dash, stepping away), else moving along it,
+  // shooting without aiming, or still against it (now and then a look round or a shift).
+  _coverClip(dt, inp, cov) {
+    const c = this.c, S = this._covSeq, C = this.cover;
+    if (S) {
+      const busyNow = !C?.run && !!(cov?.moving || inp.aim || (C && C.blind && S.key !== 'popShot'));
+      if (S.t >= S.dur || (!S.out && !S.dash && busyNow && S.t >= S.dur * S.free)) this._covSeq = null;
+      else {
+        S.t += dt;
+        const first = S.first; S.first = false;
+        return { clip: S.clip, ts: S.ts, fade: S.fade, once: true, restart: first };
+      }
+    }
+    if (!C || C.run || !cov || !c.has('cover_cover_idle')) return null;
+    const A = C.high ? COVER_ANIM.high : COVER_ANIM.low, gun = !(c.rifleGone || c.holstered || c._rifleHidden);
+    const an = C.anim ?? (C.anim = { side: C.side, idleT: COVER_PLAY.fidget[0] });
+    if (C.blind === 'over' && !C.high) return { clip: A.blind, ts: 1.15, fade: 0.15 };
+    if (C.blind === 'round' && C.high) { const q = this._covStart('popShot', A.popShot, C.blindSide); if (q) return this._coverClip(0, inp, cov); }
+    if (inp.aim || C.blind || C.pop > 0.3) return null;
+    if (cov.moving) { an.side = C.side; an.idleT = Math.max(an.idleT, 2); return { clip: A[(C.side > 0 ? 'left' : 'right') + (gun && C.high ? 'Gun' : '')], ts: 1, fade: 0.2 }; }
+    if (an.side !== C.side) { const from = an.side; an.side = C.side; if (this._covStart('turn', A.turn, from)) return this._coverClip(0, inp, cov); }
+    if ((an.idleT -= dt) <= 0) {
+      const [a, b] = COVER_PLAY.fidget; an.idleT = a + Math.random() * (b - a);
+      if (C.high ? !gun : true) { const key = C.high ? 'look' : 'fidget'; if (this._covStart(key, A[key], C.side)) return this._coverClip(0, inp, cov); }
+    }
+    return { clip: sided(gun && C.high ? A.idleGun : A.idle, C.side), ts: 1, fade: 0.25 };
   }
   // In it: arrived at the spot (the body set against the wall, how far it goes on measured).
   _arriveCover(R) {
@@ -1330,6 +1418,13 @@ export class PlayerController {
     C.anchor.copy(R.to);
     if (C.high) this.crouched = this._lowRoof(); // (standing with the back to a high wall: C crouches)
     C.edges = coverSides(this.solids, C.anchor, C.n); C.edgeT = 0;
+    // (walked up to it: the clip turning the body round with its back to it; after a dash clip, already there)
+    if (!R.entered && !R.dashClip && this.c.has('cover_cover_idle')) {
+      const A = C.high ? COVER_ANIM.high : COVER_ANIM.low, gun = !(this.c.rifleGone || this.c.holstered || this.c._rifleHidden);
+      const key = C.high && gun ? 'enterGun' : 'enter';
+      if (this._covStart(key, A[key], C.side)) this.facing = Math.atan2(C.n.x, C.n.z);
+    }
+    C.anim = { side: C.side, idleT: COVER_PLAY.fidget[0] };
     this.onCover?.(C);
   }
   // A frame in cover: running into it, or against it (moving along it, stepping out past an edge or standing up
@@ -1339,10 +1434,33 @@ export class PlayerController {
     const C = this.cover, root = this.c.root, p = root.position, inp = this.input;
     const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
     const l = Math.hypot(mx, my) || 1, wx = (fx * my - fz * mx) / l, wz = (fz * my + fx * mx) / l;
+    if (C.run && C.run.clip) {
+      // The last steps to it, or a short dash along it, with the clip for them (player/coverAnim.js): carried
+      // the rest of the way over the clip, facing straight out from where it ends up (the clip turns the body).
+      const R = C.run, K = R.clip;
+      K.t = Math.min(K.dur, K.t + dt);
+      const f = K.t / K.dur, e = f * f * (3 - 2 * f), k = R.dash ? e : f;
+      p.x = K.x0 + (R.to.x - K.x0) * k; p.z = K.z0 + (R.to.z - K.z0) * k;
+      this.solids.push(p, false, true);
+      const g = this.solids.ground(p.x, p.z, p.y + 0.5);
+      if (g > p.y - 0.3) p.y = g;
+      this.facing = dampAngle(this.facing, Math.atan2(R.n.x, R.n.z), 20, dt);
+      if (f >= 1) { R.to.set(p.x, p.y, p.z); this._arriveCover(R); }
+      else { this._dirIdx = 0; return { moving: false, dirName: 'forward', amount: 0, gait: 'walk' }; }
+    }
     if (C.run) {
       // Running to it: straight there, at a run (a sprint from far), facing the way; the stick pulled back stops it.
       const R = C.run, dx = R.to.x - p.x, dz = R.to.z - p.z, d = Math.hypot(dx, dz);
       R.t += dt;
+      // (near enough: the last steps with the clip for them, turning the back to it)
+      if (!R.dash && this.c.has('cover_cover_idle')) {
+        const A = R.high ? COVER_ANIM.high : COVER_ANIM.low, gun = !(this.c.rifleGone || this.c.holstered || this.c._rifleHidden);
+        const key = R.high && gun ? 'enterGun' : 'enter', P = COVER_PLAY.path[A[key][0]];
+        if (d <= Math.hypot(P.move[0], P.move[1]) * this.c.cmScale()) {
+          const q = this._covStart(key, A[key], C.side);
+          if (q) { R.clip = { t: 0, dur: q.dur, x0: p.x, z0: p.z }; R.entered = true; q.fade = 0.12; this.crouched = false; this.facing = Math.atan2(R.n.x, R.n.z); return this._coverMove(dt, camYaw, mx, my, amount); }
+        }
+      }
       if (amount > 0.3 && wx * dx + wz * dz < -0.5 * d) { this.leaveCover(); return null; }
       if (d < 0.06) { this._arriveCover(R); }
       else {
@@ -1368,7 +1486,7 @@ export class PlayerController {
     const n = C.n, t = tangentOf(n);
     const along = amount > 0 ? wx * t.x + wz * t.z : 0, away = amount > 0 ? wx * n.x + wz * n.z : 0;
     // Pulled straight back from it a moment: out of cover.
-    if (away > 0.7 && Math.abs(along) < 0.55) { if ((C.away += dt) > 0.22) { this.leaveCover(); return null; } } else C.away = 0;
+    if (away > 0.7 && Math.abs(along) < 0.55) { if ((C.away += dt) > 0.22) { this.leaveCover(true); return null; } } else C.away = 0;
     // How far the wall goes on each side (now and then, and after a move).
     if ((C.edgeT -= dt) <= 0) { C.edges = coverSides(this.solids, C.anchor, n); C.edgeT = 0.2; }
     // Aiming: over a low wall, stand up; at high cover near an edge, step out past it (the way it last moved if
@@ -1417,11 +1535,23 @@ export class PlayerController {
     // Which way it faces: aiming (or shooting blind), the camera's way; else a low wall in front (crouched, facing
     // it), a high one at its back (facing out from it); turned a little towards the way along it, the head looking.
     const blind = !!inp.fire && !aiming && C.pop < 0.3;
+    // (with the cover clips: the body faces straight out from the wall, a low one too, and the clip turns it; the
+    // pop up over a low wall to shoot faces the way the camera looks, a little to its left (the clip turns right as
+    // it comes up); the shots round a high wall's edge are the clip's own turn out)
+    const clips = this.c.has('cover_cover_idle'), out = Math.atan2(C.n.x, C.n.z);
     let want;
-    if (aiming || blind || this._toss) want = camYaw;
+    if (clips && blind && C.high) want = out;
+    else if (clips && blind) want = camYaw + COVER_PLAY.blindTurn;
+    else if (aiming || blind || this._toss) want = camYaw;
+    else if (clips) want = out;
     else if (!C.high) want = Math.atan2(-C.n.x, -C.n.z);
-    else want = Math.atan2(C.n.x, C.n.z) + (moving ? 0 : COVER.turn * C.side); // (+yaw turns left: facing out, the way along it, t, is to the left)
+    else want = out + (moving ? 0 : COVER.turn * C.side); // (+yaw turns left: facing out, the way along it, t, is to the left)
     this.facing = dampAngle(this.facing, want, aiming || blind ? 18 : 10, dt);
+    // Still against it, the camera looking the other way along it a moment: the body turns to look that way.
+    const camAlong = fx * t2.x + fz * t2.z;
+    if (clips && !moving && !aiming && !blind && C.pop < 0.3 && Math.abs(camAlong) > COVER_PLAY.flip && Math.sign(camAlong) !== C.side) {
+      if ((C.flipT = (C.flipT ?? 0) + dt) > 0.35) { C.side = -C.side; C.flipT = 0; }
+    } else C.flipT = 0;
     // Shooting from behind it without aiming: out over its top (a low wall), or round the edge near it (a high
     // one; in the middle of a high wall over the top if it isn't too tall, else nowhere: shots go into the wall).
     C.blind = false;

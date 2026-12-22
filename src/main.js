@@ -9,6 +9,8 @@ import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER, containerTextures } from './world/container.js';
 import { buildCoverProps, coverPropTextures } from './world/coverProps.js';
+import { MIRRORED } from './player/coverAnim.js';
+import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { createForestBreak } from './world/forestBreak.js';
 import { Scenery } from './world/scenery.js';
@@ -1299,6 +1301,8 @@ function loadGame() {
   loader.loadAsync('/models/climb.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/zip.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
+  // Taking cover and moving, looking and shooting from behind it (tools/convert.mjs cover; player/coverAnim.js).
+  loader.loadAsync('/models/cover.glb').then((g) => g.animations).catch(() => []),
   // The slime gun's own clips (tools/pack-slime-anims.mjs): aim, fire, rapid fire, charged shot, reload.
   loader.loadAsync('/models/slime-anims.glb').catch(() => null),
   // The Love Shotgun (tools/pack-shotgun.mjs): each copy a clone of it (world/newGuns.js).
@@ -1309,13 +1313,15 @@ function loadGame() {
   ];
   let settled = 0;
   for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
-  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, slimeAnims]) => {
+  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, coverClips, slimeAnims]) => {
   joinVertices(body.scene);
   if (slimeAnims) { scaleGunTracks(slimeAnims.animations, SLIME_GUN_SCALE); setSlimeClips(slimeAnims); }
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
-  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips, ...climbClips, ...zipClips, ...stairClips);
+  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips, ...climbClips, ...zipClips, ...stairClips, ...coverClips);
+  // (the cover clips made looking one way along the wall: their mirror images, for the other side)
+  for (const c of coverClips) if (MIRRORED.includes(c.name)) gltf.animations.push(mirrorClip(c));
   for (const c of rifle2) {
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
@@ -2624,7 +2630,9 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
     return;
   }
   buzz(40);
-  // Flinch (upper body), unless the hands are busy.
+  // Behind a low wall, shot at: ducking right down (player/coverAnim.js duck); else a flinch (upper body), unless
+  // the hands are busy.
+  if (ctl.coverDuck?.()) return;
   if (!ctl.reloading && !ctl.busy && !ctl.healing) hero.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
 }
 
