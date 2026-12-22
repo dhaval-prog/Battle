@@ -18,7 +18,7 @@ export const ACTIONS = [
   { id: 'prone', name: 'Lie down', group: 'Move', keys: ['KeyZ'] },
   { id: 'roll', name: 'Roll', group: 'Move', keys: ['ControlLeft', 'KeyN'] },
   { id: 'cover', name: 'Cover (take it, run to the next, leave)', group: 'Move', keys: ['KeyY'] },
-  { id: 'grapple', name: 'Grappling hook (fire it at the crosshair; again: let go)', group: 'Move', keys: ['KeyL'] },
+  { id: 'grapple', name: 'Grappling hook (hold to aim, let go to fire; again: let go of the rope)', group: 'Move', keys: ['KeyL'] },
   { id: 'peekL', name: 'Peek left', group: 'Move', keys: ['KeyQ'] },
   { id: 'peekR', name: 'Peek right', group: 'Move', keys: ['KeyE'] },
   { id: 'reload', name: 'Reload', group: 'Fight', keys: ['KeyR'] },

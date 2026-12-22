@@ -35,6 +35,20 @@ export function swingStep(pos, vel, pivot, R, force, damp, dt, g = 9.8) {
   return pos;
 }
 
+// The swing's path ahead, for the preview before firing: `n` points `dt` s apart of a bob let go at `hands` with
+// velocity `vel` on a rope of length R from pivot (taken in toward `Rgoal` at `reel` m/s), no pushing, `damp` drag.
+// Into `out` (an array of Vector3, reused; grown as needed); returns how many it filled.
+export function swingArc(out, pivot, hands, vel, R, Rgoal = R, { n = 48, dt = 1 / 30, reel = 4.5, damp = 0.04 } = {}) {
+  const pos = _arcP.copy(hands), v = _arcV.copy(vel), none = _arcF.set(0, 0, 0);
+  let r = R;
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 4; k++) { r = Math.max(Rgoal, r - reel * dt / 4); swingStep(pos, v, pivot, r, none, damp, dt / 4); }
+    (out[i] ??= new THREE.Vector3()).copy(pos);
+  }
+  return n;
+}
+const _arcP = new THREE.Vector3(), _arcV = new THREE.Vector3(), _arcF = new THREE.Vector3();
+
 // The swing's angle from hanging straight down (rad), for a bob at pos.
 export function swingAngle(pos, pivot) {
   _d.subVectors(pos, pivot);
@@ -147,8 +161,9 @@ const _z = new THREE.Vector3(0, 0, 1);
 // straight); twang: how far (m) the middle
 // jumps sideways as the hook bites (dying away with the drag); hang: how long (s) a let-go rope hangs from the ring
 // before it's pulled back; reel: the hook coming back (m/s); slack: the rope paid out in flight, more than the
-// hand to the hook; puff: the dust where it bites (s).
-export const ROPE_LOOK = { N: 18, radius: 0.026, sides: 6, braid: 0.11, iters: 6, drag: 1.2, fly: 60, arc: 0.015, twang: 0.22, hang: 0.6, reel: 26, slack: 1.12, puff: 0.45 };
+// hand to the hook; puff: the dust where it bites (s). Held, swinging: `bowPer` more rope than taut per m/s of the
+// hand (at most `bow`), so it bows back behind the hand as it goes and flexes as it turns.
+export const ROPE_LOOK = { N: 18, radius: 0.026, sides: 6, braid: 0.11, iters: 6, drag: 1.2, fly: 60, arc: 0.015, twang: 0.22, hang: 0.6, reel: 26, slack: 1.12, puff: 0.45, bow: 0.035, bowPer: 0.005 };
 
 let braidTex = null;
 function braid() {
@@ -254,7 +269,10 @@ export class GrappleRope {
       }
     } else if (this.state === 'held') {
       this.tip.copy(this.anchor);
-      this.len = this.hand.distanceTo(this.tip); // (taut: the body's weight on it)
+      // (taut: the body's weight on it; a little give at speed, so it bows back behind the hand)
+      const hs = this._hand0 && dt > 0 ? this._hand0.distanceTo(this.hand) / dt : 0;
+      this._hs = (this._hs ?? 0) + (Math.min(20, hs) - (this._hs ?? 0)) * (1 - Math.exp(-6 * dt));
+      this.len = this.hand.distanceTo(this.tip) * (1 + Math.min(L.bow, this._hs * L.bowPer));
     } else if (this.state === 'loose') {
       // (hooked on, it hangs from the ring; missed, the hook falls with it)
       pinA = false; pinB = this.hit;
@@ -271,6 +289,7 @@ export class GrappleRope {
       pinA = true; pinB = true;
     }
     this._step(dt, pinA, pinB);
+    (this._hand0 ??= new THREE.Vector3()).copy(this.hand);
     this._draw();
     // The puff where it bit.
     if (this.puffT > 0 || this.puff.visible) {

@@ -75,7 +75,10 @@ export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
 // first moments, over `leap` s, from there on into the swing), `back` the back swing (out behind the hook by `span`
 // of the rope's length or more), `hang` hanging under it, `front` the front swing; `ease`: how fast it follows (/s);
 // `lean`: how much less the body's turned to the rope under it (the clip leans its own way).
-export const ROPE_CLIP = { jump: 0.75, leap: 0.35, back: 1.05, hang: 1.3, front: 1.8, span: 0.6, ease: 8, lean: 0.5 };
+// Faster the swing goes the further toward its ends it's put (`span` down to `fast` of itself at 8 m/s), slower the
+// closer to the hang (`slow` of the way out, still). Letting go: its own let-go, from `rel` on at `relRate`, for
+// `relLen` s, then the fall clip.
+export const ROPE_CLIP = { jump: 0.75, leap: 0.35, back: 1.05, hang: 1.3, front: 1.8, span: 0.6, ease: 8, lean: 0.5, fast: 0.6, slow: 0.55, rel: 2.0, relRate: 1.2, relLen: 0.38 };
 // On the grappling rope (_ropePose): the legs swing ahead `lead` rad per m/s the body goes forward and back `lag`
 // rad per m/s² it speeds up that way, at most `most`; the knees bent `knee` rad hanging, `tuck` more through the
 // bottom of a fast swing; the chest's breath (rad); the hands this far down the rope from the grip (right, left),
@@ -3093,6 +3096,9 @@ export class Character {
     }
   }
 
+  // Just let go of the rope, playing the swing clip's own let-go (_scrubRopeSwing): the controller leaves the clip be.
+  get ropeLetGoPose() { return this.currentName === 'rope_swing' && !!this.ropeAir && this.ropeAir.t < ROPE_CLIP.relLen; }
+
   // Hanging on the grappling rope (ROPE_POSE; c: the controller's _updateRope: { grip, u (down the rope), w, v (m/s),
   // a (m/s², how the swing's speeding up), pivot, R, t }). The whole body turned about the hands to hang along the
   // rope (eased in, and out after letting go: about where the hands were over the root), both hands round it, the
@@ -3109,11 +3115,23 @@ export class Character {
   // hang, knees up; out in front its front swing, lying back, the legs out ahead. The first moments on the rope
   // (a leap: climbPose.t) from its jump up to the rope. Others' bodies too (their climbPose from the network).
   _scrubRopeSwing(dt) {
-    const a = this.actions.rope_swing, c = this.climbPose;
-    if (!a || c?.kind !== 'rope' || this.currentName !== 'rope_swing') { this._rsT = null; return; }
-    const S = ROPE_CLIP, ry = this.root.rotation.y;
+    const a = this.actions.rope_swing, c = this.climbPose, S = ROPE_CLIP;
+    if (!a || this.currentName !== 'rope_swing') { this._rsT = null; return; }
+    if (c?.kind !== 'rope') {
+      // Let go (ropeAir): the clip's own let-go, arms up, a moment; then the fall. (Down: the landing plays its own.)
+      // (not yet on it, the swing just starting: as it is)
+      const air = this.ropeAir;
+      if (!air) { if (this._rsRel) { this._rsRel = false; this.play('idle', { fade: 0.2 }); } return; } // (down already: stood up)
+      this._rsRel = true;
+      if (air.t < S.relLen) { this._rsT = S.rel + air.t * S.relRate; a.time = this._rsT; a.timeScale = 0; return; }
+      this._rsT = null;
+      this.play(this.has('jump_loop') ? 'jump_loop' : 'idle', { fade: 0.25 });
+      return;
+    }
+    this._rsRel = false;
+    const ry = this.root.rotation.y, speed = c.v ? c.v.length() : 0, fast = smooth(1, 8, speed);
     const f = ((c.grip.x - c.pivot.x) * Math.sin(ry) + (c.grip.z - c.pivot.z) * Math.cos(ry)) / Math.max(1, c.R || 1);
-    const x = THREE.MathUtils.clamp(f / S.span, -1, 1);
+    const x = THREE.MathUtils.clamp(f / (S.span * (1 - (1 - S.fast) * fast)), -1, 1) * (S.slow + (1 - S.slow) * fast);
     let want = S.hang + x * (x > 0 ? S.front - S.hang : S.hang - S.back);
     if (c.t !== undefined && c.t < S.leap) want = THREE.MathUtils.lerp(S.jump + c.t, want, smooth(0, S.leap, c.t));
     this._rsT = this._rsT == null ? want : damp(this._rsT, want, S.ease, dt);
@@ -3167,6 +3185,19 @@ export class Character {
       st.look = damp(st.look, speed > 1.5 ? THREE.MathUtils.clamp(v.dot(right) / speed, -0.6, 0.6) * 0.5 : Math.sin(st.t * 0.45) * 0.45, 3, dt);
       rotateWorld(B.Neck ?? B.Head, _q1.setFromAxisAngle(_cl.n.copy(c.u).negate(), -st.look * w));
       rotateWorld(B.Head, _q1.setFromAxisAngle(right, (0.18 * fast * Math.max(0, Math.sign(vf)) - 0.1) * w));
+    }
+    // A wall coming at it as it swings (c.brace 0..1, c.wall: the way to it, from the controller): the legs come up to
+    // meet it, the soles toward it, the knees giving a little, ready to push off.
+    const bw = (c.brace ?? 0) * w;
+    if (bw > 0.02 && c.wall) {
+      m.updateMatrixWorld(true);
+      const inv = m.getWorldQuaternion(_q4).invert();
+      for (const [L, K, sd] of [[B.LeftUpLeg, B.LeftLeg, -1], [B.RightUpLeg, B.RightLeg, 1]]) {
+        const d = _cl.t.copy(c.wall).multiplyScalar(0.85).addScaledVector(c.u, 0.55).addScaledVector(right, sd * 0.12).normalize().applyQuaternion(inv);
+        this._pointBone(L, K, d, bw);
+        if (K) { K.updateMatrixWorld(true); rotateWorld(K, _q1.setFromAxisAngle(right, 0.45 * bw)); }
+      }
+      m.updateMatrixWorld(true);
     }
     // Now and then (slow) the lower hand lets go a little and takes hold again higher, settling.
     if (fast < 0.3) {
@@ -3261,7 +3292,7 @@ export class Character {
       air.t += dt;
       const wa = 1 - smooth(0, 0.6, air.t);
       if (air.t > 1.6) this.ropeAir = null;
-      if (wa > 0.01) {
+      if (wa > 0.01 && this.currentName !== 'rope_swing') { // (the clip's let-go has its own arms)
         this.model.updateMatrixWorld(true);
         this._pointBone(B.LeftArm, B.LeftForeArm, _cl.t.set(0.55, 0.8, 0.12).normalize(), wa);
         this._pointBone(B.RightArm, B.RightForeArm, _cl.t.set(-0.55, 0.8, 0.12).normalize(), wa);

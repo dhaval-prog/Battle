@@ -95,6 +95,13 @@ const ZIP = { grab: 0.3, acc: 7, max: 12, brake: 6, min: 2.5 };
 // `land` m over the swing's bottom stands on it. The body hangs from the hands its own way (straight down at first),
 // coming round to lie along the rope at `follow` /s: it lags the swing.
 const ROPE = { hands: 2.05, follow: 5, pump: 3.0, start: 2.0, steer: 0.9, maxAngle: 1.15, drag: 0.04, hop: 0.8, land: 0.8, rollSpeed: 4.5 };
+// Playing the rope (_updateRope; the game sets input.reel and autoPump): the rope reeled in or out at `reel` m/s
+// (input.reel -1 in .. 1 out), no shorter than GRAPPLE.minRope, no longer than the feet clearing the ground allows.
+// The release window (move.sweet): past the bottom on the way up, out ahead of the hook, faster than `sweet` m/s.
+// A wall ahead within `brace` m of the chest as it swings at it: the legs come up to meet it (move.brace 0..1),
+// and hitting it so braced pushes off it at `kick` m/s. Aim assist (grappleTarget's assist, on a touch screen):
+// rays round the aim `assist` rad out, two rings of eight.
+const ROPE_PLAY = { reel: 3.2, sweet: 4, brace: 1.6, kick: 1.6, assist: [0.035, 0.075] };
 // Firing the launcher (grapple): the arm up and on the anchor for `aim` s (less in the air), then it fires; turning
 // to the anchor at `turn` /s; the knees' dip before the leap
 // (Character.land), and the hands met on the rope `lift` m higher than standing (the arms reaching up).
@@ -198,6 +205,7 @@ const along = (out, a, via, b, e) => {
   return out.lerpVectors(pts[i], pts[i + 1], e * n - i);
 };
 const _c = new THREE.Vector3(), _o = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3(), _hn = new THREE.Vector3(), _cv = new THREE.Vector3();
+const _ga = { from: new THREE.Vector3(), dir: new THREE.Vector3(), d: new THREE.Vector3(), side: new THREE.Vector3(), up: new THREE.Vector3() }; // (grappleTarget's)
 const _cs = new THREE.Vector3(), _cs2 = new THREE.Vector3(), _cs3 = new THREE.Vector3(), _cs4 = new THREE.Vector3(), _cs5 = new THREE.Vector3();
 
 export class PlayerController {
@@ -1074,30 +1082,64 @@ export class PlayerController {
   // of the hands, high enough over the feet and the ground under it to swing from (GRAPPLE minUp, minRope), and
   // with nothing between the chest and it.
   // { at (the anchor: out of the face a little), hit (where it bit), normal }.
-  grappleTarget(camYaw = this._camYaw ?? this.facing) {
+  grappleTarget(camYaw = this._camYaw ?? this.facing, assist = 0) {
+    this.grappleWhy = null; this.grappleDist = 0;
     if (!this.solids) return null;
-    const p = this.c.root.position, G = GRAPPLE;
-    const from = _t, dir = _f;
+    const p = this.c.root.position;
+    const from = _ga.from, dir = _ga.dir;
     if (this.aim) { from.copy(this.aim.from); dir.copy(this.aim.dir).normalize(); }
     else { from.set(p.x, p.y + 1.6, p.z); dir.set(Math.sin(camYaw), 0.6, Math.cos(camYaw)).normalize(); }
     // (from where the ray passes the body: nothing between the camera and the body counts)
     const skip = Math.max(0, _o.set(p.x, p.y + 1.4, p.z).sub(from).dot(dir));
     from.addScaledVector(dir, skip);
+    const direct = this._grappleRay(from, dir);
+    if (direct || !assist) return direct;
+    // Aim assist: the nearest spot round the aim it can bite (the inner ring first), the reason and distance kept
+    // from the straight line.
+    const why = this.grappleWhy, dist = this.grappleDist;
+    const side = _ga.side.set(-dir.z, 0, dir.x); if (side.lengthSq() < 1e-6) side.set(1, 0, 0); side.normalize();
+    const up = _ga.up.crossVectors(side, dir).normalize();
+    for (const r of ROPE_PLAY.assist) {
+      for (let k = 0; k < 8; k++) {
+        const a = k * Math.PI / 4;
+        _ga.d.copy(dir).addScaledVector(side, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
+        const t = this._grappleRay(from, _ga.d);
+        if (t) { t.assisted = true; return t; }
+      }
+    }
+    this.grappleWhy = why; this.grappleDist = dist;
+    return null;
+  }
+
+  // One line for grappleTarget: the target there, or null with this.grappleWhy saying why ('none': nothing there
+  // in reach, 'far', 'low': not high enough over the feet, 'close', 'blocked': something between the body and
+  // it, 'room': no room under it to swing) and this.grappleDist how far (m, from the chest; 0 if unknown).
+  _grappleRay(from, dir) {
+    const p = this.c.root.position, G = GRAPPLE;
     const hit = this.solids.raycast(from, dir, G.range + 4);
-    if (!hit) return null;
+    const chest = _cs.set(p.x, p.y + 1.45, p.z);
+    if (!hit) {
+      const far = this.solids.raycast(from, dir, 120);
+      this.grappleWhy = far ? 'far' : 'none';
+      this.grappleDist = far ? _o.copy(from).addScaledVector(dir, far.distance).distanceTo(chest) : 0;
+      return null;
+    }
     const point = _o.copy(from).addScaledVector(dir, hit.distance);
-    if (point.y < p.y + G.minUp) return null;
-    const chest = _cs.set(p.x, p.y + 1.45, p.z), d = point.clone().sub(chest), l = d.length();
-    if (l > G.range || l < 1) return null;
+    const d = point.clone().sub(chest), l = d.length();
+    this.grappleDist = l;
+    if (l > G.range) { this.grappleWhy = 'far'; return null; }
+    if (point.y < p.y + G.minUp) { this.grappleWhy = 'low'; return null; }
+    if (l < 1) { this.grappleWhy = 'close'; return null; }
     d.multiplyScalar(1 / l);
     const back = this.solids.raycast(chest, d, l + 0.5);
-    if (!back || Math.abs(back.distance - l) > 0.5) return null; // (something else in the way from the body)
+    if (!back || Math.abs(back.distance - l) > 0.5) { this.grappleWhy = 'blocked'; return null; } // (something else in the way from the body)
     const n = hit.normal.clone();
     if (n.dot(dir) > 0) n.negate();
     const at = point.clone().addScaledVector(n, G.out);
     // (room under it to swing: at least `minRope` of rope above the hands with the feet clear of the ground)
-    if (at.y - this.solids.ground(at.x, at.z, at.y - 3) - G.hands - G.clear < G.minRope) return null;
-    return { at, hit: point.clone(), normal: n };
+    if (at.y - this.solids.ground(at.x, at.z, at.y - 3) - G.hands - G.clear < G.minRope) { this.grappleWhy = 'room'; return null; }
+    this.grappleWhy = null;
+    return { at, hit: point.clone(), normal: n, dist: l };
   }
 
   // Fire the launcher (the Grapple key or the rope button): its hook at where the camera aims (the hook bites
@@ -1107,10 +1149,13 @@ export class PlayerController {
     if (this.move?.kind === 'rope') { if (this.move.t > 0.2) this._ropeLetGo(null, false); return true; }
     const g = this.grappleState;
     if (g) { if (g.phase === 'aim' || g.phase === 'fly') { this._grappleEnd(true); return true; } return false; }
-    if (!this.rope || this.rope.busy || this.dead || this.sky || this.prone || this.dodge || this.move || this.healing || this._toss || (this._ropeCool ?? 0) > 0) return false;
+    // (the last rope still out, hanging or coming back: dropped, so it fires again straight away, swing to swing)
+    const again = this.rope && (this.rope.state === 'loose' || this.rope.state === 'reel');
+    if (!this.rope || (this.rope.busy && !again) || this.dead || this.sky || this.prone || this.dodge || this.move || this.healing || this._toss || (this._ropeCool ?? 0) > 0) return false;
     if (this.busy) return false;
     this.leaveCover?.();
-    const p = this.c.root.position, tgt = this.grappleTarget(camYaw);
+    const p = this.c.root.position, tgt = this.grappleTarget(camYaw, this.aimAssist ? 1 : 0);
+    if (again) this.rope.off();
     let at;
     if (tgt) at = tgt.at;
     else {
@@ -1125,7 +1170,7 @@ export class PlayerController {
       }
     }
     this.crouched = false;
-    this.grappleState = { phase: 'aim', t: 0, at, hit: !!tgt, ground: this.grounded };
+    this.grappleState = { phase: 'aim', t: 0, at, hit: !!tgt, ground: this.grounded, why: tgt ? null : this.grappleWhy };
     this.busy = 'grapple';
     this._drawAfter = this.c.armed && this.c.holster(true); // (the gun away: the launcher in the hand)
     if (this.grounded) this.c.play('idle', { fade: 0.15 }); // (standing to aim; the arms are the character's: ropeAim)
@@ -1188,7 +1233,17 @@ export class PlayerController {
   // Onto the rope: the hands to where they meet it (on the ground, a leap up and toward the anchor; in the air, as
   // the body goes), the swing from there.
   _grappleSwing() {
-    const g = this.grappleState, p = this.c.root.position, pivot = g.at, G = GRAPPLE;
+    const g = this.grappleState;
+    const st = this.swingStart(g.at);
+    this.grappleState = null; this.c.ropeLook = null; this.c.ropeReach = 0; this.c.ropeAim = 0;
+    this._startRope({ pivot: g.at, grip: st.hands, vel: st.vel, R: st.R, Rgoal: Math.min(st.R, st.most), most: st.most, leap: g.ground && this.grounded });
+  }
+
+  // How a swing from `pivot` would start from here, now: { hands (where they take the rope), vel, R (the rope's
+  // length then), most (the most rope there can be: the feet clearing the ground under it, no more than `long`) }.
+  // (_grappleSwing, and the game's preview of the swing before firing.)
+  swingStart(pivot) {
+    const p = this.c.root.position, G = GRAPPLE;
     // (the most rope there can be for the feet to clear the ground under the anchor at the bottom)
     const ground = this.solids ? this.solids.ground(pivot.x, pivot.z, pivot.y - 3) : 0;
     // (and no more than `long`: a long shot winches the body in toward the anchor as it swings)
@@ -1196,20 +1251,18 @@ export class PlayerController {
     const v = this.c._mo?.v ?? _t.set(0, 0, 0);
     const vel = new THREE.Vector3(v.x, this.grounded ? 0 : Math.max(-8, this.vy), v.z);
     // (on the ground: caught at the top of the leap, the arms reaching up: the hands that much higher)
-    const hands = _o.set(p.x, p.y + G.hands + (this.grounded ? GRAP.lift + G.hop[0] * G.hop[0] / (2 * GRAVITY) : 0), p.z);
+    const hands = new THREE.Vector3(p.x, p.y + G.hands + (this.grounded ? GRAP.lift + G.hop[0] * G.hop[0] / (2 * GRAVITY) : 0), p.z);
     if (this.grounded) {
       // The leap: off the ground toward the anchor (what's left of it when the hands take hold: going on across).
       const dx = pivot.x - p.x, dz = pivot.z - p.z, l = Math.hypot(dx, dz) || 1;
       vel.x += dx / l * G.hop[1]; vel.z += dz / l * G.hop[1];
     }
-    const R0 = Math.max(G.hands, hands.distanceTo(pivot));
-    this.grappleState = null; this.c.ropeLook = null; this.c.ropeReach = 0; this.c.ropeAim = 0;
-    this._startRope({ pivot, grip: hands.clone(), vel, R: R0, Rgoal: Math.min(R0, most), leap: g.ground && this.grounded });
+    return { hands, vel, R: Math.max(G.hands, hands.distanceTo(pivot)), most };
   }
 
-  _startRope({ pivot, grip, vel, R, Rgoal, leap }) {
+  _startRope({ pivot, grip, vel, R, Rgoal, most = Rgoal, leap }) {
     const p = this.c.root.position;
-    this.move = { kind: 'rope', pivot: pivot.clone(), R, Rgoal, pos: grip.clone(), vel: vel.clone(), from: p.clone(), t: 0, body: new THREE.Vector3(0, -1, 0), grab: leap ? GRAPPLE.grab : GRAPPLE.grab * 0.6, acc: new THREE.Vector3(), lastV: vel.clone() };
+    this.move = { kind: 'rope', pivot: pivot.clone(), R, Rgoal, most: Math.max(Rgoal, most), pos: grip.clone(), vel: vel.clone(), from: p.clone(), t: 0, body: new THREE.Vector3(0, -1, 0), grab: leap ? GRAPPLE.grab : GRAPPLE.grab * 0.6, acc: new THREE.Vector3(), lastV: vel.clone(), sweet: false, brace: 0, wall: new THREE.Vector3() };
     // (none of the speed along the rope: only across it, as the hands take the weight)
     const u = _t.subVectors(grip, pivot).normalize();
     this.move.vel.addScaledVector(u, -this.move.vel.dot(u));
@@ -1231,6 +1284,15 @@ export class PlayerController {
     const camYaw = this._camYaw ?? this.facing;
     // The rope taken in, till the feet clear the ground at the bottom (a long one winched in quicker at first).
     if (m.R > m.Rgoal) m.R = Math.max(m.Rgoal, m.R - (GRAPPLE.reel + (m.R - m.Rgoal) * GRAPPLE.winch) * dt);
+    // Reeled in or out by hand (input.reel): shorter swings faster and lifts the body, longer drops it lower.
+    if (inp.reel && m.t > m.grab) {
+      // (no longer than the feet clearing the ground allows: a long shot still being winched in only comes in, and
+      // goes on being winched in to that)
+      const d = THREE.MathUtils.clamp(inp.reel, -1, 1) * ROPE_PLAY.reel * dt;
+      if (d < 0) m.R = Math.max(GRAPPLE.minRope, m.R + d);
+      else if (m.R < m.most) m.R = Math.min(m.most, m.R + d);
+      m.Rgoal = Math.min(m.R, m.most);
+    }
     // The stick, in the world (as the camera turns it).
     const mx = inp.moveX, my = inp.moveY, amount = Math.min(1, Math.hypot(mx, my));
     const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
@@ -1240,7 +1302,14 @@ export class PlayerController {
       const v = m.vel, sp = Math.hypot(v.x, v.z);
       const out = 1 - THREE.MathUtils.smoothstep(swingAngle(m.pos, pivot), R.maxAngle - 0.25, R.maxAngle);
       if (sp < 1) F.set(wx, 0, wz).multiplyScalar(R.start * amount * out);
-      else {
+      else if (this.autoPump && my > 0.3) {
+        // Pumping for you (autoPump: a touch screen): the stick held forward pushes along the way it swings, both
+        // ways, in time; left and right still steer.
+        const hx = v.x / sp, hz = v.z / sp;
+        F.set(hx, 0, hz).multiplyScalar(R.pump * Math.min(1, my) * out);
+        const sx = -fz * mx, sz = fx * mx, al = sx * hx + sz * hz;
+        F.x += (sx - al * hx) * R.steer; F.z += (sz - al * hz) * R.steer;
+      } else {
         // Pumping: a push along the way it swings when the stick is that way (forward going forward, back going
         // back: the legs and hips thrown into it), nothing against it but a little drag; steering across.
         const hx = v.x / sp, hz = v.z / sp, along = wx * hx + wz * hz;
@@ -1289,13 +1358,25 @@ export class PlayerController {
           if (into < 0) {
             m.vel.x -= into * nx / l * 1.3; m.vel.z -= into * nz / l * 1.3;
             // (the thud: a real hit, not resting against it, and not again straight away)
-            if (into < -0.8 && m.t - (m.bumpAt ?? -1) > 0.3) { m.bumpAt = m.t; this.onRope?.('bump', chest); }
+            if (into < -0.8 && m.t - (m.bumpAt ?? -1) > 0.3) { m.bumpAt = m.t; this.onRope?.('bump', chest, { hard: -into }); }
             if (into < -2) m.vel.multiplyScalar(Math.max(0.35, 1 + into * 0.08)); // (a hard hit takes the swing out of it)
+            if (m.brace > 0.3 && into < -0.8) { m.vel.x += nx / l * ROPE_PLAY.kick * m.brace; m.vel.z += nz / l * ROPE_PLAY.kick * m.brace; } // (the feet on it: a push off)
           }
           m.pos.x += nx; m.pos.z += nz; swingStep(m.pos, m.vel, pivot, m.R, _c.set(0, 0, 0), 0, 0);
         }
       }
     }
+    // The release window: past the bottom, on the way up, out ahead of the hook, going well.
+    { const hs = Math.hypot(m.vel.x, m.vel.z);
+      m.sweet = m.t > m.grab && m.vel.length() > ROPE_PLAY.sweet && m.vel.y > 0.3 && (m.pos.x - pivot.x) * m.vel.x + (m.pos.z - pivot.z) * m.vel.z > 0;
+      // A wall coming at the body: how near ahead of the chest (the legs come up to meet it).
+      let br = 0;
+      if (this.solids && hs > 2 && m.t > m.grab) {
+        const ch = _cs4.set(p.x, p.y + 0.9, p.z), d = _cs5.set(m.vel.x / hs, 0, m.vel.z / hs);
+        const hit = this.solids.raycast(ch, d, ROPE_PLAY.brace);
+        if (hit) { br = 1 - hit.distance / ROPE_PLAY.brace; m.wall.copy(d); }
+      }
+      m.brace += (br - m.brace) * (1 - Math.exp(-(br > m.brace ? 10 : 4) * dt)); }
     // Jump (or the Grapple key) lets go.
     if (inp.jump && m.t > m.grab + 0.1) { inp.jump = false; return this._ropeLetGo(null, false); }
     inp.jump = false;
@@ -1303,6 +1384,7 @@ export class PlayerController {
     this.facing += wrap(camYaw - this.facing) * (1 - Math.exp(-4 * dt));
     const cp = this._ropePoseObj ?? (this._ropePoseObj = { kind: 'rope', grip: new THREE.Vector3(), u: new THREE.Vector3(), w: 0, v: new THREE.Vector3(), a: new THREE.Vector3(), pivot: new THREE.Vector3(), R: 0, t: 0 });
     cp.grip.copy(m.pos); cp.u.copy(m.body); cp.w = hands; cp.v.copy(m.vel); cp.a.copy(m.acc); cp.pivot.copy(pivot); cp.R = m.R; cp.t = m.t;
+    cp.brace = m.brace; (cp.wall ??= new THREE.Vector3()).copy(m.wall);
     this.c.climbPose = cp;
     return true;
   }
@@ -1316,7 +1398,7 @@ export class PlayerController {
     // (the gun back once the rope's reeled into the launcher, not now)
     this._gunAfterRope = this._gunAfterRope || this._drawAfter; this._drawAfter = false;
     this._endMove();
-    this._ropeCool = GRAPPLE.hold;
+    this._ropeCool = onto ? GRAPPLE.hold : GRAPPLE.chain; // (in the air: soon ready to fire again, swing to swing)
     const sp = Math.hypot(v.x, v.z);
     if (onto) {
       p.copy(stand);
@@ -1331,9 +1413,10 @@ export class PlayerController {
       this._airRun = sp > ROPE.rollSpeed; // (fast: it lands in a roll)
       this.c.airRun = this._airRun;
       this.c.ropeAir = { t: 0, v: v.clone() }; // (the release: the arms coming off the rope, character.js)
-      this.c.play(this.c.has('jump_loop') ? 'jump_loop' : 'idle', { fade: 0.15 });
+      // (the swing clip's own let-go, arms up, a moment, then the fall: character.js _scrubRopeSwing)
+      if (!this.c.has(SWING_CLIP) || this.c.currentName !== SWING_CLIP) this.c.play(this.c.has('jump_loop') ? 'jump_loop' : 'idle', { fade: 0.15 });
     }
-    this.onRope?.(onto ? 'land' : 'go', p);
+    this.onRope?.(onto ? 'land' : 'go', p, { sweet: m.sweet, speed: v.length() });
     return false;
   }
 
@@ -1769,6 +1852,7 @@ export class PlayerController {
     // ---- animation ---------------------------------------------------------------------
     this._moving = moving; this._gait = gait; this._dir = dirName; // for startGrenade (a throw on the run)
     if (this.busy) return;
+    if (c.ropeLetGoPose) { this.state = 'rope let go'; return; } // (the swing clip's own let-go a moment: character.js)
     // (Against a wall: standing, pushing straight into it; walking, sliding slowly along it.)
     const animMoving = moving && (!this.grounded || this._free > BLOCKED.stand);
     const animGait = this.grounded && this._free < BLOCKED.walk && (gait === 'run' || gait === 'sprint') ? 'walk' : gait;
