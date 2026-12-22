@@ -2,10 +2,9 @@
 // right to turn the camera. Each finger is followed by its own touch id, from where it came down to where
 // it lifts, so moving and turning (and the buttons, in main.js) work at the same time.
 //  - The joystick (src/ui/touchmath.js): sized to the screen, with a small dead zone so a resting thumb
-//    doesn't creep; pushed to the ring it runs, all the way it sprints.
+//    doesn't creep; pushed further it runs (there is no sprint).
 //  - Run lock: drag the stick straight up past its ring (a "Lock" tag lights) and let go: you keep going
-//    forwards at full speed with your thumb off (running, or sprinting with the gun on your back, as a
-//    full push does). Touch the stick again to stop.
+//    forwards at full speed with your thumb off (running, as a full push does). Touch the stick again to stop.
 //  - Turning: onLook(dx, dy, time) for each move of the turning finger.
 import { stickRadius, stickVector, sprintLockZone } from './touchmath.js';
 

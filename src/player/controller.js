@@ -2,7 +2,7 @@
 //
 // Input (filled by keyboard/mouse or touch each frame):
 //   moveX, moveY  -1..1 (right, forward; relative to the camera)
-//   walk, sprint, aim, fire  (held)
+//   walk, aim, fire  (held)
 //   jump, crouch, prone, reload, grenade  (one-press triggers, cleared after use)
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
@@ -104,12 +104,12 @@ const ROPE = { hands: 2.05, follow: 5, pump: 3.0, start: 2.0, steer: 0.9, maxAng
 // The run into cover (_coverMove, while cover.run): the body goes low (Character.lowRun: `low` for a low wall,
 // `lowHigh` for a high one, eased in over `ramp` s of the run); at a low wall, after `slideRun` s of running at least
 // `slideSpeed` m/s, `slideAt` m out (no nearer than `slideMin`) it drops into a knee slide of `slideLen` s the rest of
-// the way, turning its back to it; arriving at high cover after `hitRun` s at a sprint, its back hits the wall
+// the way, turning its back to it; arriving at high cover after `hitRun` s at a full run, its back hits the wall
 // (Character.coverHit, main.js: the thud). Arriving fast the turn's clip goes up to `turnFast` times quicker, so the
 // turn is in the last strides. Pulled back mid-run: a skid of `skid` s, carried on `skidCarry` of its speed. A dash
-// from cover to cover goes `dashFast` times a sprint, right down, glancing across (Character.glanceDir), and dives
-// into a slide at the end when the next cover is a low wall.
-export const COVER_RUN = { low: 1, lowHigh: 0.45, ramp: 0.35, slideRun: 0.35, slideSpeed: 3.6, slideAt: 1.9, slideMin: 0.55, slideLen: 0.45, hitRun: 0.2, turnFast: 1.3, skid: 0.3, skidCarry: 0.45, dashFast: 1.12 };
+// from cover to cover goes at a run, right down, glancing across (Character.glanceDir), and dives into a slide at the
+// end when the next cover is a low wall.
+export const COVER_RUN = { low: 1, lowHigh: 0.45, ramp: 0.35, slideRun: 0.35, slideSpeed: 3.6, slideAt: 1.9, slideMin: 0.55, slideLen: 0.45, hitRun: 0.5, turnFast: 1.3, skid: 0.3, skidCarry: 0.45 };
 // Cover by itself (_coverThink; Settings › Auto cover: 'off' | 'assist' | 'full'). Assist: running straight at a wall
 // within `snapReach` m (plus as far as it runs in `snapHold` s; the stick at least `snapDot` into its face) for
 // `snapHold` s takes cover at it; shot at
@@ -235,7 +235,7 @@ export class PlayerController {
     this.skyTop = skyTop;
     this.skyK = skyK; // the fall's speeds (SKY) times this: slower in a small room, so the fall is seen
     this.glideK = glideK; // and the glide across (SKY.glide, diveGlide)
-    this.input = { dodge: null, moveX: 0, moveY: 0, walk: false, sprint: false, aim: false, fire: false, jump: false, jumpHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0, cover: false, grapple: false };
+    this.input = { dodge: null, moveX: 0, moveY: 0, walk: false, aim: false, fire: false, jump: false, jumpHeld: false, crouch: false, prone: false, reload: false, grenade: false, grenadeHeld: false, peek: 0, cover: false, grapple: false };
     this.crouched = false;
     this.prone = false; // lying down (prone.js); getting down and up are one-shots (busy)
     this._proneIdle = 0; // seconds lying still (a look round now and then)
@@ -415,7 +415,7 @@ export class PlayerController {
   // it was running, carrying its speed; then (the stick held) back into the sprint.
   _startLandRoll() {
     const c = this.c, kind = 'land', dir = 'f', [len, dist] = DODGE.land.f, way = this.facing;
-    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0, carry: SPEED.sprint };
+    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0, carry: SPEED.run };
     c.play(ROLL_CLIP.name, { fade: 0.1, once: true, restart: true, timeScale: 0 });
     if (c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = ROLL_CLIP.land.from;
     c.rollPose = { kind, dir, u: 0, clip: true };
@@ -1621,9 +1621,9 @@ export class PlayerController {
           this.grounded = false;
           this._jumped = true; this._grabbed = false; // (a ledge may be caught on the way: _airLedge)
           this._airT = 0; c.airT = 0; // (time in the air: the arms and legs cycling, character._airCycle)
-          // On the sprint: a running jump (knees bent, pushed up, arms forward), running on in the air, and down
-          // into a roll (_startLandRoll), straight back into the sprint.
-          this._airRun = this._gaitNow === 'sprint' && Math.hypot(inp.moveX, inp.moveY) > 0.5;
+          // Running forward: a running jump (knees bent, pushed up, arms forward), running on in the air, and down
+          // into a roll (_startLandRoll), straight back into the run.
+          this._airRun = this._gaitNow === 'run' && this._dir === 'forward' && Math.hypot(inp.moveX, inp.moveY) > 0.5;
           if (this._airRun && c.has('run_jump')) { c.play('run_jump', { fade: RUN_JUMP.fade, timeScale: 0 }); c.actions.run_jump.time = RUN_JUMP.from; }
           else c.play('jump_up', { fade: this._airRun ? 0.12 : 0.08, once: true, timeScale: this._airRun ? 1.6 : 1.4 });
         }
@@ -1674,9 +1674,9 @@ export class PlayerController {
     if (amount < 0.15 || (this.busy && !runToss)) amount = 0;
     let moving = amount > 0;
 
-    // Walk / run / sprint (with hysteresis: see locomotion.js).
+    // Walk / run (with hysteresis: see locomotion.js; there is no sprint).
     let gait = this._gaitNow = pickGait(this._gaitNow ?? null, {
-      amount, aim: inp.aim, walk: inp.walk, sprint: inp.sprint, crouched: this.crouched, prone: this.prone, runToss,
+      amount, aim: inp.aim, walk: inp.walk, crouched: this.crouched, prone: this.prone, runToss,
       fire: inp.fire, forward: my, busy: !!(this.reloading || this.healing), peek: inp.peek, handsEmpty: !!(this.c.rifleGone || this.c.holstered),
     });
 
@@ -1840,7 +1840,7 @@ export class PlayerController {
     const semi = c.rifle?.userData.gun === 'pistol'; // (only for its prone firing clip)
     this._prevFire = inp.fire;
     if (inp.fire && empty && armed && !this.reloading && !this.busy && !this.healing && this.vitals.canReload()) inp.reload = true;
-    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint' && !(this.prone && moving);
+    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && !(this.prone && moving);
     if (shooting && this.fireTimer <= 0) {
       this.fireTimer = this.fireInterval ?? FIRE_INTERVAL;
       this._lastShot = 0;
@@ -1851,7 +1851,6 @@ export class PlayerController {
 
     // ---- procedural posture -------------------------------------------------------------
     const t = c.aimTarget;
-    const sprinting = moving && gait === 'sprint';
     this._lastShot = (this._lastShot ?? 9) + dt;
     c.prone = this.prone;
     if (this.prone) {
@@ -1868,22 +1867,21 @@ export class PlayerController {
       if (!this.busy) this._proneAnim(dt, crawl, turn, shooting, inp.aim, semi);
       return;
     }
-    c.trigger = !!(inp.aim || shooting) && !this.reloading && !sprinting; // (the index finger on the trigger: aiming or shooting)
+    c.trigger = !!(inp.aim || shooting) && !this.reloading; // (the index finger on the trigger: aiming or shooting)
     if (this.reloading) Object.assign(t, { yaw: 0.5, pitch: 0, ik: 0, head: 0.6 });
     else if (this.healing) Object.assign(t, { yaw: 0.4, pitch: 0, ik: 1, head: 0.3 });
     else if (this._toss) Object.assign(t, { yaw: 0, pitch: 0, ik: 0, head: 0.6 });
-    else if (sprinting) Object.assign(t, { yaw: 0, pitch: 0, ik: 1, head: 0.7 });
     else if (!this.grounded) Object.assign(t, { yaw: 1, pitch: 0.5, ik: 1, head: 1 });
     else if (this.cover && !this.cover.run && !inp.aim && !shooting) Object.assign(t, { yaw: 0, pitch: 0.2, ik: 1, head: 0.35 }); // (in cover: the body stays put, the head only glances round: the camera may be looking at the wall behind it)
     else Object.assign(t, { yaw: 1, pitch: inp.aim || shooting ? 1 : 0.75, ik: 1, head: 1 });
     c.stanceTarget = !moving && this.grounded && !this.busy && !this.reloading && !(this.cover && !this.cover.run) && !this._covSeq ? STANCE : 0;
     c.hipTwistTarget = this.grounded && !this.busy ? twist : 0;
     c.headTravelTarget = inp.aim || shooting ? 0 : 1;
-    // Peeking round a corner: lean the upper body (not while sprinting, jumping or busy).
-    c.peekTarget = !sprinting && this.grounded && !this.busy ? inp.peek || this._coverLean() : 0;
+    // Peeking round a corner: lean the upper body (not while jumping or busy).
+    c.peekTarget = this.grounded && !this.busy ? inp.peek || this._coverLean() : 0;
     const speedK = moving ? Math.min(1, SPEED[gait] / 4.6) : 0;
     c.leanTarget = THREE.MathUtils.clamp(-turnRate * 0.05, -0.14, 0.14) * speedK;
-    this.exert = THREE.MathUtils.clamp(this.exert + (sprinting ? 0.2 : -0.06) * dt, 0, 1);
+    this.exert = THREE.MathUtils.clamp(this.exert - 0.06 * dt, 0, 1);
     c.breathRate = 0.28 + this.exert * 0.55;
 
     // ---- animation ---------------------------------------------------------------------
@@ -1892,7 +1890,7 @@ export class PlayerController {
     if (c.ropeLetGoPose) { this.state = 'rope let go'; return; } // (the swing clip's own let-go a moment: character.js)
     // (Against a wall: standing, pushing straight into it; walking, sliding slowly along it.)
     const animMoving = moving && (!this.grounded || this._free > BLOCKED.stand);
-    const animGait = this.grounded && this._free < BLOCKED.walk && (gait === 'run' || gait === 'sprint') ? 'walk' : gait;
+    const animGait = this.grounded && this._free < BLOCKED.walk && gait === 'run' ? 'walk' : gait;
     const st = this._stairs(dt, animMoving && this.grounded ? SPEED[animGait] * (this._stairK ?? 1) : 0);
     let { clip, timeScale: scale, arms } = locomotionClip({
       stairs: st.on, climb: st.climb,
@@ -1972,8 +1970,8 @@ export class PlayerController {
       if (this._snapHit && (this._snapT += dt) >= A.snapHold) {
         const c = this._snapHit; this._snapHit = null; this._snapT = 0;
         const v = this.c._mo ? Math.hypot(this.c._mo.v.x, this.c._mo.v.z) : 0, ok = this._takeCoverAt(c, camYaw), R = this.cover?.run;
-        // (the run carried on into it: as fast as it was going, so a sprint still slides or hits the wall)
-        if (R) { R.sp = v; R.t = COVER_RUN.slideRun; if (v >= SPEED.sprint * 0.9) R.fastT = COVER_RUN.hitRun; }
+        // (the run carried on into it: as fast as it was going, so a full run still slides or hits the wall)
+        if (R) { R.sp = v; R.t = COVER_RUN.slideRun; if (v >= SPEED.run * 0.9) R.fastT = COVER_RUN.hitRun; }
         return ok;
       }
     } else { this._snapT = 0; this._snapHit = null; }
@@ -2113,7 +2111,7 @@ export class PlayerController {
       if (this._covStart(key, A[key], C.side)) this.facing = Math.atan2(C.n.x, C.n.z);
     }
     C.anim = { side: C.side, idleT: COVER_PLAY.fidget[0] };
-    // (into high cover at a sprint: the back hits the wall; the free hand slaps flat on it)
+    // (into high cover at a full run: the back hits the wall; the free hand slaps flat on it)
     const hit = C.high && (R.fastT ?? 0) >= COVER_RUN.hitRun ? Math.min(1, 0.5 + R.fastT) : 0;
     if (hit) this.c.coverHit?.(hit);
     this.onCover?.(hit ? 'impact' : 'arrive', this.c.root.position, { hit, high: C.high, slid: !!R.slide });
@@ -2156,12 +2154,12 @@ export class PlayerController {
       else { this._dirIdx = 0; return { moving: false, dirName: 'forward', amount: 0, gait: 'walk' }; }
     }
     if (C.run) {
-      // Running to it: straight there, at a run (a sprint from far), facing the way; the stick pulled back stops it.
+      // Running to it: straight there, at a run, facing the way; the stick pulled back stops it.
       const R = C.run, dx = R.to.x - p.x, dz = R.to.z - p.z, d = Math.hypot(dx, dz);
       R.t += dt;
       // (running low: right down for a low wall or a dash, half way for a high one; eased in)
       this.c.lowRunTarget = (R.high && !R.dash ? COVER_RUN.lowHigh : COVER_RUN.low) * Math.min(1, R.t / COVER_RUN.ramp);
-      if ((R.sp ?? 0) >= SPEED.sprint * 0.9) R.fastT = (R.fastT ?? 0) + dt;
+      if ((R.sp ?? 0) >= SPEED.run * 0.9) R.fastT = (R.fastT ?? 0) + dt;
       // (a low wall coming up fast after a run at it: down into a knee slide the rest of the way)
       if (!R.high && (R.t > COVER_RUN.slideRun || R.dash) && (R.sp ?? 0) >= COVER_RUN.slideSpeed && d <= COVER_RUN.slideAt && d >= COVER_RUN.slideMin) {
         R.slide = { t: 0, dur: COVER_RUN.slideLen, x0: p.x, z0: p.z };
@@ -2172,7 +2170,7 @@ export class PlayerController {
       if (!R.dash && this.c.has('cover_cover_idle')) {
         const A = R.high ? COVER_ANIM.high : COVER_ANIM.low, gun = !(this.c.rifleGone || this.c.holstered || this.c._rifleHidden);
         const key = R.high && gun ? 'enterGun' : 'enter', P = COVER_PLAY.path[A[key][0]];
-        const fast = THREE.MathUtils.clamp(((R.sp ?? 0) - SPEED.run) / (SPEED.sprint - SPEED.run), 0, 1);
+        const fast = THREE.MathUtils.clamp(((R.sp ?? 0) - SPEED.walk) / (SPEED.run - SPEED.walk), 0, 1);
         if (d <= Math.hypot(P.move[0], P.move[1]) * this.c.cmScale() * (1 + 0.15 * fast)) {
           const q = this._covStart(key, A[key], C.side, {}, 1 + (COVER_RUN.turnFast - 1) * fast);
           if (q) { R.clip = { t: 0, dur: q.dur, x0: p.x, z0: p.z }; R.entered = true; q.fade = 0.12; this.crouched = false; this.facing = Math.atan2(R.n.x, R.n.z); return this._coverMove(dt, camYaw, mx, my, amount); }
@@ -2186,9 +2184,7 @@ export class PlayerController {
       }
       if (d < 0.06) { this._arriveCover(R); }
       else {
-        // (sprint held, or coming in at a sprint: a sprint all the way in)
-        if (this.input.sprint || (R.sp ?? 0) >= SPEED.sprint * 0.9) R.fast = true;
-        const sp = Math.min(d / dt, R.dash ? SPEED.sprint * COVER_RUN.dashFast : d > 3 || R.fast ? SPEED.sprint : SPEED.run);
+        const sp = Math.min(d / dt, SPEED.run);
         R.sp = sp;
         // (a dash between covers: a glance across the open, the way the shots would come from)
         if (R.dash) {
@@ -2209,7 +2205,7 @@ export class PlayerController {
           this.facing = dampAngle(this.facing, Math.atan2(dx, dz), 16, dt);
           this.crouched = false;
           this._dirIdx = 0;
-          return { moving: true, dirName: 'forward', amount: 1, gait: d > 2.5 || R.dash ? 'sprint' : 'run' };
+          return { moving: true, dirName: 'forward', amount: 1, gait: 'run' };
         }
       }
     }
@@ -2429,7 +2425,7 @@ export class PlayerController {
   startGrenade() {
     if (!this.grounded || this.busy || this.reloading || this.healing || this.dead) return false;
     // Lying down: thrown from the ground. Running (or sprinting) forwards: thrown on the run.
-    const onRun = !this.prone && !this.crouched && this._moving && this._dir === 'forward' && (this._gait === 'run' || this._gait === 'sprint') && this.c.has('run_throw_grenade');
+    const onRun = !this.prone && !this.crouched && this._moving && this._dir === 'forward' && this._gait === 'run' && this.c.has('run_throw_grenade');
     const clip = this.prone && this.c.has('prone_throw_grenade') ? 'prone_throw_grenade' : onRun ? 'run_throw_grenade' : 'toss_grenade';
     if (!this.prone) this.crouched = false;
     this._toss = { clip, grabbed: false, released: false };
