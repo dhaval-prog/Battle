@@ -27,7 +27,7 @@ function rotateWorld(bone, q) {
 }
 
 // state: { q: Quaternion | null } kept by the character. root: the body's root (its own frame).
-export function steadyHead(state, B, root, dt, weight) {
+export function steadyHead(state, B, root, dt, weight, more = 0) {
   const head = B.Head;
   if (!head || dt <= 0) return;
   // the head's turn in the body's frame
@@ -45,7 +45,7 @@ export function steadyHead(state, B, root, dt, weight) {
   axis.y = 0; // (about the body's up: a turn, left as it is)
   const flat = axis.length();
   if (flat < 1e-4) return;
-  ang = Math.min(HEAD_STEADY.max, ang * flat * (1 - HEAD_STEADY.keep) * weight);
+  ang = Math.min(HEAD_STEADY.max + 0.08 * more, ang * flat * (1 - HEAD_STEADY.keep * (1 - 0.6 * more)) * weight); // (more: a sprint's head held steadier still)
   axis.divideScalar(flat).applyQuaternion(root.getWorldQuaternion(_q1)); // into the world
   if (B.Neck) rotateWorld(B.Neck, _q1.setFromAxisAngle(axis, ang * HEAD_STEADY.neck));
   rotateWorld(head, _q1.setFromAxisAngle(axis, ang * (1 - HEAD_STEADY.neck)));

@@ -258,6 +258,7 @@ export class Enemy {
     }
     if (this.hp > 0) {
       if (!this.ctl.reloading && !this.ctl.busy) this.c.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
+      this.c.hitKick?.(from, amount / 25); // (the body gives the way the shot pushes it: character.js)
       return false;
     }
     let behind = false;
