@@ -86,9 +86,9 @@ export class RemotePlayer {
       // Falling: face down, or head first in the dive (the clip says which); not in the landing roll.
       this.c.skyPose = s.alive && s.sky === 2 && (s.c === 'skydive' || s.c === 'skydive_2' || s.c === 'jump_loop') ? (s.c === 'skydive_2' ? 2 : 1) : 0;
       if (!s.alive) {
-        if (this.alive) { this.alive = false; this.c.play('death_from_the_front', { once: true, fade: 0.2 }); this.clip = null; }
+        if (this.alive) { this.alive = false; if (!this.c.startRagdoll?.()) this.c.play('death_from_the_front', { once: true, fade: 0.2 }); this.clip = null; }
       } else {
-        if (!this.alive) { this.alive = true; this.clip = null; }
+        if (!this.alive) { this.alive = true; this.clip = null; this.c.stopRagdoll?.(); }
         // Empty hands (in the drop, or no gun picked up yet): the gun goes, the arms hang; back when they have one.
         // Which gun: the ones built in code show as themselves, any other as the Thompson.
         const kind = ['sniper', 'shotgun'].includes(s.g) ? s.g : 'tommy';
