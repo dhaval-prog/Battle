@@ -23,6 +23,14 @@ export const COVER = {
   dash: 14, // m: from cover, another cover the camera points at this far away: run to it
   crosshair: 12, // m: the cover the crosshair is on, this near: suggested first, and where the Cover button goes
   crossNear: 3, // m: ...the cover nearest the + within this of it
+  corner: 0.7, // m: in cover this near an edge, the Cover button swaps round the corner to the face beyond it (if there's one)
+  cornerLook: 0.35, // ...when the camera looks at least this much that way along the wall
+  sideLook: 0.25, // aiming in cover: the camera looking at least this much along the wall picks that side's edge to step out at
+  lowSide: 0.6, // ...behind a low wall, this much along it (and an edge near that way): out round the edge, not up over it
+  leaveAway: 0.5, // the stick pushed at least this much away from the wall (and less than `leaveAlong` along it) ...
+  leaveAlong: 0.7,
+  leaveFor: 0.1, // ... for this long (s): out of cover
+  options: 4, // in cover: the most other covers marked (the one the camera points at is the one a press dashes to)
   probeLow: [0.5, 0.8], // the heights that must meet the wall (a crouched body's hips and chest)
   min: 0.85, // m: lower than this isn't cover (just a step or a kerb)
   high: 1.55, // m: this tall hides a standing body's chest and head enough to stand behind (high cover)

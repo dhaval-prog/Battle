@@ -310,6 +310,10 @@ body.on-rope .act.jump::before { opacity: 1; }
 .rope-tip kbd { display: inline-block; padding: 0 5px; margin: 0 2px; border-radius: 4px; background: rgba(255,255,255,.9); color: #111; font: 700 11px/1.4 system-ui, sans-serif; }
 .cover-hint { position: fixed; left: 50%; bottom: 23%; transform: translateX(-50%); padding: 5px 12px; border-radius: 14px;
   background: rgba(10, 14, 20, .55); color: #fff; font: 600 13px/1.2 system-ui, sans-serif; letter-spacing: .02em; pointer-events: none; z-index: 5; }
+.cover-hint.rope-hint { bottom: calc(23% + 34px); }
+/* the action a button does now (the Cover button: Take / Swap / Dash / Leave; Jump behind a low wall: Vault) */
+.act .ctx { position: absolute; left: 50%; bottom: -15px; transform: translateX(-50%); font: 800 10px/1 system-ui, sans-serif; letter-spacing: .04em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8); white-space: nowrap; pointer-events: none; }
+.act .ctx:empty { display: none; }
 .cover-hint kbd { display: inline-block; min-width: 18px; margin-right: 6px; padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, .9); color: #111; font: 700 12px/1.3 system-ui, sans-serif; text-align: center; }
 
 .act.prone .ico-svg { width: 66%; height: 66%; }

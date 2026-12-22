@@ -116,8 +116,17 @@ export const COVER_RUN = { low: 1, lowHigh: 0.45, ramp: 0.35, slideRun: 0.35, sl
 // (threatAt) in the last `threatFor` s, the nearest cover within `seek` m that shields from the shooter is found
 // (every `every` s: seekTarget, shown by the game) and the Cover button runs to it. Full: also, shot at and standing
 // still `still` s, it runs there by itself if it's within `full` m. After leaving cover, none for `cool` s.
-export const COVER_AUTO = { snapReach: 1.1, snapDot: 0.75, snapHold: 0.22, threatFor: 3.5, seek: 12, every: 0.25, still: 0.45, full: 9, cool: 0.8 };
+export const COVER_AUTO = { snapReach: 1.1, snapDot: 0.45, snapHold: 0.12, threatFor: 3.5, seek: 12, every: 0.25, still: 0.45, full: 9, cool: 0.8 };
 const ROPE_PLAY = { reel: 3.2, sweet: 4, brace: 1.6, kick: 1.6, assist: [0.035, 0.075] };
+// A real rope (ROPE_REAL): its length kept once it bites (taken in at most `give` m by itself, for the feet to clear
+// the ground: more only by hand, input.reel); the swing driven by the speed it's taken at and by gravity, the pump
+// a person adds only `pump` of what it was; the stick bends it round at `steer` (left and right, live). Hitting a
+// wall with the feet up to it: planted and pushed off (`push` m/s out, `lift` up). Off the rope, a landing rolls
+// only faster than `roll` m/s or from higher than `fall` m; slower, it lands on its feet and goes on.
+// The rope round a corner (_ropeWrap): its new bend `out` m off the face, kept at least `min` m of rope from the
+// hands, `skin` m clear of the ends when looking for walls on it, at most `most` bends.
+const ROPE_WRAP = { out: 0.08, min: 1, skin: 0.25, most: 3 };
+export const ROPE_REAL = { give: 1, pump: 0.4, steer: 1.6, push: 4.2, lift: 2.2, roll: 5, fall: 2.5 };
 // Firing the launcher (grapple): the arm up and on the anchor for `aim` s (less in the air), then it fires; turning
 // to the anchor at `turn` /s; the knees' dip before the leap
 // (Character.land), and the hands met on the rope `lift` m higher than standing (the arms reaching up).
@@ -253,6 +262,8 @@ function swingPeak(arc, n = arc.length) {
   for (let i = lo + 1; i < n; i++) if (arc[i].y < arc[i - 1].y - 1e-3) return i;
   return n;
 }
+// The rope a swing keeps (ROPE_REAL.give): its length when it bites, taken in no more than `give` m by itself.
+export function ropeGoal(st) { return Math.max(Math.min(st.R, st.most), st.R - ROPE_REAL.give); }
 function turnOf(arc, end = swingPeak(arc)) {
   if (end < 3) return 0;
   const h0 = Math.atan2(arc[1].x - arc[0].x, arc[1].z - arc[0].z);
@@ -1276,7 +1287,7 @@ export class PlayerController {
       }
       // (its path ahead, run from `vel`: clear of walls? checked a few points along)
       const arcClear = (arc, vel) => {
-        const n = swingArc(arc, t.at, st.hands, vel, st.R, Math.min(st.R, st.most), { n: 30, dt: 1 / 20 });
+        const n = swingArc(arc, t.at, st.hands, vel, st.R, ropeGoal(st), { n: 30, dt: 1 / 20 });
         arc.length = n;
         const peak = swingPeak(arc, n);
         for (let i = 1; i < peak; i++) if (Math.hypot(arc[i].x - arc[0].x, arc[i].z - arc[0].z) > S.span) { long = true; return false; } // (too long a swing)
@@ -1437,7 +1448,7 @@ export class PlayerController {
     const g = this.grappleState;
     const st = this.swingStart(g.at);
     this.grappleState = null; this.c.ropeLook = null; this.c.ropeReach = 0; this.c.ropeAim = 0;
-    this._startRope({ pivot: g.at, grip: st.hands, vel: st.vel, R: st.R, Rgoal: Math.min(st.R, st.most), most: st.most, leap: g.ground && this.grounded });
+    this._startRope({ pivot: g.at, grip: st.hands, vel: st.vel, R: st.R, Rgoal: ropeGoal(st), most: st.most, leap: g.ground && this.grounded });
   }
 
   // How a swing from `pivot` would start from here, now: { hands (where they take the rope), vel, R (the rope's
@@ -1463,12 +1474,14 @@ export class PlayerController {
 
   _startRope({ pivot, grip, vel, R, Rgoal, most = Rgoal, leap }) {
     const p = this.c.root.position;
-    this.move = { kind: 'rope', pivot: pivot.clone(), R, Rgoal, most: Math.max(Rgoal, most), pos: grip.clone(), vel: vel.clone(), from: p.clone(), t: 0, body: new THREE.Vector3(0, -1, 0), grab: leap ? GRAPPLE.grab : GRAPPLE.grab * 0.6, acc: new THREE.Vector3(), lastV: vel.clone(), sweet: false, brace: 0, wall: new THREE.Vector3(), auto: !!this._ropeAuto, pull: this._ropeAuto === 'pull', fwd: new THREE.Vector3(pivot.x - p.x, 0, pivot.z - p.z).normalize(), bestD: 0, throwT: 0 };
+    this.move = { kind: 'rope', pivot: pivot.clone(), R, Rgoal, most: Math.max(Rgoal, most), pos: grip.clone(), vel: vel.clone(), from: p.clone(), t: 0, body: new THREE.Vector3(0, -1, 0), grab: leap ? GRAPPLE.grab : GRAPPLE.grab * 0.6, acc: new THREE.Vector3(), lastV: vel.clone(), sweet: false, brace: 0, wall: new THREE.Vector3(), auto: !!this._ropeAuto, autoLet: !this.input.ropeHold || this.ropeRelease === 'auto', pull: this._ropeAuto === 'pull', fwd: new THREE.Vector3(pivot.x - p.x, 0, pivot.z - p.z).normalize(), bestD: 0, throwT: 0 };
     if (this.move.auto && this._ropeAuto === 'curve' && this._ropeCurve) {
       // (a curve along the wall: off sideways along it, pushed out from it, released the way it goes along it)
       const C = this._ropeCurve;
       this.move.fwd.set(C.leave?.x ?? C.side.x, 0, C.leave?.z ?? C.side.z); this.move.out = new THREE.Vector3(C.out.x, 0, C.out.z);
-      const [ko, kk] = C.kick ?? [AUTO_SWING.curveOut, AUTO_SWING.curveKick];
+      const [ko, kk0] = C.kick ?? [AUTO_SWING.curveOut, AUTO_SWING.curveKick];
+      // (as hard as it was going: a sprint swings wide, a standing start gentler)
+      const kk = kk0 * (0.6 + 0.4 * Math.min(1, Math.hypot(vel.x, vel.z) / SPEED.run));
       this.move.vel.x += C.side.x * kk + C.out.x * ko; this.move.vel.z += C.side.z * kk + C.out.z * ko;
     }
     this._ropeAuto = false; this._ropeCurve = null;
@@ -1485,11 +1498,39 @@ export class PlayerController {
     this.onRope?.('grab', grip);
   }
 
+  _ropeWrap(m) {
+    const W = ROPE_WRAP, d = _cs.subVectors(m.pos, m.pivot), l = d.length();
+    m.wraps ??= [];
+    if (m.wraps.length) {
+      // (unwrapped: the last bend clear between the one before it and the hands, swung back round past it)
+      const prev = m.wraps[m.wraps.length - 1], d2 = _cs2.subVectors(m.pos, prev.at), l2 = d2.length();
+      if (l2 > W.min && !this.solids.raycast(_cs3.copy(prev.at), d2.multiplyScalar(1 / l2), l2 - W.skin)) {
+        const crossNow = (m.pivot.x - prev.at.x) * (m.pos.z - prev.at.z) - (m.pivot.z - prev.at.z) * (m.pos.x - prev.at.x);
+        if (Math.sign(crossNow) !== prev.side) { m.wraps.pop(); m.R = l2; m.Rgoal = Math.min(prev.Rgoal, l2); m.pivot.copy(prev.at); this.rope?.bendAt(m.wraps.length ? m.pivot : null); return; }
+      }
+    }
+    if (l < W.min * 2 || m.wraps.length >= W.most) return;
+    const hit = this.solids.raycast(_cs3.copy(m.pivot).addScaledVector(d, W.skin / l), d.multiplyScalar(1 / l), l - W.skin * 2);
+    if (!hit) return;
+    const at = _cs3.addScaledVector(d, hit.distance).addScaledVector(hit.normal, W.out);
+    const side = Math.sign((at.x - m.pivot.x) * (m.pos.z - m.pivot.z) - (at.z - m.pivot.z) * (m.pos.x - m.pivot.x)) || 1;
+    m.wraps.push({ at: m.pivot.clone(), Rgoal: m.Rgoal, side });
+    const left = m.pos.distanceTo(at);
+    if (left < W.min) { m.wraps.pop(); return; }
+    m.Rgoal = Math.max(GRAPPLE.minRope, m.Rgoal - m.pivot.distanceTo(at)); m.R = left; m.pivot.copy(at);
+    this.rope?.bendAt(m.pivot);
+    this.onRope?.('wrap', at);
+  }
+
   // Swinging on the rope: the stick pumps (on the way it's already going) and steers it round; jump (or the
   // Grapple key) lets go. Returns true while it lasts.
   _updateRope(dt) {
-    const m = this.move, pivot = m.pivot, p = this.c.root.position, inp = this.input, R = ROPE;
+    const m = this.move, p = this.c.root.position, inp = this.input, R = ROPE;
     m.t += dt;
+    // Round a corner (ROPE_WRAP): the line from the hook to the hands cut by a wall, the rope bends round its edge
+    // there: that's where it swings from now, the rope that much shorter; clear of it again, back to the last.
+    if (this.solids && m.t > m.grab) this._ropeWrap(m);
+    const pivot = m.pivot;
     const camYaw = this._camYaw ?? this.facing;
     // The rope taken in, till the feet clear the ground at the bottom (a long one winched in quicker at first).
     if (m.R > m.Rgoal) m.R = Math.max(m.Rgoal, m.R - (GRAPPLE.reel + (m.R - m.Rgoal) * GRAPPLE.winch) * dt);
@@ -1514,8 +1555,9 @@ export class PlayerController {
       if (sp < 1 || m.pull) F.set(m.fwd.x, 0, m.fwd.z).multiplyScalar(R.start * out); // (up a wall: in toward it)
       else {
         const hx = v.x / sp, hz = v.z / sp;
-        F.set(hx, 0, hz).multiplyScalar(R.pump * A.pump * out);
-        if (amount > 0.2) { const sx = -fz * mx, sz = fx * mx, al = sx * hx + sz * hz; F.x += (sx - al * hx) * R.steer; F.z += (sz - al * hz) * R.steer; }
+        F.set(hx, 0, hz).multiplyScalar(R.pump * A.pump * ROPE_REAL.pump * out);
+        // (the stick bends the curve round, left or right, as it goes)
+        if (amount > 0.2) { const sx = -fz * mx, sz = fx * mx, al = sx * hx + sz * hz; F.x += (sx - al * hx) * ROPE_REAL.steer; F.z += (sz - al * hz) * ROPE_REAL.steer; }
       }
       // (a curve along a wall: held out from it, the body nearer the wall's plane than `curveRoom` m)
       if (m.out && (m.pos.x - pivot.x) * m.out.x + (m.pos.z - pivot.z) * m.out.z < A.curveRoom) { F.x += m.out.x * A.curvePush; F.z += m.out.z * A.curvePush; }
@@ -1582,7 +1624,7 @@ export class PlayerController {
             // (the thud: a real hit, not resting against it, and not again straight away)
             if (into < -0.8 && m.t - (m.bumpAt ?? -1) > 0.3) { m.bumpAt = m.t; this.onRope?.('bump', chest, { hard: -into }); }
             if (into < -2) m.vel.multiplyScalar(Math.max(0.35, 1 + into * 0.08)); // (a hard hit takes the swing out of it)
-            if (m.brace > 0.3 && into < -0.8) { m.vel.x += nx / l * ROPE_PLAY.kick * m.brace; m.vel.z += nz / l * ROPE_PLAY.kick * m.brace; } // (the feet on it: a push off)
+            if (m.brace > 0.3 && into < -0.8) { const k = Math.min(1, m.brace * 1.4); m.vel.x += nx / l * ROPE_REAL.push * k; m.vel.z += nz / l * ROPE_REAL.push * k; m.vel.y += ROPE_REAL.lift * k; m.plant = 0.25; this.onRope?.('kick', chest); } // (the feet planted on it: a push off, out and up)
           }
           m.pos.x += nx; m.pos.z += nz; swingStep(m.pos, m.vel, pivot, m.R, _c.set(0, 0, 0), 0, 0);
         }
@@ -1619,7 +1661,7 @@ export class PlayerController {
         this.facing = Math.atan2(m.fwd.x, m.fwd.z); this._jumped = true; this._grabbed = false; this._vault = true;
         return false;
       }
-    } else if (m.auto && m.t > m.grab + 0.15) {
+    } else if (m.autoLet && m.t > m.grab + 0.15) {
       const A = AUTO_SWING, v = m.vel, fwd = v.x * m.fwd.x + v.z * m.fwd.z, ahead = (m.pos.x - pivot.x) * m.fwd.x + (m.pos.z - pivot.z) * m.fwd.z;
       // A curve: let go at the end of its first sweep round (past the hook, slowed to `curveLet` of its fastest
       // along it), on its way out: never swung back the way it came.
@@ -1637,6 +1679,9 @@ export class PlayerController {
     // Shooting with the free hand (ROPE_SHOOT): aiming or the trigger, the gun comes off the back into the left
     // hand, that hand off the rope and out along the aim (Character._ropePose, climbPose.shoot); shots once it's up.
     this._ropeShoot(dt, m);
+    // Held on (the Grapple key or the rope button kept down): let go the moment it's let go of. A tap (let go of
+    // before the hands took the rope) plays it all, let go by itself (autoLet).
+    if (!m.autoLet && !m.pull && !inp.ropeHold && m.t > m.grab + 0.05) return this._ropeLetGo(null, false);
     // Jump (or the Grapple key) lets go.
     if (inp.jump && m.t > m.grab + 0.1) { inp.jump = false; return this._ropeLetGo(null, false); }
     inp.jump = false;
@@ -1693,7 +1738,7 @@ export class PlayerController {
       this.c.land?.(Math.min(1.2, sp * 0.15), true);
       // (every landing off the rope rolls: onto a roof straight into one, unless a wall's right ahead)
       const fw = _f.set(Math.sin(this.facing), 0, Math.cos(this.facing));
-      if (this.c.has(ROLL_CLIP.name) && !this.solids?.raycast(_o.set(p.x, p.y + 0.5, p.z), fw, 1.8)) { this.grounded = true; this._startLandRoll(); }
+      if (sp > ROPE_REAL.roll && this.c.has(ROLL_CLIP.name) && !this.solids?.raycast(_o.set(p.x, p.y + 0.5, p.z), fw, 1.8)) { this.grounded = true; this._startLandRoll(); }
       else { this._fling = { x: v.x * 0.35, z: v.z * 0.35, t: 0.25 }; this.c.play('idle', { fade: 0.2 }); } // (a step or two on with it)
     } else {
       this.grounded = false;
@@ -2054,7 +2099,7 @@ export class PlayerController {
     }
     if (this._fling) { // carried on out of a window
       if (this.grounded || (this._fling.t -= dt) <= 0) this._fling = null;
-      else { root.position.x += this._fling.x * dt; root.position.z += this._fling.z * dt; this.solids?.push(root.position, false, true); }
+      else { root.position.x += this._fling.x * dt; root.position.z += this._fling.z * dt; this.solids?.push(root.position, false, true); (this._landV ??= { x: 0, z: 0 }).x = this._fling.x; this._landV.z = this._fling.z; }
     }
     if (!this.grounded) {
       // A ledge in reach of the hands: caught (mantling).
@@ -2094,9 +2139,11 @@ export class PlayerController {
         const fw = _f.set(Math.sin(this.facing), 0, Math.cos(this.facing));
         let wall = this.solids?.raycast(_o.set(root.position.x, root.position.y + 0.5, root.position.z), fw, 1.8);
         const ropeRoll = this._ropeRoll; this._ropeRoll = false;
+        const landV = this._landV; this._landV = null;
         // (off the rope at a wall (up one and back down): rolled the other way, away from it)
         if (ropeRoll && wall) { this.facing = wrap(this.facing + Math.PI); fw.negate(); wall = this.solids?.raycast(_o.set(root.position.x, root.position.y + 0.5, root.position.z), fw, 1.8); }
-        if (airRun && (fell > LAND_ROLL_MIN || ropeRoll) && !wall && !this.prone && c.has(ROLL_CLIP.name)) { this._startLandRoll(); return; }
+        const ropeFast = ropeRoll && (Math.hypot(landV?.x ?? 0, landV?.z ?? 0) > ROPE_REAL.roll || fell > ROPE_REAL.fall); // (off the rope: a roll only coming in fast or from high)
+        if (airRun && (fell > LAND_ROLL_MIN || ropeFast) && !wall && !this.prone && c.has(ROLL_CLIP.name)) { this._startLandRoll(); return; }
         // (a short drop: the knees take it (Character.land), nothing else stops; only a big one plays the clip)
         if (!moving && fell > LAND_CLIP) this._oneShot('jump_down', 0.08, 2);
       }
@@ -2284,11 +2331,71 @@ export class PlayerController {
   // The Cover button: into cover (running to it if it's a step or more away), from cover a dash to the next one,
   // or out of cover.
   takeCover(camYaw) {
-    let c = this.coverAhead(camYaw);
-    // (shot at: the cover that shields from the shooter, unless what's ahead does)
-    if (!this.cover && this.seekTarget && (!c || !c.safe)) c = this.seekTarget;
-    if (!c) { if (this.cover && !this.cover.run) this.leaveCover(true); return false; }
-    return this._takeCoverAt(c, camYaw);
+    const A = this.coverAction(camYaw);
+    if (!A) return false;
+    if (A.kind === 'leave') { this.leaveCover(true); return false; }
+    const ok = this._takeCoverAt(A.c, camYaw);
+    if (ok && A.kind === 'swap' && this.cover?.run) { this.cover.run.via = A.via; this.cover.run.dash = true; this.onCover?.('swap', this.c.root.position); }
+    return ok;
+  }
+  // What the Cover button does now (its label: main.js): { kind, c (the cover it goes to), label }:
+  // out of cover 'take' (the cover ahead, or at the crosshair) or 'seek' (shot at: the cover that shields);
+  // in cover 'swap' (at an edge, looking round it: to the face beyond the corner), 'dash' (to the cover the camera
+  // points at) or 'leave'; null: nothing (running to cover, or no cover).
+  coverAction(camYaw) {
+    const C = this.cover;
+    if (C?.run) return null;
+    if (!C) {
+      const c = this.coverAhead(camYaw);
+      if (this.seekTarget && (!c || !c.safe)) return { kind: 'seek', c: this.seekTarget, label: 'Cover from fire' };
+      return c ? { kind: 'take', c, label: c.high ? 'Take cover' : 'Take cover (low)' } : null;
+    }
+    const sw = this._cornerCover(camYaw);
+    if (sw) return { kind: 'swap', c: sw.c, via: sw.via, label: 'Swap corner' };
+    const c = this.coverAhead(camYaw);
+    if (c) return { kind: 'dash', c, label: 'Dash to cover' };
+    return { kind: 'leave', label: 'Leave cover' };
+  }
+  // In cover: the other covers round the camera's view a dash could go to (marked: main.js), up to COVER.options,
+  // nearest the camera's line first (the first is where a press dashes).
+  coverOptions(camYaw) {
+    const C = this.cover;
+    if (!C || C.run || !C.arrived || !this.solids) return [];
+    const p = this.c.root.position, out = [];
+    for (const da of [0, -0.3, 0.3, -0.6, 0.6, -0.95, 0.95]) {
+      const a = camYaw + da, c = findCover(this.solids, p, Math.sin(a), Math.cos(a), COVER.dash);
+      if (!c) continue;
+      const dd = c.spot.distanceTo(C.anchor), same = c.n.x * C.n.x + c.n.z * C.n.z > 0.95;
+      if (!(dd > 2.5 || (dd > 1.2 && !same))) continue;
+      if (out.some((o) => o.spot.distanceTo(c.spot) < 2)) continue;
+      c.look = Math.abs(da); out.push(c);
+      if (out.length >= COVER.options) break;
+    }
+    return out;
+  }
+  // At an edge of the cover it's in (COVER.corner), the camera looking round it: the face beyond the corner (an
+  // outside corner: a wall's end, a container's side), { c, via (round the corner's tip, so the run doesn't cut
+  // through it) } or null.
+  _cornerCover(camYaw) {
+    const C = this.cover;
+    if (!C || C.run || !C.arrived || !this.solids) return null;
+    const t = tangentOf(C.n), look = Math.sin(camYaw) * t.x + Math.cos(camYaw) * t.z;
+    if (Math.abs(look) < COVER.cornerLook) return null;
+    const s = Math.sign(look), e = C.edges[s > 0 ? 'right' : 'left'];
+    if (e > COVER.corner) return null;
+    const a = C.anchor, g = COVER.gap, out = e + g + 0.45;
+    const from = _xcv.set(a.x + t.x * s * out - C.n.x * (g + 0.5), a.y, a.z + t.z * s * out - C.n.z * (g + 0.5));
+    const c = findCover(this.solids, from, -t.x * s, -t.z * s, 1.4);
+    if (!c || c.n.x * t.x * s + c.n.z * t.z * s < 0.8) return null;
+    const via = new THREE.Vector3(a.x + t.x * s * out + C.n.x * 0.1, a.y, a.z + t.z * s * out + C.n.z * 0.1);
+    // (the body must fit round the corner, and the way there and on to the spot be clear: not the map's edge)
+    const fit = _cs4.copy(via); this.solids.push(fit, false, true);
+    if (fit.distanceTo(via) > 0.12) return null;
+    for (const [A, B] of [[a, via], [via, c.spot]]) {
+      const d = _cs5.subVectors(B, A).setY(0), l = d.length();
+      if (l > 0.05 && this.solids.raycast(_cs4.set(A.x, A.y + 0.9, A.z), d.multiplyScalar(1 / l), l)) return null;
+    }
+    return { c, via };
   }
   // Into cover c (findCover's): running to it (from cover, a dash).
   _takeCoverAt(c, camYaw) {
@@ -2455,7 +2562,9 @@ export class PlayerController {
     }
     if (C.run) {
       // Running to it: straight there, at a run, facing the way; the stick pulled back stops it.
-      const R = C.run, dx = R.to.x - p.x, dz = R.to.z - p.z, d = Math.hypot(dx, dz);
+      const R = C.run;
+      if (R.via && Math.hypot(R.via.x - p.x, R.via.z - p.z) < 0.15) R.via = null; // (round the corner: past it)
+      const goal = R.via ?? R.to, dx = goal.x - p.x, dz = goal.z - p.z, d = R.via ? Math.hypot(dx, dz) + R.via.distanceTo(R.to) : Math.hypot(dx, dz);
       R.t += dt;
       // (running low: right down for a low wall or a dash, half way for a high one; eased in)
       this.c.lowRunTarget = (R.high && !R.dash ? COVER_RUN.lowHigh : COVER_RUN.low) * Math.min(1, R.t / COVER_RUN.ramp);
@@ -2492,7 +2601,8 @@ export class PlayerController {
           if (this.underFire) g.set(this.threat.at.x - p.x, 0, this.threat.at.z - p.z).normalize(); else g.set(-R.n.x, 0, -R.n.z);
         }
         const x0 = p.x, z0 = p.z;
-        p.x += dx / d * sp * dt; p.z += dz / d * sp * dt;
+        const dl = Math.hypot(dx, dz) || 1;
+        p.x += dx / dl * sp * dt; p.z += dz / dl * sp * dt;
         this.solids.push(p, false, true);
         const got = Math.hypot(p.x - x0, p.z - z0);
         R.stuck = got < sp * dt * 0.3 ? R.stuck + dt : 0;
@@ -2512,7 +2622,7 @@ export class PlayerController {
     const n = C.n, t = tangentOf(n);
     const along = amount > 0 ? wx * t.x + wz * t.z : 0, away = amount > 0 ? wx * n.x + wz * n.z : 0;
     // Pulled straight back from it a moment: out of cover.
-    if (away > 0.7 && Math.abs(along) < 0.55) { if ((C.away += dt) > 0.22) { this.leaveCover(true); return null; } } else C.away = 0;
+    if (away > COVER.leaveAway && Math.abs(along) < COVER.leaveAlong) { if ((C.away += dt) > COVER.leaveFor) { this.leaveCover(true); return null; } } else C.away = 0;
     // How far the wall goes on each side (now and then, and after a move).
     if ((C.edgeT -= dt) <= 0) { C.edges = coverSides(this.solids, C.anchor, n); C.edgeT = 0.2; }
     // Aiming: over a low wall, stand up; at high cover near an edge, step out past it (the way it last moved if
@@ -2522,11 +2632,13 @@ export class PlayerController {
     const firing = !!inp.fire && COVER.fireOut && !this.c.rifleGone && !this.c.holstered;
     const aiming = !!(inp.aim || firing) && !this.reloading && !this.busy && !this.healing && !this._toss;
     let stepTo = 0;
+    // (the side out of it: the one the crosshair is towards, looking along the wall; else the way it last moved)
+    const camAl = fx * t.x + fz * t.z, lookSide = Math.abs(camAl) > COVER.sideLook ? Math.sign(camAl) : C.side;
+    const sideKey = (s) => (s > 0 ? 'right' : 'left');
     if (aiming && C.high) {
-      const sideKey = (s) => (s > 0 ? 'right' : 'left');
-      if (C.edges[sideKey(C.side)] <= COVER.edgeOut) stepTo = C.side;
-      else if (C.edges[sideKey(-C.side)] <= COVER.edgeOut) { C.side = -C.side; stepTo = C.side; }
-    }
+      if (C.edges[sideKey(lookSide)] <= COVER.edgeOut) { C.side = lookSide; stepTo = C.side; }
+      else if (C.edges[sideKey(-lookSide)] <= COVER.edgeOut) { C.side = -lookSide; stepTo = C.side; }
+    } else if (aiming && Math.abs(camAl) > COVER.lowSide && C.edges[sideKey(lookSide)] <= COVER.edgeOut) { C.side = lookSide; stepTo = C.side; } // (a low wall, aimed along it: out round its edge)
     const popWant = aiming && (!C.high || stepTo) ? 1 : 0;
     C.pop = THREE.MathUtils.damp(C.pop, popWant, popWant ? 20 : 10, dt);
     const offWant = stepTo ? C.edges[stepTo > 0 ? 'right' : 'left'] + COVER.stepOut : 0;
