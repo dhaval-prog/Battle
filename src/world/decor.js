@@ -35,7 +35,7 @@ function patched(mat, key, body) {
 }
 const f = (v) => v.toFixed(3);
 
-export function decorateRoom({ room, scene, half }) {
+export function decorateRoom({ room, scene, half, ext = 0, rug = true }) { // (ext: the room's extra length at the front, world m; rug: the play mat's edge)
   const u = half / 35.35, W = 35.35 * u; // (u: the room's metres to the world's; W: the walls' inner faces)
   const toon = (c, extra = {}) => new THREE.MeshToonMaterial({ color: c, gradientMap: toonRamp(), ...extra });
   const outlineM = new THREE.MeshBasicMaterial({ color: LOOK.outline.color, side: THREE.BackSide });
@@ -69,7 +69,7 @@ export function decorateRoom({ room, scene, half }) {
 
   const add = (o) => { o.traverse((c) => { if (c.isMesh) c.userData.ghost = true; }); scene.add(o); return o; };
   // The play mat's bound edge, and a soft dark shadow round it on the tiles.
-  {
+  if (rug) {
     const R = DECOR.rug, bw = R.width * u, g = new THREE.Group(), m = toon(R.color);
     const x0 = R.x0 * u, x1 = R.x1 * u, z0 = R.z0 * u, z1 = R.z1 * u;
     for (const [x, z, w, d] of [[(x0 + x1) / 2, z0, x1 - x0 + bw, bw], [(x0 + x1) / 2, z1, x1 - x0 + bw, bw], [x0, (z0 + z1) / 2, bw, z1 - z0], [x1, (z0 + z1) / 2, bw, z1 - z0]]) {
@@ -104,7 +104,7 @@ export function decorateRoom({ room, scene, half }) {
     x.fillStyle = '#2f5d62'; x.fillRect(0, 0, w, h);
     for (let i = 0; i < 5; i++) { x.fillStyle = i % 2 ? '#f2e3c6' : '#e9a65a'; x.beginPath(); x.arc(110 + i * 125, h * 0.45, 40 + (i % 2) * 18, 0, Math.PI * 2); x.fill(); }
     x.fillStyle = '#f2e3c6'; x.textAlign = 'center'; x.font = 'bold 56px sans-serif'; x.fillText('PHASES', w / 2, h * 0.85);
-  }), 0xd9c4a0), 18, 22, 34.75, Math.PI);
+  }), 0xd9c4a0), 18, 22, 34.75 + ext / u, Math.PI);
   {
     const clk = new THREE.Group();
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 0.7, 48), toon(0xb5452f)); rim.rotation.x = Math.PI / 2; rim.castShadow = true; clk.add(rim);
@@ -198,7 +198,7 @@ export function decorateRoom({ room, scene, half }) {
     update(dt, camera, renderer) {
       t += dt; dustM.uniforms.uT.value = t;
       if (renderer) dustM.uniforms.uPx.value = 900 * renderer.getPixelRatio() * (renderer.domElement.height / renderer.getPixelRatio()) / 720;
-      const p = camera.position, inside = Math.abs(p.x) < W + 2 && Math.abs(p.z) < W + 2 && p.y < 41 * u;
+      const p = camera.position, inside = Math.abs(p.x) < W + 2 && p.z > -W - 2 && p.z < W + ext + 2 && p.y < 41 * u;
       fog.near = inside ? H.near * u : 1e7; fog.far = inside ? H.far * u : 1e7 + 1;
       const d = new Date(), hr = (d.getHours() % 12) + d.getMinutes() / 60, mn = d.getMinutes() + d.getSeconds() / 60, sc = d.getSeconds() + d.getMilliseconds() / 1000;
       const [h, m, s] = clock.userData.hands;

@@ -207,7 +207,7 @@ export class Enemy {
     // (Not inside the furniture: o.free(x, z), if given; another way round if it is.)
     const p = this.c.root.position, at = () => {
       const a = this.ctl.facing + rand(-0.8, 0.8) + (k > 8 ? rand(-Math.PI, Math.PI) : 0), d = rand(5, 9);
-      return [THREE.MathUtils.clamp(p.x + Math.sin(a) * d, -this.o.bounds, this.o.bounds), THREE.MathUtils.clamp(p.z + Math.cos(a) * d, -this.o.bounds, this.o.bounds)];
+      const b = this.ctl.box; return [THREE.MathUtils.clamp(p.x + Math.sin(a) * d, b.x0, b.x1), THREE.MathUtils.clamp(p.z + Math.cos(a) * d, b.z0, b.z1)];
     };
     let k = 0, [x, z] = at();
     while (this.o.free && !this.o.free(x, z) && ++k < 30) [x, z] = at();

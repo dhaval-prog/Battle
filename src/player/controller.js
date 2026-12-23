@@ -225,12 +225,14 @@ const _ga = { from: new THREE.Vector3(), dir: new THREE.Vector3(), d: new THREE.
 const _cs = new THREE.Vector3(), _cs2 = new THREE.Vector3(), _cs3 = new THREE.Vector3(), _cs4 = new THREE.Vector3(), _cs5 = new THREE.Vector3();
 
 export class PlayerController {
-  // bounds: how far from the middle you can go, either way along x and z. roof: the highest the feet go (under
+  // bounds: how far from the middle you can go, either way along x and z (a number), or a box { x0, x1, z0, z1 }
+  // (the room is longer than it is wide). roof: the highest the feet go (under
   // a ceiling). skyTop: falling from above this height the bounds open out
   // (SKY.funnel metres a metre higher), so a jump from the plane well off to the side slides in as it comes down.
   constructor(character, { bounds = 190, roof = Infinity, skyTop = Infinity, skyK = 1, glideK = skyK } = {}) {
     this.c = character;
     this.bounds = bounds;
+    this.box = typeof bounds === 'number' ? { x0: -bounds, x1: bounds, z0: -bounds, z1: bounds } : bounds;
     this.roof = roof;
     this.skyTop = skyTop;
     this.skyK = skyK; // the fall's speeds (SKY) times this: slower in a small room, so the fall is seen
@@ -344,9 +346,9 @@ export class PlayerController {
     // Rolled into the turn (and a little into a quick turn of the camera).
     c.leanTarget = THREE.MathUtils.clamp(-s.bank * 0.75 - wrap(this.facing - before) / Math.max(dt, 1e-3) * 0.12, -0.9, 0.9);
     root.rotation.y = this.facing;
-    const r = this.bounds + Math.max(0, root.position.y - this.skyTop) * SKY.funnel;
-    root.position.x = THREE.MathUtils.clamp(root.position.x + v.x * dt, -r, r);
-    root.position.z = THREE.MathUtils.clamp(root.position.z + v.z * dt, -r, r);
+    const r = Math.max(0, root.position.y - this.skyTop) * SKY.funnel, b = this.box;
+    root.position.x = THREE.MathUtils.clamp(root.position.x + v.x * dt, b.x0 - r, b.x1 + r);
+    root.position.z = THREE.MathUtils.clamp(root.position.z + v.z * dt, b.z0 - r, b.z1 + r);
     root.position.y += v.y * dt;
     const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y + 0.5) : 0;
     const h = root.position.y - floor;
@@ -458,8 +460,8 @@ export class PlayerController {
     let step = (along - d.done) * d.dist;
     d.done = along;
     if (stick && d.carry) step = Math.max(step, d.carry * ROLL_RUN.k * dt); // (going on: the speed kept)
-    root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(d.way) * step, -this.bounds, this.bounds);
-    root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(d.way) * step, -this.bounds, this.bounds);
+    root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(d.way) * step, this.box.x0, this.box.x1);
+    root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(d.way) * step, this.box.z0, this.box.z1);
     this.solids?.push(root.position, true, true);
     if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3 + (d.below ?? 0));
     if (d.below) root.position.y -= d.below * (1 - smooth01(d.t / MANTLE_ROLL.rise)); // (rolling up onto the top from below its edge)
@@ -534,8 +536,8 @@ export class PlayerController {
     root.position.y = Math.max(floor, root.position.y + v.y * dt);
     const go = s.wantJump || this._rollOut();
     const sp = SKY.rollSpeed * (s.len ? (go ? 1 : THREE.MathUtils.clamp((s.len + 0.2 - s.t) / 0.5, 0.3, 1)) : 0);
-    root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, -this.bounds, this.bounds);
-    root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, -this.bounds, this.bounds);
+    root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * sp * dt, this.box.x0, this.box.x1);
+    root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * sp * dt, this.box.z0, this.box.z1);
     this.solids?.push(root.position, true, true);
     root.rotation.y = this.facing;
     if (root.position.y > floor + 0.05 || (s.t < s.len && !(s.t >= (s.free ?? s.len) && go))) return;
@@ -1760,8 +1762,8 @@ export class PlayerController {
       this._stairK = THREE.MathUtils.damp(this._stairK ?? 1, this.grounded && this._stairOn ? STAIR_PACE[this._stairOn] : 1, STAIR_PACE.ease, dt);
       speed *= this._stairK;
       const x0 = root.position.x, z0 = root.position.z;
-      root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, -this.bounds, this.bounds);
-      root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, -this.bounds, this.bounds);
+      root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, this.box.x0, this.box.x1);
+      root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, this.box.z0, this.box.z1);
       this.solids?.push(root.position, this.crouched, true);
       // How much of the move a wall let through (eased): pushing into it, the legs don't run on the spot.
       const free = speed * dt > 1e-5 ? Math.hypot(root.position.x - x0, root.position.z - z0) / (speed * dt) : 1;
@@ -2395,8 +2397,8 @@ export class PlayerController {
     // Crawl only once lined up with the way you go (pivot first).
     if (crawl && Math.abs(dd) < 0.5) {
       const v = crawl * PRONE.crawl * (this.healing ? 0.5 : 1) * dt;
-      root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * v, -this.bounds, this.bounds);
-      root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * v, -this.bounds, this.bounds);
+      root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(this.facing) * v, this.box.x0, this.box.x1);
+      root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(this.facing) * v, this.box.z0, this.box.z1);
       this.solids?.push(root.position, true, true);
     } else crawl = 0;
     return { crawl, turn: !crawl && Math.abs(dd) > 0.02 ? Math.sign(dd) : 0 };

@@ -1,0 +1,424 @@
+// The town in the middle of the room (the diorama blueprint, at its labelled sizes, 1 mm = 0.1 game m): seven
+// buildings on a concrete pad, a pedestrian bridge, a wing's outside stairs and deck, a walled courtyard, a
+// propane tank, street lamps and shipping containers in among them. The forest grows round its south and east
+// edges (world/roomForest.js keeps clear of it: TOWN.keepOut).
+//
+//  - Every building can be walked into: doors on the ground floor, open windows on every floor (shot and seen
+//    through), concrete floors, and stairs up through each floor to a flat roof with a parapet (a sniper's roof:
+//    BLDG 4, 20 m, is the town's high point). The gas station is a canopy on four posts over two pump islands and
+//    a kiosk; the garage one tall floor with a wide door.
+//  - BLDG 4 and the middle-left wing are joined by the bridge at 7 m: their second floors are at that height,
+//    and the wing has a deck off its side at 7 m with two flights of stairs down.
+//  - All of it is plain boxes, made here (no model files), merged into a few meshes for each building, and
+//    solid (world/solids.js: walls, floors, steps), so the soldiers' walkable grid and the multiplayer server's
+//    map (tools/export-map.cjs) have it too.
+//
+// Everything is placed from the layout's own numbers (mm on the plan from the pad's north-west corner, +x to the
+// east, +z to the south, the room's front): TOWN below. buildTown({ scene, solids }) -> { root, boxes (Box3s on
+// the floor, for roomFree), loot ([x, z, y, yaw] spots inside), keepOut (for the forest) }.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildContainer, CONTAINER } from './container.js';
+
+// The pad's north-west corner in the room (game m): its west edge just clear of the left sofa, its north edge in
+// front of the back sofa; 79.1 x 67.6 m. A plan mm is 0.1 m.
+const O = { x: -33.5, z: -27 };
+export const at = (x, z) => [O.x + x / 10, O.z + z / 10];
+const mm = (v) => v / 10;
+
+// The buildings: plan centre (mm), footprint W x D (mm), height (m, roof parapet included), the floors' levels
+// (m above the ground), its colour, the doors on the ground floor (side: n s e w, where along it from the
+// building's middle, m) and which inside wall the stairs run along.
+export const BUILDINGS = [
+  { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: 20, levels: [0, 7, 11.5, 16], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5] },
+  { name: 'Gas station', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, kind: 'canopy', color: 0xe2c880 },
+  { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: 7.5, levels: [0], color: 0x767e8c, doors: [['w', 2]], bay: ['s', 0, 6.5, 4.4] },
+  { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: 11, levels: [0, 7], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2] },
+  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: 12, levels: [0, 6], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w' },
+  { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: 12, levels: [0, 6], color: 0x96a492, doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
+  { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: 14, levels: [0, 4.7, 9.4], color: 0xa66250, doors: [['n', -2], ['w', 1]], stairs: 'e', ribbed: 0.4 },
+];
+// The courtyard (low walls, 3 m, open in the middle of each side), the propane tank (Ø 3.5 m, 11.5 m tall).
+export const COURTYARD = { x: 590.9, z: 393.4, w: 140, d: 110, h: 3, t: 0.5, arm: [4.5, 3.5] };
+export const TANK = { x: 758.7, z: 84.7, r: 1.75, h: 11.5 };
+// The bridge: from BLDG 4's south face to the wing's north face (plan mm), 4 m wide, its deck at 7 m.
+export const BRIDGE = { a: [157.1, 136.1], b: [85, 199.6], w: 4, y: 7 };
+// The wing's deck off its east side at 7 m (plan mm, x0 z0 x1 z1), a flight down to the north along its east
+// end and one down to the south from its west end.
+export const DECK = { rect: [105, 274.9, 175, 317.3], y: 7, flights: [{ rect: [175, 238, 196, 317.3], down: 'n' }, { rect: [106.4, 317.3, 129.3, 375], down: 's' }] };
+// The street lamps (plan mm; 6 m posts: their height wasn't given).
+export const LAMPS = [[112.1, 153.5], [542.8, 162.6], [499.3, 380.3], [30.8, 546.3], [432.8, 552.1], [133.9, 580.7]];
+export const LAMP_H = 6;
+// The shipping containers (plan mm, their length 60 mm a 20-foot one, 122 a 40-foot one, turned `rot` degrees
+// from lying along +x, clockwise seen from above), and their colours.
+export const CONTAINERS = [
+  [348.1, 115.7, 60, 70, 0xb04030], [91.2, 147.5, 60, 0, 0x345c96], [701.7, 157.4, 122, 0, 0x8a8f92], [678.5, 206.7, 60, 30, 0xb04030],
+  [235.3, 256.6, 60, 85, 0xd67c30], [460.3, 311.5, 60, 70, 0x427c48], [703.1, 317.3, 60, 90, 0x8a8f92], [252.4, 357.1, 60, -50, 0x345c96],
+  [344.6, 394, 122, 30, 0x345c96], [76.6, 458.1, 60, 90, 0x783440], [422.5, 483.3, 60, -50, 0xd67c30], [501.5, 498.2, 122, 65, 0x8a8f92],
+  [611.5, 515.4, 60, -30, 0xd67c30], [167.1, 607, 60, 0, 0xd67c30], [250.7, 597.9, 60, -40, 0xd67c30], [404.2, 601.3, 122, 22, 0x783440],
+  [283.9, 647.1, 60, 0, 0x345c96], [373.3, 649.4, 60, 0, 0x345c96],
+];
+// The pad: concrete under the buildings, its south band and its east strip left to the forest (plan mm).
+export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 546], [0, 546]];
+const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 1.4, LANDING = 1.2;
+
+// Where the forest must not grow: each building, the courtyard, the tank, the bridge and the deck with its
+// stairs, grown by 2 m ([x0, z0, x1, z1] game m; the bridge as a strip [ax, az, bx, bz, half width]).
+export function keepOut(m = 2) {
+  const r = (x, z, w, d) => { const [cx, cz] = at(x, z); return [cx - mm(w) / 2 - m, cz - mm(d) / 2 - m, cx + mm(w) / 2 + m, cz + mm(d) / 2 + m]; };
+  const rect = ([x0, z0, x1, z1]) => { const [a, b] = at(x0, z0), [c, d] = at(x1, z1); return [a - m, b - m, c + m, d + m]; };
+  return {
+    rects: [...BUILDINGS.map((b) => r(b.x, b.z, b.w, b.d)), r(COURTYARD.x, COURTYARD.z, COURTYARD.w, COURTYARD.d), r(TANK.x, TANK.z, TANK.r * 20, TANK.r * 20),
+      rect(DECK.rect), ...DECK.flights.map((f) => rect(f.rect))],
+    strips: [[...at(...BRIDGE.a), ...at(...BRIDGE.b), BRIDGE.w / 2 + m]],
+  };
+}
+export function inKeepOut(x, z, k = keepOut()) {
+  if (k.rects.some(([x0, z0, x1, z1]) => x > x0 && x < x1 && z > z0 && z < z1)) return true;
+  return k.strips.some(([ax, az, bx, bz, r]) => {
+    const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+    return Math.hypot(x - ax - dx * t, z - az - dz * t) < r;
+  });
+}
+// On the pad (its concrete)?
+export function onPad(x, z) {
+  const px = (x - O.x) * 10, pz = (z - O.z) * 10;
+  let ins = false;
+  for (let i = 0, j = PAD.length - 1; i < PAD.length; j = i++) {
+    const [xi, zi] = PAD[i], [xj, zj] = PAD[j];
+    if ((zi > pz) !== (zj > pz) && px < ((xj - xi) * (pz - zi)) / (zj - zi) + xi) ins = !ins;
+  }
+  return ins;
+}
+
+// ---- textures: painted once, small, tiling (world-space UVs: 2 m a repeat) ----
+function canvasTex(w, h, paint, srgb = true) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+let rnd = 1;
+const R = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+let MATS = null;
+function materials() {
+  if (MATS) return MATS;
+  rnd = 11;
+  // Painted render: pale with soft blotches and a few cracks (tinted by each building's colour).
+  const plaster = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#e8e4dc'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(${R() < 0.5 ? '255,255,255' : '90,80,70'},${0.03 + R() * 0.05})`; const r = 6 + R() * 28; g.beginPath(); g.arc(R() * w, R() * h, r, 0, 7); g.fill(); }
+    g.strokeStyle = 'rgba(70,60,50,0.25)'; g.lineWidth = 1;
+    for (let i = 0; i < 4; i++) { let x = R() * w, y = R() * h; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 5; k++) { x += (R() - 0.5) * 30; y += R() * 18; g.lineTo(x, y); } g.stroke(); }
+    g.fillStyle = 'rgba(60,50,40,0.18)'; g.fillRect(0, h - 10, w, 10); // (a band of grime at the foot of each 2 m)
+  });
+  // Concrete: slabs with joints, stains and oil spots (the pad and the floors).
+  const concrete = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#b9b6ae'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 160; i++) { g.fillStyle = `rgba(${R() < 0.5 ? '255,255,255' : '60,55,50'},${0.03 + R() * 0.06})`; g.fillRect(R() * w, R() * h, 2 + R() * 10, 2 + R() * 10); }
+    for (let i = 0; i < 3; i++) { g.fillStyle = 'rgba(40,35,30,0.12)'; g.beginPath(); g.ellipse(R() * w, R() * h, 10 + R() * 20, 6 + R() * 12, R() * 3, 0, 7); g.fill(); }
+    g.fillStyle = 'rgba(70,66,60,0.55)'; g.fillRect(0, 0, w, 2); g.fillRect(0, 0, 2, h);
+  });
+  // Ribbed steel (the garage's walls, BLDG 1's annex roof, the canopy's fascia).
+  const ribs = canvasTex(128, 128, (g, w, h) => {
+    g.fillStyle = '#d4d6d6'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 8; i++) { g.fillStyle = '#eef0f0'; g.fillRect(i * 16 + 2, 0, 5, h); g.fillStyle = '#a4a8a8'; g.fillRect(i * 16 + 10, 0, 4, h); }
+  });
+  const std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, ...o });
+  MATS = {
+    plaster, concrete, ribs,
+    floor: std({ map: concrete, color: 0xd8d2c6 }),
+    pad: std({ map: concrete, color: 0xf0ece2 }),
+    roof: std({ map: concrete, color: 0x8f8c86 }),
+    trim: std({ color: 0x4a4540 }),
+    steel: std({ map: ribs, color: 0xb8bcbe, roughness: 0.6, metalness: 0.3 }),
+    stairs: std({ map: concrete, color: 0x9c968c }),
+    wood: std({ color: 0x7a5534, roughness: 0.85 }),
+    rail: std({ color: 0x2f3436, roughness: 0.5, metalness: 0.4 }),
+    tank: std({ color: 0xeeeee8, roughness: 0.45, metalness: 0.2 }),
+    pump: std({ color: 0xc8402e, roughness: 0.6 }),
+    glow: new THREE.MeshBasicMaterial({ color: 0xffe6a8 }),
+    walls: new Map(), // (one for each building's colour)
+  };
+  return MATS;
+}
+const wallMat = (color, ribbed = false) => {
+  const M = materials(), key = color + (ribbed ? 'r' : '');
+  if (!M.walls.has(key)) M.walls.set(key, new THREE.MeshStandardMaterial({ map: ribbed ? M.ribs : M.plaster, color, roughness: ribbed ? 0.6 : 0.92, metalness: ribbed ? 0.3 : 0 }));
+  return M.walls.get(key);
+};
+
+// ---- boxes, collected by material and merged ----
+// A box's UVs from where its faces are (2 m a repeat, so a texture runs on across boxes of any size).
+function boxGeo(x0, y0, z0, x1, y1, z1, tile = 2) {
+  const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+  g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i));
+    const u = ay > 0.5 ? p.getX(i) : ax > 0.5 ? p.getZ(i) : p.getX(i), v = ay > 0.5 ? p.getZ(i) : p.getY(i);
+    uv.setXY(i, u / tile, v / tile);
+  }
+  return g;
+}
+class Kit {
+  constructor() { this.sets = new Map(); }
+  box(mat, x0, y0, z0, x1, y1, z1, ghost = false) {
+    if (x1 - x0 < 1e-3 || y1 - y0 < 1e-3 || z1 - z0 < 1e-3) return;
+    const k = mat.uuid + (ghost ? 'g' : '');
+    if (!this.sets.has(k)) this.sets.set(k, { mat, ghost, geos: [] });
+    this.sets.get(k).geos.push(boxGeo(x0, y0, z0, x1, y1, z1));
+  }
+  geo(mat, g, ghost = false) {
+    const k = mat.uuid + (ghost ? 'g' : '');
+    if (!this.sets.has(k)) this.sets.set(k, { mat, ghost, geos: [] });
+    this.sets.get(k).geos.push(g.index ? g.toNonIndexed() : g);
+  }
+  build(group, name) {
+    for (const { mat, ghost, geos } of this.sets.values()) {
+      const merged = mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g)), false);
+      const m = new THREE.Mesh(merged, mat);
+      m.name = name; m.castShadow = m.receiveShadow = true;
+      if (ghost) m.userData.ghost = true;
+      group.add(m);
+    }
+  }
+}
+
+// A wall from (u0..u1) along its face, (y0..y1) up, with rectangular holes [u0, u1, v0, v1]: the solid parts as
+// boxes (cut into columns at the holes' edges). put(ua, ub, va, vb) adds one.
+function holedWall(u0, u1, y0, y1, holes, put) {
+  const cuts = [...new Set([u0, u1, ...holes.flatMap((h) => [h[0], h[1]]).filter((u) => u > u0 && u < u1)])].sort((a, b) => a - b);
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const a = cuts[i], b = cuts[i + 1], mid = (a + b) / 2;
+    const open = holes.filter((h) => h[0] < mid && h[1] > mid).map((h) => [Math.max(y0, h[2]), Math.min(y1, h[3])]).sort((p, q) => p[0] - q[0]);
+    let y = y0;
+    for (const [v0, v1] of open) { if (v0 > y) put(a, b, y, v0); y = Math.max(y, v1); }
+    if (y < y1) put(a, b, y, y1);
+  }
+}
+// A slab (x0..x1, z0..z1) at top y, thickness t, with rectangular holes [x0, z0, x1, z1].
+function holedSlab(kit, mat, x0, z0, x1, z1, y, t, holes) {
+  const xs = [...new Set([x0, x1, ...holes.flatMap((h) => [h[0], h[2]]).filter((v) => v > x0 && v < x1)])].sort((a, b) => a - b);
+  for (let i = 0; i < xs.length - 1; i++) {
+    const a = xs[i], b = xs[i + 1], mid = (a + b) / 2;
+    const open = holes.filter((h) => h[0] < mid && h[2] > mid).map((h) => [Math.max(z0, h[1]), Math.min(z1, h[3])]).sort((p, q) => p[0] - q[0]);
+    let z = z0;
+    for (const [v0, v1] of open) { if (v0 > z) kit.box(mat, a, y - t, z, b, y, v0); z = Math.max(z, v1); }
+    if (z < z1) kit.box(mat, a, y - t, z, b, y, z1);
+  }
+}
+
+// One building, in its own space (its middle on the ground at 0): returns { group, loot }.
+function building(b) {
+  const M = materials(), kit = new Kit(), W = mm(b.w), D = mm(b.d), hx = W / 2, hz = D / 2, T = WALL;
+  const wall = wallMat(b.color), loot = [];
+  const top = b.h - PARAPET; // the roof's top (the parapet round it up to b.h)
+  const levels = b.levels ?? [0], nf = levels.length;
+  // The stairs: alternate between two columns along the stair wall, each flight running the other way, so each
+  // one starts where the last came up (and nobody climbs under the next). Holes in each slab over the flight
+  // that comes up through it.
+  const side = b.stairs ?? 'w', sx = side === 'w' ? -1 : 1, colX = (c) => { const a = sx * (hx - T) - sx * c * FLIGHT_W, o = a - sx * FLIGHT_W; return [Math.min(a, o), Math.max(a, o)]; };
+  const zA = -hz + T + LANDING, zB = hz - T - LANDING, holes = new Map(); // (level index -> slab holes)
+  const flights = [];
+  const ups = b.kind === 'canopy' ? [] : [...levels.slice(1), ...(nf > 1 ? [top] : [])]; // (up to each floor, and the roof)
+  let from = 0;
+  ups.forEach((to, i) => {
+    const rise = to - from, n = Math.ceil(rise / STEP_RISE), r = rise / n, tread = Math.min(0.34, (zB - zA) / n), run = tread * n;
+    const [x0, x1] = colX(i % 2), north = i % 2 === 0; // (the first flight goes south, the next north, ...)
+    const s0 = north ? zA : zB - 0; // where it starts (at the bottom)
+    for (let k = 0; k < n; k++) {
+      const za = north ? s0 + k * tread : s0 - (k + 1) * tread, zb = za + tread;
+      kit.box(M.stairs, x0, from, za, x1, from + (k + 1) * r, zb);
+    }
+    const z0 = north ? s0 : s0 - run, z1 = north ? s0 + run : s0;
+    flights.push({ i: i + 1, hole: [x0, z0, x1, z1], col: i % 2, arrive: north ? 1 : 0, y: to, from: from, walk: [(x0 + x1) / 2, north ? s0 - LANDING / 2 : s0 + LANDING / 2, north ? s0 + run + LANDING / 2 : s0 - run - LANDING / 2] });
+    from = to;
+  });
+  for (const f of flights) (holes.get(f.i) ?? holes.set(f.i, []).get(f.i)).push(f.hole);
+  // Floors: the ground floor's (a step up), each level's slab and the roof's.
+  if (b.kind !== 'canopy') {
+    kit.box(M.floor, -hx, 0, -hz, hx, 0.15, hz);
+    levels.forEach((y, i) => { if (i > 0) holedSlab(kit, M.floor, -hx + T, -hz + T, hx - T, hz - T, y, SLAB, holes.get(i) ?? []); });
+    // The roof: concrete, its east part ribbed steel on BLDG 1 (the annex), the hatch over the last flight.
+    const roofHoles = holes.get(nf) ?? [];
+    if (b.ribbed) {
+      const xr = hx - W * b.ribbed;
+      holedSlab(kit, M.roof, -hx + T, -hz + T, xr, hz - T, top, 0.4, roofHoles.filter((h) => h[0] < xr));
+      holedSlab(kit, wallMat(0x8d9294, true), xr, -hz + T, hx - T, hz - T, top, 0.4, roofHoles.filter((h) => h[0] >= xr));
+    } else holedSlab(kit, M.roof, -hx + T, -hz + T, hx - T, hz - T, top, 0.4, roofHoles);
+    // A rail round each opening (1 m, solid): along its open long sides and across the end the flight doesn't
+    // come up at (the wall side of the column by the wall has the wall).
+    for (const { hole: [x0, z0, x1, z1], col, arrive, y } of flights) {
+      const wallSide = sx < 0 ? x0 : x1, inner = sx < 0 ? x1 : x0, rh = 1.0, t2 = 0.06;
+      kit.box(M.rail, inner - t2, y, z0, inner + t2, y + rh, z1);
+      if (col === 1) kit.box(M.rail, wallSide - t2, y, z0, wallSide + t2, y + rh, z1);
+      const ze = arrive ? z0 : z1; // (the far end from where it arrives)
+      kit.box(M.rail, x0, y, ze - t2, x1, y + rh, ze + t2);
+    }
+  }
+  // The walls, floor by floor: windows on every floor (1.4 m square, 1 m off the floor, about every 3.5 m),
+  // doors on the ground floor, the bridge's and deck's doors at 7 m. Each face from end to end: the north and
+  // south faces run the whole width, the east and west between them.
+  const faces = { n: { len: W, at: (u0, u1, y0, y1) => [u0, y0, -hz, u1, y1, -hz + T] }, s: { len: W, at: (u0, u1, y0, y1) => [u0, y0, hz - T, u1, y1, hz] },
+    w: { len: D - 2 * T, at: (u0, u1, y0, y1) => [-hx, y0, u0, -hx + T, y1, u1] }, e: { len: D - 2 * T, at: (u0, u1, y0, y1) => [hx - T, y0, u0, hx, y1, u1] } };
+  const mat = b.name === 'Garage' ? wallMat(b.color, true) : wall;
+  if (b.kind !== 'canopy') for (const [f, F] of Object.entries(faces)) {
+    const hl = F.len / 2, holes = [];
+    const doorAt = (u, y, w = 1.6, h = 2.6) => holes.push([u - w / 2, u + w / 2, y + 0.15, y + h]);
+    for (const [s, u] of b.doors ?? []) if (s === f) doorAt(u, 0);
+    if (b.bridgeDoor?.[0] === f) doorAt(b.bridgeDoor[1], BRIDGE.y, 2.4);
+    if (b.deckDoor?.[0] === f) doorAt(b.deckDoor[1], 7, 2.0);
+    if (b.bay?.[0] === f) holes.push([b.bay[1] - b.bay[2] / 2, b.bay[1] + b.bay[2] / 2, 0.15, b.bay[3]]);
+    const nwin = Math.max(1, Math.floor((F.len - 2) / 3.5));
+    for (let i = 0; i < levels.length; i++) {
+      const y = levels[i] + (i === 0 ? 0.15 : 0), y1 = i + 1 < levels.length ? levels[i + 1] : top;
+      if (y1 - y < 3) continue;
+      for (let k = 0; k < nwin; k++) {
+        const u = -hl + (k + 0.5) * (F.len / nwin), w0 = u - 0.7, w1 = u + 0.7;
+        if (holes.some((h) => h[0] < w1 + 0.4 && h[1] > w0 - 0.4 && h[2] < y + 2.4 && h[3] > y + 1)) continue; // (not into a door)
+        if (b.name === 'Garage' && i === 0) { holes.push([w0, w1, y1 - 2, y1 - 0.8]); continue; } // (high windows in the garage)
+        holes.push([w0, w1, y + 1, y + 2.4]);
+      }
+    }
+    holedWall(-hl, hl, 0, b.h, holes, (u0, u1, y0, y1) => kit.box(y0 >= top - 0.01 ? wall : mat, ...F.at(u0, u1, y0, y1)));
+    // Sills under the windows and a dark band at each floor's level (the slab's edge), seen only.
+    for (const h of holes) if (h[2] > 0.5 && h[3] - h[2] < 2) { const [x0, , z0, x1, , z1] = F.at(h[0] - 0.1, h[1] + 0.1, 0, 0); const o = 0.12; kit.box(M.trim, x0 - (f === 'w' ? o : 0), h[2] - 0.12, z0 - (f === 'n' ? o : 0), x1 + (f === 'e' ? o : 0), h[2], z1 + (f === 's' ? o : 0), true); }
+  }
+  // The parapet's coping, and a band at each upper floor (seen only).
+  if (b.kind !== 'canopy') {
+    const o = 0.08;
+    kit.box(M.trim, -hx - o, b.h, -hz - o, hx + o, b.h + 0.12, -hz + T + o, true); kit.box(M.trim, -hx - o, b.h, hz - T - o, hx + o, b.h + 0.12, hz + o, true);
+    kit.box(M.trim, -hx - o, b.h, -hz, -hx + T + o, b.h + 0.12, hz, true); kit.box(M.trim, hx - T - o, b.h, -hz, hx + o, b.h + 0.12, hz, true);
+  }
+  // The garage's roller door, half up (its slats over the top of the bay).
+  if (b.bay) { const [, u, w, h] = b.bay; kit.box(M.steel, u - w / 2, h - 1.2, hz - 0.2, u + w / 2, h, hz - 0.05, true); }
+  // The gas station: the canopy on four posts, two pump islands, the kiosk at the back (a room with a door).
+  if (b.kind === 'canopy') {
+    kit.box(M.roof, -hx, b.h - 0.9, -hz, hx, b.h - 0.1, hz);
+    for (const [a0, c0, a1, c1] of [[-hx, -hz, hx, -hz + 0.1], [-hx, hz - 0.1, hx, hz], [-hx, -hz, -hx + 0.1, hz], [hx - 0.1, -hz, hx, hz]]) kit.box(M.steel, a0 - 0.05, b.h - 1.0, c0 - 0.05, a1 + 0.05, b.h, c1 + 0.05); // (the fascia round its edge)
+    for (const px of [-hx + 1.5, hx - 1.5]) for (const pz of [-hz + 1.5, hz - 1.5]) kit.box(M.trim, px - 0.3, 0, pz - 0.3, px + 0.3, b.h - 0.9, pz + 0.3);
+    kit.box(M.floor, -hx, 0, -hz, hx, 0.12, hz);
+    for (const px of [-2.5, 2.5]) { kit.box(M.floor, px - 0.9, 0.12, -0.5, px + 0.9, 0.35, 3.5); for (const pz of [0.4, 2.6]) kit.box(M.pump, px - 0.4, 0.35, pz - 0.3, px + 0.4, 2.0, pz + 0.3); }
+    const kx = 3, k0 = -hz + 0.5, k1 = -hz + 4.5, kh = 3.6, kw = wallMat(0xf2efe6);
+    const kf = { n: [[-kx, kx], k0, 'z'], s: [[-kx, kx], k1, 'z'] };
+    for (const [f, [[u0, u1], zz]] of Object.entries(kf)) holedWall(u0, u1, 0.12, kh, f === 's' ? [[-0.8, 0.8, 0.12, 2.5], [1.2, 2.6, 1, 2.2], [-2.6, -1.2, 1, 2.2]] : [], (a, c, y0, y1) => kit.box(kw, a, y0, zz - 0.15, c, y1, zz + 0.15));
+    for (const xx of [-kx, kx]) kit.box(kw, xx - 0.15, 0.12, k0, xx + 0.15, kh, k1);
+    kit.box(M.roof, -kx - 0.3, kh, k0 - 0.3, kx + 0.3, kh + 0.3, k1 + 0.3);
+    loot.push([0, (k0 + k1) / 2, 0.12, 0]);
+  }
+  // Loot: one spot on each floor, by the wall away from the stairs, and one on the roof.
+  if (b.kind !== 'canopy') {
+    levels.forEach((y, i) => loot.push([-sx * (hx - T - 1.2), (i % 2 ? -1 : 1) * (hz - T - 1.2), y + (i === 0 ? 0.15 : 0), 0]));
+    if (nf > 1) loot.push([0, 0, top, 0]);
+  }
+  const group = new THREE.Group();
+  group.name = 'town_' + b.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  kit.build(group, group.name);
+  return { group, loot, flights };
+}
+
+// The bridge: a deck with rails each side, on two beams; between a and b (game m, x z), at y.
+function bridge(M) {
+  const [ax, az] = at(...BRIDGE.a), [bx, bz] = at(...BRIDGE.b), L = Math.hypot(bx - ax, bz - az) + 0.8, hw = BRIDGE.w / 2, y = BRIDGE.y;
+  const g = new THREE.Group(), k = new Kit();
+  k.box(M.wood, -hw, y - 0.3, -L / 2, hw, y, L / 2);
+  k.box(M.rail, -hw, y - 0.9, -L / 2, -hw + 0.3, y - 0.3, L / 2); k.box(M.rail, hw - 0.3, y - 0.9, -L / 2, hw, y - 0.3, L / 2);
+  for (const s of [-1, 1]) {
+    k.box(M.rail, s * hw - 0.08, y, -L / 2 + 0.4, s * hw + 0.08, y + 1.1, L / 2 - 0.4); // (the rail: a solid low wall of bars, read as one)
+    for (let z = -L / 2 + 0.6; z < L / 2 - 0.4; z += 1.6) k.box(M.rail, s * hw - 0.1, y, z - 0.1, s * hw + 0.1, y + 1.2, z + 0.1, true);
+  }
+  k.build(g, 'town_bridge');
+  g.position.set((ax + bx) / 2, 0, (az + bz) / 2); g.rotation.y = Math.atan2(bx - ax, bz - az);
+  return g;
+}
+
+// A flight of stairs in a rect (game m, x0 z0 x1 z1), from the ground up to y, going down towards `down`.
+function flight(kit, M, [x0, z0, x1, z1], y, down) {
+  const along = down === 'n' || down === 's', len = along ? z1 - z0 : x1 - x0, n = Math.ceil(y / 0.35), r = y / n, tread = len / n;
+  for (let k = 0; k < n; k++) {
+    const h = (n - k) * r, a = k * tread, b2 = a + tread; // (k = 0: the top step, at the deck)
+    if (down === 's') kit.box(M.stairs, x0, 0, z0 + a, x1, h, z0 + b2);
+    else if (down === 'n') kit.box(M.stairs, x0, 0, z1 - b2, x1, h, z1 - a);
+  }
+  // Its rails (the open sides).
+  for (const xx of [x0, x1]) kit.box(M.rail, xx - 0.05, 0, z0, xx + 0.05, 0.1, z1, true);
+}
+
+export function buildTown({ scene, solids }) {
+  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [];
+  root.name = 'town';
+  // The pad: a thin slab of concrete (its top 6 cm up: stepped onto).
+  {
+    const shape = new THREE.Shape(PAD.map(([x, z]) => new THREE.Vector2(...at(x, z))));
+    const g = new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false });
+    g.rotateX(Math.PI / 2); g.translate(0, 0.06, 0); // (the shape's y is the world's z)
+    const p = g.attributes.position, uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 4, p.getZ(i) / 4); // (4 m slabs)
+    const pad = new THREE.Mesh(g, M.pad); pad.name = 'town_pad'; pad.receiveShadow = true;
+    root.add(pad);
+  }
+  for (const b of BUILDINGS) {
+    const { group, loot: l, flights } = building(b), [x, z] = at(b.x, b.z);
+    for (const f of flights) stairs.push({ name: b.name, x: x + f.walk[0], z0: z + f.walk[1], z1: z + f.walk[2], y0: f.from + 0.06, y1: f.y + 0.06 });
+    group.position.set(x, 0.06, z);
+    root.add(group);
+    for (const [lx, lz, ly, yaw] of l) loot.push([x + lx, z + lz, ly + 0.06, yaw]);
+    boxes.push(new THREE.Box3(new THREE.Vector3(x - mm(b.w) / 2, 0, z - mm(b.d) / 2), new THREE.Vector3(x + mm(b.w) / 2, b.h, z + mm(b.d) / 2)));
+  }
+  // The courtyard: four L-shaped corners of 3 m walls, open in the middle of each side.
+  {
+    const C = COURTYARD, k = new Kit(), [cx, cz] = at(C.x, C.z), hx = mm(C.w) / 2, hz = mm(C.d) / 2, t = C.t, m = wallMat(0xa05c46);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const x = cx + sx * hx, z = cz + sz * hz;
+      k.box(m, Math.min(x, x - sx * C.arm[0]), 0, Math.min(z, z - sz * t), Math.max(x, x - sx * C.arm[0]), C.h, Math.max(z, z - sz * t));
+      k.box(m, Math.min(x, x - sx * t), 0, Math.min(z, z - sz * C.arm[1]), Math.max(x, x - sx * t), C.h, Math.max(z, z - sz * C.arm[1]));
+    }
+    const g = new THREE.Group(); k.build(g, 'town_courtyard'); root.add(g);
+    boxes.push(new THREE.Box3(new THREE.Vector3(cx - hx, 0, cz - hz), new THREE.Vector3(cx + hx, C.h, cz + hz)));
+    loot.push([cx, cz, 0.06, 0]);
+  }
+  // The propane tank on its saddle.
+  {
+    const [x, z] = at(TANK.x, TANK.z), k = new Kit(), r = TANK.r, base = 1.0;
+    k.box(M.trim, x - r * 0.9, 0, z - r * 0.9, x + r * 0.9, base, z + r * 0.9);
+    const body = new THREE.CapsuleGeometry(r, TANK.h - base - 2 * r, 6, 16); body.translate(x, base + (TANK.h - base) / 2, z);
+    k.geo(M.tank, body);
+    const g = new THREE.Group(); k.build(g, 'town_tank'); root.add(g);
+    boxes.push(new THREE.Box3(new THREE.Vector3(x - r, 0, z - r), new THREE.Vector3(x + r, TANK.h, z + r)));
+  }
+  // The bridge, and the wing's deck with its two flights.
+  {
+    const k = new Kit(), g = new THREE.Group();
+    root.add(bridge(M));
+    const [x0, z0] = at(DECK.rect[0], DECK.rect[1]), [x1, z1] = at(DECK.rect[2], DECK.rect[3]), y = DECK.y;
+    k.box(M.wood, x0 - 0.2, y - 0.3, z0, x1, y, z1);
+    for (const [px, pz] of [[x1 - 0.3, z0 + 0.3], [x1 - 0.3, z1 - 0.3], [(x0 + x1) / 2, z0 + 0.3], [(x0 + x1) / 2, z1 - 0.3]]) k.box(M.rail, px - 0.15, 0, pz - 0.15, px + 0.15, y - 0.3, pz + 0.15);
+    k.box(M.rail, x0, y, z0, x1 - 2.2, y + 1.1, z0 + 0.1); // (its rails: north, south and east sides, open where the flights come up)
+    k.box(M.rail, x0 + 2.4, y, z1 - 0.1, x1, y + 1.1, z1);
+    for (const f of DECK.flights) { const [a, b2] = at(f.rect[0], f.rect[1]), [c, d] = at(f.rect[2], f.rect[3]); flight(k, M, [a, b2, c, d], y, f.down); }
+    k.build(g, 'town_deck'); root.add(g);
+    for (const f of [DECK.rect, ...DECK.flights.map((f) => f.rect)]) { const [a, b2] = at(f[0], f[1]), [c, d] = at(f[2], f[3]); boxes.push(new THREE.Box3(new THREE.Vector3(a, 0, b2), new THREE.Vector3(c, y, d))); }
+  }
+  // The street lamps: a post with an arm and a lamp (the post solid, the rest only seen).
+  {
+    const k = new Kit(), g = new THREE.Group();
+    for (const [lx, lz] of LAMPS) {
+      const [x, z] = at(lx, lz), h = LAMP_H;
+      k.box(M.rail, x - 0.12, 0, z - 0.12, x + 0.12, h, z + 0.12);
+      k.box(M.rail, x - 0.06, h - 0.15, z - 0.06, x + 1.2, h, z + 0.06, true);
+      k.box(M.rail, x + 0.8, h - 0.35, z - 0.25, x + 1.5, h - 0.15, z + 0.25, true);
+      k.box(M.glow, x + 0.85, h - 0.4, z - 0.2, x + 1.45, h - 0.35, z + 0.2, true);
+    }
+    k.build(g, 'town_lamps'); root.add(g);
+  }
+  scene.add(root);
+  root.updateMatrixWorld(true);
+  solids.add(root);
+  // The containers (world/container.js, in their colours: solid themselves).
+  for (const [cx, cz, len, rot, color] of CONTAINERS) {
+    const [x, z] = at(cx, cz), r = (rot * Math.PI) / 180;
+    boxes.push(buildContainer(scene, solids, { ...CONTAINER, l: len > 100 ? CONTAINER.l * 2 : CONTAINER.l, x, z, yaw: Math.PI / 2 - r, color }));
+  }
+  return { root, boxes, loot, stairs, keepOut: keepOut() };
+}
