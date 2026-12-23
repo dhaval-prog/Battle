@@ -67,6 +67,8 @@ export const FOREST = {
   // all impostor (cross-faded between)
   lod: { tree: [55, 70], fern: [16, 24], rock: [30, 40] },
 };
+// The ground's grass slabs: the green under them, how many, their size (game m across), the base mesh's square (room m).
+export const GROUND = { base: 0x40441a, slabs: 900, size: [4.5, 7.5], cell: 0.05 };
 const MODELS = ['maple-lite', 'pine-a-lite', 'pine-b-lite', 'tall-pine-lite'];
 
 const inArea = (x, z) => {
@@ -338,6 +340,56 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, map: grainTexture(rr), transparent: true, depthWrite: false, roughness: 1 }));
     m.receiveShadow = true; m.renderOrder = -1; m.name = 'forest_floor';
     root.add(m);
+  }
+  await breathe();
+
+  // ---- the ground: grass slabs over the tiles (public/models/ground/grassslab_top.webp: the top of a scanned
+  // mossy slab, rendered straight down once, for the slab's look without its million faces). A low mesh in the
+  // slab's own earthy green over the whole forest (GROUND.cell room m a square), and on it GROUND.slabs copies of
+  // the slab, each a flat square of two triangles (its ragged edges cut out by alpha), at random turns and sizes,
+  // overlapping so no tile shows. Only seen (nothing stops at them); flat ground only (not up the mountain).
+  {
+    const inGround = (x, z) => {
+      let ins = false;
+      for (let i = 0, j = AREA.length - 1; i < AREA.length; j = i++) {
+        const [xi, zi] = AREA[i], [xj, zj] = AREA[j];
+        if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) ins = !ins;
+      }
+      return ins && !inTown(x, z, 0) && !SOFA(x, z) && floor(x, z) < 0.05;
+    };
+    const G = GROUND.cell, x0 = SPAN.x[0] - G, z0 = SPAN.z[0] - G, nx = Math.ceil((SPAN.x[1] - x0) / G) + 2, nz = Math.ceil((SPAN.z[1] - z0) / G) + 2;
+    const pos = [], idx = [], ok = [];
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const x = x0 + i * G, z = z0 + j * G;
+      ok.push(inGround(x, z)); pos.push(x * K, floor(x, z) + 0.02, z * K);
+    }
+    for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, d = a + nx, e = d + 1;
+      if (ok[a] || ok[b] || ok[d] || ok[e]) idx.push(a, d, b, b, d, e); // (a square touching the forest: covers its edge)
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    const base = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: GROUND.base, roughness: 1 }));
+    base.name = 'forest_ground'; base.receiveShadow = true; base.userData.ghost = true;
+    root.add(base);
+    const tex = await new THREE.TextureLoader().loadAsync('/models/ground/grassslab_top.webp').catch(() => null);
+    if (tex) {
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+      const quad = new THREE.PlaneGeometry(1, 1); quad.rotateX(-Math.PI / 2);
+      const n = quality === 'low' ? Math.round(GROUND.slabs * 0.6) : GROUND.slabs, gr = seeded(91), at = [];
+      for (let t = 0; t < n * 6 && at.length < n; t++) {
+        const x = SPAN.x[0] + gr() * (SPAN.x[1] - SPAN.x[0]), z = SPAN.z[0] + gr() * (SPAN.z[1] - SPAN.z[0]);
+        if (inGround(x, z)) at.push([x, z]);
+      }
+      const m = new THREE.InstancedMesh(quad, new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.5, roughness: 1 }), at.length);
+      at.forEach(([x, z], i) => {
+        const w = GROUND.size[0] + gr() * (GROUND.size[1] - GROUND.size[0]);
+        m.setMatrixAt(i, M.compose(P.set(x * K, floor(x, z) + 0.03 + i * 0.00004, z * K), Q.setFromAxisAngle(UP, gr() * 6.3), S.set(w, 1, w * (0.9 + gr() * 0.2))));
+      });
+      m.name = 'forest_slabs'; m.receiveShadow = true; m.userData.ghost = true;
+      m.computeBoundingSphere();
+      root.add(m);
+    }
   }
   await breathe();
 
