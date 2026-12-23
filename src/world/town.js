@@ -19,7 +19,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildContainer, CONTAINER } from './container.js';
-import { buildHouse, hasHouse } from './houses.js';
+import { buildHouse, hasHouse, hasWall, wallPieces } from './houses.js';
 
 // The pad's north-west corner in the room (game m): its west edge just clear of the left sofa, its north edge in
 // front of the back sofa; 79.1 x 67.6 m. A plan mm is 0.1 m.
@@ -108,6 +108,7 @@ function canvasTex(w, h, paint, srgb = true) {
 let rnd = 1;
 const R = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
 let MATS = null;
+const HIDDEN = new THREE.MeshBasicMaterial({ visible: false }); // (what collides but isn't drawn)
 function materials() {
   if (MATS) return MATS;
   rnd = 11;
@@ -379,15 +380,19 @@ export function buildTown({ scene, solids }) {
     for (const [lx, lz, ly, yaw] of l) loot.push([x + lx, z + lz, ly + 0.06, yaw]);
     boxes.push(new THREE.Box3(new THREE.Vector3(x - mm(b.w) / 2, 0, z - mm(b.d) / 2), new THREE.Vector3(x + mm(b.w) / 2, b.h, z + mm(b.d) / 2)));
   }
-  // The courtyard: four L-shaped corners of 3 m walls, open in the middle of each side.
+  // The courtyard: four L-shaped corners of 3 m walls, open in the middle of each side. Seen: stone-block wall
+  // sections (world/houses.js wallPieces; the plain brown walls if the model doesn't load); solid: their boxes.
   {
-    const C = COURTYARD, k = new Kit(), [cx, cz] = at(C.x, C.z), hx = mm(C.w) / 2, hz = mm(C.d) / 2, t = C.t, m = wallMat(0xa05c46);
+    const C = COURTYARD, k = new Kit(), [cx, cz] = at(C.x, C.z), hx = mm(C.w) / 2, hz = mm(C.d) / 2, t = C.t;
+    const stone = hasWall(), m = stone ? HIDDEN : wallMat(0xa05c46), g = new THREE.Group();
+    const wall = (x0, z0, x1, z1) => { k.box(m, x0, 0, z0, x1, C.h, z1); if (stone) wallPieces(g, x0, z0, x1, z1, C.h); };
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const x = cx + sx * hx, z = cz + sz * hz;
-      k.box(m, Math.min(x, x - sx * C.arm[0]), 0, Math.min(z, z - sz * t), Math.max(x, x - sx * C.arm[0]), C.h, Math.max(z, z - sz * t));
-      k.box(m, Math.min(x, x - sx * t), 0, Math.min(z, z - sz * C.arm[1]), Math.max(x, x - sx * t), C.h, Math.max(z, z - sz * C.arm[1]));
+      wall(Math.min(x, x - sx * C.arm[0]), Math.min(z, z - sz * t), Math.max(x, x - sx * C.arm[0]), Math.max(z, z - sz * t));
+      wall(Math.min(x, x - sx * t), Math.min(z, z - sz * C.arm[1]), Math.max(x, x - sx * t), Math.max(z, z - sz * C.arm[1]));
     }
-    const g = new THREE.Group(); k.build(g, 'town_courtyard'); root.add(g);
+    k.build(g, 'town_courtyard'); root.add(g);
+    if (stone) g.children.forEach((o) => { if (o.isMesh && o.material === HIDDEN) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
     boxes.push(new THREE.Box3(new THREE.Vector3(cx - hx, 0, cz - hz), new THREE.Vector3(cx + hx, C.h, cz + hz)));
     loot.push([cx, cz, 0.06, 0]);
   }
