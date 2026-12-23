@@ -65,10 +65,10 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   // The town's buildings stop shots: from inside BLDG 2 (x 0, z -8), its east wall 8.5 m off.
   assert.ok(M.shotRange([0, 1.4, -8], [1, 0, 0]).t < 10, 'a building stops a shot');
   assert.equal(M.nearPath([-3.59, 8.89, 6.9]), false);
-  // The low cover on the open floor (src/world/coverProps.js): a sandbag wall stops a shot at waist height, and
-  // one over its top (1 m) goes on.
-  near(M.shotRange([39.28, 0.8, -25.46], [0, 0, -1]).t, 3.8, 0.35); // (the wall by the TV unit's end)
-  assert.ok(M.shotRange([39.28, 1.5, -25.46], [0, 0, -1]).t > 5, 'over the sandbags');
+  // The low cover on the open floor (src/world/coverProps.js): a road barrier stops a shot at waist height, and
+  // one over its top (0.9 to 1.15 m) goes on.
+  near(M.shotRange([39.28, 0.8, -25.46], [0, 0, -1]).t, 3.3, 0.35); // (the barrier by the TV unit's end)
+  assert.ok(M.shotRange([39.28, 1.5, -25.46], [0, 0, -1]).t > 5, 'over the barrier');
   // No cables on the map now (the TV unit's ascender taken off too): no climb paths anywhere.
   assert.equal(M.nearPath([46.0, 5.3, -23.3]), false);
   assert.equal(M.nearPath([50.9, 13.6, -23.3]), false);
