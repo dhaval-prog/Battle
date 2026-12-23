@@ -47,6 +47,8 @@ export const BUILDINGS = [
 // The courtyard (low walls, 3 m, open in the middle of each side), the propane tank (Ø 3.5 m, 11.5 m tall).
 export const COURTYARD = { x: 590.9, z: 393.4, w: 140, d: 110, h: 3, t: 0.5, arm: [4.5, 3.5] };
 export const TANK = { x: 758.7, z: 84.7, r: 1.75, h: 11.5 };
+// The water tower standing for it: fitted to this square (plan mm), so it comes out about TANK.h tall.
+export const TANK_MODEL = { w: 52, d: 52 };
 // The bridge: from BLDG 4's south face to the wing's north face (plan mm), 4 m wide, its deck level with their
 // terraces.
 export const BRIDGE = { a: [157.1, 136.1], b: [85, 199.6], w: 4, y: TERRACE };
@@ -396,8 +398,12 @@ export function buildTown({ scene, solids }) {
     boxes.push(new THREE.Box3(new THREE.Vector3(cx - hx, 0, cz - hz), new THREE.Vector3(cx + hx, C.h, cz + hz)));
     loot.push([cx, cz, 0.06, 0]);
   }
-  // The propane tank on its saddle.
-  {
+  // The propane tank on its saddle; or, where its model loads, a rusty water tower on braced legs, as tall
+  // (world/houses.js; open between its legs).
+  if (hasHouse('watertower')) {
+    const M = TANK_MODEL, h = buildHouse({ ...M, house: 'watertower' }, at(TANK.x, TANK.z));
+    root.add(h.group); boxes.push(h.box);
+  } else {
     const [x, z] = at(TANK.x, TANK.z), k = new Kit(), r = TANK.r, base = 1.0;
     k.box(M.trim, x - r * 0.9, 0, z - r * 0.9, x + r * 0.9, base, z + r * 0.9);
     const body = new THREE.CapsuleGeometry(r, TANK.h - base - 2 * r, 6, 16); body.translate(x, base + (TANK.h - base) / 2, z);
