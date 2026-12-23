@@ -12,7 +12,7 @@
 /* the old pieces it replaces */
 body.hudpro #vitals, body.hudpro #teamHud, body.hudpro #matchHud { display: none !important; }
 body.hudpro:not(.touch) #ammoHud, body.hudpro:not(.touch) #inv { display: none !important; }
-body.hudpro:not(.touch) #coords { top: 214px; left: auto; right: 22px; transform: none; }
+body.hudpro:not(.touch) #coords { top: 22px; left: auto; right: 22px; transform: none; } /* (where the minimap was) */
 body.hudpro.touch #coords { display: none; }
 
 /* minimap */

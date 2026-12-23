@@ -8,11 +8,12 @@
 // It only reads the game (vitals, hero, enemies, loot): hud.js still runs the old pieces it hides.
 import './hudPro.css';
 
-const ICON = { tommy: '/hud/tommy.png', pistol: '/hud/pistol.png', sniper: '/hud/sniper.png', shotgun: '/hud/shotgun.png', heal: '/hud/heal.png', grenade: '/hud/grenade.png', smoke: '/icons/red-smoke.svg', shield: '/hud/shield.svg' };
+const ICON = { tommy: '/hud/tommy.png', pistol: '/hud/pistol.png', sniper: '/hud/sniper.png', shotgun: '/hud/shotgun.png', heal: '/hud/heal.png', grenade: '/hud/grenade.png', smoke: '/icons/smoke.svg', shield: '/hud/shield.svg' };
 const RARITY = { tommy: '#a855f7', pistol: '#3b9bff' }; // guns on the minimap
 const BLUE = '#5fd3ff', RED = '#ff5a4a';
 const TEAM_SIZE = { team3: 3, team5: 5 }; // boxes a side in the top bar
 const SPAN = 44; // m across the minimap
+const SHOW_MAP = false; // (the round minimap is taken out of the game: not drawn, not shown)
 const DRAIN = { wait: 0.35, rate: 70 }; // the white "just lost" part: s before it drains, then hp per s
 
 // One player's box in the top bar: a slanted frame, filled while they're alive.
@@ -50,6 +51,7 @@ export function createHudPro(g) {
   me.className = 'hp-me';
   me.dataset.act = 'hp';
   me.innerHTML = '<div class="card"><div class="name hp-sk hp-ink">YOU</div><div class="hpnum hp-sk hp-ink"><b class="hv">100</b><span>/100</span></div><div class="hbar"><i class="gh"></i><i class="fl"></i></div></div>';
+  if (!SHOW_MAP) map.style.display = 'none';
   root.append(map, me);
   (document.getElementById('playHud') ?? document.body).appendChild(root);
   const $ = (s) => root.querySelector(s);
@@ -149,7 +151,7 @@ export function createHudPro(g) {
     update(dt) {
       const v = g.vitals, hero = g.hero(), ctl = g.ctl();
       if (!hero) return;
-      drawMap(hero.root.position);
+      if (SHOW_MAP) drawMap(hero.root.position);
       // top: players left, the clock (an online match's time left), a box per player
       const enemies = g.enemies(), others = g.others(), team = teamMode(), m = g.match();
       const meDead = !!ctl?.dead;

@@ -114,7 +114,8 @@ GUN.shotgun = () => { const M = mats(), G = new THREE.Group();
   // the barrel, its bead, and the magazine tube under it
   add(G, Cy(0.0115, 0.47, 24), M.blued, [0, 0.052, 0.435], X90);
   add(G, Cy(0.0125, 0.03, 24), M.blued, [0, 0.052, 0.655], X90); // muzzle band
-  add(G, new THREE.SphereGeometry(0.0028, 10, 8), M.brass, [0, 0.066, 0.664]); // the bead
+  add(G, Bx(0.008, 0.005, 0.47), M.blued, [0, 0.0655, 0.435]); // the rib along the barrel's top, level with the receiver's
+  add(G, new THREE.SphereGeometry(0.0032, 10, 8), M.brass, [0, 0.0712, 0.664]); // the bead, on the rib at the muzzle
   add(G, Cy(0.0105, 0.33, 20), M.blued, [0, 0.022, 0.365], X90);
   add(G, Cy(0.0118, 0.02, 20), M.steel, [0, 0.022, 0.54], X90); // the tube's cap
   add(G, Bx(0.012, 0.02, 0.016), M.blued, [0, 0.036, 0.53]); // barrel clamp
@@ -127,7 +128,7 @@ GUN.shotgun = () => { const M = mats(), G = new THREE.Group();
 export function pumpShotgun(g, t) { const p = g?.getObjectByName('pump'); if (p) p.position.z = -0.08 * Math.max(0, Math.min(1, t)); }
 // Marks for the hands and the eye, per gun (the muzzles are marked in the makers).
 const MARKS = {
-  shotgun: { gripL: [0, 0.01, 0.33], eye: [0, 0.07, -0.16] }, // (the left hand under the pump; the eye down the rib to the bead)
+  shotgun: { gripL: [0, 0.01, 0.33], eye: [0, 0.081, -0.3] }, // (the left hand under the pump; the eye down the rib to the bead, just over the receiver)
   sniper: { gripL: [0, 0.0, 0.3], eye: [0, 0.118, -0.02] }, // (the eye at the scope itself: with 4x and the rifle hidden, nothing of the hands in the view)
 };
 export function makeNewGun(kind) {

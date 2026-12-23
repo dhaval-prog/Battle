@@ -641,9 +641,7 @@ const roomCeiling = [];
 // the platform, the platform's height (seat or top) and how far in from its edge you're let off. One only, up
 // onto the TV unit's top in front of the TV, clear of the rope bridge that leaves the unit's end at z -1.2
 // (the sofas have none). The player's only (ctl.ascenders).
-const ASCENDERS = [
-  { foot: [1.872, -0.95], dir: [1, 0], deck: 0.555, edge: 0.075, exit: 0.1 }, // the TV unit, in front of the TV
-];
+const ASCENDERS = []; // (all the cables taken off the map: none)
 const ascenders = [];
 // The furniture standing on the room's floor (the two sofas, the TV unit with the TV): one box each on the
 // floor, in game metres, from the model once it's loaded. Loot, the soldiers' homes and where they come down
@@ -1523,7 +1521,21 @@ function loadGame() {
     blastHurt(at, by, 'grenade');
   };
 
-  // A Red Smoke grenade's fuse done: red smoke pours out of the canister (no harm done). Online, everyone sees it.
+  // The sticky grenade: sticks to someone it flies into (within STICK_TO of their body: they carry it), beeps as it
+  // blinks, slaps on as it sticks.
+  const STICK_TO = { r: 0.42, h: 1.75 };
+  grenades.stickTo = (p, by) => {
+    const bodies = [];
+    if (by) bodies.push(hero.root); // (a soldier's grenade can stick to you)
+    for (const e of enemies) if (!e.dead && e.cb !== by) bodies.push(e.root);
+    for (const r of remotes.values()) if (r.alive) bodies.push(r.c.root);
+    for (const b of bodies) { const q = b.position; if (Math.hypot(p.x - q.x, p.z - q.z) < STICK_TO.r && p.y > q.y + 0.1 && p.y < q.y + STICK_TO.h) return b; }
+    return null;
+  };
+  grenades.onStick = (at, by, onBody) => play('stickSlap', { volume: onBody ? 0.9 : 0.7, rate: rand(0.9, 1.1), pos: at, camera, wet: 0.15 });
+  grenades.onBeep = (at, k) => play('beep', { volume: 0.35 + 0.35 * k, rate: 1 + 0.08 * k, pos: at, camera, wet: 0.1, echo: 0.05 });
+
+  // A smoke grenade's fuse done: white smoke pours out of the canister (no harm done). Online, everyone sees it.
   grenades.onSmoke = (at, can, by = null) => {
     redSmoke.start(at, can, camera);
     if (online && !by) { roundCm(at); online.send({ t: 'smoke', at: at.toArray() }); }
@@ -2107,7 +2119,7 @@ let jr = null;
 const jumpRolls = () => settings.jumpRoll === 'merged' && ctl.grounded && !ctl.sky && !ctl.move && !ctl.dodge;
 for (const btn of document.querySelectorAll('[data-act]')) {
   const act = btn.dataset.act;
-  let id = null, lx = 0, ly = 0;
+  let id = null, lx = 0, ly = 0, nadeHere = false;
   const turn = fingerLook();
   buttonRelease.push(() => { id = null; btn.classList.remove('pressed'); if (act === 'jump') { jumpTouch = false; jr = null; } });
   btn.addEventListener('touchstart', (e) => {
@@ -2122,7 +2134,11 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     btn.classList.add('pressed');
     lastButtonTouch = performance.now();
     buzz(12);
-    if ((act === 'fire' || act === 'fireL') && handsEmpty()) toggleHolster(); // rifle on the back: Fire takes it out
+    nadeHere = false;
+    // Grenade picked from its loadout slot (phones: no grenade button): Fire is the grenade button. Hold to aim
+    // (drag to turn), let go to throw; let go on the X to put it away. Thrown, the guns are back.
+    if ((act === 'fire' || act === 'fireL') && nadeArmed) { nadeHere = true; if (grenadeDown()) btn.classList.add('on'); } // (not now, in the air: still picked)
+    else if ((act === 'fire' || act === 'fireL') && handsEmpty()) toggleHolster(); // rifle on the back: Fire takes it out
     else if (act === 'fire') { fireHeld.add(act); ctl.input.fire = true; btn.classList.add('on'); }
     else if (act === 'fireL') scopeFireDown(btn);
     // Aim: hold mode aims at once; tap mode toggles when the finger lifts (a long press opens the sight picker).
@@ -2156,7 +2172,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       if (t.identifier !== id) continue;
       // Optional (Settings): a finger holding a button also turns the camera. A finger holding a
       // grenade always does: that is how it is aimed.
-      const aimingNade = (act === 'grenade' && gren.down) || (act === 'grapple' && gr.hold); // (the rope aimed the same way)
+      const aimingNade = ((act === 'grenade' || nadeHere) && gren.down) || (act === 'grapple' && gr.hold); // (the rope aimed the same way)
       if (act === 'aim') pickSlide(btn, t.clientY);
       if (picker.btn === btn) { pickMove(t.clientX, t.clientY); lx = t.clientX; ly = t.clientY; continue; }
       // The one Peek button: a flick left or right leans that way (and stays).
@@ -2190,6 +2206,11 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     btn.classList.remove('pressed');
     if (!ctl) return;
     lastButtonTouch = performance.now();
+    if (nadeHere) {
+      nadeHere = false; btn.classList.remove('on');
+      if (gren.down) { const putAway = e.type === 'touchcancel' || overCancel(t.clientX, t.clientY); grenadeUp(putAway); buzz(putAway ? 8 : 15); if (!putAway) setNadeArmed(false); }
+      return;
+    }
     if (act === 'fire') { fireHeld.delete(act); ctl.input.fire = fireHeld.size > 0 && !scopeFire.pending; btn.classList.remove('on'); }
     if (act === 'fireL') scopeFireUp(btn);
     if (act === 'jump') { jumpTouch = false; if (jr && !jr.done && e.type !== 'touchcancel') ctl.input.jump = true; jr = null; } // (a tap: a jump)
@@ -2335,13 +2356,28 @@ function pickSlide(btn, y) { if (!picker.btn && btn.dataset.act === 'aim' && aim
 // grenades or bandages), so you can pick up another. (So a slot's tap happens when the
 // finger comes up from a short press: a long one is for the flick.)
 const FLICK = { hold: 0.3, up: 30 }; // s held before a flick counts; px up
+// The grenade picked on a phone (its slot tapped): the Fire buttons show a grenade and throw it.
+let nadeArmed = false, nadeTapAt = 0;
+function setNadeArmed(on) {
+  if (on && (nadeLeft() <= 0 && nadeLeft(otherNade()) <= 0)) { toast('No grenades', 900); on = false; }
+  if (on) nadeAuto();
+  nadeArmed = on;
+  document.body.classList.toggle('nade-armed', on);
+  for (const b of document.querySelectorAll('#actions [data-act="fire"], #actions [data-act="fireL"]')) b.classList.toggle('nade', on);
+  document.querySelector('#inv .slot[data-slot="grenade"]')?.classList.toggle('armed', on);
+  return true;
+}
 for (const el of document.querySelectorAll('#inv .slot')) {
   const k = el.dataset.slot;
   const go = () => {
     if (!ctl || ctl.dead || paused || mode !== 'play') return;
     lastButtonTouch = performance.now();
     if (k === 'heal') toggleHeal();
-    else if (k === 'grenade') { if (!nadeSwitch()) return; }
+    else if (k === 'grenade') {
+      // Phones: a tap picks the grenade (Fire throws it; tap again to go back to the gun); a double tap changes the kind.
+      if (isTouch) { const now = performance.now(); if (now - nadeTapAt < 320 && nadeSwitch()) { nadeTapAt = 0; setNadeArmed(true); } else { nadeTapAt = now; if (!setNadeArmed(!nadeArmed)) return; } }
+      else if (!nadeSwitch()) return;
+    }
     else if (!slotTap(+k)) return;
     el.classList.remove('tapped'); void el.offsetWidth; el.classList.add('tapped');
     buzz(10);
@@ -2416,7 +2452,7 @@ const otherNade = () => (nadeKind === 'frag' ? 'smoke' : 'frag');
 function nadeSwitch() {
   if (gren.active || nadeLeft(otherNade()) <= 0) return false;
   nadeKind = otherNade();
-  toast(nadeKind === 'smoke' ? 'Red Smoke' : 'Frag grenade', 1200);
+  toast(nadeKind === 'smoke' ? 'Smoke grenade' : 'Sticky grenade', 1200);
   return true;
 }
 // (run each frame: none of the chosen kind left, the other is picked)
@@ -3667,6 +3703,9 @@ const SIGHTS = {
   red: { zoom: 1, sway: 1, sens: 1, kind: 'red', back: 0.55, right: 0.15, up: 0.09 },
   '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 4x
   '2x': { zoom: 2, sway: 1.25, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 2x (a loot box's)
+  // The pump shotgun's brass bead: the eye down its barrel's rib (the head out of the way), the bead on the
+  // muzzle on the target; a little zoom.
+  bead: { zoom: 1.2, sway: 1.1, sens: 1, kind: 'bead' },
   snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
   // The slime gun's glowing dot: aimed from behind the shoulder, not through a sight (third: the camera stays where
@@ -3674,9 +3713,10 @@ const SIGHTS = {
   iron: { zoom: 1.2, sway: 1, sens: 1, kind: 'dot', third: true },
 };
 let sniperZoom = 'snipe4';
+const lastOptic = { m: 0, g: null }; // (placeCamera: the scope on the gun in the hands last frame)
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
-const GUN_SIGHT = { pistol: 'iron', shotgun: 'iron' }; // (the shotgun: aimed over the shoulder down its bead, as the slime gun)
+const GUN_SIGHT = { pistol: 'iron', shotgun: 'bead' }; // (the shotgun: aimed down its bead)
 const OPTIC_SIGHT = { tommy: { 2: '2x', 4: '4x' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
@@ -4002,7 +4042,12 @@ function drawSight(S) {
   }
 }
 function placeCamera() {
-  hero.fitOptic(opticNow()); // (the scope fitted to the gun in the hands shows on it)
+  // (the scope fitted to the gun in the hands shows on it; a scope newly on it, or a gun taken that has one: looked
+  // through when aiming, however it got there: picked up after the gun, or before it and fitted when the gun came)
+  const om = opticNow(), og = inv.a !== null ? inv.s[inv.a] : null;
+  if (om && (om !== lastOptic.m || og !== lastOptic.g) && OPTIC_SIGHT[og]?.[om]) setSight('4x', false);
+  lastOptic.m = om; lastOptic.g = og;
+  hero.fitOptic(om);
   hero.useFit = sight === '4x';
   const vs = viewSight(), S = SIGHTS[vs];
   reticleTick(camDt, S);
@@ -4357,6 +4402,7 @@ function updateHookAim() {
       if (c && c.dist <= HOOK_SCAN.longest) {
         a = c; a.crosshair = true;
         const st = ctl.swingStart(a.at); a.arc = []; const n = swingArc(a.arc, a.at, st.hands, st.vel, st.R, ropeGoal(st), { n: 30, dt: 1 / 20 }); a.arc.length = n;
+        if (ctl.arcTouchesGround(a.arc)) a = null; // (it would drag along the ground: no ring)
       }
     }
     a ??= coverUi.targets[0] ?? null;

@@ -114,7 +114,7 @@ export function createHud() {
       // The grenade button and slot show the kind picked (frag or Red Smoke).
       if (nade.kind !== nadeShown) {
         nadeShown = nade.kind;
-        const src = nade.kind === 'smoke' ? '/icons/red-smoke.svg' : '/icons/grenade.png';
+        const src = nade.kind === 'smoke' ? '/icons/smoke.svg' : '/icons/grenade.png';
         qa('.gren-img, #inv .slot.nade .art').forEach((e) => { e.src = src; });
         grenBtn.classList.toggle('smoke', nade.kind === 'smoke');
         slots.grenade?.classList.toggle('smoke', nade.kind === 'smoke');

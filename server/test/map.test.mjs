@@ -69,11 +69,9 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   // one over its top (1 m) goes on.
   near(M.shotRange([-14, 0.8, -4], [0, 0, -1]).t, 3.8, 0.35); // (the floor there is the play mat, 0.31 m up)
   assert.ok(M.shotRange([-14, 1.5, -4], [0, 0, -1]).t > 5, 'over the sandbags');
-  // The ascender cable is a climb path to the server: half way up the TV unit's (foot near 46.0, -23.3) and on the
-  // unit's top where it lets you off, a climber is near it; where the back sofa's was (taken out), and in the middle
-  // of the room, not.
-  assert.equal(M.nearPath([46.0, 5.3, -23.3]), true);
-  assert.equal(M.nearPath([50.9, 13.6, -23.3]), true);
+  // No cables on the map now (the TV unit's ascender taken off too): no climb paths anywhere.
+  assert.equal(M.nearPath([46.0, 5.3, -23.3]), false);
+  assert.equal(M.nearPath([50.9, 13.6, -23.3]), false);
   assert.equal(M.nearPath([-22.1, 5.3, -26.5]), false);
   assert.equal(M.nearPath([0, 2, 0]), false);
 });
