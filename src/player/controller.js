@@ -2311,14 +2311,14 @@ export class PlayerController {
     }
     return false;
   }
-  // The Cover button: into cover (running to it if it's a step or more away), from cover a dash to the next one,
-  // or out of cover.
+  // The Cover button: into the cover at the crosshair's + (running to it if it's a step or more away), from cover a
+  // dash to the cover at the +, or out of cover.
   takeCover(camYaw) {
     const A = this.coverAction(camYaw);
     if (!A) return false;
     if (A.kind === 'leave') { this.leaveCover(true); return false; }
     const ok = this._takeCoverAt(A.c, camYaw);
-    if (ok && A.kind === 'swap' && this.cover?.run) { this.cover.run.via = A.via; this.cover.run.dash = true; this.onCover?.('swap', this.c.root.position); }
+    if (ok && A.kind === 'dash' && this.cover?.run) this.cover.run.dash = true;
     return ok;
   }
   // A swing's path (the hands' points, swingArc) that brings the feet down to the ground (or a floor) on the way:
@@ -2338,25 +2338,16 @@ export class PlayerController {
     if (ok && was && this.cover?.run) this.cover.run.dash = true;
     return ok;
   }
-  // What the Cover button does now (its label: main.js): { kind, c (the cover it goes to), label }:
-  // out of cover 'take' (the cover ahead, or at the crosshair) or 'seek' (shot at: the cover that shields);
-  // in cover 'swap' (at an edge, looking round it: to the face beyond the corner), 'dash' (to the cover the camera
-  // points at) or 'leave'; null: nothing (running to cover, or no cover).
+  // What the Cover button does now: { kind, c (the cover it goes to) }: out of cover 'take', the cover at the
+  // crosshair's + (within COVER.crosshair m; none there, nothing); in cover 'dash' to the cover at the + (another
+  // wall), else 'leave'. Null while running to cover. Nothing is suggested or marked: the + is where you aim it.
   coverAction(camYaw) {
     const C = this.cover;
     if (C?.run) return null;
-    if (!C) {
-      const c = this.coverAhead(camYaw);
-      if (this.seekTarget && (!c || !c.safe)) return { kind: 'seek', c: this.seekTarget, label: 'Cover from fire' };
-      return c ? { kind: 'take', c, label: c.high ? 'Take cover' : 'Take cover (low)' } : null;
-    }
-    const gp = this._gapCover(camYaw, true);
-    if (gp) return { kind: 'dash', c: gp, label: 'Dash across the gap' };
-    const sw = this._cornerCover(camYaw);
-    if (sw) return { kind: 'swap', c: sw.c, via: sw.via, label: 'Swap corner' };
-    const c = this.coverAhead(camYaw);
-    if (c) return { kind: 'dash', c, label: 'Dash to cover' };
-    return { kind: 'leave', label: 'Leave cover' };
+    if (!this.solids || !this.grounded || this.busy || this.move || this.dodge || this.dead || this.prone || this.sky) return C ? { kind: 'leave' } : null;
+    const c = this._crossCover(this.c.root.position);
+    if (!C) return c ? { kind: 'take', c } : null;
+    return c ? { kind: 'dash', c } : { kind: 'leave' };
   }
   // In cover: the other covers round the camera's view a dash could go to (marked: main.js), up to COVER.options,
   // nearest the camera's line first (the first is where a press dashes).

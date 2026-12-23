@@ -62,7 +62,7 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   near(M.ground(3, -12, 1), 0.06, 0.05);
   assert.equal(M.shotRange([0, 1.4, -12], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, -12], [0, 1, -13], 'body'), true);
-  // The town's buildings stop shots: BLDG 2's wall, about 5 m ahead from its street.
+  // The town's buildings stop shots: from inside BLDG 2 (x 0, z -8), its east wall 8.5 m off.
   assert.ok(M.shotRange([0, 1.4, -8], [1, 0, 0]).t < 10, 'a building stops a shot');
   assert.equal(M.nearPath([-3.59, 8.89, 6.9]), false);
   // The low cover on the open floor (src/world/coverProps.js): a sandbag wall stops a shot at waist height, and

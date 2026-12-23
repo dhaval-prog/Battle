@@ -55,7 +55,7 @@ import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { createHudPro } from './ui/hudPro.js';
-import { ICON_COL, hookIcon, shieldIcon, softShieldIcon, chevronIcon, landIcon, floorArrowIcon, lockRingTex, iconSprite, setIcon } from './ui/worldIcons.js';
+import { ICON_COL, hookIcon, landIcon, lockRingTex, iconSprite, setIcon } from './ui/worldIcons.js';
 import { Vitals, blastDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
@@ -4302,18 +4302,22 @@ const copyCoords = (e) => {
 coordsEl.addEventListener('click', copyCoords);
 coordsEl.addEventListener('touchstart', copyCoords, { passive: false });
 
-// Cover (player/cover.js, controller takeCover): what the Cover button would do now, looked for COVER_UI.every s:
-// the hint (desktop), the button dim or lit (phone), a ring on the ground where a dash from cover would go; and in
+// Cover (player/cover.js, controller takeCover): the Cover button (on screen on a phone and a desktop, and its key)
+// takes the cover at the crosshair's +; nothing suggests or marks cover. The button is lit in cover; and in
 // high cover the camera looks over the shoulder on the side the body last moved along it (round its edge), back as it
 // was on leaving.
 const COVER_UI = { every: 0.12, along: 0.35 }; // (along: the camera's right this much along the wall's normal to pick a shoulder)
 // Running into cover (ctl.onCover): the knee slide's dust and scrape, the hard hit on high cover (`shake`, `buzz` ms),
 // the breath out once settled (`breath` s after); the steps running low (`step`: their volume and pace, the gear's
-// rattle). The marks: where the Cover button would put you (a ring and a ghost of the body, standing or crouched, at
-// `ghost` opacity; orange with an arrow over it when it's the cover from the shots, `seekColor`). The phone's Cover
-// button pulses while cover is in reach.
-Object.assign(COVER_UI, { shake: 0.32, buzz: 35, breath: 0.35, step: { vol: 0.65, rate: 1.08, gear: 0.2 }, ghost: 0.22, color: 0x8fd4ff, seekColor: 0xffa040, safeColor: 0x6cff8a, openColor: 0xff6a4a, short: { take: 'Cover', seek: 'Cover', swap: 'Swap', dash: 'Dash', leave: 'Leave' } });
-// (shot at: the cover marked green where it shields from the shooter, red where it doesn't; `short`: the Cover button's label)
+// rattle).
+Object.assign(COVER_UI, { shake: 0.32, buzz: 35, breath: 0.35, step: { vol: 0.65, rate: 1.08, gear: 0.2 } });
+// The HUD's Cover button on a desktop: a click takes the cover at the + (and takes the mouse back for looking).
+document.getElementById('coverHud')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!ctl || mode !== 'play' || paused) return;
+  ctl.input.cover = true;
+  if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {});
+});
 // The HUD's rope button on a desktop: a click fires the grappling hook (and takes the mouse back for looking).
 document.getElementById('ropeHud')?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -4496,8 +4500,8 @@ function updateRopePreview(dt, onRope) {
   if (cd !== gr.cd) { gr.cd = cd; for (const b of coverUi.gbtns) b.style.setProperty('--cd', cd); }
   if (document.body.classList.contains('on-rope') !== onRope) document.body.classList.toggle('on-rope', onRope);
 }
-const coverFx = { breath: 0, slideDust: 0, ghost: null, arrow: null };
-const coverUi = { t: 0, act: null, opts: [], optMarks: [], ropeText: '', rhint: document.getElementById('ropeHint'), jbtn: document.querySelector('[data-act="jump"]'), ahead: null, anchor: null, targets: [], text: '', btn: document.querySelector('[data-act="cover"]'), gbtns: document.querySelectorAll('[data-act="grapple"]'), hint: document.getElementById('coverHint'), ring: null, shoulder: null };
+const coverFx = { breath: 0, slideDust: 0 };
+const coverUi = { t: 0, ropeText: '', rhint: document.getElementById('ropeHint'), jbtn: document.querySelector('[data-act="jump"]'), anchor: null, targets: [], btns: document.querySelectorAll('[data-act="cover"]'), gbtns: document.querySelectorAll('[data-act="grapple"]'), shoulder: null };
 // Where the hook would go if fired now (HOOK_AIM): a hook the scan found within `assist` rad of the crosshair (the
 // nearest to it), else where the crosshair itself is (no further than the scan's longest), else the scan's best;
 // one ring, its swing drawn.
@@ -4532,18 +4536,9 @@ function worldTap(x, y) {
   const onRope = ctl.move?.kind === 'rope';
   if (!onRope && hookMarks.list.some((h) => h.m.visible)) for (const t of hookTapTargets()) near('hook', t.at, t, [0], TAP_RING.hook);
   if (onRope && coverUi.next && hookMarks.next?.visible) near('hook', coverUi.next.at, coverUi.next, [0], TAP_RING.hook);
-  if ((coverFx.ghost?.visible || coverFx.shield?.visible) && coverUi.ahead) near('cover', coverUi.ahead.spot, null, [0, 0.5, 1, 1.4], TAP_RING.hook);
-  if (coverFx.ghost2?.visible && coverUi.near) near('coverAt', coverUi.near.spot, coverUi.near, [0, 0.5, 1]);
-  if (ctl.cover) {
-    coverUi.optMarks.forEach((mk, i) => { if (mk.visible && coverUi.opts[i]) near('coverAt', coverUi.opts[i].spot, coverUi.opts[i], [0, 0.4]); });
-    near('leave', hero.root.position, null, [0.4, 0.9]);
-  }
   if (!best) { if (onRope) { ctl.input.ropeHold = false; ctl.input.grapple = true; tapRipple(x, y); return true; } return false; }
   buzz(12); tapRipple(x, y);
   if (best.kind === 'hook') { ctl.input.ropeHold = false; ctl.input.grappleTarget = best.data; ctl.input.grappleAuto = true; ctl.input.grapple = true; }
-  else if (best.kind === 'cover') ctl.input.cover = true;
-  else if (best.kind === 'coverAt') ctl.coverTo(best.data, yaw + Math.PI);
-  else if (best.kind === 'leave') ctl.leaveCover(true);
   return true;
 }
 function updateHookAim() {
@@ -4598,62 +4593,20 @@ function updateCoverUi(dt) {
     if (Math.random() < dt * 25) { const p = hero.root.position; effects.smoke.spawn({ pos: new THREE.Vector3(p.x + rand(-0.2, 0.2), p.y + 0.05, p.z + rand(-0.2, 0.2)), vel: new THREE.Vector3(rand(-0.3, 0.3), rand(0.1, 0.35), rand(-0.3, 0.3)), drag: 2.4, gravity: 0.04, size: 0.18, size1: 0.7, grow: 0.4, life: rand(0.7, 1.1), frame0: 8, frame1: 50, color: [0.56, 0.52, 0.46], color1: [0.62, 0.58, 0.52], alpha: 0.2, fadeIn: 0.05, fadeOut: 0.5, wind: 0.3, spin: rand(-0.5, 0.5) }); }
   }
   const onRope = ctl.move?.kind === 'rope';
-  if ((coverUi.t -= dt) <= 0) {
-    coverUi.t = COVER_UI.every; coverUi.ahead = ctl.dead || ctl.sky ? null : ctl.coverAhead(yaw + Math.PI);
-    // (the cover at the crosshair's + goes first; the one near the body still shown, dimmer, beside it)
-    coverUi.near = coverUi.ahead?.crosshair && !ctl.cover ? ctl.coverAhead(yaw + Math.PI, false) : null;
-    if (coverUi.near && coverUi.near.spot.distanceTo(coverUi.ahead.spot) < 1) coverUi.near = null;
-    // (what the Cover button does now, and in cover the other covers a dash could go to)
-    coverUi.act = ctl.dead || ctl.sky ? null : ctl.coverAction(yaw + Math.PI);
-    coverUi.opts = ctl.dead || ctl.sky ? [] : ctl.coverOptions(yaw + Math.PI);
-    if (coverUi.act?.kind === 'swap' || coverUi.act?.kind === 'dash') coverUi.ahead = coverUi.act.c;
-    updateHookAim();
-  }
+  if ((coverUi.t -= dt) <= 0) { coverUi.t = COVER_UI.every; updateHookAim(); }
   updateRopePreview(dt, onRope);
-  const inCover = !!C && !C.run, ahead = coverUi.ahead, seek = !C && ctl.seekTarget && !(ahead && ahead.safe) ? ctl.seekTarget : null;
-  // The two hints, each on its own line (never one hiding the other): the cover's, and the rope's.
-  const act = coverUi.act, lowIn = inCover && !C.high;
-  let text = ctl.dead || ctl.sky || C?.run ? '' : act ? act.label + (lowIn && act.kind === 'leave' ? ' · Jump: vault over' : '') : '';
-  if (text !== coverUi.text) {
-    coverUi.text = text;
-    if (coverUi.hint) { coverUi.hint.innerHTML = text ? `<kbd>${keyLabel('cover')}</kbd>${text}` : ''; coverUi.hint.classList.toggle('hidden', !text); }
-  }
+  const inCover = !!C && !C.run, lowIn = inCover && !C.high;
+  // (no cover suggestions: nothing marks where cover is; the Cover button takes the cover at the crosshair's +)
   const rtext = ctl.dead ? '' : onRope ? (ctl.move.autoLet ? 'Let go now (else at the best moment)' : 'Release to let go') : coverUi.anchor ? `${coverUi.anchor.arcSide ? coverUi.anchor.arcSide[0].toUpperCase() + coverUi.anchor.arcSide.slice(1) + ' arc swing' : 'Swing'} · hold, release to let go` : '';
   if (rtext !== coverUi.ropeText) {
     coverUi.ropeText = rtext;
     if (coverUi.rhint) { coverUi.rhint.innerHTML = rtext ? `<kbd>${keyLabel('grapple')}</kbd>${rtext}` : ''; coverUi.rhint.classList.toggle('hidden', !rtext); }
   }
-  // (the buttons' own labels: what a press does now)
-  setCtx(coverUi.btn, act ? COVER_UI.short[act.kind] : '');
   setCtx(coverUi.jbtn, lowIn ? 'Vault' : '');
   for (const b of coverUi.gbtns) { b.classList.toggle('dim', !onRope && !coverUi.anchor); b.classList.toggle('on', onRope); }
   // (the crosshair goes orange with a ring round it where the hook would bite)
   document.body.classList.toggle('hookable', !!coverUi.anchor && !onRope && gr.manual);
-  coverUi.btn?.classList.toggle('dim', !inCover && !ahead && !seek);
-  coverUi.btn?.classList.toggle('on', !!C);
-  coverUi.btn?.classList.toggle('pulse', !C && !!(ahead || seek)); // (cover in reach: the phone's button breathes)
-  coverUi.btn?.classList.toggle('seek', !C && !!seek);
-  updateCoverMarks(dt, C, ahead, seek);
-  // In cover: the next covers a dash could go to, a chevron each (‹ to the left, › to the right, as the camera sees
-  // it) with how far; the one the camera is turned onto (where Cover dashes) brighter and bigger.
-  const cy0 = yaw + Math.PI, rX = -Math.cos(cy0), rZ = Math.sin(cy0), hp = hero.root.position;
-  const chev = (mk, c, best) => {
-    const dx = c.spot.x - hp.x, dz = c.spot.z - hp.z, d = Math.hypot(dx, dz);
-    setIcon(mk, chevronIcon(dx * rX + dz * rZ >= 0 ? 1 : -1, `${Math.max(1, Math.round(d))} m`));
-    const size = camera.position.distanceTo(c.spot) * COVER_ICON.chev * (best ? 1 : 0.75);
-    mk.scale.set(size, size * 1.17, 1); mk.position.set(c.spot.x, c.spot.y + 0.55, c.spot.z);
-    mk.material.opacity = best ? 0.6 : 0.32; // (faded: it sits in the scene)
-  };
-  if (!coverUi.ring) { coverUi.ring = iconSprite(chevronIcon(1, '')); scene.add(coverUi.ring); }
-  coverUi.ring.visible = inCover && !!ahead && ads < 0.5;
-  if (coverUi.ring.visible) chev(coverUi.ring, ahead, true);
-  for (let i = 0; i < Math.max(coverUi.optMarks.length, coverUi.opts.length); i++) {
-    let mk = coverUi.optMarks[i];
-    if (!mk) { mk = iconSprite(chevronIcon(1, '')); scene.add(mk); coverUi.optMarks[i] = mk; }
-    const o = inCover && ads < 0.5 ? coverUi.opts[i] : null;
-    mk.visible = !!o && !(ahead && o.spot.distanceTo(ahead.spot) < 1);
-    if (mk.visible) chev(mk, o, false);
-  }
+  for (const b of coverUi.btns) b.classList.toggle('on', !!C); // (lit while in cover or running to it)
   updateCoverFeel(C, inCover);
   // The camera's shoulder in high cover: the one away from the wall (looking along it; straight at it or away, as it
   // was), so the camera isn't pushed into the wall onto the head.
@@ -4666,119 +4619,6 @@ function updateCoverUi(dt) {
   } else if (!C && coverUi.shoulder !== null) { shoulder.want = coverUi.shoulder; coverUi.shoulder = null; showShoulder(); }
 }
 
-// Where the Cover button would put you: a ring on the ground and a faint ghost of the body there (standing at high
-// cover, crouched at low), blue; the cover from the shots, orange with an arrow bobbing over it.
-function updateCoverMarks(dt, C, ahead, seek) {
-  if (!coverFx.ghost) {
-    const mat = new THREE.MeshBasicMaterial({ color: COVER_UI.color, transparent: true, opacity: COVER_UI.ghost, depthWrite: false });
-    const g = new THREE.Group();
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.31, 32), mat); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; ring.name = 'ring';
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 1, 4, 12), mat); body.name = 'body';
-    g.add(ring, body); g.visible = false; g.renderOrder = 5; scene.add(g);
-    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 4), new THREE.MeshBasicMaterial({ color: COVER_UI.seekColor, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false }));
-    arrow.rotation.x = Math.PI; arrow.renderOrder = 7; arrow.visible = false; scene.add(arrow);
-    coverFx.ghost = g; coverFx.arrow = arrow; coverFx.mat = mat;
-  }
-  // (the other one: near the body, while the + has its own)
-  if (!coverFx.ghost2) {
-    coverFx.mat2 = coverFx.mat.clone(); coverFx.ghost2 = coverFx.ghost.clone(true);
-    coverFx.ghost2.traverse((o) => { if (o.isMesh) o.material = coverFx.mat2; }); scene.add(coverFx.ghost2);
-  }
-  const n2 = !C && !seek && ahead?.crosshair ? coverUi.near : null, g2 = coverFx.ghost2;
-  g2.visible = !!n2 && !ctl.dead && ads < 0.5;
-  if (g2.visible) {
-    const h2 = n2.high ? 1.55 : 0.95, b2 = g2.getObjectByName('body');
-    b2.scale.set(1, h2 / 1.34, 1); b2.position.y = h2 / 2; g2.position.set(n2.spot.x, n2.spot.y, n2.spot.z);
-    coverFx.mat2.opacity = COVER_UI.ghost * 0.45;
-  }
-  const c = !C ? (seek ?? ahead) : null, g = coverFx.ghost;
-  g.visible = !!c && !ctl.dead && ads < 0.5;
-  coverFx.arrow.visible = g.visible && !!seek;
-  updateCoverIcon(g.visible ? c : null, seek);
-  if (!g.visible) return;
-  // (the body's ghost only close by: further off, the shield icon says it)
-  g.getObjectByName('body').visible = hero.root.position.distanceTo(c.spot) < COVER_ICON.ghostNear;
-  g.getObjectByName('ring').visible = false; // (the floor arrow at the end of the path marks the spot)
-  // (shot at: green where it shields from the shooter, red where it doesn't; else blue)
-  coverFx.mat.color.setHex(seek ? COVER_UI.safeColor : ctl.underFire ? (c.safe === false ? COVER_UI.openColor : COVER_UI.safeColor) : COVER_UI.color);
-  const h = c.high ? 1.55 : 0.95, body = g.getObjectByName('body');
-  body.scale.set(1, h / 1.34, 1); body.position.y = h / 2; // (the capsule: 1 m plus its round ends)
-  g.position.set(c.spot.x, c.spot.y, c.spot.z);
-  coverFx.mat.opacity = COVER_UI.ghost * (0.75 + 0.25 * Math.sin(performance.now() / 260));
-  if (seek) coverFx.arrow.position.set(c.spot.x, c.spot.y + h + 0.45 + 0.1 * Math.sin(performance.now() / 180), c.spot.z);
-}
-
-// Cover's icon (ui/worldIcons.js shieldIcon) over the cover the Cover button would take: green with two bars, full
-// cover (it stands you up); yellow with one, half (you crouch behind it); red if it doesn't shield you from who's
-// shooting. Along the cover's top, the side it shields you from, a glowing edge; on the floor, a dotted path from
-// your feet to it with an arrow head at its end.
-const COVER_ICON = { px: 0.055, chev: 0.05, ghostNear: 4, dot: 0.28, edge: 1.2, path: 60, alpha: 0.42, icon: 0.62, glow: 0.22, dotPx: 3.2 };
-const coverIco = { shield: null, edge: null, path: null, arrow: null };
-const _ciA = new THREE.Vector3(), _ciC = new THREE.Color(), _ciW = new THREE.Color(1, 1, 1);
-// A soft round dot (bright middle, feathered edge) for the cover path's points.
-let _softDot = null;
-function softDotTex() {
-  if (_softDot) return _softDot;
-  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
-  const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-  _softDot = new THREE.CanvasTexture(cv); return _softDot;
-}
-function updateCoverIcon(c, seek) {
-  if (!coverIco.shield) {
-    coverIco.shield = iconSprite(shieldIcon(ICON_COL.full, 2), [0.5, 0.2]); scene.add(coverIco.shield);
-    coverIco.edge = new THREE.Mesh(new THREE.BoxGeometry(1, 0.035, 0.035), new THREE.MeshBasicMaterial({ color: 0x38e1ff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
-    coverIco.edge.renderOrder = 6; coverIco.edge.visible = false; scene.add(coverIco.edge);
-    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(COVER_ICON.path * 3), 3));
-    // (soft round dots, each with its own alpha: faint by the feet, fullest on the way, fading out at the spot)
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(COVER_ICON.path * 4), 4));
-    coverIco.path = new THREE.Points(g, new THREE.PointsMaterial({ map: softDotTex(), vertexColors: true, size: COVER_ICON.dotPx * Math.min(2, renderer.getPixelRatio()), sizeAttenuation: false, transparent: true, opacity: 1, depthWrite: false, depthTest: true }));
-    coverIco.path.frustumCulled = false; coverIco.path.renderOrder = 6; coverIco.path.visible = false; scene.add(coverIco.path);
-    coverIco.arrow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: floorArrowIcon(ICON_COL.full), transparent: true, depthWrite: false, depthTest: false }));
-    coverIco.arrow.renderOrder = 6; coverIco.arrow.visible = false; scene.add(coverIco.arrow);
-    coverFx.shield = coverIco.shield;
-  }
-  const S = coverIco.shield, show = !!c;
-  S.visible = coverIco.edge.visible = coverIco.path.visible = coverIco.arrow.visible = show;
-  if (!show) return;
-  const flank = ctl.underFire && c.safe === false, col = flank ? ICON_COL.flank : c.high ? ICON_COL.full : ICON_COL.half;
-  const h = c.high ? 1.55 : 0.95, top = c.spot.y + Math.min(2, c.top || h);
-  setIcon(S, softShieldIcon(col, c.high ? 2 : 1, seek ? 'COVER!' : ''));
-  const size = camera.position.distanceTo(c.spot) * COVER_ICON.px * (1 + (flank ? 0.1 * Math.sin(performance.now() / 90) : 0));
-  S.scale.set(size, size * 1.31, 1); S.position.set(c.spot.x - c.n.x * 0.3, top + 0.12, c.spot.z - c.n.z * 0.3);
-  // (faded: fainter the nearer it is, so it never covers what's behind it; a little stronger shot at)
-  const near = THREE.MathUtils.clamp((camera.position.distanceTo(c.spot) - 2) / 6, 0, 1);
-  S.material.opacity = (flank ? 0.85 : COVER_ICON.icon) * (0.55 + 0.45 * near);
-  // (the safe side: a glowing line along the cover's top edge, on its far face)
-  const E = coverIco.edge;
-  E.position.set(c.spot.x - c.n.x * 0.32, top + 0.05, c.spot.z - c.n.z * 0.32); E.rotation.set(0, Math.atan2(-c.n.x, -c.n.z) + Math.PI / 2, 0);
-  E.scale.x = COVER_ICON.edge; E.material.color.set(flank ? ICON_COL.flank : '#9fe8ff'); E.material.opacity = COVER_ICON.glow * (0.75 + 0.25 * Math.sin(performance.now() / 420));
-  // (the way there: dots along the floor from the feet, an arrow head at the end pointing in)
-  const p = hero.root.position, d = Math.hypot(c.spot.x - p.x, c.spot.z - p.z), pos = coverIco.path.geometry.attributes.position;
-  coverIco.path.visible = coverIco.arrow.visible = d > 1;
-  if (d > 1) {
-    const n = Math.min(COVER_ICON.path, Math.floor(d / COVER_ICON.dot)), off = (performance.now() / 1000 * 0.6) % COVER_ICON.dot;
-    for (let i = 0; i < COVER_ICON.path; i++) {
-      const u = i < n ? Math.min(1, (0.4 + i * COVER_ICON.dot + off) / d) : 1;
-      _ciA.set(p.x + (c.spot.x - p.x) * u, 0, p.z + (c.spot.z - p.z) * u);
-      _ciA.y = (i < n ? p.y + (c.spot.y - p.y) * u : c.spot.y) + 0.05;
-      pos.setXYZ(i, _ciA.x, _ciA.y, _ciA.z);
-    }
-    pos.needsUpdate = true;
-    // (each dot's alpha: up from nothing over the first metre, down to nothing over the last, a soft breath)
-    const cl = coverIco.path.geometry.attributes.color, cc = _ciC.set(col).lerp(_ciW, 0.35), br = 0.85 + 0.15 * Math.sin(performance.now() / 500);
-    for (let i = 0; i < COVER_ICON.path; i++) {
-      const r = (0.4 + i * COVER_ICON.dot + off), fa = i < n ? Math.min(1, r / 1.2) * Math.min(1, Math.max(0, (d - r) / 1.5)) : 0;
-      cl.setXYZW(i, cc.r, cc.g, cc.b, fa * COVER_ICON.alpha * br);
-    }
-    cl.needsUpdate = true;
-    const A = coverIco.arrow;
-    A.position.set(c.spot.x, c.spot.y + 0.05, c.spot.z);
-    A.rotation.set(-Math.PI / 2, 0, Math.atan2(c.spot.x - p.x, c.spot.z - p.z) + Math.PI);
-    A.material.map = floorArrowIcon(col); A.material.opacity = COVER_ICON.alpha * 0.9;
-  }
-}
 // In cover: a soft blue glow on the edge of the screen nearest the wall, a shield badge by the health; shot at from
 // a side it doesn't cover (flanked), both go red and pulse, with FLANKED on the badge.
 const coverFeel = { edge: null, badge: null, side: '', flank: null, on: null };
