@@ -3,12 +3,12 @@
 // propane tank, street lamps and shipping containers in among them. The forest grows round its south and east
 // edges (world/roomForest.js keeps clear of it: TOWN.keepOut).
 //
-//  - Every building can be walked into: doors on the ground floor, open windows on every floor (shot and seen
-//    through), concrete floors, and stairs up through each floor to a flat roof with a parapet (a sniper's roof:
-//    BLDG 4, 20 m, is the town's high point). The gas station is a canopy on four posts over two pump islands and
-//    a kiosk; the garage one tall floor with a wide door.
-//  - BLDG 4 and the middle-left wing are joined by the bridge at 7 m: their second floors are at that height,
-//    and the wing has a deck off its side at 7 m with two flights of stairs down.
+//  - Every building is a ground floor and a terrace: doors and open windows on the ground floor (shot and seen
+//    through), a concrete floor, and a flight of stairs up through a hatch to a flat roof terrace with a parapet
+//    round it (TERRACE m up, all the same height). The gas station is a canopy on four posts over two pump islands
+//    and a kiosk; the garage has a wide door.
+//  - BLDG 4's and the middle-left wing's terraces are joined by the bridge (through gaps in their parapets), and
+//    the wing has a deck off its side at the terrace's height with two flights of stairs down.
 //  - All of it is plain boxes, made here (no model files), merged into a few meshes for each building, and
 //    solid (world/solids.js: walls, floors, steps), so the soldiers' walkable grid and the multiplayer server's
 //    map (tools/export-map.cjs) have it too.
@@ -26,26 +26,31 @@ const O = { x: -33.5, z: -27 };
 export const at = (x, z) => [O.x + x / 10, O.z + z / 10];
 const mm = (v) => v / 10;
 
+// The terrace's height (m above the ground: the top of the roof slab), the same on every building, and the
+// buildings' height with the parapet round it.
+export const TERRACE = 4.5;
+const H = TERRACE + 1.0;
 // The buildings: plan centre (mm), footprint W x D (mm), height (m, roof parapet included), the floors' levels
-// (m above the ground), its colour, the doors on the ground floor (side: n s e w, where along it from the
+// (m above the ground: just the ground floor), its colour, the doors on the ground floor (side: n s e w, where along it from the
 // building's middle, m) and which inside wall the stairs run along.
 export const BUILDINGS = [
-  { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: 20, levels: [0, 7, 11.5, 16], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5] },
+  { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: H, levels: [0], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5] },
   { name: 'Gas station', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, kind: 'canopy', color: 0xe2c880 },
-  { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: 7.5, levels: [0], color: 0x767e8c, doors: [['w', 2]], bay: ['s', 0, 6.5, 4.4] },
-  { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: 11, levels: [0, 7], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2] },
-  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: 12, levels: [0, 6], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w' },
-  { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: 12, levels: [0, 6], color: 0x96a492, doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
-  { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: 14, levels: [0, 4.7, 9.4], color: 0xa66250, doors: [['n', -2], ['w', 1]], stairs: 'e', ribbed: 0.4 },
+  { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e' },
+  { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: H, levels: [0], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2] },
+  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w' },
+  { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
+  { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, doors: [['n', -2], ['w', 1]], stairs: 'e', ribbed: 0.4 },
 ];
 // The courtyard (low walls, 3 m, open in the middle of each side), the propane tank (Ø 3.5 m, 11.5 m tall).
 export const COURTYARD = { x: 590.9, z: 393.4, w: 140, d: 110, h: 3, t: 0.5, arm: [4.5, 3.5] };
 export const TANK = { x: 758.7, z: 84.7, r: 1.75, h: 11.5 };
-// The bridge: from BLDG 4's south face to the wing's north face (plan mm), 4 m wide, its deck at 7 m.
-export const BRIDGE = { a: [157.1, 136.1], b: [85, 199.6], w: 4, y: 7 };
-// The wing's deck off its east side at 7 m (plan mm, x0 z0 x1 z1), a flight down to the north along its east
+// The bridge: from BLDG 4's south face to the wing's north face (plan mm), 4 m wide, its deck level with their
+// terraces.
+export const BRIDGE = { a: [157.1, 136.1], b: [85, 199.6], w: 4, y: TERRACE };
+// The wing's deck off its east side at the terrace's height (plan mm, x0 z0 x1 z1), a flight down to the north along its east
 // end and one down to the south from its west end.
-export const DECK = { rect: [105, 274.9, 175, 317.3], y: 7, flights: [{ rect: [175, 238, 196, 317.3], down: 'n' }, { rect: [106.4, 317.3, 129.3, 375], down: 's' }] };
+export const DECK = { rect: [105, 274.9, 175, 317.3], y: TERRACE, flights: [{ rect: [175, 238, 196, 317.3], down: 'n' }, { rect: [106.4, 317.3, 129.3, 375], down: 's' }] };
 // The street lamps (plan mm; 6 m posts: their height wasn't given).
 export const LAMPS = [[112.1, 153.5], [542.8, 162.6], [499.3, 380.3], [30.8, 546.3], [432.8, 552.1], [133.9, 580.7]];
 export const LAMP_H = 6;
@@ -221,7 +226,7 @@ function building(b) {
   const side = b.stairs ?? 'w', sx = side === 'w' ? -1 : 1, colX = (c) => { const a = sx * (hx - T) - sx * c * FLIGHT_W, o = a - sx * FLIGHT_W; return [Math.min(a, o), Math.max(a, o)]; };
   const zA = -hz + T + LANDING, zB = hz - T - LANDING, holes = new Map(); // (level index -> slab holes)
   const flights = [];
-  const ups = b.kind === 'canopy' ? [] : [...levels.slice(1), ...(nf > 1 ? [top] : [])]; // (up to each floor, and the roof)
+  const ups = b.kind === 'canopy' ? [] : [...levels.slice(1), top]; // (up to each floor, and the terrace)
   let from = 0;
   ups.forEach((to, i) => {
     const rise = to - from, n = Math.ceil(rise / STEP_RISE), r = rise / n, tread = Math.min(0.34, (zB - zA) / n), run = tread * n;
@@ -258,7 +263,7 @@ function building(b) {
     }
   }
   // The walls, floor by floor: windows on every floor (1.4 m square, 1 m off the floor, about every 3.5 m),
-  // doors on the ground floor, the bridge's and deck's doors at 7 m. Each face from end to end: the north and
+  // doors on the ground floor, gaps in the parapet onto the bridge and the deck (level with the terrace). Each face from end to end: the north and
   // south faces run the whole width, the east and west between them.
   const faces = { n: { len: W, at: (u0, u1, y0, y1) => [u0, y0, -hz, u1, y1, -hz + T] }, s: { len: W, at: (u0, u1, y0, y1) => [u0, y0, hz - T, u1, y1, hz] },
     w: { len: D - 2 * T, at: (u0, u1, y0, y1) => [-hx, y0, u0, -hx + T, y1, u1] }, e: { len: D - 2 * T, at: (u0, u1, y0, y1) => [hx - T, y0, u0, hx, y1, u1] } };
@@ -267,8 +272,9 @@ function building(b) {
     const hl = F.len / 2, holes = [];
     const doorAt = (u, y, w = 1.6, h = 2.6) => holes.push([u - w / 2, u + w / 2, y + 0.15, y + h]);
     for (const [s, u] of b.doors ?? []) if (s === f) doorAt(u, 0);
-    if (b.bridgeDoor?.[0] === f) doorAt(b.bridgeDoor[1], BRIDGE.y, 2.4);
-    if (b.deckDoor?.[0] === f) doorAt(b.deckDoor[1], 7, 2.0);
+    const gap = (u, w) => holes.push([u - w / 2, u + w / 2, top - 0.01, b.h + 1]);
+    if (b.bridgeDoor?.[0] === f) gap(b.bridgeDoor[1], 2.4);
+    if (b.deckDoor?.[0] === f) gap(b.deckDoor[1], 2.0);
     if (b.bay?.[0] === f) holes.push([b.bay[1] - b.bay[2] / 2, b.bay[1] + b.bay[2] / 2, 0.15, b.bay[3]]);
     const nwin = Math.max(1, Math.floor((F.len - 2) / 3.5));
     for (let i = 0; i < levels.length; i++) {
@@ -307,10 +313,10 @@ function building(b) {
     kit.box(M.roof, -kx - 0.3, kh, k0 - 0.3, kx + 0.3, kh + 0.3, k1 + 0.3);
     loot.push([0, (k0 + k1) / 2, 0.12, 0]);
   }
-  // Loot: one spot on each floor, by the wall away from the stairs, and one on the roof.
+  // Loot: one spot on the ground floor, by the wall away from the stairs, and one on the terrace.
   if (b.kind !== 'canopy') {
     levels.forEach((y, i) => loot.push([-sx * (hx - T - 1.2), (i % 2 ? -1 : 1) * (hz - T - 1.2), y + (i === 0 ? 0.15 : 0), 0]));
-    if (nf > 1) loot.push([0, 0, top, 0]);
+    loot.push([0, 0, top, 0]);
   }
   const group = new THREE.Group();
   group.name = 'town_' + b.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
