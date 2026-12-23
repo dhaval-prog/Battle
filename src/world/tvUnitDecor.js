@@ -1,9 +1,10 @@
 // The TV unit's inside, made more of a place (main.js, once the room is in): its stairs get a hardwood nosing on
-// every step and a black steel handrail along their open sides; each compartment a rug on its floor, warm wall
-// lamps on its side panels and a framed picture on its back wall. Built in the room's own metres (the numbers
+// every step and a black steel handrail along their open sides; each compartment warm wall lamps on its side
+// panels and a framed picture on its back wall. Built in the room's own metres (the numbers
 // below are tools/pack-room.mjs TVB's, after its tvLift), in one group scaled up with the room. Only seen: none of
 // it stops anything (the stairs and boards under it already do), so the multiplayer server's map is the same.
 import * as THREE from 'three';
+import { FOREST_RULES } from './forestRules.js';
 
 // TVB, as tools/pack-room.mjs builds it (room metres).
 const TVB = (() => {
@@ -25,7 +26,6 @@ const stepAt = (s, i) => { const dz = (s.z1 - s.z0) / s.n, a = s.z0 + dz * i, b 
 export const TV_DECOR = {
   nosing: { h: 0.0018, d: 0.0034, over: 0.0009, color: 0x3a2516 },
   rail: { every: 6, h: 0.037, r: 0.00075, post: 0.0006, inset: 0.0016, color: 0x15171a },
-  rug: { lift: 0.0004, margin: 0.03 },
   lamp: { y: 0.16, w: 0.012, h: 0.018, glow: 0.05, color: 0xffc27a },
   frame: { w: 0.11, h: 0.075, border: 0.005 },
 };
@@ -72,17 +72,10 @@ export function buildTvUnitDecor({ scene, K }) {
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
     mesh.castShadow = true; group.add(mesh);
   }
-  // Each compartment: a rug, two wall lamps, a picture. Lower storey: the stair along the back (x 2.29+), so the
-  // rug lies in front of it; upper: the stair along the front (x up to 2.045), the rug behind it.
-  const rugTex = [rugTexture(0), rugTexture(1), rugTexture(2)];
+  // Each compartment: two wall lamps and a picture.
   const glowTex = glowTexture();
   TVB.bays.forEach(([zlo, zhi], bi) => {
-    for (const [storey, y, x0, x1, xLamp] of [['lower', TVB.floor, 1.975, 2.275, 2.2], ['upper', TVB.shelf[1], 2.06, 2.355, 2.12]]) {
-      const m = D.rug.margin, zA = zlo + m + (storey === 'lower' ? 0.09 : 0.02), zB = zhi - m - (storey === 'upper' ? 0.09 : 0.02);
-      const rug = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0 - 0.02, zB - zA), new THREE.MeshStandardMaterial({ map: rugTex[(bi + (storey === 'upper' ? 1 : 0)) % 3], roughness: 0.95 }));
-      rug.rotation.x = -Math.PI / 2; // (the plane's width across x, its height along z)
-      rug.position.set((x0 + x1) / 2, y + D.rug.lift, (zA + zB) / 2); rug.receiveShadow = true;
-      group.add(rug);
+    for (const [storey, y, xLamp] of [['lower', TVB.floor, 2.2], ['upper', TVB.shelf[1], 2.12]]) {
       // (wall lamps on both side panels, facing into the compartment, half way up the storey)
       for (const [z, nz] of [[zlo + 0.0006, 1], [zhi - 0.0006, -1]]) group.add(wallLamp(xLamp, y + D.lamp.y * (storey === 'lower' ? 0.9 : 0.8), z, nz, glowTex));
       // (a framed picture on the back wall)
@@ -117,23 +110,7 @@ function picture(z, y, seed) {
   return g;
 }
 
-// Canvas textures: woven rugs (a border, a field and a pattern), simple prints (a landscape at dusk), a soft glow.
-function rugTexture(kind) {
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 384;
-  const g = cv.getContext('2d');
-  const pal = [['#7a2e2a', '#c9a46a', '#2c3e50', '#e8dcc4'], ['#2f4858', '#d9b38c', '#8c3b2e', '#efe6d2'], ['#4a5d3a', '#d8c08a', '#6b3a2e', '#ece2cc']][kind];
-  g.fillStyle = pal[0]; g.fillRect(0, 0, 256, 384);
-  g.strokeStyle = pal[1]; g.lineWidth = 14; g.strokeRect(14, 14, 228, 356);
-  g.strokeStyle = pal[3]; g.lineWidth = 4; g.strokeRect(30, 30, 196, 324);
-  g.fillStyle = pal[2];
-  for (let y = 60; y < 340; y += 46) for (let x = 56; x < 220; x += 48) { g.beginPath(); g.moveTo(x, y - 16); g.lineTo(x + 16, y); g.lineTo(x, y + 16); g.lineTo(x - 16, y); g.closePath(); g.fill(); }
-  g.fillStyle = pal[1];
-  for (let y = 60; y < 340; y += 46) for (let x = 56; x < 220; x += 48) g.fillRect(x - 3, y - 3, 6, 6);
-  // (fringe and wear)
-  for (let i = 0; i < 4000; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.08})`; g.fillRect(Math.random() * 256, Math.random() * 384, 2, 2); }
-  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
-}
+// Canvas textures: simple prints (a landscape at dusk), a soft glow.
 function artTexture(seed) {
   const cv = document.createElement('canvas'); cv.width = 192; cv.height = 128;
   const g = cv.getContext('2d'), hues = [18, 200, 280, 35, 160, 330, 50, 220][seed % 8];
@@ -154,4 +131,61 @@ function glowTexture() {
   gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.3, 'rgba(255,255,255,.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(cv);
+}
+
+// The lower compartments' open fronts boarded up half way (buildTvPlanks): rows of light, thin pine boards across
+// each one from its floor up (`up` of the way to the shelf), every board in short pieces of different lengths, the
+// joints staggered row to row. Each piece is solid and breaks on its own (world/forestBreak.js, kind 'plank': one
+// bullet knocks a piece out, a hole to see and shoot through; a grenade blows out what's near it), online too (the
+// server keeps their health with the forest's: server/src/forest.js). Sizes in game metres.
+export const TV_PLANKS = { up: 0.5, row: 0.3, gap: 0.025, thick: 0.07, len: [0.7, 1.15], joint: 0.008, inset: 0.05 };
+export function buildTvPlanks({ scene, solids, K }) {
+  const P = TV_PLANKS, F = TVB.front * K + P.inset + P.thick / 2;
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647); // (the same boards every time: the server's table)
+  const pieces = [];
+  for (const [zlo, zhi] of TVB.bays) {
+    const y0 = TVB.floor * K, y1 = (TVB.floor + (TVB.shelf[0] - TVB.floor) * P.up) * K, z0 = zlo * K, z1 = zhi * K;
+    const rows = Math.max(1, Math.round((y1 - y0) / P.row)), rh = (y1 - y0) / rows;
+    for (let r = 0; r < rows; r++) {
+      const yb = y0 + r * rh, h = rh - P.gap, x = F + (rnd() - 0.5) * 0.012;
+      let z = z0;
+      // (the first piece of a row cut shorter by a random amount: the joints staggered)
+      let first = true;
+      while (z1 - z > 0.05) {
+        let len = P.len[0] + rnd() * (P.len[1] - P.len[0]);
+        if (first) { len *= 0.35 + rnd() * 0.65; first = false; }
+        if (z1 - (z + len) < P.len[0] * 0.5) len = z1 - z; // (no sliver at the end)
+        pieces.push({ x, y: yb + P.gap / 2 + h / 2, z: z + len / 2, h, len: len - P.joint, tone: rnd() });
+        z += len;
+      }
+    }
+  }
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const mat = new THREE.MeshStandardMaterial({ map: pineTexture(), roughness: 0.82 });
+  const inst = new THREE.InstancedMesh(geo, mat, pieces.length);
+  inst.name = 'tv_planks'; inst.castShadow = true; inst.receiveShadow = true;
+  const proxies = new THREE.Group(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
+  const items = pieces.map((pc, i) => {
+    const pos = new THREE.Vector3(pc.x, pc.y, pc.z), sc = new THREE.Vector3(P.thick, pc.h, pc.len);
+    m4.compose(pos, q, sc); inst.setMatrixAt(i, m4);
+    inst.setColorAt(i, c.setHSL(0.085 + pc.tone * 0.02, 0.45 + pc.tone * 0.12, 0.6 + (pc.tone - 0.5) * 0.12));
+    const box = new THREE.Mesh(geo); box.position.copy(pos); box.scale.copy(sc); proxies.add(box);
+    return { kind: 'plank', hp: FOREST_RULES.hp.plank, pos, r: pc.len / 2, h: pc.h, meshes: [inst], idx: i, mat: m4.toArray(), box };
+  });
+  inst.instanceMatrix.needsUpdate = true; inst.instanceColor.needsUpdate = true;
+  scene.add(inst);
+  solids.add(proxies); // (one go: every piece's faces, each its own range)
+  for (const it of items) { const r = solids.ranges.get(it.box); it.faces = r ? [r] : []; delete it.box; }
+  return { mesh: inst, items };
+}
+// Light, planed pine: pale, a fine grain along it.
+function pineTexture() {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, 256, 64);
+  let s = 3; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 70; i++) { const y = r() * 64; g.strokeStyle = `rgba(150,95,45,${0.06 + r() * 0.12})`; g.lineWidth = 0.6 + r() * 1.4; g.beginPath(); g.moveTo(0, y); for (let x = 0; x <= 256; x += 32) g.lineTo(x, y + Math.sin(x * 0.02 + i) * 2.5); g.stroke(); }
+  for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(120,80,40,${r() * 0.05})`; g.fillRect(r() * 256, r() * 64, 6 + r() * 20, 1); } // (fine streaks)
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
 }

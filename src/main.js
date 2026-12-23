@@ -22,7 +22,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
 import { toonify, outlineShell, applyLook, rimLight } from './world/look.js';
-import { buildTvUnitDecor } from './world/tvUnitDecor.js';
+import { buildTvUnitDecor, buildTvPlanks } from './world/tvUnitDecor.js';
 import { decorateRoom } from './world/decor.js';
 import { Footprints } from './fx/footprints.js';
 import { Flag } from './world/flag.js';
@@ -1204,6 +1204,8 @@ function loadWorld() {
     try {
       roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
       roomFurniture.push(...roomForest.boxes);
+      // (the TV unit's boards break with the forest's pieces, and online the server keeps their health with them)
+      roomForest.breakables.push(...buildTvPlanks({ scene, solids, K: ROOM.scale }).items);
       forestBreak = createForestBreak({
         root: roomForest.root, solids, items: roomForest.breakables, mats: roomForest.breakMats, leafMap: roomForest.leafMap,
         culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,
@@ -4536,7 +4538,6 @@ const setCtx = (b, txt) => {
 };
 function updateCoverUi(dt) {
   const C = ctl.cover;
-  ctl.autoCover = settings.autoCover ?? 'assist';
   ctl.ropeRelease = settings.ropeRelease ?? 'hold';
   // (settled in: a breath out; the slide's dust trailing)
   if (coverFx.breath > 0 && (coverFx.breath -= dt) <= 0 && C && !C.run) play('huff', { volume: 0.22, rate: rand(1.05, 1.2), wet: 0.03, echo: 0 });
