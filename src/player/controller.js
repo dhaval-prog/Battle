@@ -189,6 +189,9 @@ export const HANG = {
 // (less than `blocked` of the move let through) and off an edge (carried on into the fall). At the end, with the
 // stick held, it's up and running (into the sprint); let go of, it stays crouched. Jump during it jumps out of it;
 // another can't start for `cool` s.
+// Letting go of the stick above `from` m/s: carried on at `carry` of the speed, easing to a stop over `dur` s
+// (about 0.5 m from a sprint); a skid's sound and dust above `sound` m/s.
+export const STOP_SKID = { from: 3.5, carry: 0.55, dur: 0.28, sound: 5.5 };
 export const SLIDE = { dur: 0.7, min: 5.5, end: 3.2, steer: 1.2, blocked: 0.35, cool: 0.4 };
 const LAND_ROLL_MIN = 0.4; // m: a jump on the sprint coming down at least this far lands in a roll (not onto something as high)
 const LAND_CLIP = 3; // m: a fall standing still from higher than this plays the landing clip (shorter: the knees only)
@@ -1405,6 +1408,15 @@ export class PlayerController {
     root.rotation.y = this.facing;
     const turnRate = dt > 0 ? Math.atan2(Math.sin(this.facing - prevFacing), Math.cos(this.facing - prevFacing)) / dt : 0;
 
+    // Letting go at a run or a sprint: a short skid to a stop (STOP_SKID: carried on, slowing, with the body's own
+    // skid in action.js), not dead still at once.
+    if (!moving && this._moving && this.grounded && !this.busy && !this.cover && !this.prone && !this.crouched && !this._skid && (this._lastSpeed ?? 0) > STOP_SKID.from && this._lastWay) {
+      const v = this._lastSpeed * STOP_SKID.carry;
+      this._skid = { t: STOP_SKID.dur, dur: STOP_SKID.dur, x: this._lastWay[0] * v, z: this._lastWay[1] * v };
+      if (this._lastSpeed > STOP_SKID.sound) this.onCover?.('skid', root.position, { speed: this._lastSpeed });
+      this.c.stopKick?.(this._lastSpeed);
+    }
+    if (moving) this._skid = this._skid?.cover ? this._skid : null; // (moving again: the skid's over)
     if (moving && !this.prone && !cov) {
       // World move direction from camera-relative input.
       const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
@@ -1431,7 +1443,7 @@ export class PlayerController {
       // On stairs, slower: up more than down, eased in and out so the change isn't a jolt (STAIR_PACE).
       this._stairK = THREE.MathUtils.damp(this._stairK ?? 1, this.grounded && this._stairOn ? STAIR_PACE[this._stairOn] : 1, STAIR_PACE.ease, dt);
       speed *= this._stairK;
-      this._lastSpeed = speed;
+      this._lastSpeed = speed; this._lastWay = [wx, wz];
       const x0 = root.position.x, z0 = root.position.z;
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, this.box.x0, this.box.x1);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, this.box.z0, this.box.z1);
@@ -1554,7 +1566,7 @@ export class PlayerController {
     // Peeking round a corner: lean the upper body (not while sprinting, jumping or busy).
     c.peekTarget = !sprinting && this.grounded && !this.busy ? inp.peek || this._coverLean() : 0;
     const speedK = moving ? Math.min(1, SPEED[gait] / 4.6) : 0;
-    c.leanTarget = THREE.MathUtils.clamp(-turnRate * 0.05, -0.14, 0.14) * speedK;
+    c.leanTarget = THREE.MathUtils.clamp(-turnRate * 0.08, -0.22, 0.22) * speedK; // (banking into a turn: more the faster)
     this.exert = THREE.MathUtils.clamp(this.exert + (sprinting ? 0.2 : -0.06) * dt, 0, 1);
     c.breathRate = 0.28 + this.exert * 0.55;
 
@@ -1943,7 +1955,7 @@ export class PlayerController {
       if (amount > 0.3 && wx * dx + wz * dz < -0.5 * d) {
         // (pulled back: a skid to a stop, the knees giving, then free to go the other way)
         const v = (R.sp ?? 0) * COVER_RUN.skidCarry;
-        if (v > 1 && d > 0.01) { this._skid = { x: dx / d * v, z: dz / d * v, t: COVER_RUN.skid, dur: COVER_RUN.skid }; this.c.land?.(Math.min(0.6, v * 0.2), true); this.onCover?.('skid', p, { speed: R.sp }); }
+        if (v > 1 && d > 0.01) { this._skid = { x: dx / d * v, z: dz / d * v, t: COVER_RUN.skid, dur: COVER_RUN.skid, cover: true }; this.c.land?.(Math.min(0.6, v * 0.2), true); this.onCover?.('skid', p, { speed: R.sp }); }
         this.leaveCover(); return null;
       }
       if (d < 0.06) { this._arriveCover(R); }
