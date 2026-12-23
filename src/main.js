@@ -8,7 +8,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
-import { buildContainer, CONTAINER, containerTextures } from './world/container.js';
+import { buildContainer, CONTAINER, containerTextures, loadContainerModels } from './world/container.js';
 import { buildCoverProps, coverPropTextures } from './world/coverProps.js';
 import { MIRRORED } from './player/coverAnim.js';
 import { mirrorClip } from './player/mirrorClip.js';
@@ -1211,6 +1211,7 @@ function loadWorld() {
     // scenery's culling: its horizon test read a container's own top off the heightmap and hid it from a camera
     // lower than that, jumping up its side; a few boxes, the view's own culling does.)
     scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
+    await loadContainerModels(loader); // (the four container models: world/container.js)
     const before = scene.children.length;
     for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
     for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
