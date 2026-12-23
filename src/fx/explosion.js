@@ -62,6 +62,10 @@ export const BLAST = {
   dirt: { n: 12, size: [0.4, 1.7], speed: [2, 5], rise: [4, 8], life: [1.2, 2] }, // earth and dust thrown up (low blasts)
 };
 
+// Grenade sound by distance: the crack within near m; the rumble from far[0] m, full at far[1] m; the debris
+// coming down within debris m.
+export const BLAST_SOUND = { near: 18, nearVol: 1, far: [12, 40], farVol: 0.9, debris: 25, debrisVol: 0.6 };
+
 export class Effects {
   constructor(scene) {
     this.scene = scene;
@@ -121,7 +125,14 @@ export class Effects {
     const dist = camera ? camera.position.distanceTo(pos) : 10;
     this.shake = Math.max(this.shake, Math.min(1, 6 / (dist + 2)));
     play('boom', { volume: 1, pos, camera, wet: 0.45, echo: 0.55 });
+    // Close by, a crack and thump on top; further off, a rolling rumble (arriving later: play's speed of sound);
+    // then what it threw up pattering down (BLAST_SOUND).
+    const S = BLAST_SOUND, near = Math.max(0, 1 - dist / S.near);
+    if (near > 0) play('boomNear', { volume: S.nearVol * near, pos, camera, wet: 0.2, echo: 0.3 });
+    if (dist > S.far[0]) play('boomFar', { volume: S.farVol * Math.min(1, (dist - S.far[0]) / (S.far[1] - S.far[0])), pos, camera, wet: 0.7, echo: 0.8 });
+    if (dist < S.debris) play('debris', { volume: S.debrisVol * (1 - dist / S.debris), pos, camera, wet: 0.3, echo: 0.1, delay: 0.45 });
     this.onShockwave?.(pos);
+    this.onBlast?.(pos); // (main.js: what it does to you: ears, screen, push)
   }
 
   _fireball(pos) {

@@ -19,7 +19,7 @@
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { findHole, BLAST } from '../../src/world/blastHole.js';
 import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
-import { blastDamage } from '../../src/player/vitals.js';
+import { blastDamage, blastCover } from '../../src/player/vitals.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
 const HISTORY_MS = 1000; // positions kept for looking back
@@ -321,7 +321,8 @@ export class Room {
     for (const q of this.players.values()) {
       if (!q.alive || q.sky === 1) continue;
       const chest = [q.pos[0], q.pos[1] + (q.k === POSTURE.prone ? 0.3 : q.k === POSTURE.crouch ? 0.7 : 1.1), q.pos[2]];
-      const d = blastDamage(Math.hypot(chest[0] - m.at[0], chest[1] - m.at[1], chest[2] - m.at[2]));
+      let d = blastDamage(Math.hypot(chest[0] - m.at[0], chest[1] - m.at[1], chest[2] - m.at[2]));
+      if (d > 0 && this.map) d *= blastCover((a, b) => this.map.clear(a, b, 'shot'), m.at, chest); // (walls and furniture shield)
       if (d <= 0) continue;
       this._damage(q, d, p, { from: m.at, why }, out);
     }

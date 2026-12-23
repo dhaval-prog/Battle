@@ -330,6 +330,25 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 #suppress::before { content: ''; position: absolute; inset: 0; background: #808080; mix-blend-mode: saturation; opacity: .55; }
 #suppress::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 38%, rgba(10,8,6,.35) 70%, rgba(5,4,3,.8) 100%); }
 #suppress.hidden { display: none; }
+/* A blast close by (main.js blastFeel): a white flash, and dirt spattered over the edges, running off. */
+#blastFlash { position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, #fffbe8 0%, #fff4d0 55%, #ffe3a8 100%); }
+#blastFlash.on { animation: blastFlash .55s ease-out forwards; }
+@keyframes blastFlash { 0% { opacity: var(--k, 1); } 100% { opacity: 0; } }
+#blastDirt { position: fixed; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+#blastDirt i { position: absolute; width: var(--s); height: calc(var(--s) * .8); margin: calc(var(--s) * -.5); border-radius: 46% 54% 40% 60%;
+  background: radial-gradient(circle at 40% 40%, rgba(70,55,40,.95), rgba(45,35,25,.85) 60%, rgba(40,30,20,0) 72%); transform: rotate(var(--r)) scale(.2); opacity: 0; }
+#blastDirt.on i { animation: blastDirt 2.6s ease-out forwards; }
+@keyframes blastDirt { 0% { transform: rotate(var(--r)) scale(.2); opacity: 0; } 6% { transform: rotate(var(--r)) scale(1.1); opacity: 1; } 55% { opacity: .85; } 100% { transform: rotate(var(--r)) translateY(28px) scale(1); opacity: 0; } }
+/* A live grenade near you (main.js GREN_WARN): a marker at the edge of the view towards it, pulsing. */
+#nadeWarn { position: fixed; inset: 0; z-index: 4; pointer-events: none; }
+.nadeWarn { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--a)); }
+.nadeWarn b { position: absolute; left: -22px; top: calc(-1 * min(34vh, 210px) - 22px); width: 44px; height: 44px; border-radius: 50%;
+  background: rgba(20,14,10,.55) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23ffb020' d='M10 3h4v2h-1v1.2A6.5 6.5 0 1 1 9 6.3V5h1z'/%3E%3Cpath fill='%23fff' d='M15 3l3-1 .6 1.6-3 1z'/%3E%3C/svg%3E") center/62% no-repeat;
+  border: 2px solid rgba(255,176,32,.9); transform: rotate(calc(-1 * var(--a))) scale(var(--k)); animation: nadeWarn var(--p) ease-in-out infinite alternate; }
+.nadeWarn i { position: absolute; left: -9px; top: calc(-1 * min(34vh, 210px) - 40px); border: 9px solid transparent; border-bottom: 11px solid rgba(255,176,32,.95); border-top: 0; }
+.nadeWarn.close b { border-color: #ff3b30; background-color: rgba(120,10,0,.6); }
+.nadeWarn.close i { border-bottom-color: #ff3b30; }
+@keyframes nadeWarn { from { opacity: .45; } to { opacity: 1; } }
 #hitMark { position: fixed; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; pointer-events: none; opacity: 0; }
 #hitMark i { position: absolute; left: 14px; top: 3px; width: 2px; height: 7px; background: #fff; box-shadow: 0 0 2px rgba(0,0,0,.8); transform-origin: 1px 12px; }
 #hitMark i:nth-child(1) { transform: rotate(45deg); }

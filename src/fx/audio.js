@@ -6,7 +6,7 @@
 const SOUND_SPEED = 343;
 
 let ctx = null;
-let master = null, reverbIn = null, echoIn = null;
+let master = null, reverbIn = null, echoIn = null, deafLp = null, deafGain = null, rawOut = null;
 const buffers = {};
 
 // Browsers only allow sound after a tap/click: call this from an input handler.
@@ -34,7 +34,16 @@ function buildGraph() {
   comp.release.value = 0.15;
   master = ctx.createGain();
   master.gain.value = 0.9;
-  master.connect(comp).connect(ctx.destination);
+  // Deafened by a blast close by (deafen()): everything but the ringing goes through a low-pass that closes
+  // down and opens up again, and a little quieter.
+  deafLp = ctx.createBiquadFilter();
+  deafLp.type = 'lowpass';
+  deafLp.frequency.value = 20000;
+  deafGain = ctx.createGain();
+  master.connect(deafLp).connect(deafGain).connect(comp).connect(ctx.destination);
+  rawOut = ctx.createGain(); // (the ringing in the ears: past the muffle)
+  rawOut.gain.value = 0.9;
+  rawOut.connect(comp);
 
   // The room's reverb.
   const conv = ctx.createConvolver();
@@ -64,6 +73,16 @@ function buildGraph() {
   buffers.gun = [0, 1, 2, 3].map((i) => make(0.4, (d, sr) => tommyShot(d, sr, i))); // (the Tommy gun's, the soldiers' too)
   buffers.pistol = [0, 1, 2].map((i) => make(0.35, (d, sr) => pistolShot(d, sr, i)));
   buffers.boom = make(4, explosion);
+  // A grenade close by: a sharp crack with a thump you feel; far off: a low rolling rumble (fx/explosion.js);
+  // after it, bits of what it threw up pattering down. Ears ringing after a blast close by (deafen).
+  buffers.boomNear = [0, 1].map((i) => make(1.2, (d, sr) => blastCrack(d, sr, i)));
+  buffers.boomFar = [0, 1].map((i) => make(3.5, (d, sr) => blastRumble(d, sr, i)));
+  buffers.debris = [0, 1, 2].map((i) => make(2.2, (d, sr) => debrisPatter(d, sr, i)));
+  buffers.ring = make(4, earRing);
+  // Grenade handling: the pin pulled, the throw's whoosh, a smoke canister bouncing.
+  buffers.pinPull = make(0.35, (d, sr) => { metal(d, sr, [[0, 0.5, 3600], [0.09, 0.9, 2700], [0.11, 0.5, 4800]], 0, 0.02); hiss(d, sr, 0.02, 0.07, 0.15, 3000); });
+  buffers.whoosh = [0, 1].map((i) => make(0.5, (d, sr) => whoosh(d, sr, i)));
+  buffers.nadeBounce = [0, 1, 2].map((i) => make(0.35, (d, sr) => metal(d, sr, [[0, 1, 900 + i * 170], [0.008, 0.5, 2100 + i * 200]], 120 + i * 15, 0.06)));
   buffers.tink = [0, 1, 2, 3, 4].map((i) => make(0.25, (d, sr) => tink(d, sr, i)));
   buffers.hit = [0, 1, 2].map(() => make(0.15, impact));
   // A bullet into each of the room's surfaces (fx/impacts.js kinds).
@@ -151,7 +170,8 @@ function buildGraph() {
 // opts: volume, rate, pos (world) + camera for pan/distance, wet (reverb), echo
 export const soundLog = { on: false, names: [] }; // (for tests: which sounds were asked for)
 // muffle: a cutoff (Hz) for the sound's high end (in a hollow in the furniture: dull).
-export function play(name, { volume = 1, rate = 1, pos = null, camera = null, wet = 0.35, echo = 0.3, muffle = 0 } = {}) {
+// raw: straight out, past the deafened muffle (the ringing in your own ears). delay: s before it starts.
+export function play(name, { volume = 1, rate = 1, pos = null, camera = null, wet = 0.35, echo = 0.3, muffle = 0, raw = false, delay = 0 } = {}) {
   if (soundLog.on) soundLog.names.push(name);
   if (!ctx || ctx.state !== 'running') return;
   let buf = buffers[name];
@@ -165,7 +185,7 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
     pan = dist > 0.5 ? Math.max(-1, Math.min(1, (dx * e[0] + dy * e[1] + dz * e[2]) / dist)) * 0.75 : 0;
   }
   const att = 1 / (1 + dist * 0.06); // further = quieter
-  const t0 = ctx.currentTime + dist / SOUND_SPEED;
+  const t0 = ctx.currentTime + dist / SOUND_SPEED + delay;
   const src = ctx.createBufferSource();
   src.buffer = buf;
   src.playbackRate.value = rate;
@@ -181,6 +201,7 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
     p.pan.value = pan;
     node = node.connect(p);
   }
+  if (raw) { node.connect(rawOut); src.start(t0); return; }
   node.connect(master);
   const send = ctx.createGain();
   send.gain.value = Math.min(1, wet + dist * 0.01);
@@ -189,6 +210,73 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
   es.gain.value = echo * Math.min(1.5, 0.6 + dist * 0.02);
   node.connect(es).connect(echoIn);
   src.start(t0);
+}
+
+// Deafened by a blast (k 0..1 how close): the world's sound dulls to a thud and comes back over secs s.
+export function deafen(k, secs = 2.5) {
+  if (!ctx || !deafLp) return;
+  const t = ctx.currentTime, f = deafLp.frequency, g = deafGain.gain;
+  const low = 20000 * Math.pow(350 / 20000, Math.min(1, k)); // (k 1: 350 Hz)
+  f.cancelScheduledValues(t); g.cancelScheduledValues(t);
+  f.setValueAtTime(Math.min(f.value, low), t);
+  f.setTargetAtTime(low, t, 0.01);
+  f.setTargetAtTime(20000, t + secs * 0.35, secs * 0.3);
+  g.setValueAtTime(g.value, t);
+  g.setTargetAtTime(1 - 0.45 * k, t, 0.01);
+  g.setTargetAtTime(1, t + secs * 0.35, secs * 0.3);
+}
+
+// A blast close by: a hard crack, a deep thump falling in pitch, and roar.
+function blastCrack(d, sr, v) {
+  let lp = 0, lp2 = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, f = 55 * Math.exp(-t * 2.5) + 28 + v * 4;
+    lp += (noise() - lp) * 0.12; lp2 += (lp - lp2) * 0.05;
+    d[i] = noise() * Math.exp(-t / 0.006) * 1.3 + Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.28) * 1.1 + lp * Math.exp(-t / 0.18) * 1.4 + lp2 * Math.exp(-t / 0.5) * 2.5;
+  }
+}
+// Far off: no crack, a low rolling rumble that swells and rolls on.
+function blastRumble(d, sr, v) {
+  let lp = 0, lp2 = 0, seed = 3 + v * 17;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const rolls = Array.from({ length: 5 }, (_, k) => [0.05 + k * 0.35 + rnd() * 0.25, 0.5 + rnd() * 0.5]);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.03; lp2 += (lp - lp2) * 0.03;
+    let env = Math.min(1, t / 0.06) * Math.exp(-t / 0.9);
+    for (const [at, a] of rolls) if (t > at) env += a * 0.4 * Math.exp(-(t - at) / 0.4) * Math.min(1, (t - at) / 0.05);
+    d[i] = lp2 * env * 9 + Math.sin(2 * Math.PI * 34 * t) * Math.exp(-t / 0.6) * 0.5;
+  }
+}
+// Bits coming down after a blast: a shower of small ticks and taps, thinning out.
+function debrisPatter(d, sr, v) {
+  let seed = 31 + v * 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let k = 0; k < 46; k++) {
+    const at = Math.pow(rnd(), 1.7) * 1.9, a = (0.25 + rnd() * 0.75) * (1 - at / 2.2), f = 900 + rnd() * 3500, len = 0.01 + rnd() * 0.03;
+    const i0 = Math.floor(at * sr);
+    for (let i = i0; i < Math.min(d.length, i0 + len * sr * 4); i++) {
+      const t = (i - i0) / sr;
+      d[i] += (Math.sin(2 * Math.PI * f * t) * 0.5 + noise() * 0.6) * Math.exp(-t / len) * a * 0.5;
+    }
+  }
+}
+// The ringing in your ears: a high tone and its beat, fading slowly.
+function earRing(d, sr) {
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    d[i] = (Math.sin(2 * Math.PI * 3950 * t) * 0.7 + Math.sin(2 * Math.PI * 4010 * t) * 0.3) * Math.min(1, t / 0.08) * Math.exp(-t / 1.4) * 0.35;
+  }
+}
+// A throw: air rushing past, rising and falling.
+function whoosh(d, sr, v) {
+  let a = 0, b = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, env = Math.sin(Math.PI * Math.min(1, t / 0.42)) ** 2;
+    const k = 0.08 + 0.25 * env + v * 0.03;
+    a += (noise() - a) * k; b += (a - b) * k;
+    d[i] = (a - b) * env * 2.2;
+  }
 }
 
 function inject(d, sr) {

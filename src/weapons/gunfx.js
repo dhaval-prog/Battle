@@ -231,6 +231,18 @@ export class GunFx {
     });
   }
 
+  // A blast at `at`: spent casings and shells lying within r m are flung out and up again (main.js blastFeel).
+  blastPush(at, r = 6) {
+    for (const c of this.casings) {
+      const dx = c.pos.x - at.x, dz = c.pos.z - at.z, d = Math.hypot(dx, dz);
+      if (d > r) continue;
+      const k = 1 - d / r, s = 2 + 7 * k;
+      c.vel.set(dx / (d || 1) * s + rand(-0.5, 0.5), 2 + 5 * k * rand(0.6, 1), dz / (d || 1) * s + rand(-0.5, 0.5));
+      c.rest = false; c.bounces = 0; c.age = Math.min(c.age, 1);
+      c.spin.set(rand(-30, 30), rand(-30, 30), rand(-30, 30));
+    }
+  }
+
   // Firing stopped (or a pause in the burst): let the barrel smoke.
   _endBurst() {
     // A long burst: a slow haze left hanging where the muzzle was, drifting off sideways and up.

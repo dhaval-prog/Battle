@@ -1194,6 +1194,13 @@ export class PlayerController {
   }
 
   // camYaw: direction the camera looks, as a character yaw (0 = +Z).
+  // Thrown by a blast: carried along (x, z m/s, slowing over dur s), walls stopping it (main.js blastFeel).
+  blastShove(x, z, dur) {
+    if (this.dead || this.sky || this.move || !this.grounded) return;
+    if (this.cover) this.leaveCover();
+    this._skid = { x, z, t: dur, dur, cover: true }; // (cover: kept while the stick is held)
+  }
+
   update(dt, camYaw) {
     this._camYaw = camYaw;
     // (Just off an ascender: not straight back on it while the stick is still held, since the camera turned on

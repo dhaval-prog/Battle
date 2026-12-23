@@ -335,6 +335,23 @@ The scenery that's drawn many times (the forest's trees, ferns, rocks and fallen
 - **Ammo** (`LOW_AMMO` in `src/main.js`): the Thompson's and pistol's last rounds in a magazine each click under the shot, higher and louder as the gun runs dry. Pulling the trigger on an empty gun with nothing to reload gives a dry click (`dryFired` in the controller).
 - **Burst smoke** (`SMOKE_BUILD` in `src/weapons/gunfx.js`): each shot's puff grows bigger and thicker the longer the trigger is held, up to 16 shots. A burst of 6 or more leaves a slow haze hanging where the muzzle was, drifting off. Aiming down the sight stays clear, as before.
 
+### Grenade impact
+
+- **Ears and sound** (`deafen`, `blastCrack`, `blastRumble`, `debrisPatter`, `earRing` in `src/fx/audio.js`; `BLAST_SOUND` in `src/fx/explosion.js`):
+  - A blast close by adds a sharp crack and a deep thump.
+  - Far off, it rolls in as a rumble, a moment later at the speed of sound.
+  - After it, debris patters down.
+  - A blast that reaches you hard sets your ears ringing and dulls the rest of the sound for a few seconds, scaled by how near it was and how much cover you had. The ringing bypasses the muffling.
+- **The blast reaches you** (`GREN_FEEL`, `blastFeel` in `src/main.js`; called for every blast, online ones too):
+  - **Screen:** a white flash, dirt spattered over the view's edges (`#blastFlash`, `#blastDirt`), the view punched in and knocked away from the blast, the colour drained (the suppression overlay), and a long phone buzz.
+  - **Shove:** within 7 m you're shoved away (`blastShove` in the controller, walls stopping you) and lose your footing for a moment: no moving, shooting or jumping. Within 3.5 m it's longer, with a flinch and a grunt.
+  - **Bots:** they flinch from blasts too far away to hurt them.
+  - **Loose things:** loot lying within 6 m jumps (`gearDrops.hop`: seen only, it lands back in place). Spent cases and shells fly (`gunFx.blastPush`).
+- **Cover** (`blastCover`, `BLAST_COVER` in `src/player/vitals.js`): a blast's damage now depends on what's in the way. Two lines are checked from just above where it went off, one to the chest and one to the head. One line cut lets 60% through and both cut let 25% through. The server does the same (`server/src/room.js` `_blast`), so walls, containers and furniture shield you online too. The screen and ear effects use it as well.
+- **Warning** (`GREN_WARN`, `#nadeWarn`): a live grenade within 9 m puts a marker at the edge of the view pointing to it. It pulses faster as the fuse runs down and turns red within 4 m. Its beeps are louder the nearer it is. Online, other players' grenades aren't followed in flight, so they show no marker.
+- **Kill confirm** (`grenadeConfirm`): your grenade's hits show the hit marker, bigger the more it caught, and each target's hit flash. A kill gets the kill freeze and crunch, and two or more at once call out DOUBLE KILL, TRIPLE KILL and so on.
+- **Throw**: a pin-pull click when you start, a whoosh and a grunt on release; the soldiers' throws whoosh too. A smoke canister bouncing clinks by how hard it hits (`grenades.onBounce`).
+
 ## Mac app (the whole web game)
 
 The Mac download is the web game itself (every map, gun, mode, the CPU soldiers and online play: the same build as the site) in a native window (`desktop/main.js`, Electron). The game's files are inside the app and served to its window from `app://game/`, so it plays offline except for online matches; links out open in the browser, the "Get the app" buttons are hidden in it (`IN_APP` in `src/net/config.js`), and invite links point at the website (`VITE_WEB_URL` at build time). Build it (on Linux or a Mac; needs curl, unzip and zip):
