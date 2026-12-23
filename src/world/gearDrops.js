@@ -349,6 +349,31 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
         if (camera) { b.rotation.y = Math.atan2(camera.position.x - b.position.x, camera.position.z - b.position.z); }
         b.material.opacity = 0.22 * pulse;
       }
+      // Thrown up by a blast (hop): a jump and a turn, landing back where it lay.
+      for (const it of items) {
+        const h = it.hop, g = it.ground;
+        if (!h) continue;
+        if (!g) { it.hop = null; continue; }
+        if (h.y0 === undefined) h.y0 = g.position.y;
+        h.t += dt;
+        const u = Math.min(1, h.t / h.dur);
+        if (!it.spin) g.position.y = h.y0;
+        g.position.y += h.up * 4 * u * (1 - u);
+        g.rotateOnWorldAxis(_up, h.turn * dt * (1 - u));
+        if (u >= 1) { if (!it.spin) g.position.y = h.y0; it.hop = null; }
+      }
+    },
+    // A blast at `at`: what's lying within r m jumps, higher the nearer (main.js blastFeel; seen only, it lands
+    // back in its place, so online everyone still agrees where it lies).
+    hop(at, r = 6) {
+      for (const it of items) {
+        const g = it.ground;
+        if (!g || it.sealed || it.hop) continue;
+        const d = Math.hypot(g.position.x - at.x, g.position.z - at.z);
+        if (d > r) continue;
+        const k = 1 - d / r;
+        it.hop = { t: 0, dur: 0.35 + 0.35 * k, up: 0.15 + 0.6 * k, turn: (Math.random() - 0.5) * 14 * k };
+      }
     },
     // Shows the Pick up button for the nearest item within reach.
     update(dead = false) {

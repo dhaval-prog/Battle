@@ -13,6 +13,19 @@ export function blastDamage(dist) {
   return BLAST.damage * k;
 }
 
+// Cover from a blast (BLAST_COVER): a line from just over where it went off to the chest, and one to the head
+// (head m above the chest); each that something solid cuts takes its share off. k: what gets through with 0, 1 or
+// 2 of them cut. clear(a, b) -> true when nothing solid is between points a and b ([x, y, z]). The same here and
+// on the server (server/src/room.js _blast).
+export const BLAST_COVER = { up: 0.3, head: 0.55, k: [1, 0.6, 0.25] };
+export function blastCover(clear, at, chest) {
+  const from = [at[0], at[1] + BLAST_COVER.up, at[2]];
+  let cut = 0;
+  if (!clear(from, chest)) cut++;
+  if (!clear(from, [chest[0], chest[1] + BLAST_COVER.head, chest[2]])) cut++;
+  return BLAST_COVER.k[cut];
+}
+
 export class Vitals {
   constructor() { this.reset(); }
 

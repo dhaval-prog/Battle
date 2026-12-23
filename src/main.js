@@ -54,7 +54,7 @@ import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { createHudPro } from './ui/hudPro.js';
-import { Vitals, blastDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
+import { Vitals, blastDamage, blastCover, MAX_HP, GUN_AMMO } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
@@ -75,7 +75,7 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
-import { play, skySound, soundLog, forestSound } from './fx/audio.js';
+import { play, skySound, soundLog, forestSound, deafen } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
@@ -577,6 +577,7 @@ const effects = new Effects(scene);
 const redSmoke = new RedSmoke(scene, effects.smoke.uniforms.map.value, { get solids() { return solids; } }); // (the Red Smoke grenade's cloud: fx/redSmoke.js)
 effects.extras.world = { get solids() { return solids; } }; // (the blast's dust ring, scorch and fragments meet the furniture)
 effects.onShockwave = (pos) => ripple?.trigger(pos);
+effects.onBlast = (pos) => blastFeel(pos);
 const gunFx = new GunFx(scene, effects);
 const footprints = new Footprints(scene); // (prints left after walking through dust, a scorch or the Red Smoke's residue)
 // What a bullet hit, for its hit (fx/impacts.js): the face's normal (towards the shooter) and the surface:
@@ -1541,7 +1542,7 @@ function loadGame() {
     zone: () => (royaleOn() && mode === 'play' && !teamOver ? royale.zone : null), // (a battle royale's safe zone)
     grassAt: (p) => roomForest?.inGrass(p) ?? 0, // (a crouching player in the forest's grass is hard to make out)
     makeGrenade: () => grenades.makeMesh(),
-    throwGrenade: (e, mesh, vel, from) => grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }),
+    throwGrenade: (e, mesh, vel, from) => { grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }); play('whoosh', { volume: 0.8, pos: from, camera, wet: 0.2, echo: 0.1 }); },
     friendsNear: (e, at, r) => [meCbIf(e.team), ...enemies.filter((o) => o.team === e.team && o !== e).map(botCb)].some((c) => c?.alive && Math.hypot(c.pos.x - at.x, c.pos.z - at.z) < r),
     onShot: enemyShot,
     respawn: enemyDropIn,
@@ -1583,7 +1584,9 @@ function loadGame() {
     return null;
   };
   grenades.onStick = (at, by, onBody) => play('stickSlap', { volume: onBody ? 0.9 : 0.7, rate: rand(0.9, 1.1), pos: at, camera, wet: 0.15 });
-  grenades.onBeep = (at, k) => play('beep', { volume: 0.35 + 0.35 * k, rate: 1 + 0.08 * k, pos: at, camera, wet: 0.1, echo: 0.05 });
+  grenades.onBeep = (at, k) => { const near = hero ? Math.max(0, 1 - at.distanceTo(hero.root.position) / GREN_WARN.near) : 0; play('beep', { volume: (0.35 + 0.35 * k) * (1 + 0.8 * near), rate: 1 + 0.08 * k, pos: at, camera, wet: 0.1, echo: 0.05 }); }; // (louder near you)
+  // A smoke canister bouncing: a heavy metal clink, by how hard it hit.
+  grenades.onBounce = (at, speed) => play('nadeBounce', { volume: Math.min(0.9, 0.15 + speed * 0.09), rate: rand(0.92, 1.08), pos: at, camera, wet: 0.2, echo: 0.1 });
 
   // A smoke grenade's fuse done: white smoke pours out of the canister (no harm done). Online, everyone sees it.
   grenades.onSmoke = (at, can, by = null) => {
@@ -2531,6 +2534,7 @@ function grenadeDown() {
   if (!ctl.startGrenade()) return false;
   Object.assign(gren, { active: true, down: true, aiming: false, thrown: false, t: 0, cook: 0, kind: nadeKind });
   ctl.input.grenadeHeld = true;
+  play('pinPull', { volume: 0.8, rate: nadeKind === 'smoke' ? 0.85 : 1, wet: 0.05, echo: 0 }); buzz(12); // (the pin out)
   return true;
 }
 function grenadeUp(cancel) {
@@ -2541,6 +2545,7 @@ function grenadeUp(cancel) {
   if (cancel && ctl.cancelGrenade()) { gren.active = false; return; }
   throwVelocity(gren.vel);
   gren.thrown = true;
+  play('whoosh', { volume: 0.7, rate: rand(0.95, 1.08), wet: 0.05, echo: 0 }); play('huff', { volume: 0.4, rate: 1.1, wet: 0.05, echo: 0 }); // (the throw: a whoosh and a grunt)
   ctl.input.grenadeHeld = false; // the wind-up carries on into the throw
 }
 function updateGrenadeAim(dt) {
@@ -2695,19 +2700,125 @@ function blastHurt(at, by, how) {
   const sameSide = (c) => (by ? c !== by && (teamOn() ? c.team === by.team : c !== meCb) : !!c.bot && isMate(c.bot));
   const spared = (c) => sameSide(c) && settings.friendlyFire !== true;
   if (!spared(meCb)) blast(at, by);
+  let hits = 0, kills = 0;
   for (const e of enemies) {
     if (e.dead) continue;
     const cb = botCb(e);
     if (spared(cb)) continue;
-    const d = blastDamage(e.chest(_hitV).distanceTo(at));
-    if (d > 0 && e.damage(d, at.clone(), thrower)) killed(thrower, cb, how);
+    const chest = e.chest(_hitV), dist = chest.distanceTo(at);
+    let d = blastDamage(dist);
+    if (d > 0) d *= coverFrom(at, chest);
+    if (d > 0) {
+      const hpBefore = e.hp;
+      if (e.ctl) e.ctl._shotK = 1;
+      const kill = e.damage(d, at.clone(), thrower);
+      if (kill) killed(thrower, cb, how);
+      if (!by) { hits++; if (kill) kills++; hitFx.hit(e, { at: chest.clone(), dir: chest.clone().sub(at).normalize(), head: false, amount: Math.min(d, hpBefore), hpBefore, kill, camera }); }
+    } else if (dist < GREN_FEEL.flinch) e.c.hitKick?.(at, 0.5 * (1 - dist / GREN_FEEL.flinch)); // (out of its reach: still flinches)
   }
+  if (hits) grenadeConfirm(hits, kills);
+}
+// Your grenade caught someone: the hit marker (bigger for more caught), and for a kill the kill moment; two or
+// more killed at once: a call-out.
+function grenadeConfirm(hits, kills) {
+  hitMark(Math.min(9, 1 + (hits - 1) * 3), { kill: kills > 0, heavy: true });
+  if (kills) killMoment(kills > 1);
+  if (kills >= 2) toast(kills === 2 ? 'DOUBLE KILL' : kills === 3 ? 'TRIPLE KILL' : `${kills}× KILL`, 1800);
+}
+// What of a blast at `at` gets to `to` past walls and furniture (player/vitals.js blastCover; the server the same).
+const _cvA = new THREE.Vector3(), _cvD = new THREE.Vector3();
+function coverFrom(at, to) {
+  const clear = (a, b) => { _cvA.fromArray(a); _cvD.fromArray(b).sub(_cvA); const l = _cvD.length(); if (l < 1e-4) return true; _cvD.divideScalar(l); return solids.ray(_cvA, _cvD, l, 'shot') >= l; };
+  return blastCover(clear, at.toArray(), to.toArray());
+}
+// A blast went off (any: yours, a soldier's, someone's online, one in the hand) (GREN_FEEL). k: how hard it
+// reaches you, by how near and how much cover: your ears ring and the world goes dull; a white flash, dirt
+// spattered over the edges of the view, the view punched in and knocked away, the colour draining; near enough,
+// you're shoved away and thrown off balance for a moment; the phone buzzes long. What's lying near jumps,
+// spent cases fly.
+const GREN_FEEL = { reach: 16, ear: 0.2, flash: 0.25, dirt: 6, shove: 7, shoveSpeed: 10, stun: [0.35, 0.9], knock: 3.5, punch: 9, view: 0.09, flinch: 10, items: 6 };
+let stunT = 0;
+const blastFlashEl = document.getElementById('blastFlash'), blastDirtEl = document.getElementById('blastDirt');
+function blastFeel(pos) {
+  gearDrops?.hop?.(pos, GREN_FEEL.items);
+  gunFx.blastPush(pos, GREN_FEEL.items);
+  if (!hero || !ctl || mode !== 'play') return;
+  const me = ctl.dead ? camera.position : _gfChest.copy(hero.root.position).setY(hero.root.position.y + (ctl.prone ? 0.3 : ctl.crouched ? 0.7 : 1.1));
+  const dist = me.distanceTo(pos);
+  if (dist > GREN_FEEL.reach) return;
+  const cover = coverFrom(pos, me), k = (1 - dist / GREN_FEEL.reach) ** 1.3 * cover;
+  if (k <= 0.02) return;
+  if (k > GREN_FEEL.ear) { deafen(k, 1.5 + 3 * k); play('ring', { volume: 0.25 + 0.75 * k, raw: true }); }
+  if (k > GREN_FEEL.flash && blastFlashEl) { blastFlashEl.style.setProperty('--k', String(Math.min(1, k * 1.3))); blastFlashEl.classList.remove('on'); void blastFlashEl.offsetWidth; blastFlashEl.classList.add('on'); }
+  if (dist < GREN_FEEL.dirt && cover > 0.9 && blastDirtEl) dirtScreen(1 - dist / GREN_FEEL.dirt);
+  fovPunch = Math.max(fovPunch, GREN_FEEL.punch * k);
+  suppress = Math.min(1, suppress + k * 1.2);
+  buzz(Math.round(80 + 320 * k));
+  if (ctl.dead) return;
+  // The view knocked up and away from it, coming back (hitView's debt).
+  const ang = Math.atan2(pos.x - hero.root.position.x, pos.z - hero.root.position.z) - (yaw + Math.PI);
+  const side = Math.sin(ang) > 0 ? -1 : 1, dp = GREN_FEEL.view * k, dy = side * GREN_FEEL.view * 0.7 * k;
+  pitch = THREE.MathUtils.clamp(pitch - dp, -0.6, 0.9); yaw += dy; hitDebtP += dp; hitDebtY += dy;
+  if (dist < GREN_FEEL.shove && cover > 0.5) {
+    const s = (1 - dist / GREN_FEEL.shove), dx = hero.root.position.x - pos.x, dz = hero.root.position.z - pos.z, l = Math.hypot(dx, dz) || 1;
+    ctl.blastShove(dx / l * GREN_FEEL.shoveSpeed * s, dz / l * GREN_FEEL.shoveSpeed * s, 0.35 + 0.3 * s);
+    hero.hitKick(pos, 1 + 2 * s);
+    const knocked = dist < GREN_FEEL.knock;
+    stunT = Math.max(stunT, knocked ? GREN_FEEL.stun[1] : GREN_FEEL.stun[0] * s);
+    if (knocked && !ctl.reloading && !ctl.busy && !ctl.healing) hero.playUpper('hit_reaction', { timeScale: 0.8, fade: 0.1 });
+    if (knocked) play('huff', { volume: 0.7, rate: 0.9, wet: 0.05, echo: 0 });
+  }
+}
+const _gfChest = new THREE.Vector3();
+// A live grenade near you (GREN_WARN): a marker at the edge of the view towards it, pulsing faster as its fuse
+// runs down (one for each, the nearest few). Yours too, once it's left your hand. Not the smoke grenades.
+const GREN_WARN = { near: 9, max: 3 };
+const nadeWarnEl = document.getElementById('nadeWarn');
+const warnEls = [];
+function updateNadeWarn() {
+  const show = [];
+  if (hero && ctl && !ctl.dead && mode === 'play') {
+    const p = hero.root.position;
+    for (const g of grenades.live) {
+      if (g.kind === 'smoke') continue;
+      const d = Math.hypot(g.pos.x - p.x, g.pos.y - p.y, g.pos.z - p.z);
+      if (d < GREN_WARN.near) show.push([d, g]);
+    }
+    show.sort((a, b) => a[0] - b[0]);
+  }
+  for (let i = 0; i < GREN_WARN.max; i++) {
+    let el = warnEls[i];
+    const it = show[i];
+    if (!it) { if (el && !el.hidden) el.hidden = true; continue; }
+    if (!el) { el = warnEls[i] = document.createElement('div'); el.className = 'nadeWarn'; el.innerHTML = '<b></b><i></i>'; nadeWarnEl.appendChild(el); }
+    el.hidden = false;
+    const [d, g] = it, p = hero.root.position;
+    // (relative to where the camera looks: 0 = ahead, + = right; ahead is up on the screen)
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw), vx = g.pos.x - p.x, vz = g.pos.z - p.z;
+    const ang = Math.atan2(vx * -fz + vz * fx, vx * fx + vz * fz);
+    const left = Math.max(0, g.fuse), k = 1 - d / GREN_WARN.near;
+    el.style.setProperty('--a', `${ang.toFixed(3)}rad`);
+    el.style.setProperty('--p', `${Math.max(0.12, Math.min(0.9, left / 4)).toFixed(2)}s`);
+    el.style.setProperty('--k', (0.55 + 0.45 * k).toFixed(2));
+    el.classList.toggle('close', d < 4);
+  }
+}
+// Dirt thrown over the view's edges by a blast close by (styles.css #blastDirt), running off and fading.
+function dirtScreen(k) {
+  blastDirtEl.textContent = '';
+  for (let i = 0; i < Math.round(8 + 14 * k); i++) {
+    const d = document.createElement('i'), a = rand(0, Math.PI * 2), r = rand(36, 52);
+    d.style.cssText = `left:${(50 + Math.cos(a) * r * 1.1).toFixed(1)}%;top:${(50 + Math.sin(a) * r).toFixed(1)}%;--s:${(rand(14, 60) * (0.6 + k)).toFixed(0)}px;--r:${rand(0, 360) | 0}deg;animation-delay:${rand(0, 0.1).toFixed(2)}s`;
+    blastDirtEl.appendChild(d);
+  }
+  blastDirtEl.classList.remove('on'); void blastDirtEl.offsetWidth; blastDirtEl.classList.add('on');
 }
 // A grenade went off at `at`: full damage within 2 m, none past 7 m.
 function blast(at, by = null) {
   if (!ctl || ctl.dead || mode !== 'play' || online) return; // (online: the server's 'hit')
   const chest = hero.root.position.clone().setY(hero.root.position.y + (ctl.prone ? 0.3 : ctl.crouched ? 0.7 : 1.1));
-  const d = blastDamage(chest.distanceTo(at));
+  let d = blastDamage(chest.distanceTo(at));
+  if (d > 0) d *= coverFrom(at, chest);
   if (d > 0) hurt(d, { why: 'grenade', from: at });
   if (by && ctl.dead) killed(by, meCb, 'grenade'); // (a CPU soldier's grenade)
 }
@@ -4393,7 +4504,13 @@ function updatePlay(dt) {
   if (bench?.running) driveBench(dt, inp);
   if (ctl.sky) updateDrop(dt);
 
-  ctl.update(dt, yaw + Math.PI);
+  if (stunT > 0) { // (thrown off balance by a blast: no moving, shooting or jumping for a moment)
+    stunT -= dt;
+    const I = ctl.input, keep = [I.moveX, I.moveY, I.fire, I.jump, I.sprint];
+    I.moveX = I.moveY = 0; I.fire = I.jump = I.sprint = false;
+    ctl.update(dt, yaw + Math.PI);
+    [I.moveX, I.moveY, I.fire, I.jump, I.sprint] = keep;
+  } else ctl.update(dt, yaw + Math.PI);
   updateCoverUi(dt);
   if (ctl.sky?.dYaw) { yaw += ctl.sky.dYaw; ctl.sky.dYaw = 0; } // (the camera turns with the dive's turns)
   if (ctl.sky?.phase === 'roll') pitch += (0.32 - pitch) * (1 - Math.exp(-4 * dt)); // (eases up off the ground to watch the roll)
@@ -5313,6 +5430,7 @@ function tick(dt, render = true) {
     sense.update(dt, senseSrc, hero.root.position);
   }
   updateSuppress(dt);
+  updateNadeWarn();
   if (hitFx.stop > 0) dt *= 0.05;
   else if (killStop > 0) { killStop -= dt; dt *= KILL_MOMENT.stopK; }
   else if (slowMo > 0) { slowMo -= dt; dt *= online ? 1 : KILL_MOMENT.slowK; }
@@ -5440,4 +5558,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; } } };
+window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
