@@ -52,23 +52,23 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   // 0.16 m up; the ceiling is only seen, so a shot straight up flies free. The shots start 12 m back from the
   // middle, or off to the side.)
   const near = (v, want, tol = 0.5) => assert.ok(Math.abs(v - want) < tol, `${v} vs ${want}`);
-  near(M.shotRange([0, 1.4, -12], [0, 0, -1]).t, 28.4 - 12); // (the seat made deeper: DEEP in tools/pack-room.mjs)
-  near(M.shotRange([0, 1.4, -12], [1, 0, 0]).t, 48.1);
-  near(M.shotRange([40.5, 1.4, 0], [0, 0, 1]).t, 58.5); // (past the forest's edge: src/world/roomForest.js)
-  assert.ok(M.shotRange([33.2, 1.4, 0], [0, 0, 1]).t < 25, 'a tree in the forest stops a shot');
-  near(M.shotRange([0, 1.5, -12], [0, -0.6, -0.8]).t, 2.01, 0.05);
-  near(M.ground(3, -12, 1), 0.29, 0.05);
+  // (The town stands in the middle now, src/world/town.js: these go down its streets, x 0 between BLDG 4 and the
+  // gas station, and from x 40, east of it.)
+  near(M.shotRange([0, 1.4, -20], [0, 0, -1]).t, 28.4 - 20); // (the seat made deeper: DEEP in tools/pack-room.mjs)
+  near(M.shotRange([40, 1.4, 0], [1, 0, 0]).t, 48.1 - 40);
+  near(M.shotRange([0, 1.4, 70], [0, 0, 1]).t, 78.2 - 70); // (the room made longer at the front: ROOM.ext in src/main.js)
+  assert.ok(M.shotRange([33.2, 1.4, 40], [0, 0, 1]).t < 25, 'a tree in the forest stops a shot');
+  near(M.shotRange([0, 1.5, -12], [0, -0.6, -0.8]).t, 2.40, 0.05); // (the town's pad, 0.06 m up)
+  near(M.ground(3, -12, 1), 0.06, 0.05);
   assert.equal(M.shotRange([0, 1.4, -12], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, -12], [0, 1, -13], 'body'), true);
-  // The middle of the room is open now (the snow peak and the rock cliff taken out): nothing there stops a shot
-  // short, and the old zip-line between them is no climb path.
-  assert.ok(M.shotRange([11, 1.4, 30], [0, 0, -1]).t > 40, 'no cliff in the middle');
-  assert.ok(M.shotRange([-5, 1.4, 30], [0, 0, -1]).t > 40, 'no peak in the middle');
+  // The town's buildings stop shots: BLDG 2's wall, about 5 m ahead from its street.
+  assert.ok(M.shotRange([0, 1.4, -8], [1, 0, 0]).t < 10, 'a building stops a shot');
   assert.equal(M.nearPath([-3.59, 8.89, 6.9]), false);
   // The low cover on the open floor (src/world/coverProps.js): a sandbag wall stops a shot at waist height, and
   // one over its top (1 m) goes on.
-  near(M.shotRange([-14, 0.8, -4], [0, 0, -1]).t, 3.8, 0.35); // (the floor there is the play mat, 0.31 m up)
-  assert.ok(M.shotRange([-14, 1.5, -4], [0, 0, -1]).t > 5, 'over the sandbags');
+  near(M.shotRange([39.28, 0.8, -25.46], [0, 0, -1]).t, 3.8, 0.35); // (the wall by the TV unit's end)
+  assert.ok(M.shotRange([39.28, 1.5, -25.46], [0, 0, -1]).t > 5, 'over the sandbags');
   // No cables on the map now (the TV unit's ascender taken off too): no climb paths anywhere.
   assert.equal(M.nearPath([46.0, 5.3, -23.3]), false);
   assert.equal(M.nearPath([50.9, 13.6, -23.3]), false);
@@ -110,16 +110,16 @@ test('map + room: a grenade blows a hole in the furniture you can go into; the n
   const r = new Room({ now: () => t, random: () => 0, map: M });
   const a = r.join().player;
   r.join();
-  Object.assign(a, { pos: [-18.5, 0, -23.6], placed: true });
+  Object.assign(a, { pos: [-1, 0.06, -23.6], placed: true });
   // Level at knee height towards the back sofa, its front about 28.4 m back.
-  const depth = () => M.shotRange([-18.5, 1.0, -24.68], [0, 0, -1]).t;
+  const depth = () => M.shotRange([-1, 1.0, -24.68], [0, 0, -1]).t;
   const before = depth();
   assert.ok(Math.abs(before - 3.7) < 0.1, `${before}`);
-  const out = r.receive(a.id, { t: 'boom', at: [-18.5, 0.67, -27.25] });
+  const out = r.receive(a.id, { t: 'boom', at: [-1, 0.67, -27.25] });
   assert.ok(out.all.some((m) => m.t === 'boom'));
   assert.ok(depth() > before + 1.5, `${depth()} after the blast`); // (into the hollow, to its back wall)
   // A player who comes now is told where it went off (their game cuts the same hole).
-  assert.deepEqual(r.join().welcome.holes, [[-18.5, 0.67, -27.25]]);
+  assert.deepEqual(r.join().welcome.holes, [[-1, 0.67, -27.25]]);
   // A new match: the furniture whole again.
   r._start(a, { all: [], reply: [] });
   assert.ok(Math.abs(depth() - before) < 1e-6);
@@ -129,8 +129,8 @@ test('map + room: a grenade blows a hole in the furniture you can go into; the n
 test("map: how big a grenade's hole is goes by the blast: distance, the floor, what it hits; and its shape by how it hit", async () => {
   const { findHole, BLAST } = await import('../../src/world/blastHole.js');
   const M = new MapCollision(readFileSync(new URL('../map/collision.bin', import.meta.url)));
-  const S = M.solids, face = -28.38; // (the back sofa's front, at x -18.5)
-  const at = (d, y = 1) => findHole(S, [-18.5, y, face + d]);
+  const S = M.solids, face = -28.38; // (the back sofa's front, at x -1: between BLDG 4 and the gas station)
+  const at = (d, y = 1) => findHole(S, [-1, y, face + d]);
   // Smaller the further off: a hole close up, the smallest you can walk into further, then dents, then nothing.
   const sizes = [0.3, 1, 1.5, 2, 3.5, 4.3].map((d) => at(d));
   for (let i = 1; i < sizes.length; i++) assert.ok(sizes[i].rp < sizes[i - 1].rp, `${i}`);
@@ -140,7 +140,7 @@ test("map: how big a grenade's hole is goes by the blast: distance, the floor, w
   assert.equal(sizes[3].r, BLAST.walk);
   assert.equal(sizes[4].kind, 'dent');
   assert.ok(sizes[4].c.distanceTo(sizes[4].p) < sizes[4].r); // (its middle out in front: a shallow scoop)
-  assert.equal(findHole(S, [-18.5, 1, face + 7]), null);
+  assert.equal(findHole(S, [-1, 1, face + 7]), null);
   // Close up, narrow and deep; further off, its middle nearer the face (wide and shallower).
   const depth = (h) => -h.c.clone().sub(h.p).dot(h.n) / h.r;
   assert.ok(depth(sizes[0]) > depth(sizes[2]) && depth(sizes[2]) > depth(sizes[3]));
@@ -163,6 +163,6 @@ test("map: how big a grenade's hole is goes by the blast: distance, the floor, w
   assert.ok(Math.abs(h.c.y - down - h.floorY) < 0.02, `${h.c.y - down} vs ${h.floorY}`);
   // Near a hole already blown the furniture gives way more.
   S.carve(h.c, h.r, BLAST.grain, h.bump, h.mat);
-  const near = findHole(S, [-15, 1, face + 2]), far = findHole(new MapCollision(readFileSync(new URL('../map/collision.bin', import.meta.url))).solids, [-15, 1, face + 2]);
+  const near = findHole(S, [2.5, 1, face + 2]), far = findHole(new MapCollision(readFileSync(new URL('../map/collision.bin', import.meta.url))).solids, [2.5, 1, face + 2]);
   assert.ok(near.rp > far.rp * 1.2, `${near.rp} vs ${far.rp}`);
 });

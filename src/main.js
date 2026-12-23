@@ -13,6 +13,7 @@ import { buildCoverProps, coverPropTextures } from './world/coverProps.js';
 import { MIRRORED } from './player/coverAnim.js';
 import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
+import { buildTown } from './world/town.js';
 import { createForestBreak } from './world/forestBreak.js';
 import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
@@ -623,9 +624,18 @@ const MAP = [];
 // away while anyone is in the sky (the drop comes in from above), and nobody flies up into it (roof).
 const CHARACTER_SIZE = 0.54 * 0.6; // a character's height against the map, from what it was (46% shorter, then 40% more)
 const ROOM_GROW = 1 / CHARACTER_SIZE; // the room that much bigger round them (as net/protocol.js ROOM_GROW, for the online spawns)
-const ROOM = { url: '/models/room.glb', bytes: 5.9e6, scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8 };
+const ROOM = { url: '/models/room.glb', bytes: 5.9e6, scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8, ext: 0.8, cut: 1.6 };
+// (ext: the room made longer at the front by that much (room metres; one more row of floor tiles), to fit the
+// town in the middle with the forest round its front: the shell's walls, skirting, ceiling and floor past `cut`
+// moved out that far, the side walls stretched; the furniture stays where it was. The room is then 117.8 m
+// across and 137.5 m from the back wall to the front: ROOM_BOX.)
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
 const ROOM_BOUNDS = ROOM.half * ROOM.scale - 0.35, ROOM_TOP = ROOM.ceiling * ROOM.scale;
+const ROOM_EXT = ROOM.ext * ROOM.scale; // (the room's extra length at the front, game m)
+const ROOM_BOX = { x0: -ROOM_BOUNDS, x1: ROOM_BOUNDS, z0: -ROOM_BOUNDS, z1: ROOM_BOUNDS + ROOM_EXT }; // (where you can go)
+const ROOM_MID = ROOM_EXT / 2, ROOM_HZ = ROOM_BOUNDS + ROOM_MID; // (the room's middle along z, and its half length)
+// A spot anywhere in the room, k of the way from its middle to its walls: [x, z].
+const roomSpot = (k) => [rand(-k, k) * ROOM_BOUNDS, ROOM_MID + rand(-k, k) * ROOM_HZ];
 const ROOM_ROOF = ROOM_TOP - 3; // (feet: the head and the camera stay under the ceiling)
 const CAM_TOP = ROOM_TOP - 0.4; // (the camera, in play)
 // The plane flies at the height of the curtain rod (2.48 m in the room's metres), wall to wall, its run kept
@@ -667,6 +677,36 @@ const ascenders = [];
 // floor, in game metres, from the model once it's loaded. Loot, the soldiers' homes and where they come down
 // keep clear of them (roomFree), so nothing ends up inside a sofa.
 const FURNITURE = /^(sofa_back|sofa_left|tv_)/;
+// The room made ROOM.ext longer at the front (room metres, before it's scaled up): every vertex of its shell
+// (walls, skirting, ceiling) and floor (slab, grout, dust, tiles) past ROOM.cut moved out by ext, so the side
+// walls stretch and the front wall moves out; the floor's last row of tiles goes with it and a copy of the row
+// before fills the gap. The furniture, the play mat and the curtains aren't touched (the play mat is taken away:
+// the town's pad is over it, world/town.js).
+function lengthenRoom(m) {
+  const { ext, cut } = ROOM, v = new THREE.Vector3();
+  m.updateMatrixWorld(true);
+  const inv = m.matrixWorld.clone().invert(), warp = (o, all = false) => {
+    o.geometry = o.geometry.clone();
+    const p = o.geometry.attributes.position, toM = inv.clone().multiply(o.matrixWorld), back = toM.clone().invert();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).applyMatrix4(toM);
+      if (!all && v.z < cut + 1e-3) continue;
+      v.z += ext; v.applyMatrix4(back); p.setXYZ(i, v.x, v.y, v.z);
+    }
+    p.needsUpdate = true; o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere();
+  };
+  const shell = new Set(), copies = [];
+  for (const n of ['room_shell', 'tile_floor']) m.getObjectByName(n)?.traverse((o) => { if (o.isMesh) shell.add(o); });
+  m.traverse((o) => { if (o.isMesh && /^(front_wall|skirting_front)/.test(o.name)) shell.add(o); }); // (the fourth wall, added above)
+  for (const o of shell) {
+    warp(o);
+    const t = o.name.match(/^tile_(\d)_4$/); // (the row before the last: copied out into the gap)
+    if (t) copies.push(o);
+  }
+  for (const o of copies) { const c = o.clone(); c.name = o.name.replace(/_4$/, '_4b'); o.parent.add(c); c.updateMatrixWorld(true); warp(c, true); }
+  m.getObjectByName('play_mat')?.removeFromParent();
+  m.updateMatrixWorld(true);
+}
 // The meshes under `group` that pass `test`, merged into one mesh for each material (in the group's own space).
 // The pieces must be plain (one material, not skinned, not see-through); each mesh takes the first piece's name
 // (with _merged), shadows and userData.
@@ -787,6 +827,7 @@ function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 's
 function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
+let town = null; // the town in the room's middle (world/town.js)
 let forestBreak = null; // its trees, stumps, log and rocks breaking (world/forestBreak.js; online, as the server says)
 let scenery = null; // the static scenery's impostors and its culling, copy by copy on the GPU (world/scenery.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
@@ -1124,6 +1165,7 @@ function loadWorld() {
       w.scale.set(1, 1, name === 'left_wall' ? 5 / 4.9 : 1); // (from wall to wall: 5 m across, the side walls' outsides)
       src.parent.add(w);
     }
+    lengthenRoom(m);
     m.scale.setScalar(ROOM.scale);
     // No TV on the TV unit (taken off: its top is open), and none of its collision (NO_TV).
     { const tv = []; m.traverse((o) => { if (/^tv_set/.test(o.name)) tv.push(o); }); for (const o of tv) o.parent?.remove(o); }
@@ -1187,7 +1229,7 @@ function loadWorld() {
     // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
     // The TV unit's stairs and compartments dressed (world/tvUnitDecor.js: nosings, handrails, rugs, lamps, prints).
     { const tvd = buildTvUnitDecor({ scene, K: ROOM.scale }); toonify(tvd, { skip: (o) => o.material?.emissiveIntensity > 0 }); }
-    decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale });
+    decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale, ext: ROOM_EXT, rug: false });
     for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
     // The floor's tiles, the play mat's panels and hinges and the curtains' rings: each kind one mesh (a draw
     // each, not one per piece; once their looks are on: world/decor.js).
@@ -1198,6 +1240,16 @@ function loadWorld() {
     const nb = scene.children.length;
     for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
     for (const c of scene.children.slice(nb)) toonify(c);
+    // The town in the middle of the room (world/town.js): its buildings, bridge, stairs, courtyard, tank, lamps and
+    // containers, all solid and kept clear of (and the forest grows round it).
+    await breathe(); step(0.8);
+    {
+      const before = scene.children.length;
+      town = buildTown({ scene, solids });
+      roomFurniture.push(...town.boxes);
+      for (const t of containerTextures()) renderer.initTexture(t);
+      for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
+    }
     // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
     // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
     await breathe(); step(0.84);
@@ -1233,7 +1285,7 @@ function loadWorld() {
     // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge. On a
     // phone only round the player (36 m across): the shadow pass is the frame's other half, and over the whole room
     // it draws the whole map again every frame.
-    field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, 0), ROOM.half * ROOM.scale * 1.5, isTouch ? 18 : 0);
+    field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, ROOM_MID), ROOM_HZ * 1.5, isTouch ? 18 : 0);
     // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
     // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
     // grenade breaks each its own way: world/blastHole.js).
@@ -1385,7 +1437,7 @@ function loadGame() {
     floorAt: (x, z, y) => solids?.groundAt(x, z, y) ?? 0,
   });
   viewerHome();
-  ctl = new PlayerController(hero, { bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE });
+  ctl = new PlayerController(hero, { bounds: ROOM_BOX, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE });
   ctl.solids = solids;
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
@@ -1513,7 +1565,7 @@ function loadGame() {
   // (hitFx.prep: the hit flash goes into the body's materials now, as it's made, not on the first hit: that changed
   // every material's shader mid-fight, so each one was compiled again, a stall on the first hit of each soldier)
   makeEnemy = (home, b = BODY) => hitFx.prep(new Enemy({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b) }, {
-    solids, home, bounds: ROOM_BOUNDS, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE, nav, scene, skyDrop, gunModel: gun, free: roomFree,
+    solids, home, bounds: ROOM_BOX, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     lootBoxes: () => lootBoxes,
     zone: () => (royaleOn() && mode === 'play' && !teamOver ? royale.zone : null), // (a battle royale's safe zone)
     grassAt: (p) => roomForest?.inGrass(p) ?? 0, // (a crouching player in the forest's grass is hard to make out)
@@ -3019,7 +3071,7 @@ function setupRoyale() {
     e.noRespawn = true; e.leader = null;
     e.bands?.set(null);
     if (e.tag) e.tag.visible = false;
-    const [x, z] = freeSpot(() => [rand(-0.8, 0.8) * ROOM_BOUNDS, rand(-0.8, 0.8) * ROOM_BOUNDS], 0.8);
+    const [x, z] = freeSpot(() => roomSpot(0.8), 0.8);
     e.o.home = { x, z, facing: Math.atan2(-x, -z), name: 'the plane' };
     botCb(e);
     enemies.push(e);
@@ -3116,7 +3168,7 @@ function startRoyale() {
   backIn();
   roundBreak = false;
   royale.t = 0; royale.place = 0; royale.owe.clear(); royale.landT = 1e9;
-  royale.circles = zoneCircles(ROOM_BOUNDS, Math.random, (x, z) => roomFree(x, z, 1));
+  royale.circles = zoneCircles(ROOM_HZ, Math.random, (x, z) => roomFree(x, z + ROOM_MID, 1)).map((c) => ({ ...c, z: c.z + ROOM_MID })); // (round the room's middle)
   royale.zone = zoneAt(0, royale.circles);
   placeAt([SPAWN.x, SPAWN.z]);
   sense.reset();
@@ -3534,7 +3586,7 @@ function placeSkyBtn() {
 // past its end).
 const BOX_SPOTS = [
   [-0.192, -2.232, undefined, 0], [0.309, -1.305], [2.07, -1.42, undefined, 0],
-  [-2.232, 2.217], [2.232, 2.217],
+  [-2.232, 3.017], [2.232, 3.017], // (the front corners: the room is 0.8 longer at the front, ROOM.ext)
   [-1.09, -1.6, 0.6, 0], [-1.893, 0.784, 0.6, Math.PI / 2],
   [2.149, -0.611, 0.75, Math.PI / 2], [2.308, 0.46, 0.75, Math.PI / 2],
   [2.03, -0.72, 0.2, 0], [2.33, -0.42, 0.45, Math.PI / 2], // (in the TV unit: a lower room, an upper room, in corners off the way through; tools/pack-room.mjs TVB)
@@ -3545,8 +3597,8 @@ const BOX_SPOTS = [
 const SOFA_ROOMS = [[-2.30, -0.774, -1.47, 1.715, 0.235], [-2.10, -1.156, -1.92, -0.986, 0.15]];
 const inSofaRoom = (p) => SOFA_ROOMS.some(([x0, z0, x1, z1, y1]) => p.x > x0 * ROOM.scale && p.x < x1 * ROOM.scale && p.z > z0 * ROOM.scale && p.z < z1 * ROOM.scale && p.y < y1 * ROOM.scale);
 // (a battle royale: 20 players, so more boxes, on the floor anywhere clear round the room)
-const floorSpot = (k = 0.85, pad = 1.5) => freeSpot(() => [rand(-k, k) * ROOM_BOUNDS, rand(-k, k) * ROOM_BOUNDS], pad);
-const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]),
+const floorSpot = (k = 0.85, pad = 1.5) => freeSpot(() => roomSpot(k), pad);
+const boxSpots = () => [...BOX_SPOTS.map(([x, z, y, yaw]) => [x * ROOM.scale, z * ROOM.scale, y === undefined ? undefined : y * ROOM.scale, yaw]), ...(town?.loot ?? []),
   ...(royaleOn() ? Array.from({ length: ROYALE.boxes }, () => floorSpot()) : [])];
 function emptyHanded() {
   ctl.input.aim = ctl.input.fire = false;
@@ -3577,7 +3629,7 @@ const skyDropOn = () => !online && settings.skyDrop !== false;
 const landingSpot = () => freeSpot(() => { const a = Math.random() * Math.PI * 2, r = (3 + Math.random() * 6) * ROOM_K; return [SPAWN.x + Math.sin(a) * r, SPAWN.z + Math.cos(a) * r]; }, 3);
 function enemyDropIn(e) {
   if (!skyDropOn() || ctl?.sky) { e.spawn(); return; } // (no drop; or you're in it yourself: back at its house)
-  if (!skyDrop.flying || skyDrop.done) skyDrop.start(0, 0, ROOM_BOUNDS + 0.3, PLANE_RUN);
+  if (!skyDrop.flying || skyDrop.done) skyDrop.start(0, ROOM_MID, ROOM_BOUNDS + 0.3, { ...PLANE_RUN, back: PLANE_RUN.back + ROOM_MID });
   const left = Math.max(0, skyDrop.length - skyDrop.t);
   e.board(skyDrop.t + Math.min(left, 1 + Math.random() * Math.max(0, left - 1)), ...landingSpot());
 }
@@ -3603,7 +3655,7 @@ function royaleJump(taken) {
 function startDrop() {
   emptyHanded();
   ctl.boardPlane();
-  skyDrop.start(0, 0, ROOM_BOUNDS + 0.3, PLANE_RUN);
+  skyDrop.start(0, ROOM_MID, ROOM_BOUNDS + 0.3, { ...PLANE_RUN, back: PLANE_RUN.back + ROOM_MID });
   skyDrop.seat(hero.root.position);
   // The CPU soldiers ride along with nothing, each jumping at its own moment and heading for its own spot
   // round the middle (ai/enemy.js board).
@@ -5834,4 +5886,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, get grUi() { return { coverUi, gr, hookMarks }; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, get grUi() { return { coverUi, gr, hookMarks }; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

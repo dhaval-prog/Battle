@@ -11,14 +11,14 @@ import * as THREE from 'three';
 // gentle arc, 3.6 m long, 1 m high); 'crates' two crates and a small one in a row (1.1 m high); 'stack' two
 // crates with a third on top of one (low cover along it, high at the stacked end).
 export const COVER_PROPS = [
-  // the open floor in the middle of the room
-  ['bags', -0.57, -0.33, 0], ['crates', 0.143, -0.611, 0.3], ['stack', -0.81, -0.81, 1.2], ['bags', 0.33, -0.16, 1.57],
+  // the town's streets (world/town.js; the open floor in the middle of the room is its pad now)
+  ['bags', 0.49, 0.42, 1.57], ['crates', -0.08, -0.47, 0], ['stack', -0.591, 0.326, 1.2], ['bags', 0.57, 0.49, 0.4],
   // the floor by the right sofa
-  ['bags', 1.14, -1.96, 0], ['crates', 1.63, -1.79, 0.5], ['stack', 1.22, -1.3, 1.57], ['bags', 1.3, -0.73, 0],
+  ['bags', 1.14, -1.96, 0], ['crates', 1.63, -1.79, 0.5], ['stack', 1.22, -1.3, 1.57], ['bags', 1.6, -1.2, 0],
   // behind the TV unit
   ['bags', -1.43, -3.34, 0], ['stack', -0.2, -3.18, 0.4], ['bags', 1.02, -3.42, 0], ['crates', 1.96, -3.1, 1.2],
   // in the forest's clearings
-  ['bags', -0.546, 1.804, 0.6], ['crates', 0.187, 1.234, 0], ['bags', 1.165, 0.501, 0.3], ['crates', 0.513, 0.664, 1.1], ['stack', 0.513, 2.049, 0.8],
+  ['bags', -0.546, 2.604, 0.6], ['crates', 0.187, 2.034, 0], ['bags', 1.65, 1.5, 0.3], ['crates', 0.513, 2.6, 1.1], ['stack', 0.513, 2.849, 0.8],
   // the strip beside the left sofa
   ['crates', -2.16, 0.2, 1.57],
 ];

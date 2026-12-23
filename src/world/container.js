@@ -15,7 +15,8 @@ export const CONTAINER = { room: [1.9084, 1.8857], w: 2.5, l: 6.1, h: 3.2 };
 const GREEN = '#2f7f45', DARK = '#1f5a30', LIGHT = '#3c9654';
 
 // Corrugated steel: vertical ribs (light and dark faces), `ribs` across the canvas; a bump map from the same.
-function ribCanvas(wpx, hpx, ribs, { text = null, rods = 0 } = {}) {
+function ribCanvas(wpx, hpx, ribs, { text = null, rods = 0, pal = [GREEN, DARK, LIGHT] } = {}) {
+  const [GREEN, DARK, LIGHT] = pal;
   const c = document.createElement('canvas'), b = document.createElement('canvas');
   c.width = b.width = wpx; c.height = b.height = hpx;
   const g = c.getContext('2d'), k = b.getContext('2d');
@@ -81,17 +82,41 @@ function materials() {
   };
   return shared;
 }
+// Painted ones (the town's: world/town.js): one more set in pale grey, at half the size, shared by every colour,
+// each colour its own materials (the steel's colour times the grey).
+const PALE = ['#c8c8c4', '#9a9a96', '#e2e2de'];
+let pale = null;
+const painted = new Map();
+function paintedMaterials(color) {
+  if (!pale) {
+    const steel = (tx, bumpScale = 0.02) => new THREE.MeshStandardMaterial({ map: tx.map, bumpMap: tx.bump, bumpScale, roughness: 0.62, metalness: 0.3 });
+    pale = {
+      side: steel(ribCanvas(512, 256, 30, { pal: PALE })), end: steel(ribCanvas(256, 256, 14, { pal: PALE })),
+      door: steel(ribCanvas(128, 256, 7, { rods: 2, pal: PALE })), roof: steel(ribCanvas(256, 512, 3, { pal: PALE }), 0.01),
+    };
+  }
+  if (!painted.has(color)) {
+    const c = new THREE.Color(color), m = {};
+    for (const [k, v] of Object.entries(pale)) { m[k] = v.clone(); m[k].color.copy(c).multiplyScalar(1.15); }
+    const base = materials();
+    m.sideIn = m.side;
+    m.post = new THREE.MeshStandardMaterial({ color: c.clone().multiplyScalar(0.55), roughness: 0.55, metalness: 0.45 });
+    m.rodM = base.rodM; m.wood = base.wood;
+    painted.set(color, m);
+  }
+  return painted.get(color);
+}
 // Its textures (main.js sends them to the graphics card while loading, not when a container first comes into view).
-export const containerTextures = () => Object.values(materials()).flatMap((m) => [m.map, m.bumpMap].filter(Boolean));
+export const containerTextures = () => [...Object.values(materials()), ...(pale ? Object.values(pale) : [])].flatMap((m) => [m.map, m.bumpMap].filter(Boolean));
 
-// yaw: turned about its middle (radians); y: the ground under it.
-export function buildContainer(scene, solids, { x: px, z: pz, w, l, h, yaw = 0, y = 0 } = CONTAINER) {
+// yaw: turned about its middle (radians); y: the ground under it; color: painted that colour (not the green).
+export function buildContainer(scene, solids, { x: px, z: pz, w, l, h, yaw = 0, y = 0, color = null } = CONTAINER) {
   const group = new THREE.Group();
   group.name = 'container';
   group.position.set(px, y, pz); group.rotation.y = yaw; // (built round its own middle, then placed)
   const x = 0, z = 0;
   const t = 0.12, floor = 0.3, x0 = x - w / 2, x1 = x + w / 2, z0 = z - l / 2, z1 = z + l / 2;
-  const { side, sideIn, end, door, roof, post, rodM, wood } = materials();
+  const { side, sideIn, end, door, roof, post, rodM, wood } = color === null ? materials() : paintedMaterials(color);
   // A box (min, max corners); mats: one material, or six (+x, -x, +y, -y, +z, -z); ghost: seen only.
   const box = (a, b, mats, ghost = false) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(b[0] - a[0], b[1] - a[1], b[2] - a[2]), mats);
