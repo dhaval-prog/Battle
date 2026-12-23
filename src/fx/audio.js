@@ -92,6 +92,9 @@ function buildGraph() {
   buffers.shellPop = make(0.3, (d, sr) => { metal(d, sr, [[0, 0.5, 3200]], 60); zap(d, sr, 0, 0.12, 900, 2200, 0.25); });
   buffers.shellIn = make(0.2, (d, sr) => metal(d, sr, [[0, 0.3, 0, 0.05], [0.05, 0.9, 2100]], 120));
   buffers.snapShut = make(0.3, (d, sr) => metal(d, sr, [[0, 1, 1500], [0.012, 0.8, 2800]], 160));
+  // The sticky grenade: its LED's sharp electronic beep, and the wet slap of it sticking.
+  buffers.beep = make(0.09, (d, sr) => { for (let i = 0; i < d.length; i++) { const t = i / sr, e = Math.min(1, t / 0.003) * Math.min(1, (0.09 - t) / 0.01); d[i] = (Math.sign(Math.sin(2 * Math.PI * 2900 * t)) * 0.25 + Math.sin(2 * Math.PI * 2900 * t) * 0.35) * e; } });
+  buffers.stickSlap = make(0.22, (d, sr) => { let lp = 0; for (let i = 0; i < d.length; i++) { const t = i / sr; lp += (noise() - lp) * 0.18; d[i] = lp * Math.exp(-t / 0.03) * 2.2 + Math.sin(2 * Math.PI * 140 * t) * Math.exp(-t / 0.04) * 0.6; } });
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
   buffers.winch = make(1.1, winch);

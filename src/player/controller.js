@@ -126,6 +126,7 @@ const ROPE_PLAY = { reel: 3.2, sweet: 4, brace: 1.6, kick: 1.6, assist: [0.035, 
 // The rope round a corner (_ropeWrap): its new bend `out` m off the face, kept at least `min` m of rope from the
 // hands, `skin` m clear of the ends when looking for walls on it, at most `most` bends.
 const ROPE_WRAP = { out: 0.08, min: 1, skin: 0.25, most: 3 };
+const ROPE_GROUND = { from: 3, clear: 0.12 }; // (arcTouchesGround: points skipped at the take-off; m the feet must clear)
 export const ROPE_REAL = { give: 1, pump: 0.4, steer: 1.6, push: 4.2, lift: 2.2, roll: 5, fall: 2.5 };
 // Firing the launcher (grapple): the arm up and on the anchor for `aim` s (less in the air), then it fires; turning
 // to the anchor at `turn` /s; the knees' dip before the leap
@@ -1298,6 +1299,7 @@ export class PlayerController {
           if (l < 0.05) continue;
           if (this.solids.raycast(_gs.pt.copy(a).setY(a.y - GRAPPLE.hands + 1), seg.multiplyScalar(1 / l), l)) return false;
         }
+        if (this.arcTouchesGround(arc, end)) return false; // (feet dragging on the ground: not a swing)
         arc.length = end; // (the path shown: to where it's let go)
         return true;
       };
@@ -1334,6 +1336,8 @@ export class PlayerController {
       }
       if (t.curve) t.arcSide = t.side.x * rx + t.side.z * rz > 0 ? 'right' : 'left';
       else if (straightLong) continue; // (only a long swing from it: not suggested)
+      // A swing that would drag the feet along the ground (or a floor) is never offered (a pull up a wall is no swing).
+      if (!(t.wall && !t.curve) && t.arc.length && this.arcTouchesGround(t.arc, Math.min(t.arc.length, swingPeak(t.arc, t.arc.length) + 3))) continue;
       // good: a full swing with nothing in its way (straight under it, or a curve along a wall), or a pull up a wall
       // onto the top of it
       t.quality = t.curve || (!t.wall && clear && st.R >= S.goodRope) || (t.wall && t.edge) ? 'good' : 'ok';
@@ -2337,6 +2341,16 @@ export class PlayerController {
     const ok = this._takeCoverAt(A.c, camYaw);
     if (ok && A.kind === 'swap' && this.cover?.run) { this.cover.run.via = A.via; this.cover.run.dash = true; this.onCover?.('swap', this.c.root.position); }
     return ok;
+  }
+  // A swing's path (the hands' points, swingArc) that brings the feet down to the ground (or a floor) on the way:
+  // past the first few points (the take-off), the feet closer than ROPE_GROUND.clear above what's under them.
+  arcTouchesGround(arc, n = arc.length) {
+    if (!this.solids) return false;
+    for (let i = ROPE_GROUND.from; i < n; i++) {
+      const p = arc[i], feet = p.y - GRAPPLE.hands;
+      if (feet - this.solids.ground(p.x, p.z, feet + 0.5) < ROPE_GROUND.clear) return true;
+    }
+    return false;
   }
   // Take (or, in cover, dash to) a given cover: a ring tapped on a phone (main.js worldTap).
   coverTo(c, camYaw) {
