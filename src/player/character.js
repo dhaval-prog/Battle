@@ -10,7 +10,7 @@
 //  - spring bones (player/springBones.js): the hair (made here: the models' hair is part of the head) and worn
 //    armour's front swing and settle with the body's moves
 import * as THREE from 'three';
-import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8 } from '../world/newGuns.js';
+import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8, SCOPE_COLOUR } from '../world/newGuns.js';
 import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
 import { dressUp } from './look.js';
@@ -266,7 +266,7 @@ const RAIL = new THREE.Vector3(0, 0.113, 0.112);
 const SIGHT_EYE = { up: 0.046, back: 0.25 };
 const IRON_EYE = new THREE.Vector3(0, 0.15, -0.12);
 // The 4x scope: its size (share of the 16 cm model) and how far its mount sinks into the rail (m).
-const SCOPE4X = { scale: 0.72, sink: 0.003 };
+const SCOPE4X = { scale: 1, sink: 0.003 }; // (full size: about 16 cm, easy to see on the gun)
 // Guns are never worn on the back: a gun not in the hands is put away (hidden). Putting one away,
 // it travels from the hands back over the right shoulder and is gone once it gets there; taking one
 // out, it comes from there into the hands. BACK_SLOT: where that is (grip, in the upper spine's
@@ -332,9 +332,7 @@ const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 // (aiming), idle / walk / run (held ready, not aiming: in step with the legs' clip), fire (one blob), rapid (shot after shot), charged (a charged shot) and reload (the tank pulled
 // off, taken to the hip and locked back in). Each also moves the gun's own parts (the tank, the trigger, the
 // dials), and the gun sits in the hand where the clips hold it (hold).
-// The Love Shotgun has its own (public/models/shotgun-anims.glb, tools/pack-shotgun-anims.mjs: the pack's Sentinel
-// holding it): aim (shouldered, for every state that isn't a shot or a reload), fire (the kick) and reload (broken
-// open, two shells in, snapped shut). They play as the slime gun's do, by the same kinds (CLIP_SETS.shotgun).
+// (The pump shotgun has none: it is held like a rifle, the butt in the shoulder and the left hand on its pump.)
 const CLIP_SETS = {}; // gun -> { clips (by the slime_* kinds), hold, fire: { rate, rapidGap, rapidHold } }
 function readClips(gltf, holdName, names) {
   const hold = gltf.scene.getObjectByName(holdName);
@@ -348,9 +346,6 @@ function readClips(gltf, holdName, names) {
 }
 export function setSlimeClips(gltf) {
   CLIP_SETS.pistol = { ...readClips(gltf, 'slime_hold'), fire: { rate: 1.6, rapidGap: 0.45, rapidHold: 0.35 } };
-}
-export function setShotgunClips(gltf) {
-  CLIP_SETS.shotgun = { ...readClips(gltf, 'sg_hold', { sg_aim: 'slime_aim', sg_fire: 'slime_fire', sg_reload: 'slime_reload' }), fire: { rate: 1.15, rapidGap: 0, rapidHold: 0 } };
 }
 const SLIME_KINDS = ['slime_idle', 'slime_walk', 'slime_run', 'slime_aim', 'slime_fire', 'slime_rapid', 'slime_charged', 'slime_reload'];
 const SLIME_OFF = /^(rope_hang|rope_swing|hang_push|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
@@ -2205,7 +2200,7 @@ export class Character {
     if (CLIP_SETS[this.rifle?.userData.gun]) this._slimeShot();
   }
 
-  // ---- a gun's own clips (CLIP_SETS: the slime gun's, the Love Shotgun's) ----
+  // ---- a gun's own clips (CLIP_SETS: the slime gun's) ----
   // Where the gun sits in the right hand now: its usual place, eased to where the slime gun's clips hold it.
   _homeNow() {
     const w = this._slimeW ?? 0, h = this._rifleHome, SET = this._slime?.set;
@@ -2468,6 +2463,14 @@ export class Character {
       // The lenses: dark, see-through glass.
       if (/lens_0|box006/i.test(o.name)) { o.material = o.material.clone(); Object.assign(o.material, { transparent: true, opacity: 0.45, depthWrite: false }); o.castShadow = false; }
     });
+    // A purple 4x ring round its tube, near the eyepiece, as the loot's colour.
+    s.updateMatrixWorld(true);
+    const bx = new THREE.Box3().setFromObject(s), ring = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 28), new THREE.MeshPhysicalMaterial({ color: SCOPE_COLOUR[4], roughness: 0.35, clearcoat: 0.6, emissive: SCOPE_COLOUR[4], emissiveIntensity: 0.25 }));
+    const rr = 0.0235; // (just over the tube)
+    ring.scale.set(rr, 0.022, rr); ring.rotation.x = Math.PI / 2;
+    ring.position.set(0, this._scope4xEye.y - 0.006, bx.max.z - (bx.max.z - bx.min.z) * 0.12);
+    ring.name = 'ring4';
+    ring.updateMatrix(); ring.applyMatrix4(s.matrixWorld.clone().invert()); s.add(ring); // (from the gun's frame into the scope's)
     this.rifle.add(s);
     this.scope4x = s;
     s.visible = false;

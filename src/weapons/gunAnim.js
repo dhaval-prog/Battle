@@ -10,7 +10,7 @@
 // lets go of it (ikOff) go to the body (player/character.js gunPose), which adds the shot's kick.
 import * as THREE from 'three';
 import { splitGun } from './gunParts.js';
-import { openShotgun } from '../world/newGuns.js';
+import { pumpShotgun } from '../world/newGuns.js';
 
 export const RELOAD_STEPS = {
   // p: when (through the clip); s: the sound (fx/audio.js), with its volume and pitch.
@@ -27,15 +27,17 @@ export const RELOAD_STEPS = {
     { p: 0.1, s: 'boltUp', v: 0.8 }, { p: 0.26, s: 'magOut', v: 0.6, rate: 1.2 }, { p: 0.52, s: 'magIn', v: 0.8, rate: 1.15, jolt: 0.7 },
     { p: 0.74, s: 'boltDown', v: 0.85, jolt: 0.6 },
   ],
-  // The Love Shotgun: the barrels broken open, the spent shells popped out, two new ones pushed in, the barrels
-  // snapped shut (its hinge: SHOTGUN_OPEN).
+  // The pump shotgun: three shells pushed one by one into the loading port under it, then the pump racked back
+  // and forward to chamber one (its pump: SHOTGUN_PUMP).
   shotgun: [
-    { p: 0.05, s: 'breakOpen', v: 0.8 }, { p: 0.16, s: 'shellPop', v: 0.7 }, { p: 0.6, s: 'shellIn', v: 0.8, jolt: 0.3 },
-    { p: 0.72, s: 'shellIn', v: 0.8, rate: 1.1, jolt: 0.3 }, { p: 0.86, s: 'snapShut', v: 0.9, jolt: 0.9 },
+    { p: 0.18, s: 'shellIn', v: 0.8, jolt: 0.25 }, { p: 0.36, s: 'shellIn', v: 0.8, rate: 1.05, jolt: 0.25 },
+    { p: 0.54, s: 'shellIn', v: 0.8, rate: 0.97, jolt: 0.25 }, { p: 0.74, s: 'rackBack', v: 0.9, rate: 0.8 },
+    { p: 0.84, s: 'rackFwd', v: 0.95, rate: 0.8, jolt: 0.8 },
   ],
 };
-// When the shotgun's barrels are open through its reload: broken open, held open, snapped shut.
-const SHOTGUN_OPEN = (p) => seg(p, 0.04, 0.15) * (1 - seg(p, 0.83, 0.88));
+// The shotgun's pump through its reload: racked back and forward at the end. After a shot: back and forward again.
+const SHOTGUN_PUMP = (p) => seg(p, 0.7, 0.78) * (1 - seg(p, 0.81, 0.88));
+const PUMP_SHOT = { start: 0.12, back: 0.1, fwd: 0.12 }; // s: after the shot, how long back, how long forward
 const INSPECT = 2.4; // s
 const DRAW = 0.55; // s
 const CYCLE = 0.07; // s: a bolt or slide going back and forward with a shot
@@ -60,7 +62,7 @@ export class GunAnim {
   }
 
   get busy() { return this.inspectT >= 0 || this.drawT >= 0; }
-  fired() { this.cycle = 0; this.inspectT = -1; }
+  fired() { this.cycle = 0; this.inspectT = -1; this._shotN = (this._shotN ?? 0) + 1; }
   inspect() { if (this.reload || this.drawT >= 0) return false; this.inspectT = 0; this.o.play('gear', { volume: 0.35, rate: 1.25 }); return true; }
   stopInspect() { this.inspectT = -1; }
   draw() { this.drawT = 0; this.inspectT = -1; this.o.play('draw', { volume: 0.55 }); }
@@ -80,7 +82,12 @@ export class GunAnim {
       while (R.next < steps.length && steps[R.next].p <= reloadP) this._step(steps[R.next++], rifle, parts, kind);
     } else if (this.reload) { this.reload = null; this._home(parts, kind); }
     this._parts(parts, kind, rifle);
-    if (kind === 'shotgun') openShotgun(rifle, this.reload ? SHOTGUN_OPEN(this.reload.p) : 0);
+    if (kind === 'shotgun') {
+      const c = this.cycle - PUMP_SHOT.start, k = c < 0 ? 0 : c < PUMP_SHOT.back ? ease(c / PUMP_SHOT.back) : 1 - ease(Math.min(1, (c - PUMP_SHOT.back) / PUMP_SHOT.fwd));
+      if (!this.reload && this._pumpT !== this._shotN && c >= 0) { this._pumpT = this._shotN; this.o.play('rackBack', { volume: 0.55, rate: 0.85 }); this._pumpFwd = true; }
+      if (this._pumpFwd && c >= PUMP_SHOT.back) { this._pumpFwd = false; this.o.play('rackFwd', { volume: 0.6, rate: 0.85 }); }
+      pumpShotgun(rifle, this.reload ? SHOTGUN_PUMP(this.reload.p) : this._shotN ? k : 0);
+    }
     // A jolt (a part snapping home): a quick shake of the whole gun.
     if (this.jolt > 0) {
       this.jolt = Math.max(0, this.jolt - dt * 6);
@@ -88,7 +95,7 @@ export class GunAnim {
       P.pos.y += -0.012 * j; P.rot.multiply(_q.setFromEuler(_e.set(0.06 * j, 0, -0.04 * j)));
     }
     // Reloading: the gun tipped a little so the side being worked on shows.
-    if (this.reload && kind !== 'pistol' && kind !== 'shotgun') { // (the slime gun's and the shotgun's own clips move them)
+    if (this.reload && kind !== 'pistol') { // (the slime gun's own clips move it)
       const k = bump(this.reload.p, 0.04, 0.3, 0.95);
       P.rot.multiply(_q.setFromEuler(_e.set(0.12 * k, 0, -0.35 * k)));
     }

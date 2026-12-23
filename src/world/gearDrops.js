@@ -25,7 +25,7 @@ export const ON_GROUND = [];
 export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Slime Gun', size: 0.76 },
   // (built in code: world/newGuns.js)
   sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
-  shotgun: { id: 'shotgun', kind: 'gun', name: 'Love Shotgun', size: 0.78 } }; // (a model file: world/newGuns.js)
+  shotgun: { id: 'shotgun', kind: 'gun', name: 'Pump Shotgun', size: 0.95 } }; // (built in code: world/newGuns.js)
 // Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
@@ -35,6 +35,7 @@ export const SUPPLY = {
 };
 // Scopes (world/newGuns.js makeScope): fitted to a gun they suit when picked up (main.js), carried spare if none.
 export const SCOPE_ITEMS = {
+  scope2: { id: 'scope2', kind: 'scope', mag: 2, name: '2× Scope', size: 0.13 },
   scope4: { id: 'scope4', kind: 'scope', mag: 4, name: '4× Scope', size: 0.16 },
   scope8: { id: 'scope8', kind: 'scope', mag: 8, name: '8× Scope', size: 0.21 },
 };
