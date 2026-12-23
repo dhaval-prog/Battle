@@ -34,7 +34,7 @@ import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
-import { Character, setSlimeClips } from './player/character.js';
+import { Character } from './player/character.js';
 import { PlayerController, LEDGE } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
@@ -86,7 +86,7 @@ import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx, HIT_GLOW } from './weapons/gunfx.js';
 import { GunAnim } from './weapons/gunAnim.js';
-import { NEW_GUNS, scopeFits } from './world/newGuns.js';
+import { NEW_GUNS, scopeFits, loadFileGuns, makePistol } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
 import { HitFx } from './fx/hits.js';
 import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
@@ -1367,26 +1367,6 @@ function addFlag(house, color) {
 
 // The character and everything the match needs (guns, clips, the soldiers): loaded with the map on Deploy (loadWorld),
 // or for Customize character, not behind the home screen (a plain grey backdrop). heroProgress: 0..1, for the card.
-// A model made k times its size round its own origin, baked in (each part's place and shape), so its marks (muzzle,
-// gripL, eye) and every copy of it are the new size too.
-const SLIME_GUN_SCALE = 0.68;
-function shrinkModel(root, k) {
-  const done = new Set();
-  root.traverse((o) => {
-    if (o === root) return;
-    o.position.multiplyScalar(k);
-    if (o.geometry && !done.has(o.geometry)) { done.add(o.geometry); o.geometry.scale(k, k, k); o.geometry.computeBoundingSphere(); }
-  });
-  return root;
-}
-// Its clips move some of its parts (the barrel, the vents, the tank: their positions): moved as far as the
-// smaller gun's parts are (else they'd jump back out to the full-size gun's places).
-function scaleGunTracks(clips, k) {
-  for (const c of clips ?? []) for (const t of c.tracks) {
-    if (/^mixamorig/.test(t.name) || !t.name.endsWith('.position')) continue;
-    for (let i = 0; i < t.values.length; i++) t.values[i] *= k;
-  }
-}
 let gameP = null, heroProgress = 0;
 function loadGame() {
   if (gameP) return gameP;
@@ -1400,9 +1380,8 @@ function loadGame() {
   loader.loadAsync('/models/scope.glb').then((g) => g.scene.getObjectByName('scope') || g.scene).catch(() => null),
   // A 4x scope (switch with the sight button or V). (The injector for healing is built in code: world/injector.js.)
   loader.loadAsync('/models/scope4x.glb').then((g) => g.scene.getObjectByName('scope4x') || g.scene).catch(() => null), Promise.resolve(null),
-  // The second gun, the slime gun (still 'pistol' in the code; put away until you change to it), made a little
-  // smaller (SLIME_GUN_SCALE, round its grip: the hands and its marks stay where they belong).
-  loader.loadAsync('/models/pistol.glb').then((g) => shrinkModel(g.scene.getObjectByName('pistol') || g.scene, SLIME_GUN_SCALE)).catch(() => null),
+  // The second gun, the pistol (put away until you change to it), and the SMG: from model files (world/newGuns.js).
+  loadFileGuns(loader).then(() => makePistol()),
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync(bodyUrl(BODY), setPct),
@@ -1422,14 +1401,12 @@ function loadGame() {
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
   // Taking cover and moving, looking and shooting from behind it (tools/convert.mjs cover; player/coverAnim.js).
   loader.loadAsync('/models/cover.glb').then((g) => g.animations).catch(() => []),
-  // The slime gun's own clips (tools/pack-slime-anims.mjs): aim, fire, rapid fire, charged shot, reload.
-  loader.loadAsync('/models/slime-anims.glb').catch(() => null),
+  Promise.resolve(null), // (was the slime gun's own clips: the pistol is held with the usual two-handed pose)
   ];
   let settled = 0;
   for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
   return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, coverClips, slimeAnims]) => {
   joinVertices(body.scene);
-  if (slimeAnims) { scaleGunTracks(slimeAnims.animations, SLIME_GUN_SCALE); setSlimeClips(slimeAnims); }
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
@@ -1935,7 +1912,7 @@ function inspectGun() {
 }
 // A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
 const gunCard = document.getElementById('gunCard');
-const RARITY = { tommy: 'epic', pistol: 'rare', sniper: 'legendary', shotgun: 'epic' };
+const RARITY = { tommy: 'epic', pistol: 'rare', sniper: 'legendary', shotgun: 'epic', smg: 'rare' };
 function equipFeel(g, card = true) {
   if (hero.rifle?.userData.gun === g && hero.armed) gunAnim?.draw();
   if (!card || !gunCard) return;
@@ -2374,7 +2351,7 @@ const PICK_HOLD = 380; // ms
 const pickEl = document.getElementById('scopePick');
 const pickOpts = [...pickEl.querySelectorAll('.sp-opt')];
 const picker = { btn: null, timer: 0, hot: null, x0: 0, y0: 0, aimWas: false };
-const canPick = () => hero && !hero.holstered && !hero.rifleGone && hero.rifle.userData.gun === 'tommy' && !!hero.rifle.userData.opticMag; // (the scope picker: the Thompson's red dot / the scope fitted to it)
+const canPick = () => hero && !hero.holstered && !hero.rifleGone && hero.rifle.userData.gun === 'smg' && !!hero.rifle.userData.opticMag; // (the scope picker: the SMG's iron sights / the scope fitted to it)
 function pickPress(act, btn, t) {
   clearTimeout(picker.timer);
   picker.x0 = t.clientX; picker.y0 = t.clientY;
@@ -3874,7 +3851,7 @@ let stepKick = 0;
 // A kill you made (KILL_MOMENT): the game all but stops for an instant (longer for a head shot) as the body is
 // thrown along the shot (push: how hard, by gun); winning a round or the match, its last kill in slow motion
 // (offline only: online the game can't slow down).
-const KILL_MOMENT = { stop: 0.07, stopHead: 0.12, stopK: 0.06, slow: 0.9, slowK: 0.3, push: { tommy: 1.3, pistol: 1.1, sniper: 2.3, shotgun: 2.4 } };
+const KILL_MOMENT = { stop: 0.07, stopHead: 0.12, stopK: 0.06, slow: 0.9, slowK: 0.3, push: { tommy: 1.3, pistol: 1.1, sniper: 2.3, shotgun: 2.4, smg: 1.1 } };
 let killStop = 0, slowMo = 0;
 function killMoment(head) { killStop = Math.max(killStop, head ? KILL_MOMENT.stopHead : KILL_MOMENT.stop); buzz(head ? 70 : 50); }
 const camShake = (k) => { effects.shake = Math.max(effects.shake, k); };
@@ -4104,12 +4081,12 @@ let sniperZoom = 'snipe4';
 const lastOptic = { m: 0, g: null }; // (placeCamera: the scope on the gun in the hands last frame)
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
-const GUN_SIGHT = { pistol: 'iron', shotgun: 'bead' }; // (the shotgun: no sight view, a little zoom: SIGHTS.bead)
-const OPTIC_SIGHT = { tommy: { 2: '2x', 4: '4x' } };
+const GUN_SIGHT = { pistol: 'iron', shotgun: 'bead', tommy: 'bead', smg: 'bead' }; // (the shotgun and the Thompson: no sight view, a little zoom: SIGHTS.bead)
+const OPTIC_SIGHT = { smg: { 2: '2x', 4: '4x' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
   if (g === 'sniper') return mag === 8 ? sniperZoom : 'snipe4';
-  if (OPTIC_SIGHT[g]) return (sight === '4x' && OPTIC_SIGHT[g][mag]) || 'red';
+  if (OPTIC_SIGHT[g]) return (sight === '4x' && OPTIC_SIGHT[g][mag]) || GUN_SIGHT[g] || 'red';
   return GUN_SIGHT[g] ?? 'red';
 };
 
@@ -4924,8 +4901,10 @@ let burstShots = 0;
 const GUNS = {
   // .45 submachine gun: fast, heavy rounds, a deep thud.
   tommy: { interval: GUN.tommy.interval, climb: 1.15, kick: 1.1, sound: 'gun', rate: 1, volume: 0.85, low: 12, damage: GUN.tommy.damage, shake: 0.009, punch: 0.8, buzz: 8 },
-  // Plasma pistol: a bright, sharp bolt, a hard kick in one hand.
-  pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, plasma: true, shake: 0.012, punch: 1.3, buzz: 14 },
+  // The pistol: a sharp crack, a hard kick in the hands, real rounds (no plasma), brass thrown out.
+  pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, shake: 0.012, punch: 1.3, buzz: 14 },
+  // The SMG: full auto and quick, light rounds, a higher snappier report than the Thompson's, little climb.
+  smg: { interval: GUN.smg.interval, climb: 0.9, kick: 0.8, sound: 'gun', rate: 1.28, volume: 0.7, low: 8, damage: GUN.smg.damage, shake: 0.007, punch: 0.6, buzz: 6 },
   // Bolt-action sniper rifle: one heavy round, a long white streak, the bolt worked between shots; dead accurate
   // through its 4x scope, wild from the hip.
   sniper: { interval: GUN.sniper.interval, climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
@@ -4933,7 +4912,7 @@ const GUNS = {
   // smoke at the muzzle, the pump racked after each shot, five shells in its tube.
   shotgun: { interval: GUN.shotgun.interval, climb: 3.2, kick: 2.2, sound: 'shotgun', rate: 1, volume: 1, low: 1, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.05, range: GUN.shotgun.range, shake: 0.03, punch: 3, buzz: 40 },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Slime Gun', sniper: 'Sniper Rifle', shotgun: 'Pump Shotgun' };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', sniper: 'Sniper Rifle', shotgun: 'Pump Shotgun', smg: 'SMG' };
 // Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
 const afterShot = [];
 const after = (sec, fn) => afterShot.push([sec, fn]);
@@ -4946,6 +4925,7 @@ function syncGun() {
   const g = GUNS[hero.rifle.userData.gun] ? hero.rifle.userData.gun : 'tommy', key = 's' + (inv.a ?? 0);
   if (g === gunInHands && key === gunKey) return;
   gunInHands = g; gunKey = key;
+  document.body.classList.toggle('gun-shotgun', g === 'shotgun'); // (its crosshair: a ring, the spread of its pellets)
   vitals.useGun(g, key);
   ctl.fireInterval = GUNS[g].interval;
 }
@@ -5302,7 +5282,7 @@ function netMessage(m) {
         const lose = Math.max(0, vitals.hp - m.hp);
         if (lose > 0) hurt(lose, { why: m.why === 'grenade' ? 'grenade' : m.why === 'fall' ? 'fall' : m.why === 'melee' ? 'melee' : 'bullet', from, head: m.head, server: true });
         if (m.why === 'melee' && m.hp > 0) meleeHitMe(from, m.fin === 1); // (struck: shoved and staggered)
-        if (lose > 0 && m.why === 'bullet' && remotes.get(m.by)?.lastGun === 'pistol') acidScreen();
+        if (lose > 0 && m.why === 'bullet' && remotes.get(m.by)?.lastGun === 'slime') acidScreen(); // (no slime gun now: kept for a plasma gun)
         vitals.hp = m.hp;
       }
       break;
@@ -5356,7 +5336,7 @@ function updateOnline(dt) {
     c: ctl.dodge ? `roll_${ctl.dodge.kind}_${ctl.dodge.dir}` : ctl.sky?.phase === 'roll' && hero.currentName === 'dive_roll' ? 'land_roll' : hero.currentName || 'idle', u: up, k: ctl.prone || ctl.rollLow ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand, // (mid-roll down low: as small as lying)
     a: ctl.input.aim || ctl.input.fire ? 1 : 0, g: hero.holstered || hero.rifleGone ? null : gunInHands ?? 'tommy',
     sky: ctl.sky ? (ctl.sky.phase === 'plane' ? 1 : 2) : 0,
-    o: hero.holstered || hero.rifleGone ? 0 : (hero.rifle.userData.gun === 'tommy' && sight !== '4x' ? 0 : hero.rifle.userData.opticMag ?? 0), // (the scope in use: others see it on your gun)
+    o: hero.holstered || hero.rifleGone ? 0 : (hero.rifle.userData.gun === 'smg' && sight !== '4x' ? 0 : hero.rifle.userData.opticMag ?? 0), // (the scope in use: others see it on your gun)
   });
   // (running low into cover, or the knee slide: others see it, cvl_ / cvs_ before the clip: net/remote.js)
   { const sl = (hero.slideTarget ?? 0) > 0.5, lo = (hero.lowRunTarget ?? 0) > 0.3;

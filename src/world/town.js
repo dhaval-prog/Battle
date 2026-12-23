@@ -18,7 +18,7 @@
 // the floor, for roomFree), loot ([x, z, y, yaw] spots inside), keepOut (for the forest) }.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { buildContainer, CONTAINER } from './container.js';
+import { buildContainer, buildOpenContainer, CONTAINER } from './container.js';
 import { buildHouse, hasHouse, wallFor, wallPieces } from './houses.js';
 import { stoneFlight, stoneCopies, STONE_RISERS, hasStoneStairs } from './stoneStairs.js';
 
@@ -68,6 +68,9 @@ export const CONTAINERS = [
   [611.5, 515.4, 60, -30, 0xd67c30], [167.1, 607, 60, 0, 0xd67c30], [250.7, 597.9, 60, -40, 0xd67c30], [404.2, 601.3, 122, 22, 0x783440],
   [283.9, 647.1, 60, 0, 0x345c96], [373.3, 649.4, 60, 0, 0x345c96],
 ];
+// How many of the containers stand open, their doors swung back: an empty steel box to walk into
+// (world/container.js buildOpenContainer; the town picks those with room in front of their doors).
+export const OPEN_CONTAINERS = 6;
 // The pad: concrete under the buildings, its south band and its east strip left to the forest (plan mm).
 export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 546], [0, 546]];
 const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 1.4, LANDING = 1.2;
@@ -524,9 +527,19 @@ export function buildTown({ scene, solids }) {
   root.updateMatrixWorld(true);
   solids.add(root);
   // The containers (world/container.js, in their colours: solid themselves).
-  for (const [cx, cz, len, rot, color] of CONTAINERS) {
-    const [x, z] = at(cx, cz), r = (rot * Math.PI) / 180;
-    boxes.push(buildContainer(scene, solids, { ...CONTAINER, l: len > 100 ? CONTAINER.l * 2 : CONTAINER.l, x, z, yaw: Math.PI / 2 - r, color }));
+  // Some of the 20-foot ones stand open, to walk into: up to OPEN_CONTAINERS of them, those with the ground in
+  // front of their doors clear for 4 m (on the pad, nothing built there, no other container).
+  const place = CONTAINERS.map(([cx, cz, len, rot]) => { const [x, z] = at(cx, cz), yaw = Math.PI / 2 - (rot * Math.PI) / 180, l = len > 100 ? CONTAINER.l * 2 : CONTAINER.l; return { x, z, yaw, l, len }; });
+  const near = (i, px, pz) => place.some((c, j) => { if (j === i) return false; const dx = px - c.x, dz = pz - c.z, s = Math.sin(-c.yaw), co = Math.cos(-c.yaw); const lx = dx * co + dz * s, lz = -dx * s + dz * co; return Math.abs(lx) < CONTAINER.w / 2 + 0.6 && Math.abs(lz) < c.l / 2 + 0.6; });
+  const doorsClear = (i) => { const c = place[i], fx = Math.sin(c.yaw), fz = Math.cos(c.yaw), ax = Math.cos(c.yaw), az = -Math.sin(c.yaw);
+    for (let d = 0.5; d <= 4; d += 0.5) for (const s of [-1, 0, 1]) { const px = c.x + fx * (c.l / 2 + d) + ax * s, pz = c.z + fz * (c.l / 2 + d) + az * s;
+      if (!onPad(px, pz) || near(i, px, pz) || boxes.some((b) => px > b.min.x - 0.3 && px < b.max.x + 0.3 && pz > b.min.z - 0.3 && pz < b.max.z + 0.3)) return false; }
+    return true; };
+  let opened = 0;
+  for (const [i, [, , , , color]] of CONTAINERS.entries()) {
+    const { x, z, yaw, l, len } = place[i], open = len < 100 && opened < OPEN_CONTAINERS && doorsClear(i);
+    if (open) opened++;
+    boxes.push((open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
   }
   // Stairs up the house models (they have no way in): outside, from the ground to the main roof and from there to
   // the top (houseStairs), solid steps under stone flights.

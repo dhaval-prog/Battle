@@ -7,8 +7,35 @@
 // The shotgun (a pump-action 12 gauge) is built in code too (GUN.shotgun); its pump slides (pumpShotgun).
 import * as THREE from 'three';
 
-export const NEW_GUNS = ['sniper', 'shotgun'];
+export const NEW_GUNS = ['sniper', 'shotgun', 'smg'];
 export const shotgunReady = Promise.resolve(); // (built in code now: ready at once)
+// ---- the guns from model files (public/models/guns-new/, packed by tools/pack-scans.mjs) ----------------
+// The pistol (in the slime gun's place: still 'pistol' in the code) and the SMG. Each file has the gun on its
+// side, the barrel along -X, about 1.9 long: it is turned barrel +Z, scaled by k and moved so the grip (where
+// the right hand holds it, in the file's frame) is at the origin. The marks are in the held frame (metres).
+const FILE_GUNS = {
+  pistol: { url: '/models/guns-new/pistol.glb', k: 0.19, grip: [0.54, -0.05, 0],
+    marks: { muzzle: [0, 0.091, 0.283], gripL: [0.02, -0.035, 0.01], eye: [0, 0.146, -0.06] } },
+  smg: { url: '/models/guns-new/smg.glb', k: 0.3, grip: [0.49, 0.05, 0],
+    marks: { muzzle: [0, 0.1, 0.43], gripL: [0, -0.03, 0.23], eye: [0, 0.17, -0.31], rail: [0, 0.135, 0.15] } },
+};
+const fileModel = {};
+let fileLoad = null;
+// Loads both once; resolves when they're in (or failed: those guns are then empty, with their marks).
+export function loadFileGuns(loader) {
+  return (fileLoad ??= Promise.all(Object.entries(FILE_GUNS).map(([kind, F]) => loader.loadAsync(F.url).then((g) => {
+    const G = new THREE.Group(), m = g.scene, [x, y, z] = F.grip;
+    m.rotation.y = Math.PI / 2; m.scale.setScalar(F.k); m.position.set(-z * F.k, -y * F.k, x * F.k);
+    m.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+    G.add(m);
+    for (const [n, p] of Object.entries(F.marks)) mark(G, n, p);
+    fileModel[kind] = G;
+  }).catch(() => null))));
+}
+export const fileGunsReady = () => fileLoad ?? Promise.resolve();
+export const hasFileGun = (kind) => !!fileModel[kind];
+// A copy of the pistol's model (null until it's loaded).
+export function makePistol() { if (!fileModel.pistol) return null; const g = fileModel.pistol.clone(); g.name = 'pistol'; return g; }
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 function cv(w, hh, fn) { const c = document.createElement('canvas'); c.width = w; c.height = hh; fn(c.getContext('2d'), w, hh); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; }
 function noise(x, w, hh, n, a, col) { for (let i = 0; i < n; i++) { x.fillStyle = `rgba(${col},${a * rnd()})`; x.fillRect(rnd() * w, rnd() * hh, 1 + rnd() * 2, 1 + rnd() * 2); } }
@@ -128,11 +155,12 @@ GUN.shotgun = () => { const M = mats(), G = new THREE.Group();
 export function pumpShotgun(g, t) { const p = g?.getObjectByName('pump'); if (p) p.position.z = -0.08 * Math.max(0, Math.min(1, t)); }
 // Marks for the hands and the eye, per gun (the muzzles are marked in the makers).
 const MARKS = {
+  smg: FILE_GUNS.smg.marks, pistol: FILE_GUNS.pistol.marks,
   shotgun: { gripL: [0, 0.01, 0.33], eye: [0, 0.081, -0.3] }, // (the left hand under the pump; the eye down the rib to the bead, just over the receiver)
   sniper: { gripL: [0, 0.0, 0.3], eye: [0, 0.118, -0.02] }, // (the eye at the scope itself: with 4x and the rifle hidden, nothing of the hands in the view)
 };
 export function makeNewGun(kind) {
-  const G = GUN[kind]();
+  const G = kind in FILE_GUNS ? fileModel[kind]?.clone() ?? new THREE.Group() : GUN[kind]();
   G.name = kind;
   for (const [n, p] of Object.entries(MARKS[kind])) if (!G.getObjectByName(n)) mark(G, n, p);
   G.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -147,7 +175,7 @@ export const shellMaterials = () => ({ shell: mats().shell, brass: mats().brass 
 export const SCOPE_MAGS = [2, 4, 8];
 export const SCOPE_COLOUR = { 2: 0x3ddc84, 4: 0xa855f7, 8: 0xf5b70a };
 // Which scopes fit which gun (the sniper has its own 4x: an 8x makes it a 4-8x).
-export const SCOPE_FITS = { tommy: [2, 4], sniper: [8] }; // (the Thompson takes the 2x or the 4x, the sniper the 8x)
+export const SCOPE_FITS = { smg: [2, 4], sniper: [8] }; // (the SMG takes the 2x or the 4x, the sniper the 8x; the Thompson none)
 export const scopeFits = (gun, mag) => !!SCOPE_FITS[gun]?.includes(mag);
 const bandMat = {};
 const band = (mag) => (bandMat[mag] ??= new THREE.MeshPhysicalMaterial({ color: SCOPE_COLOUR[mag], roughness: 0.35, clearcoat: 0.6, emissive: SCOPE_COLOUR[mag], emissiveIntensity: 0.25 }));

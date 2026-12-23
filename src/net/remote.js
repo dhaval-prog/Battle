@@ -11,6 +11,7 @@ import { Character } from '../player/character.js';
 import { clipScale } from '../player/locomotion.js';
 import { POSTURE, bodyHit } from './protocol.js';
 import { createWearer } from '../world/gearDrops.js';
+import { NEW_GUNS } from '../world/newGuns.js';
 import { DROP } from '../world/skydrop.js';
 import { DODGE } from '../player/controller.js';
 import { ROLL_CLIP as ROLL_ANIM, LAND_ROLL, rollClipTime } from '../player/roll.js';
@@ -92,11 +93,11 @@ export class RemotePlayer {
         if (!this.alive) { this.alive = true; this.clip = null; this.c.stopRagdoll?.(); }
         // Empty hands (in the drop, or no gun picked up yet): the gun goes, the arms hang; back when they have one.
         // Which gun: the ones built in code show as themselves, any other as the Thompson.
-        const kind = ['sniper', 'shotgun'].includes(s.g) ? s.g : 'tommy';
+        const kind = [...NEW_GUNS, 'pistol'].includes(s.g) ? s.g : 'tommy';
         const want = s.g && this.c.rifle.userData.gun !== kind && this.c.gunObj(kind);
         if (want && this.c.backGun !== want && this.c.setRifleCarried(false) && this.c.setGunKind('hand', kind)) this.c.setRifleCarried(true);
         // The scope on their gun (o: 2, 4 or 8; 0 none), as it is on theirs; on the Thompson, in place of the red dot.
-        if ((this.c.rifle.userData.opticMag ?? 0) !== (s.o || 0) || this._o !== s.o) { this._o = s.o; this.c.wantSight = s.o ? '4x' : 'red'; this.c.fitOptic(s.o || 0); if (kind === 'tommy') this.c.setSight(s.o ? '4x' : 'red'); }
+        if ((this.c.rifle.userData.opticMag ?? 0) !== (s.o || 0) || this._o !== s.o) { this._o = s.o; this.c.wantSight = s.o ? '4x' : 'red'; this.c.fitOptic(s.o || 0); if (kind === 'smg') this.c.setSight(s.o ? '4x' : 'red'); }
         if (!s.g && this.c.rifleHand === 'right') this.c.holster(true);
         else if (s.g && this.c.rifleHand === 'holster') this.c.holster(false);
         // (running low into cover or sliding into it: the body's pose, Character.lowRunTarget / slideTarget; then the clip)
