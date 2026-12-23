@@ -9,7 +9,7 @@ import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER, containerTextures, loadContainerModels } from './world/container.js';
-import { buildCoverProps, coverPropTextures } from './world/coverProps.js';
+import { buildCoverProps, coverPropTextures, loadBarrierModels } from './world/coverProps.js';
 import { MIRRORED } from './player/coverAnim.js';
 import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
@@ -1265,8 +1265,9 @@ function loadWorld() {
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
       });
     } catch (e) { console.warn('room forest', e); }
-    // Low cover on the open floor: crates and sandbag walls (world/coverProps.js), solid, kept clear of.
+    // Low cover on the open floor: road barriers (world/coverProps.js), solid, kept clear of.
     {
+      await loadBarrierModels(loader);
       const before = scene.children.length;
       roomFurniture.push(...buildCoverProps(scene, solids, { K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2) }).boxes);
       for (const t of coverPropTextures()) renderer.initTexture(t);

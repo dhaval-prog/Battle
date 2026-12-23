@@ -1,5 +1,5 @@
 // The shipping containers standing about the map: one of four models (public/models/containers/, packed from
-// the scans by tools/pack-containers.mjs: a site office with windows and an aerial, a grey container, a blue
+// the scans by tools/pack-scans.mjs: a site office with windows and an aerial, a grey container, a blue
 // shipping-line one and a small blue one), each fitted to a container's footprint, picked by where it stands (the
 // same for everyone: a hash of its place). Closed: solid boxes to take cover behind and climb onto.
 //   await loadContainerModels(loader)  once, before any is built (main.js)

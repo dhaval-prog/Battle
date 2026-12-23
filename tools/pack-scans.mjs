@@ -1,9 +1,9 @@
-// Packs the shipping-container models (Container2..5.glb, one textured mesh each, millions of faces) for the
-// game: welded and simplified to about `tris` faces, its textures (colour, metal-roughness, normal) cut to
-// `size` px, positions and UVs quantized, meshopt-compressed. Written as public/models/containers/<name>.glb.
-// The game fits each to a container's footprint and height (world/container.js CONTAINER_MODELS), so the
-// model's own scale and which way it lies are kept.
-// Usage: node tools/pack-containers.mjs <folder with ContainerN.glb> [tris=6000] [size=1024]
+// Packs scanned / generated models (one textured mesh each, up to millions of faces) for the game: welded and
+// simplified to about `tris` faces (no further than the shape allows), its textures (colour, metal-roughness,
+// normal) cut to `size` px, positions and UVs quantized, meshopt-compressed. Each <Name>.glb in the folder is
+// written as <out>/<name>.glb (lower case). The model's own scale and which way it lies are kept: the game fits it.
+//   node tools/pack-scans.mjs <folder> containers [tris=6000] [size=1024]   (Container2..5.glb: world/container.js)
+//   node tools/pack-scans.mjs <folder> barriers 3000 512                     (the barriers: world/coverProps.js)
 import { join, basename } from 'node:path';
 import { readdirSync, mkdirSync, statSync } from 'node:fs';
 import { NodeIO } from '@gltf-transform/core';
@@ -12,14 +12,14 @@ import { dedup, prune, quantize, simplifyPrimitive, weldPrimitive, meshopt } fro
 import { MeshoptSimplifier, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
 
-const [src, trisArg = '6000', sizeArg = '1024'] = process.argv.slice(2);
-if (!src) throw new Error('usage: node tools/pack-containers.mjs <folder> [tris] [size]');
-const TRIS = +trisArg, SIZE = +sizeArg, OUT = 'public/models/containers';
+const [src, outName, trisArg = '6000', sizeArg = '1024'] = process.argv.slice(2);
+if (!src || !outName) throw new Error('usage: node tools/pack-scans.mjs <folder> <out name> [tris] [size]');
+const TRIS = +trisArg, SIZE = +sizeArg, OUT = join('public/models', outName);
 mkdirSync(OUT, { recursive: true });
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
 await MeshoptSimplifier.ready; await MeshoptEncoder.ready;
 
-for (const file of readdirSync(src).filter((f) => /^Container\d+\.glb$/i.test(f)).sort()) {
+for (const file of readdirSync(src).filter((f) => /\.glb$/i.test(f)).sort()) {
   const doc = await io.read(join(src, file)), root = doc.getRoot();
   for (const mesh of root.listMeshes()) for (const prim of mesh.listPrimitives()) {
     const before = prim.getIndices().getCount() / 3;
