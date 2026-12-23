@@ -11,6 +11,10 @@ import { ROLL_CLIP, LAND_ROLL, rollAlong, rollContacts, rollClipLen, rollClipTim
 import { WALL_CLIMB, wallClimbFrom } from './climbclip.js';
 import { DIRS, SPEED, PACE, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './locomotion.js';
 import { COVER, findCover, snapTo, coverSides, tangentOf, seekCover } from './cover.js';
+// In cover, the wall going on past a gap (controller _gapCover): looked for from `min` m past the edge to `max`
+// (every `step`), the spot `into` m past the gap; the camera looking along the wall at least `look` to pick it.
+const GAP = { min: 0.35, max: 5, step: 0.2, into: 0.6, look: 0.35 };
+const _gpA = new THREE.Vector3(), _gpD = new THREE.Vector3(), _gpO = new THREE.Vector3();
 import { COVER_ANIM, COVER_PLAY, sided } from './coverAnim.js';
 import { TURN, pickTurn, turnAt } from './turnStep.js';
 import { swingStep, swingAngle, swingArc } from '../world/ropeSwing.js';
@@ -2372,6 +2376,8 @@ export class PlayerController {
       if (this.seekTarget && (!c || !c.safe)) return { kind: 'seek', c: this.seekTarget, label: 'Cover from fire' };
       return c ? { kind: 'take', c, label: c.high ? 'Take cover' : 'Take cover (low)' } : null;
     }
+    const gp = this._gapCover(camYaw, true);
+    if (gp) return { kind: 'dash', c: gp, label: 'Dash across the gap' };
     const sw = this._cornerCover(camYaw);
     if (sw) return { kind: 'swap', c: sw.c, via: sw.via, label: 'Swap corner' };
     const c = this.coverAhead(camYaw);
@@ -2384,6 +2390,8 @@ export class PlayerController {
     const C = this.cover;
     if (!C || C.run || !C.arrived || !this.solids) return [];
     const p = this.c.root.position, out = [];
+    // (first, the wall going on past a gap along the same line either side: a window, a doorway, a space between)
+    for (const s of [1, -1]) { const g = this._gapCover(camYaw, false, s); if (g) { g.look = 0; out.push(g); } }
     for (const da of [0, -0.3, 0.3, -0.6, 0.6, -0.95, 0.95]) {
       const a = camYaw + da, c = findCover(this.solids, p, Math.sin(a), Math.cos(a), COVER.dash);
       if (!c) continue;
@@ -2394,6 +2402,32 @@ export class PlayerController {
       if (out.length >= COVER.options) break;
     }
     return out;
+  }
+  // In cover, the wall it's at ending at a gap (a window, a doorway, a space between two walls) and going on again
+  // past it along the same line, facing the same way: that wall's spot just past the gap (GAP: the gap no wider
+  // than `max` m; the way along it clear at chest height). look: only the side the camera looks along the wall
+  // (at least GAP.look); else side `s`.
+  _gapCover(camYaw, look, s = 0) {
+    const C = this.cover;
+    if (!C || C.run || !C.arrived || !this.solids) return null;
+    const t = tangentOf(C.n);
+    if (look) { const l = Math.sin(camYaw) * t.x + Math.cos(camYaw) * t.z; if (Math.abs(l) < GAP.look) return null; s = Math.sign(l); }
+    const e = C.edges[s > 0 ? 'right' : 'left'];
+    if (!(e < COVER.sideMax - 0.05)) return null; // (the wall goes on: no edge near)
+    const a = C.anchor, at = _gpA;
+    for (let d = e + GAP.min; d <= e + GAP.max; d += GAP.step) {
+      at.set(a.x + t.x * s * d, a.y, a.z + t.z * s * d);
+      const w = snapTo(this.solids, at, C.n);
+      if (!w || w.n.x * C.n.x + w.n.z * C.n.z < 0.9) continue;
+      // (into it a little, past its end, so the body isn't right at the edge of it)
+      const sd = d + GAP.into, sp = new THREE.Vector3(a.x + t.x * s * sd, a.y, a.z + t.z * s * sd);
+      const w2 = snapTo(this.solids, sp, C.n) ?? w;
+      // (the way there, along the wall at chest height, mustn't be blocked by anything)
+      _gpD.set(t.x * s, 0, t.z * s); _gpO.set(a.x + C.n.x * 0.05, a.y + 1.1, a.z + C.n.z * 0.05);
+      if (this.solids.ray(_gpO, _gpD, d, 'wall') < d - 0.3) return null;
+      return { spot: w2.spot, n: w2.n, top: w2.top, high: w2.top >= COVER.high, dist: w2.spot.distanceTo(this.c.root.position), safe: true, gap: d - e };
+    }
+    return null;
   }
   // At an edge of the cover it's in (COVER.corner), the camera looking round it: the face beyond the corner (an
   // outside corner: a wall's end, a container's side), { c, via (round the corner's tip, so the run doesn't cut

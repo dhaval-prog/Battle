@@ -43,6 +43,22 @@ export function shieldIcon(color, bars, text = '') {
     if (text) label(g, text, 64, 146);
   });
 }
+// Cover's softer look (the in-world shield, main.js updateCoverIcon): a see-through shield, a fine light outline
+// and a soft glow round it in its colour, no ink shadow or slant: it sits in the scene rather than on it.
+export function softShieldIcon(color, bars, text = '') {
+  return make(`sshield|${color}|${bars}|${text}`, 128, 168, (g) => {
+    const path = (c) => { c.beginPath(); c.moveTo(64, 14); c.lineTo(104, 26); c.quadraticCurveTo(104, 90, 64, 114); c.quadraticCurveTo(24, 90, 24, 26); c.closePath(); };
+    g.save(); g.shadowColor = color; g.shadowBlur = 18; path(g); g.fillStyle = hexA(color, 0.28); g.fill(); g.restore();
+    const gr = g.createLinearGradient(0, 14, 0, 114); gr.addColorStop(0, hexA(color, 0.55)); gr.addColorStop(1, hexA(color, 0.18));
+    path(g); g.fillStyle = gr; g.fill();
+    path(g); g.lineWidth = 3.5; g.strokeStyle = 'rgba(255,255,255,.85)'; g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.8)';
+    const bar = (y) => { g.beginPath(); g.roundRect?.(42, y, 44, 9, 4) ?? g.rect(42, y, 44, 9); g.fill(); };
+    if (bars >= 2) { bar(46); bar(64); } else bar(64);
+    if (text) { g.font = "italic 700 24px 'HudSaira', system-ui, sans-serif"; g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 6; g.fillStyle = '#fff'; g.fillText(text, 64, 146); }
+  });
+}
+const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 // The rope: a grappling hook, a shank and three tines. lock: out of reach (a padlock on it); up: a pull up a wall
 // (an arrow up beside it); next: the next hook to chain to, mid-swing.
 export function hookIcon(color, { text = '', lock = false, up = false, next = false } = {}) {

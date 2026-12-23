@@ -22,6 +22,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
 import { toonify, outlineShell, applyLook, rimLight } from './world/look.js';
+import { buildTvUnitDecor } from './world/tvUnitDecor.js';
 import { decorateRoom } from './world/decor.js';
 import { Footprints } from './fx/footprints.js';
 import { Flag } from './world/flag.js';
@@ -53,7 +54,7 @@ import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { createHudPro } from './ui/hudPro.js';
-import { ICON_COL, hookIcon, shieldIcon, chevronIcon, landIcon, floorArrowIcon, lockRingTex, iconSprite, setIcon } from './ui/worldIcons.js';
+import { ICON_COL, hookIcon, shieldIcon, softShieldIcon, chevronIcon, landIcon, floorArrowIcon, lockRingTex, iconSprite, setIcon } from './ui/worldIcons.js';
 import { Vitals, blastDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
@@ -638,6 +639,24 @@ const ROOM_SKY = 0.2 * ROOM_GROW, ROOM_GLIDE = 0.35 * ROOM_GROW;
 // the TV's vents, ports and cable, the unit's handles and the remote; the sofas, the TV unit and the TV are solid).
 const ROOM_GHOST = /^(ceiling|curtain|rod_|switch_plate|floor_dust|balcony_sky)|_detail_|^(sofa_|tv_unit_)|^tv_set_(?!tv_screen)/;
 const roomCeiling = [];
+// The TV taken off the TV unit: its collision boxes (in the room's own metres, tools/pack-room.mjs COLLIDE: 12
+// faces a box, kept in order for hullOf) are the ones standing on the unit's top: the whole box past x `x` and
+// above y `y` (the top board's upper face is 0.555, its underside 0.525).
+const NO_TV = { x: 1.9, y: 0.54 };
+const noTvLog = [];
+function withoutTv(geo) {
+  const src = geo.index ? geo.toNonIndexed() : geo, p = src.attributes.position, keep = [];
+  for (let b = 0; b * 36 < p.count; b++) {
+    let mx = Infinity, my = Infinity, Mx = -Infinity, My = -Infinity;
+    const n = Math.min(36, p.count - b * 36);
+    for (let k = 0; k < n; k++) { const i = b * 36 + k, x = p.getX(i), y = p.getY(i); mx = Math.min(mx, x); my = Math.min(my, y); Mx = Math.max(Mx, x); My = Math.max(My, y); }
+    if (mx > NO_TV.x && my > NO_TV.y) { noTvLog.push([+mx.toFixed(3), +my.toFixed(3), +Mx.toFixed(3), +My.toFixed(3)]); continue; }
+    for (let k = 0; k < n; k++) { const i = b * 36 + k; keep.push(p.getX(i), p.getY(i), p.getZ(i)); }
+  }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.Float32BufferAttribute(keep, 3));
+  out.computeVertexNormals(); out.computeBoundingBox(); out.computeBoundingSphere();
+  return out;
+}
 // The ascenders up onto the furniture (world/ascender.js), in room metres: the cable's foot [x, z], the way to
 // the platform, the platform's height (seat or top) and how far in from its edge you're let off. One only, up
 // onto the TV unit's top in front of the TV, clear of the rope bridge that leaves the unit's end at z -1.2
@@ -1106,6 +1125,9 @@ function loadWorld() {
       src.parent.add(w);
     }
     m.scale.setScalar(ROOM.scale);
+    // No TV on the TV unit (taken off: its top is open), and none of its collision (NO_TV).
+    { const tv = []; m.traverse((o) => { if (/^tv_set/.test(o.name)) tv.push(o); }); for (const o of tv) o.parent?.remove(o); }
+    m.traverse((o) => { if (o.name === 'collide_furniture' && o.geometry) o.geometry = withoutTv(o.geometry); });
     m.traverse((o) => {
       if (!o.isMesh) return;
       // The low sun: the walls and furniture throw their long shadows across the room (not the floor, the ceiling,
@@ -1163,6 +1185,8 @@ function loadWorld() {
     }
     if (ctl) ctl.ascenders = ascenders;
     // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
+    // The TV unit's stairs and compartments dressed (world/tvUnitDecor.js: nosings, handrails, rugs, lamps, prints).
+    { const tvd = buildTvUnitDecor({ scene, K: ROOM.scale }); toonify(tvd, { skip: (o) => o.material?.emissiveIntensity > 0 }); }
     decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale });
     for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
     // The floor's tiles, the play mat's panels and hinges and the curtains' rings: each kind one mesh (a draw
@@ -3704,9 +3728,8 @@ const SIGHTS = {
   red: { zoom: 1, sway: 1, sens: 1, kind: 'red', back: 0.55, right: 0.15, up: 0.09 },
   '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 4x
   '2x': { zoom: 2, sway: 1.25, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 2x (a loot box's)
-  // The pump shotgun's brass bead: the eye down its barrel's rib (the head out of the way), the bead on the
-  // muzzle on the target; a little zoom.
-  bead: { zoom: 1.2, sway: 1.1, sens: 1, kind: 'bead' },
+  // The pump shotgun: aiming (or the aim-and-fire button) only zooms in a little over the shoulder; no sight view.
+  bead: { zoom: 1.25, sway: 1.1, sens: 1, kind: 'bead', third: true },
   snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
   // The slime gun's glowing dot: aimed from behind the shoulder, not through a sight (third: the camera stays where
@@ -3717,7 +3740,7 @@ let sniperZoom = 'snipe4';
 const lastOptic = { m: 0, g: null }; // (placeCamera: the scope on the gun in the hands last frame)
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
-const GUN_SIGHT = { pistol: 'iron', shotgun: 'bead' }; // (the shotgun: aimed down its bead)
+const GUN_SIGHT = { pistol: 'iron', shotgun: 'bead' }; // (the shotgun: no sight view, a little zoom: SIGHTS.bead)
 const OPTIC_SIGHT = { tommy: { 2: '2x', 4: '4x' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
@@ -4566,7 +4589,7 @@ function updateCoverUi(dt) {
     setIcon(mk, chevronIcon(dx * rX + dz * rZ >= 0 ? 1 : -1, `${Math.max(1, Math.round(d))} m`));
     const size = camera.position.distanceTo(c.spot) * COVER_ICON.chev * (best ? 1 : 0.75);
     mk.scale.set(size, size * 1.17, 1); mk.position.set(c.spot.x, c.spot.y + 0.55, c.spot.z);
-    mk.material.opacity = best ? 0.95 : 0.55;
+    mk.material.opacity = best ? 0.6 : 0.32; // (faded: it sits in the scene)
   };
   if (!coverUi.ring) { coverUi.ring = iconSprite(chevronIcon(1, '')); scene.add(coverUi.ring); }
   coverUi.ring.visible = inCover && !!ahead && ads < 0.5;
@@ -4636,16 +4659,28 @@ function updateCoverMarks(dt, C, ahead, seek) {
 // cover (it stands you up); yellow with one, half (you crouch behind it); red if it doesn't shield you from who's
 // shooting. Along the cover's top, the side it shields you from, a glowing edge; on the floor, a dotted path from
 // your feet to it with an arrow head at its end.
-const COVER_ICON = { px: 0.07, chev: 0.06, ghostNear: 4, dot: 0.35, edge: 1.2, path: 48 };
+const COVER_ICON = { px: 0.055, chev: 0.05, ghostNear: 4, dot: 0.28, edge: 1.2, path: 60, alpha: 0.42, icon: 0.62, glow: 0.22, dotPx: 3.2 };
 const coverIco = { shield: null, edge: null, path: null, arrow: null };
-const _ciA = new THREE.Vector3();
+const _ciA = new THREE.Vector3(), _ciC = new THREE.Color(), _ciW = new THREE.Color(1, 1, 1);
+// A soft round dot (bright middle, feathered edge) for the cover path's points.
+let _softDot = null;
+function softDotTex() {
+  if (_softDot) return _softDot;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+  const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  _softDot = new THREE.CanvasTexture(cv); return _softDot;
+}
 function updateCoverIcon(c, seek) {
   if (!coverIco.shield) {
     coverIco.shield = iconSprite(shieldIcon(ICON_COL.full, 2), [0.5, 0.2]); scene.add(coverIco.shield);
     coverIco.edge = new THREE.Mesh(new THREE.BoxGeometry(1, 0.035, 0.035), new THREE.MeshBasicMaterial({ color: 0x38e1ff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
     coverIco.edge.renderOrder = 6; coverIco.edge.visible = false; scene.add(coverIco.edge);
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(COVER_ICON.path * 3), 3));
-    coverIco.path = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 5 * Math.min(2, renderer.getPixelRatio()), sizeAttenuation: false, transparent: true, opacity: 0.85, depthWrite: false, depthTest: false }));
+    // (soft round dots, each with its own alpha: faint by the feet, fullest on the way, fading out at the spot)
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(COVER_ICON.path * 4), 4));
+    coverIco.path = new THREE.Points(g, new THREE.PointsMaterial({ map: softDotTex(), vertexColors: true, size: COVER_ICON.dotPx * Math.min(2, renderer.getPixelRatio()), sizeAttenuation: false, transparent: true, opacity: 1, depthWrite: false, depthTest: true }));
     coverIco.path.frustumCulled = false; coverIco.path.renderOrder = 6; coverIco.path.visible = false; scene.add(coverIco.path);
     coverIco.arrow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: floorArrowIcon(ICON_COL.full), transparent: true, depthWrite: false, depthTest: false }));
     coverIco.arrow.renderOrder = 6; coverIco.arrow.visible = false; scene.add(coverIco.arrow);
@@ -4656,13 +4691,16 @@ function updateCoverIcon(c, seek) {
   if (!show) return;
   const flank = ctl.underFire && c.safe === false, col = flank ? ICON_COL.flank : c.high ? ICON_COL.full : ICON_COL.half;
   const h = c.high ? 1.55 : 0.95, top = c.spot.y + Math.min(2, c.top || h);
-  setIcon(S, shieldIcon(col, c.high ? 2 : 1, seek ? 'COVER!' : ''));
+  setIcon(S, softShieldIcon(col, c.high ? 2 : 1, seek ? 'COVER!' : ''));
   const size = camera.position.distanceTo(c.spot) * COVER_ICON.px * (1 + (flank ? 0.1 * Math.sin(performance.now() / 90) : 0));
-  S.scale.set(size, size * 1.31, 1); S.position.set(c.spot.x - c.n.x * 0.3, top + 0.12, c.spot.z - c.n.z * 0.3); S.material.opacity = 0.95;
+  S.scale.set(size, size * 1.31, 1); S.position.set(c.spot.x - c.n.x * 0.3, top + 0.12, c.spot.z - c.n.z * 0.3);
+  // (faded: fainter the nearer it is, so it never covers what's behind it; a little stronger shot at)
+  const near = THREE.MathUtils.clamp((camera.position.distanceTo(c.spot) - 2) / 6, 0, 1);
+  S.material.opacity = (flank ? 0.85 : COVER_ICON.icon) * (0.55 + 0.45 * near);
   // (the safe side: a glowing line along the cover's top edge, on its far face)
   const E = coverIco.edge;
   E.position.set(c.spot.x - c.n.x * 0.32, top + 0.05, c.spot.z - c.n.z * 0.32); E.rotation.set(0, Math.atan2(-c.n.x, -c.n.z) + Math.PI / 2, 0);
-  E.scale.x = COVER_ICON.edge; E.material.color.set(flank ? ICON_COL.flank : '#38e1ff'); E.material.opacity = 0.55 + 0.35 * Math.sin(performance.now() / 300);
+  E.scale.x = COVER_ICON.edge; E.material.color.set(flank ? ICON_COL.flank : '#9fe8ff'); E.material.opacity = COVER_ICON.glow * (0.75 + 0.25 * Math.sin(performance.now() / 420));
   // (the way there: dots along the floor from the feet, an arrow head at the end pointing in)
   const p = hero.root.position, d = Math.hypot(c.spot.x - p.x, c.spot.z - p.z), pos = coverIco.path.geometry.attributes.position;
   coverIco.path.visible = coverIco.arrow.visible = d > 1;
@@ -4675,11 +4713,17 @@ function updateCoverIcon(c, seek) {
       pos.setXYZ(i, _ciA.x, _ciA.y, _ciA.z);
     }
     pos.needsUpdate = true;
-    coverIco.path.material.color.set(col);
+    // (each dot's alpha: up from nothing over the first metre, down to nothing over the last, a soft breath)
+    const cl = coverIco.path.geometry.attributes.color, cc = _ciC.set(col).lerp(_ciW, 0.35), br = 0.85 + 0.15 * Math.sin(performance.now() / 500);
+    for (let i = 0; i < COVER_ICON.path; i++) {
+      const r = (0.4 + i * COVER_ICON.dot + off), fa = i < n ? Math.min(1, r / 1.2) * Math.min(1, Math.max(0, (d - r) / 1.5)) : 0;
+      cl.setXYZW(i, cc.r, cc.g, cc.b, fa * COVER_ICON.alpha * br);
+    }
+    cl.needsUpdate = true;
     const A = coverIco.arrow;
     A.position.set(c.spot.x, c.spot.y + 0.05, c.spot.z);
     A.rotation.set(-Math.PI / 2, 0, Math.atan2(c.spot.x - p.x, c.spot.z - p.z) + Math.PI);
-    A.material.map = floorArrowIcon(col);
+    A.material.map = floorArrowIcon(col); A.material.opacity = COVER_ICON.alpha * 0.9;
   }
 }
 // In cover: a soft blue glow on the edge of the screen nearest the wall, a shield badge by the health; shot at from
@@ -5789,4 +5833,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, get grUi() { return { coverUi, gr, hookMarks }; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, get grUi() { return { coverUi, gr, hookMarks }; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
