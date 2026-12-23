@@ -19,6 +19,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildContainer, CONTAINER } from './container.js';
+import { buildHouse, hasHouse } from './houses.js';
 
 // The pad's north-west corner in the room (game m): its west edge just clear of the left sofa, its north edge in
 // front of the back sofa; 79.1 x 67.6 m. A plan mm is 0.1 m.
@@ -32,15 +33,16 @@ export const TERRACE = 4.5;
 const H = TERRACE + 1.0;
 // The buildings: plan centre (mm), footprint W x D (mm), height (m, roof parapet included), the floors' levels
 // (m above the ground: just the ground floor), its colour, the doors on the ground floor (side: n s e w, where along it from the
-// building's middle, m) and which inside wall the stairs run along.
+// building's middle, m) and which inside wall the stairs run along. `house`: a house model stands there instead,
+// fitted to the footprint, its door where the first door was (world/houses.js; the plain building if it doesn't load).
 export const BUILDINGS = [
   { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: H, levels: [0], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5] },
   { name: 'Gas station', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, kind: 'canopy', color: 0xe2c880 },
-  { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e' },
+  { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, house: 'subwayhouse2', doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e' },
   { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: H, levels: [0], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2] },
   { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w' },
-  { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
-  { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, doors: [['n', -2], ['w', 1]], stairs: 'e', ribbed: 0.4 },
+  { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, house: 'stonehouse4', doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
+  { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, house: 'house1', doors: [['n', -2], ['w', 1]], stairs: 'e', ribbed: 0.4 },
 ];
 // The courtyard (low walls, 3 m, open in the middle of each side), the propane tank (Ø 3.5 m, 11.5 m tall).
 export const COURTYARD = { x: 590.9, z: 393.4, w: 140, d: 110, h: 3, t: 0.5, arm: [4.5, 3.5] };
@@ -365,6 +367,11 @@ export function buildTown({ scene, solids }) {
     root.add(pad);
   }
   for (const b of BUILDINGS) {
+    if (b.house && hasHouse(b.house)) {
+      const h = buildHouse(b, at(b.x, b.z));
+      root.add(h.group); loot.push(...h.loot); boxes.push(h.box);
+      continue;
+    }
     const { group, loot: l, flights } = building(b), [x, z] = at(b.x, b.z);
     for (const f of flights) stairs.push({ name: b.name, x: x + f.walk[0], z0: z + f.walk[1], z1: z + f.walk[2], y0: f.from + 0.06, y1: f.y + 0.06 });
     group.position.set(x, 0.06, z);

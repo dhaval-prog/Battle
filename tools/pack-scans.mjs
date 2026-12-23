@@ -4,6 +4,8 @@
 // written as <out>/<name>.glb (lower case). The model's own scale and which way it lies are kept: the game fits it.
 //   node tools/pack-scans.mjs <folder> containers [tris=6000] [size=1024]   (Container2..5.glb: world/container.js)
 //   node tools/pack-scans.mjs <folder> barriers 3000 512                     (the barriers: world/coverProps.js)
+//   node tools/pack-scans.mjs <folder> houses 20000 1024; node tools/pack-scans.mjs <folder> houses/col 1500 16 0.05
+//                                                     (the houses, and their collision: world/houses.js)
 import { join, basename } from 'node:path';
 import { readdirSync, mkdirSync, statSync } from 'node:fs';
 import { NodeIO } from '@gltf-transform/core';
@@ -12,7 +14,7 @@ import { dedup, prune, quantize, simplifyPrimitive, weldPrimitive, meshopt } fro
 import { MeshoptSimplifier, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
 
-const [src, outName, trisArg = '6000', sizeArg = '1024'] = process.argv.slice(2);
+const [src, outName, trisArg = '6000', sizeArg = '1024', errArg = '0.01'] = process.argv.slice(2); // (err: how far the shape may move, a share of its size)
 if (!src || !outName) throw new Error('usage: node tools/pack-scans.mjs <folder> <out name> [tris] [size]');
 const TRIS = +trisArg, SIZE = +sizeArg, OUT = join('public/models', outName);
 mkdirSync(OUT, { recursive: true });
@@ -24,7 +26,7 @@ for (const file of readdirSync(src).filter((f) => /\.glb$/i.test(f)).sort()) {
   for (const mesh of root.listMeshes()) for (const prim of mesh.listPrimitives()) {
     const before = prim.getIndices().getCount() / 3;
     weldPrimitive(prim, { tolerance: 0.0001 });
-    if (before > TRIS) simplifyPrimitive(prim, { simplifier: MeshoptSimplifier, ratio: TRIS / before, error: 0.01 });
+    if (before > TRIS) simplifyPrimitive(prim, { simplifier: MeshoptSimplifier, ratio: TRIS / before, error: +errArg });
     console.log(file, Math.round(before), '->', prim.getIndices().getCount() / 3, 'faces');
   }
   // The textures: smaller; the colour as JPEG, the others too (none has see-through parts).
