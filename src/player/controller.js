@@ -1341,6 +1341,7 @@ export class PlayerController {
       // good: a full swing with nothing in its way (straight under it, or a curve along a wall), or a pull up a wall
       // onto the top of it
       t.quality = t.curve || (!t.wall && clear && st.R >= S.goodRope) || (t.wall && t.edge) ? 'good' : 'ok';
+      t.blocked = !clear; // (something in the swing's way: main.js draws it red, and not at all on a phone)
       if (!clear) t.score += S.blocked;
       if (t.curve) t.score -= S.curve;
       out.push(t);

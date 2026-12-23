@@ -934,3 +934,37 @@ body.outzone::after { content: ''; position: fixed; inset: 0; z-index: 3; pointe
 
 /* The pump shotgun's bead (main.js SIGHTS.bead): the bead itself is on the gun; a small brass dot marks where it points. */
 #sight[data-k="bead"] .s-dot { width: 4px; height: 4px; margin: -2px 0 0 -2px; background: #e8c25a; box-shadow: 0 0 0 1px rgba(0,0,0,.65); }
+
+/* ---- Cover and rope feedback (main.js updateCoverFeel, updateSwingMeter, tapRipple) ---- */
+/* On the rope: an arc meter under the crosshair, its needle the swing; flashing LET GO in the release window. */
+#swingMeter { position: fixed; left: 50%; top: calc(50% + 46px); width: 96px; margin-left: -48px; z-index: 14; pointer-events: none; opacity: 0; transition: opacity .2s; text-align: center; }
+#swingMeter.on { opacity: .95; }
+#swingMeter svg { width: 96px; height: 56px; overflow: visible; filter: drop-shadow(0 2px 0 #10172a); }
+#swingMeter .tr { fill: none; stroke: rgba(255,255,255,.85); stroke-width: 6; stroke-linecap: round; }
+#swingMeter .sw { fill: none; stroke: #38e1ff; stroke-width: 6; stroke-linecap: round; opacity: .55; }
+#swingMeter .nd { stroke: #fff; stroke-width: 5; stroke-linecap: round; }
+#swingMeter circle { fill: #10172a; stroke: #fff; stroke-width: 3; }
+#swingMeter b { display: block; font: italic 800 13px/16px var(--hud-font, 'HudSaira', sans-serif); color: #38e1ff; text-shadow: 0 1px 0 #10172a, 0 0 4px #10172a; letter-spacing: .06em; opacity: 0; }
+#swingMeter.sweet .sw { opacity: 1; stroke: #6cff8a; animation: swingFlash .25s ease-in-out infinite alternate; }
+#swingMeter.sweet b { opacity: 1; color: #6cff8a; }
+@keyframes swingFlash { from { filter: none; } to { filter: drop-shadow(0 0 6px #6cff8a); } }
+/* In cover: the edge of the screen nearest the wall glows blue (red when flanked). */
+#coverEdge { position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity .25s; --ce: rgba(56,225,255,.32); }
+body.in-cover #coverEdge { opacity: 1; }
+body.flanked #coverEdge { --ce: rgba(255,77,77,.42); animation: flankPulse .5s ease-in-out infinite alternate; }
+#coverEdge[data-side="l"] { background: linear-gradient(to right, var(--ce), transparent 14%); }
+#coverEdge[data-side="r"] { background: linear-gradient(to left, var(--ce), transparent 14%); }
+#coverEdge[data-side="f"] { background: linear-gradient(to top, var(--ce), transparent 16%); }
+#coverEdge[data-side="b"] { background: linear-gradient(to top, var(--ce), transparent 16%); }
+@keyframes flankPulse { from { opacity: .55; } to { opacity: 1; } }
+/* ... and a shield badge by the health. */
+#coverBadge { display: none; align-items: center; gap: 5px; margin-top: 4px; font: italic 800 13px/16px var(--hud-font, 'HudSaira', sans-serif); letter-spacing: .05em; color: #fff; text-shadow: 0 1px 0 #10172a; }
+#coverBadge svg { width: 18px; height: 21px; filter: drop-shadow(1px 2px 0 #10172a); }
+#coverBadge path { fill: #38e1ff; stroke: #fff; stroke-width: 2; }
+#coverBadge rect { fill: #10172a; }
+body.in-cover #coverBadge { display: flex; }
+body.flanked #coverBadge { color: #ff4d4d; animation: flankPulse .5s ease-in-out infinite alternate; }
+body.flanked #coverBadge path { fill: #ff4d4d; }
+/* Phones: a tap on a world icon that did something ripples where the finger was. */
+.tap-ripple { position: fixed; z-index: 40; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px #10172a; pointer-events: none; animation: tapRipple .45s ease-out forwards; }
+@keyframes tapRipple { from { transform: scale(.3); opacity: .95; } to { transform: scale(1.4); opacity: 0; } }
