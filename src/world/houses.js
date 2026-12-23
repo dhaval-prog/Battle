@@ -57,39 +57,62 @@ export function buildHouse(b, [x, z]) {
   return { group, box, loot, scale: k, height: size.y * k };
 }
 
-// The courtyard's walls (world/town.js) from a stone-block wall model (public/models/walls/, packed by
-// tools/pack-scans.mjs): one section, lying along x, about twice as long as it is high. A wall is built of it in
-// rows (WALL_ROW m high each) of sections side by side, each stretched a little to fill the wall's length, so the
-// stones keep near their shape. Its old box still collides (never drawn).
+// The courtyard's walls (world/town.js) from four wall models (public/models/walls/, packed by tools/pack-scans.mjs),
+// shuffled so each stands for two of its eight arms (WALLS.order: fixed, the same for everyone):
+//  - stone: a stone-block wall section, laid in rows (WALL_ROW m high each) of sections side by side, each
+//    stretched a little to fill the arm, so the stones keep near their shape;
+//  - wall2 (mossy brick), wall3 (thin brick with a window), wall4 (a ruin with a broken top): one piece an arm,
+//    stretched to its length and height, `thick` m through.
+// What collides: the arm's box, or (`col`) a lighter copy of the model's own shape (houses/col/), so shots pass
+// the window and the ruin's low parts can be climbed.
 export const WALL_ROW = 1.5;
-let wallSrc = null, wallBox = null;
+export const WALLS = {
+  models: [
+    { file: 'standalone_walls', rows: true },
+    { file: 'wall2', thick: 0.6 },
+    { file: 'wall3', thick: 0.3, col: true },
+    { file: 'wall4', thick: 0.7, col: true },
+  ],
+  order: [1, 3, 0, 2, 2, 0, 3, 1], // (which model each arm takes, in the order town.js builds them)
+};
+const walls = new Map(); // file -> { seen, solid, box }
 export async function loadWallModel(loader) {
-  if (wallSrc) return;
-  try {
-    const g = await loader.loadAsync('/models/walls/standalone_walls.glb');
-    g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; o.userData.ghost = true; } });
-    wallSrc = g.scene; wallBox = new THREE.Box3().setFromObject(wallSrc);
-  } catch (e) { console.warn('wall model', e); }
+  await Promise.all(WALLS.models.map(async (W) => {
+    if (walls.has(W.file)) return;
+    try {
+      const [seen, solid] = await Promise.all([loader.loadAsync(`/models/walls/${W.file}.glb`), W.col ? loader.loadAsync(`/models/walls/col/${W.file}.glb`) : null]);
+      seen.scene.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; o.userData.ghost = true; } });
+      const hide = new THREE.MeshBasicMaterial({ visible: false });
+      solid?.scene.traverse((o) => { if (o.isMesh) { o.material = hide; o.visible = false; o.name = 'wall_solid'; } });
+      walls.set(W.file, { seen: seen.scene, solid: solid?.scene ?? null, box: new THREE.Box3().setFromObject(seen.scene) });
+    } catch (e) { console.warn('wall model', W.file, e); }
+  }));
 }
-export const hasWall = () => !!wallSrc;
+// The model for arm i (null: the plain brown wall), and whether its own box should collide.
+export function wallFor(i) {
+  const W = WALLS.models[WALLS.order[i % WALLS.order.length]];
+  return walls.has(W.file) ? { ...W, boxSolid: !W.col } : null;
+}
+export const hasWall = () => walls.size > 0;
 export const wallTextures = () => {
   const out = new Set();
-  wallSrc?.traverse((o) => { if (!o.isMesh) return; for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap']) if (o.material[k]) out.add(o.material[k]); });
+  for (const { seen } of walls.values()) seen.traverse((o) => { if (!o.isMesh) return; for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap']) if (o.material[k]) out.add(o.material[k]); });
   return [...out];
 };
-// The sections filling the box x0..x1, 0..h, z0..z1 (world m, lying along whichever of x and z is longer).
-export function wallPieces(group, x0, z0, x1, z1, h) {
-  const size = wallBox.getSize(new THREE.Vector3()), mid = wallBox.getCenter(new THREE.Vector3());
-  const alongX = x1 - x0 >= z1 - z0, len = alongX ? x1 - x0 : z1 - z0, thick = alongX ? z1 - z0 : x1 - x0;
-  const rows = Math.max(1, Math.round(h / WALL_ROW)), rh = h / rows;
-  const n = Math.max(1, Math.round(len / (rh * size.x / size.y))), sl = len / n;
+// The model W filling the box x0..x1, 0..h, z0..z1 (world m, lying along whichever of x and z is longer).
+export function wallPieces(group, W, x0, z0, x1, z1, h) {
+  const M = walls.get(W.file), size = M.box.getSize(new THREE.Vector3()), mid = M.box.getCenter(new THREE.Vector3());
+  const alongX = x1 - x0 >= z1 - z0, len = alongX ? x1 - x0 : z1 - z0, thick = W.thick ?? (alongX ? z1 - z0 : x1 - x0);
+  const rows = W.rows ? Math.max(1, Math.round(h / WALL_ROW)) : 1, rh = h / rows;
+  const n = W.rows ? Math.max(1, Math.round(len / (rh * size.x / size.y))) : 1, sl = len / n;
   const sx = sl / size.x, sy = rh / size.y, sz = thick / size.z;
-  for (let r = 0; r < rows; r++) for (let i = 0; i < n; i++) {
-    const m = wallSrc.clone(), u = -len / 2 + sl * (i + 0.5);
+  for (let r = 0; r < rows; r++) for (let i = 0; i < n; i++) for (const src of [M.seen, M.solid]) {
+    if (!src) continue;
+    const m = src.clone(), u = -len / 2 + sl * (i + 0.5);
     m.scale.set(sx, sy, sz);
     m.rotation.y = alongX ? 0 : Math.PI / 2;
     const cx = (x0 + x1) / 2 + (alongX ? u : 0), cz = (z0 + z1) / 2 + (alongX ? 0 : u);
-    m.position.set(cx - (alongX ? mid.x * sx : mid.z * sz), r * rh - wallBox.min.y * sy, cz - (alongX ? mid.z * sz : -mid.x * sx));
+    m.position.set(cx - (alongX ? mid.x * sx : mid.z * sz), r * rh - M.box.min.y * sy, cz - (alongX ? mid.z * sz : -mid.x * sx));
     group.add(m);
   }
 }
