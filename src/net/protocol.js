@@ -13,6 +13,8 @@
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone);
 //        tree: the forest piece it went into instead (world/forestBreak.js items, server/map/forest.json)
 //   { t: 'boom', at: [x, y, z] }                   your grenade went off there
+//   { t: 'melee', kind: 'butt' | 'punch', fin, hit: id | null }   you struck (player/melee.js): who it landed on, if
+//        anyone; the server checks the reach, the wall between, the time since the last and if it was from behind
 //   { t: 'self', dmg, why }                        you hurt yourself (a fall)
 //   { t: 'heal' }                                  you finished injecting a med inject
 //   { t: 'respawn' }                               you want to come back (after dying)
@@ -31,6 +33,8 @@
 //   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
 //   { t: 'kill', target, by, head }
 //   { t: 'boom', id, at }                          someone's grenade (for the blast)
+//   { t: 'melee', id, kind, fin }                  someone struck (for the pose and the swish); a hit it landed comes
+//        as 'hit' with why 'melee' and fin (1 the finisher, 2 a takedown from behind), for the shove and stagger
 //   { t: 'tree', d: [[i, hp], ...], from, at?, b? }  forest pieces hurt (hp now; 0 broken) by a shot from `from` into
 //        `at`, or (b: 1) a blast at `from`; welcome carries trees: [[i, hp], ...], those hurt before you came
 //   { t: 'spawn', id, spawn: [x, z] }              back in the game there, with full health

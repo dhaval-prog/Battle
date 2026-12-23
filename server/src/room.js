@@ -20,6 +20,7 @@
 import { findHole, BLAST } from '../../src/world/blastHole.js';
 import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
 import { blastDamage, blastCover } from '../../src/player/vitals.js';
+import { MELEE, isBehind, meleeDamage } from '../../src/player/melee.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
 const HISTORY_MS = 1000; // positions kept for looking back
@@ -142,6 +143,7 @@ export class Room {
       case 'st': this._state(p, msg, out); break;
       case 'shot': this._shot(p, msg, out); break;
       case 'boom': this._boom(p, msg, out); break;
+      case 'melee': this._melee(p, msg, out); break;
       case 'smoke': this._smoke(p, msg, out); break;
       case 'self': this._self(p, msg, out); break;
       case 'heal': this._heal(p, out); break;
@@ -303,6 +305,29 @@ export class Room {
     out.all.push({ t: 'smoke', id: p.id, at: m.at.map(r2) });
   }
 
+  // A melee strike (player/melee.js MELEE): shown to everyone; a hit counts if the one struck was within reach
+  // (where the striker saw them: its ping and the delay others are shown behind, as for a shot), with no wall
+  // between the chests, and not sooner after the last strike than one can be made. From behind: a takedown.
+  _melee(p, m, out) {
+    if (!p.alive || p.sky === 1 || p.sky === 2) return;
+    const kind = m.kind === 'butt' ? 'butt' : 'punch', fin = !!m.fin, now = this.now();
+    if (now - (p.meleeAt ?? -1e9) < MELEE.cool * 1000 * 0.8) return;
+    p.meleeAt = now;
+    out.all.push({ t: 'melee', id: p.id, kind, fin: fin ? 1 : 0 });
+    if (m.hit === null || m.hit === undefined) return;
+    const q = this.players.get(m.hit);
+    if (!q || !q.alive || q === p || q.sky === 1 || q.sky === 2) return;
+    const at = this.posAt(q, now - Math.min(MAX_REWIND_MS, p.rtt / 2 + INTERP_MS));
+    const near = (pos) => Math.hypot(pos[0] - p.pos[0], pos[2] - p.pos[2]) <= MELEE.reach + MELEE.slack && Math.abs(pos[1] - p.pos[1]) < 1.6;
+    if (!near(at.pos) && !near(q.pos)) return;
+    if (this.map) {
+      const a = [p.pos[0], p.pos[1] + CHEST[p.k ?? 0], p.pos[2]], b = [q.pos[0], q.pos[1] + CHEST[q.k ?? 0], q.pos[2]];
+      if (!this.map.clear(a, b, 'shot')) return;
+    }
+    const behind = isBehind(q.f ?? 0, q.pos[0], q.pos[2], p.pos[0], p.pos[2]);
+    this._damage(q, meleeDamage(kind, fin, behind), p, { from: [p.pos[0], p.pos[1] + 1.1, p.pos[2]], why: 'melee', fin: behind ? 2 : fin ? 1 : 0 }, out);
+  }
+
   _boom(p, m, out) {
     if (!isVec(m.at) || p.grenades <= 0) return;
     if (Math.hypot(m.at[0] - p.pos[0], m.at[2] - p.pos[2]) > 45) return; // (further than a throw goes)
@@ -342,9 +367,11 @@ export class Room {
     this._damage(p, Math.min(m.dmg, MAX_HP * 10), null, { why: m.why === 'fall' ? 'fall' : 'self' }, out);
   }
 
-  _damage(q, dmg, by, { head = false, from = null, why = 'bullet' }, out) {
+  _damage(q, dmg, by, { head = false, from = null, why = 'bullet', fin }, out) {
+    if (why === 'melee') dmg = Math.min(dmg, q.hp); // (a takedown: all that's left)
     q.hp = Math.max(0, q.hp - dmg);
     const hit = { t: 'hit', target: q.id, by: by?.id ?? null, dmg: Math.round(dmg * 10) / 10, hp: Math.round(q.hp * 10) / 10, head, from: from?.map(r2) ?? null, why };
+    if (fin !== undefined) hit.fin = fin;
     // (To everyone: the target, the shooter for its hit marker, and the rest for the kill feed. The sender of
     // the message that caused it is the shooter or, hurting itself, the target: it gets it as a reply.)
     out.all.push(hit); out.reply.push(hit);

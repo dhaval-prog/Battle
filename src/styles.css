@@ -271,6 +271,7 @@ body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .
 .act.dodge .ico-svg { width: 70%; height: 70%; }
 /* Cover: dim with no cover near, lit in cover (main.js updateCoverUi). */
 .act.cover .ico-svg { width: 66%; height: 66%; }
+.act.melee .ico-svg { width: 62%; height: 62%; }
 .act.cover.dim { opacity: .38; }
 .act.cover.on { background: rgba(120, 200, 255, .85); color: #0d1a24; }
 .act.cover.pulse { animation: coverPulse 1.4s ease-in-out infinite; } /* (cover in reach) */
