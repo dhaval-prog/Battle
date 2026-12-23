@@ -595,6 +595,7 @@ gunFx.surfaceAt = (p, dir) => {
   }
   const fk = roomForest?.kindOf(solids.lastId); // (the forest's trunks, stumps and log are wood; its rocks stone)
   if (fk) kind = fk === 'wood' ? 'wood' : 'wall';
+  else if (solids.metal[solids.lastId]) kind = 'metal'; // (the containers, the tank, lamps, rails, the ribbed sheds: sparks and a ping)
   return { normal, kind };
 };
 gunFx.floorAt = (x, z, y) => solids.groundAt(x, z, y);
@@ -2768,6 +2769,56 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   if (ctl.coverDuck?.()) return;
   if (!ctl.reloading && !ctl.busy && !ctl.healing) hero.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
   if (from) hero.hitKick(from, amount / 25); // (the body gives the way the shot pushes it)
+  hitView(amount, ang);
+}
+// Hit (HIT_VIEW): the view is knocked, up and away from the side the shot came from, more for a bigger hit, and
+// comes back (recoilDebt-style, hitDebt); the screen shakes a little; you're also suppressed.
+const HIT_VIEW = { pitch: 0.035, yaw: 0.03, per: 15, max: 1.6, shake: 0.18 };
+let hitDebtP = 0, hitDebtY = 0;
+function hitView(amount, ang) {
+  const k = Math.min(HIT_VIEW.max, amount / HIT_VIEW.per);
+  const dp = HIT_VIEW.pitch * k * rand(0.7, 1.1), dy = (ang === null ? rand(-1, 1) : -Math.sign(ang) || 1) * HIT_VIEW.yaw * k * rand(0.5, 1);
+  pitch = THREE.MathUtils.clamp(pitch - dp, -0.6, 0.9); yaw += dy;
+  hitDebtP += dp; hitDebtY += dy;
+  camShake(HIT_VIEW.shake * k);
+  suppress = Math.min(1, suppress + 0.25 * k);
+}
+// A round passing close to your head (NEAR_MISS): its crack and whiz from where it went by, and you're
+// suppressed: the edges of the view darken and the colour drains (#suppress), fading once it stops.
+const NEAR_MISS = { dist: 2.4, min: 2.5, add: 0.28, fade: 0.45, gap: 0.06 };
+let suppress = 0, whizAt = 0;
+const _nmHead = new THREE.Vector3(), _nmPass = new THREE.Vector3(), _nmV = new THREE.Vector3();
+function nearMiss(from, dir, end = 300) {
+  if (!hero || !ctl || ctl.dead || mode !== 'play') return;
+  _nmHead.copy(hero.root.position); _nmHead.y += ctl.prone ? 0.35 : ctl.crouched ? 1.05 : 1.55;
+  const t = _nmV.subVectors(_nmHead, from).dot(dir);
+  if (t < NEAR_MISS.min || t > end + 1) return; // (stopped short of you, or from right beside you)
+  const d = _nmPass.copy(from).addScaledVector(dir, t).distanceTo(_nmHead);
+  if (d > NEAR_MISS.dist) return;
+  const k = 1 - d / NEAR_MISS.dist;
+  suppress = Math.min(1, suppress + NEAR_MISS.add * (0.5 + k));
+  const now = performance.now() / 1000;
+  if (now - whizAt < NEAR_MISS.gap) return;
+  whizAt = now;
+  play('whiz', { volume: 0.45 + 0.55 * k, rate: rand(0.9, 1.12), pos: _nmPass, camera, wet: 0.15, echo: 0.1 });
+  if (k > 0.5) buzz(10);
+}
+const suppressEl = document.getElementById('suppress');
+let suppressShown = -1;
+function updateSuppress(dt) {
+  suppress = Math.max(0, suppress - NEAR_MISS.fade * dt * (suppress > 0.6 ? 0.7 : 1));
+  // the knock from a hit comes back
+  if (hitDebtP || hitDebtY) {
+    const e = 1 - Math.exp(-6 * dt);
+    pitch += hitDebtP * e; yaw -= hitDebtY * e;
+    hitDebtP -= hitDebtP * e; hitDebtY -= hitDebtY * e;
+    if (Math.abs(hitDebtP) < 1e-4 && Math.abs(hitDebtY) < 1e-4) hitDebtP = hitDebtY = 0;
+  }
+  const v = Math.round((ctl?.dead || mode !== 'play' ? 0 : suppress) * 50) / 50;
+  if (v === suppressShown) return;
+  suppressShown = v;
+  suppressEl.style.opacity = String(Math.min(1, v * 1.2));
+  suppressEl.classList.toggle('hidden', v <= 0);
 }
 
 // The CPU soldier fired from `from` along dir (straight at you): rolled for a hit, less likely the further
@@ -2919,6 +2970,7 @@ function enemyShot(e, from, dir) {
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
   if (at && !hit && t === rayT && !online && mode === 'play') forestBreak?.shot(rayId, at, from, rand(9, 13)); // (or into a tree)
   const onMe = hit && t > dist - 0.7;
+  if (!onMe && !isMate(e)) nearMiss(from, _eDir, t);
   if (onMe) {
     hurt(rand(9, 13), { why: 'bullet', from: from.clone(), head: Math.random() < 0.08 });
     if (!wasDead && ctl.dead && e.cb) killed(e.cb, meCb, 'tommy');
@@ -3093,6 +3145,7 @@ function startRound() {
 // The round is over: its winner on screen for a moment, then the next round (or the match's result).
 function endRound(winner) {
   roundBreak = true;
+  if (winner === 'blue') slowMo = KILL_MOMENT.slow; // (the round won: its last kill in slow motion)
   if (winner === 'blue' || winner === 'red') round.score[winner]++;
   if (winner === 'blue') earnStars(STARS.round);
   const res = matchResult(round.score, round.n);
@@ -3156,7 +3209,7 @@ function endRoyale(all) {
   teamOver = true;
   document.body.classList.remove('outzone');
   const won = royale.place === 1;
-  if (won) { earnStars(STARS.match); hero.pose('cheer'); }
+  if (won) { earnStars(STARS.match); hero.pose('cheer'); slowMo = KILL_MOMENT.slow; }
   const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, out: c.out })).sort((a, b) => b.kills - a.kills || (a.out ? 1 : 0) - (b.out ? 1 : 0));
   const title = won ? 'Winner! Last one standing' : `You finished #${royale.place} of ${ROYALE.players}`;
   const note = `${teamKills.get(meCb) ?? 0} kills`;
@@ -3352,6 +3405,7 @@ function botShot(e, from, dir) {
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
   if (at && !hit && t === rayT && !online && mode === 'play') forestBreak?.shot(rayId, at, from, rand(9, 13)); // (or into a tree)
   const onIt = hit && t > dist - 0.7 && !foe.dead;
+  if (!onIt && !isMate(e)) nearMiss(from, _eDir, t); // (a foe's stray round going past you)
   if (onIt) {
     at = foe.chest(_eHit);
     if (foe.damage(rand(9, 13), from.clone(), e.cb)) killed(e.cb, foe.cb, 'tommy');
@@ -3479,6 +3533,12 @@ let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera strai
 // with the Camera shake setting).
 const STEP_KICK = { run: 0.35, sprint: 1, dip: 0.035, decay: 14 };
 let stepKick = 0;
+// A kill you made (KILL_MOMENT): the game all but stops for an instant (longer for a head shot) as the body is
+// thrown along the shot (push: how hard, by gun); winning a round or the match, its last kill in slow motion
+// (offline only: online the game can't slow down).
+const KILL_MOMENT = { stop: 0.07, stopHead: 0.12, stopK: 0.06, slow: 0.9, slowK: 0.3, push: { tommy: 1.3, pistol: 1.1, sniper: 2.3, shotgun: 2.4 } };
+let killStop = 0, slowMo = 0;
+function killMoment(head) { killStop = Math.max(killStop, head ? KILL_MOMENT.stopHead : KILL_MOMENT.stop); buzz(head ? 70 : 50); }
 const camShake = (k) => { effects.shake = Math.max(effects.shake, k); };
 const DODGE_CAM = { back: 1.5, up: -0.75 }; // m (down: the body is low, so the view looks lower to keep it in the middle)
 const skyBtn = document.getElementById('skyBtn');
@@ -3856,6 +3916,7 @@ function rayTarget(out, from, dir) {
 // (HIT_STYLE.marker): bolder, yellow with a ring for a head shot, red and bigger for a kill.
 // heavy: the sniper's, bigger and slower to fade (a slow-motion feel), with a deeper tick.
 function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands === 'sniper' } = {}) {
+  hitSounds(pellets, head, kill, heavy);
   if (!HIT_STYLE.marker) return; // (off: the hit shows on the target itself, fx/hits.js)
   hitMarkEl.classList.toggle('toon', !!HIT_STYLE.toonMarker);
   hitMarkEl.classList.toggle('heavy', heavy);
@@ -3870,8 +3931,17 @@ function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands =
   void hitMarkEl.offsetWidth; // restart the animation
   hitMarkEl.classList.add('show');
   sightFlash(kill);
-  play('mark', { volume: heavy ? 0.9 : 0.6, rate: heavy ? 0.7 : 1, wet: 0, echo: 0 });
-  buzz(heavy ? 40 : 15);
+  buzz(kill ? 60 : heavy ? 40 : 15);
+}
+// What a hit sounds like (HIT_SOUND): the marker's tick, a body thud (louder for more pellets), a head shot's
+// ping, a kill's crunch and bass thump. Close to you, not in the room's reverb.
+const HIT_SOUND = { tick: 0.45, body: 0.7, head: 0.75, kill: 1 };
+function hitSounds(pellets, head, kill, heavy) {
+  const dry = { wet: 0, echo: 0 };
+  play('mark', { ...dry, volume: HIT_SOUND.tick * (heavy ? 1.4 : 1), rate: heavy ? 0.7 : 1 });
+  play('hitBody', { ...dry, volume: HIT_SOUND.body * Math.min(1.4, 0.8 + pellets * 0.1), rate: rand(0.92, 1.08) * (heavy ? 0.85 : 1) });
+  if (head) play('hitHead', { ...dry, volume: HIT_SOUND.head, rate: rand(0.98, 1.03) });
+  if (kill) play('killHit', { ...dry, volume: HIT_SOUND.kill, rate: rand(0.95, 1.02) });
 }
 
 // The crosshair (or the sight's reticle) flashes white on a hit, red on a kill, alongside the hit marker.
@@ -4469,6 +4539,7 @@ function updatePlay(dt) {
   if (!hero.aimDir) hero.aimDir = _poseDir.clone();
   else hero.aimDir.lerp(_poseDir, 1 - Math.exp(-AIM_POSE.ease * dt)).normalize();
   if (ctl.shotFired) { ctl.shotFired = false; fire(inp); }
+  if (ctl.dryFired) { ctl.dryFired = false; play('dryFire', { volume: 0.8, wet: 0.05, echo: 0, rate: rand(0.97, 1.03) }); buzz(8); } // (empty: a dry click)
   updateGrenadeAim(dt);
   const up = hero.upper;
   // The Change gun button names the gun it changes to.
@@ -4508,9 +4579,9 @@ let burstShots = 0;
 // hit (twice that to the head). The pistol is semi-automatic (a shot per pull of the trigger).
 const GUNS = {
   // .45 submachine gun: fast, heavy rounds, a deep thud.
-  tommy: { interval: GUN.tommy.interval, climb: 1.15, kick: 1.1, sound: 'gun', rate: 1, volume: 0.85, low: 12, damage: GUN.tommy.damage },
+  tommy: { interval: GUN.tommy.interval, climb: 1.15, kick: 1.1, sound: 'gun', rate: 1, volume: 0.85, low: 12, damage: GUN.tommy.damage, shake: 0.009, punch: 0.8, buzz: 8 },
   // Plasma pistol: a bright, sharp bolt, a hard kick in one hand.
-  pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, plasma: true },
+  pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, plasma: true, shake: 0.012, punch: 1.3, buzz: 14 },
   // Bolt-action sniper rifle: one heavy round, a long white streak, the bolt worked between shots; dead accurate
   // through its 4x scope, wild from the hip.
   sniper: { interval: GUN.sniper.interval, climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
@@ -4600,14 +4671,26 @@ function fire(inp) {
   }
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
   // (Through the sight, less: ADS_RECOIL; and more of it comes back down.)
-  const a = ads;
-  const climb = (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb * (1 - ADS_RECOIL.climb * a);
+  const a = ads, first = burstShots === 1 ? FIRST_SHOT : 1; // (the first of a burst kicks harder: FIRST_SHOT)
+  const climb = first * (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb * (1 - ADS_RECOIL.climb * a);
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
   recoilDebt += climb * (0.5 + ADS_RECOIL.back * a);
   yaw += rand(-0.0025, 0.0025) * G.climb * (1 - ADS_RECOIL.wander * a);
-  kick = Math.min(kick + 0.005 * G.kick * (1 - ADS_RECOIL.jolt * a), 0.018 * G.kick); // (the camera's jolt: small; the gun itself kicks, player/character.js GUN_KICK)
+  kick = Math.min(kick + 0.005 * first * G.kick * (1 - ADS_RECOIL.jolt * a), 0.018 * G.kick); // (the camera's jolt: small; the gun itself kicks, player/character.js GUN_KICK)
   gunAnim?.fired();
+  lowAmmoClick();
 }
+// The last rounds of a magazine (LOW_AMMO): the action's click under each shot, rising in pitch and louder as
+// it runs dry (not the sniper or shotgun, whose few rounds are each worked by hand).
+const LOW_AMMO = { share: 0.2, min: 3, max: 8 };
+function lowAmmoClick() {
+  const v = ctl.vitals; if (!v || gunInHands === 'sniper' || gunInHands === 'shotgun') return;
+  const n = Math.min(LOW_AMMO.max, Math.max(LOW_AMMO.min, Math.round(v.magSize * LOW_AMMO.share)));
+  if (v.mag >= n) return;
+  const k = 1 - v.mag / n; // 0 .. 1 (the last one)
+  play('lowAmmo', { volume: 0.35 + 0.45 * k, rate: 1 + 0.5 * k, wet: 0.05, echo: 0 });
+}
+const FIRST_SHOT = 1.45;
 const _aimDir = new THREE.Vector3(), _eyeDir = new THREE.Vector3(), shotFrom = new THREE.Vector3();
 // A shot whose muzzle is blocked short of the crosshair's point (by more than slack m, the point over min m off)
 // goes from the eye instead (if the eye is within reach m of the player, so the server takes it).
@@ -4644,10 +4727,11 @@ function shootRound(G, spread, k, n) {
   let onLand = null, out = null;
   if (!online && eh) {
     const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
+    if (who.ctl) who.ctl._shotK = KILL_MOMENT.push[gunInHands ?? 'tommy'] ?? 1; // (a kill throws the body along the shot: harder from the heavy guns)
     const kill = who.damage(amount, shotFrom.clone(), meCb);
     if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
     const at = hit.clone(), dir = shotDir.clone();
-    onLand = () => hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
+    onLand = () => { hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera }); if (kill) killMoment(head); };
     out = { head, kill };
   }
   const first = k === 0;
@@ -4861,6 +4945,7 @@ function netMessage(m) {
         if (r?.c && typeof m.hp === 'number') {
           const at = r.c.root.position.clone().setY(r.c.root.position.y + (m.head ? 1.65 : 1.15)), dir = at.clone().sub(camera.position).normalize();
           hitFx.hit(r, { at, dir, head: !!m.head, amount: m.dmg ?? 0, hpBefore: m.hp + (m.dmg ?? 0), kill: m.hp === 0, camera });
+          if (m.hp === 0) killMoment(!!m.head);
         }
       }
       if (m.target === me) {
@@ -4884,6 +4969,7 @@ function netMessage(m) {
         if (t > 0 && _thr.copy(from).addScaledVector(dir, t).distanceTo(me) < 4) ctl.threatAt(from);
       }
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
+      nearMiss(from, dir.clone().normalize(), m.end ?? 300); // (passing close: its crack, and you're suppressed)
       const G = GUNS[m.gun] ?? GUNS.tommy;
       r.lastGun = m.gun; // (for their hits on you: the slime gun's acid, acidScreen)
       // (a gun with pellets sends each as a shot: the first of a shot, over 0.1 s after the last, makes the sound)
@@ -5226,7 +5312,10 @@ function tick(dt, render = true) {
     for (const [id, r] of remotes) senseSrc.push({ key: 'r' + id, pos: r.root.position, dead: !!r.dead });
     sense.update(dt, senseSrc, hero.root.position);
   }
+  updateSuppress(dt);
   if (hitFx.stop > 0) dt *= 0.05;
+  else if (killStop > 0) { killStop -= dt; dt *= KILL_MOMENT.stopK; }
+  else if (slowMo > 0) { slowMo -= dt; dt *= online ? 1 : KILL_MOMENT.slowK; }
   if (hero) {
     updateFocus(dt);
     if (mode !== 'play' || !ctl.input.fire) burstShots = 0;
@@ -5351,4 +5440,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; } } };

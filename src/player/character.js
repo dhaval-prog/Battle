@@ -1768,7 +1768,7 @@ export class Character {
       if (power > 1) dir.y = 0.45; // (a blast: up as well)
       const leg = B.LeftUpLeg && B.LeftLeg && B.LeftFoot ? B.LeftUpLeg.getWorldPosition(new THREE.Vector3()).distanceTo(B.LeftLeg.getWorldPosition(new THREE.Vector3())) + B.LeftLeg.getWorldPosition(new THREE.Vector3()).distanceTo(B.LeftFoot.getWorldPosition(new THREE.Vector3())) : 0.9;
       this._rag = new Ragdoll(this.model, (n) => this.model.getObjectByName('mixamorig1' + n), {
-        vel: o.vel ?? this._mo.v.clone(), push: { dir: dir.normalize(), speed: RAG_PUSH[power > 1 ? 'blast' : 'shot'] * Math.min(2, power), at: power > 1 ? 'hips' : 'chest' },
+        vel: o.vel ?? this._mo.v.clone(), push: { dir: dir.normalize(), speed: RAG_PUSH[power > 1 ? 'blast' : 'shot'] * Math.min(2, power) * (power > 1 ? 1 : Math.min(2.5, o.shotK ?? 1)), at: power > 1 ? 'hips' : 'chest' },
         ground: Character.groundAt, wall: Character.wallRay, height: leg / 0.503,
       });
       return true;
