@@ -3472,7 +3472,7 @@ let rollDip = 0; // a roll's hardest contacts: the camera dips a little (and com
 let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 // Sprinting the camera drops back a little and lower, the view a touch wider, and leans into the turns: eased in
 // and out (slower out), so the body pulls ahead as it gets going and the camera catches up as it stops.
-const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 5, lean: 0.022, leanMax: 0.05, in: 3, out: 2 };
+const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05, in: 3, out: 2 };
 let sprintCam = 0, sprintLean = 0, lastYaw = 0;
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 const camShake = (k) => { effects.shake = Math.max(effects.shake, k); };
@@ -4363,7 +4363,7 @@ function updatePlay(dt) {
   // Close over-the-shoulder camera; zooms in while aiming.
   const aim = inp.aim ? 1 : 0;
   camDt = dt;
-  { const on = inp.sprint && moving && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.crouched && !ctl.prone ? 1 : 0;
+  { const on = (ctl.sliding || (ctl._gaitNow === 'sprint' && moving && !ctl.crouched)) && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.prone ? 1 : 0;
     sprintCam += (on - sprintCam) * (1 - Math.exp(-(on ? SPRINT_CAM.in : SPRINT_CAM.out) * dt));
     const turn = dt > 0 ? THREE.MathUtils.euclideanModulo(yaw - lastYaw + Math.PI, Math.PI * 2) - Math.PI : 0; lastYaw = yaw;
     const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;

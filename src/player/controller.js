@@ -183,6 +183,13 @@ export const HANG = {
   reach: 2.2, low: 1.2, d: 0.62, face: 0.3, room: 1.2, depth: 0.5, catch: 0.16, hold: 0.32, pull: 0.5, press: 0.16, knee: 0.42, stand: 0.32,
   hands: 0.23, pressHands: 0.18, hook: -0.015, pressIn: 0.09, plant: 0.26, stagger: 0.1, seat: 0.12,
 };
+// The sprint slide (_startSlide, _updateSlide): Crouch pressed while sprinting forwards drops the body into a knee
+// slide (Character's slide pose, as into cover) for `dur` s, the speed it went in with (at least `min` m/s) easing
+// down to `end` m/s (about 3 m in all); the stick steers it a little (`steer` rad/s). It ends early against a wall
+// (less than `blocked` of the move let through) and off an edge (carried on into the fall). At the end, with the
+// stick held, it's up and running (into the sprint); let go of, it stays crouched. Jump during it jumps out of it;
+// another can't start for `cool` s.
+export const SLIDE = { dur: 0.7, min: 5.5, end: 3.2, steer: 1.2, blocked: 0.35, cool: 0.4 };
 const LAND_ROLL_MIN = 0.4; // m: a jump on the sprint coming down at least this far lands in a roll (not onto something as high)
 const LAND_CLIP = 3; // m: a fall standing still from higher than this plays the landing clip (shorter: the knees only)
 const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can't stand up)
@@ -1079,6 +1086,66 @@ export class PlayerController {
     return true;
   }
 
+  // ---- the sprint slide (SLIDE) ---------------------------------------------------------------------------
+  get sliding() { return !!this._slide; }
+  _canSlide() {
+    return this.grounded && !this.crouched && !this.prone && !this.cover && !this.busy && !this.move && !this.dodge && !this._toss
+      && !this.reloading && !this.healing && !(this._slideCool > 0) && this._moving && this._gaitNow === 'sprint' && this._dir === 'forward'
+      && Math.hypot(this.input.moveX, this.input.moveY) > 0.5;
+  }
+  _startSlide() {
+    const v0 = Math.max(SLIDE.min, this._lastSpeed ?? SPEED.sprint);
+    this._slide = { t: 0, v0, v: v0, way: this.facing };
+    this.crouched = true;
+    this.c.play(this.c.has('idle_crouching') ? 'idle_crouching' : 'idle', { fade: 0.12 });
+    this.onCover?.('slide', this.c.root.position, { speed: v0 });
+  }
+  _endSlide(up = false) {
+    if (!this._slide) return;
+    this._slide = null; this._slideCool = SLIDE.cool;
+    this.c.slideTarget = 0; this.c.lowRunTarget = 0;
+    if (up && !this._lowRoof()) this.crouched = false;
+  }
+  // A frame of the slide: true while it has the body (false: it's over, and the rest of update goes on this frame).
+  _updateSlide(dt, camYaw) {
+    const S = this._slide, c = this.c, root = c.root, p = root.position, inp = this.input;
+    const held = Math.hypot(inp.moveX, inp.moveY) > 0.3;
+    if (this.dead || this.sky || this.cover || this.move || this.prone || !this.grounded) { this._endSlide(); return false; }
+    if (inp.jump) { this._endSlide(true); return false; } // (jumped out of it: the jump goes this frame, at its speed)
+    S.t += dt;
+    const f = Math.min(1, S.t / SLIDE.dur), e = 1 - (1 - f) * (1 - f);
+    S.v = S.v0 + (SLIDE.end - S.v0) * e;
+    // (steered a little toward where the stick points)
+    if (held) {
+      const want = camYaw + Math.atan2(-inp.moveX, inp.moveY), d = wrap(want - S.way);
+      S.way += THREE.MathUtils.clamp(d, -SLIDE.steer * dt, SLIDE.steer * dt);
+    }
+    const wx = Math.sin(S.way), wz = Math.cos(S.way), x0 = p.x, z0 = p.z;
+    p.x = THREE.MathUtils.clamp(p.x + wx * S.v * dt, this.box.x0, this.box.x1);
+    p.z = THREE.MathUtils.clamp(p.z + wz * S.v * dt, this.box.z0, this.box.z1);
+    this.solids?.push(p, true, true);
+    const free = Math.hypot(p.x - x0, p.z - z0) / Math.max(1e-5, S.v * dt);
+    this.facing = dampAngle(this.facing, S.way, 12, dt); root.rotation.y = this.facing;
+    if (this.solids) {
+      const g = this.solids.ground(p.x, p.z, p.y + 0.3);
+      if (g >= p.y - 0.3) p.y = g;
+      else { // (off an edge: carried on into the fall)
+        this.grounded = false; this.vy = 0; this._peakY = p.y;
+        this._fling = { x: wx * S.v, z: wz * S.v, t: 0.4 };
+        this._endSlide(true); return false;
+      }
+    }
+    c.slideTarget = f < 0.8 ? 1 : 0; c.lowRunTarget = f < 0.8 ? 1 : 1 - f;
+    c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0; c.leanTarget = 0;
+    c.trigger = !!inp.aim;
+    Object.assign(c.aimTarget, { yaw: 1, pitch: 0.75, ik: 1, head: 1 });
+    this._dirIdx = 0; this._free = 1;
+    this.state = 'slide';
+    if (free < SLIDE.blocked && S.t > 0.1) { this._endSlide(held); return true; } // (into a wall)
+    if (f >= 1) { this._endSlide(held); }
+    return true;
+  }
+
   _endMove() {
     this.move = null; this.busy = null; this.grounded = true; this._peakY = 0;
     if (this._drawAfter) { this._drawAfter = false; this.c.holster(false); }
@@ -1166,8 +1233,10 @@ export class PlayerController {
     }
     if (this.sky) { this._updateSky(dt, camYaw); return; }
     // A roll (input.dodge), the way the stick points (straight ahead without it).
-    if (inp.dodge) { const f = inp.dodge; inp.dodge = null; this.leaveCover(); this._startDodge(camYaw, typeof f === 'number' || (f && typeof f === 'object') ? f : 0); }
+    if (inp.dodge) { const f = inp.dodge; inp.dodge = null; this.leaveCover(); this._endSlide(); this._startDodge(camYaw, typeof f === 'number' || (f && typeof f === 'object') ? f : 0); }
     if (this.dodge) { this._updateDodge(dt, camYaw); return; }
+    if (this._slideCool > 0) this._slideCool -= dt;
+    if (this._slide && this._updateSlide(dt, camYaw)) return;
     if (this.move) {
       if (this._updateMove(dt)) {
         root.rotation.y = this.facing;
@@ -1199,6 +1268,7 @@ export class PlayerController {
       inp.crouch = false;
       if (this.cover && !this.cover.high && !this.cover.run) {} // (behind a low wall it's crouched already)
       else if (this.prone) this._getUp(true);
+      else if (this._canSlide()) this._startSlide();
       else if (this.grounded && !(this.crouched && this._lowRoof())) this.crouched = !this.crouched;
     }
     if (inp.jump && this.prone) { inp.jump = false; this._getUp(false); }
@@ -1361,6 +1431,7 @@ export class PlayerController {
       // On stairs, slower: up more than down, eased in and out so the change isn't a jolt (STAIR_PACE).
       this._stairK = THREE.MathUtils.damp(this._stairK ?? 1, this.grounded && this._stairOn ? STAIR_PACE[this._stairOn] : 1, STAIR_PACE.ease, dt);
       speed *= this._stairK;
+      this._lastSpeed = speed;
       const x0 = root.position.x, z0 = root.position.z;
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, this.box.x0, this.box.x1);
       root.position.z = THREE.MathUtils.clamp(root.position.z + wz * speed * dt, this.box.z0, this.box.z1);
@@ -2184,6 +2255,7 @@ export class PlayerController {
   // Killed (e.g. a grenade going off in the hand): fall down and stay down.
   die(clip = 'death_from_the_front', from = null, power = 1) {
     if (this.dead) return;
+    this._endSlide();
     const wasProne = this.prone;
     // Going at a run: the body carries on a little the way it went as it falls (DEATH_SLIDE), and falls forwards.
     const v = this.c._mo?.v, sp = v ? Math.hypot(v.x, v.z) : 0;
