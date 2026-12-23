@@ -3,9 +3,8 @@ const KEY = 'battle.settings';
 // graphics: 'high' | 'medium' | 'low' | 'verylow'; resolution: 'auto' (adjusts itself to hold the frame rate), 'native'
 // (the screen's own pixels) or the picture's height in pixels (720, 1080, ...: its shorter side); camera: 'pubg' (classic battle-royale third person) | 'shoulder' | 'centre'; buttonLook: a finger
 // holding a phone button also turns the camera; vibrate: short buzz on
-// button presses and hits (Android); shake: the view shakes on hard hits and landings; autoCover: 'off', 'assist'
-// (running straight at a wall takes cover; shot at, the cover that shields is shown and the Cover button runs there)
-// or 'full' (also runs to it by itself, shot at and standing still: player/controller.js COVER_AUTO); peekMode: 'tap' (tap on, tap off) or
+// button presses and hits (Android); shake: the view shakes on hard hits and landings (no auto cover: cover is
+// only the Cover button's); peekMode: 'tap' (tap on, tap off) or
 // 'hold' (lean while held); layouts: three saved button layouts ({} =
 // default), slot: the one in use; snap / lock: layout editor switches;
 // aimMode: 'tap' | 'hold' (null = tap on phones, hold with a mouse); aimSens:
@@ -20,7 +19,7 @@ const KEY = 'battle.settings';
 // bots: how many CPU soldiers come for you (0, none, to 3). name: your name online.
 // The 4x scope's sensitivity until the player sets their own (scopeSens: null): the aim sensitivity times this.
 export const SCOPE_MATCH = 0.45;
-const defaults = { graphics: 'high', resolution: 'auto', camera: 'pubg', buttonLook: true, vibrate: true, shake: true, autoCover: 'assist', ropeRelease: 'hold', peekMode: 'tap', peekButtons: 'joined', jumpRoll: 'separate', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, mode: 'solo', friendlyFire: false, teamStart: 'plane', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
+const defaults = { graphics: 'high', resolution: 'auto', camera: 'pubg', buttonLook: true, vibrate: true, shake: true, ropeRelease: 'hold', peekMode: 'tap', peekButtons: 'joined', jumpRoll: 'separate', aimMode: null, aimSens: 0.5, scopeSens: null, aimView: 'sight', dotColor: 'red', sight: 'red', character: 'cyborg', lookSens: 1, lookAccel: true, bots: 1, mode: 'solo', friendlyFire: false, teamStart: 'plane', snap: true, lock: false, layouts: [{}, {}, {}], slot: 0 };
 
 const saved = safeParse(localStorage.getItem(KEY));
 // Older saves had a single `layout`: it becomes layout 1.

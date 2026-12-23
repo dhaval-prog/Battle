@@ -120,7 +120,7 @@ export const COVER_RUN = { low: 1, lowHigh: 0.45, ramp: 0.35, slideRun: 0.35, sl
 // (threatAt) in the last `threatFor` s, the nearest cover within `seek` m that shields from the shooter is found
 // (every `every` s: seekTarget, shown by the game) and the Cover button runs to it. Full: also, shot at and standing
 // still `still` s, it runs there by itself if it's within `full` m. After leaving cover, none for `cool` s.
-export const COVER_AUTO = { snapReach: 1.1, snapDot: 0.45, snapHold: 0.12, threatFor: 3.5, seek: 12, every: 0.25, still: 0.45, full: 9, cool: 0.8 };
+export const COVER_AUTO = { threatFor: 3.5, seek: 12, every: 0.25, cool: 0.8 };
 const ROPE_PLAY = { reel: 3.2, sweet: 4, brace: 1.6, kick: 1.6, assist: [0.035, 0.075] };
 // A real rope (ROPE_REAL): its length kept once it bites (taken in at most `give` m by itself, for the feet to clear
 // the ground: more only by hand, input.reel); the swing driven by the speed it's taken at and by gravity, the pump
@@ -331,10 +331,9 @@ export class PlayerController {
     this.cover = null;
     // Cover by itself (_coverThink): the setting, where the last shots at the body came from and how long ago (s), the
     // cover that would shield from them (or null), and the timers.
-    this.autoCover = 'assist';
     this.threat = { at: new THREE.Vector3(), t: 1e9 };
     this.seekTarget = null;
-    this._seekT = 0; this._snapT = 0; this._snapCheck = 0; this._stillT = 0; this._coverCool = 0; this._skid = null;
+    this._seekT = 0; this._coverCool = 0; this._skid = null;
   }
 
   // ---- the drop from the plane ------------------------------------------------------------------------
@@ -1900,9 +1899,10 @@ export class PlayerController {
       if (this.dodge) return; // (up over an edge into a roll: it has the body from here)
     }
     if (this.grappleState && this._updateGrapple(dt)) { root.rotation.y = this.facing; return; } // (onto the rope: the swing has the body from here)
-    // The Cover button (player/cover.js): into cover, a dash to the next, or out; and cover by itself (_coverThink).
+    // The Cover button (player/cover.js): into cover, a dash to the next, or out (never by itself: _coverThink only
+    // looks for the cover that shields).
     if (inp.cover) { inp.cover = false; this.takeCover(camYaw); }
-    else this._coverThink(dt, camYaw);
+    else this._coverThink(dt);
 
     // ---- triggers ------------------------------------------------------------------
     // Prone: Z lies down, and from lying down gets up into a crouch; Crouch gets up into a crouch too,
@@ -2297,44 +2297,16 @@ export class PlayerController {
   // Shot at from `from` (main.js: a hit, or a CPU soldier's shot at the body): kept as the threat a while (COVER_AUTO).
   threatAt(from) { if (from) { this.threat.at.set(from.x, from.y ?? 0, from.z); this.threat.t = 0; } }
   get underFire() { return this.threat.t < COVER_AUTO.threatFor; }
-  // Cover by itself (Settings › Auto cover; COVER_AUTO): the cover that shields from a shooter looked for; running
-  // straight at a wall takes cover at it (assist and full); standing still under fire runs to cover (full).
-  _coverThink(dt, camYaw) {
-    const A = COVER_AUTO, inp = this.input, p = this.c.root.position;
+  // The cover that shields from a shooter, looked for while shot at (COVER_AUTO; main.js marks it). Never taken by
+  // itself: cover is only ever the Cover button's (no auto cover).
+  _coverThink(dt) {
+    const A = COVER_AUTO, p = this.c.root.position;
     this.threat.t += dt; this._coverCool = Math.max(0, this._coverCool - dt);
     const free = this.solids && this.grounded && !this.cover && !this.busy && !this.move && !this.dodge && !this.dead && !this.prone && !this.sky && !this.grappleState && !this.healing && !this._toss && !this._covSeq;
     if ((this._seekT -= dt) <= 0) {
       this._seekT = A.every;
       this.seekTarget = free && this.underFire ? seekCover(this.solids, p, this.threat.at, A.seek) : null;
     }
-    const mode = this.autoCover;
-    if (mode !== 'assist' && mode !== 'full') { this._snapT = 0; this._stillT = 0; return; }
-    const ok = free && this._coverCool <= 0 && !inp.aim && !inp.fire && !this.reloading;
-    const mx = inp.moveX, my = inp.moveY, amount = Math.min(1, Math.hypot(mx, my));
-    // Running straight at a wall a step off: into cover at it.
-    if (ok && amount > 0.6) {
-      if ((this._snapCheck -= dt) <= 0) {
-        const fx = Math.sin(camYaw), fz = Math.cos(camYaw), wx = (fx * my - fz * mx) / amount, wz = (fz * my + fx * mx) / amount;
-        // (looked for further out the faster it goes, so the hold is done about snapReach out)
-        const v = this.c._mo ? Math.hypot(this.c._mo.v.x, this.c._mo.v.z) : 0;
-        const c = findCover(this.solids, p, wx, wz, A.snapReach + v * A.snapHold, this.underFire ? this.threat.at : null);
-        const into = c ? -(c.n.x * wx + c.n.z * wz) : 0;
-        this._snapHit = into >= A.snapDot ? c : null;
-        this._snapCheck = 0.06;
-        if (!this._snapHit) this._snapT = 0;
-      }
-      if (this._snapHit && (this._snapT += dt) >= A.snapHold) {
-        const c = this._snapHit; this._snapHit = null; this._snapT = 0;
-        const v = this.c._mo ? Math.hypot(this.c._mo.v.x, this.c._mo.v.z) : 0, ok = this._takeCoverAt(c, camYaw), R = this.cover?.run;
-        // (the run carried on into it: as fast as it was going, so a full run still slides or hits the wall)
-        if (R) { R.sp = v; R.t = COVER_RUN.slideRun; if (v >= SPEED.run * 0.9) R.fastT = COVER_RUN.hitRun; }
-        return ok;
-      }
-    } else { this._snapT = 0; this._snapHit = null; }
-    // Full: shot at and standing still: off to the cover that shields (never out at the shooter: seekCover).
-    if (mode === 'full' && ok && amount < 0.1 && this.seekTarget && this.seekTarget.dist <= A.full) {
-      if ((this._stillT += dt) >= A.still) { this._stillT = 0; this.onCover?.('auto', p); return this._takeCoverAt(this.seekTarget, camYaw); }
-    } else this._stillT = 0;
     return false;
   }
   // The Cover button: into cover (running to it if it's a step or more away), from cover a dash to the next one,
@@ -2478,7 +2450,7 @@ export class PlayerController {
     const C = this.cover;
     if (!C) return;
     this.cover = null;
-    this._coverCool = COVER_AUTO.cool; this._snapT = 0; this._stillT = 0;
+    this._coverCool = COVER_AUTO.cool;
     this._covSeq = null;
     if (anim && C.arrived && !C.run && this.c.has('cover_cover_idle')) {
       const A = C.high ? COVER_ANIM.high : COVER_ANIM.low, key = this.input.aim && C.pop > 0.5 ? 'leaveAim' : 'leave';

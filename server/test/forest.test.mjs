@@ -88,3 +88,16 @@ test('forest: the real table matches the real map', async () => {
   // (each tree's triangles stand where the tree does)
   for (const it of trunks) assert.ok(Math.hypot((it.box[0] + it.box[3]) / 2 - it.pos.x, (it.box[2] + it.box[5]) / 2 - it.pos.z) < it.r + 1.5);
 });
+
+test('forest: the TV unit\'s boards: one shot breaks a piece, a grenade only those near it', async () => {
+  const { readFileSync } = await import('node:fs');
+  const table = JSON.parse(readFileSync(new URL('../map/forest.json', import.meta.url), 'utf8'));
+  const planks = table.items.filter((o) => o.k === 'plank');
+  assert.ok(planks.length > 100);
+  assert.ok(planks.every((o) => o.hp === FOREST_RULES.hp.plank && o.t.length === 12)); // (each a box: 12 triangles)
+  assert.ok(Object.values(GUN).filter((g) => g.damage && !g.pellets).every((g) => g.damage >= FOREST_RULES.hp.plank)); // (a single bullet)
+  const f = new Forest(table), i = table.items.indexOf(planks[0]);
+  assert.equal(f.damage(i, GUN.tommy.damage)[1], 0);
+  const p = planks[200].p, out = f.blast([p[0] - 1, p[1], p[2]]).filter(([j]) => table.items[j].k === 'plank'); // (a tree near it may be hurt too)
+  assert.ok(out.length > 5 && out.length < planks.length / 3);
+});
