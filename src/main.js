@@ -3475,6 +3475,10 @@ let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05, in: 3, out: 2 };
 let sprintCam = 0, sprintLean = 0, lastYaw = 0;
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
+// Each footfall on the run and the sprint: the camera dips a touch with the weight coming down (STEP_KICK; off
+// with the Camera shake setting).
+const STEP_KICK = { run: 0.35, sprint: 1, dip: 0.035, decay: 14 };
+let stepKick = 0;
 const camShake = (k) => { effects.shake = Math.max(effects.shake, k); };
 const DODGE_CAM = { back: 1.5, up: -0.75 }; // m (down: the body is low, so the view looks lower to keep it in the middle)
 const skyBtn = document.getElementById('skyBtn');
@@ -4388,7 +4392,8 @@ function updatePlay(dt) {
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
   pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up;
-  rollDip *= Math.exp(-7 * dt); pivot.y -= rollDip * 0.1 + sprintCam * SPRINT_CAM.down; // (a roll's hard contact: a small dip)
+  rollDip *= Math.exp(-7 * dt); stepKick *= Math.exp(-STEP_KICK.decay * dt);
+  pivot.y -= rollDip * 0.1 + sprintCam * SPRINT_CAM.down + (settings.shake !== false ? stepKick * STEP_KICK.dip : 0); // (a roll's hard contact: a small dip)
   if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 0.8;
   // (From where the body is now, after this frame's move: falling 20-30 m/s, last frame's would leave it behind.)
   else if (sp === 'fall') pivot.copy(hero.root.position).y += 1.1; // (the body in the middle)
@@ -5153,6 +5158,7 @@ function updateSteps(dt) {
   // Walking, crouched or crawling: the surface alone, soft; running: the boot, the cloth and the gear; on the
   // sprint: heavier and quicker, the gear jumping (fx/audio.js foleyStep).
   const gait = ctl.prone || ctl.crouched || speed < 3 ? 'step_' : speed > 5.8 ? 'sprint_' : 'run_';
+  if (gait !== 'step_') stepKick = Math.max(stepKick, gait === 'sprint_' ? STEP_KICK.sprint : STEP_KICK.run);
   const vol = gait === 'sprint_' ? 0.85 : gait === 'run_' ? 0.6 + (speed - 3) * 0.05 : Math.min(1, 0.2 + speed * 0.09) * (ctl.prone ? 0.25 : ctl.crouched ? 0.45 : 0.6);
   const hollow = blastMarks.inHollow(p) || inSofaRoom(p); // (in a hole blown in the furniture, or the left sofa's room: dull, boomy)
   const low = (hero.lowRunTarget ?? 0) > 0.3; // (running low into cover: softer, quicker steps, the gear rattling: COVER_UI.step)

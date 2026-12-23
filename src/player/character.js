@@ -31,6 +31,7 @@ import { flashLights } from '../fx/flashlights.js';
 import { PRONE_TOSS } from './prone.js';
 import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
 import { TURN_CLIPS, stripTurnYaw } from './turnStep.js';
+import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from './action.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
 
@@ -91,7 +92,7 @@ export const HAIR_SPRING = { top: [0.6, 0.98], back: [0.3, 0.78], behind: [0.15,
 // at low[0], none at low[1]), in front (`front`, of its half depth), pivoting `pivot` of the way up; the most of
 // a vertex it takes.
 export const GEAR_SPRING = { low: [0.05, 0.45], front: [0.1, 0.7], pivot: 0.55, most: 0.6 };
-export const MOMENTUM = { pitch: 0.011, roll: 0.008, max: 0.16, k: 90, c: 11, head: 0.6 };
+export const MOMENTUM = { pitch: 0.015, roll: 0.011, max: 0.2, k: 90, c: 11, head: 0.6 };
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
@@ -467,6 +468,7 @@ export class Character {
     }
     this._spine = newSpineState(); this._posture = newPostureState();
     this._steady = { q: null }; this._sh = { L: 0, R: 0, Lf: 0, Rf: 0 }; // head steadied, shoulders (headShoulders.js)
+    this._act = newActionState(); // the action layer (action.js)
     this._mo = { last: null, v: new THREE.Vector3(), s: new THREE.Vector2(), sv: new THREE.Vector2() }; // momentum
     this.recoilScale = 1; // less visible kick while looking through the sight
     this._stow = null; // the gun going from the hands to its place on the back
@@ -950,6 +952,7 @@ export class Character {
     const fitPace = Character.fit !== false && !lite && this._fik.w > 0.5 && Math.hypot(this._mo.v.x, this._mo.v.z) > 0.3;
     for (const [a] of this._blend) if (a._ts0 !== undefined && FOOT_SPEED[a._clipName]) a.timeScale = a._ts0 * (fitPace ? cadenceOf(a._clipName) : 1);
     this.mixer.update(dt);
+    if (!lite) clipBoost(this, this._act, dt); // (the run's bounce and swing, bigger: action.js)
     this._coverBody(dt);
     this._updateArmsRun(dt);
     this._updateJumpGun(dt);
@@ -974,6 +977,9 @@ export class Character {
       if (this.bones.Spine2) this.bones.Spine2.rotateX(-b);
     }
 
+    // The combat stance, the tactical walk, the lean into speed, the push-off and the skid (action.js): before the
+    // foot IK (which keeps the feet down under the lower hips) and the aim (which keeps the gun on the crosshair).
+    if (!lite) readyBody(this, this._act, dt);
     this.model.updateMatrixWorld(true);
     if (!lite) this._footIK(dt);
     // The head kept steady over the step's rock, and the shoulders following the arms, the breath and the kick
@@ -1024,6 +1030,7 @@ export class Character {
     // Not aiming, the head looks round where the camera looks (as far as a neck turns).
     this._freeW = damp(this._freeW, this.lookDir && !lite && !this.prone && !this.rollPose && !(this.skyPose >= 1) ? 1 - w.head : 0, 5, dt);
     if (this._freeW > 0.01 && this.lookDir) { this._lookHead(this.lookDir, this._freeW * 0.8); this.model.updateMatrixWorld(true); }
+    if (!lite) scan(this, this._act, dt, !!this.trigger); // (standing ready: a glance round now and then)
     if (!lite) { this._settle(dt); this._momentum(dt, w); }
     else { this._lastYaw = null; this._land = this._landV = 0; if (this._hair) this._hair.p = null; } // (picked up afresh when back to full)
     // Peek: tilt the spine sideways about the way the body faces.
@@ -1033,6 +1040,7 @@ export class Character {
       _v4.set(Math.sin(ry), 0, Math.cos(ry));
       for (const [n, share] of SPINE_SHARE) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(_v4, this.peek * PEEK_ANGLE * share));
     }
+    if (!lite) gunSway(this, this._act, dt, this.trigger ? 1 : 0); // (the gun lagging a turn, bouncing with the steps: before the left hand's grip)
     this._applyRecoil(dt);
     this._holdPistol(dt);
     const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)) * (1 - (this._slimeW ?? 0)); // (an inspect or a draw: the left hand lets go; the slime gun's clips hold it themselves)
@@ -1797,6 +1805,8 @@ export class Character {
     this.model.updateMatrixWorld(true);
   }
   // How much of the pose the clips matching `re` make now (their blend weights).
+  // Pulled up short from a run (the controller's skid): the body's own skid (action.js).
+  stopKick(speed) { stopKick(this._act, speed); }
   _clipW(re) {
     let w = 0;
     for (const [a] of this._blend) if (re.test(a._clipName ?? a.getClip().name)) w += a.getEffectiveWeight();
