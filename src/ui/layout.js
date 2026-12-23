@@ -20,7 +20,7 @@ const DEFAULTS = {
   crouch: { r: 162, b: 27, d: 62 }, // tap: crouch / stand; hold: lie down (prone)
   jump: { r: 146, b: 123, d: 62 },
   dodge: { r: 228, b: 82, d: 56 }, // tap: roll the way the stick points
-  cover: { r: 236, b: 160, d: 50 }, // tap: take cover at the wall ahead, again to run to the next or leave (dim: none near)
+  cover: { r: 236, b: 160, d: 50 }, // tap: take cover at the crosshair's +; in cover: dash to the cover at the +, or leave
   grapple: { r: 182, b: 206, d: 50 }, // tap: fire the grappling hook where the crosshair is, again to let go (dim: nothing there it can bite)
   reload: { r: 242, b: -5, d: 36 },
   grenade: { r: 222, b: 160, d: 52, h: true }, // hold to aim, let go to throw
@@ -83,8 +83,8 @@ function insets() {
 // Peek as one button or two (Settings: Peek buttons): the other kind isn't used at all (not shown, not in the editor).
 // Jump and Roll merged (Settings: Jump & Roll): the Roll button isn't used (Jump rolls when flicked).
 // The match info is shown in the play HUD's top bar instead, when that HUD is on.
-// (Cover, the rope and the grenade have no buttons on a phone (the grenade: its loadout slot, then Fire): the rings drawn in the world are tapped instead: main.js worldTap.)
-const unused = (act) => act === 'cover' || act === 'grapple' || act === 'grenade' || act === 'map' || (act === 'match' && document.body.classList.contains('hudpro')) || (settings.peekButtons === 'separate' ? act === 'peek' : act === 'peekL' || act === 'peekR') || (act === 'dodge' && settings.jumpRoll === 'merged');
+// (The rope and the grenade have no buttons on a phone (the grenade: its loadout slot, then Fire): the rings drawn in the world are tapped instead: main.js worldTap. Cover has its button: it takes the cover at the crosshair's +.)
+const unused = (act) => act === 'grapple' || act === 'grenade' || act === 'map' || (act === 'match' && document.body.classList.contains('hudpro')) || (settings.peekButtons === 'separate' ? act === 'peek' : act === 'peekL' || act === 'peekR') || (act === 'dodge' && settings.jumpRoll === 'merged');
 
 // Centre (px), size multiplier, opacity and hidden flag of a button in a layout.
 function place(act, layout) {
