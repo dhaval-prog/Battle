@@ -10,7 +10,7 @@ import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER, containerTextures, loadContainerModels } from './world/container.js';
 import { buildCoverProps, coverPropTextures, loadBarrierModels } from './world/coverProps.js';
-import { loadHouseModels, houseTextures } from './world/houses.js';
+import { loadHouseModels, houseTextures, loadWallModel, wallTextures } from './world/houses.js';
 import { MIRRORED } from './player/coverAnim.js';
 import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
@@ -1247,10 +1247,10 @@ function loadWorld() {
     await breathe(); step(0.8);
     {
       const before = scene.children.length;
-      await loadHouseModels(loader); // (the three house models standing for town buildings: world/houses.js)
+      await Promise.all([loadHouseModels(loader), loadWallModel(loader)]); // (the three house models standing for town buildings, the courtyard's stone walls: world/houses.js)
       town = buildTown({ scene, solids });
       roomFurniture.push(...town.boxes);
-      for (const t of [...containerTextures(), ...houseTextures()]) renderer.initTexture(t);
+      for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures()]) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
     }
     // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,

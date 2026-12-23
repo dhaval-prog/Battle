@@ -55,3 +55,40 @@ export function buildHouse(b, [x, z]) {
   const loot = [[x + f.x * (hz + 1.2), z + f.z * (hz + 1.2), 0.06, yaw], [x - f.x * (hz + 1.2) + s.x * (hx - 1), z - f.z * (hz + 1.2) + s.z * (hx - 1), 0.06, yaw]];
   return { group, box, loot, scale: k, height: size.y * k };
 }
+
+// The courtyard's walls (world/town.js) from a stone-block wall model (public/models/walls/, packed by
+// tools/pack-scans.mjs): one section, lying along x, about twice as long as it is high. A wall is built of it in
+// rows (WALL_ROW m high each) of sections side by side, each stretched a little to fill the wall's length, so the
+// stones keep near their shape. Its old box still collides (never drawn).
+export const WALL_ROW = 1.5;
+let wallSrc = null, wallBox = null;
+export async function loadWallModel(loader) {
+  if (wallSrc) return;
+  try {
+    const g = await loader.loadAsync('/models/walls/standalone_walls.glb');
+    g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; o.userData.ghost = true; } });
+    wallSrc = g.scene; wallBox = new THREE.Box3().setFromObject(wallSrc);
+  } catch (e) { console.warn('wall model', e); }
+}
+export const hasWall = () => !!wallSrc;
+export const wallTextures = () => {
+  const out = new Set();
+  wallSrc?.traverse((o) => { if (!o.isMesh) return; for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap']) if (o.material[k]) out.add(o.material[k]); });
+  return [...out];
+};
+// The sections filling the box x0..x1, 0..h, z0..z1 (world m, lying along whichever of x and z is longer).
+export function wallPieces(group, x0, z0, x1, z1, h) {
+  const size = wallBox.getSize(new THREE.Vector3()), mid = wallBox.getCenter(new THREE.Vector3());
+  const alongX = x1 - x0 >= z1 - z0, len = alongX ? x1 - x0 : z1 - z0, thick = alongX ? z1 - z0 : x1 - x0;
+  const rows = Math.max(1, Math.round(h / WALL_ROW)), rh = h / rows;
+  const n = Math.max(1, Math.round(len / (rh * size.x / size.y))), sl = len / n;
+  const sx = sl / size.x, sy = rh / size.y, sz = thick / size.z;
+  for (let r = 0; r < rows; r++) for (let i = 0; i < n; i++) {
+    const m = wallSrc.clone(), u = -len / 2 + sl * (i + 0.5);
+    m.scale.set(sx, sy, sz);
+    m.rotation.y = alongX ? 0 : Math.PI / 2;
+    const cx = (x0 + x1) / 2 + (alongX ? u : 0), cz = (z0 + z1) / 2 + (alongX ? 0 : u);
+    m.position.set(cx - (alongX ? mid.x * sx : mid.z * sz), r * rh - wallBox.min.y * sy, cz - (alongX ? mid.z * sz : -mid.x * sx));
+    group.add(m);
+  }
+}
