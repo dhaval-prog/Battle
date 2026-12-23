@@ -114,7 +114,7 @@ export function createHud() {
       // The grenade button and slot show the kind picked (frag or Red Smoke).
       if (nade.kind !== nadeShown) {
         nadeShown = nade.kind;
-        const src = nade.kind === 'smoke' ? '/icons/red-smoke.svg' : '/icons/grenade.png';
+        const src = nade.kind === 'smoke' ? '/icons/smoke.svg' : '/icons/grenade.png';
         qa('.gren-img, #inv .slot.nade .art').forEach((e) => { e.src = src; });
         grenBtn.classList.toggle('smoke', nade.kind === 'smoke');
         slots.grenade?.classList.toggle('smoke', nade.kind === 'smoke');
@@ -175,17 +175,6 @@ export function createHud() {
         slots.heal.classList.toggle('dry', v.bandages === 0);
         slots.heal.classList.toggle('sel', s.healP != null);
         invFill.style.transform = `scaleX(${s.healP ?? 0})`;
-        // Crimson's Arc Shield: there with some left; its seconds and what's left of it.
-        const sh = s.shield, se = slots.shield;
-        if (se) {
-          se.classList.toggle('has', !!sh);
-          if (sh) {
-            se.classList.toggle('sel', sh.on);
-            text('[data-scount]', `${Math.ceil(sh.left)}s`);
-            se.querySelector('.fill').style.transform = `scaleX(${Math.min(sh.left / sh.max, sh.hp).toFixed(3)})`;
-            se.classList.toggle('weak', Math.min(sh.left / sh.max, sh.hp) < 0.35);
-          }
-        }
       }
       btn('peekL').classList.toggle('on', s.peek < 0);
       btn('peekR').classList.toggle('on', s.peek > 0);

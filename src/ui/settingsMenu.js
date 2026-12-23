@@ -123,7 +123,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
   for (const o of jrs) o.addEventListener('click', () => { settings.jumpRoll = o.dataset.jumproll; saveSettings(); markJr(); applyLayout(); });
   toggle('vibrate', 'vibrate', () => { if (settings.vibrate) navigator.vibrate?.(30); });
   toggle('shake', 'shake');
-  pick('autocover', 'autoCover');
+  pick('roperelease', 'ropeRelease');
 
   // Aiming: tap / hold, view, sensitivity and dot colour, all applied straight away.
   const choice = (attr, key, current = () => settings[key]) => {

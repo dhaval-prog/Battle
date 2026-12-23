@@ -83,7 +83,8 @@ function insets() {
 // Peek as one button or two (Settings: Peek buttons): the other kind isn't used at all (not shown, not in the editor).
 // Jump and Roll merged (Settings: Jump & Roll): the Roll button isn't used (Jump rolls when flicked).
 // The match info is shown in the play HUD's top bar instead, when that HUD is on.
-const unused = (act) => (act === 'match' && document.body.classList.contains('hudpro')) || (settings.peekButtons === 'separate' ? act === 'peek' : act === 'peekL' || act === 'peekR') || (act === 'dodge' && settings.jumpRoll === 'merged');
+// (Cover, the rope and the grenade have no buttons on a phone (the grenade: its loadout slot, then Fire): the rings drawn in the world are tapped instead: main.js worldTap.)
+const unused = (act) => act === 'cover' || act === 'grapple' || act === 'grenade' || act === 'map' || (act === 'match' && document.body.classList.contains('hudpro')) || (settings.peekButtons === 'separate' ? act === 'peek' : act === 'peekL' || act === 'peekR') || (act === 'dodge' && settings.jumpRoll === 'merged');
 
 // Centre (px), size multiplier, opacity and hidden flag of a button in a layout.
 function place(act, layout) {

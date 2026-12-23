@@ -1,23 +1,12 @@
 // The playable character (the cyborg: its name, look and colours; dressed on the home screen, player/look.js) and the online match types, for the home screen
 // (ui/home.js), the deploy card and the game (main.js).
-// The home screen's character cards. The Cyborg is one card with two styles (the body that's actually loaded and
-// saved, settings.character, is the style's key: online and the CPU soldiers go by it, unchanged). heavy: a body with
-// more triangles and textures (shown as "Heavier" on low graphics).
+// The home screen's character cards (a card may have styles: { key, name, look, heavy }, each its own body; none
+// has now: the Cyborg's Detailed style is gone, only the classic one left).
 export const CHARACTERS = [
   { key: 'cyborg', name: 'Cyborg', pop: true, role: 'Assault', look: 'Half machine, robot arm and leg',
     desc: 'Half machine, all nerve: a robot arm and a robot leg. They carry the same rifle and sights as any soldier — with a lot more attitude.',
     th: { bg: 'linear-gradient(115deg,#5a86ea 0%,#5a49d8 42%,#4a2cb4 100%)', ink: '#1a1442', btn: '#2a1f7a', panel: 'rgba(28,18,104,.6)', bar: '#4fd6ff',
-      on: 'linear-gradient(165deg,#ff7a9a 0%,#c4398e 100%)', off: '#2c2480', lock: 'rgba(22,14,70,.55)' },
-    styles: [
-      { key: 'cyborg', name: 'Classic', look: 'Low-poly, red vest' },
-      // The detailed one (public/models/cyborgboy.glb: tools/simplify-skinned.mjs, pack-character.mjs, ktx2.mjs, meshopt-glb.mjs).
-      { key: 'cyborgboy', name: 'Detailed', look: 'Detailed, red tank top', heavy: true },
-    ] },
-  // Two more, packed the same way from rigged Meshy models (no simplify step: 10k triangles each).
-  { key: 'crimson', name: 'Crimson Cruzeiro', role: 'Assault', look: 'Red armoured suit',
-    desc: 'All muscle in a red armoured suit with a white star streak across the chest. No robot parts: just a lot of nerve.' },
-  { key: 'sentinel', name: 'Sentinel', role: 'Assault', look: 'Blue and gold suit',
-    desc: 'A blue flight suit with gold trim, knee guards and a utility belt. Light on armour, quick on the trigger.' },
+      on: 'linear-gradient(165deg,#ff7a9a 0%,#c4398e 100%)', off: '#2c2480', lock: 'rgba(22,14,70,.55)' } },
 ];
 // The card a body belongs to (a style's key gives its card), and the style itself (null: a card without styles).
 export const familyOf = (k) => CHARACTERS.find((c) => c.key === k || c.styles?.some((s) => s.key === k)) ?? CHARACTERS[0];

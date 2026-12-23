@@ -9,8 +9,8 @@ import { fitGear, characterMeshes, headUnderHelmet } from '../player/fitprofile.
 import { useDualQuatSkinning } from '../player/dqskin.js';
 import { makeInjector } from './injector.js';
 import { makeSmokeGrenade } from '../weapons/smokeGrenade.js';
+import { makeStickyGrenade } from '../weapons/grenades.js';
 import { makeNewGun, NEW_GUNS, makeScope, SCOPE_COLOUR, shotgunReady } from './newGuns.js';
-import { makeArcShieldItem, ARC_SHIELD } from '../player/arcShield.js';
 
 export const GEAR = [
   // (helmets 1, 3, 4, 5, 7 and 9 of the release were taken out; the ids of the others stay as they were)
@@ -26,18 +26,17 @@ export const ON_GROUND = [];
 export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Slime Gun', size: 0.76 },
   // (built in code: world/newGuns.js)
   sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
-  shotgun: { id: 'shotgun', kind: 'gun', name: 'Love Shotgun', size: 0.78 } }; // (a model file: world/newGuns.js)
+  shotgun: { id: 'shotgun', kind: 'gun', name: 'Pump Shotgun', size: 0.95 } }; // (built in code: world/newGuns.js)
 // Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
-  grenades: { id: 'grenades', kind: 'supply', name: 'Grenades', give: 'grenades', n: 2, model: 'grenade', size: 0.2 },
-  smokes: { id: 'smokes', kind: 'supply', name: 'Red Smoke', give: 'smokes', n: 2, model: 'smoke', size: 0.16 }, // (built in code: weapons/smokeGrenade.js)
+  grenades: { id: 'grenades', kind: 'supply', name: 'Sticky Grenades', give: 'grenades', n: 2, model: 'sticky', size: 0.12 },
+  smokes: { id: 'smokes', kind: 'supply', name: 'Smoke Grenade', give: 'smokes', n: 2, model: 'smoke', size: 0.16 }, // (built in code: weapons/smokeGrenade.js)
   bandages: { id: 'bandages', kind: 'supply', name: 'Med injects', give: 'bandages', n: 2, model: 'injector', size: 0.2 }, // (built in code: world/injector.js)
-  // Crimson's Arc Shield (player/arcShield.js): n seconds of it, all told (a pick-up fills it back up to that, not on top).
-  shield: { id: 'shield', kind: 'supply', name: 'Arc Shield', give: 'shield', n: ARC_SHIELD.seconds, model: 'arcshield', size: 0.3, unit: 's' },
 };
 // Scopes (world/newGuns.js makeScope): fitted to a gun they suit when picked up (main.js), carried spare if none.
 export const SCOPE_ITEMS = {
+  scope2: { id: 'scope2', kind: 'scope', mag: 2, name: '2× Scope', size: 0.13 },
   scope4: { id: 'scope4', kind: 'scope', mag: 4, name: '4× Scope', size: 0.16 },
   scope8: { id: 'scope8', kind: 'scope', mag: 8, name: '8× Scope', size: 0.21 },
 };
@@ -52,8 +51,8 @@ export function loadGear(loader, id) {
   if (!models.has(id) && NEW_GUNS.includes(id)) models.set(id, id === 'shotgun' ? shotgunReady.then(() => makeNewGun(id)) : Promise.resolve(makeNewGun(id)));
   if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
   if (!models.has(id) && SUPPLY[id]?.model === 'smoke') models.set(id, Promise.resolve(makeSmokeGrenade()));
+  if (!models.has(id) && SUPPLY[id]?.model === 'sticky') models.set(id, Promise.resolve(makeStickyGrenade()));
   if (!models.has(id) && SUPPLY[id]?.model === 'injector') models.set(id, Promise.resolve(makeInjector()));
-  if (!models.has(id) && SUPPLY[id]?.model === 'arcshield') models.set(id, Promise.resolve(makeArcShieldItem(THREE)));
   if (!models.has(id) && SUPPLY[id]) { const m = SUPPLY[id].model; models.set(id, loader.loadAsync(`/models/${m}.glb`).then((g) => g.scene.getObjectByName(m) || g.scene)); }
   if (!models.has(id)) models.set(id, loader.loadAsync(`/models/gear/${id}.glb`).then((g) => g.scene));
   return models.get(id);

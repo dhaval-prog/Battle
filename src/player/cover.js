@@ -18,9 +18,19 @@
 import * as THREE from 'three';
 
 export const COVER = {
-  reach: 3.5, // m: how far in front a wall can be to take cover at it (from a standstill; the suggestion shows this far)
-  reachMove: 7, // ...when running at it (or looking at it from cover: dash)
-  dash: 10, // m: from cover, another cover the camera points at this far away: run to it
+  reach: 6, // m: how far in front a wall can be to take cover at it (from a standstill; the suggestion shows this far)
+  reachMove: 10, // ...when running at it (or looking at it from cover: dash)
+  dash: 14, // m: from cover, another cover the camera points at this far away: run to it
+  crosshair: 12, // m: the cover the crosshair is on, this near: suggested first, and where the Cover button goes
+  crossNear: 3, // m: ...the cover nearest the + within this of it
+  corner: 0.7, // m: in cover this near an edge, the Cover button swaps round the corner to the face beyond it (if there's one)
+  cornerLook: 0.35, // ...when the camera looks at least this much that way along the wall
+  sideLook: 0.25, // aiming in cover: the camera looking at least this much along the wall picks that side's edge to step out at
+  lowSide: 0.6, // ...behind a low wall, this much along it (and an edge near that way): out round the edge, not up over it
+  leaveAway: 0.5, // the stick pushed at least this much away from the wall (and less than `leaveAlong` along it) ...
+  leaveAlong: 0.7,
+  leaveFor: 0.1, // ... for this long (s): out of cover
+  options: 4, // in cover: the most other covers marked (the one the camera points at is the one a press dashes to)
   probeLow: [0.5, 0.8], // the heights that must meet the wall (a crouched body's hips and chest)
   min: 0.85, // m: lower than this isn't cover (just a step or a kerb)
   high: 1.55, // m: this tall hides a standing body's chest and head enough to stand behind (high cover)
@@ -32,6 +42,9 @@ export const COVER = {
   drop: 0.35, // m: the floor dropping more than this beside the wall: an edge too
   fan: [0, 0.35, -0.35, 0.7, -0.7], // rad: the ways tried round the asked one (finding it a little to the side)
   stepOut: 0.55, // m: aiming at high cover near its edge, the body steps this far past the edge
+  edgeOut: 1.2, // m: ...an edge this near (either way) is stepped out past
+  fireOut: true, // shooting from cover pops out as aiming does (not blind), the shots held till it's clear of it
+  clearPop: 0.75, // ...out this share of the way: clear
   pace: 0.85, // moving along cover: this share of the walk's (or crouch's) pace
   turn: 0.35, // rad: back to a high wall, the body turned this much towards the way it last moved along it
   blindTop: 1.95, // m: shooting blind over the top of high cover only if it is lower than this
@@ -98,6 +111,7 @@ export function findCover(solids, pos, dx, dz, reach = COVER.reach, threat = nul
     const fx = pos.x + ux * hi.t, fz = pos.z + uz * hi.t;
     const top = coverTop(solids, fx, pos.y, fz, hi.nx, hi.nz);
     if (top < COVER.min) continue;
+    if (isStairs(solids, fx, pos.y, fz, hi.nx, hi.nz, top)) continue; // (stairs, or the wall up the side of them: no cover)
     const spot = new THREE.Vector3(fx + hi.nx * COVER.gap, pos.y, fz + hi.nz * COVER.gap);
     const g = solids.ground(spot.x, spot.z, pos.y + 0.6);
     if (Math.abs(g - pos.y) > COVER.drop) continue; // (the floor there isn't the one under the feet)
@@ -109,6 +123,23 @@ export function findCover(solids, pos, dx, dz, reach = COVER.reach, threat = nul
     if (!best || score < best.score) best = { spot, n, top, high: top >= COVER.high, dist: hi.t, score, safe };
   }
   return best;
+}
+
+// Stairs aren't cover (STAIRS): a face with a floor just behind it lower than a step up (a riser, or the side wall
+// of a flight, the treads behind it), or one whose top slopes along it, rising one way and falling the other (the
+// wall up the side of a flight of stairs).
+export const STAIRS = { behind: 0.18, lo: 0.08, hi: 0.72, flush: 0.4, along: 0.6, slope: 0.3 };
+export function isStairs(solids, fx, y, fz, nx, nz, top) {
+  const S = STAIRS;
+  // (a floor just behind the face, from above the probe heights down: a tread, between a kerb and a step)
+  // (and the face's own top about level with it: the tread is its top, not a room's floor behind a tall wall)
+  const g = solids.ground(fx - nx * S.behind, fz - nz * S.behind, y + COVER.probeLow[1]) - y;
+  if (g > S.lo && g < S.hi && top - g < S.flush) return true;
+  // (the top along it: higher one way and lower the other by more than `slope` m, a flight's side)
+  const t = tangentOf({ x: nx, z: nz });
+  const a = coverTop(solids, fx + t.x * S.along, y, fz + t.z * S.along, nx, nz), b = coverTop(solids, fx - t.x * S.along, y, fz - t.z * S.along, nx, nz);
+  if (a > 0 && b > 0 && (a - top) * (top - b) > 0 && Math.abs(a - b) > S.slope * 2) return true;
+  return false;
 }
 
 // The wall behind a body at `at` (feet) with the cover's normal n: { spot, n, top } (the feet against it again, the

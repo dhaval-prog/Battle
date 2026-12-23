@@ -228,10 +228,12 @@ export class GrappleRope {
   }
 
   // Let go of it (hooked on): it hangs from the ring, then comes back.
-  letGo() { if (this.state === 'held' || this.state === 'fly') { this.state = 'loose'; this.t = 0; } }
+  letGo() { this._bendOn = false; if (this.state === 'held' || this.state === 'fly') { this.state = 'loose'; this.t = 0; } }
 
   // Pull it back now (a missed throw, or cancelled).
   reel() { if (this.state !== 'off' && this.state !== 'reel') { this.state = 'reel'; this.t = 0; } }
+  // Bent round a corner (the controller's _ropeWrap): the rope held at `at` on its way to the hook, or straight (null).
+  bendAt(at) { if (at) (this.bend ??= new THREE.Vector3()).copy(at); else this.bend = null; this._bendOn = !!at; }
 
   // Put away at once.
   off() { this.state = 'off'; this.tube.visible = false; this.hook.visible = false; }
@@ -272,7 +274,7 @@ export class GrappleRope {
       // (taut: the body's weight on it; a little give at speed, so it bows back behind the hand)
       const hs = this._hand0 && dt > 0 ? this._hand0.distanceTo(this.hand) / dt : 0;
       this._hs = (this._hs ?? 0) + (Math.min(20, hs) - (this._hs ?? 0)) * (1 - Math.exp(-6 * dt));
-      this.len = this.hand.distanceTo(this.tip) * (1 + Math.min(L.bow, this._hs * L.bowPer));
+      this.len = (this._bendOn ? this.hand.distanceTo(this.bend) + this.bend.distanceTo(this.tip) : this.hand.distanceTo(this.tip)) * (1 + Math.min(L.bow, this._hs * L.bowPer));
     } else if (this.state === 'loose') {
       // (hooked on, it hangs from the ring; missed, the hook falls with it)
       pinA = false; pinB = this.hit;
@@ -344,6 +346,15 @@ export class GrappleRope {
     if (pinA) { p[0] = this.hand.x; p[1] = this.hand.y; p[2] = this.hand.z; }
     if (pinB) { p[last] = this.tip.x; p[last + 1] = this.tip.y; p[last + 2] = this.tip.z; }
     else this.tip.set(p[last], p[last + 1], p[last + 2]);
+    // (round a corner: the point that far along it held at the bend; the rest pulled straight to it)
+    if (this._bendOn && this.state === 'held') {
+      const a = this.hand.distanceTo(this.bend), b = this.bend.distanceTo(this.tip), k = Math.max(1, Math.min(N - 2, Math.round((N - 1) * a / (a + b || 1))));
+      for (let i = 1; i < N - 1; i++) {
+        const j = i * 3, u = i <= k ? i / k : (i - k) / (N - 1 - k), A = i <= k ? this.hand : this.bend, B = i <= k ? this.bend : this.tip;
+        p[j] = A.x + (B.x - A.x) * u; p[j + 1] = A.y + (B.y - A.y) * u; p[j + 2] = A.z + (B.z - A.z) * u;
+        q[j] = p[j]; q[j + 1] = p[j + 1]; q[j + 2] = p[j + 2]; // (no speed left in it from being held)
+      }
+    }
   }
 
   // The tube round the points: each ring square to the rope there (the frame carried along from the last ring,

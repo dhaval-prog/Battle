@@ -91,7 +91,7 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
   const chips = new Pieces(root, chipGeo, new THREE.MeshStandardMaterial({ roughness: 0.95 }), F.chips);
   const stones = new Pieces(root, stoneGeo, new THREE.MeshStandardMaterial({ roughness: 0.95 }), F.stones);
   const leaves = new Pieces(root, leafGeo, new THREE.MeshStandardMaterial({ map: leafMap, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1 }), F.leaves, { leaf: true });
-  const bark = new THREE.Color(0x6a3418), wood = new THREE.Color(0xd8a068), stoneC = new THREE.Color(0x6e8580);
+  const bark = new THREE.Color(0x6a3418), wood = new THREE.Color(0xd8a068), stoneC = new THREE.Color(0x6e8580), pine = new THREE.Color(0xe2bf8a);
   const falling = []; // trees going over, and what's left lying
   const logs = []; // logs rolling and lying, then sinking
   const stumps = []; // the splintered stumps left where trees broke
@@ -211,6 +211,17 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
       }
       dust(it.pos, 5, it.len * 0.4);
       sound('treeCrack', it.pos, 0.9);
+    } else if (it.kind === 'plank') {
+      // (a light pine board's piece: snapped out, splinters thrown through, away from what broke it)
+      hide(it);
+      const dir = from ? new THREE.Vector3().subVectors(it.pos, from).normalize() : null;
+      for (let k = 0; k < 9; k++) {
+        _v.set(rand(-1, 1), rand(0.2, 1), rand(-1, 1)).normalize().multiplyScalar(rand(1.5, 4));
+        if (dir) _v.addScaledVector(dir, 3);
+        chips.add(_w.copy(it.pos).add(new THREE.Vector3(0, rand(-it.h, it.h) * 0.4, rand(-it.r, it.r) * 0.8)), _v, rand(0.08, 0.22), _c.copy(pine).offsetHSL(0, 0, rand(-0.08, 0.05)), F.stay * rand(0.8, 1.1));
+      }
+      dust(it.pos, 1, it.r, 0.35);
+      sound('treeCrack', it.pos, 0.35);
     } else if (it.kind === 'rock') {
       hide(it);
       const s = it.size;
@@ -234,6 +245,8 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
       const hurt = 1 - it.hp / it.max;
       it.lean = F.lean * Math.max(0, (hurt - 0.5) / 0.5);
       if (hurt > 0.4 && !it.young) burstLeaves(_v.copy(it.pos).setY(it.pos.y + it.h * 0.6), 2 + Math.round(amount / 25), it.h * 0.25, it.leafColor);
+    } else if (it.kind === 'plank' && at) {
+      for (let k = 0; k < 3; k++) chips.add(at, _v.set(rand(-1.5, 1.5), rand(0.5, 2), rand(-1.5, 1.5)), rand(0.05, 0.1), pine, rand(0.8, 1.4));
     } else if (it.kind === 'rock' && at) {
       for (let k = 0; k < 2; k++) stones.add(at, _v.set(rand(-1.5, 1.5), rand(1, 3), rand(-1.5, 1.5)), rand(0.08, 0.16), stoneC, rand(1, 2));
     }

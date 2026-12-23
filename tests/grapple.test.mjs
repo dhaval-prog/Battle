@@ -65,3 +65,13 @@ test('rope: a throw at nothing falls back and comes in', () => {
   for (let i = 0; i < 600 && rope.state !== 'off'; i++) { const e = rope.update(1 / 60, hand); if (e) events.push(e); }
   assert.deepEqual(events, ['miss', 'done']);
 });
+
+test('auto swing: the throw from the rope goes furthest let go on the way up, at about 45° on level ground', async () => {
+  const { throwLength } = await import('../src/player/controller.js');
+  assert.ok(Math.abs(throwLength(10, 0, 4.9) - 10) < 0.01, '1 s down from 4.9 m at 10 m/s');
+  const at = (deg, h = 0) => throwLength(8 * Math.cos(deg * Math.PI / 180), 8 * Math.sin(deg * Math.PI / 180), h);
+  const best = [15, 30, 45, 60, 75].reduce((b, d) => (at(d) > at(b) ? d : b), 15);
+  assert.equal(best, 45);
+  assert.ok(at(40, 3) > at(45, 3), 'higher up: a flatter throw goes further');
+  assert.ok(at(30) > at(-10, 0.01), 'up beats down');
+});

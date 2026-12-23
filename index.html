@@ -45,10 +45,11 @@
       <div id="skyAlt" class="hidden"><b>140</b> m</div>
       <div id="state" class="state hidden"></div>
       <div id="coverHint" class="cover-hint desktop-only hidden"></div>
+      <div id="ropeHint" class="cover-hint rope-hint desktop-only hidden"></div>
       <button id="ropeHud" data-act="grapple" class="act grapple rope-hud desktop-only dim" type="button" aria-label="Grappling hook: fire it where the crosshair is; again: let go" title="Grappling hook"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3v5"/><path d="M17 8c-2.4 0-3.4-1.4-3.4-3"/><path d="M17 8c2.4 0 3.4-1.4 3.4-3"/><path d="M17 8c0 2-1 3-3 4.5S8 15 6.5 21"/><circle cx="17" cy="3" r="0.6" fill="currentColor"/></svg><kbd data-key="grapple">L</kbd></button>
       <div id="actions" class="touch-only">
-        <button data-act="fire" class="act fire" aria-label="Fire"><img class="ico-svg fire-img" src="/icons/fire.png" alt="" draggable="false" /></button>
-        <button data-act="fireL" class="act fire fire-l" aria-label="Aim and fire"><svg class="scope-tag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/><circle cx="12" cy="12" r="1.6" class="dot"/></svg><img class="ico-svg fire-img" src="/icons/fire.png" alt="" draggable="false" /></button>
+        <button data-act="fire" class="act fire" aria-label="Fire"><img class="ico-svg fire-img" src="/icons/fire.png" alt="" draggable="false" /><img class="ico-svg nade-img" src="/hud/grenade.png" alt="" draggable="false" /></button>
+        <button data-act="fireL" class="act fire fire-l" aria-label="Aim and fire"><img class="ico-svg nade-img" src="/hud/grenade.png" alt="" draggable="false" /><svg class="scope-tag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/><circle cx="12" cy="12" r="1.6" class="dot"/></svg><img class="ico-svg fire-img" src="/icons/fire.png" alt="" draggable="false" /></button>
         <button data-act="aim" class="act aim" aria-label="Aim"><img class="ico-svg icon-img aim-img" src="/icons/aim.png" alt="" draggable="false" /></button>
         <button data-act="jump" class="act jump" aria-label="Jump"><img class="ico-svg icon-img" src="/icons/jump.png" alt="" draggable="false" /></button>
         <button data-act="dodge" class="act dodge" aria-label="Roll: tap to roll the way the stick points"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.6 10.4a6.6 6.6 0 1 1-2-4.7"/><path d="M17.2 2.6l-.5 3.3 3.3.4"/><circle cx="12.2" cy="8.6" r="1.6" fill="currentColor" stroke="none"/><path d="M10.6 10.6c-.9 1.6-.6 3.5.9 4.4 1.4.9 3.2.5 4-.9"/><path d="M15.5 14.1l-2.6-1.3"/></svg></button>
@@ -84,7 +85,6 @@
         <button class="slot gun" data-slot="1" data-gun="" data-rar="common" aria-label="Weapon slot 2"><span class="key">2</span><b class="optic"></b><svg class="art art-tommy" viewBox="0 0 64 24" aria-hidden="true"><path d="M3 10.5h6.5l1.6-2.2h25.5l1.3-1.8h3.2l.6 1.8h9.8v1.6h-3v2.4l-7.2.4-1.2 1.7H34l-1.4 3.9c-.3.8-1.1 1.3-2 1.3h-2.4l1.4-5.2h-3.4l-.9 2.4h-4.5l.4-2.4h-3.6l-3.2 3.2c-.6.6-1.5.8-2.3.6L3.6 17.6c-.8-.2-1.3-1-1.1-1.8z"/><path d="M41.5 12.6h4.6v8.9c0 .7-.6 1.2-1.3 1.2h-2.1c-.7 0-1.2-.5-1.2-1.2z" class="mag"/><path d="M49.5 9.3h11.8v1.9H49.5z"/></svg><svg class="art art-pistol" viewBox="0 0 64 24" aria-hidden="true"><path d="M17 6.2h27.5c.9 0 1.6.7 1.6 1.6v1.8h2.1v2.2h-2.1v.6c0 .8-.6 1.4-1.4 1.4H30.4l-1 1.9h-3l.4 1.3c.3 1.1-.1 2.3-1.1 2.9l-3.3 2.1c-.7.4-1.6.3-2.1-.4L16.9 18c-.6-.8-.6-1.8-.1-2.6l2-3.1-2.3-.9c-.6-.2-.9-.8-.9-1.4V7.8c0-.9.6-1.6 1.4-1.6z"/><path d="M26.6 15.5c.6 1.6 2.1 2.6 3.8 2.4" class="guard"/></svg><svg class="art art-sniper" viewBox="0 0 64 24" aria-hidden="true"><path d="M2 12.6l11-1.4 6-.6h14v1.6h29v1.6H33v1.6h-7l-2.4 2.2H20l-2.2 4h-3.4l1.6-4.4-13 1.6c-.6 0-1-.4-1-1z"/><path d="M19 6.4h15v3h-15z" class="mag"/><path d="M17 6h3v4h-3zM33 5.6h4v4.4h-4z"/></svg><b class="n" data-ammo="1">0</b><svg class="jfuel" viewBox="0 0 53 37" preserveAspectRatio="none" aria-hidden="true"><path class="track" d="M26.5 1.25H46.25A5.5 5.5 0 0 1 51.75 6.75V30.25A5.5 5.5 0 0 1 46.25 35.75H6.75A5.5 5.5 0 0 1 1.25 30.25V6.75A5.5 5.5 0 0 1 6.75 1.25Z" pathLength="100" vector-effect="non-scaling-stroke"/><path class="fuel" d="M26.5 1.25H46.25A5.5 5.5 0 0 1 51.75 6.75V30.25A5.5 5.5 0 0 1 46.25 35.75H6.75A5.5 5.5 0 0 1 1.25 30.25V6.75A5.5 5.5 0 0 1 6.75 1.25Z" pathLength="100" vector-effect="non-scaling-stroke"/></svg></button>
         <button class="slot nade" data-slot="grenade" data-rar="uncommon" aria-label="Grenades"><img class="art" src="/icons/grenade.png" alt="" draggable="false" /><b class="n" data-gcount>4</b></button>
         <button class="slot med" data-slot="heal" data-rar="common" aria-label="Med inject"><span class="key desktop-only">H</span><svg class="art" viewBox="0 0 32 24" aria-hidden="true"><rect x="8.6" y="1.6" width="6.4" height="9" rx="1.6" class="vial" transform="rotate(-28 11.8 6.1)"/><rect x="21" y="10" width="5.6" height="5" rx="1" class="vial"/><path d="M26.6 12.5h4.4" class="handle"/><rect x="3.5" y="8.8" width="18" height="7.4" rx="3.7" class="box"/><path d="M7.5 16.2v5.6h5.6v-5.6" class="handle"/><path d="M15.4 10.6v4M13.4 12.6h4" class="cross" style="stroke-width:1.7"/></svg><b class="n" data-bcount>5</b><i class="fill"></i></button>
-        <button class="slot shield gone-hide" data-slot="shield" data-rar="epic" aria-label="Arc Shield"><span class="key desktop-only">K</span><svg class="art" viewBox="0 0 24 24" aria-hidden="true"><path class="hx" d="M12 2.5 20 7v10l-8 4.5L4 17V7z"/><path class="hx2" d="M12 7.5l3.5 2v4l-3.5 2-3.5-2v-4z"/></svg><b class="n" data-scount>8</b><i class="fill"></i></button>
       </div>
       <div id="vitals" class="vitals">
         <div class="v-row">
@@ -222,11 +222,10 @@
           <button data-shake="on">On<small>The view shakes a little on hard hits, landings and the rope biting</small></button>
           <button data-shake="off">Off<small>A steady view</small></button>
         </div>
-        <div class="label">Auto cover</div>
+        <div class="label">Rope: letting go</div>
         <div class="seg">
-          <button data-autocover="off">Off<small>Only the Cover button</small></button>
-          <button data-autocover="assist">Assist<small>Run straight at a wall to take cover; shot at, the cover that shields you is marked</small></button>
-          <button data-autocover="full">Full<small>Also runs to that cover by itself when you're shot at and standing still</small></button>
+          <button data-roperelease="hold">Hold<small>Hold the rope button to swing, let go of it to let go (a quick tap swings and lets go by itself)</small></button>
+          <button data-roperelease="auto">Auto<small>It lets go by itself at the best moment; press again to let go sooner</small></button>
         </div>
         <div class="touch-only">
           <div class="label">Vibration</div>

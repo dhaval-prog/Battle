@@ -10,7 +10,7 @@
 //  - spring bones (player/springBones.js): the hair (made here: the models' hair is part of the head) and worn
 //    armour's front swing and settle with the body's moves
 import * as THREE from 'three';
-import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8 } from '../world/newGuns.js';
+import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8, SCOPE_COLOUR } from '../world/newGuns.js';
 import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
 import { dressUp } from './look.js';
@@ -81,12 +81,18 @@ export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
 export const ROPE_CLIP = { jump: 0.75, leap: 0.35, back: 1.05, hang: 1.3, front: 1.8, span: 0.6, ease: 8, lean: 0.5, fast: 0.6, slow: 0.55, rel: 2.0, relRate: 1.2, relLen: 0.38 };
 // On the grappling rope (_ropePose): the legs swing ahead `lead` rad per m/s the body goes forward and back `lag`
 // rad per m/s² it speeds up that way, at most `most`; the knees bent `knee` rad hanging, `tuck` more through the
-// bottom of a fast swing; the chest's breath (rad); the hands this far down the rope from the grip (right, left),
+// bottom of a fast swing (the legs trailing out `trail` rad per m/s across the body, at most `trailMost`); the chest's breath (rad); the hands this far down the rope from the grip (right, left),
 // closed `fist` (0..1); the lower hand's shift of grip takes `regrip` s.
-export const ROPE_POSE = { lead: 0.07, lag: 0.025, most: 0.55, knee: 0.22, tuck: 0.55, breath: 0.025, right: -0.05, left: 0.14, fist: 0.9, regrip: 0.45 };
+export const ROPE_POSE = { trail: 0.045, trailMost: 0.32, lead: 0.07, lag: 0.025, most: 0.55, knee: 0.22, tuck: 0.55, breath: 0.025, right: -0.05, left: 0.14, fist: 0.9, regrip: 0.45 };
 // Planted feet kept where they were put down (_footIK): a foot planted past `plant` with the body going slower
 // than `speed` (m/s) stays where it landed while the clip's foot slides (a blend, a stop, a turn on the spot),
 // until it lifts (under `lift`) or the clip's foot is `slip` m away; `on`/`off`: how fast it holds and lets go.
+// The stride centred (_footIK): going faster than `from` m/s (fully by `from` + `full`), each foot's average place
+// along the way it goes (over `avg` s) is moved to the two feet's average, at most `most` m.
+// Facing straight (_straight): in these clips, on its feet and not aiming, the shoulders' average turn off the body's
+// way (over `avg` s) is twisted back out, at most `most` rad, eased in and out at `ease` /s.
+export const STRAIGHT = { clips: /^(idle|walk_|run_)/, avg: 0.8, most: 0.7, ease: 5 };
+export const STRIDE_EVEN = { from: 1, full: 1.5, avg: 0.6, most: 0.15 };
 export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12 };
 // The body's own momentum (_momentum): a spring that leans the chest into speeding up and back on stopping,
 // sideways on a quick change of way, overshooting a little; the head steadied against it.
@@ -195,7 +201,7 @@ const LAND = { depth: 1.7, max: 0.17, moving: 0.45, heavy: 0.7, deeper: 0.6 }; /
 // `slideBack`° back, the front leg out ahead (`legOut` m) and the back knee down under the body (`kneeBack` m behind).
 // The back hitting high cover: a spring (`hitK`, `hitDamp`) that rocks the spine `hitBack`° back into the wall and
 // drops the hips `hitDrop` m, and the free hand slapped flat on it for `slap` s. At the wall, still and hands free:
-// one hand put on it (`palm`: up the wall, m; `palmOut`: along it), or on a low wall's top; eased in at `plantRate`.
+// one hand put on it (`palm`: up the wall, m; `palmOut`: along it) (high cover only); eased in at `plantRate`.
 const COVER_POSE = { drop: 0.2, lean: 22, slideDrop: 0.1, slideBack: 24, legOut: 0.62, kneeBack: 0.28, hitK: 160, hitDamp: 11, hitBack: 9, hitDrop: 0.05, slap: 0.45, palm: 1.25, palmOut: 0.34, plantRate: 6 };
 const _cv = { a: new THREE.Vector3(), h: new THREE.Vector3(), side: new THREE.Vector3(), f: new THREE.Vector3(), r: new THREE.Vector3(), up: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3() };
 const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, tuckFwd: 0.14, reach: 0.06, reachBack: 0.03, landAt: 1.2, landBend: 0.16, landFwd: 0.08 };
@@ -260,7 +266,7 @@ const RAIL = new THREE.Vector3(0, 0.113, 0.112);
 const SIGHT_EYE = { up: 0.046, back: 0.25 };
 const IRON_EYE = new THREE.Vector3(0, 0.15, -0.12);
 // The 4x scope: its size (share of the 16 cm model) and how far its mount sinks into the rail (m).
-const SCOPE4X = { scale: 0.72, sink: 0.003 };
+const SCOPE4X = { scale: 1, sink: 0.003 }; // (full size: about 16 cm, easy to see on the gun)
 // Guns are never worn on the back: a gun not in the hands is put away (hidden). Putting one away,
 // it travels from the hands back over the right shoulder and is gone once it gets there; taking one
 // out, it comes from there into the hands. BACK_SLOT: where that is (grip, in the upper spine's
@@ -326,9 +332,7 @@ const _upQ = new THREE.Quaternion(), _hipsLegs = new THREE.Quaternion();
 // (aiming), idle / walk / run (held ready, not aiming: in step with the legs' clip), fire (one blob), rapid (shot after shot), charged (a charged shot) and reload (the tank pulled
 // off, taken to the hip and locked back in). Each also moves the gun's own parts (the tank, the trigger, the
 // dials), and the gun sits in the hand where the clips hold it (hold).
-// The Love Shotgun has its own (public/models/shotgun-anims.glb, tools/pack-shotgun-anims.mjs: the pack's Sentinel
-// holding it): aim (shouldered, for every state that isn't a shot or a reload), fire (the kick) and reload (broken
-// open, two shells in, snapped shut). They play as the slime gun's do, by the same kinds (CLIP_SETS.shotgun).
+// (The pump shotgun has none: it is held like a rifle, the butt in the shoulder and the left hand on its pump.)
 const CLIP_SETS = {}; // gun -> { clips (by the slime_* kinds), hold, fire: { rate, rapidGap, rapidHold } }
 function readClips(gltf, holdName, names) {
   const hold = gltf.scene.getObjectByName(holdName);
@@ -342,9 +346,6 @@ function readClips(gltf, holdName, names) {
 }
 export function setSlimeClips(gltf) {
   CLIP_SETS.pistol = { ...readClips(gltf, 'slime_hold'), fire: { rate: 1.6, rapidGap: 0.45, rapidHold: 0.35 } };
-}
-export function setShotgunClips(gltf) {
-  CLIP_SETS.shotgun = { ...readClips(gltf, 'sg_hold', { sg_aim: 'slime_aim', sg_fire: 'slime_fire', sg_reload: 'slime_reload' }), fire: { rate: 1.15, rapidGap: 0, rapidHold: 0 } };
 }
 const SLIME_KINDS = ['slime_idle', 'slime_walk', 'slime_run', 'slime_aim', 'slime_fire', 'slime_rapid', 'slime_charged', 'slime_reload'];
 const SLIME_OFF = /^(rope_hang|rope_swing|hang_push|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
@@ -1025,6 +1026,7 @@ export class Character {
       for (const [n, share] of SPINE_SHARE) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(this._turnAxis(this.bones[n]), back * share));
       this.model.updateMatrixWorld(true);
     }
+    if (!lite) this._straight(dt); // (after the aim: straight ahead unless aiming or shooting)
     // ...and the head looks the way you are going (not while aiming or shooting): turned the rest of
     // the way from wherever the aim left it, by the neck and the head.
     this._headTravel = damp(this._headTravel ?? 0, this.headTravelTarget ?? 0, 8, dt);
@@ -1552,6 +1554,22 @@ export class Character {
         const along = (o.f.x - root.x) * ux + (o.f.z - root.z) * uz; // (from the body's point on the ground, not the hips: they sway along it, side-stepping)
         o.tg.x += ux * along * (F.k - 1) * F.w; o.tg.z += uz * along * (F.k - 1) * F.w;
       }
+    }
+    // - the stride centred: a clip whose body is a little twisted (the run's) has one foot reach further ahead and
+    //   the other trail further behind, so that leg looks to drag; each foot's average place along the way it goes
+    //   (over STRIDE_EVEN.avg s) is brought to the two feet's average
+    {
+      const E = STRIDE_EVEN, on = fit && sp > E.from ? Math.min(1, (sp - E.from) / E.full) : 0;
+      if (sp > 0.3) {
+        const ux = v.x / sp, uz = v.z / sp, a = 1 - Math.exp(-dt / E.avg);
+        for (const o of feet) { o.along = (o.f.x - root.x) * ux + (o.f.z - root.z) * uz; o.avg = (o.avg ?? o.along) + (o.along - (o.avg ?? o.along)) * a; }
+        const mid = (feet[0].avg + feet[1].avg) / 2;
+        F.even = damp(F.even ?? 0, on, 6, dt);
+        if (F.even > 0.01) {
+          for (const o of feet) { const d = THREE.MathUtils.clamp(mid - o.avg, -E.most, E.most) * F.even * F.w; o.tg.x += ux * d; o.tg.z += uz * d; }
+          moved = true;
+        }
+      } else { F.even = 0; for (const o of feet) o.avg = undefined; }
     }
     // - the feet kept a foot's width apart sideways (the left on the left), so the legs don't brush or cross
     {
@@ -2146,7 +2164,7 @@ export class Character {
   // forward at about 45° and a little out from the body, instead of swinging wherever the throw takes the
   // hand. Turning it about its grip keeps the grip in the palm.
   _carryLeft(dt) {
-    const want = this.rifleHand === 'left' && this.rifle.parent === this.handL ? 1 : 0;
+    const want = this.rifleHand === 'left' && this.rifle.parent === this.handL && !this.ropeShoot ? 1 : 0;
     this._carryW = damp(this._carryW ?? 0, want, 8, dt);
     if (!want || this._carryW < 0.01) return;
     const ry = this.root.rotation.y;
@@ -2182,7 +2200,7 @@ export class Character {
     if (CLIP_SETS[this.rifle?.userData.gun]) this._slimeShot();
   }
 
-  // ---- a gun's own clips (CLIP_SETS: the slime gun's, the Love Shotgun's) ----
+  // ---- a gun's own clips (CLIP_SETS: the slime gun's) ----
   // Where the gun sits in the right hand now: its usual place, eased to where the slime gun's clips hold it.
   _homeNow() {
     const w = this._slimeW ?? 0, h = this._rifleHome, SET = this._slime?.set;
@@ -2445,6 +2463,14 @@ export class Character {
       // The lenses: dark, see-through glass.
       if (/lens_0|box006/i.test(o.name)) { o.material = o.material.clone(); Object.assign(o.material, { transparent: true, opacity: 0.45, depthWrite: false }); o.castShadow = false; }
     });
+    // A purple 4x ring round its tube, near the eyepiece, as the loot's colour.
+    s.updateMatrixWorld(true);
+    const bx = new THREE.Box3().setFromObject(s), ring = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 28), new THREE.MeshPhysicalMaterial({ color: SCOPE_COLOUR[4], roughness: 0.35, clearcoat: 0.6, emissive: SCOPE_COLOUR[4], emissiveIntensity: 0.25 }));
+    const rr = 0.0235; // (just over the tube)
+    ring.scale.set(rr, 0.022, rr); ring.rotation.x = Math.PI / 2;
+    ring.position.set(0, this._scope4xEye.y - 0.006, bx.max.z - (bx.max.z - bx.min.z) * 0.12);
+    ring.name = 'ring4';
+    ring.updateMatrix(); ring.applyMatrix4(s.matrixWorld.clone().invert()); s.add(ring); // (from the gun's frame into the scope's)
     this.rifle.add(s);
     this.scope4x = s;
     s.visible = false;
@@ -2915,6 +2941,18 @@ export class Character {
     this._hol = { t: 0, on, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
     return true;
   }
+  // Off the back straight into the left hand (shooting one-handed on the grappling rope: controller _ropeShoot):
+  // held as the right hand holds it, mirrored; the hand turned onto the aim (_ropePose).
+  gunToLeft() {
+    if (this.rifleHand !== 'holster' || this.rifleGone || !this.handL) return;
+    this._hol = null;
+    const h = this._rifleHome;
+    this.handL.add(this.rifle);
+    this.rifle.position.set(-h.pos.x, h.pos.y, h.pos.z);
+    this.rifle.quaternion.set(h.quat.x, -h.quat.y, -h.quat.z, h.quat.w);
+    this.rifle.scale.setScalar(1 / this.handL.getWorldScale(new THREE.Vector3()).x);
+    this.rifleHand = 'left';
+  }
   // Straight into the hands, no animation (a grenade or a reload needs them now).
   drawNow() {
     if (this.rifleHand !== 'holster' || this.rifleGone) return;
@@ -3186,6 +3224,10 @@ export class Character {
       else if (L) rotateWorld(L, _q1.setFromAxisAngle(right, -st.knee * 0.45 * k * lw));
       if (K) { K.updateMatrixWorld(true); rotateWorld(K, _q1.setFromAxisAngle(right, st.knee * k * lw)); }
     }
+    // The legs trailing out to the side of a curve (the way it's going across the body's front, under the clip too):
+    // swung round it, the hips carried out behind the turn.
+    st.trail = damp(st.trail ?? 0, THREE.MathUtils.clamp(-v.dot(right) * P.trail, -P.trailMost, P.trailMost), 5, dt);
+    if (Math.abs(st.trail) > 1e-3) for (const L of [B.LeftUpLeg, B.RightUpLeg]) if (L) rotateWorld(L, _q1.setFromAxisAngle(fwd, st.trail * w));
     // The chest: breathing (a slow rise and fall in the spine), more after a fast swing; leaning back a little
     // into the rope as it's pulled through the bottom.
     const breath = Math.sin(st.t * 2.1) * P.breath * (1 - 0.5 * fast);
@@ -3220,12 +3262,35 @@ export class Character {
     // The hands round the rope: one over the other, the elbows out and a little back, the shoulders carrying the
     // weight (bent more the more it pulls: the swing through the bottom).
     const down = c.u, pull = smooth(0, 6, speed);
+    const shoot = smooth(0, 1, c.shoot ?? 0) * w;
     for (const [sd, A, F, H, s, side] of [[1, B.RightArm, B.RightForeArm, B.RightHand, P.right, 'Right'], [-1, B.LeftArm, B.LeftForeArm, B.LeftHand, P.left - shift, 'Left']]) {
+      // (the left hand off the rope with the gun, out along the aim: _ropeAim)
+      if (sd < 0 && shoot > 0.99) { this._ropeAim(A, F, H, shoot); continue; }
       const t = _cl.t.copy(G).addScaledVector(down, s + 0.04 * pull).addScaledVector(fwd, -0.04).addScaledVector(right, sd * 0.03);
       const pole = _cl.pole.copy(right).multiplyScalar(sd).addScaledVector(fwd, -0.35).addScaledVector(down, 0.3).normalize();
       this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       this._curlHand(side, side === 'Left' && st.regrip > 0 ? 0.45 : P.fist, w);
+      if (sd < 0 && shoot > 0.01) { this.model.updateMatrixWorld(true); this._ropeAim(A, F, H, shoot); }
     }
+  }
+  // The left arm out along the aim with the gun (on the rope, shooting: c.shoot), the barrel turned onto it, the
+  // head looking down it.
+  _ropeAim(A, F, Hd, w) {
+    if (!A || !F || !Hd || !this.aimDir) return;
+    const sh = A.getWorldPosition(_cl.sh), el = F.getWorldPosition(_cl.a), hd = Hd.getWorldPosition(_cl.n);
+    const len = sh.distanceTo(el) + el.distanceTo(hd);
+    const at = _cl.t.copy(sh).addScaledVector(this.aimDir, len * HANG_SHOOT.reach);
+    at.y -= HANG_SHOOT.drop;
+    const pole = _cl.pole.set(0, -1, 0).addScaledVector(this.aimDir, -0.3).normalize();
+    this._armIK(A, F, Hd, at, pole, w, CLIMB_REACH, CLIMB_FOLD);
+    this.model.updateMatrixWorld(true);
+    if (this.muzzle && this.rifleHand === 'left') {
+      const h0 = Hd.getWorldPosition(_cl.a), mz = this.muzzle.getWorldPosition(_cl.f), bar = mz.sub(h0).normalize();
+      if (bar.lengthSq() > 0.5) rotateWorld(Hd, _q1.setFromUnitVectors(bar, this.aimDir).slerp(_q2.identity(), 1 - w));
+      this.model.updateMatrixWorld(true);
+    }
+    this._curlHand('Left', 0.8, w);
+    this._lookHead(this.aimDir, w * 0.8);
   }
 
   // The rest of the rope's body language, outside the swing itself: the head to the anchor throwing it (ropeLook:
@@ -3630,7 +3695,9 @@ export class Character {
     // A hand on the wall: put there standing still at it with the hands free, or slapped on it by the hit.
     const W = this.coverWall;
     this._slapT = Math.max(0, (this._slapT ?? 0) - dt);
-    const want = W && ((W.still && W.free) || (this._slapT > 0 && W.high && W.free)) ? 1 : 0;
+    // (high cover only: crouched at a low wall, the hand up on its top raised the arm over the shoulder; it hangs
+    // down beside the body like the other one)
+    const want = W && W.high && ((W.still && W.free) || (this._slapT > 0 && W.free)) ? 1 : 0;
     this._plantW = damp(this._plantW ?? 0, want, this._slapT > 0 ? 30 : P.plantRate, dt);
     if (W) this._plantLast = W;
     const L = this._plantLast;
@@ -3648,6 +3715,27 @@ export class Character {
     this._glanceW = damp(this._glanceW ?? 0, this.glanceDir ? 1 : 0, 6, dt);
     if (this.glanceDir) (this._glanceAt ??= new THREE.Vector3()).copy(this.glanceDir);
     if (this._glanceW > 0.02 && this._glanceAt && this.bones.Head) { this.model.updateMatrixWorld(true); this._lookHead(this._glanceAt, 0.75 * this._glanceW); }
+  }
+  // Facing straight (STRAIGHT): the standing idle and the walk hold the shoulders turned ~27° to the right of the
+  // way the body faces and goes, the run doesn't, so the body swung round each time it went from one to the other.
+  // On its feet and not aiming or shooting (the aim layer blades them for the gun then), the shoulders' turn off the body's way (averaged over `avg` s, so the stride's own
+  // swing stays) is twisted back out along the spine: chest and head straight ahead, standing, walking or running.
+  _straight(dt) {
+    const B = this.bones, S = STRAIGHT, n = this.currentName ?? '';
+    const on = (this._bodyFree ?? 0) > 0.5 && S.clips.test(n) && !this.trigger && !this.prone && !this.rollPose && !this.climbPose && !this.coverWall;
+    this._strW = damp(this._strW ?? 0, on ? 1 : 0, S.ease, dt);
+    if (!B.LeftArm || !B.RightArm) return;
+    const ry = this.root.rotation.y, a = B.LeftArm.getWorldPosition(_v1), b = B.RightArm.getWorldPosition(_v2);
+    const dx = a.x - b.x, dz = a.z - b.z, lx = dx * Math.cos(ry) - dz * Math.sin(ry), lz = dx * Math.sin(ry) + dz * Math.cos(ry);
+    const twist = Math.atan2(-lz, lx);
+    this._strAvg = this._strAvg === undefined ? twist : this._strAvg + (twist - this._strAvg) * (1 - Math.exp(-dt / S.avg));
+    const back = THREE.MathUtils.clamp(-this._strAvg, -S.most, S.most) * this._strW;
+    if (Math.abs(back) < 1e-3) return;
+    for (const [nm, share] of SPINE_SHARE) if (B[nm]) rotateWorld(B[nm], _q1.setFromAxisAngle(this._turnAxis(B[nm]), back * share));
+    // (the head had already looked where it looks: the neck turned back as much, so it still does)
+    const nk = B.Neck ?? B.Head;
+    if (nk) rotateWorld(nk, _q1.setFromAxisAngle(UP, -back));
+    this.model.updateMatrixWorld(true);
   }
   _updateLand() {
     const B = this.bones, hips = B.Hips;

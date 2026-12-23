@@ -1,17 +1,19 @@
-// Which of the cartoon hit and gunfire touches are on (each can be switched on its own: __game.fxStyle in the
+// Which hit and gunfire touches are on (set for a realistic look: the cartoon ones are off) (each can be switched on its own: __game.fxStyle in the
 // console, or the screenshots that compare them).
 export const HIT_STYLE = {
-  flash: true, // the body flashes white for a moment when hit (warm yellow for a head shot)
-  flinch: true, // it squashes and leans away from the shot, then springs back
+  flash: false, // the body flashes white for a moment when hit (warm yellow for a head shot)
+  flinch: true, // it jolts back from the shot and recovers
+  squash: false, // (and squashes as it does: cartoon)
   spark: false, // a spray of spikes out of the far side, the way the bullet went (in place of the star and ring)
   words: false, // a "POW!" / "BAM!" / "ZAP!" bubble on each hit
   healthBar: false, // a bar over its head after a hit; what the hit took drains away a moment later
-  numbers: true, // the damage, popping up and arcing away
-  kill: true, // a kill: the body pops in a cloud with dizzy stars, and the game freezes for a split second
-  marker: true, // the hit X at the crosshair: bolder, yellow with a ring for a head shot, red and bigger for a kill
-  boom: true, // the explosion picture plays where the bullet went in: a flash, a puff of fire, smoke (in place of the glow)
-  glow: true, // a burst of light where the bullet went in: white core, blue ring opening out
-  arc: true, // a blue arc sweeping over the head on every hit (gold for a head shot, red for a kill)
+  numbers: false, // the damage, popping up and arcing away
+  kill: false, // a kill: the body pops in a cloud with dizzy stars, and the game freezes for a split second
+  marker: true, // the hit X at the crosshair (a head shot and a kill marked too)
+  toonMarker: false, // (drawn bold and cartoon: yellow with a ring for a head shot, red and bigger for a kill)
+  boom: false, // the explosion picture plays where the bullet went in: a flash, a puff of fire, smoke (in place of the glow)
+  glow: false, // a burst of light where the bullet went in: white core, blue ring opening out
+  arc: false, // a blue arc sweeping over the head on every hit (gold for a head shot, red for a kill)
 };
 export const GUN_STYLE = {
   lightSmoke: false, // one small puff per shot, drifting back past you instead of hanging between you and the target

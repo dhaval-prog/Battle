@@ -12,7 +12,7 @@
 /* the old pieces it replaces */
 body.hudpro #vitals, body.hudpro #teamHud, body.hudpro #matchHud { display: none !important; }
 body.hudpro:not(.touch) #ammoHud, body.hudpro:not(.touch) #inv { display: none !important; }
-body.hudpro:not(.touch) #coords { top: 214px; left: auto; right: 22px; transform: none; }
+body.hudpro:not(.touch) #coords { top: 22px; left: auto; right: 22px; transform: none; } /* (where the minimap was) */
 body.hudpro.touch #coords { display: none; }
 
 /* minimap */
@@ -35,9 +35,8 @@ body.hudpro.touch #coords { display: none; }
 #hudPro .top .side svg.out { opacity: .35; }
 #hudPro .top .em { height: 60px; }
 
-/* you: portrait, name, health number and one solid bar (the part just lost shows white, then drains) */
+/* you: name, health number (the portrait is gone) and one solid bar (the part just lost shows white, then drains) */
 .hp-me { position: fixed; left: 22px; bottom: 18px; display: flex; align-items: stretch; }
-.hp-me .fp { width: 76px; height: auto; filter: drop-shadow(0 3px 6px rgba(0,0,0,.45)); }
 .hp-me .card { margin: 0 0 2px 8px; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
 .hp-me .name { font-weight: 800; font-size: 18px; line-height: 18px; letter-spacing: .03em; }
 .hp-me .hpnum { font-weight: 900; font-size: 34px; line-height: 32px; color: #ffd23a; }
@@ -67,14 +66,6 @@ body.hudpro.touch #coords { display: none; }
 #hudPro .ab .k { font: 900 15px/20px 'HudSaira', sans-serif; min-width: 26px; padding: 0 6px; text-align: center; border: 2px solid #fff; transform: skewX(-10deg); background: rgba(16,23,42,.35); }
 #hudPro .ab .bar { width: 92px; height: 8px; transform: skewX(-10deg); background: rgba(16,23,42,.45); box-shadow: 0 0 0 1.5px rgba(255,255,255,.8); }
 #hudPro .ab .bar i { display: block; height: 100%; background: #fff; }
-#hudPro .ab.shield { display: none; }
-#hudPro .ab.shield.has { display: flex; }
-#hudPro .ab.shield .tile { position: relative; background: linear-gradient(180deg, rgba(20,48,96,.82), rgba(10,20,44,.86)); }
-#hudPro .ab.shield .ic { width: 50px; height: 44px; margin-top: -8px; }
-#hudPro .ab.shield .sec { position: absolute; right: 8px; bottom: 3px; transform: skewX(10deg); font: 900 14px/1 'HudSaira', sans-serif; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
-#hudPro .ab.shield .bar { width: 76px; height: 6px; }
-#hudPro .ab.shield .bar i { background: #6cc4ff; box-shadow: 0 0 6px #4aa8ff; }
-#hudPro .ab.shield.on .tile { box-shadow: 0 0 0 2px #8fd0ff, 0 0 0 4px rgba(16,23,42,.5), 0 0 18px rgba(80,170,255,.8); animation: hpShield 1.2s ease-in-out infinite; }
 @keyframes hpShield { 50% { box-shadow: 0 0 0 2px #e6f6ff, 0 0 0 4px rgba(16,23,42,.5), 0 0 26px rgba(80,170,255,1); } }
 
 /* Phones: no bottom-right block (the buttons are there); the minimap and your health are placed by the button
@@ -86,7 +77,6 @@ body.touch .hp-map { width: 104px; height: 104px; }
 body.touch .hp-map .disc { border-width: 3px; box-shadow: 0 0 0 2px #10172a, 0 4px 10px rgba(0,0,0,.3); }
 body.touch .hp-map .me { border-left-width: 6px; border-right-width: 6px; border-bottom-width: 13px; }
 body.touch .hp-map .n { width: 18px; height: 18px; margin: -9px; font-size: 12px; line-height: 15px; }
-body.touch .hp-me .fp { width: 46px; }
 body.touch .hp-me .card { margin: 0 0 1px 6px; gap: 2px; }
 body.touch .hp-me .name { font-size: 12px; line-height: 12px; }
 body.touch .hp-me .hpnum { font-size: 22px; line-height: 20px; }
@@ -110,5 +100,4 @@ body.hudpro.touch #inv .slot .n { font: 900 13px/1 'HudSaira', sans-serif; right
 #hudPro .ammo .gun .opt { position: absolute; right: 2px; top: -6px; font: 900 15px/1 'Saira Condensed', system-ui, sans-serif; padding: 2px 6px 1px; border-radius: 4px; color: #10172a; background: #2ec4b6; transform: skewX(-12deg); }
 #hudPro .ammo .gun .opt[data-m="4"] { background: #c08bff; }
 #hudPro .ammo .gun .opt[data-m="8"] { background: #ffc93a; }
-#hudPro .ab.shield.weak .bar i { background: #ff6a5a; box-shadow: 0 0 6px #ff4a3a; animation: hpShWeak .25s steps(2) infinite; }
 @keyframes hpShWeak { 50% { opacity: .35; } }

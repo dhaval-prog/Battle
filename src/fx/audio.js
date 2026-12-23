@@ -86,13 +86,15 @@ function buildGraph() {
   buffers.sniper = [0, 1].map((i) => make(2.6, (d, sr) => sniperShot(d, sr, i)));
   buffers.boltUp = make(0.3, (d, sr) => metal(d, sr, [[0, 0.7, 2200], [0.05, 0.35, 0, 0.1], [0.16, 0.9, 1700]], 120));
   buffers.boltDown = make(0.25, (d, sr) => metal(d, sr, [[0, 0.4, 0, 0.07], [0.08, 1, 2500], [0.1, 0.6, 1300]], 110));
-  // The Love Shotgun: a big double-barrel boom with a bright cartoon chime on top; its reload: the barrels
-  // breaking open, the shells popping out, a shell pushed in, the barrels snapped shut.
-  buffers.shotgun = [0, 1].map((i) => make(1.6, (d, sr) => loveShot(d, sr, i)));
+  // The pump shotgun: a big 12-gauge boom; its reload: shells pushed into the tube, the pump racked (rackBack, rackFwd).
+  buffers.shotgun = [0, 1].map((i) => make(1.6, (d, sr) => shotgunShot(d, sr, i)));
   buffers.breakOpen = make(0.25, (d, sr) => metal(d, sr, [[0, 0.8, 1900], [0.04, 0.5, 2700]], 110));
   buffers.shellPop = make(0.3, (d, sr) => { metal(d, sr, [[0, 0.5, 3200]], 60); zap(d, sr, 0, 0.12, 900, 2200, 0.25); });
   buffers.shellIn = make(0.2, (d, sr) => metal(d, sr, [[0, 0.3, 0, 0.05], [0.05, 0.9, 2100]], 120));
   buffers.snapShut = make(0.3, (d, sr) => metal(d, sr, [[0, 1, 1500], [0.012, 0.8, 2800]], 160));
+  // The sticky grenade: its LED's sharp electronic beep, and the wet slap of it sticking.
+  buffers.beep = make(0.09, (d, sr) => { for (let i = 0; i < d.length; i++) { const t = i / sr, e = Math.min(1, t / 0.003) * Math.min(1, (0.09 - t) / 0.01); d[i] = (Math.sign(Math.sin(2 * Math.PI * 2900 * t)) * 0.25 + Math.sin(2 * Math.PI * 2900 * t) * 0.35) * e; } });
+  buffers.stickSlap = make(0.22, (d, sr) => { let lp = 0; for (let i = 0; i < d.length; i++) { const t = i / sr; lp += (noise() - lp) * 0.18; d[i] = lp * Math.exp(-t / 0.03) * 2.2 + Math.sin(2 * Math.PI * 140 * t) * Math.exp(-t / 0.04) * 0.6; } });
   buffers.shellTap = [0, 1, 2].map((i) => make(0.12, (d, sr) => shellTap(d, sr, i)));
   buffers.glass = [0, 1, 2].map((i) => make(1.4, (d, sr) => glassBreak(d, sr, i)));
   buffers.winch = make(1.1, winch);
@@ -129,6 +131,8 @@ function buildGraph() {
   // (a hard clank and the rope snapping taut), and the rope creaking under the weight through the bottom of a swing.
   buffers.ropeThrow = make(0.45, (d, sr) => { hiss(d, sr, 0, 0.18, 0.55, 2600); hiss(d, sr, 0.08, 0.32, 0.35, 1400); });
   buffers.ropeBite = make(0.4, (d, sr) => { metal(d, sr, [[0, 1, 2100], [0.012, 0.7, 3300], [0.05, 0.5, 0, 0.06]], 160); hiss(d, sr, 0.01, 0.12, 0.25, 700); });
+  // (the air rushing past through the bottom of a fast swing: a swell of low wind)
+  buffers.ropeWhoosh = make(0.7, (d, sr) => { hiss(d, sr, 0, 0.65, 0.5, 900); hiss(d, sr, 0.1, 0.45, 0.25, 2200); for (let i = 0; i < d.length; i++) d[i] *= Math.sin(Math.PI * Math.min(1, i / sr / 0.7)); });
   buffers.ropeCreak = make(0.5, (d, sr) => { for (let i = 0; i < d.length; i++) { const u = i / sr; d[i] += Math.sin(2 * Math.PI * (140 + 40 * Math.sin(u * 23)) * u) * 0.18 * Math.sin(Math.PI * Math.min(1, u / 0.5)) * (0.6 + 0.4 * Math.sin(u * 180)); } });
   // A med inject going in: the spring's click, then the medicine hissing in.
   buffers.inject = make(0.6, inject);
@@ -363,10 +367,9 @@ function sniperShot(d, sr, variant) {
     d[i] = softClip(crack + boom + sub + tail, 1.7);
   }
 }
-// The Love Shotgun: a deep, wide boom (two barrels' worth) and a rising sparkle of bells on top (it shoots love).
-function loveShot(d, sr, variant) {
+// The pump shotgun: a 12 gauge's deep, wide boom with a hard crack on its front and a long rolling tail.
+function shotgunShot(d, sr, variant) {
   let lp = 0, lp2 = 0, rum = 0;
-  const bells = [1568, 1976, 2349, 3136].map((f) => f * (1 + variant * 0.06));
   for (let i = 0; i < d.length; i++) {
     const t = i / sr, n = noise();
     const cut = 250 + 5000 * Math.exp(-t / 0.02);
@@ -375,9 +378,8 @@ function loveShot(d, sr, variant) {
     const sub = Math.sin(2 * Math.PI * (60 - variant * 6) * t) * Math.exp(-t / 0.14) * 0.9;
     rum += (n - rum) * 0.01;
     const tail = rum * Math.exp(-t / 0.6) * 1.4;
-    let chime = 0;
-    bells.forEach((f, k) => { const dt = t - 0.03 - k * 0.045; if (dt > 0) chime += Math.sin(2 * Math.PI * f * dt) * Math.exp(-dt / 0.18) * 0.16; });
-    d[i] = softClip(boom + sub + tail + chime, 1.5);
+    let tl = tail; for (const [et, a] of [[0.25, 0.5], [0.55, 0.3], [0.95, 0.15]]) { const dt = t - et; if (dt > 0) tl += rum * Math.exp(-dt / 0.14) * a * 2.5; } // (echoes off the hills)
+    d[i] = softClip(boom + sub + tl, 1.5);
   }
 }
 // A spent plastic shell landing: a hollow, dull tap with a short low ring (no brass tink).
