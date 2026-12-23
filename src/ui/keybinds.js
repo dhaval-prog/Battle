@@ -29,6 +29,7 @@ export const ACTIONS = [
   { id: 'quickNade', name: 'Quick throw grenade', group: 'Fight', keys: ['Digit4'] },
   { id: 'nadeSwitch', name: 'Sticky / Smoke grenade', group: 'Fight', keys: ['KeyB'] },
   { id: 'sight', name: 'Red dot / 4x scope', group: 'Fight', keys: ['KeyV'] },
+  { id: 'melee', name: 'Melee strike (again quickly: finisher)', group: 'Fight', keys: ['KeyM'] },
   { id: 'pickup', name: 'Pick up / use', group: 'Fight', keys: ['KeyF'] },
   { id: 'heal', name: 'Med inject', group: 'Fight', keys: ['KeyH'] },
   { id: 'shoulder', name: 'Switch shoulder', group: 'View', keys: ['KeyT'] },

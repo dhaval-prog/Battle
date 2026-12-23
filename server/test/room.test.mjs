@@ -333,3 +333,31 @@ test('room + map: there is no grappling rope: a rope sent along changes nothing 
   assert.ok(back);
   assert.equal(r.snapshot().pl[0].length, 18);
 });
+
+test('room: melee lands within reach, not through a wall, not too often; from behind it is a takedown', async () => {
+  const { MELEE } = await import('../../src/player/melee.js');
+  const r = mroom(), a = r.join().player, b = r.join().player;
+  // B faces +z (f 0); A in front of it (at +z), 1.2 m away: a hit.
+  mput(r, a.id, 0, 0, 1.2); mput(r, b.id, 0, 0, 0); b.f = 0;
+  let out = r.receive(a.id, { t: 'melee', kind: 'punch', fin: false, hit: b.id });
+  assert.equal(out.all.find((m) => m.t === 'melee').kind, 'punch');
+  assert.equal(b.hp, 100 - MELEE.damage.punch);
+  assert.equal(out.all.find((m) => m.t === 'hit').why, 'melee');
+  // Again at once: too soon.
+  r.receive(a.id, { t: 'melee', kind: 'punch', hit: b.id });
+  assert.equal(b.hp, 100 - MELEE.damage.punch);
+  // Out of reach.
+  r.tick(600); mput(r, a.id, 0, 0, 5);
+  r.receive(a.id, { t: 'melee', kind: 'butt', hit: b.id });
+  assert.equal(b.hp, 100 - MELEE.damage.punch);
+  // Through the wall at z = -10: nothing.
+  r.tick(600); mput(r, a.id, 0, 0, -10.8); mput(r, b.id, 0, 0, -9.4);
+  r.receive(a.id, { t: 'melee', kind: 'butt', hit: b.id });
+  assert.equal(b.hp, 100 - MELEE.damage.punch);
+  // From behind (B faces +z, A at -z): a takedown, whatever health is left.
+  r.tick(600); mput(r, a.id, 0, 0, -1.2); mput(r, b.id, 0, 0, 0); b.f = 0;
+  out = r.receive(a.id, { t: 'melee', kind: 'punch', hit: b.id });
+  assert.equal(b.hp, 0); assert.equal(b.alive, false);
+  assert.equal(out.all.find((m) => m.t === 'hit').fin, 2);
+  assert.ok(out.all.find((m) => m.t === 'kill' && m.why === 'melee'));
+});

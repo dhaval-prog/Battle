@@ -352,6 +352,28 @@ The scenery that's drawn many times (the forest's trees, ferns, rocks and fallen
 - **Kill confirm** (`grenadeConfirm`): your grenade's hits show the hit marker, bigger the more it caught, and each target's hit flash. A kill gets the kill freeze and crunch, and two or more at once call out DOUBLE KILL, TRIPLE KILL and so on.
 - **Throw**: a pin-pull click when you start, a whoosh and a grunt on release; the soldiers' throws whoosh too. A smoke canister bouncing clinks by how hard it hits (`grenades.onBounce`).
 
+### Melee
+
+Press **M** (Settings > Key bindings moves it) or the fist button on a phone. With a gun in your hands you strike with its stock; without one, you punch. Press again within 0.8 s for the finisher. The rules are in `src/player/melee.js` (`MELEE`), shared by the game and the server.
+
+- **Strike** (`startMelee` in `src/player/controller.js`; `_meleePose` and `_meleeArms` in `src/player/character.js`):
+  - Wind up, snap out, recover: 0.5 s, or a little longer for the finisher.
+  - The body twists and leans into it. A punch raises a guard and drives the fist straight out; the finisher uses the other hand. A rifle-butt strike thrusts the gun forward.
+  - You can't move or shoot during a strike. A press made while a strike is recovering is held and goes as soon as it can.
+- **Lunge and aim pull** (`meleeTarget`, `meleeDown` in `src/main.js`): someone within 3.2 m and near the crosshair, with nothing in between, is lunged at (up to 1.7 m), and your view is pulled onto them.
+- **Landing** (`meleeLand`, `meleeImpact`; `MELEE_FEEL`):
+  - Hit-stop, longer for a finisher or a takedown.
+  - The view jolts the way of the swing, and the screen widens and shakes.
+  - Sounds: a deep smack for a punch, a woody thunk for the stock, and a bone crack for a finisher or a kill (`swish`, `smack`, `boneCrack`, `knock` in `src/fx/audio.js`). The phone buzzes.
+- **Damage**: a punch does 34, the stock 50, the finisher 70. From behind it's a takedown: an instant kill, with a "TAKEDOWN" call-out. Whether it's from behind is decided when the strike starts.
+- **The one struck** (`meleeShove`, `meleeHitMe`):
+  - They're shoved away and staggered: they can't move, turn or shoot for 0.45 s (0.8 s after a finisher).
+  - A kill throws the body along the swing.
+  - The kill feed shows ✊.
+- **Misses**: a strike into a wall, a crate or glass gets that surface's sound and dust, and glass breaks. A strike at nothing dips the view and delays the next strike.
+- **Soldiers** (`BOT_MELEE` in `src/ai/enemy.js`; `botMeleeHit`): a soldier you get right up to strikes you, at 70% of the damage. Your strikes shove and stagger them.
+- **Online** (`_melee` in `server/src/room.js`): the server checks the reach (allowing for lag), the wall between the chests and the time since the last strike, and works out a takedown itself. Others see your strike's pose and hear the swish; the one you hit is shoved and staggered.
+
 ## Mac app (the whole web game)
 
 The Mac download is the web game itself (every map, gun, mode, the CPU soldiers and online play: the same build as the site) in a native window (`desktop/main.js`, Electron). The game's files are inside the app and served to its window from `app://game/`, so it plays offline except for online matches; links out open in the browser, the "Get the app" buttons are hidden in it (`IN_APP` in `src/net/config.js`), and invite links point at the website (`VITE_WEB_URL` at build time). Build it (on Linux or a Mac; needs curl, unzip and zip):

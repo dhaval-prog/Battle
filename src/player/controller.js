@@ -17,6 +17,7 @@ const GAP = { min: 0.35, max: 5, step: 0.2, into: 0.6, look: 0.35 };
 const _gpA = new THREE.Vector3(), _gpD = new THREE.Vector3(), _gpO = new THREE.Vector3();
 import { COVER_ANIM, COVER_PLAY, sided } from './coverAnim.js';
 import { TURN, pickTurn, turnAt } from './turnStep.js';
+import { meleeTimes } from './melee.js';
 
 
 // Moving forward at an angle (up to 45° either side), the legs and hips turn into the way you go
@@ -1218,6 +1219,7 @@ export class PlayerController {
     if (this._covSeq && !this.cover && (this.dead || this.sky || this.move || this.prone || !this.grounded || this.dodge)) this._covSeq = null;
     if (this.dead) {
       this.state = 'dead'; this.move = null;
+      if (this.melee) { this.melee = null; c.melee = null; }
       if (this.dodge) { this.dodge = null; c.rollPose = null; } // (killed mid-roll)
       // Killed at a run: it carries on a little as it falls, slowing, stopped by walls.
       if (this._deadV) {
@@ -1342,8 +1344,26 @@ export class PlayerController {
       if (!this._toss.released && t >= T.release) { this._toss.released = true; this.onGrenadeRelease?.(); }
     }
 
+    // A melee strike (startMelee): turned to it, lunging in at the snap, landing at hitAt (onMeleeHit), standing
+    // its ground otherwise.
+    if (this.melee) {
+      const M = this.melee, T = M.T, t0 = M.t;
+      M.t += dt;
+      if (M.face !== null) { const d = Math.atan2(Math.sin(M.face - this.facing), Math.cos(M.face - this.facing)); this.facing += d * Math.min(1, dt * 30); root.rotation.y = this.facing; }
+      const a = T.windup * 0.4, b = T.windup + T.strike;
+      if (M.dist > 0 && M.t > a && t0 < b) {
+        const span = Math.min(M.t, b) - Math.max(t0, a), k = M.dist * span / (b - a);
+        root.position.x += M.lx * k; root.position.z += M.lz * k;
+        this.solids?.push(root.position, false, true);
+      }
+      if (!M.hit && M.t >= T.hitAt) { M.hit = true; this.onMeleeHit?.(M); }
+      if (M.t >= T.dur || this.busy || !this.grounded) this.melee = null;
+    }
+    c.melee = this.melee ? { t: this.melee.t, T: this.melee.T, kind: this.melee.kind, fin: this.melee.fin } : null;
+
     // ---- movement ------------------------------------------------------------------
     let mx = inp.moveX, my = inp.moveY;
+    if (this.melee) { mx = 0; my = 0; }
     // Throwing on the run: keep running straight ahead until the throw is over.
     const runToss = this._toss?.clip === 'run_throw_grenade' && this.busy === 'run_throw_grenade';
     if (runToss) { mx = 0; my = 1; }
@@ -1532,7 +1552,7 @@ export class PlayerController {
     if (inp.fire && !this._prevFire && empty && armed && !this.busy && !this.reloading) this.dryFired = true; // (the trigger pulled on nothing: main.js clicks)
     this._prevFire = inp.fire;
     if (inp.fire && empty && armed && !this.reloading && !this.busy && !this.healing && this.vitals.canReload()) inp.reload = true;
-    const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint' && !(this.prone && moving) && !(this.cover && !this.cover.run && this.cover.popClear === false);
+    const shooting = inp.fire && armed && !empty && !this.busy && !this.melee && !this.reloading && !this.healing && gait !== 'sprint' && !(this.prone && moving) && !(this.cover && !this.cover.run && this.cover.popClear === false);
     if (shooting && this.fireTimer <= 0) {
       this.fireTimer = this.fireInterval ?? FIRE_INTERVAL;
       this._lastShot = 0;
@@ -2214,8 +2234,19 @@ export class PlayerController {
   }
 
   // Pull out a grenade (returns false if the player can't right now).
+  // A melee strike (player/melee.js): o { kind 'butt' | 'punch', fin (the finisher), lx, lz (the lunge's way,
+  // unit), dist (m), face (the way to turn, or null) }. Not lying down, rolling, climbing, busy or in the air.
+  startMelee(o) {
+    if (this.dead || this.sky || this.move || this.busy || this.reloading || this.healing || this.prone || this.dodge || !this.grounded) return false;
+    if (this.melee && this.melee.t < this.melee.T.dur - this.melee.T.recover * 0.5) return false; // (chained: from halfway through the recovery)
+    if (this.cover) this.leaveCover();
+    this._skid = null;
+    this.melee = { t: 0, T: meleeTimes(o.fin), kind: o.kind, fin: !!o.fin, lx: o.lx ?? 0, lz: o.lz ?? 0, dist: o.dist ?? 0, face: o.face ?? null, hit: false, target: o.target ?? null, behind: !!o.behind };
+    return true;
+  }
+
   startGrenade() {
-    if (!this.grounded || this.busy || this.reloading || this.healing || this.dead) return false;
+    if (!this.grounded || this.busy || this.melee || this.reloading || this.healing || this.dead) return false;
     // Lying down: thrown from the ground. Running (or sprinting) forwards: thrown on the run.
     const onRun = !this.prone && !this.crouched && this._moving && this._dir === 'forward' && (this._gait === 'run' || this._gait === 'sprint') && this.c.has('run_throw_grenade');
     const clip = this.prone && this.c.has('prone_throw_grenade') ? 'prone_throw_grenade' : onRun ? 'run_throw_grenade' : 'toss_grenade';

@@ -82,6 +82,13 @@ function buildGraph() {
   // Grenade handling: the pin pulled, the throw's whoosh, a smoke canister bouncing.
   buffers.pinPull = make(0.35, (d, sr) => { metal(d, sr, [[0, 0.5, 3600], [0.09, 0.9, 2700], [0.11, 0.5, 4800]], 0, 0.02); hiss(d, sr, 0.02, 0.07, 0.15, 3000); });
   buffers.whoosh = [0, 1].map((i) => make(0.5, (d, sr) => whoosh(d, sr, i)));
+  // Melee (player/melee.js): a fast swish of the swing; a punch landing (a deep smack and the cloth); the stock of
+  // the gun landing (a hard woody thunk); a finishing crack; a knock on wood, a thump into something soft.
+  buffers.swish = [0, 1, 2].map((i) => make(0.28, (d, sr) => swish(d, sr, i)));
+  buffers.punchHit = [0, 1, 2].map((i) => make(0.35, (d, sr) => smack(d, sr, i, false)));
+  buffers.buttHit = [0, 1, 2].map((i) => make(0.4, (d, sr) => smack(d, sr, i, true)));
+  buffers.boneCrack = [0, 1].map((i) => make(0.3, (d, sr) => boneCrack(d, sr, i)));
+  buffers.knockWood = [0, 1].map((i) => make(0.3, (d, sr) => knock(d, sr, i)));
   buffers.nadeBounce = [0, 1, 2].map((i) => make(0.35, (d, sr) => metal(d, sr, [[0, 1, 900 + i * 170], [0.008, 0.5, 2100 + i * 200]], 120 + i * 15, 0.06)));
   buffers.tink = [0, 1, 2, 3, 4].map((i) => make(0.25, (d, sr) => tink(d, sr, i)));
   buffers.hit = [0, 1, 2].map(() => make(0.15, impact));
@@ -276,6 +283,45 @@ function whoosh(d, sr, v) {
     const k = 0.08 + 0.25 * env + v * 0.03;
     a += (noise() - a) * k; b += (a - b) * k;
     d[i] = (a - b) * env * 2.2;
+  }
+}
+
+// A melee swing: air torn past quickly, a sharp rise and a fast fall, brighter than a throw.
+function swish(d, sr, v) {
+  let a = 0, b = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, u = t / 0.2, env = u < 1 ? Math.sin(Math.PI * u ** 0.7) ** 2 : 0;
+    const k = 0.15 + 0.5 * env + v * 0.04;
+    a += (noise() - a) * k; b += (a - b) * k;
+    d[i] = (a - b) * env * 2.6;
+  }
+}
+// A strike landing on a body: a deep low thump with a fast fall in pitch (the weight), a slap of noise (skin and
+// cloth), and a little body (lp noise). The stock of a gun: harder and woodier, a knock in the middle.
+function smack(d, sr, v, wood) {
+  let lp = 0;
+  const f0 = (wood ? 120 : 95) + v * 9;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, f = f0 * (0.55 + 0.45 * Math.exp(-t * 40));
+    lp += (noise() - lp) * 0.18;
+    d[i] = Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.07) * 1.3 + noise() * Math.exp(-t / 0.012) * (wood ? 0.6 : 0.9) + lp * Math.exp(-t / 0.05) * 1.6
+      + (wood ? Math.sin(2 * Math.PI * (640 + v * 40) * t) * Math.exp(-t / 0.02) * 0.6 : 0);
+  }
+}
+// A finisher: a dry crack (sharp noise bursts close together) over a short low thud.
+function boneCrack(d, sr, v) {
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    let c = 0;
+    for (const at of [0, 0.011 + v * 0.003, 0.024]) if (t >= at) c += noise() * Math.exp(-(t - at) / 0.004);
+    d[i] = c * 0.9 + Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t / 0.08) * 0.8;
+  }
+}
+// A hard knock on wood: a hollow tone and its partial, gone quickly.
+function knock(d, sr, v) {
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, f = 210 + v * 35;
+    d[i] = (Math.sin(2 * Math.PI * f * t) + 0.5 * Math.sin(2 * Math.PI * f * 2.7 * t)) * Math.exp(-t / 0.045) + noise() * Math.exp(-t / 0.006) * 0.7;
   }
 }
 

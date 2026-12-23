@@ -63,6 +63,9 @@ const COVER = {
 const BAG = { heal: 2, healHp: 42, reach: 1.5, box: 32, resupply: 20 }; // s an injection takes, hp it gives back; m to a box to loot it, m it looks for a box after landing / for more
 const PATH = { every: [2.5, 3.5], moved: 3, reach: 0.7 }; // s between new paths, m the goal moves before one, m at a point
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// Melee (player/melee.js): someone within `near` m, in front of it (within `cone` rad): it strikes, then not again
+// for `cool` s (give or take); o.onMeleeHit(enemy, strike) lands it.
+const BOT_MELEE = { near: 1.45, cone: 1.2, cool: 1.3 };
 const rand = (a, b) => a + Math.random() * (b - a);
 const _e = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _m = new THREE.Vector3();
 
@@ -93,6 +96,7 @@ export class Enemy {
     this.bag = { grenades: 0, bandages: 0 }; // what it has picked up (from loot boxes)
     this.armed = true; // (false from boarding the plane until it has picked up a gun)
     this.tac = null; // its part in its squad's plan (ai/tactics.js), or null (on its own)
+    this.ctl.onMeleeHit = (M) => this.o.onMeleeHit?.(this, M);
     this.ctl.onHealDone = () => { this.bag.bandages = Math.max(0, this.bag.bandages - 1); this.hp = Math.min(ENEMY_HP, this.hp + BAG.healHp); };
     // Its grenade throw: the controller's toss (as yours), the grenade into the right hand, let go at the top.
     this.ctl.onGrenadeStart = () => { this.c.handsBusy = true; if (!this.c.rifleGone) { this.c.drawNow?.(); this.c.rifleTo('left'); } };
@@ -151,6 +155,7 @@ export class Enemy {
     this.duckT = 0; // s ducked after a hit while peeking
     this.coverAgain = 0; // s before it looks for cover again
     this.hitT = 0; // s since it was last hit
+    this.staggerT = 0; this.meleeT = 0; // s left staggered by a strike (no moving or shooting); before its own next strike
     this.hitBy = null; this.following = false;
     this.armed = true;
     this.bag.grenades = 0; this.bag.bandages = 0;
@@ -312,6 +317,18 @@ export class Enemy {
     } else if (active && player.alive) { if (this.loot && this.armed) this.loot = null; this._think(dt, player); }
     // (done with cover, or off somewhere else: away from the wall, with the clip for it unless it's in a hurry)
     if (ctl.cover && !(this.cover && this.inCover) && !this.dead) ctl.leaveCover(!this.cover && !ctl.input.sprint);
+    // Struck: staggered (BOT_MELEE). Right on top of whoever it's after: a strike of its own.
+    this.meleeT -= dt;
+    if (this.staggerT > 0) { this.staggerT -= dt; this.yaw = ctl.facing; Object.assign(inp, { moveX: 0, moveY: 0, fire: false, sprint: false, jump: false }); } // (reeling: not turning either)
+    else if (active && !ctl.dead && !ctl.sky && player?.alive && player.pos && this.meleeT <= 0 && !ctl.melee) {
+      const dx = player.pos.x - p.x, dz = player.pos.z - p.z, d = Math.hypot(dx, dz), face = Math.atan2(dx, dz);
+      if (d < BOT_MELEE.near && d > 0.05 && Math.abs(player.pos.y - p.y) < 1.2 && Math.abs(wrap(face - ctl.facing)) < BOT_MELEE.cone
+        && ctl.startMelee({ kind: this.armed ? 'butt' : 'punch', fin: false, lx: dx / d, lz: dz / d, dist: Math.max(0, d - 1.05), face, target: player })) {
+        this.meleeT = BOT_MELEE.cool * (0.8 + Math.random() * 0.6);
+        inp.fire = false;
+        this.o.onMeleeStart?.(this);
+      }
+    }
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {
       ctl.shotFired = false;

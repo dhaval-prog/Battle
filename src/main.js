@@ -55,6 +55,7 @@ import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { createHudPro } from './ui/hudPro.js';
 import { Vitals, blastDamage, blastCover, MAX_HP, GUN_AMMO } from './player/vitals.js';
+import { MELEE, isBehind, meleeDamage } from './player/melee.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
@@ -1441,6 +1442,7 @@ function loadGame() {
   ctl.vitals = vitals;
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
   ctl.onHealCancel = () => hero.cancelInject();
+  ctl.onMeleeHit = meleeLand;
   const healGlow = document.getElementById('healGlow');
   hero.onInject = () => { // (the needle in: a click and a hiss, and a green glow round the screen)
     play('inject', { volume: 0.7, wet: 0.1, echo: 0.05 });
@@ -1545,6 +1547,8 @@ function loadGame() {
     throwGrenade: (e, mesh, vel, from) => { grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }); play('whoosh', { volume: 0.8, pos: from, camera, wet: 0.2, echo: 0.1 }); },
     friendsNear: (e, at, r) => [meCbIf(e.team), ...enemies.filter((o) => o.team === e.team && o !== e).map(botCb)].some((c) => c?.alive && Math.hypot(c.pos.x - at.x, c.pos.z - at.z) < r),
     onShot: enemyShot,
+    onMeleeHit: botMeleeHit,
+    onMeleeStart: (e) => play('swish', { volume: 0.7, rate: rand(0.95, 1.08), pos: e.root.position, camera, delay: 0.06 }),
     respawn: enemyDropIn,
     onDeath: (e) => teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500),
   }));
@@ -1931,6 +1935,7 @@ function keyAction(act) {
   if (act === 'inspect') inspectGun();
   if (act === 'swap') changeGun(); // the other gun
   if (act === 'pickup') pickUp();
+  if (act === 'melee') meleeDown();
   if (PEEK_KEYS[act] !== undefined) {
     const d = PEEK_KEYS[act];
     peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; // hold: lean while held; tap: on / off
@@ -2056,7 +2061,7 @@ function controlsCard(on, secs = 0) {
   const one = (id) => `<kbd>${keyLabel(id)}</kbd>`;
   const items = [
     [`${one('forward')}${one('left')}${one('back')}${one('right')}`, 'Move'], [one('sprint'), 'Sprint (hold)'], [one('walk'), 'Walk (hold)'], [one('jump'), 'Jump / fly'],
-    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'], [one('cover'), 'Cover'],
+    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'], [one('cover'), 'Cover'], [one('melee'), 'Melee (twice: finisher)'],
     ['<kbd>LMB</kbd>', 'Fire'], ['<kbd>RMB</kbd>', 'Aim'], [one('reload'), 'Reload'],
     [`${one('slot1')}${one('slot2')}<kbd>Wheel</kbd>`, 'Guns'], [one('grenade'), 'Grenade (hold)'], [one('quickNade'), 'Quick grenade'],
     [one('pickup'), 'Pick up'], [one('heal'), 'Med inject'], [`${one('peekL')}${one('peekR')}`, 'Peek'],
@@ -2197,6 +2202,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     // same finger to aim, let go to throw; let go on the X (or after only a short tap) to put it away.
     else if (act === 'grenade') { if (grenadeDown()) btn.classList.add('on'); }
     else if (act === 'heal') toggleHeal();
+    else if (act === 'melee') meleeDown();
     else if (act === 'peek') { pk = { x: t.clientX, done: false }; }
     else if (act === 'peekL' || act === 'peekR') { const d = act === 'peekL' ? -1 : 1; peek = settings.peekMode === 'hold' ? d : peek === d ? 0 : d; }
     else if (act === 'shoulder') switchShoulder();
@@ -2689,6 +2695,7 @@ const WHY = {
   grenade: 'Killed by your own grenade.',
   fall: 'You fell from too high.',
   bullet: 'You were shot.',
+  melee: 'Beaten down up close.',
   zone: 'Caught outside the safe zone.',
 };
 const _hitV = new THREE.Vector3();
@@ -2770,6 +2777,184 @@ function blastFeel(pos) {
   }
 }
 const _gfChest = new THREE.Vector3();
+
+// ---- melee (player/melee.js: the rules, the same on the server; the pose: character.js _meleePose) -----------
+// The melee key (or the fist button): a rifle-butt strike with a gun in the hands, a punch without; again soon
+// after, the finisher. Someone near the crosshair is lunged at and the view is pulled onto them; the strike lands
+// at the snap (ctl.onMeleeHit): a freeze (hit-stop), the view jolted the way of the swing, a smack, the one hit
+// shoved away and staggered (a finisher harder, and a kill throws the body); from behind, a takedown. Missing
+// the body: a wall, a crate, a pane of glass take it (their sound, dust, the glass breaks); missing everything:
+// the swing carries the view down a little and the next strike comes later. (MELEE_FEEL)
+const MELEE_FEEL = { stop: 0.08, stopFin: 0.11, stopBack: 0.15, jolt: 0.035, punch: 5, punchFin: 8, shake: 0.12, buzz: [30, 55],
+  miss: 0.035, missCool: 0.25, aimPull: 16, aimTime: 0.25, wall: 0.9, push: { hit: 1.8, fin: 2.6 }, me: { shake: 0.2, view: 0.06 } };
+let meleeReady = 0, meleeLast = -9, meleeCombo = 0, meleeAim = null, meleeClock = 0, meleeQueued = 0; // (s of game time; meleeQueued: when a press was buffered, or 0)
+const MELEE_BUFFER = 0.3; // s: a press this long before the next strike can go waits for it
+const _mlA = new THREE.Vector3(), _mlB = new THREE.Vector3(), _mlD = new THREE.Vector3();
+// Is the straight line between the two chests clear (walls, furniture: what stops a shot)?
+function meleeClear(a, b) {
+  _mlD.subVectors(b, a); const l = _mlD.length(); if (l < 1e-3) return true;
+  _mlD.divideScalar(l);
+  return solids.ray(a, _mlD, l, 'shot') >= l - 0.05;
+}
+const chestOf = (pos, low, out) => out.set(pos.x, pos.y + (low === 2 ? 0.3 : low === 1 ? 0.7 : 1.1), pos.z);
+// Whom a strike now goes for: the nearest within MELEE.lunge m and MELEE.cone of the aim (rather nearer the
+// crosshair), with nothing between. { who, d, dx, dz (unit, flat), bot } or null.
+function meleeTarget() {
+  const p = hero.root.position, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  chestOf(p, ctl.crouched ? 1 : 0, _mlA);
+  let best = null, bestS = Infinity;
+  const consider = (who, pos, low, bot) => {
+    const dx = pos.x - p.x, dz = pos.z - p.z, d = Math.hypot(dx, dz);
+    if (d > MELEE.lunge || d < 1e-3 || Math.abs(pos.y - p.y) > 1.4) return;
+    const ang = Math.abs(Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz));
+    if (ang > MELEE.cone || !meleeClear(_mlA, chestOf(pos, low, _mlB))) return;
+    const s = d + ang * 2.5;
+    if (s < bestS) { bestS = s; best = { who, d, dx: dx / d, dz: dz / d, bot }; }
+  };
+  for (const e of enemies) if (!e.dead && !e.ctl.sky && hurtsMate(e)) consider(e, e.root.position, e.ctl.prone ? 2 : e.ctl.crouched ? 1 : 0, true);
+  for (const r of remotes.values()) if (r.alive && r.state?.sky !== 1 && r.state?.sky !== 2) consider(r, r.root.position, r.state?.k ?? 0, false);
+  return best;
+}
+// The melee key or button.
+function meleeDown() {
+  if (!ctl || !hero || ctl.dead || ctl.sky || mode !== 'play' || stunT > 0 || paused) return false;
+  const now = meleeClock;
+  if (now < meleeReady) { if (meleeReady - now < MELEE_BUFFER && !meleeQueued) meleeQueued = now; return false; }
+  const T = meleeTarget();
+  const fin = meleeCombo === 1 && now - meleeLast < MELEE.combo;
+  const kind = hero.armed ? 'butt' : 'punch';
+  const lx = T ? T.dx : -Math.sin(yaw), lz = T ? T.dz : -Math.cos(yaw);
+  const dist = T ? Math.min(MELEE.lungeMax, Math.max(0, T.d - 1.05)) : 0.3; // (a small step in, even at nobody)
+  const tp = T?.who.root.position, behind = !!T && isBehind(T.who.ctl ? T.who.ctl.facing : T.who.root.rotation.y, tp.x, tp.z, hero.root.position.x, hero.root.position.z); // (decided as it starts)
+  if (!ctl.startMelee({ kind, fin, lx, lz, dist, face: Math.atan2(lx, lz), target: T?.who ?? null, behind })) { if (ctl.melee && !meleeQueued) meleeQueued = now; return false; }
+  meleeQueued = 0;
+  meleeLast = now; meleeCombo = fin ? 0 : 1;
+  meleeReady = now + MELEE.cool * (fin ? MELEE.finisherK : 1);
+  meleeAim = T ? { who: T.who, t: MELEE_FEEL.aimTime } : null;
+  play('swish', { volume: fin ? 0.95 : 0.75, rate: rand(0.95, 1.08) * (fin ? 0.85 : 1), delay: ctl.melee.T.windup * 0.7 });
+  play('huff', { volume: fin ? 0.5 : 0.3, rate: rand(1.05, 1.2), wet: 0.05, echo: 0 });
+  buzz(12);
+  return true;
+}
+// Each frame: the view drawn onto the one being struck, for a moment.
+function updateMelee(dt) {
+  meleeClock += dt;
+  if (meleeQueued && meleeClock - meleeQueued > 0.7) meleeQueued = 0; // (couldn't go: forgotten)
+  if (meleeQueued && meleeClock >= meleeReady && !ctl?.dead) meleeDown();
+  if (!meleeAim || !hero) return;
+  meleeAim.t -= dt;
+  const w = meleeAim.who, pos = w.root?.position;
+  if (meleeAim.t <= 0 || !pos || w.dead || w.alive === false) { meleeAim = null; return; }
+  const want = Math.atan2(-(pos.x - hero.root.position.x), -(pos.z - hero.root.position.z));
+  yaw += Math.atan2(Math.sin(want - yaw), Math.cos(want - yaw)) * Math.min(1, dt * MELEE_FEEL.aimPull);
+}
+// The strike reached full stretch (controller onMeleeHit): did it land?
+function meleeLand(M) {
+  const p = hero.root.position, w = M.target;
+  chestOf(p, ctl.crouched ? 1 : 0, _mlA);
+  let landed = false;
+  if (w && !w.dead && w.alive !== false) {
+    const pos = w.root.position, d = Math.hypot(pos.x - p.x, pos.z - p.z);
+    const low = w.ctl ? (w.ctl.prone ? 2 : w.ctl.crouched ? 1 : 0) : w.state?.k ?? 0;
+    landed = d <= MELEE.reach + 0.35 && Math.abs(pos.y - p.y) < 1.4 && meleeClear(_mlA, chestOf(pos, low, _mlB));
+  }
+  if (online) online.send({ t: 'melee', kind: M.kind, fin: M.fin, hit: landed && !w.ctl ? w.id : null });
+  if (landed) return meleeStrikeBody(M, w);
+  meleeCombo = 0;
+  // Into something: the wall, a crate, the glass ahead (within reach).
+  _mlD.set(Math.sin(ctl.facing), 0, Math.cos(ctl.facing));
+  const reach = MELEE_FEEL.wall, t = solids.ray(_mlA, _mlD, reach, 'shot');
+  for (const g of solids.panesHit) if (g.t <= reach) { solids.breakPane(g.pane, _glassAt.copy(_mlA).addScaledVector(_mlD, g.t), _mlD); }
+  if (t < reach) {
+    const at = _mlB.copy(_mlA).addScaledVector(_mlD, t), s = gunFx.surfaceAt(at, _mlD);
+    const kind = s?.kind ?? 'wall';
+    gunFx.impacts.hit(at, s?.normal ?? _mlD.clone().negate(), kind, _mlD, true);
+    play(kind === 'metal' ? 'hit_metal' : kind === 'wood' ? 'knockWood' : kind === 'fabric' ? 'hit_fabric' : 'hit_wall', { volume: 0.9, pos: at, camera, wet: 0.15 });
+    play(M.kind === 'butt' ? 'buttHit' : 'punchHit', { volume: 0.35, rate: 1.3 });
+    killStop = Math.max(killStop, 0.04); camShake(MELEE_FEEL.shake * 0.7); buzz(25);
+    return;
+  }
+  // Nothing: the swing carries on through (the view dips, the next strike later).
+  pitch = Math.min(0.9, pitch + MELEE_FEEL.miss); hitDebtP -= MELEE_FEEL.miss;
+  meleeReady += MELEE_FEEL.missCool;
+}
+// It landed on w (a soldier offline, or someone online: there the server says what it did, netMessage 'hit').
+function meleeStrikeBody(M, w) {
+  const p = hero.root.position, pos = w.root.position;
+  const dx = pos.x - p.x, dz = pos.z - p.z, l = Math.hypot(dx, dz) || 1;
+  const behind = M.behind;
+  let kill = false;
+  if (w.ctl && !online) {
+    const dmg = meleeDamage(M.kind, M.fin, behind), hpBefore = w.hp;
+    w.ctl._shotK = M.fin || behind ? MELEE_FEEL.push.fin : MELEE_FEEL.push.hit; // (a kill throws the body along the swing)
+    kill = w.damage(Math.min(dmg, hpBefore + 1), _mlA.clone(), meCb);
+    if (kill && w.cb) killed(meCb, w.cb, 'melee');
+    const at = chestOf(pos, 0, new THREE.Vector3());
+    hitFx.hit(w, { at, dir: at.clone().sub(_mlA).normalize(), head: false, amount: Math.min(dmg, hpBefore), hpBefore, kill, camera });
+    hitMark(1, { kill, heavy: true });
+    if (!kill) meleeShove(w, dx / l, dz / l, M.fin);
+    if (kill) killMoment(behind);
+  }
+  meleeImpact(M, behind || kill, behind, dx / l, dz / l);
+  if (behind) toast('TAKEDOWN', 1400);
+}
+// The one struck (a soldier): shoved away and staggered (MELEE.knock, MELEE.stagger).
+function meleeShove(e, nx, nz, fin) {
+  const v = fin ? MELEE.knock.finisher : MELEE.knock.hit;
+  e.ctl.blastShove?.(nx * v, nz * v, fin ? 0.4 : 0.25);
+  e.staggerT = Math.max(e.staggerT ?? 0, fin ? MELEE.stagger.finisher : MELEE.stagger.hit);
+  e.c.hitKick?.(hero.root.position, fin ? 3 : 2);
+}
+// What the striker feels as it lands: the freeze, the jolt the way of the swing, the smack (a crack for a
+// finisher, a kill or a takedown), the buzz.
+function meleeImpact(M, crack, back, nx, nz) {
+  play(M.kind === 'butt' ? 'buttHit' : 'punchHit', { volume: 1, rate: rand(0.93, 1.05) * (M.fin ? 0.9 : 1) });
+  if (crack || M.fin) play('boneCrack', { volume: crack ? 0.9 : 0.5, rate: rand(0.95, 1.05) });
+  killStop = Math.max(killStop, back ? MELEE_FEEL.stopBack : M.fin ? MELEE_FEEL.stopFin : MELEE_FEEL.stop);
+  const side = M.kind === 'butt' ? 0 : M.fin ? 1 : -1; // (a right hand swings the view left; the hook back right)
+  const dy = side * MELEE_FEEL.jolt, dp = MELEE_FEEL.jolt * (M.kind === 'butt' ? 0.8 : 0.35);
+  yaw += dy; hitDebtY += dy; pitch = Math.max(-0.6, pitch - dp); hitDebtP += dp;
+  fovPunch = Math.max(fovPunch, M.fin || back ? MELEE_FEEL.punchFin : MELEE_FEEL.punch);
+  camShake(MELEE_FEEL.shake * (M.fin ? 1.5 : 1));
+  buzz(M.fin || back ? MELEE_FEEL.buzz[1] : MELEE_FEEL.buzz[0]);
+}
+// You were struck (a soldier's strike, or someone's online): its smack, shoved away from `from` and staggered,
+// the view knocked.
+function meleeHitMe(from, fin, kind = fin ? 'butt' : 'punch') {
+  if (!ctl || ctl.dead || !from) return;
+  const p = hero.root.position, dx = p.x - from.x, dz = p.z - from.z, l = Math.hypot(dx, dz) || 1, v = fin ? MELEE.knock.finisher : MELEE.knock.hit;
+  play(kind === 'butt' ? 'buttHit' : 'punchHit', { volume: 0.9, rate: rand(0.9, 1) });
+  ctl.blastShove(dx / l * v, dz / l * v, fin ? 0.4 : 0.25);
+  stunT = Math.max(stunT, fin ? MELEE.stagger.finisher : MELEE.stagger.hit);
+  hero.hitKick(from, fin ? 3 : 2);
+  camShake(MELEE_FEEL.me.shake);
+  const k = MELEE_FEEL.me.view * (fin ? 1.5 : 1);
+  pitch = Math.max(-0.6, pitch - k); hitDebtP += k;
+}
+// A soldier's strike reached full stretch: on you, or on another soldier (a team match).
+function botMeleeHit(e, M) {
+  const w = M.target, p = e.root.position;
+  if (!w?.alive || e.dead) return;
+  chestOf(p, e.ctl.crouched ? 1 : 0, _mlA);
+  const pos = w.pos, low = w.prone ? 2 : w.crouched ? 1 : 0;
+  if (Math.hypot(pos.x - p.x, pos.z - p.z) > MELEE.reach + 0.2 || Math.abs(pos.y - p.y) > 1.4 || !meleeClear(_mlA, chestOf(pos, low, _mlB))) return;
+  const victim = w.bot ?? (w === meCb || w === enemyView ? null : undefined);
+  if (victim === undefined) return;
+  const facing = victim ? victim.ctl.facing : ctl.facing;
+  const dmg = meleeDamage(M.kind, false, isBehind(facing, pos.x, pos.z, p.x, p.z)) * BOT_MELEE_DMG;
+  if (victim) play(M.kind === 'butt' ? 'buttHit' : 'punchHit', { volume: 0.9, pos: _mlB, camera }); // (on you: meleeHitMe's)
+  if (!victim) {
+    const wasDead = ctl.dead;
+    hurt(dmg, { why: 'melee', from: _mlA.clone() });
+    if (!wasDead && ctl.dead && e.cb) killed(e.cb, meCb, 'melee');
+    else meleeHitMe(p, false, M.kind);
+  } else {
+    victim.ctl._shotK = MELEE_FEEL.push.hit;
+    if (victim.damage(dmg, _mlA.clone(), botCb(e))) killed(botCb(e), botCb(victim), 'melee');
+    else { const dx = pos.x - p.x, dz = pos.z - p.z, l = Math.hypot(dx, dz) || 1; meleeShove(victim, dx / l, dz / l, false); }
+  }
+}
+const BOT_MELEE_DMG = 0.7; // (the soldiers' strikes a little weaker than yours: from behind, still a takedown)
 // A live grenade near you (GREN_WARN): a marker at the edge of the view towards it, pulsing faster as its fuse
 // runs down (one for each, the nearest few). Yours too, once it's left your hand. Not the smoke grenades.
 const GREN_WARN = { near: 9, max: 3 };
@@ -3361,7 +3546,7 @@ function killed(by, who, how) {
   const name = (c) => (c === meCb ? 'YOU' : c.name);
   const col = (c) => (c === ZONE_CB ? '#6fc3ff' : team && TEAMS[c.team] ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : team ? '#e4e4e4' : '#ff6b5a');
   a.textContent = name(by); a.style.color = col(by);
-  if (how === 'grenade') m.textContent = '✸'; else m.innerHTML = FEED_GUN;
+  if (how === 'grenade') m.textContent = '✸'; else if (how === 'melee') m.textContent = '✊'; else m.innerHTML = FEED_GUN;
   m.className = 'how';
   b.textContent = name(who); b.style.color = col(who);
   row.append(a, m, b);
@@ -5063,18 +5248,24 @@ function netMessage(m) {
           const at = r.c.root.position.clone().setY(r.c.root.position.y + (m.head ? 1.65 : 1.15)), dir = at.clone().sub(camera.position).normalize();
           hitFx.hit(r, { at, dir, head: !!m.head, amount: m.dmg ?? 0, hpBefore: m.hp + (m.dmg ?? 0), kill: m.hp === 0, camera });
           if (m.hp === 0) killMoment(!!m.head);
+          if (m.why === 'melee') { // (your strike: as offline, the body shoved, a takedown called out)
+            r.c.hitKick?.(hero.root.position, m.fin ? 3 : 2);
+            if (m.fin === 2) toast('TAKEDOWN', 1400);
+            if (m.hp === 0 || m.fin) play('boneCrack', { volume: 0.8 });
+          }
         }
       }
       if (m.target === me) {
         const from = m.from ? new THREE.Vector3(...m.from) : null;
         const lose = Math.max(0, vitals.hp - m.hp);
-        if (lose > 0) hurt(lose, { why: m.why === 'grenade' ? 'grenade' : m.why === 'fall' ? 'fall' : 'bullet', from, head: m.head, server: true });
+        if (lose > 0) hurt(lose, { why: m.why === 'grenade' ? 'grenade' : m.why === 'fall' ? 'fall' : m.why === 'melee' ? 'melee' : 'bullet', from, head: m.head, server: true });
+        if (m.why === 'melee' && m.hp > 0) meleeHitMe(from, m.fin === 1); // (struck: shoved and staggered)
         if (lose > 0 && m.why === 'bullet' && remotes.get(m.by)?.lastGun === 'pistol') acidScreen();
         vitals.hp = m.hp;
       }
       break;
     case 'kill':
-      if (m.target !== me || m.by !== me) toast(m.by === null || m.by === m.target ? `${nameOf(m.target)} died` : `${nameOf(m.by)} shot ${nameOf(m.target)}${m.head ? ' (head)' : ''}`, 2500);
+      if (m.target !== me || m.by !== me) toast(m.by === null || m.by === m.target ? `${nameOf(m.target)} died` : `${nameOf(m.by)} ${m.why === 'melee' ? 'took down' : 'shot'} ${nameOf(m.target)}${m.head ? ' (head)' : ''}`, 2500);
       break;
     case 'shot': {
       const r = remotes.get(m.id);
@@ -5097,6 +5288,8 @@ function netMessage(m) {
       break;
     }
     case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); blastMarks.blast(at); break; }
+    // Someone struck (their pose and the swish; a hit it landed comes as 'hit').
+    case 'melee': { const r = remotes.get(m.id); if (!r?.c) break; r.c.strike(m.kind === 'butt' ? 'butt' : 'punch', !!m.fin); play('swish', { volume: 0.7, pos: r.root.position, camera, delay: 0.06 }); break; }
     // The forest hurt (by anyone's shot or grenade, yours too): each piece's health now, as the server keeps it.
     case 'tree': {
       const from = new THREE.Vector3(...m.from), at = m.at ? new THREE.Vector3(...m.at) : null, live = forestBreak && loadMarks.world;
@@ -5431,6 +5624,7 @@ function tick(dt, render = true) {
   }
   updateSuppress(dt);
   updateNadeWarn();
+  updateMelee(dt);
   if (hitFx.stop > 0) dt *= 0.05;
   else if (killStop > 0) { killStop -= dt; dt *= KILL_MOMENT.stopK; }
   else if (slowMo > 0) { slowMo -= dt; dt *= online ? 1 : KILL_MOMENT.slowK; }
@@ -5558,4 +5752,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };

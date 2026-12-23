@@ -31,6 +31,7 @@ import { flashLights } from '../fx/flashlights.js';
 import { PRONE_TOSS } from './prone.js';
 import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
 import { TURN_CLIPS, stripTurnYaw } from './turnStep.js';
+import { meleeTimes, meleeCurve } from './melee.js';
 import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from './action.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
@@ -48,6 +49,10 @@ export const GUN_KICK = { back: 0.075, up: 0.014, pitch: 0.17, twist: 0.035, rol
 const PEEK_ANGLE = 37 * Math.PI / 180; // sideways lean when peeking (at the chest and head)
 // How it's shared down the spine: more of it low, so a deep lean bends the whole back, not just the chest.
 const SPINE_SHARE = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
+// A melee strike's pose (_meleePose): the upper body's turn and lean (rad), a punch's and a rifle-butt strike's;
+// the gun thrust out (m, gun space: buttOut forward, buttUp up) and tipped (rad, buttTip: the stock leading).
+const MELEE_POSE = { twist: 0.75, lean: 0.22, buttTwist: 0.6, buttLean: 0.3, buttOut: 0.5, buttUp: 0.16, buttTip: 0.2 };
+const _mpF = new THREE.Vector3(), _mpR = new THREE.Vector3(), _mpU = new THREE.Vector3(), _mpA = new THREE.Vector3(), _mpB = new THREE.Vector3();
 
 // Feet on uneven ground (_footIK): each foot at most `up` m up or `down` m down from where the clip has it; the hips
 // down by at most `drop` m (to the lower foot); a foot tilted to the floor's slope by at most `tilt` rad; a foot this
@@ -1040,6 +1045,7 @@ export class Character {
       _v4.set(Math.sin(ry), 0, Math.cos(ry));
       for (const [n, share] of SPINE_SHARE) if (this.bones[n]) rotateWorld(this.bones[n], _q1.setFromAxisAngle(_v4, this.peek * PEEK_ANGLE * share));
     }
+    if (!lite) this._meleePose(dt);
     if (!lite) gunSway(this, this._act, dt, this.trigger ? 1 : 0); // (the gun lagging a turn, bouncing with the steps: before the left hand's grip)
     this._applyRecoil(dt);
     this._holdPistol(dt);
@@ -1052,6 +1058,7 @@ export class Character {
     this._showRifle();
     this._carryLeft(dt);
     if (!lite) this._posing(dt);
+    if (!lite) this._meleeArms();
     if (!lite) this._updateHair(dt);
     this.outfit?.update(dt, lite);
     this._updateClimb(dt);
@@ -1935,6 +1942,58 @@ export class Character {
   // The gun's own kick (GUN_KICK): back into the hand and up, with a little twist different every shot; the
   // buzz while shaking (vibrate 0..1); and its pose from weapons/gunAnim.js (gunPose: a reload's
   // tilt, an inspect, a draw).
+  // Seen striking (someone else's, online: remote.js) without a controller to time it: plays one through.
+  strike(kind, fin = false) { this._strikeOwn = { t: 0, T: meleeTimes(fin), kind, fin }; }
+  // A melee strike's pose (MELEE_POSE; its timing: the controller's c.melee, or strike()), on top of the clips:
+  // the upper body wound back then whipped round and over, the weight going in. A punch: the arm up in a guard,
+  // the fist driven straight out, the elbow locking (a finisher: the other arm, a hook the other way). A rifle-
+  // butt strike: the shoulders driving the gun forward and up, stock first, both hands on it.
+  _meleePose(dt) {
+    if (this._strikeOwn) { this._strikeOwn.t += dt; if (this._strikeOwn.t >= this._strikeOwn.T.dur) this._strikeOwn = null; }
+    const M = this.melee ?? this._strikeOwn;
+    this._meleeNow = null; this._meleePush = 0;
+    if (!M) return;
+    const T = M.T, f = meleeCurve(M.t, T), P = MELEE_POSE;
+    const e = Math.max(0, Math.min(1, M.t / 0.05, (T.dur - M.t) / (T.recover * 0.7))); // (in and out of it)
+    if (e <= 0) return;
+    const ry = this.root.rotation.y, B = this.bones, side = M.fin ? -1 : 1, butt = M.kind === 'butt';
+    const up = _v4.set(0, 1, 0), right = _mpR.set(-Math.cos(ry), 0, Math.sin(ry)); // (the body's own right)
+    // The upper body: turned (the striking shoulder back, then through) and over (leaning into it).
+    const twist = (butt ? P.buttTwist : P.twist) * f * side * e, lean = (butt ? P.buttLean : P.lean) * Math.max(0, f) * e;
+    for (const [n, share] of SPINE_SHARE) {
+      const b = B[n]; if (!b) continue;
+      rotateWorld(b, _q1.setFromAxisAngle(up, twist * share));
+      rotateWorld(b, _q1.setFromAxisAngle(right, -lean * share)); // (about the right: forward)
+    }
+    // (the gun: _applyRecoil thrusts it out; a punch's arms: _meleeArms, once the other layers are done)
+    if (butt) this._meleePush = Math.max(0, f) * e + Math.min(0, f) * e * 0.5;
+    else this._meleeNow = { f, e, side };
+  }
+  // A punch's arms (aimed in the world: _pointWorld): both up in a guard, fists by the chin, elbows down; the
+  // striking one driven straight out at shoulder height (drawn back first), the elbow locking.
+  _meleeArms() {
+    const N = this._meleeNow; if (!N) return;
+    const B = this.bones, ry = this.root.rotation.y, { f, e, side } = N;
+    const fw = _mpF.set(Math.sin(ry), 0, Math.cos(ry)), rt = _mpR.set(-Math.cos(ry), 0, Math.sin(ry));
+    this.model.updateMatrixWorld(true);
+    for (const s of ['Right', 'Left']) {
+      const arm = B[s + 'Arm'], fore = B[s + 'ForeArm'], hand = B[s + 'Hand'];
+      if (!arm || !fore || !hand) continue;
+      const inward = s === 'Right' ? -1 : 1, striking = (s === 'Right') === (side > 0);
+      const out = striking ? Math.max(0, f) : 0, back = striking ? Math.max(0, -f) / 0.35 : 0;
+      // The upper arm: down and forward in the guard (back a little more drawn back), out level when struck.
+      _mpA.set(0, 0, 0).addScaledVector(fw, 0.55 - 0.35 * back).addScaledVector(_mpU.set(0, 1, 0), -0.8).addScaledVector(rt, inward * 0.25);
+      _mpB.set(0, 0, 0).addScaledVector(fw, 1).addScaledVector(_mpU.set(0, 1, 0), 0.08).addScaledVector(rt, inward * 0.18);
+      _mpA.normalize().lerp(_mpB.normalize(), out).normalize();
+      this._pointWorld(arm, fore, _mpA, e);
+      // The forearm: up to the chin in the guard, in line with the upper arm when struck.
+      _mpA.set(0, 0, 0).addScaledVector(fw, 0.45).addScaledVector(_mpU.set(0, 1, 0), 0.85).addScaledVector(rt, inward * 0.35);
+      _mpA.normalize().lerp(_mpB, out).normalize();
+      this._pointWorld(fore, hand, _mpA, e);
+      this._curlHand?.(s, 1, e);
+    }
+  }
+
   _applyRecoil(dt) {
     if (!this._rifleHome || this.rifleHand !== 'right') return;
     this.recoil *= Math.exp(-GUN_KICK.settle * dt);
@@ -1945,9 +2004,12 @@ export class Character {
     const vib = this.vibrate ?? 0;
     if (vib > 0) { const t = performance.now() * 0.001; _v1.x += Math.sin(t * 97) * K.buzz * vib; _v1.y += Math.sin(t * 131 + 1) * K.buzz * vib; _v1.z += Math.sin(t * 83 + 2) * K.buzz * 0.6 * vib; }
     if (gp) _v1.add(gp.pos);
+    const mp = this._meleePush ?? 0; // (a rifle-butt strike: thrust out, the stock leading: _meleePose)
+    if (mp) { _v1.z += MELEE_POSE.buttOut * mp; _v1.y += MELEE_POSE.buttUp * mp; }
     this.rifle.position.copy(home.pos).addScaledVector(_v1.applyQuaternion(home.quat), s);
     this.rifle.quaternion.copy(home.quat).multiply(_q1.setFromEuler(_e1.set(-K.pitch * r + (vib > 0 ? Math.sin(performance.now() * 0.11) * 0.006 * vib : 0), K.twist * r * (this._kickSide ?? 0), K.roll * r * (this._kickSide ?? 0))));
     if (gp) this.rifle.quaternion.multiply(gp.rot);
+    if (mp) this.rifle.quaternion.multiply(_q1.setFromEuler(_e1.set(MELEE_POSE.buttTip * mp, 0, 0)));
     const gR = this._grips?.Right;
     if (gR?.sol?.seat && gR.gun === this.rifle) this.rifle.position.addScaledVector(gR.sol.seat, gR.w); // (seated in the hand: handGrip.js)
     this.rifle.updateMatrixWorld(true);
