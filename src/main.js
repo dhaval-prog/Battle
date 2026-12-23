@@ -22,7 +22,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createField } from './world/field.js';
 import { toonify, outlineShell, applyLook, rimLight } from './world/look.js';
-import { buildTvUnitDecor, buildTvPlanks } from './world/tvUnitDecor.js';
+import { buildTvUnitDecor, buildTvPlanks, tvUnitWood } from './world/tvUnitDecor.js';
 import { decorateRoom } from './world/decor.js';
 import { Footprints } from './fx/footprints.js';
 import { Flag } from './world/flag.js';
@@ -1205,7 +1205,7 @@ function loadWorld() {
       roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
       roomFurniture.push(...roomForest.boxes);
       // (the TV unit's boards break with the forest's pieces, and online the server keeps their health with them)
-      roomForest.breakables.push(...buildTvPlanks({ scene, solids, K: ROOM.scale }).items);
+      roomForest.breakables.push(...buildTvPlanks({ scene, solids, K: ROOM.scale, wood: tvUnitWood(scene) }).items);
       forestBreak = createForestBreak({
         root: roomForest.root, solids, items: roomForest.breakables, mats: roomForest.breakMats, leafMap: roomForest.leafMap,
         culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,

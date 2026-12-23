@@ -133,13 +133,14 @@ function glowTexture() {
   return new THREE.CanvasTexture(cv);
 }
 
-// The lower compartments' open fronts boarded up half way (buildTvPlanks): rows of light, thin pine boards across
+// The lower compartments' open fronts boarded up half way (buildTvPlanks): rows of light, thin boards (in the TV
+// unit's own wood: tvUnitWood) across
 // each one from its floor up (`up` of the way to the shelf), every board in short pieces of different lengths, the
 // joints staggered row to row. Each piece is solid and breaks on its own (world/forestBreak.js, kind 'plank': one
 // bullet knocks a piece out, a hole to see and shoot through; a grenade blows out what's near it), online too (the
 // server keeps their health with the forest's: server/src/forest.js). Sizes in game metres.
 export const TV_PLANKS = { up: 0.5, row: 0.3, gap: 0.025, thick: 0.07, len: [0.7, 1.15], joint: 0.008, inset: 0.05 };
-export function buildTvPlanks({ scene, solids, K }) {
+export function buildTvPlanks({ scene, solids, K, wood = null }) {
   const P = TV_PLANKS, F = TVB.front * K + P.inset + P.thick / 2;
   let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647); // (the same boards every time: the server's table)
   const pieces = [];
@@ -160,23 +161,56 @@ export function buildTvPlanks({ scene, solids, K }) {
       }
     }
   }
-  const geo = new THREE.BoxGeometry(1, 1, 1);
-  const mat = new THREE.MeshStandardMaterial({ map: pineTexture(), roughness: 0.82 });
-  const inst = new THREE.InstancedMesh(geo, mat, pieces.length);
-  inst.name = 'tv_planks'; inst.castShadow = true; inst.receiveShadow = true;
-  const proxies = new THREE.Group(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
-  const items = pieces.map((pc, i) => {
-    const pos = new THREE.Vector3(pc.x, pc.y, pc.z), sc = new THREE.Vector3(P.thick, pc.h, pc.len);
-    m4.compose(pos, q, sc); inst.setMatrixAt(i, m4);
-    inst.setColorAt(i, c.setHSL(0.085 + pc.tone * 0.02, 0.45 + pc.tone * 0.12, 0.6 + (pc.tone - 0.5) * 0.12));
-    const box = new THREE.Mesh(geo); box.position.copy(pos); box.scale.copy(sc); proxies.add(box);
-    return { kind: 'plank', hp: FOREST_RULES.hp.plank, pos, r: pc.len / 2, h: pc.h, meshes: [inst], idx: i, mat: m4.toArray(), box };
+  // The look: the TV unit's own wood (`wood`: its texture, its tint, its toon ramp, from the room: main.js), drawn at
+  // the same size on the boards as on the unit (TV_WOOD.perM texture repeats a metre), in a few copies each showing
+  // another stretch of the grain (so the pieces side by side aren't all the same); else plain pine.
+  const geo = new THREE.BoxGeometry(1, 1, 1), W = TV_WOOD, typLen = (P.len[0] + P.len[1]) / 2;
+  const mats = [];
+  for (let v = 0; v < W.copies; v++) {
+    if (wood?.map) {
+      const map = wood.map.clone();
+      map.repeat.set(typLen * W.perM, (TV_PLANKS.row - TV_PLANKS.gap) * W.perM); map.offset.set(v * 0.37, v * 0.29);
+      map.needsUpdate = true;
+      mats.push(new THREE.MeshToonMaterial({ name: 'tv_planks', map, color: wood.color.clone(), gradientMap: wood.gradientMap ?? null }));
+    } else mats.push(new THREE.MeshStandardMaterial({ map: pineTexture(), roughness: 0.82 }));
+  }
+  const counts = new Array(W.copies).fill(0);
+  pieces.forEach((pc, i) => { pc.v = i % W.copies; pc.idx = counts[pc.v]++; });
+  const insts = mats.map((m, v) => {
+    const inst = new THREE.InstancedMesh(geo, m, counts[v]);
+    inst.name = 'tv_planks'; inst.castShadow = true; inst.receiveShadow = true;
+    return inst;
   });
-  inst.instanceMatrix.needsUpdate = true; inst.instanceColor.needsUpdate = true;
-  scene.add(inst);
+  const proxies = new THREE.Group(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
+  const items = pieces.map((pc) => {
+    const pos = new THREE.Vector3(pc.x, pc.y, pc.z), sc = new THREE.Vector3(P.thick, pc.h, pc.len), inst = insts[pc.v];
+    m4.compose(pos, q, sc); inst.setMatrixAt(pc.idx, m4);
+    // (each board a shade lighter or darker, as cut from different boards)
+    const k = 1 + (pc.tone - 0.5) * W.vary;
+    inst.setColorAt(pc.idx, wood?.map ? c.setRGB(k, k * (1 - (pc.tone - 0.5) * 0.04), k * (1 - (pc.tone - 0.5) * 0.08)) : c.setHSL(0.085 + pc.tone * 0.02, 0.45 + pc.tone * 0.12, 0.6 + (pc.tone - 0.5) * 0.12));
+    const box = new THREE.Mesh(geo); box.position.copy(pos); box.scale.copy(sc); proxies.add(box);
+    return { kind: 'plank', hp: FOREST_RULES.hp.plank, pos, r: pc.len / 2, h: pc.h, meshes: [inst], idx: pc.idx, mat: m4.toArray(), box };
+  });
+  for (const inst of insts) { inst.instanceMatrix.needsUpdate = true; inst.instanceColor.needsUpdate = true; scene.add(inst); }
   solids.add(proxies); // (one go: every piece's faces, each its own range)
   for (const it of items) { const r = solids.ranges.get(it.box); it.faces = r ? [r] : []; delete it.box; }
-  return { mesh: inst, items };
+  return { meshes: insts, items };
+}
+// The boards in the TV unit's wood: its texture repeats this often a game metre (the unit's UVs: 10.5 a room
+// metre), `copies` copies of the grain, each board's shade varied by up to `vary`.
+export const TV_WOOD = { perM: 0.43, copies: 3, vary: 0.12 };
+// The TV unit's wood as the room has it (its side panels' material, after toonify): the texture, the toon ramp and
+// its tint, the baked vertex colour of its fronts on the lower storey (room-local: x under 2, y under 0.3).
+export function tvUnitWood(room) {
+  const o = room.getObjectByName('tv_unit_tv_unit_wood_side');
+  const m = o && [].concat(o.material)[0];
+  if (!m?.map) return null;
+  const P = o.geometry.attributes.position, C = o.geometry.attributes.color, sum = [0, 0, 0];
+  let n = 0;
+  if (C) for (let i = 0; i < C.count; i++) if (P.getX(i) < 2.0 && P.getY(i) < 0.3) { sum[0] += C.getX(i); sum[1] += C.getY(i); sum[2] += C.getZ(i); n++; }
+  const color = m.color.clone();
+  if (n) color.multiply(new THREE.Color(sum[0] / n, sum[1] / n, sum[2] / n));
+  return { map: m.map, color, gradientMap: m.gradientMap };
 }
 // Light, planed pine: pale, a fine grain along it.
 function pineTexture() {
