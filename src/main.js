@@ -31,7 +31,7 @@ import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
-import { Character, setSlimeClips, setShotgunClips } from './player/character.js';
+import { Character, setSlimeClips } from './player/character.js';
 import { PlayerController, LEDGE, HOOK_SCAN, ropeGoal } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
@@ -83,7 +83,7 @@ import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { GunFx, HIT_GLOW } from './weapons/gunfx.js';
 import { GunAnim } from './weapons/gunAnim.js';
-import { NEW_GUNS, scopeFits, setShotgunModel } from './world/newGuns.js';
+import { NEW_GUNS, scopeFits } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
 import { HitFx } from './fx/hits.js';
 import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
@@ -1305,11 +1305,6 @@ function loadGame() {
   loader.loadAsync('/models/cover.glb').then((g) => g.animations).catch(() => []),
   // The slime gun's own clips (tools/pack-slime-anims.mjs): aim, fire, rapid fire, charged shot, reload.
   loader.loadAsync('/models/slime-anims.glb').catch(() => null),
-  // The Love Shotgun (tools/pack-shotgun.mjs): each copy a clone of it (world/newGuns.js).
-  loader.loadAsync('/models/shotgun.glb').then((g) => setShotgunModel(g.scene.getObjectByName('shotgun'))).catch(() => setShotgunModel(null)),
-  gunFx.love.load(loader), // (and its bursts and pellets: fx/loveFx.js)
-  // How it's held, shot and reloaded (tools/pack-shotgun-anims.mjs: the pack's Sentinel clips, on every body).
-  loader.loadAsync('/models/shotgun-anims.glb').then(setShotgunClips).catch(() => null),
   ];
   let settled = 0;
   for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
@@ -2067,6 +2062,7 @@ const screenLook = fingerLook();
 const touch = createTouchControls(canvas, {
   onLook: screenLook.move,
   onLookStart: screenLook.start,
+  onTap: (x, y) => worldTap(x, y),
   enabled: () => mode === 'play',
 });
 // Action buttons. FIRE (either one) is held; AIM and PEEK toggle; GRENADE is
@@ -3670,6 +3666,7 @@ const SIGHTS = {
   // zoomed only a little, so the head and the shoulder are in view along with the sight.
   red: { zoom: 1, sway: 1, sens: 1, kind: 'red', back: 0.55, right: 0.15, up: 0.09 },
   '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 4x
+  '2x': { zoom: 2, sway: 1.25, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 2x (a loot box's)
   snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
   // The slime gun's glowing dot: aimed from behind the shoulder, not through a sight (third: the camera stays where
@@ -3679,8 +3676,8 @@ const SIGHTS = {
 let sniperZoom = 'snipe4';
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
-const GUN_SIGHT = { pistol: 'iron', shotgun: 'iron' }; // (the Love Shotgun's fat barrels: aimed over the shoulder, as the slime gun)
-const OPTIC_SIGHT = { tommy: { 4: '4x' } };
+const GUN_SIGHT = { pistol: 'iron', shotgun: 'iron' }; // (the shotgun: aimed over the shoulder down its bead, as the slime gun)
+const OPTIC_SIGHT = { tommy: { 2: '2x', 4: '4x' } };
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
   if (g === 'sniper') return mag === 8 ? sniperZoom : 'snipe4';
@@ -4269,7 +4266,7 @@ function updateRopePreview(dt, onRope) {
     ropePrev.line = mk(64, 0xffb066, 5); ropePrev.arc = mk(40, 0xffffff, 4); // (px: seen as far as it reaches, over the leaves)
   }
   const a = coverUi.anchor, show = !!a && !onRope && !ctl.grappleState && ads < 0.5;
-  updateHookMarks(dt, show && coverUi.anchor ? [coverUi.anchor] : null); // (one ring: where it goes)
+  updateHookMarks(dt, show && coverUi.anchor ? hookTapTargets() : null); // (one ring: where it goes; on a phone, up to 3 to tap)
   ropePrev.line.visible = show && gr.manual; ropePrev.arc.visible = show && gr.arcN > 1;
   if (show) {
     // (dots every 0.45 m from the chest to the anchor, drifting along it so the line seems to run out to it)
@@ -4311,6 +4308,42 @@ const coverUi = { t: 0, act: null, opts: [], optMarks: [], ropeText: '', rhint: 
 // nearest to it), else where the crosshair itself is (no further than the scan's longest), else the scan's best;
 // one ring, its swing drawn.
 const HOOK_AIM = { assist: 0.21 };
+// The rings drawn for the rope: the one it goes to; on a phone (no Rope button: tap a ring) the next two as well.
+function hookTapTargets() {
+  const a = coverUi.anchor; if (!a) return [];
+  if (!isTouch) return [a];
+  return [a, ...coverUi.targets.filter((t) => t !== a && t.at.distanceTo(a.at) > 1.5).slice(0, 2)];
+}
+// Phones: there is no Cover or Rope button. Tap what is drawn in the world: a rope ring fires the rope at it (and
+// the swing lets go by itself); the cover ghost takes that cover, a small ring in cover dashes to that one, and the
+// body in cover leaves it. Swinging, a tap anywhere else lets go. (touch.js onTap: a short touch that hardly moved.)
+const TAP_RING = { px: 54, part: 0.08 };
+const _tapV = new THREE.Vector3();
+function tapScreen(p, lift = 0) {
+  _tapV.set(p.x, p.y + lift, p.z).project(camera);
+  if (_tapV.z > 1 || _tapV.z < -1) return null;
+  return [(_tapV.x + 1) / 2 * innerWidth, (1 - _tapV.y) / 2 * innerHeight];
+}
+function worldTap(x, y) {
+  if (mode !== 'play' || paused || !ctl || ctl.dead || ctl.sky || !hero) return false;
+  let best = null, bd = Math.max(TAP_RING.px, Math.min(innerWidth, innerHeight) * TAP_RING.part);
+  const near = (kind, p, data, lifts = [0]) => { if (!p) return; for (const l of lifts) { const q = tapScreen(p, l); if (!q) continue; const d = Math.hypot(q[0] - x, q[1] - y); if (d < bd) { bd = d; best = { kind, data }; } } };
+  const onRope = ctl.move?.kind === 'rope';
+  if (!onRope && hookMarks.list.some((h) => h.m.visible)) for (const t of hookTapTargets()) near('hook', t.at, t);
+  if (coverFx.ghost?.visible && coverUi.ahead) near('cover', coverUi.ahead.spot, null, [0, 0.5, 1]);
+  if (coverFx.ghost2?.visible && coverUi.near) near('coverAt', coverUi.near.spot, coverUi.near, [0, 0.5, 1]);
+  if (ctl.cover) {
+    coverUi.optMarks.forEach((mk, i) => { if (mk.visible && coverUi.opts[i]) near('coverAt', coverUi.opts[i].spot, coverUi.opts[i], [0, 0.4]); });
+    near('leave', hero.root.position, null, [0.4, 0.9]);
+  }
+  if (!best) { if (onRope) { ctl.input.ropeHold = false; ctl.input.grapple = true; return true; } return false; }
+  buzz(12);
+  if (best.kind === 'hook') { ctl.input.ropeHold = false; ctl.input.grappleTarget = best.data; ctl.input.grappleAuto = true; ctl.input.grapple = true; }
+  else if (best.kind === 'cover') ctl.input.cover = true;
+  else if (best.kind === 'coverAt') ctl.coverTo(best.data, yaw + Math.PI);
+  else if (best.kind === 'leave') ctl.leaveCover(true);
+  return true;
+}
 function updateHookAim() {
   const ropeOut = ctl.rope?.busy && ctl.rope.state !== 'loose' && ctl.rope.state !== 'reel'; // (hanging or coming back: it can fire again)
   const can = !(ctl.dead || ctl.sky || ctl.move || ctl.grappleState || ropeOut || ctl.prone);
@@ -4690,11 +4723,11 @@ const GUNS = {
   // Bolt-action sniper rifle: one heavy round, a long white streak, the bolt worked between shots; dead accurate
   // through its 4x scope, wild from the hip.
   sniper: { interval: GUN.sniper.interval, climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
-  // The Love Shotgun: two barrels, a wide cone of nine pellets that only carries 26 m; colourful bursts at the
-  // muzzle and where the pellets land (gunfx.js loveBurst), the barrels break open to reload.
-  shotgun: { interval: GUN.shotgun.interval, climb: 3.2, kick: 2.2, sound: 'shotgun', rate: 1, volume: 1, low: 1, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.05, range: GUN.shotgun.range, shake: 0.02, punch: 2.5, buzz: 35, love: true },
+  // The pump shotgun: a 12 gauge, nine 00-buckshot pellets in a wide cone that only carries 26 m; a big flash and
+  // smoke at the muzzle, the pump racked after each shot, five shells in its tube.
+  shotgun: { interval: GUN.shotgun.interval, climb: 3.2, kick: 2.2, sound: 'shotgun', rate: 1, volume: 1, low: 1, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.05, range: GUN.shotgun.range, shake: 0.03, punch: 3, buzz: 40 },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Slime Gun', sniper: 'Sniper Rifle', shotgun: 'Love Shotgun' };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Slime Gun', sniper: 'Sniper Rifle', shotgun: 'Pump Shotgun' };
 // Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
 const afterShot = [];
 const after = (sec, fn) => afterShot.push([sec, fn]);
@@ -5528,4 +5561,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { gearSwap: (...a) => gearSwap(...a), get grUi() { return { coverUi, gr, hookMarks }; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };
+window.__game = { gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, get grUi() { return { coverUi, gr, hookMarks }; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline };

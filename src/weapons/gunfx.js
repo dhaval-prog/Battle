@@ -9,7 +9,6 @@ import { play } from '../fx/audio.js';
 import { Pops, TILE } from '../fx/pop.js';
 import { Impacts } from '../fx/impacts.js';
 import { GUN_STYLE, HIT_STYLE } from '../fx/style.js';
-import { LoveFx } from '../fx/loveFx.js';
 
 const MAX_CASINGS = 60;
 const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
@@ -78,9 +77,6 @@ export class GunFx {
   constructor(scene, effects) {
     this.scene = scene;
     this.fx = effects;
-    // The Love Shotgun's bursts and pellets (fx/loveFx.js; its file loaded with the guns: main.js).
-    this.love = new LoveFx(scene);
-    this._loveBodyT = -1;
 
     // Brass casings (one instanced mesh).
     const geo = new THREE.CylinderGeometry(CASING_R, CASING_R, CASING_L, 8);
@@ -160,11 +156,6 @@ export class GunFx {
       this.wisp = 0;
     }
     const start = muzzle.getWorldPosition(new THREE.Vector3());
-    if (gun === 'shotgun') { // (the Love Shotgun: its own glowing pellets, and bursts at the muzzle)
-      const dist = hit ? hit.distanceTo(start) : 26;
-      this.love.pellet(start, dir, dist);
-      if (smoke) this.love.muzzle(start, dir);
-    }
     // Tracer.
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
     const dist = hit ? hit.distanceTo(start) : 300;
@@ -179,7 +170,7 @@ export class GunFx {
     // aiming down the sight (this.ads, 0..1, set by the game) make far less, so it doesn't hide the target.
     if (own && this.ads > 0.5) {
       if (smoke && (pellet || (this.shots & 3) === 1)) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 1, size: pellet ? 0.12 : 0.07, speed: 0.4, up: 0.5, life: 0.5, color: SMOKE, spread: 0.02, alpha: 0.25, grow: 2, drift: dir.clone().multiplyScalar(-0.4) });
-    } else if (pellet && smoke && gun === 'shotgun') this.smoke.puffs(start.clone().addScaledVector(dir, 0.25), { n: 2, size: 0.12, speed: 0.8, up: 0.4, life: 0.7, color: SMOKE, alpha: 0.3, grow: 2.5, drift: dir.clone().multiplyScalar(0.6) }); // (the Love Shotgun: its bursts say it, a wisp only)
+    }
     else if (pellet && smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 6, size: 0.3, speed: 2.2, up: 0.4, life: 1.4, color: SMOKE, alpha: 0.6, grow: 3, drift: dir.clone().multiplyScalar(1.2) });
     else if (smoke && GUN_STYLE.lightSmoke) { // one small puff, blown back past the shooter and up
       if ((this.shots & 1) === 1) this.smoke.puffs(start.clone().addScaledVector(dir, 0.1), { n: 1, size: 0.12, speed: 0.2, up: 0.35, life: 0.9, color: SMOKE, spread: 0.02, alpha: 0.5, grow: 3, drift: dir.clone().multiplyScalar(-0.9) });
@@ -241,12 +232,6 @@ export class GunFx {
   }
 
   // A pellet: a small dust puff and a twinkle, a small hole; only one of a shot's pellets is heard.
-  // A Love Shotgun pellet landed: on someone, a big burst (one a shot: the others of the same shot add nothing);
-  // on anything else, now and then a small one.
-  _loveHit(t) {
-    if (t.body) { if (this.clock - this._loveBodyT > 0.12) { this._loveBodyT = this.clock; this.love.hit(t.hit, true); } }
-    else if (t.loud || Math.random() < 0.35) this.love.hit(t.hit, false);
-  }
   _pelletImpact(p, camera, loud, dir) {
     if (GUN_STYLE.realHits) { const k = this._realHit(p, dir, true); if (loud) play('hit_' + k, { volume: 0.55, rate: 0.9, pos: p, camera, wet: 0.3, echo: 0.1 }); return; }
     const at = new THREE.Vector3(p.x, p.y + 0.06, p.z);
@@ -343,7 +328,6 @@ export class GunFx {
 
   update(dt, camera, muzzle) {
     this.clock = (this.clock ?? 0) + dt;
-    this.love.update(dt, camera);
     // Acid sizzling where the slime gun hit someone: green vapour bubbling up, a drop now and then.
     for (let i = this.sizzles.length - 1; i >= 0; i--) {
       const z = this.sizzles[i];
@@ -440,7 +424,6 @@ export class GunFx {
         t.landed = true;
         t.onLand?.();
         this._thin = !!t.thin; // (your own shot aimed down the sight: less dust where it lands)
-        if (t.hit && t.gun === 'shotgun') this._loveHit(t);
         if (t.hit) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir, t.gun);
       }
       // The streak slides into the impact point, then is gone.

@@ -66,7 +66,7 @@ export const GUN = {
   tommy: { damage: 22, interval: 0.085 },
   pistol: { damage: 28, interval: 0.18 },
   sniper: { damage: 75, interval: 1.25 }, // the sniper rifle: one heavy round, a bolt worked between
-  // The Love Shotgun: a double-barrel, 9 pellets a shot (each pellet its own shot message), each 11 a hit, out to
+  // The pump shotgun: 12 gauge, 9 pellets a shot (each pellet its own shot message), each 11 a hit, out to
   // 26 m.
   shotgun: { damage: 11, interval: 0.55, pellets: 9, range: 26 },
 };

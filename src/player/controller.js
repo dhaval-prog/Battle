@@ -2338,6 +2338,13 @@ export class PlayerController {
     if (ok && A.kind === 'swap' && this.cover?.run) { this.cover.run.via = A.via; this.cover.run.dash = true; this.onCover?.('swap', this.c.root.position); }
     return ok;
   }
+  // Take (or, in cover, dash to) a given cover: a ring tapped on a phone (main.js worldTap).
+  coverTo(c, camYaw) {
+    if (!c || this.dead) return false;
+    const was = !!this.cover, ok = this._takeCoverAt(c, camYaw);
+    if (ok && was && this.cover?.run) this.cover.run.dash = true;
+    return ok;
+  }
   // What the Cover button does now (its label: main.js): { kind, c (the cover it goes to), label }:
   // out of cover 'take' (the cover ahead, or at the crosshair) or 'seek' (shot at: the cover that shields);
   // in cover 'swap' (at an edge, looking round it: to the face beyond the corner), 'dash' (to the cover the camera
