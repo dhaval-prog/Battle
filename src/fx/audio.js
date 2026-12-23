@@ -127,13 +127,6 @@ function buildGraph() {
   buffers.creak = [0, 1, 2].map((i) => make(0.7, (d, sr) => iceCreak(d, sr, i)));
   buffers.iceBreak = [0, 1].map((i) => make(0.8, (d, sr) => iceShatter(d, sr, i)));
   buffers.trolley = make(0.3, (d, sr) => metal(d, sr, [[0, 1, 1700], [0.03, 0.6, 2600], [0.08, 0.4, 0, 0.08]], 120));
-  // The grappling rope: the throw's swish (the rope paying out through the air), the hook biting into the ring
-  // (a hard clank and the rope snapping taut), and the rope creaking under the weight through the bottom of a swing.
-  buffers.ropeThrow = make(0.45, (d, sr) => { hiss(d, sr, 0, 0.18, 0.55, 2600); hiss(d, sr, 0.08, 0.32, 0.35, 1400); });
-  buffers.ropeBite = make(0.4, (d, sr) => { metal(d, sr, [[0, 1, 2100], [0.012, 0.7, 3300], [0.05, 0.5, 0, 0.06]], 160); hiss(d, sr, 0.01, 0.12, 0.25, 700); });
-  // (the air rushing past through the bottom of a fast swing: a swell of low wind)
-  buffers.ropeWhoosh = make(0.7, (d, sr) => { hiss(d, sr, 0, 0.65, 0.5, 900); hiss(d, sr, 0.1, 0.45, 0.25, 2200); for (let i = 0; i < d.length; i++) d[i] *= Math.sin(Math.PI * Math.min(1, i / sr / 0.7)); });
-  buffers.ropeCreak = make(0.5, (d, sr) => { for (let i = 0; i < d.length; i++) { const u = i / sr; d[i] += Math.sin(2 * Math.PI * (140 + 40 * Math.sin(u * 23)) * u) * 0.18 * Math.sin(Math.PI * Math.min(1, u / 0.5)) * (0.6 + 0.4 * Math.sin(u * 180)); } });
   // A med inject going in: the spring's click, then the medicine hissing in.
   buffers.inject = make(0.6, inject);
   // Trees that are shot or blown down (world/forestBreak.js): the trunk splitting at the foot with a groan, the

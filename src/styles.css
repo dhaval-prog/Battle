@@ -278,47 +278,13 @@ body.editing-layout #pause, body.editing-layout #pauseBtn, body.editing-layout .
 @keyframes coverPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(143, 212, 255, .0); } 50% { box-shadow: 0 0 0 6px rgba(143, 212, 255, .45); } }
 .act.cover.seek.pulse { animation-name: coverPulseSeek; }
 @keyframes coverPulseSeek { 0%, 100% { box-shadow: 0 0 0 2px rgba(255, 160, 64, .7); } 50% { box-shadow: 0 0 0 7px rgba(255, 160, 64, .35); } }
-.act.grapple .ico-svg { width: 64%; height: 64%; }
-.act.grapple.dim { opacity: .38; }
-.act.grapple.on { background: rgba(255, 205, 120, .88); color: #24170a; }
-/* The grappling hook on a desktop's HUD: a round rope button low on the left, over the portrait (click it, or press its key). */
-.rope-hud { position: fixed; left: 30px; bottom: 132px; z-index: 5; transform: none; opacity: .95; width: 58px; height: 58px; border-radius: 50%; padding: 0; border: 2px solid rgba(255,255,255,.7); background: rgba(20,24,22,.55); color: #fff; cursor: pointer; display: grid; place-items: center; pointer-events: auto; }
-.rope-hud:hover { background: rgba(216,116,42,.75); transform: scale(1.06); }
-.rope-hud kbd { position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%); font: 600 11px/1.3 system-ui, sans-serif; padding: 0 5px; border-radius: 5px; background: #1f2620; border: 1px solid rgba(255,255,255,.6); color: #fff; }
-.rope-hud.dim { opacity: .5; }
-.cover-hud { position: fixed; left: 30px; bottom: 204px; z-index: 5; transform: none; opacity: .95; width: 58px; height: 58px; border-radius: 50%; padding: 0; border: 2px solid rgba(255,255,255,.7); background: rgba(20,24,22,.55); color: #fff; cursor: pointer; display: grid; place-items: center; pointer-events: auto; }
+.cover-hud { position: fixed; left: 30px; bottom: 132px; z-index: 5; transform: none; opacity: .95; width: 58px; height: 58px; border-radius: 50%; padding: 0; border: 2px solid rgba(255,255,255,.7); background: rgba(20,24,22,.55); color: #fff; cursor: pointer; display: grid; place-items: center; pointer-events: auto; }
 .cover-hud:hover { background: rgba(80,150,210,.75); transform: scale(1.06); }
 .cover-hud.on { background: #d9c98f; color: #1b1b12; border-color: #fff3c4; }
 .cover-hud kbd { position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%); font: 600 11px/1.3 system-ui, sans-serif; padding: 0 5px; border-radius: 5px; background: #1f2620; border: 1px solid rgba(255,255,255,.6); color: #fff; }
-/* Where the crosshair is on something the hook can bite: an orange ring round it. */
-#hookMark { position: fixed; left: 50%; top: 45%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border: 2px solid #ff9a3c; border-radius: 50%; box-shadow: 0 0 4px #000; opacity: 0; transform: scale(.6); transition: opacity .12s, transform .12s; pointer-events: none; }
-body.hookable #hookMark { opacity: .9; transform: scale(1); }
-body.hookable #crosshair { color: #ffb066; }
-body.ads #hookMark { opacity: 0; }
-/* By the ring: how far (orange in reach, red too far) and, aiming or after a miss, why it won't bite (main.js updateCoverUi). */
-#hookInfo { position: fixed; left: calc(50% + 22px); top: calc(45% + 10px); font: 700 12px/1.25 system-ui, sans-serif; color: #ffb066; text-shadow: 0 0 3px #000, 0 0 2px #000; pointer-events: none; white-space: nowrap; opacity: 0; transition: opacity .15s; }
-#hookInfo.on { opacity: 1; }
-#hookInfo.far, #hookInfo.no { color: #ff6a5a; }
-#hookInfo small { display: block; font-weight: 600; font-size: 11px; color: #fff; opacity: .9; }
-body.ads #hookInfo { opacity: 0; }
-/* The rope button's wait before it fires again: a dark sweep going round (--cd 1 to 0). */
-.act.grapple::after { content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; background: conic-gradient(rgba(0,0,0,.55) calc(var(--cd, 0) * 360deg), transparent 0); }
-/* Swinging, the Jump button is the big Let go. */
-body.on-rope .act.jump { transform: translate(-50%, -50%) scale(calc(var(--s, 1) * var(--p, 1) * 1.3)); background: rgba(255, 205, 120, .9); box-shadow: 0 0 0 3px rgba(255,255,255,.55); transition: transform .15s; }
-body.on-rope .act.jump .icon-img { filter: invert(1) brightness(.2); }
-.act.jump::before { content: 'LET GO'; position: absolute; left: 50%; top: -15px; transform: translateX(-50%); font: 800 9px/1 system-ui, sans-serif; letter-spacing: .06em; color: #fff; text-shadow: 0 0 3px #000; opacity: 0; pointer-events: none; }
-body.on-rope .act.jump::before { opacity: 1; }
-/* The first swing's tip. */
-.rope-tip { position: fixed; left: 50%; top: 18%; transform: translateX(-50%); max-width: 80vw; padding: 7px 14px; border-radius: 14px; background: rgba(10, 14, 20, .7); color: #fff; font: 600 13px/1.35 system-ui, sans-serif; text-align: center; pointer-events: none; z-index: 6; transition: opacity .3s; }
-.rope-tip.hidden { opacity: 0; }
-.rope-tip kbd { display: inline-block; padding: 0 5px; margin: 0 2px; border-radius: 4px; background: rgba(255,255,255,.9); color: #111; font: 700 11px/1.4 system-ui, sans-serif; }
-.cover-hint { position: fixed; left: 50%; bottom: 23%; transform: translateX(-50%); padding: 5px 12px; border-radius: 14px;
-  background: rgba(10, 14, 20, .55); color: #fff; font: 600 13px/1.2 system-ui, sans-serif; letter-spacing: .02em; pointer-events: none; z-index: 5; }
-.cover-hint.rope-hint { bottom: calc(23% + 34px); }
 /* the action a button does now (the Cover button: Take / Swap / Dash / Leave; Jump behind a low wall: Vault) */
 .act .ctx { position: absolute; left: 50%; bottom: -15px; transform: translateX(-50%); font: 800 10px/1 system-ui, sans-serif; letter-spacing: .04em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8); white-space: nowrap; pointer-events: none; }
 .act .ctx:empty { display: none; }
-.cover-hint kbd { display: inline-block; min-width: 18px; margin-right: 6px; padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, .9); color: #111; font: 700 12px/1.3 system-ui, sans-serif; text-align: center; }
 
 .act.prone .ico-svg { width: 66%; height: 66%; }
 /* Grenade: the player's picture; a faint light edge keeps it readable on the dark button. */
@@ -939,19 +905,7 @@ body.outzone::after { content: ''; position: fixed; inset: 0; z-index: 3; pointe
 /* The pump shotgun's bead (main.js SIGHTS.bead): the bead itself is on the gun; a small brass dot marks where it points. */
 #sight[data-k="bead"] .s-dot { width: 4px; height: 4px; margin: -2px 0 0 -2px; background: #e8c25a; box-shadow: 0 0 0 1px rgba(0,0,0,.65); }
 
-/* ---- Cover and rope feedback (main.js updateCoverFeel, updateSwingMeter, tapRipple) ---- */
-/* On the rope: an arc meter under the crosshair, its needle the swing; flashing LET GO in the release window. */
-#swingMeter { position: fixed; left: 50%; top: calc(50% + 46px); width: 96px; margin-left: -48px; z-index: 14; pointer-events: none; opacity: 0; transition: opacity .2s; text-align: center; }
-#swingMeter.on { opacity: .95; }
-#swingMeter svg { width: 96px; height: 56px; overflow: visible; filter: drop-shadow(0 2px 0 #10172a); }
-#swingMeter .tr { fill: none; stroke: rgba(255,255,255,.85); stroke-width: 6; stroke-linecap: round; }
-#swingMeter .sw { fill: none; stroke: #38e1ff; stroke-width: 6; stroke-linecap: round; opacity: .55; }
-#swingMeter .nd { stroke: #fff; stroke-width: 5; stroke-linecap: round; }
-#swingMeter circle { fill: #10172a; stroke: #fff; stroke-width: 3; }
-#swingMeter b { display: block; font: italic 800 13px/16px var(--hud-font, 'HudSaira', sans-serif); color: #38e1ff; text-shadow: 0 1px 0 #10172a, 0 0 4px #10172a; letter-spacing: .06em; opacity: 0; }
-#swingMeter.sweet .sw { opacity: 1; stroke: #6cff8a; animation: swingFlash .25s ease-in-out infinite alternate; }
-#swingMeter.sweet b { opacity: 1; color: #6cff8a; }
-@keyframes swingFlash { from { filter: none; } to { filter: drop-shadow(0 0 6px #6cff8a); } }
+/* ---- Cover feedback (main.js updateCoverFeel) ---- */
 /* In cover: the edge of the screen nearest the wall glows blue (red when flanked). */
 #coverEdge { position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity .25s; --ce: rgba(56,225,255,.32); }
 body.in-cover #coverEdge { opacity: 1; }
@@ -969,6 +923,3 @@ body.flanked #coverEdge { --ce: rgba(255,77,77,.42); animation: flankPulse .5s e
 body.in-cover #coverBadge { display: flex; }
 body.flanked #coverBadge { color: #ff4d4d; animation: flankPulse .5s ease-in-out infinite alternate; }
 body.flanked #coverBadge path { fill: #ff4d4d; }
-/* Phones: a tap on a world icon that did something ripples where the finger was. */
-.tap-ripple { position: fixed; z-index: 40; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px #10172a; pointer-events: none; animation: tapRipple .45s ease-out forwards; }
-@keyframes tapRipple { from { transform: scale(.3); opacity: .95; } to { transform: scale(1.4); opacity: 0; } }
