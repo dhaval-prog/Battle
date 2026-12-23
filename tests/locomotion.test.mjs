@@ -2,14 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pickGait, pickDir, locomotionClip, DIRS, GAIT_EDGE, AIM_STRAFE } from '../src/player/locomotion.js';
 
-const base = { amount: 0, aim: false, walk: false, crouched: false, prone: false, fire: false, forward: 1, busy: false, peek: 0, handsEmpty: false, runToss: false };
+const base = { amount: 0, aim: false, walk: false, sprint: false, crouched: false, prone: false, fire: false, forward: 1, busy: false, peek: 0, handsEmpty: false, runToss: false };
 const g = (prev, o) => pickGait(prev, { ...base, ...o });
 
 test('gait: the same as before away from the edges', () => {
   assert.equal(g(null, { amount: 0.3 }), 'walk');
   assert.equal(g(null, { amount: 0.8 }), 'run');
-  assert.equal(g(null, { amount: 1, handsEmpty: true }), 'run'); // no sprint: all the way is a run
-  assert.equal(g(null, { amount: 1 }), 'run');
+  assert.equal(g(null, { amount: 1, handsEmpty: true }), 'sprint');
+  assert.equal(g(null, { amount: 1 }), 'sprint'); // a gun in the hands: sprints too, at the same pace
   assert.equal(g(null, { amount: 1, aim: true }), 'walk');
   assert.equal(g(null, { amount: 1, walk: true }), 'walk');
   assert.equal(g(null, { amount: 1, crouched: true }), 'crouch');
@@ -32,8 +32,10 @@ test('gait: a thumb wobbling round the walk/run edge does not flip it', () => {
   assert.equal(g('run', { amount: 0.45 }), 'walk');
 });
 
-test('gait: only walk and run, never a sprint', () => {
-  for (const amount of [0, 0.3, 0.6, 0.9, 1]) for (const prev of [null, 'walk', 'run']) assert.notEqual(g(prev, { amount, handsEmpty: true }), 'sprint');
+test('gait: sprint holds through a small dip below the edge', () => {
+  assert.equal(g('sprint', { amount: 0.95, handsEmpty: true }), 'sprint');
+  assert.equal(g('run', { amount: 0.95, handsEmpty: true }), 'run');
+  assert.equal(g('sprint', { amount: 0.9, handsEmpty: true }), 'run');
 });
 
 test('direction: the 8 sectors as before, with hysteresis at the edges', () => {

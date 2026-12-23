@@ -71,19 +71,6 @@ export const PRONE_LIFE = { roll: 0.045, period: 7.5, lift: 0.55, every: 9, hold
 // Killed: how fast (m/s) the body is pushed the way the shot went (at the chest) or a blast (at the hips, and up).
 export const RAG_PUSH = { shot: 2.2, blast: 3.5 };
 export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
-// The rope swing clip (rope_swing, models/zip.glb; _scrubRopeSwing), its times (s): `jump` up to the rope (the leap's
-// first moments, over `leap` s, from there on into the swing), `back` the back swing (out behind the hook by `span`
-// of the rope's length or more), `hang` hanging under it, `front` the front swing; `ease`: how fast it follows (/s);
-// `lean`: how much less the body's turned to the rope under it (the clip leans its own way).
-// Faster the swing goes the further toward its ends it's put (`span` down to `fast` of itself at 8 m/s), slower the
-// closer to the hang (`slow` of the way out, still). Letting go: its own let-go, from `rel` on at `relRate`, for
-// `relLen` s, then the fall clip.
-export const ROPE_CLIP = { jump: 0.75, leap: 0.35, back: 1.05, hang: 1.3, front: 1.8, span: 0.6, ease: 8, lean: 0.5, fast: 0.6, slow: 0.55, rel: 2.0, relRate: 1.2, relLen: 0.38 };
-// On the grappling rope (_ropePose): the legs swing ahead `lead` rad per m/s the body goes forward and back `lag`
-// rad per m/s² it speeds up that way, at most `most`; the knees bent `knee` rad hanging, `tuck` more through the
-// bottom of a fast swing (the legs trailing out `trail` rad per m/s across the body, at most `trailMost`); the chest's breath (rad); the hands this far down the rope from the grip (right, left),
-// closed `fist` (0..1); the lower hand's shift of grip takes `regrip` s.
-export const ROPE_POSE = { trail: 0.045, trailMost: 0.32, lead: 0.07, lag: 0.025, most: 0.55, knee: 0.22, tuck: 0.55, breath: 0.025, right: -0.05, left: 0.14, fist: 0.9, regrip: 0.45 };
 // Planted feet kept where they were put down (_footIK): a foot planted past `plant` with the body going slower
 // than `speed` (m/s) stays where it landed while the clip's foot slides (a blend, a stop, a turn on the spot),
 // until it lifts (under `lift`) or the clip's foot is `slip` m away; `on`/`off`: how fast it holds and lets go.
@@ -111,7 +98,7 @@ const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 const _sq = { p: new THREE.Quaternion(), l: new THREE.Quaternion() };
 const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
-const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', WALL_CLIMB.name, 'rope_hang', 'rope_swing', 'stairs_up', 'stairs_down']);
+const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', WALL_CLIMB.name, 'rope_hang', 'stairs_up', 'stairs_down']);
 // (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
 // Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
 // stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
@@ -348,7 +335,7 @@ export function setSlimeClips(gltf) {
   CLIP_SETS.pistol = { ...readClips(gltf, 'slime_hold'), fire: { rate: 1.6, rapidGap: 0.45, rapidHold: 0.35 } };
 }
 const SLIME_KINDS = ['slime_idle', 'slime_walk', 'slime_run', 'slime_aim', 'slime_fire', 'slime_rapid', 'slime_charged', 'slime_reload'];
-const SLIME_OFF = /^(rope_hang|rope_swing|hang_push|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
+const SLIME_OFF = /^(rope_hang|hang_push|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
 
 const _e1 = new THREE.Euler();
 
@@ -410,8 +397,6 @@ export class Character {
         // (The running jump: its leaps' own rise and fall of the hips out, the jump lifts the body; the crouch
         // into each push-off and landing kept.)
         if (clip.name === 'run_jump' && /Hips\.position$/.test(t.name)) flatLeaps(t, RUN_JUMP_LEAPS);
-        // (The rope swing: none of its hips' rise and fall either, the rope puts the body where it swings.)
-        if (clip.name === 'rope_swing' && /Hips\.position$/.test(t.name)) { const v = t.values; for (let i = 1; i < v.length; i += 3) v[i] = v[1]; }
         // (The stairs loops: the climb or the drop over each loop out of the hips' height, the stairs move the body.)
         if ((clip.name === 'stairs_up' || clip.name === 'stairs_down') && /Hips\.position$/.test(t.name)) {
           const v = t.values, n = v.length / 3, T = t.times, drop = v[(n - 1) * 3 + 1] - v[1], span = T[n - 1] - T[0];
@@ -950,7 +935,6 @@ export class Character {
   update(dt) {
     const lite = !!this.lite;
     if (this._rollSave) { this.model.quaternion.copy(this._rollSave.q); this.model.position.copy(this._rollSave.p); this._rollSave = null; }
-    if (this._ropeSave) { this.model.quaternion.copy(this._ropeSave.q); this.model.position.copy(this._ropeSave.p); this._ropeSave = null; }
     if (this._fik.hipsSave) { this.bones.Hips.position.copy(this._fik.hipsSave); this._fik.hipsSave = null; } // (the clip's own, if it has none)
     // Dead and limp (ragdoll.js): the body falls as a body; no clip, nothing laid over it but the hair's and gear's
     // springs.
@@ -965,7 +949,6 @@ export class Character {
     // warp in _footIK keeps the feet from sliding).
     const fitPace = Character.fit !== false && !lite && this._fik.w > 0.5 && Math.hypot(this._mo.v.x, this._mo.v.z) > 0.3;
     for (const [a] of this._blend) if (a._ts0 !== undefined && FOOT_SPEED[a._clipName]) a.timeScale = a._ts0 * (fitPace ? cadenceOf(a._clipName) : 1);
-    this._scrubRopeSwing(dt);
     this.mixer.update(dt);
     this._coverBody(dt);
     this._updateArmsRun(dt);
@@ -2164,7 +2147,7 @@ export class Character {
   // forward at about 45° and a little out from the body, instead of swinging wherever the throw takes the
   // hand. Turning it about its grip keeps the grip in the palm.
   _carryLeft(dt) {
-    const want = this.rifleHand === 'left' && this.rifle.parent === this.handL && !this.ropeShoot ? 1 : 0;
+    const want = this.rifleHand === 'left' && this.rifle.parent === this.handL ? 1 : 0;
     this._carryW = damp(this._carryW ?? 0, want, 8, dt);
     if (!want || this._carryW < 0.01) return;
     const ry = this.root.rotation.y;
@@ -2941,18 +2924,6 @@ export class Character {
     this._hol = { t: 0, on, from: { pos: this.rifle.position.clone(), quat: this.rifle.quaternion.clone(), scale: this.rifle.scale.clone() } };
     return true;
   }
-  // Off the back straight into the left hand (shooting one-handed on the grappling rope: controller _ropeShoot):
-  // held as the right hand holds it, mirrored; the hand turned onto the aim (_ropePose).
-  gunToLeft() {
-    if (this.rifleHand !== 'holster' || this.rifleGone || !this.handL) return;
-    this._hol = null;
-    const h = this._rifleHome;
-    this.handL.add(this.rifle);
-    this.rifle.position.set(-h.pos.x, h.pos.y, h.pos.z);
-    this.rifle.quaternion.set(h.quat.x, -h.quat.y, -h.quat.z, h.quat.w);
-    this.rifle.scale.setScalar(1 / this.handL.getWorldScale(new THREE.Vector3()).x);
-    this.rifleHand = 'left';
-  }
   // Straight into the hands, no animation (a grenade or a reload needs them now).
   drawNow() {
     if (this.rifleHand !== 'holster' || this.rifleGone) return;
@@ -3109,15 +3080,6 @@ export class Character {
         this._armIK(U, L, F, t, pole, w * (1 - cw * (1 - land)), CLIMB_REACH, CLIMB_FOLD);
       }
     }
-    // On the grappling rope (the controller's _updateRope; _ropePose), and throwing it, reaching for it, letting go.
-    this._ropeW = damp(this._ropeW ?? 0, c?.kind === 'rope' ? c.w : 0, c?.kind === 'rope' ? 16 : 7, dt);
-    if (c?.kind === 'rope') {
-      const L = this._lastRope ?? (this._lastRope = { kind: 'rope', grip: new THREE.Vector3(), u: new THREE.Vector3(), v: new THREE.Vector3(), a: new THREE.Vector3(), pivot: new THREE.Vector3(), off: new THREE.Vector3(), w: 0, R: 0 });
-      L.grip.copy(c.grip); L.u.copy(c.u); L.v.copy(c.v); if (c.a) L.a.copy(c.a); else L.a.set(0, 0, 0); L.pivot.copy(c.pivot); L.R = c.R ?? 0; L.w = c.w;
-      L.off.copy(c.grip).sub(this.root.position);
-    }
-    if (this._ropeW > 0.01 && this._lastRope) this._ropePose(this._lastRope, this._ropeW, dt);
-    this._ropeExtras(dt);
     this._coverLimbs(dt);
     // Caught on a ledge out of a jump (the controller's _updateHang): c: { edge, dir, top, grip (hands on: 0..1),
     // lift (pulled up: 0..1), over (a knee on the top and the body over: 0..1), up (standing: 0..1), knee (which
@@ -3127,7 +3089,7 @@ export class Character {
     this._hangW = damp(this._hangW ?? 0, c?.kind === 'hang' ? 1 : 0, c?.kind === 'hang' ? 18 : 7, dt);
     if (c?.kind === 'hang') this._lastHang = c;
     if (this._hangW > 0.01 && this._lastHang) this._hangPose(this._lastHang, this._hangW);
-    if (c && c.kind !== 'ascend' && c.kind !== 'hang' && c.kind !== 'wall' && c.kind !== 'rope') {
+    if (c && c.kind !== 'ascend' && c.kind !== 'hang' && c.kind !== 'wall') {
       // On for most of the way up, letting go as the body comes over.
       const w = smooth(0.02, 0.15, c.s) * (1 - smooth(c.kind === 'vault' ? 0.5 : 0.62, c.kind === 'vault' ? 0.8 : 0.9, c.s));
       if (w < 0.01) return;
@@ -3141,243 +3103,6 @@ export class Character {
         const t = _cl.t.copy(c.edge).addScaledVector(c.dir, 0.12).addScaledVector(side, sd * (c.kind === 'vault' ? 0.1 : 0.24)).setY(c.edge.y + 0.04);
         const pole = _cl.pole.copy(side).multiplyScalar(sd).addScaledVector(c.dir, -0.6).addScaledVector(up, -0.3).normalize();
         this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
-      }
-    }
-  }
-
-  // Just let go of the rope, playing the swing clip's own let-go (_scrubRopeSwing): the controller leaves the clip be.
-  get ropeLetGoPose() { return this.currentName === 'rope_swing' && !!this.ropeAir && this.ropeAir.t < ROPE_CLIP.relLen; }
-
-  // Hanging on the grappling rope (ROPE_POSE; c: the controller's _updateRope: { grip, u (down the rope), w, v (m/s),
-  // a (m/s², how the swing's speeding up), pivot, R, t }). The whole body turned about the hands to hang along the
-  // rope (eased in, and out after letting go: about where the hands were over the root), both hands round it, the
-  // right over the left, fingers closed. Below them, what the swing does to the body:
-  //   slow    the legs hang a little bent, swaying, the chest breathing; now and then the lower hand shifts its
-  //           grip; the head looks round;
-  //   faster  the legs lead the way it goes (thrown forward going forward, trailing coming back), trailing more as
-  //           it speeds up (they lag), the knees tucked through the bottom and straightening toward each end,
-  //           where it slows: at the top of a swing the body hangs almost still before it comes back;
-  //   the head looks on along the way it goes, down a little when it's fast.
-  // The rope swing clip (rope_swing, the project owner's "Rope Swinging", ROPE_CLIP) on the grappling rope: not
-  // played through but put each frame at the point of it that matches the swing (climbPose: the hands from the
-  // hook, along the way the body faces): out behind the hook its back swing, the legs trailing; under it the
-  // hang, knees up; out in front its front swing, lying back, the legs out ahead. The first moments on the rope
-  // (a leap: climbPose.t) from its jump up to the rope. Others' bodies too (their climbPose from the network).
-  _scrubRopeSwing(dt) {
-    const a = this.actions.rope_swing, c = this.climbPose, S = ROPE_CLIP;
-    if (!a || this.currentName !== 'rope_swing') { this._rsT = null; return; }
-    if (c?.kind !== 'rope') {
-      // Let go (ropeAir): the clip's own let-go, arms up, a moment; then the fall. (Down: the landing plays its own.)
-      // (not yet on it, the swing just starting: as it is)
-      const air = this.ropeAir;
-      if (!air) { if (this._rsRel) { this._rsRel = false; this.play('idle', { fade: 0.2 }); } return; } // (down already: stood up)
-      this._rsRel = true;
-      if (air.t < S.relLen) { this._rsT = S.rel + air.t * S.relRate; a.time = this._rsT; a.timeScale = 0; return; }
-      this._rsT = null;
-      this.play(this.has('jump_loop') ? 'jump_loop' : 'idle', { fade: 0.25 });
-      return;
-    }
-    this._rsRel = false;
-    const ry = this.root.rotation.y, speed = c.v ? c.v.length() : 0, fast = smooth(1, 8, speed);
-    const f = ((c.grip.x - c.pivot.x) * Math.sin(ry) + (c.grip.z - c.pivot.z) * Math.cos(ry)) / Math.max(1, c.R || 1);
-    const x = THREE.MathUtils.clamp(f / (S.span * (1 - (1 - S.fast) * fast)), -1, 1) * (S.slow + (1 - S.slow) * fast);
-    let want = S.hang + x * (x > 0 ? S.front - S.hang : S.hang - S.back);
-    if (c.t !== undefined && c.t < S.leap) want = THREE.MathUtils.lerp(S.jump + c.t, want, smooth(0, S.leap, c.t));
-    this._rsT = this._rsT == null ? want : damp(this._rsT, want, S.ease, dt);
-    a.time = this._rsT; a.timeScale = 0;
-  }
-
-  _ropePose(c, w, dt) {
-    const m = this.model, root = this.root, B = this.bones, P = ROPE_POSE;
-    root.updateMatrixWorld(true);
-    const G = _cl.a.copy(root.position).add(c.off);
-    // (Under the swing clip, rope_swing: its own legs and lean, so the body only part turned to the rope, and none of
-    // the legs and knees made up here)
-    const cw = this.currentName === 'rope_swing' ? (this.actions.rope_swing?.getEffectiveWeight() ?? 0) : 0;
-    const Q = _q1.setFromUnitVectors(_cl.up.set(0, -1, 0), c.u);
-    _q2.identity().slerp(Q, w * (1 - ROPE_CLIP.lean * cw));
-    this._ropeSave = { q: m.quaternion.clone(), p: m.position.clone() };
-    // (the model about G in the world, then back into the root's space)
-    const wp = m.getWorldPosition(_cl.t).sub(G).applyQuaternion(_q2).add(G);
-    const wq = m.getWorldQuaternion(_q3).premultiply(_q2);
-    m.position.copy(root.worldToLocal(wp));
-    m.quaternion.copy(root.getWorldQuaternion(_q4).invert().multiply(wq));
-    m.updateMatrixWorld(true);
-    // The body's own right and forward, turned with it.
-    const ry = root.rotation.y, right = _cl.side.set(Math.cos(ry), 0, -Math.sin(ry)).applyQuaternion(_q2), fwd = _cl.f.set(Math.sin(ry), 0, Math.cos(ry)).applyQuaternion(_q2);
-    const st = this._ropeSt ?? (this._ropeSt = { t: 0, lead: 0, knee: 0, regrip: 0, nextGrip: 2.5, look: 0 });
-    st.t += dt;
-    const v = c.v, speed = v.length(), vf = v.dot(fwd), af = c.a ? c.a.dot(fwd) : 0;
-    // (out along the swing: 0 at the bottom, 1 at the top of a swing as long as the rope)
-    const out = c.pivot && c.R ? Math.min(1, Math.hypot(G.x - c.pivot.x, G.z - c.pivot.z) / Math.max(1, c.R)) : 0;
-    const fast = smooth(2.5, 8, speed);
-    // The legs: leading the way it goes, lagging what speeds it up, a slow sway when it's nearly still.
-    const sway = Math.sin(st.t * 1.7) * 0.06 * (1 - fast);
-    const leadWant = THREE.MathUtils.clamp(vf * P.lead - af * P.lag, -P.most, P.most) + sway;
-    st.lead = damp(st.lead, leadWant, 7, dt);
-    // The knees: a little bent hanging; tucked through the bottom of a fast swing; straightening out at the ends.
-    const kneeWant = P.knee + P.tuck * fast * (1 - smooth(0.2, 0.6, out)) - 0.1 * smooth(0.45, 0.8, out);
-    st.knee = damp(st.knee, Math.max(0.05, kneeWant), 6, dt);
-    const lw = w * (1 - cw), lead = st.lead * lw; // (none under the clip)
-    if (lw > 0.01) for (const [L, K, k] of [[B.LeftUpLeg, B.LeftLeg, 1], [B.RightUpLeg, B.RightLeg, 1.25]]) {
-      if (L && Math.abs(lead) > 1e-3) rotateWorld(L, _q1.setFromAxisAngle(right, -lead - st.knee * 0.45 * k * lw));
-      else if (L) rotateWorld(L, _q1.setFromAxisAngle(right, -st.knee * 0.45 * k * lw));
-      if (K) { K.updateMatrixWorld(true); rotateWorld(K, _q1.setFromAxisAngle(right, st.knee * k * lw)); }
-    }
-    // The legs trailing out to the side of a curve (the way it's going across the body's front, under the clip too):
-    // swung round it, the hips carried out behind the turn.
-    st.trail = damp(st.trail ?? 0, THREE.MathUtils.clamp(-v.dot(right) * P.trail, -P.trailMost, P.trailMost), 5, dt);
-    if (Math.abs(st.trail) > 1e-3) for (const L of [B.LeftUpLeg, B.RightUpLeg]) if (L) rotateWorld(L, _q1.setFromAxisAngle(fwd, st.trail * w));
-    // The chest: breathing (a slow rise and fall in the spine), more after a fast swing; leaning back a little
-    // into the rope as it's pulled through the bottom.
-    const breath = Math.sin(st.t * 2.1) * P.breath * (1 - 0.5 * fast);
-    if (B.Spine1) rotateWorld(B.Spine1, _q1.setFromAxisAngle(right, (breath - 0.08 * fast * (1 - out)) * w));
-    m.updateMatrixWorld(true);
-    // The head: on along the way it goes (down a little going fast), looking round when it's slow.
-    if (B.Head) {
-      st.look = damp(st.look, speed > 1.5 ? THREE.MathUtils.clamp(v.dot(right) / speed, -0.6, 0.6) * 0.5 : Math.sin(st.t * 0.45) * 0.45, 3, dt);
-      rotateWorld(B.Neck ?? B.Head, _q1.setFromAxisAngle(_cl.n.copy(c.u).negate(), -st.look * w));
-      rotateWorld(B.Head, _q1.setFromAxisAngle(right, (0.18 * fast * Math.max(0, Math.sign(vf)) - 0.1) * w));
-    }
-    // A wall coming at it as it swings (c.brace 0..1, c.wall: the way to it, from the controller): the legs come up to
-    // meet it, the soles toward it, the knees giving a little, ready to push off.
-    const bw = (c.brace ?? 0) * w;
-    if (bw > 0.02 && c.wall) {
-      m.updateMatrixWorld(true);
-      const inv = m.getWorldQuaternion(_q4).invert();
-      for (const [L, K, sd] of [[B.LeftUpLeg, B.LeftLeg, -1], [B.RightUpLeg, B.RightLeg, 1]]) {
-        const d = _cl.t.copy(c.wall).multiplyScalar(0.85).addScaledVector(c.u, 0.55).addScaledVector(right, sd * 0.12).normalize().applyQuaternion(inv);
-        this._pointBone(L, K, d, bw);
-        if (K) { K.updateMatrixWorld(true); rotateWorld(K, _q1.setFromAxisAngle(right, 0.45 * bw)); }
-      }
-      m.updateMatrixWorld(true);
-    }
-    // Now and then (slow) the lower hand lets go a little and takes hold again higher, settling.
-    if (fast < 0.3) {
-      st.nextGrip -= dt;
-      if (st.nextGrip <= 0) { st.regrip = 0.001; st.nextGrip = 2.5 + Math.random() * 2.5; }
-    }
-    let shift = 0;
-    if (st.regrip > 0) { st.regrip += dt; const u = st.regrip / P.regrip; shift = Math.sin(Math.PI * Math.min(1, u)) * 0.07; if (u >= 1) st.regrip = 0; }
-    // The hands round the rope: one over the other, the elbows out and a little back, the shoulders carrying the
-    // weight (bent more the more it pulls: the swing through the bottom).
-    const down = c.u, pull = smooth(0, 6, speed);
-    const shoot = smooth(0, 1, c.shoot ?? 0) * w;
-    for (const [sd, A, F, H, s, side] of [[1, B.RightArm, B.RightForeArm, B.RightHand, P.right, 'Right'], [-1, B.LeftArm, B.LeftForeArm, B.LeftHand, P.left - shift, 'Left']]) {
-      // (the left hand off the rope with the gun, out along the aim: _ropeAim)
-      if (sd < 0 && shoot > 0.99) { this._ropeAim(A, F, H, shoot); continue; }
-      const t = _cl.t.copy(G).addScaledVector(down, s + 0.04 * pull).addScaledVector(fwd, -0.04).addScaledVector(right, sd * 0.03);
-      const pole = _cl.pole.copy(right).multiplyScalar(sd).addScaledVector(fwd, -0.35).addScaledVector(down, 0.3).normalize();
-      this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
-      this._curlHand(side, side === 'Left' && st.regrip > 0 ? 0.45 : P.fist, w);
-      if (sd < 0 && shoot > 0.01) { this.model.updateMatrixWorld(true); this._ropeAim(A, F, H, shoot); }
-    }
-  }
-  // The left arm out along the aim with the gun (on the rope, shooting: c.shoot), the barrel turned onto it, the
-  // head looking down it.
-  _ropeAim(A, F, Hd, w) {
-    if (!A || !F || !Hd || !this.aimDir) return;
-    const sh = A.getWorldPosition(_cl.sh), el = F.getWorldPosition(_cl.a), hd = Hd.getWorldPosition(_cl.n);
-    const len = sh.distanceTo(el) + el.distanceTo(hd);
-    const at = _cl.t.copy(sh).addScaledVector(this.aimDir, len * HANG_SHOOT.reach);
-    at.y -= HANG_SHOOT.drop;
-    const pole = _cl.pole.set(0, -1, 0).addScaledVector(this.aimDir, -0.3).normalize();
-    this._armIK(A, F, Hd, at, pole, w, CLIMB_REACH, CLIMB_FOLD);
-    this.model.updateMatrixWorld(true);
-    if (this.muzzle && this.rifleHand === 'left') {
-      const h0 = Hd.getWorldPosition(_cl.a), mz = this.muzzle.getWorldPosition(_cl.f), bar = mz.sub(h0).normalize();
-      if (bar.lengthSq() > 0.5) rotateWorld(Hd, _q1.setFromUnitVectors(bar, this.aimDir).slerp(_q2.identity(), 1 - w));
-      this.model.updateMatrixWorld(true);
-    }
-    this._curlHand('Left', 0.8, w);
-    this._lookHead(this.aimDir, w * 0.8);
-  }
-
-  // The rest of the rope's body language, outside the swing itself: the head to the anchor throwing it (ropeLook:
-  // where), the right arm yanked as it bites (ropeKick: 1 dying away), both hands reaching up for the rope before
-  // the leap (ropeReach 0..1, to the line from the right hand to the anchor), and after letting go (ropeAir:
-  // { t, v }) the arms coming up off the rope and out, the knees drawn up a fast one, fading into the fall.
-  _ropeExtras(dt) {
-    const B = this.bones, root = this.root, ry = root.rotation.y;
-    const right = _cl.side.set(Math.cos(ry), 0, -Math.sin(ry)), fwd = _cl.f.set(Math.sin(ry), 0, Math.cos(ry));
-    this._ropeLookW = damp(this._ropeLookW ?? 0, this.ropeLook ? 1 : 0, 8, dt);
-    if (this.ropeLook) this._ropeLookAt = (this._ropeLookAt ?? new THREE.Vector3()).copy(this.ropeLook);
-    if (this._ropeLookW > 0.01 && this._ropeLookAt && B.Head) {
-      this.model.updateMatrixWorld(true);
-      const h = B.Head.getWorldPosition(_cl.sh), want = _cl.t.subVectors(this._ropeLookAt, h).normalize();
-      const q = _q1.setFromUnitVectors(fwd, want), w = this._ropeLookW * 0.5;
-      // (no further round than a neck goes)
-      const ang = 2 * Math.acos(Math.min(1, Math.abs(q.w)));
-      const k = ang > 1.2 ? 1.2 / ang : 1;
-      _q2.identity().slerp(q, w * k);
-      if (B.Neck) rotateWorld(B.Neck, _q2);
-      rotateWorld(B.Head, _q2);
-      if (B.Spine2) rotateWorld(B.Spine2, _q3.identity().slerp(q, w * k * 0.4));
-    }
-    // Aiming the grappling hook launcher (ropeAim: 1 while aiming and the hook flies): the right arm straight out at
-    // the anchor (the launcher in the hand along it, controller.js), the left hand under it steadying it; firing
-    // (ropeRecoil, dying away) kicks the hand back and up, the elbow giving.
-    this._ropeAimW = damp(this._ropeAimW ?? 0, this.ropeAim ? 1 : 0, this.ropeAim ? 14 : 6, dt);
-    if (this.ropeRecoil > 0) this.ropeRecoil = Math.max(0, this.ropeRecoil - dt * 4);
-    const aw = smooth(0, 1, this._ropeAimW);
-    if (aw > 0.01 && this._ropeLookAt && B.RightArm) {
-      this.model.updateMatrixWorld(true);
-      const sh = B.RightArm.getWorldPosition(_cl.sh), dir = _cl.n.subVectors(this._ropeLookAt, sh).normalize();
-      const r = this.ropeRecoil ?? 0, kick = Math.sin(Math.PI * Math.min(1, (1 - r) * 1.6)) * r;
-      const t = _cl.t.copy(sh).addScaledVector(dir, 0.56 - kick * 0.1);
-      t.y += kick * 0.06;
-      const pole = _cl.pole.set(0, -1, 0).addScaledVector(right, 0.6).normalize();
-      this._armIK(B.RightArm, B.RightForeArm, B.RightHand, t, pole, aw, CLIMB_REACH, CLIMB_FOLD);
-      this._curlHand('Right', 0.9, aw);
-      // (the left hand on the launcher's barrel, at its gripL mark (ropeGripL: in the launcher's frame, from the
-      // grip in the right hand; the wrist a hand's breadth behind the palm); the plain launcher: under the right wrist)
-      const gl = this.ropeGripL;
-      if (gl) {
-        const up = _cl.pole.set(0, 1, 0).addScaledVector(dir, -dir.y).normalize();
-        t.addScaledVector(dir, gl.z - 0.06).addScaledVector(up, gl.y - 0.03).addScaledVector(right, -0.02);
-      } else { t.addScaledVector(dir, -0.07).addScaledVector(right, -0.04); t.y -= 0.06; }
-      const lp = _cl.pole.set(0, -1, 0).addScaledVector(right, -0.7).normalize();
-      this._armIK(B.LeftArm, B.LeftForeArm, B.LeftHand, t, lp, aw * 0.85, CLIMB_REACH, CLIMB_FOLD);
-      this._curlHand('Left', 0.7, aw * 0.85);
-      if (B.Spine2 && kick > 0.01) rotateWorld(B.Spine2, _q1.setFromAxisAngle(right, -kick * 0.08));
-    }
-    const reach = smooth(0, 1, this.ropeReach ?? 0);
-    if (reach > 0.01 && this._ropeLookAt) {
-      this.model.updateMatrixWorld(true);
-      const h = B.Head.getWorldPosition(_cl.sh), dir = _cl.n.subVectors(this._ropeLookAt, h).normalize();
-      for (const [sd, A, F, H, s, side] of [[1, B.RightArm, B.RightForeArm, B.RightHand, 0.62, 'Right'], [-1, B.LeftArm, B.LeftForeArm, B.LeftHand, 0.45, 'Left']]) {
-        const t = _cl.t.copy(h).addScaledVector(dir, s).addScaledVector(right, sd * 0.04);
-        const pole = _cl.pole.copy(right).multiplyScalar(sd).addScaledVector(fwd, -0.4).normalize();
-        this._armIK(A, F, H, t, pole, reach, CLIMB_REACH, CLIMB_FOLD);
-        this._curlHand(side, 0.85, reach);
-      }
-    }
-    if (this.ropeKick > 0) {
-      this.ropeKick = Math.max(0, this.ropeKick - dt * 5);
-      if (this._ropeLookAt && B.RightArm && B.RightForeArm) {
-        this.model.updateMatrixWorld(true);
-        const a = B.RightArm.getWorldPosition(_cl.sh), now = B.RightForeArm.getWorldPosition(_cl.t).sub(a).normalize();
-        const want = _cl.n.subVectors(this._ropeLookAt, a).normalize();
-        const k = Math.sin(Math.PI * Math.min(1, (1 - this.ropeKick) * 2)) * 0.35;
-        rotateWorld(B.RightArm, _q1.identity().slerp(_q2.setFromUnitVectors(now, want), k));
-        if (B.Spine2) rotateWorld(B.Spine2, _q1.setFromAxisAngle(right, k * 0.15));
-      }
-    }
-    const air = this.ropeAir;
-    if (air) {
-      air.t += dt;
-      const wa = 1 - smooth(0, 0.6, air.t);
-      if (air.t > 1.6) this.ropeAir = null;
-      if (wa > 0.01 && this.currentName !== 'rope_swing') { // (the clip's let-go has its own arms)
-        this.model.updateMatrixWorld(true);
-        this._pointBone(B.LeftArm, B.LeftForeArm, _cl.t.set(0.55, 0.8, 0.12).normalize(), wa);
-        this._pointBone(B.RightArm, B.RightForeArm, _cl.t.set(-0.55, 0.8, 0.12).normalize(), wa);
-      }
-      // (a fast one: the knees drawn up through the flight, ready for the roll)
-      const sp = Math.hypot(air.v.x, air.v.z), tuck = smooth(4, 8, sp) * (1 - smooth(0.9, 1.5, air.t)) * smooth(0, 0.2, air.t);
-      if (tuck > 0.01) for (const [L, K] of [[B.LeftUpLeg, B.LeftLeg], [B.RightUpLeg, B.RightLeg]]) {
-        if (L) rotateWorld(L, _q1.setFromAxisAngle(right, -0.55 * tuck));
-        if (K) { K.updateMatrixWorld(true); rotateWorld(K, _q1.setFromAxisAngle(right, 0.9 * tuck)); }
       }
     }
   }
