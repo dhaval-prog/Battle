@@ -9,6 +9,9 @@ export const IMPACT = {
   fabric: { flash: 0, dust: [0.2, 0.2, 0.22], bits: [0.03, 0.03, 0.035], n: 3, puff: 0.12, speed: 1.6, hole: 0.07, holeDark: 0.85 },
   wood: { flash: 0.16, dust: [0.42, 0.31, 0.2], bits: [0.12, 0.075, 0.04], n: 6, puff: 0.1, speed: 2.6, hole: 0.05, holeDark: 0.9 },
   floor: { flash: 0.18, dust: [0.86, 0.85, 0.82], bits: [0.5, 0.49, 0.47], n: 6, puff: 0.12, speed: 2.8, hole: 0.06, holeDark: 0.7 },
+  // Metal (the containers, the tank, lamps, rails, ribbed sheds): a bigger hot flash, a spray of sparks
+  // (SPARKS), hardly any dust, few bits, a small bright hole.
+  metal: { flash: 0.3, dust: [0.55, 0.53, 0.5], bits: [0.35, 0.36, 0.38], n: 2, puff: 0.07, speed: 2, hole: 0.04, holeDark: 0.6, sparks: 9 },
   wall: { flash: 0.18, dust: [0.9, 0.88, 0.84], bits: [0.55, 0.53, 0.5], n: 6, puff: 0.12, speed: 2.6, hole: 0.055, holeDark: 0.75 },
 };
 // The furniture's own bigger reaction on top (in metres, the furniture being giant): the TV unit throws wood
@@ -24,6 +27,8 @@ export const CHUNKS = {
     { n: 7, size: [[0.09, 0.09, 0.09], [0.22, 0.2, 0.2]], cols: [[0.95, 0.87, 0.55], [1, 0.95, 0.76]], speed: 4.2 },
   ] },
 };
+// Sparks off metal: short hot streaks flung out (reflected off the face), falling, cooling from white to orange.
+const SPARKS = { max: 160, speed: [3.5, 8], life: [0.18, 0.45], len: 0.1, gravity: 9 };
 const BITS = 400, HOLES = 120, FLASHES = 8, GLOWS = 40, GLOW_LIFE = 1.4;
 const HOLE_LIFE = 25, HOLE_FADE = 5, BIT_LIFE = 1.4, CHUNK_LIFE = 2.6, FLASH_LIFE = 0.06;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -112,6 +117,18 @@ export class Impacts {
     scene.add(this.glowMesh);
     this.glows = [];
     const fm = new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+    // Sparks: line segments, each a streak along its own velocity (SPARKS), added light.
+    {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPARKS.max * 6), 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(SPARKS.max * 6), 3).setUsage(THREE.DynamicDrawUsage));
+      g.setDrawRange(0, 0);
+      this.sparkLines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }));
+      this.sparkLines.frustumCulled = false;
+      this.sparkLines.renderOrder = 4;
+      scene.add(this.sparkLines);
+      this.sparks = [];
+    }
     this.flashes = Array.from({ length: FLASHES }, () => { const s = new THREE.Sprite(fm); s.visible = false; s.userData.age = 9; scene.add(s); return s; });
     this._fi = 0;
   }
@@ -135,6 +152,12 @@ export class Impacts {
       f.material.rotation = rand(0, 6);
       f.visible = true;
       f.userData.age = 0;
+    }
+    // Sparks (metal), sprayed round the bounce off the face.
+    if (K.sparks) for (let i = 0; i < Math.round(K.sparks * (small ? 0.4 : 1)); i++) {
+      if (this.sparks.length >= SPARKS.max) this.sparks.shift();
+      const v = out.clone().add(_u.set(rand(-0.7, 0.7), rand(-0.3, 0.8), rand(-0.7, 0.7))).normalize().multiplyScalar(rand(...SPARKS.speed));
+      this.sparks.push({ p: at.clone(), v, age: 0, life: rand(...SPARKS.life) });
     }
     // The dust: a quick jet along the normal that slows and spreads, and a slower cloud hanging after it.
     for (let i = 0; i < (thin ? 1 : Math.round(3 * k) + 1); i++) {
@@ -180,6 +203,25 @@ export class Impacts {
   }
 
   // A glowing hole at p (normal n): color [r, g, b], size m. Cools off and goes in GLOW_LIFE s.
+  _updateSparks(dt) {
+    const S = this.sparks, g = this.sparkLines.geometry, P = g.attributes.position.array, C = g.attributes.color.array;
+    for (let i = S.length - 1; i >= 0; i--) if ((S[i].age += dt) > S[i].life) S.splice(i, 1);
+    for (let i = 0; i < S.length; i++) {
+      const s = S[i];
+      s.v.y -= SPARKS.gravity * dt;
+      s.v.multiplyScalar(Math.exp(-1.5 * dt));
+      s.p.addScaledVector(s.v, dt);
+      const k = 1 - s.age / s.life, o = i * 6, l = SPARKS.len * (0.4 + k) / Math.max(0.5, s.v.length()); // (a streak SPARKS.len m long, shorter as it cools)
+      P[o] = s.p.x; P[o + 1] = s.p.y; P[o + 2] = s.p.z;
+      P[o + 3] = s.p.x - s.v.x * l; P[o + 4] = s.p.y - s.v.y * l; P[o + 5] = s.p.z - s.v.z * l;
+      const r = 1.6 * k + 0.4, gg = (0.55 + 0.6 * k * k) * k, b = 0.6 * k * k * k; // (white hot, then orange, fading)
+      C[o] = r; C[o + 1] = gg; C[o + 2] = b; C[o + 3] = r * 0.4; C[o + 4] = gg * 0.3; C[o + 5] = b * 0.2;
+    }
+    g.setDrawRange(0, S.length * 2);
+    g.attributes.position.needsUpdate = true;
+    g.attributes.color.needsUpdate = true;
+  }
+
   glow(p, n, color, size = 0.12) {
     if (this.glows.length >= GLOWS) this.glows.shift();
     _q.setFromUnitVectors(Z, n);
@@ -189,6 +231,7 @@ export class Impacts {
   clearGlows() { this.glows.length = 0; this.glowMesh.count = 0; }
 
   update(dt, floorAt) {
+    if (this.sparks.length || this.sparkLines.geometry.drawRange.count) this._updateSparks(dt);
     const G = this.glows;
     for (let i = G.length - 1; i >= 0; i--) if ((G[i].age += dt) > GLOW_LIFE) G.splice(i, 1);
     for (let i = 0; i < G.length; i++) {

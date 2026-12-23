@@ -325,6 +325,11 @@ body.ads #actions [data-act="jump"], body.ads #actions [data-act="heal"], body.a
 
 /* Hit marker: four short white lines round the aim point. */
 /* (A real size, not 0 x 0: an animated element gets its own layer, which would clip the lines.) */
+/* Suppressed (main.js NEAR_MISS): rounds going past, the view's edges darken and the colour drains. */
+#suppress { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0; }
+#suppress::before { content: ''; position: absolute; inset: 0; background: #808080; mix-blend-mode: saturation; opacity: .55; }
+#suppress::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 38%, rgba(10,8,6,.35) 70%, rgba(5,4,3,.8) 100%); }
+#suppress.hidden { display: none; }
 #hitMark { position: fixed; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; pointer-events: none; opacity: 0; }
 #hitMark i { position: absolute; left: 14px; top: 3px; width: 2px; height: 7px; background: #fff; box-shadow: 0 0 2px rgba(0,0,0,.8); transform-origin: 1px 12px; }
 #hitMark i:nth-child(1) { transform: rotate(45deg); }

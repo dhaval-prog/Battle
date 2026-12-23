@@ -20,6 +20,7 @@ export class Solids {
     this.pos = []; // 9 floats per triangle
     this.kind = []; // 0 wall, 1 floor (faces up or down)
     this.furn = []; // 1: the furniture's (userData.furniture): the camera sees through it ('camwall'; main.js fades it)
+    this.metal = []; // 1: metal (its material's metalness 0.2 or more, or userData.metal): a bullet sparks and pings off it
     this.see = []; // 0 solid, 1 see-through grille (bullets and the view pass), 2 + n glass pane n
     this.panes = []; // { mesh, broken, box } glass that breaks
     this.top = []; // highest point of each triangle
@@ -49,12 +50,13 @@ export class Solids {
       const g = m.geometry, P = g.attributes.position, I = g.index;
       const n = I ? I.count : P.count;
       const first = this.kind.length;
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material, metal = m.userData.metal || (mat?.metalness ?? 0) >= 0.2 ? 1 : 0;
       for (let i = 0; i < n; i += 3) {
         const ia = I ? I.getX(i) : i, ib = I ? I.getX(i + 1) : i + 1, ic = I ? I.getX(i + 2) : i + 2;
         _a.fromBufferAttribute(P, ia).applyMatrix4(m.matrixWorld);
         _b.fromBufferAttribute(P, ib).applyMatrix4(m.matrixWorld);
         _c.fromBufferAttribute(P, ic).applyMatrix4(m.matrixWorld);
-        this._addTri(_a, _b, _c, see, m.userData.furniture ? 1 : 0);
+        this._addTri(_a, _b, _c, see, m.userData.furniture ? 1 : 0, metal);
       }
       this.ranges.set(m, [first, this.kind.length]);
       if (m.userData.camThrough) this.camThrough.push([first, this.kind.length]);
@@ -74,7 +76,7 @@ export class Solids {
     this._stamp = new Uint32Array(this.kind.length);
   }
 
-  _addTri(a, b, c, see, furn = 0) {
+  _addTri(a, b, c, see, furn = 0, metal = 0) {
     _e1.subVectors(b, a); _e2.subVectors(c, a); _h.crossVectors(_e1, _e2);
     const area = _h.length();
     if (area < 1e-6) return;
@@ -83,6 +85,7 @@ export class Solids {
     this.kind.push(Math.abs(_h.y / area) > 0.6 ? 1 : 0);
     this.see.push(see);
     this.furn.push(furn);
+    this.metal.push(metal);
     this.top.push(Math.max(a.y, b.y, c.y));
     this.bot.push(Math.min(a.y, b.y, c.y));
     this.box.expandByPoint(a).expandByPoint(b).expandByPoint(c);

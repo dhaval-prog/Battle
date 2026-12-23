@@ -70,6 +70,17 @@ function buildGraph() {
   for (const kind of ['floor', 'wall', 'wood', 'fabric']) buffers['hit_' + kind] = [0, 1, 2].map((i) => make(kind === 'floor' ? 0.6 : 0.3, (d, sr) => hitOn(d, sr, kind, i)));
   buffers.click = make(0.12, aimClick);
   buffers.mark = make(0.09, hitTick);
+  // A shot landing (main.js hitMark): a meaty body thud, a bright ping for a head shot, a heavy crunch with a bass
+  // thump for a kill; a bullet into metal (the containers, lamps, the tank): a ricochet ping.
+  buffers.hitBody = [0, 1, 2].map((i) => make(0.18, (d, sr) => bodyThud(d, sr, i)));
+  buffers.hitHead = [0, 1].map((i) => make(0.45, (d, sr) => headPing(d, sr, i)));
+  buffers.killHit = [0, 1].map((i) => make(0.6, (d, sr) => killCrunch(d, sr, i)));
+  buffers.hit_metal = [0, 1, 2].map((i) => make(0.5, (d, sr) => metalPing(d, sr, i)));
+  // A bullet going past close by: its supersonic crack and the whiz of it (near misses).
+  buffers.whiz = [0, 1, 2].map((i) => make(0.35, (d, sr) => whiz(d, sr, i)));
+  // The trigger on an empty gun (dry fire), and the action's click on the last rounds of a magazine.
+  buffers.dryFire = make(0.12, (d, sr) => metal(d, sr, [[0, 0.9, 3400], [0.018, 0.5, 2100]], 0, 0.012));
+  buffers.lowAmmo = make(0.08, (d, sr) => metal(d, sr, [[0, 0.7, 4200]], 0, 0.01));
   buffers.rackBack = make(0.16, (d, sr) => rack(d, sr, 0));
   buffers.rackFwd = make(0.14, (d, sr) => rack(d, sr, 1));
   // Reloads (weapons/gunAnim.js): the Thompson's drum out, in, and dropped; the pistol's slide and cells; the
@@ -818,6 +829,61 @@ function aimClick(d, sr) {
 }
 
 // Hit marker: a short, bright tick.
+// A body hit: a short low punch with a wet slap on top.
+function bodyThud(d, sr, v) {
+  let lp = 0;
+  const f = 95 + v * 18;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.25;
+    d[i] = Math.sin(2 * Math.PI * f * t * (1 - t * 2)) * Math.exp(-t / 0.045) * 0.9 + lp * Math.exp(-t / 0.02) * 1.6 + noise() * Math.exp(-t / 0.002) * 0.3;
+  }
+}
+// A head shot: a bright metallic ping with a ring, over a small crack.
+function headPing(d, sr, v) {
+  const f = 1850 + v * 140;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    d[i] = (Math.sin(2 * Math.PI * f * t) + 0.45 * Math.sin(2 * Math.PI * f * 2.76 * t) + 0.25 * Math.sin(2 * Math.PI * f * 5.4 * t)) * Math.exp(-t / 0.11) * 0.55
+      + noise() * Math.exp(-t / 0.003) * 0.5;
+  }
+}
+// A kill: a crunch (grit bursts) over a deep thump falling in pitch.
+function killCrunch(d, sr, v) {
+  let lp = 0, seed = 7 + v * 13;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const bursts = Array.from({ length: 7 }, (_, k) => [k * 0.012 + rnd() * 0.01, 0.4 + rnd() * 0.6]);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.35;
+    let g = 0;
+    for (const [at, a] of bursts) if (t >= at) g += a * Math.exp(-(t - at) / 0.006);
+    const f = 70 * Math.exp(-t * 3) + 38;
+    d[i] = Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.16) * 1.1 + lp * g * 0.9 + noise() * Math.exp(-t / 0.004) * 0.4;
+  }
+}
+// A bullet off metal: a hard tick, then a ringing ping sliding down a little (a ricochet), with a short scrape.
+function metalPing(d, sr, v) {
+  const f = 2300 + v * 450;
+  let ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, ff = f * (1 - 0.18 * Math.min(1, t / 0.25));
+    ph += 2 * Math.PI * ff / sr;
+    d[i] = (Math.sin(ph) + 0.4 * Math.sin(ph * 2.71) + 0.2 * Math.sin(ph * 4.1)) * Math.exp(-t / 0.13) * 0.45 + noise() * Math.exp(-t / 0.004) * 0.9;
+  }
+}
+// A near miss: a sharp crack (the bullet's shock wave), then a short whistling whiz sweeping down.
+function whiz(d, sr, v) {
+  let lp = 0, ph = 0;
+  const f0 = 2600 + v * 500;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, ff = f0 * Math.exp(-t * 5);
+    ph += 2 * Math.PI * ff / sr;
+    lp += (noise() - lp) * 0.4;
+    const env = Math.sin(Math.PI * Math.min(1, t / 0.3)) ** 2;
+    d[i] = noise() * Math.exp(-t / 0.0025) * 1.2 + (Math.sin(ph) * 0.25 + lp * 0.5) * env * 0.7;
+  }
+}
 function hitTick(d, sr) {
   for (let i = 0; i < d.length; i++) {
     const t = i / sr;

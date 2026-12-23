@@ -1522,6 +1522,7 @@ export class PlayerController {
     const armed = this.c.armed !== false; // not with the rifle on the back
     // Both guns fire while the trigger is held (the pistol at its own, slower rate: fireInterval).
     const semi = c.rifle?.userData.gun === 'pistol'; // (only for its prone firing clip)
+    if (inp.fire && !this._prevFire && empty && armed && !this.busy && !this.reloading) this.dryFired = true; // (the trigger pulled on nothing: main.js clicks)
     this._prevFire = inp.fire;
     if (inp.fire && empty && armed && !this.reloading && !this.busy && !this.healing && this.vitals.canReload()) inp.reload = true;
     const shooting = inp.fire && armed && !empty && !this.busy && !this.reloading && !this.healing && gait !== 'sprint' && !(this.prone && moving) && !(this.cover && !this.cover.run && this.cover.popClear === false);
@@ -2289,7 +2290,8 @@ export class PlayerController {
     this.c.leanTarget = 0;
     this.c.peekTarget = 0;
     // Limp: the body falls as a body does (character.js startRagdoll; the clip below only if it can't)
-    if (this.c.startRagdoll({ from, power, back: clip === 'death_from_the_back', vel: this._deadV ? new THREE.Vector3(this._deadV.x, 0, this._deadV.z) : undefined })) { this._deadV = null; this.c.play(this.c.has(clip) ? clip : 'death_from_the_back', { fade: 0.15, once: true }); return; }
+    const shotK = this._shotK ?? 1; this._shotK = null; // (how hard the killing shot pushes: main.js KILL_MOMENT.push)
+    if (this.c.startRagdoll({ from, power, shotK, back: clip === 'death_from_the_back', vel: this._deadV ? new THREE.Vector3(this._deadV.x, 0, this._deadV.z) : undefined })) { this._deadV = null; this.c.play(this.c.has(clip) ? clip : 'death_from_the_back', { fade: 0.15, once: true }); return; }
     // Lying down already: it doesn't get up to fall: it stays down and goes limp (character.js deadProne).
     if (wasProne && this.c.has('prone_idle')) {
       this.c.prone = true; this.c.deadProne = true;

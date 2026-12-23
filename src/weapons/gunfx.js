@@ -37,6 +37,10 @@ const BIG_BRASS = 1; // the brass at its real size
 export const HIT_GLOW = { tommy: { c: [1, 0.45, 0.08], size: 0.11 }, pistol: { c: [0.5, 1, 0.15], size: 0.2 }, sniper: { c: [1, 0.6, 0.2], size: 0.15 } };
 // A body hit's mist (_mist): how many puffs, their size (m), speed (m/s) and life (s), and colour.
 const BODY_MIST = { n: 4, size: 0.13, speed: [1.2, 2.6], life: [0.28, 0.5], color: [0.32, 0.03, 0.03], alpha: 0.75 };
+// Smoke building up over a burst (SMOKE_BUILD): each shot's puff grows bigger and thicker the longer the trigger
+// is held (to full after `full` shots), and a burst of `haze` shots or more leaves a slow cloud hanging where the
+// muzzle was, drifting off. (Not aiming down the sight: that stays clear.)
+const SMOKE_BUILD = { full: 16, size: 1.3, alpha: 0.6, extra: 2, haze: 6 };
 const LONG_BURST = 7; // shots: a burst this long leaves a curling wisp of smoke over the barrel
 const _ts = new THREE.Vector3();
 const SHORT_LEN = 0.45; // m: the bullets between two full streaks (GUN_STYLE.tracerEvery)
@@ -172,9 +176,14 @@ export class GunFx {
       if (smoke && (pellet || (this.shots & 3) === 1)) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 1, size: pellet ? 0.12 : 0.07, speed: 0.4, up: 0.5, life: 0.5, color: SMOKE, spread: 0.02, alpha: 0.25, grow: 2, drift: dir.clone().multiplyScalar(-0.4) });
     }
     else if (pellet && smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.3), { n: 6, size: 0.3, speed: 2.2, up: 0.4, life: 1.4, color: SMOKE, alpha: 0.6, grow: 3, drift: dir.clone().multiplyScalar(1.2) });
-    else if (smoke && GUN_STYLE.lightSmoke) { // one small puff, blown back past the shooter and up
-      if ((this.shots & 1) === 1) this.smoke.puffs(start.clone().addScaledVector(dir, 0.1), { n: 1, size: 0.12, speed: 0.2, up: 0.35, life: 0.9, color: SMOKE, spread: 0.02, alpha: 0.5, grow: 3, drift: dir.clone().multiplyScalar(-0.9) });
-    } else if (smoke) this.smoke.puffs(start.clone().addScaledVector(dir, 0.15), { n: 2, size: 0.14, speed: 0.6, up: 0.35, life: 1, color: SMOKE, spread: 0.04, alpha: 0.55, grow: 3, drift: dir.clone().multiplyScalar(0.8) });
+    else if (smoke && GUN_STYLE.lightSmoke) { // one small puff, blown back past the shooter and up (bigger, and every shot, as a burst goes on)
+      const h = own ? Math.min(1, this.burst / SMOKE_BUILD.full) : 0;
+      if ((this.shots & 1) === 1 || h > 0.3) this.smoke.puffs(start.clone().addScaledVector(dir, 0.1), { n: 1 + Math.round(h * SMOKE_BUILD.extra * 0.5), size: 0.12 * (1 + h * SMOKE_BUILD.size), speed: 0.2, up: 0.35, life: 0.9 * (1 + h * 0.6), color: SMOKE, spread: 0.02 + h * 0.03, alpha: 0.5 * (1 + h * SMOKE_BUILD.alpha), grow: 3, drift: dir.clone().multiplyScalar(-0.9) });
+    } else if (smoke) {
+      const h = own ? Math.min(1, this.burst / SMOKE_BUILD.full) : 0;
+      this.smoke.puffs(start.clone().addScaledVector(dir, 0.15), { n: 2 + Math.round(h * SMOKE_BUILD.extra), size: 0.14 * (1 + h * SMOKE_BUILD.size), speed: 0.6, up: 0.35, life: 1 * (1 + h * 0.6), color: SMOKE, spread: 0.04 + h * 0.04, alpha: 0.55 * (1 + h * SMOKE_BUILD.alpha), grow: 3, drift: dir.clone().multiplyScalar(0.8) });
+    }
+    if (own) { this._hazeAt = start; this._hazeDir = dir.clone(); this._hazeOk = this.ads <= 0.5 && !plasma; }
     if (casing) this.eject(rifle, portAt);
     if (plasma) this.acidMuzzle(start, dir, own && this.ads > 0.5);
   }
@@ -224,6 +233,11 @@ export class GunFx {
 
   // Firing stopped (or a pause in the burst): let the barrel smoke.
   _endBurst() {
+    // A long burst: a slow haze left hanging where the muzzle was, drifting off sideways and up.
+    if (this.burst >= SMOKE_BUILD.haze && this._hazeOk && this._hazeAt) {
+      const k = Math.min(1, this.burst / SMOKE_BUILD.full), side = new THREE.Vector3(-this._hazeDir.z, 0, this._hazeDir.x).multiplyScalar(0.25);
+      this.smoke.puffs(this._hazeAt.clone().addScaledVector(this._hazeDir, 0.4), { n: 2 + Math.round(k * 3), size: 0.25 + k * 0.2, speed: 0.15, up: 0.25, life: 2.6 + k, color: SMOKE, spread: 0.18, alpha: 0.22 + k * 0.12, grow: 3.5, drift: side });
+    }
     if (this.burst >= 3) this.wisp = this.heavy ? 2.2 : Math.min(1.6, 0.5 + this.burst * 0.06);
     // A long burst: a thicker wisp that curls up off the hot barrel for a few seconds.
     this.curl = !this.heavy && this.burst >= LONG_BURST ? Math.min(1, 0.55 + (this.burst - LONG_BURST) * 0.04) : 0;
