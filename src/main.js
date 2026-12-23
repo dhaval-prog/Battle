@@ -11,6 +11,7 @@ import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainer, CONTAINER, containerTextures, loadContainerModels } from './world/container.js';
 import { buildCoverProps, coverPropTextures, loadBarrierModels } from './world/coverProps.js';
 import { loadHouseModels, houseTextures, loadWallModel, wallTextures } from './world/houses.js';
+import { loadStoneStairs, stoneStairTextures, stoneFlight, stoneCopies } from './world/stoneStairs.js';
 import { MIRRORED } from './player/coverAnim.js';
 import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
@@ -708,6 +709,42 @@ function lengthenRoom(m) {
   m.getObjectByName('play_mat')?.removeFromParent();
   m.updateMatrixWorld(true);
 }
+// The sofas' two stairs (tools/pack-room.mjs STAIR and SOFL.stair; room metres): the back sofa's stairwell, up
+// from its front towards the back (-z), and the left sofa's, up towards the front (+z) inside its front panel; each
+// `n` steps from the floor (a0: its foot) to y1 (a1: its top) between x0 and x1. Their wooden steps (treads,
+// risers and the open side's face; not the stairwell's walls) are taken out of the room's meshes and a stone
+// flight (world/stoneStairs.js) stands there instead, a hair wider. What you walk on is the same steps
+// (the room's collision boxes), so the multiplayer server's map doesn't change.
+const SOFA_STAIRS = [{ x0: -2.094, x1: -1.926, a0: -1.156, a1: -1.70, y1: 0.425, n: 52 }, { x0: -1.62, x1: -1.47, a0: 1.0, a1: 1.6, y1: 0.428, n: 52 }];
+function sofaStoneStairs(m) {
+  m.updateMatrixWorld(true);
+  const inv = m.matrixWorld.clone().invert(), v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  const inStair = (S, p) => {
+    const lo = Math.min(S.a0, S.a1), hi = Math.max(S.a0, S.a1);
+    if (p.x < S.x0 - 1e-4 || p.x > S.x1 + 1e-4 || p.z < lo - 1e-4 || p.z > hi + 1e-4 || p.y < -1e-3) return false;
+    const t = (p.z - S.a0) / (S.a1 - S.a0), i = Math.floor(t * S.n + 1e-3);
+    return p.y <= S.y1 * Math.min(S.n, i + 1) / S.n + 1.5e-3;
+  };
+  let cut = 0;
+  m.traverse((o) => {
+    if (!o.isMesh || !/^sofa_(back|left)/.test(o.name)) return;
+    const g = o.geometry, pos = g.attributes.position, toM = inv.clone().multiply(o.matrixWorld);
+    const idx = g.index ? g.index.array : Array.from({ length: pos.count }, (_, i) => i), keep = [];
+    for (let t = 0; t < idx.length; t += 3) {
+      for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(pos, idx[t + k]).applyMatrix4(toM);
+      const nx = Math.abs(e1.subVectors(v[1], v[0]).cross(e2.subVectors(v[2], v[0])).normalize().x);
+      if (nx < 0.9 && SOFA_STAIRS.some((S) => v.every((p) => inStair(S, p)))) { cut++; continue; }
+      keep.push(idx[t], idx[t + 1], idx[t + 2]);
+    }
+    if (keep.length === idx.length) return;
+    o.geometry = g.clone(); o.geometry.setIndex(keep);
+  });
+  for (const S of SOFA_STAIRS) {
+    const f = stoneFlight({ x0: S.x0 - 0.002, x1: S.x1 + 0.002, a0: S.a0, a1: S.a1, y0: 0, y1: S.y1, axis: 'z', copies: stoneCopies(S.y1, S.y1 / S.n) });
+    if (f) { f.name = 'stone_stairs_sofa'; m.add(f); }
+  }
+  console.log('sofa stairs: took out', cut, 'faces of wooden steps');
+}
 // The meshes under `group` that pass `test`, merged into one mesh for each material (in the group's own space).
 // The pieces must be plain (one material, not skinned, not see-through); each mesh takes the first piece's name
 // (with _merged), shadows and userData.
@@ -1167,6 +1204,7 @@ function loadWorld() {
       src.parent.add(w);
     }
     lengthenRoom(m);
+    if (await loadStoneStairs(loader)) sofaStoneStairs(m); // (the sofas' wooden steps: stone flights instead)
     m.scale.setScalar(ROOM.scale);
     // No TV on the TV unit (taken off: its top is open), and none of its collision (NO_TV).
     { const tv = []; m.traverse((o) => { if (/^tv_set/.test(o.name)) tv.push(o); }); for (const o of tv) o.parent?.remove(o); }
@@ -1247,10 +1285,10 @@ function loadWorld() {
     await breathe(); step(0.8);
     {
       const before = scene.children.length;
-      await Promise.all([loadHouseModels(loader), loadWallModel(loader)]); // (the three house models standing for town buildings, the courtyard's stone walls: world/houses.js)
+      await Promise.all([loadHouseModels(loader), loadWallModel(loader), loadStoneStairs(loader)]); // (the three house models standing for town buildings, the courtyard's stone walls: world/houses.js)
       town = buildTown({ scene, solids });
       roomFurniture.push(...town.boxes);
-      for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures()]) renderer.initTexture(t);
+      for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures(), ...stoneStairTextures()]) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
     }
     // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
