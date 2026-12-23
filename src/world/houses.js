@@ -1,6 +1,7 @@
 // Three of the town's buildings are houses from model files (public/models/houses/, packed from the scans by
 // tools/pack-scans.mjs): a whitewashed house with an upper room, a mud-brick house with an archway, and a grey
-// two-storey with a roof hut. Which building each takes is in world/town.js (BUILDINGS: `house`).
+// two-storey with a roof hut; and a rusty fuel stop (a kiosk, and a canopy over three pumps) for the gas station.
+// Which building each takes is in world/town.js (BUILDINGS: `house`).
 // Each is scaled whole to fit its building's footprint (HOUSE_FIT of it) and turned so its door faces the old
 // building's first door. Seen: the full model (about 20 000 faces). Solid: a lighter copy of the same shape
 // (houses/col/: 3 000 to 12 000 faces, never drawn), so you walk round its real walls and can stand on its roofs
@@ -9,7 +10,7 @@
 //   buildHouse(b, [x, z])  (world/town.js) -> { group (seen and solid), box (THREE.Box3 on the floor), loot }
 import * as THREE from 'three';
 
-export const HOUSES = ['house1', 'subwayhouse2', 'stonehouse4'];
+export const HOUSES = ['house1', 'subwayhouse2', 'stonehouse4', 'fuelstop'];
 export const HOUSE_FIT = 0.95; // (of the footprint: a little room round it)
 // Which way the model's door faces (its +z) turned to face a side of the footprint.
 const FACE = { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2 };
@@ -39,7 +40,7 @@ export function buildHouse(b, [x, z]) {
   const H = loaded.get(b.house), size = H.box.getSize(new THREE.Vector3()), mid = H.box.getCenter(new THREE.Vector3());
   const yaw = FACE[b.doors?.[0]?.[0] ?? 's'], across = Math.abs(Math.sin(yaw)) > 0.5; // (turned a quarter: its x along the footprint's z)
   const W = b.w / 10, D = b.d / 10, fx = across ? size.z : size.x, fz = across ? size.x : size.z;
-  const k = Math.min(W / fx, D / fz) * HOUSE_FIT;
+  const k = Math.min(W / fx, D / fz) * HOUSE_FIT * (b.grow ?? 1); // (grow: past its footprint, where there's room: the fuel stop)
   const group = new THREE.Group(); group.name = 'town_house';
   group.position.set(x, 0.06, z); group.rotation.y = yaw;
   for (const src of [H.seen, H.solid]) {
