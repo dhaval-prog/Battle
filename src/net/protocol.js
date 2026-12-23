@@ -68,11 +68,12 @@ export const HEAL = { hp: 15, count: 5, time: 2, gap: 1800 };
 // The guns: damage per hit and the shortest time between shots (s), as in the game (main.js GUNS).
 export const GUN = {
   tommy: { damage: 22, interval: 0.085 },
-  pistol: { damage: 28, interval: 0.18 },
+  pistol: { damage: 26, interval: 0.2 }, // the pistol (a revolver-style hand gun, in the slime gun's place)
   sniper: { damage: 75, interval: 1.25 }, // the sniper rifle: one heavy round, a bolt worked between
   // The pump shotgun: 12 gauge, 9 pellets a shot (each pellet its own shot message), each 11 a hit, out to
   // 26 m.
   shotgun: { damage: 11, interval: 0.55, pellets: 9, range: 26 },
+  smg: { damage: 15, interval: 0.07 }, // the SMG: a quick spray of light rounds, less a hit than the Thompson's
 };
 // Postures.
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };

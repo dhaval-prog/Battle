@@ -34,7 +34,7 @@ const DUST = [0.96, 0.88, 0.72], SMOKE = [1, 1, 1], DIRT = [0.62, 0.48, 0.33];
 const TOON_CASING = 1.4; // cartoon casings: this much bigger
 const BIG_BRASS = 1; // the brass at its real size
 // Each gun's mark where its rounds go in: a glowing hole in its colour (fx/impacts.js glow).
-export const HIT_GLOW = { tommy: { c: [1, 0.45, 0.08], size: 0.11 }, pistol: { c: [0.5, 1, 0.15], size: 0.2 }, sniper: { c: [1, 0.6, 0.2], size: 0.15 } };
+export const HIT_GLOW = { tommy: { c: [1, 0.45, 0.08], size: 0.11 }, slime: { c: [0.5, 1, 0.15], size: 0.2 }, sniper: { c: [1, 0.6, 0.2], size: 0.15 } };
 // A body hit's mist (_mist): how many puffs, their size (m), speed (m/s) and life (s), and colour.
 const BODY_MIST = { n: 4, size: 0.13, speed: [1.2, 2.6], life: [0.28, 0.5], color: [0.32, 0.03, 0.03], alpha: 0.75 };
 // Smoke building up over a burst (SMOKE_BUILD): each shot's puff grows bigger and thicker the longer the trigger
@@ -150,7 +150,7 @@ export class GunFx {
   // onLand(): called when the bullet gets there (the hit's reaction: fx/hits.js).
   // gun: whose round it is ('tommy', 'pistol', ...; by default from plasma), for its own mark where it lands.
   shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, body = false, onLand = null, gun = null, own = false } = {}) {
-    gun ??= plasma ? 'pistol' : 'tommy';
+    gun ??= plasma ? 'slime' : 'tommy';
     // (the barrel smoke after a burst is the player's own gun's: only their own shots count towards it, not
     // the soldiers' or other players' - those used to set the player's barrel smoking when they hadn't fired)
     if (own) {
@@ -292,8 +292,8 @@ export class GunFx {
   _realHit(p, dir, small, gun = null) {
     const s = this.surfaceAt?.(p, dir) ?? { normal: new THREE.Vector3(0, 1, 0), kind: 'floor' };
     this.impacts.hit(p, s.normal, s.kind, dir, small, { chunky: gun === 'tommy', thin: this._thin });
-    if (gun === 'pistol') this.plasmaSplash(p, s.normal);
-    if (gun === 'pistol' && !small) this.impacts.glow(p, s.normal, HIT_GLOW[gun].c, HIT_GLOW[gun].size * rand(0.85, 1.15));
+    if (gun === 'slime') this.plasmaSplash(p, s.normal); // (no slime gun now: the pistol fires real rounds)
+    if (gun === 'slime' && !small) this.impacts.glow(p, s.normal, HIT_GLOW[gun].c, HIT_GLOW[gun].size * rand(0.85, 1.15));
     return s.kind; // (for its sound: audio.js hit_<kind>)
   }
 

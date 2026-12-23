@@ -18,9 +18,15 @@ export const RELOAD_STEPS = {
     { p: 0.12, s: 'magOut', v: 0.7 }, { p: 0.24, drop: 'mag' }, { p: 0.56, s: 'magIn', v: 0.85, jolt: 1 },
     { p: 0.68, s: 'rackBack', v: 0.75 }, { p: 0.78, s: 'rackFwd', v: 0.8, jolt: 0.6 },
   ],
+  // The pistol: the magazine out of the grip and a new one slapped in, the slide let go.
   pistol: [
-    { p: 0.17, s: 'cellOut', v: 0.6, rate: 0.85 }, { p: 0.34, s: 'gear', v: 0.3, rate: 1.2 }, { p: 0.6, s: 'cellIn', v: 0.8, jolt: 0.5 },
-    { p: 0.66, s: 'rackFwd', v: 0.5, rate: 1.5 }, { p: 0.7, s: 'powerUp', v: 0.35, rate: 1.4 },
+    { p: 0.16, s: 'magOut', v: 0.55, rate: 1.35 }, { p: 0.55, s: 'magIn', v: 0.75, rate: 1.3, jolt: 0.6 },
+    { p: 0.7, s: 'rackFwd', v: 0.65, rate: 1.45, jolt: 0.4 },
+  ],
+  // The SMG: the straight magazine out and in, the bolt pulled back and let go.
+  smg: [
+    { p: 0.14, s: 'magOut', v: 0.65, rate: 1.15 }, { p: 0.52, s: 'magIn', v: 0.8, rate: 1.15, jolt: 0.8 },
+    { p: 0.68, s: 'rackBack', v: 0.7, rate: 1.2 }, { p: 0.77, s: 'rackFwd', v: 0.75, rate: 1.2, jolt: 0.5 },
   ],
   // The sniper rifle: the bolt up and back, the magazine out and in, the bolt home.
   sniper: [
@@ -95,7 +101,7 @@ export class GunAnim {
       P.pos.y += -0.012 * j; P.rot.multiply(_q.setFromEuler(_e.set(0.06 * j, 0, -0.04 * j)));
     }
     // Reloading: the gun tipped a little so the side being worked on shows.
-    if (this.reload && kind !== 'pistol') { // (the slime gun's own clips move it)
+    if (this.reload) {
       const k = bump(this.reload.p, 0.04, 0.3, 0.95);
       P.rot.multiply(_q.setFromEuler(_e.set(0.12 * k, 0, -0.35 * k)));
     }

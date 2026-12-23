@@ -87,6 +87,8 @@ body.touch .clips button, body.touch #panel .wrap button { font-size: 14px; padd
 #grenadeTimer { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); color: #fff; font: 700 18px/1 system-ui, sans-serif; background: rgba(170,24,16,.6); border: 1px solid rgba(255,140,120,.7); padding: 4px 10px; border-radius: 12px; pointer-events: none; font-variant-numeric: tabular-nums; }
 #grenadeTimer.low { background: #e0301e; }
 body.grenade-aim #crosshair { color: #ff5a3c; }
+/* The shotgun's crosshair: a ring (its pellets' spread) instead of the +. */
+body.gun-shotgun #crosshair { font-size: 0; width: 30px; height: 30px; border: 2px solid currentColor; border-radius: 50%; box-shadow: 0 0 3px #000, inset 0 0 3px #000; }
 body.touch #playHud .help.touch-only { bottom: auto; top: calc(14px + env(safe-area-inset-top)); }
 @media (max-height: 500px) {
   body.touch #panel { max-width: 360px; }

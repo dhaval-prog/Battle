@@ -8,6 +8,7 @@
 // l over CONTAINER.l * 1.5: two containers end to end (the town's long ones). h is not used: each model is as tall
 // as its own shape makes it (CONTAINER_MODELS).
 // Its collision: one invisible box (metal: sparks and a ping), its footprint by its model's height.
+// buildOpenContainer: one standing open, built in code, to walk into (below).
 import * as THREE from 'three';
 
 // room: its middle in the room's own metres (main.js scales it with the room, so it stays in its corner when the
@@ -80,4 +81,69 @@ export function buildContainer(scene, solids, { x: px, z: pz, w, l, yaw = 0, y =
   solids.add(group);
   const local = new THREE.Box3(new THREE.Vector3(-w / 2 - 0.1, 0, -l / 2 - 0.1), new THREE.Vector3(w / 2 + 0.1, top, l / 2 + 0.1));
   return local.applyMatrix4(group.matrixWorld); // (its box on the floor, in the world)
+}
+
+// ---- open containers: an empty steel box you can walk into ------------------------------------------------
+// Some of the containers stand open (the town picks them: buildOpenContainer). Built in code: corrugated steel
+// walls in the container's colour, a plank floor, a door frame at +z and its two doors swung right round flat
+// against the sides. Each wall, the roof and each door collide as its own thin box (metal), so you can walk in,
+// shoot out of it, and climb onto its roof as onto the others.
+export const OPEN = { h: 2.7, t: 0.06, floor: 0.1, post: 0.16, header: 0.3, rib: 0.28 };
+const ribTex = (() => { let t = null; return () => t ??= (() => {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64; const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 64, 0);
+  for (const [s, v] of [[0, 175], [0.18, 225], [0.32, 215], [0.5, 160], [0.68, 140], [0.82, 160], [1, 175]]) g.addColorStop(s, `rgb(${v},${v},${v})`);
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(${90 + Math.random() * 60},${50 + Math.random() * 30},20,${Math.random() * 0.35})`; x.fillRect(Math.random() * 64, Math.random() * 64, 1 + Math.random() * 4, 1 + Math.random() * 6); }
+  const tx = new THREE.CanvasTexture(c); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.colorSpace = THREE.SRGBColorSpace; return tx; })(); })();
+const plankTex = (() => { let t = null; return () => t ??= (() => {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128; const x = c.getContext('2d');
+  for (let i = 0; i < 8; i++) { const v = 70 + Math.random() * 40; x.fillStyle = `rgb(${v + 30},${v},${v * 0.6})`; x.fillRect(i * 16, 0, 16, 128); x.fillStyle = 'rgba(0,0,0,.45)'; x.fillRect(i * 16, 0, 1, 128); }
+  for (let i = 0; i < 400; i++) { x.fillStyle = `rgba(30,20,10,${Math.random() * 0.25})`; x.fillRect(Math.random() * 128, Math.random() * 128, 1, 3 + Math.random() * 12); }
+  const tx = new THREE.CanvasTexture(c); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.colorSpace = THREE.SRGBColorSpace; return tx; })(); })();
+const steelMats = new Map();
+function steel(color) {
+  if (!steelMats.has(color)) steelMats.set(color, new THREE.MeshStandardMaterial({ color, map: ribTex(), bumpMap: ribTex(), bumpScale: 1.2, roughness: 0.78, metalness: 0.35, side: THREE.DoubleSide }));
+  return steelMats.get(color);
+}
+let floorMat = null, darkMat = null;
+// A box whose texture repeats once per `rib` metres along `along` ('x' | 'z'), ribs upright.
+function slab(group, mat, x0, y0, z0, x1, y1, z1, along, rib = OPEN.rib, collide = true) {
+  const sx = x1 - x0, sy = y1 - y0, sz = z1 - z0, geo = new THREE.BoxGeometry(sx, sy, sz), uv = geo.attributes.uv, n = geo.attributes.normal;
+  for (let i = 0; i < uv.count; i++) { // (each face: u across, along the ribs' run; v up)
+    const ax = Math.abs(n.getX(i)), az = Math.abs(n.getZ(i));
+    const w = ax > 0.5 ? sz : az > 0.5 ? sx : along === 'x' ? sx : sz, hgt = ax > 0.5 || az > 0.5 ? sy : (along === 'x' ? sz : sx);
+    uv.setXY(i, uv.getX(i) * w / rib, uv.getY(i) * hgt / 2);
+  }
+  const m = new THREE.Mesh(geo, mat); m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  m.castShadow = m.receiveShadow = true; m.userData.ghost = !collide;
+  if (collide) m.userData.metal = true;
+  group.add(m); return m;
+}
+// x, z: its middle; w across, l along (z, before yaw), its doors at +z; color: its paint.
+export function buildOpenContainer(scene, solids, { x: px, z: pz, w, l, yaw = 0, y = 0, color = 0x8a8f92 }) {
+  const O = OPEN, g = new THREE.Group(), S = steel(color), hw = w / 2, hl = l / 2, H = O.h, T = O.t;
+  floorMat ??= new THREE.MeshStandardMaterial({ map: plankTex(), roughness: 0.9 });
+  darkMat ??= new THREE.MeshStandardMaterial({ color: 0x2a2c2e, roughness: 0.6, metalness: 0.5 });
+  g.name = 'container_open'; g.position.set(px, y, pz); g.rotation.y = yaw;
+  slab(g, S, -hw, 0, -hl, -hw + T, H, hl, 'z'); slab(g, S, hw - T, 0, -hl, hw, H, hl, 'z'); // the sides
+  slab(g, S, -hw, 0, -hl, hw, H, -hl + T, 'x'); // the back
+  slab(g, S, -hw, H - T, -hl, hw, H, hl, 'x', 0.5); // the roof
+  slab(g, floorMat, -hw + T, 0, -hl + T, hw - T, O.floor, hl, 'x', 2); // the floor (a low step up)
+  // The door frame: two corner posts and the header over the opening (the doorway 2.2 m wide, 2.4 m high).
+  slab(g, darkMat, -hw, 0, hl - 0.12, -hw + O.post, H, hl, 'x', 1); slab(g, darkMat, hw - O.post, 0, hl - 0.12, hw, H, hl, 'x', 1);
+  slab(g, darkMat, -hw, H - O.header, hl - 0.12, hw, H, hl, 'x', 1);
+  slab(g, darkMat, -hw, -0.02, -hl, hw, 0.12, -hl + 0.12, 'x', 1); // (the bottom rail at the back)
+  // The doors, swung right round: flat on the outside of each side, from the end back (their locking bars out).
+  for (const s of [-1, 1]) {
+    const x0 = s * (hw + 0.02), x1 = s * (hw + 0.07), d = slab(g, S, Math.min(x0, x1), 0.05, hl - hw, Math.max(x0, x1), H - 0.05, hl, 'z');
+    d.name = 'door';
+    for (const k of [0.25, 0.7]) {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, H - 0.25, 8), darkMat);
+      bar.position.set(s * (hw + 0.095), H / 2, hl - hw * k); bar.castShadow = true; bar.userData.ghost = true; g.add(bar);
+    }
+  }
+  scene.add(g); g.updateMatrixWorld(true); solids.add(g);
+  const local = new THREE.Box3(new THREE.Vector3(-hw - 0.15, 0, -hl - 0.1), new THREE.Vector3(hw + 0.15, H, hl + 0.1));
+  return local.applyMatrix4(g.matrixWorld);
 }

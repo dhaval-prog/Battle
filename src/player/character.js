@@ -10,7 +10,7 @@
 //  - spring bones (player/springBones.js): the hair (made here: the models' hair is part of the head) and worn
 //    armour's front swing and settle with the body's moves
 import * as THREE from 'three';
-import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8, SCOPE_COLOUR } from '../world/newGuns.js';
+import { makeNewGun, NEW_GUNS, makeScope, scopeFits, fitSniper8, SCOPE_COLOUR, hasFileGun } from '../world/newGuns.js';
 import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
 import { dressUp } from './look.js';
@@ -2348,13 +2348,13 @@ export class Character {
   // or 8x; with none fitted, the red dot). Returns the one in use.
   setSight(name) {
     this.wantSight = name;
-    const ud = this._tommy()?.userData ?? {}, mag = ud.opticMag ?? 0;
+    const ud = (this.rifle.userData.gun === 'smg' ? this.rifle : this._tommy())?.userData ?? {}, mag = ud.opticMag ?? 0;
     if (name === '4x' && !mag) name = 'red';
     this.sight = name;
-    if (this.scope) this.scope.visible = name === 'red';
-    if (this.scope4x) this.scope4x.visible = name === '4x' && mag === 4 && !ud.optic;
+    if (this.scope) this.scope.visible = false; // (the Thompson carries no sight: its red dot is never shown)
+    if (this.scope4x) this.scope4x.visible = false; // (nor its 4x: the scopes go on the SMG now)
     if (ud.optic) ud.optic.visible = name === '4x';
-    this._sightEye = name === '4x' ? ud.fitEye : this.scope ? this._redEye : null;
+    this._sightEye = name === '4x' ? ud.fitEye : null;
     return name;
   }
   // The Thompson's model (the one with the rail sights).
@@ -2376,7 +2376,7 @@ export class Character {
         ud.fitEye = this._scope4xEye.clone();
         ud.fitLens = this._scope4xEye.clone().setZ(this._scope4xEye.z + 0.2);
       } else {
-        const s = makeScope(mag), rail = kind === 'tommy' ? this._rail() : new THREE.Vector3(0, 0.077, 0.29); // (others: forward on the barrel)
+        const s = makeScope(mag), rail = kind === 'tommy' ? this._rail() : (g.getObjectByName('rail')?.position.clone() ?? new THREE.Vector3(0, 0.077, 0.29)); // (others: their rail mark, or forward on the barrel)
         s.position.copy(rail).setY(rail.y - 0.002);
         g.add(s);
         ud.optic = s;
@@ -2885,7 +2885,7 @@ export class Character {
   // back's (this.backGun) each take whichever the inventory needs. gunObj(kind): that model (null if none).
   gunObj(kind) {
     if (this._guns?.[kind]) return this._guns[kind];
-    if (NEW_GUNS.includes(kind) && this.bones.Spine2) { // the guns built in code (world/newGuns.js)
+    if ((NEW_GUNS.includes(kind) || (kind === 'pistol' && hasFileGun('pistol'))) && this.bones.Spine2) { // the guns built in code or from files (world/newGuns.js)
       const g = makeNewGun(kind);
       g.userData.gun = kind;
       g.updateMatrixWorld(true);

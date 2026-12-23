@@ -18,8 +18,9 @@
 // the floor, for roomFree), loot ([x, z, y, yaw] spots inside), keepOut (for the forest) }.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { buildContainer, CONTAINER } from './container.js';
+import { buildContainer, buildOpenContainer, CONTAINER } from './container.js';
 import { buildHouse, hasHouse, wallFor, wallPieces } from './houses.js';
+import { stoneFlight, stoneCopies, STONE_RISERS, hasStoneStairs } from './stoneStairs.js';
 
 // The pad's north-west corner in the room (game m): its west edge just clear of the left sofa, its north edge in
 // front of the back sofa; 79.1 x 67.6 m. A plan mm is 0.1 m.
@@ -67,6 +68,9 @@ export const CONTAINERS = [
   [611.5, 515.4, 60, -30, 0xd67c30], [167.1, 607, 60, 0, 0xd67c30], [250.7, 597.9, 60, -40, 0xd67c30], [404.2, 601.3, 122, 22, 0x783440],
   [283.9, 647.1, 60, 0, 0x345c96], [373.3, 649.4, 60, 0, 0x345c96],
 ];
+// How many of the containers stand open, their doors swung back: an empty steel box to walk into
+// (world/container.js buildOpenContainer; the town picks those with room in front of their doors).
+export const OPEN_CONTAINERS = 6;
 // The pad: concrete under the buildings, its south band and its east strip left to the forest (plan mm).
 export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 546], [0, 546]];
 const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 1.4, LANDING = 1.2;
@@ -230,17 +234,18 @@ function building(b) {
   // that comes up through it.
   const side = b.stairs ?? 'w', sx = side === 'w' ? -1 : 1, colX = (c) => { const a = sx * (hx - T) - sx * c * FLIGHT_W, o = a - sx * FLIGHT_W; return [Math.min(a, o), Math.max(a, o)]; };
   const zA = -hz + T + LANDING, zB = hz - T - LANDING, holes = new Map(); // (level index -> slab holes)
-  const flights = [];
+  const flights = [], stone = [], SM = hasStoneStairs() ? HIDDEN : M.stairs; // (the steps: hidden under a stone flight, world/stoneStairs.js)
   const ups = b.kind === 'canopy' ? [] : [...levels.slice(1), top]; // (up to each floor, and the terrace)
   let from = 0;
   ups.forEach((to, i) => {
-    const rise = to - from, n = Math.ceil(rise / STEP_RISE), r = rise / n, tread = Math.min(0.34, (zB - zA) / n), run = tread * n;
+    const rise = to - from, copies = stoneCopies(rise, STEP_RISE), n = STONE_RISERS * copies, r = rise / n, tread = Math.min(0.34, (zB - zA) / n), run = tread * n;
     const [x0, x1] = colX(i % 2), north = i % 2 === 0; // (the first flight goes south, the next north, ...)
     const s0 = north ? zA : zB - 0; // where it starts (at the bottom)
     for (let k = 0; k < n; k++) {
       const za = north ? s0 + k * tread : s0 - (k + 1) * tread, zb = za + tread;
-      kit.box(M.stairs, x0, from, za, x1, from + (k + 1) * r, zb);
+      kit.box(SM, x0, from, za, x1, from + (k + 1) * r, zb);
     }
+    stone.push({ x0, x1, a0: s0, a1: north ? s0 + run : s0 - run, y0: from, y1: to, copies });
     const z0 = north ? s0 : s0 - run, z1 = north ? s0 + run : s0;
     flights.push({ i: i + 1, hole: [x0, z0, x1, z1], col: i % 2, arrive: north ? 1 : 0, y: to, from: from, walk: [(x0 + x1) / 2, north ? s0 - LANDING / 2 : s0 + LANDING / 2, north ? s0 + run + LANDING / 2 : s0 - run - LANDING / 2] });
     from = to;
@@ -326,6 +331,7 @@ function building(b) {
   const group = new THREE.Group();
   group.name = 'town_' + b.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   kit.build(group, group.name);
+  for (const f of stone) { const m = stoneFlight(f); if (m) group.add(m); }
   return { group, loot, flights };
 }
 
@@ -345,19 +351,93 @@ function bridge(M) {
 }
 
 // A flight of stairs in a rect (game m, x0 z0 x1 z1), from the ground up to y, going down towards `down`.
-function flight(kit, M, [x0, z0, x1, z1], y, down) {
-  const along = down === 'n' || down === 's', len = along ? z1 - z0 : x1 - x0, n = Math.ceil(y / 0.35), r = y / n, tread = len / n;
+function flight(kit, M, [x0, z0, x1, z1], y, down, group) {
+  const along = down === 'n' || down === 's', len = along ? z1 - z0 : x1 - x0, copies = stoneCopies(y, 0.3), n = STONE_RISERS * copies, r = y / n, tread = len / n;
+  const SM = hasStoneStairs() ? HIDDEN : M.stairs;
   for (let k = 0; k < n; k++) {
     const h = (n - k) * r, a = k * tread, b2 = a + tread; // (k = 0: the top step, at the deck)
-    if (down === 's') kit.box(M.stairs, x0, 0, z0 + a, x1, h, z0 + b2);
-    else if (down === 'n') kit.box(M.stairs, x0, 0, z1 - b2, x1, h, z1 - a);
+    if (down === 's') kit.box(SM, x0, 0, z0 + a, x1, h, z0 + b2);
+    else if (down === 'n') kit.box(SM, x0, 0, z1 - b2, x1, h, z1 - a);
   }
+  const m = stoneFlight({ x0, x1, a0: down === 's' ? z1 : z0, a1: down === 's' ? z0 : z1, y0: 0, y1: y, copies });
+  if (m) group.add(m);
   // Its rails (the open sides).
   for (const xx of [x0, x1]) kit.box(M.rail, xx - 0.05, 0, z0, xx + 0.05, 0.1, z1, true);
 }
 
+// The flights up a house model (it's closed: no way in). Its solid copy is read from above on a grid of CELL m to
+// find its roofs: the main roof (the biggest flat part over 2.5 m) and the top (the highest flat part, if it's more
+// than a step above the main roof). A flight goes straight at a wall: from the ground up to the main roof's edge,
+// and from the main roof up to the top's, where its whole width meets the edge and the run in front of it is clear
+// (on the ground: on the pad, out of the other buildings, containers and lamps, `avoid`; on a roof: flat), the
+// nearest the middle of that side. Steps about ROOF_STEP m. -> [{ x0, x1, a0, a1, y0, y1, axis, copies }]
+const CELL = 0.5, ROOF_W = 1.8, ROOF_TREAD = 0.34, ROOF_STEP = 0.28;
+function houseStairs(h, avoid) {
+  const solids = []; h.group.traverse((o) => { if (o.isMesh && o.name === 'house_solid') solids.push(o); });
+  const box = h.box, rc = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0), o = new THREE.Vector3();
+  const height = (x, z) => {
+    if (x < box.min.x - 0.1 || x > box.max.x + 0.1 || z < box.min.z - 0.1 || z > box.max.z + 0.1) return 0.06;
+    rc.set(o.set(x, box.max.y + 5, z), down); const hit = rc.intersectObjects(solids, false)[0];
+    return hit ? hit.point.y : 0.06;
+  };
+  // The roof's levels: heights over 2.5 m in clusters (within 0.4 m of each other), with their areas.
+  const xs = [], zs = [];
+  for (let x = box.min.x + CELL / 2; x < box.max.x; x += CELL) xs.push(x);
+  for (let z = box.min.z + CELL / 2; z < box.max.z; z += CELL) zs.push(z);
+  const H = zs.map((z) => xs.map((x) => height(x, z)));
+  const hs = H.flat().filter((y) => y > 2.5).sort((a, b) => a - b), levels = [];
+  for (const y of hs) { const l = levels[levels.length - 1]; if (l && y - l.last < 0.4) { l.n++; l.last = y; l.sum += y; } else levels.push({ n: 1, last: y, sum: y }); }
+  levels.forEach((l) => (l.y = l.sum / l.n));
+  if (!levels.length) return [];
+  const main = levels.reduce((a, b) => (b.n > a.n ? b : a)), top = levels.filter((l) => l.n * CELL * CELL >= 3).reduce((a, b) => (b.y > a.y ? b : a), main);
+  const free = (x, z) => onPad(x, z) && !avoid.some((b) => x > b.min.x - 0.8 && x < b.max.x + 0.8 && z > b.min.z - 0.8 && z < b.max.z + 0.8);
+  const out = [];
+  // One flight from level `base` (null: the ground) up to `to`.
+  const find = (base, to) => {
+    const y0 = base ? base.y : 0.06, copies = stoneCopies(to.y - y0, ROOF_STEP), run = STONE_RISERS * copies * ROOF_TREAD, best = { score: -Infinity };
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { // (the way up: towards the wall)
+      const axis = dx ? 'x' : 'z', d = dx || dz, mid = axis === 'x' ? (box.min.z + box.max.z) / 2 : (box.min.x + box.max.x) / 2;
+      const acrossList = axis === 'x' ? zs : xs;
+      for (const c of acrossList) {
+        // March towards the wall along this line from outside the house (or across the roof) to the edge of `to`.
+        const c0 = c - ROOF_W / 2, c1 = c + ROOF_W / 2, P = (a, cc) => (axis === 'x' ? [a, cc] : [cc, a]);
+        const start = axis === 'x' ? (d > 0 ? box.min.x - run - 1.5 : box.max.x + run + 1.5) : (d > 0 ? box.min.z - run - 1.5 : box.max.z + run + 1.5);
+        const end = axis === 'x' ? (d > 0 ? box.max.x : box.min.x) : (d > 0 ? box.max.z : box.min.z);
+        let edge = null;
+        for (let a = start; (end - a) * d > 0; a += d * 0.1) {
+          const ys = [c0 + 0.1, c, c1 - 0.1].map((cc) => height(...P(a, cc)));
+          if (ys.every((y) => y > to.y - 0.35 && y < to.y + 1.3)) { edge = a; break; } // (a parapet: on it, and down inside)
+          if (ys.some((y) => y > to.y + 1.3)) break; // (something taller in the way first: not this roof's edge)
+        }
+        if (edge === null) continue;
+        const a1 = edge + d * 0.15, a0 = a1 - d * run, foot = a0 - d * 1.0;
+        // The run and a metre in front of its foot: clear, at the base's level.
+        let ok = true;
+        for (let a = foot; ok && (edge - 1.0 * d - a) * d > 0; a += d * CELL / 2) for (const cc of [c0, c, c1]) {
+          const [x, z] = P(a, cc), y = height(x, z);
+          if (base ? Math.abs(y - y0) > 0.45 : y > 0.4) { ok = false; break; }
+          if (!base && !free(x, z)) { ok = false; break; }
+        }
+        if (!ok) continue;
+        // The top: the edge's height a little in from it, standable and level with the roof past it.
+        const yTop = height(...P(edge + d * 0.3, c)), inner = height(...P(edge + d * 1.2, c));
+        if (yTop < to.y - 0.5 || yTop > to.y + 1.3 || inner < yTop - 1.3 || inner > yTop + 0.5) continue;
+        const score = -Math.abs(c - mid) - (base ? 0 : 0.01 * Math.abs(run));
+        if (score > best.score) Object.assign(best, { score, f: { x0: c0, x1: c1, a0, a1, y0, y1: yTop, axis, copies } });
+      }
+    }
+    return best.f ?? null;
+  };
+  const f1 = find(null, main);
+  if (f1) out.push(f1);
+  // (no way up to the main roof: straight up to the top instead, and down onto the main roof from there)
+  if (top !== main && (!f1 || top.y - main.y > 0.68)) { const f2 = f1 ? find(main, top) : find(null, top); if (f2) out.push(f2); }
+  if (!out.length) console.warn('no stairs up the house at', box.getCenter(o).x.toFixed(1));
+  return out;
+}
+
 export function buildTown({ scene, solids }) {
-  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [];
+  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [];
   root.name = 'town';
   // The pad: a thin slab of concrete (its top 6 cm up: stepped onto).
   {
@@ -372,7 +452,7 @@ export function buildTown({ scene, solids }) {
   for (const b of BUILDINGS) {
     if (b.house && hasHouse(b.house)) {
       const h = buildHouse(b, at(b.x, b.z));
-      root.add(h.group); loot.push(...h.loot); boxes.push(h.box);
+      root.add(h.group); loot.push(...h.loot); boxes.push(h.box); houses.push(h);
       continue;
     }
     const { group, loot: l, flights } = building(b), [x, z] = at(b.x, b.z);
@@ -427,7 +507,7 @@ export function buildTown({ scene, solids }) {
     for (const [px, pz] of [[x1 - 0.3, z0 + 0.3], [x1 - 0.3, z1 - 0.3], [(x0 + x1) / 2, z0 + 0.3], [(x0 + x1) / 2, z1 - 0.3]]) k.box(M.rail, px - 0.15, 0, pz - 0.15, px + 0.15, y - 0.3, pz + 0.15);
     k.box(M.rail, x0, y, z0, x1 - 2.2, y + 1.1, z0 + 0.1); // (its rails: north, south and east sides, open where the flights come up)
     k.box(M.rail, x0 + 2.4, y, z1 - 0.1, x1, y + 1.1, z1);
-    for (const f of DECK.flights) { const [a, b2] = at(f.rect[0], f.rect[1]), [c, d] = at(f.rect[2], f.rect[3]); flight(k, M, [a, b2, c, d], y, f.down); }
+    for (const f of DECK.flights) { const [a, b2] = at(f.rect[0], f.rect[1]), [c, d] = at(f.rect[2], f.rect[3]); flight(k, M, [a, b2, c, d], y, f.down, g); }
     k.build(g, 'town_deck'); root.add(g);
     for (const f of [DECK.rect, ...DECK.flights.map((f) => f.rect)]) { const [a, b2] = at(f[0], f[1]), [c, d] = at(f[2], f[3]); boxes.push(new THREE.Box3(new THREE.Vector3(a, 0, b2), new THREE.Vector3(c, y, d))); }
   }
@@ -447,9 +527,36 @@ export function buildTown({ scene, solids }) {
   root.updateMatrixWorld(true);
   solids.add(root);
   // The containers (world/container.js, in their colours: solid themselves).
-  for (const [cx, cz, len, rot, color] of CONTAINERS) {
-    const [x, z] = at(cx, cz), r = (rot * Math.PI) / 180;
-    boxes.push(buildContainer(scene, solids, { ...CONTAINER, l: len > 100 ? CONTAINER.l * 2 : CONTAINER.l, x, z, yaw: Math.PI / 2 - r, color }));
+  // Some of the 20-foot ones stand open, to walk into: up to OPEN_CONTAINERS of them, those with the ground in
+  // front of their doors clear for 4 m (on the pad, nothing built there, no other container).
+  const place = CONTAINERS.map(([cx, cz, len, rot]) => { const [x, z] = at(cx, cz), yaw = Math.PI / 2 - (rot * Math.PI) / 180, l = len > 100 ? CONTAINER.l * 2 : CONTAINER.l; return { x, z, yaw, l, len }; });
+  const near = (i, px, pz) => place.some((c, j) => { if (j === i) return false; const dx = px - c.x, dz = pz - c.z, s = Math.sin(-c.yaw), co = Math.cos(-c.yaw); const lx = dx * co + dz * s, lz = -dx * s + dz * co; return Math.abs(lx) < CONTAINER.w / 2 + 0.6 && Math.abs(lz) < c.l / 2 + 0.6; });
+  const doorsClear = (i) => { const c = place[i], fx = Math.sin(c.yaw), fz = Math.cos(c.yaw), ax = Math.cos(c.yaw), az = -Math.sin(c.yaw);
+    for (let d = 0.5; d <= 4; d += 0.5) for (const s of [-1, 0, 1]) { const px = c.x + fx * (c.l / 2 + d) + ax * s, pz = c.z + fz * (c.l / 2 + d) + az * s;
+      if (!onPad(px, pz) || near(i, px, pz) || boxes.some((b) => px > b.min.x - 0.3 && px < b.max.x + 0.3 && pz > b.min.z - 0.3 && pz < b.max.z + 0.3)) return false; }
+    return true; };
+  let opened = 0;
+  for (const [i, [, , , , color]] of CONTAINERS.entries()) {
+    const { x, z, yaw, l, len } = place[i], open = len < 100 && opened < OPEN_CONTAINERS && doorsClear(i);
+    if (open) opened++;
+    boxes.push((open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
   }
+  // Stairs up the house models (they have no way in): outside, from the ground to the main roof and from there to
+  // the top (houseStairs), solid steps under stone flights.
+  {
+    const k = new Kit(), g = new THREE.Group(), lamps = LAMPS.map(([lx, lz]) => { const [x, z] = at(lx, lz); return new THREE.Box3(new THREE.Vector3(x - 0.3, 0, z - 0.3), new THREE.Vector3(x + 0.3, LAMP_H, z + 0.3)); });
+    for (const h of houses) for (const f of houseStairs(h, [...boxes.filter((b) => b !== h.box), ...lamps])) {
+      const SM = hasStoneStairs() ? HIDDEN : M.stairs, { x0, x1, a0, a1, y0, y1, axis, copies } = f, n = STONE_RISERS * copies;
+      for (let i = 0; i < n; i++) {
+        const p = a0 + (a1 - a0) * i / n, q = a0 + (a1 - a0) * (i + 1) / n, top = y0 + (y1 - y0) * (i + 1) / n;
+        if (axis === 'z') k.box(SM, x0, y0, Math.min(p, q), x1, top, Math.max(p, q)); else k.box(SM, Math.min(p, q), y0, x0, Math.max(p, q), top, x1);
+      }
+      const m = stoneFlight(f); if (m) g.add(m);
+      const lo = Math.min(a0, a1), hi = Math.max(a0, a1);
+      boxes.push(axis === 'z' ? new THREE.Box3(new THREE.Vector3(x0, 0, lo), new THREE.Vector3(x1, y1, hi)) : new THREE.Box3(new THREE.Vector3(lo, 0, x0), new THREE.Vector3(hi, y1, x1)));
+    }
+    k.build(g, 'town_house_stairs'); root.add(g); g.updateMatrixWorld(true); solids.add(g);
+  }
+  root.traverse((o) => { if (o.isMesh && o.material === HIDDEN) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
   return { root, boxes, loot, stairs, keepOut: keepOut() };
 }
