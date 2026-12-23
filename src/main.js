@@ -53,6 +53,7 @@ import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
 import { createHudPro } from './ui/hudPro.js';
+import { ICON_COL, hookIcon, shieldIcon, chevronIcon, landIcon, floorArrowIcon, lockRingTex, iconSprite, setIcon } from './ui/worldIcons.js';
 import { Vitals, blastDamage, MAX_HP, GUN_AMMO } from './player/vitals.js';
 import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
@@ -4249,27 +4250,29 @@ document.getElementById('ropeHud')?.addEventListener('click', (e) => {
 // over the leaves.
 const HOOK_MARK = { px: 0.085, alt: 0.6, edge: 1.3, ease: 14 };
 const hookMarks = { list: [], line: null, tex: null };
-function hookMarkTex(color, text) {
-  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 160;
-  const g = cv.getContext('2d');
-  g.lineWidth = 9; g.strokeStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(64, 64, 50, 0, Math.PI * 2); g.stroke();
-  g.lineWidth = 6; g.strokeStyle = color; g.beginPath(); g.arc(64, 64, 50, 0, Math.PI * 2); g.stroke();
-  g.lineWidth = 7; g.lineCap = 'round'; g.lineJoin = 'round'; // (the hook: a shank and two tines)
-  g.beginPath(); g.moveTo(64, 36); g.lineTo(64, 84); g.moveTo(64, 84); g.quadraticCurveTo(40, 84, 40, 64); g.moveTo(64, 84); g.quadraticCurveTo(88, 84, 88, 64); g.stroke();
-  if (text) { g.font = '700 30px system-ui, sans-serif'; g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = 'rgba(0,0,0,.7)'; g.strokeText(text, 64, 150); g.fillStyle = '#fff'; g.fillText(text, 64, 150); }
-  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
-}
 const _hmV = new THREE.Vector3(), _hmE = new THREE.Vector3();
+// The rope's icon by what the swing does: cyan a clean swing, orange a pull up a wall (an arrow up on it), red
+// something in its way (not drawn at all on a phone), grey with a padlock out of reach.
+function hookLook(t, best) {
+  const col = t.blocked ? ICON_COL.blocked : t.wall && !t.curve ? ICON_COL.pull : ICON_COL.clean;
+  const text = !best ? '' : t.arcSide === 'left' ? `◀ ${Math.round(t.dist)} m` : t.arcSide === 'right' ? `${Math.round(t.dist)} m ▶` : `${Math.round(t.dist)} m`;
+  return hookIcon(col, { text, up: t.wall && !t.curve && !t.blocked });
+}
+// The lock-on: the crosshair onto a hook, a ring closes in on it (LOCK.t s) with a soft click.
+const LOCK = { t: 0.15, from: 2 };
 function updateHookMarks(dt, targets) {
   if (!hookMarks.line) {
     for (let i = 0; i < 3; i++) {
-      const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: hookMarkTex('#fff', ''), transparent: true, depthTest: false, depthWrite: false }));
-      m.center.set(0.5, 0.6); m.renderOrder = 7; m.visible = false; scene.add(m);
+      const m = iconSprite(hookIcon(ICON_COL.clean)); scene.add(m);
       hookMarks.list.push({ m, at: new THREE.Vector3(), on: false, key: '' });
     }
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
-    hookMarks.line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x6cff8a, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }));
+    hookMarks.line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x38e1ff, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }));
     hookMarks.line.renderOrder = 7; hookMarks.line.frustumCulled = false; hookMarks.line.visible = false; scene.add(hookMarks.line);
+    hookMarks.lock = iconSprite(lockRingTex(), [0.5, 0.5]); scene.add(hookMarks.lock);
+    hookMarks.far = iconSprite(hookIcon(ICON_COL.far, { lock: true })); scene.add(hookMarks.far);
+    hookMarks.next = iconSprite(hookIcon(ICON_COL.next, { next: true })); scene.add(hookMarks.next);
+    hookMarks.lockKey = ''; hookMarks.lockT = 1;
   }
   const k = 1 - Math.exp(-HOOK_MARK.ease * dt), pulse = 1 + 0.12 * Math.sin(performance.now() / 1000 * 6);
   for (let i = 0; i < hookMarks.list.length; i++) {
@@ -4277,13 +4280,12 @@ function updateHookMarks(dt, targets) {
     if (!t) { h.m.visible = false; h.on = false; continue; }
     if (!h.on) h.at.copy(t.at); else h.at.lerp(t.at, k);
     h.on = true;
-    // (the best one's distance, with the way its swing curves: ◀ a left arc, ▶ a right one)
-    const best = i === 0, color = best ? (t.quality === 'good' ? '#6cff8a' : '#ffb347') : '#ffffff', label = !best ? '' : t.arcSide === 'left' ? `◀ ${Math.round(t.dist)} m` : t.arcSide === 'right' ? `${Math.round(t.dist)} m ▶` : `${Math.round(t.dist)} m`, key = color + label;
-    if (h.key !== key) { h.key = key; h.m.material.map.dispose(); h.m.material.map = hookMarkTex(color, label); h.m.material.needsUpdate = true; }
+    const best = i === 0;
+    setIcon(h.m, hookLook(t, best));
     const size = camera.position.distanceTo(h.at) * HOOK_MARK.px * (best ? pulse : HOOK_MARK.alt);
-    h.m.scale.set(size, size * 1.25, 1);
+    h.m.scale.set(size, size * 1.31, 1);
     h.m.position.copy(h.at);
-    h.m.material.opacity = best ? 0.95 : 0.4;
+    h.m.material.opacity = best ? 0.95 : 0.45;
     h.m.visible = true;
   }
   // (the edge it'll catch, a short glowing line along it)
@@ -4293,13 +4295,61 @@ function updateHookMarks(dt, targets) {
     const e = _hmE.set(-t.normal.z, 0, t.normal.x); if (e.lengthSq() < 1e-4) e.set(1, 0, 0); e.normalize().multiplyScalar(HOOK_MARK.edge * (t.edge ? 1 : 0.5));
     const c = _hmV.copy(hookMarks.list[0].at), pos = L.geometry.attributes.position;
     pos.setXYZ(0, c.x - e.x, c.y, c.z - e.z); pos.setXYZ(1, c.x + e.x, c.y, c.z + e.z); pos.needsUpdate = true;
-    L.material.color.setHex(t.quality === 'good' ? 0x6cff8a : 0xffb347);
+    L.material.color.set(t.blocked ? ICON_COL.blocked : t.wall && !t.curve ? ICON_COL.pull : ICON_COL.clean);
+  }
+  // Lock-on: the best hook under the crosshair (or the one the crosshair itself picked): a new one, a ring closes in.
+  const lk = hookMarks.lock, onIt = !!t && (t.crosshair || t.off < HOOK_AIM.assist);
+  const key = onIt ? `${t.at.x.toFixed(1)},${t.at.y.toFixed(1)},${t.at.z.toFixed(1)}` : '';
+  if (key !== hookMarks.lockKey) {
+    if (key && (!hookMarks.lockKey || hookMarks.lockAt.distanceTo(t.at) > 0.6)) { hookMarks.lockT = 0; play('click', { volume: 0.3, rate: 1.6 }); }
+    hookMarks.lockKey = key; hookMarks.lockAt = (hookMarks.lockAt ?? new THREE.Vector3()).copy(t?.at ?? _hmV);
+  }
+  hookMarks.lockT = Math.min(1, hookMarks.lockT + dt / LOCK.t);
+  lk.visible = !!key;
+  if (lk.visible) {
+    const h0 = hookMarks.list[0], size = camera.position.distanceTo(h0.at) * HOOK_MARK.px * 1.15 * (LOCK.from - (LOCK.from - 1) * hookMarks.lockT);
+    lk.scale.set(size, size, 1); lk.position.copy(h0.at).y += size * 0.1;
+    lk.material.opacity = 0.35 + 0.6 * hookMarks.lockT;
+  }
+  // Out of reach where the crosshair is: a grey hook with a padlock, how far under it.
+  const far = coverUi.far, fm = hookMarks.far;
+  fm.visible = !!far && !t?.crosshair && ads < 0.5 && !(ctl.move?.kind === 'rope');
+  if (fm.visible) {
+    setIcon(fm, hookIcon(ICON_COL.far, { lock: true, text: `${Math.round(far.dist)} m` }));
+    const size = camera.position.distanceTo(far.at) * HOOK_MARK.px * 0.8;
+    fm.scale.set(size, size * 1.31, 1); fm.position.copy(far.at); fm.material.opacity = 0.75;
+  }
+  // Swinging: the next hook to chain to.
+  const nx = coverUi.next, nm = hookMarks.next;
+  nm.visible = !!nx && ctl.move?.kind === 'rope';
+  if (nm.visible) {
+    const size = camera.position.distanceTo(nx.at) * HOOK_MARK.px * 0.75 * pulse;
+    nm.scale.set(size, size * 1.31, 1); nm.position.copy(nx.at); nm.material.opacity = 0.8;
   }
 }
 // The grappling hook's preview: a dotted line from the hands to where it would bite (faint, brighter held to aim) and,
 // held, the swing it would make (dots along its path); by the ring, how far, or why it won't bite; the rope button's
 // wait sweeping round; swinging, the Jump button the big Let go.
 const ropePrev = { line: null, arc: null, info: document.getElementById('hookInfo'), text: '' };
+const ARC_FADE = 1; // s: the swing's preview fading out after you look away from its hook
+// On the rope: a small arc meter under the crosshair, its needle the rope's swing (back .. under the hook .. out
+// ahead), flashing in the release window at the top of the swing (controller move.sweet: the best moment to let go).
+const swingMeter = { el: null, needle: null, deg: null, sweet: null };
+function updateSwingMeter(onRope) {
+  if (!swingMeter.el) {
+    const el = document.createElement('div'); el.id = 'swingMeter'; el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = '<svg viewBox="0 0 120 70"><path class="tr" d="M10 60 A50 50 0 0 1 110 60"/><path class="sw" d="M85 16.7 A50 50 0 0 1 110 60"/><line class="nd" x1="60" y1="60" x2="60" y2="16"/><circle cx="60" cy="60" r="5"/></svg><b>LET GO</b>';
+    (document.getElementById('playHud') ?? document.body).appendChild(el);
+    swingMeter.el = el; swingMeter.needle = el.querySelector('.nd');
+  }
+  const m = onRope ? ctl.move : null;
+  swingMeter.el.classList.toggle('on', !!m);
+  if (!m) return;
+  const u = _rpFrom.subVectors(m.pos, m.pivot), h = u.x * m.fwd.x + u.z * m.fwd.z;
+  const deg = Math.round(THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(Math.atan2(h, -u.y)), -90, 90));
+  if (deg !== swingMeter.deg) { swingMeter.deg = deg; swingMeter.needle.setAttribute('transform', `rotate(${deg} 60 60)`); }
+  if (m.sweet !== swingMeter.sweet) { swingMeter.sweet = m.sweet; swingMeter.el.classList.toggle('sweet', m.sweet); }
+}
 const _rpFrom = new THREE.Vector3();
 function updateRopePreview(dt, onRope) {
   if (!ropePrev.line) {
@@ -4308,11 +4358,21 @@ function updateRopePreview(dt, onRope) {
       const m = new THREE.Points(g, new THREE.PointsMaterial({ color, size: size * Math.min(2, renderer.getPixelRatio()), sizeAttenuation: false, transparent: true, opacity: 0.8, depthWrite: false, depthTest: false }));
       m.frustumCulled = false; m.renderOrder = 6; m.visible = false; scene.add(m); return m;
     };
-    ropePrev.line = mk(64, 0xffb066, 5); ropePrev.arc = mk(40, 0xffffff, 4); // (px: seen as far as it reaches, over the leaves)
+    ropePrev.line = mk(64, 0xffb066, 5); ropePrev.arc = mk(40, 0xffffff, 5); // (px: seen as far as it reaches, over the leaves)
+    // (the swing's dots fade along it, a colour and an alpha each: dashes thinning out to where it lets you down)
+    ropePrev.arc.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(40 * 4), 4));
+    ropePrev.arc.material.vertexColors = true; ropePrev.arc.material.color.setHex(0xffffff);
+    ropePrev.land = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: landIcon(ICON_COL.clean), transparent: true, depthWrite: false, depthTest: false }));
+    ropePrev.land.rotation.x = -Math.PI / 2; ropePrev.land.renderOrder = 6; ropePrev.land.visible = false; scene.add(ropePrev.land);
+    ropePrev.fade = 0; ropePrev.col = new THREE.Color();
   }
   const a = coverUi.anchor, show = !!a && !onRope && !ctl.grappleState && ads < 0.5;
   updateHookMarks(dt, show && coverUi.anchor ? hookTapTargets() : null); // (one ring: where it goes; on a phone, up to 3 to tap)
-  ropePrev.line.visible = show && gr.manual; ropePrev.arc.visible = show && gr.arcN > 1;
+  ropePrev.line.visible = show && gr.manual;
+  // (the swing shown while looked at; looked away, it fades out over ARC_FADE s where it was)
+  const arcNow = show && gr.arcN > 1;
+  ropePrev.fade = arcNow ? 1 : Math.max(0, ropePrev.fade - dt / ARC_FADE);
+  ropePrev.arc.visible = ropePrev.fade > 0 && !onRope; ropePrev.land.visible = ropePrev.arc.visible;
   if (show) {
     // (dots every 0.45 m from the chest to the anchor, drifting along it so the line seems to run out to it)
     _rpFrom.copy(hero.root.position).y += 1.4;
@@ -4324,14 +4384,26 @@ function updateRopePreview(dt, onRope) {
     }
     pos.needsUpdate = true;
     ropePrev.line.material.opacity = gr.hold ? 0.95 : 0.4;
-    if (ropePrev.arc.visible) {
-      const ap = ropePrev.arc.geometry.attributes.position;
-      for (let i = 0; i < 40; i++) { const q = gr.arc[Math.min(i, gr.arcN - 1)]; ap.setXYZ(i, q.x, q.y - GRAPPLE.hands + 1.0, q.z); } // (the body's middle, under the hands)
+    if (arcNow) {
+      const ap = ropePrev.arc.geometry.attributes.position, n = gr.arcN;
+      for (let i = 0; i < 40; i++) { const q = gr.arc[Math.min(i, n - 1)]; ap.setXYZ(i, q.x, q.y - GRAPPLE.hands + 1.0, q.z); } // (the body's middle, under the hands)
       ap.needsUpdate = true;
-      ropePrev.arc.material.opacity = gr.manual ? 0.8 : 0.4;
-      ropePrev.arc.material.color.setHex(gr.manual || a.quality === 'good' ? 0xffffff : 0xffc870);
+      ropePrev.col.set(a.blocked ? ICON_COL.blocked : a.wall && !a.curve ? ICON_COL.pull : ICON_COL.clean);
+      // (where it lets you down: under the swing's last point, on what's there)
+      const e = gr.arc[n - 1], gy = solids.ground(e.x, e.z, e.y - GRAPPLE.hands + 0.5);
+      ropePrev.land.position.set(e.x, gy + 0.04, e.z);
+      ropePrev.land.material.map = landIcon(a.blocked ? ICON_COL.blocked : a.wall && !a.curve ? ICON_COL.pull : ICON_COL.clean);
+      const ls = Math.max(0.6, camera.position.distanceTo(ropePrev.land.position) * 0.05); ropePrev.land.scale.set(ls, ls, 1);
     }
   }
+  if (ropePrev.arc.visible) {
+    // (dashes: every other dot, fading along the swing, and all of them as it fades out)
+    const cl = ropePrev.arc.geometry.attributes.color, n = Math.max(2, Math.min(40, gr.arcN)), base = (gr.manual ? 0.95 : 0.6) * ropePrev.fade;
+    for (let i = 0; i < 40; i++) { const u = Math.min(1, i / (n - 1)), on = (i >> 1) % 2 === 0 && i < n; cl.setXYZW(i, ropePrev.col.r, ropePrev.col.g, ropePrev.col.b, on ? base * (1 - 0.7 * u) : 0); }
+    cl.needsUpdate = true; ropePrev.arc.material.opacity = 1;
+    ropePrev.land.material.opacity = 0.9 * ropePrev.fade;
+  }
+  updateSwingMeter(onRope);
   // How far, or why not (aiming, or a moment after a shot that couldn't bite).
   gr.missT = Math.max(0, gr.missT - dt);
   let text = '', cls = '';
@@ -4353,6 +4425,8 @@ const coverUi = { t: 0, act: null, opts: [], optMarks: [], ropeText: '', rhint: 
 // nearest to it), else where the crosshair itself is (no further than the scan's longest), else the scan's best;
 // one ring, its swing drawn.
 const HOOK_AIM = { assist: 0.21 };
+const FAR_HOOK = { most: 60 }; // m: further than this, no padlocked hook drawn where the crosshair is
+const _farDir = new THREE.Vector3(), _farAt = new THREE.Vector3();
 // The rings drawn for the rope: the one it goes to; on a phone (no Rope button: tap a ring) the next two as well.
 function hookTapTargets() {
   const a = coverUi.anchor; if (!a) return [];
@@ -4362,7 +4436,12 @@ function hookTapTargets() {
 // Phones: there is no Cover or Rope button. Tap what is drawn in the world: a rope ring fires the rope at it (and
 // the swing lets go by itself); the cover ghost takes that cover, a small ring in cover dashes to that one, and the
 // body in cover leaves it. Swinging, a tap anywhere else lets go. (touch.js onTap: a short touch that hardly moved.)
-const TAP_RING = { px: 54, part: 0.08 };
+const TAP_RING = { px: 54, part: 0.08, hook: 1.5 }; // (hook: the rope's and cover's icons, a touch area 1.5x what's drawn)
+// A tap that did something: a ripple where the finger was.
+function tapRipple(x, y) {
+  const r = document.createElement('div'); r.className = 'tap-ripple'; r.style.left = x + 'px'; r.style.top = y + 'px';
+  document.body.appendChild(r); setTimeout(() => r.remove(), 500);
+}
 const _tapV = new THREE.Vector3();
 function tapScreen(p, lift = 0) {
   _tapV.set(p.x, p.y + lift, p.z).project(camera);
@@ -4372,17 +4451,18 @@ function tapScreen(p, lift = 0) {
 function worldTap(x, y) {
   if (mode !== 'play' || paused || !ctl || ctl.dead || ctl.sky || !hero) return false;
   let best = null, bd = Math.max(TAP_RING.px, Math.min(innerWidth, innerHeight) * TAP_RING.part);
-  const near = (kind, p, data, lifts = [0]) => { if (!p) return; for (const l of lifts) { const q = tapScreen(p, l); if (!q) continue; const d = Math.hypot(q[0] - x, q[1] - y); if (d < bd) { bd = d; best = { kind, data }; } } };
+  const near = (kind, p, data, lifts = [0], big = 1) => { if (!p) return; for (const l of lifts) { const q = tapScreen(p, l); if (!q) continue; const d = Math.hypot(q[0] - x, q[1] - y) / big; if (d < bd) { bd = d; best = { kind, data }; } } };
   const onRope = ctl.move?.kind === 'rope';
-  if (!onRope && hookMarks.list.some((h) => h.m.visible)) for (const t of hookTapTargets()) near('hook', t.at, t);
-  if (coverFx.ghost?.visible && coverUi.ahead) near('cover', coverUi.ahead.spot, null, [0, 0.5, 1]);
+  if (!onRope && hookMarks.list.some((h) => h.m.visible)) for (const t of hookTapTargets()) near('hook', t.at, t, [0], TAP_RING.hook);
+  if (onRope && coverUi.next && hookMarks.next?.visible) near('hook', coverUi.next.at, coverUi.next, [0], TAP_RING.hook);
+  if ((coverFx.ghost?.visible || coverFx.shield?.visible) && coverUi.ahead) near('cover', coverUi.ahead.spot, null, [0, 0.5, 1, 1.4], TAP_RING.hook);
   if (coverFx.ghost2?.visible && coverUi.near) near('coverAt', coverUi.near.spot, coverUi.near, [0, 0.5, 1]);
   if (ctl.cover) {
     coverUi.optMarks.forEach((mk, i) => { if (mk.visible && coverUi.opts[i]) near('coverAt', coverUi.opts[i].spot, coverUi.opts[i], [0, 0.4]); });
     near('leave', hero.root.position, null, [0.4, 0.9]);
   }
-  if (!best) { if (onRope) { ctl.input.ropeHold = false; ctl.input.grapple = true; return true; } return false; }
-  buzz(12);
+  if (!best) { if (onRope) { ctl.input.ropeHold = false; ctl.input.grapple = true; tapRipple(x, y); return true; } return false; }
+  buzz(12); tapRipple(x, y);
   if (best.kind === 'hook') { ctl.input.ropeHold = false; ctl.input.grappleTarget = best.data; ctl.input.grappleAuto = true; ctl.input.grapple = true; }
   else if (best.kind === 'cover') ctl.input.cover = true;
   else if (best.kind === 'coverAt') ctl.coverTo(best.data, yaw + Math.PI);
@@ -4394,6 +4474,7 @@ function updateHookAim() {
   const can = !(ctl.dead || ctl.sky || ctl.move || ctl.grappleState || ropeOut || ctl.prone);
   gr.manual = false;
   coverUi.targets = can ? ctl.grappleScan(yaw + Math.PI) : [];
+  if (isTouch) coverUi.targets = coverUi.targets.filter((t) => !t.blocked); // (a blocked swing isn't offered on a phone)
   let a = null;
   if (can) {
     for (const t of coverUi.targets) if (t.off < HOOK_AIM.assist && (!a || t.off < a.off)) a = t;
@@ -4406,6 +4487,19 @@ function updateHookAim() {
       }
     }
     a ??= coverUi.targets[0] ?? null;
+  }
+  // (out of reach where the crosshair is: a grey padlocked hook there, if not too far off; swinging, the next hook)
+  coverUi.far = null;
+  if (can && !a?.crosshair) {
+    const c = ctl.grappleTarget(yaw + Math.PI, 0);
+    if (!c && ctl.grappleWhy === 'far' && ctl.aim && ctl.grappleDist < FAR_HOOK.most) {
+      const d = _farDir.copy(ctl.aim.dir).normalize(), h = solids.raycast(ctl.aim.from, d, FAR_HOOK.most + 3);
+      if (h) coverUi.far = { at: _farAt.copy(ctl.aim.from).addScaledVector(d, h.distance), dist: ctl.grappleDist };
+    }
+  }
+  coverUi.next = null;
+  if (ctl.move?.kind === 'rope') {
+    try { const piv = ctl.move.pivot; coverUi.next = ctl.grappleScan(yaw + Math.PI).find((t) => !t.blocked && t.at.distanceTo(piv) > 3) ?? null; } catch { coverUi.next = null; }
   }
   coverUi.anchor = a;
   gr.why = can ? ctl.grappleWhy : null; gr.dist = can ? (a?.dist ?? ctl.grappleDist) : 0;
@@ -4464,21 +4558,27 @@ function updateCoverUi(dt) {
   coverUi.btn?.classList.toggle('pulse', !C && !!(ahead || seek)); // (cover in reach: the phone's button breathes)
   coverUi.btn?.classList.toggle('seek', !C && !!seek);
   updateCoverMarks(dt, C, ahead, seek);
-  // The ring where a dash would go.
-  if (!coverUi.ring) {
-    coverUi.ring = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 32), new THREE.MeshBasicMaterial({ color: 0x8fd4ff, transparent: true, opacity: 0.8, depthWrite: false }));
-    coverUi.ring.rotation.x = -Math.PI / 2; coverUi.ring.renderOrder = 5; coverUi.ring.visible = false; scene.add(coverUi.ring);
-  }
-  coverUi.ring.visible = inCover && !!ahead;
-  if (coverUi.ring.visible) coverUi.ring.position.set(ahead.spot.x, ahead.spot.y + 0.03, ahead.spot.z);
-  // (in cover: the other covers a dash could go to, small and dim; the camera turned onto one makes it the ring)
+  // In cover: the next covers a dash could go to, a chevron each (‹ to the left, › to the right, as the camera sees
+  // it) with how far; the one the camera is turned onto (where Cover dashes) brighter and bigger.
+  const cy0 = yaw + Math.PI, rX = -Math.cos(cy0), rZ = Math.sin(cy0), hp = hero.root.position;
+  const chev = (mk, c, best) => {
+    const dx = c.spot.x - hp.x, dz = c.spot.z - hp.z, d = Math.hypot(dx, dz);
+    setIcon(mk, chevronIcon(dx * rX + dz * rZ >= 0 ? 1 : -1, `${Math.max(1, Math.round(d))} m`));
+    const size = camera.position.distanceTo(c.spot) * COVER_ICON.chev * (best ? 1 : 0.75);
+    mk.scale.set(size, size * 1.17, 1); mk.position.set(c.spot.x, c.spot.y + 0.55, c.spot.z);
+    mk.material.opacity = best ? 0.95 : 0.55;
+  };
+  if (!coverUi.ring) { coverUi.ring = iconSprite(chevronIcon(1, '')); scene.add(coverUi.ring); }
+  coverUi.ring.visible = inCover && !!ahead && ads < 0.5;
+  if (coverUi.ring.visible) chev(coverUi.ring, ahead, true);
   for (let i = 0; i < Math.max(coverUi.optMarks.length, coverUi.opts.length); i++) {
     let mk = coverUi.optMarks[i];
-    if (!mk) { mk = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.21, 24), new THREE.MeshBasicMaterial({ color: 0x8fd4ff, transparent: true, opacity: 0.4, depthWrite: false })); mk.rotation.x = -Math.PI / 2; mk.renderOrder = 5; scene.add(mk); coverUi.optMarks[i] = mk; }
-    const o = inCover ? coverUi.opts[i] : null;
+    if (!mk) { mk = iconSprite(chevronIcon(1, '')); scene.add(mk); coverUi.optMarks[i] = mk; }
+    const o = inCover && ads < 0.5 ? coverUi.opts[i] : null;
     mk.visible = !!o && !(ahead && o.spot.distanceTo(ahead.spot) < 1);
-    if (mk.visible) mk.position.set(o.spot.x, o.spot.y + 0.03, o.spot.z);
+    if (mk.visible) chev(mk, o, false);
   }
+  updateCoverFeel(C, inCover);
   // The camera's shoulder in high cover: the one away from the wall (looking along it; straight at it or away, as it
   // was), so the camera isn't pushed into the wall onto the head.
   // Running to it, the camera eases over to that shoulder on the way in.
@@ -4518,7 +4618,11 @@ function updateCoverMarks(dt, C, ahead, seek) {
   const c = !C ? (seek ?? ahead) : null, g = coverFx.ghost;
   g.visible = !!c && !ctl.dead && ads < 0.5;
   coverFx.arrow.visible = g.visible && !!seek;
+  updateCoverIcon(g.visible ? c : null, seek);
   if (!g.visible) return;
+  // (the body's ghost only close by: further off, the shield icon says it)
+  g.getObjectByName('body').visible = hero.root.position.distanceTo(c.spot) < COVER_ICON.ghostNear;
+  g.getObjectByName('ring').visible = false; // (the floor arrow at the end of the path marks the spot)
   // (shot at: green where it shields from the shooter, red where it doesn't; else blue)
   coverFx.mat.color.setHex(seek ? COVER_UI.safeColor : ctl.underFire ? (c.safe === false ? COVER_UI.openColor : COVER_UI.safeColor) : COVER_UI.color);
   const h = c.high ? 1.55 : 0.95, body = g.getObjectByName('body');
@@ -4526,6 +4630,84 @@ function updateCoverMarks(dt, C, ahead, seek) {
   g.position.set(c.spot.x, c.spot.y, c.spot.z);
   coverFx.mat.opacity = COVER_UI.ghost * (0.75 + 0.25 * Math.sin(performance.now() / 260));
   if (seek) coverFx.arrow.position.set(c.spot.x, c.spot.y + h + 0.45 + 0.1 * Math.sin(performance.now() / 180), c.spot.z);
+}
+
+// Cover's icon (ui/worldIcons.js shieldIcon) over the cover the Cover button would take: green with two bars, full
+// cover (it stands you up); yellow with one, half (you crouch behind it); red if it doesn't shield you from who's
+// shooting. Along the cover's top, the side it shields you from, a glowing edge; on the floor, a dotted path from
+// your feet to it with an arrow head at its end.
+const COVER_ICON = { px: 0.07, chev: 0.06, ghostNear: 4, dot: 0.35, edge: 1.2, path: 48 };
+const coverIco = { shield: null, edge: null, path: null, arrow: null };
+const _ciA = new THREE.Vector3();
+function updateCoverIcon(c, seek) {
+  if (!coverIco.shield) {
+    coverIco.shield = iconSprite(shieldIcon(ICON_COL.full, 2), [0.5, 0.2]); scene.add(coverIco.shield);
+    coverIco.edge = new THREE.Mesh(new THREE.BoxGeometry(1, 0.035, 0.035), new THREE.MeshBasicMaterial({ color: 0x38e1ff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+    coverIco.edge.renderOrder = 6; coverIco.edge.visible = false; scene.add(coverIco.edge);
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(COVER_ICON.path * 3), 3));
+    coverIco.path = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 5 * Math.min(2, renderer.getPixelRatio()), sizeAttenuation: false, transparent: true, opacity: 0.85, depthWrite: false, depthTest: false }));
+    coverIco.path.frustumCulled = false; coverIco.path.renderOrder = 6; coverIco.path.visible = false; scene.add(coverIco.path);
+    coverIco.arrow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: floorArrowIcon(ICON_COL.full), transparent: true, depthWrite: false, depthTest: false }));
+    coverIco.arrow.renderOrder = 6; coverIco.arrow.visible = false; scene.add(coverIco.arrow);
+    coverFx.shield = coverIco.shield;
+  }
+  const S = coverIco.shield, show = !!c;
+  S.visible = coverIco.edge.visible = coverIco.path.visible = coverIco.arrow.visible = show;
+  if (!show) return;
+  const flank = ctl.underFire && c.safe === false, col = flank ? ICON_COL.flank : c.high ? ICON_COL.full : ICON_COL.half;
+  const h = c.high ? 1.55 : 0.95, top = c.spot.y + Math.min(2, c.top || h);
+  setIcon(S, shieldIcon(col, c.high ? 2 : 1, seek ? 'COVER!' : ''));
+  const size = camera.position.distanceTo(c.spot) * COVER_ICON.px * (1 + (flank ? 0.1 * Math.sin(performance.now() / 90) : 0));
+  S.scale.set(size, size * 1.31, 1); S.position.set(c.spot.x - c.n.x * 0.3, top + 0.12, c.spot.z - c.n.z * 0.3); S.material.opacity = 0.95;
+  // (the safe side: a glowing line along the cover's top edge, on its far face)
+  const E = coverIco.edge;
+  E.position.set(c.spot.x - c.n.x * 0.32, top + 0.05, c.spot.z - c.n.z * 0.32); E.rotation.set(0, Math.atan2(-c.n.x, -c.n.z) + Math.PI / 2, 0);
+  E.scale.x = COVER_ICON.edge; E.material.color.set(flank ? ICON_COL.flank : '#38e1ff'); E.material.opacity = 0.55 + 0.35 * Math.sin(performance.now() / 300);
+  // (the way there: dots along the floor from the feet, an arrow head at the end pointing in)
+  const p = hero.root.position, d = Math.hypot(c.spot.x - p.x, c.spot.z - p.z), pos = coverIco.path.geometry.attributes.position;
+  coverIco.path.visible = coverIco.arrow.visible = d > 1;
+  if (d > 1) {
+    const n = Math.min(COVER_ICON.path, Math.floor(d / COVER_ICON.dot)), off = (performance.now() / 1000 * 0.6) % COVER_ICON.dot;
+    for (let i = 0; i < COVER_ICON.path; i++) {
+      const u = i < n ? Math.min(1, (0.4 + i * COVER_ICON.dot + off) / d) : 1;
+      _ciA.set(p.x + (c.spot.x - p.x) * u, 0, p.z + (c.spot.z - p.z) * u);
+      _ciA.y = (i < n ? p.y + (c.spot.y - p.y) * u : c.spot.y) + 0.05;
+      pos.setXYZ(i, _ciA.x, _ciA.y, _ciA.z);
+    }
+    pos.needsUpdate = true;
+    coverIco.path.material.color.set(col);
+    const A = coverIco.arrow;
+    A.position.set(c.spot.x, c.spot.y + 0.05, c.spot.z);
+    A.rotation.set(-Math.PI / 2, 0, Math.atan2(c.spot.x - p.x, c.spot.z - p.z) + Math.PI);
+    A.material.map = floorArrowIcon(col);
+  }
+}
+// In cover: a soft blue glow on the edge of the screen nearest the wall, a shield badge by the health; shot at from
+// a side it doesn't cover (flanked), both go red and pulse, with FLANKED on the badge.
+const coverFeel = { edge: null, badge: null, side: '', flank: null, on: null };
+const FLANK = { dot: 0.35 }; // (the shooter's way less than this along the way into the wall: not covered)
+function updateCoverFeel(C, inCover) {
+  if (!coverFeel.edge) {
+    coverFeel.edge = document.createElement('div'); coverFeel.edge.id = 'coverEdge';
+    (document.getElementById('playHud') ?? document.body).appendChild(coverFeel.edge);
+    coverFeel.badge = document.createElement('div'); coverFeel.badge.id = 'coverBadge';
+    coverFeel.badge.innerHTML = '<svg viewBox="0 0 24 28"><path d="M12 1 L22 4.5 Q22 19 12 26.5 Q2 19 2 4.5 Z"/><rect x="7" y="13" width="10" height="3.4"/></svg><b>IN COVER</b>';
+    (document.querySelector('.hp-me .card') ?? document.getElementById('playHud') ?? document.body).appendChild(coverFeel.badge);
+  }
+  const on = inCover && !ctl.dead;
+  let side = '', flank = false;
+  if (on) {
+    const cy = yaw + Math.PI, rx = -Math.cos(cy), rz = Math.sin(cy), fx = Math.sin(cy), fz = Math.cos(cy);
+    const wr = -C.n.x * rx - C.n.z * rz, wf = -C.n.x * fx - C.n.z * fz; // (the way into the wall, on the camera's right / ahead)
+    side = Math.abs(wr) > Math.abs(wf) ? (wr > 0 ? 'r' : 'l') : wf > 0 ? 'f' : 'b';
+    if (ctl.underFire && ctl.threat?.at) {
+      const p = hero.root.position, tx = ctl.threat.at.x - p.x, tz = ctl.threat.at.z - p.z, tl = Math.hypot(tx, tz) || 1;
+      flank = (tx * -C.n.x + tz * -C.n.z) / tl < FLANK.dot;
+    }
+  }
+  if (on !== coverFeel.on) { coverFeel.on = on; document.body.classList.toggle('in-cover', on); }
+  if (side !== coverFeel.side) { coverFeel.side = side; coverFeel.edge.dataset.side = side; }
+  if (flank !== coverFeel.flank) { coverFeel.flank = flank; document.body.classList.toggle('flanked', flank); coverFeel.badge.querySelector('b').textContent = flank ? 'FLANKED' : 'IN COVER'; if (flank) buzz(30); }
 }
 
 function updatePlay(dt) {
