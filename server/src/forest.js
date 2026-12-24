@@ -4,6 +4,9 @@
 // file (server/map/collision.bin). Broken, its triangles are taken out of the server's map too: shots and players
 // pass where it stood. Plain JavaScript (no Cloudflare APIs), tested in server/test/forest.test.mjs.
 import { forestBlast } from '../../src/world/forestRules.js';
+import { findWallHole } from '../../src/world/wallHole.js';
+
+const WALLED = new Set(['house', 'station', 'tower']); // (the pieces a grenade blows holes in)
 
 const NEAR = 0.6; // m: a shot the server's map stops this near a piece's triangles counts as on it (the file's rounding)
 
@@ -13,6 +16,7 @@ export class Forest {
     this.map = map;
     // (the town's pieces too: foot, their footprint [half x, half z, yaw]; on, the piece one stands on: it comes down with it)
     this.items = table.items.map((o) => ({ kind: o.k, max: o.hp, hp: o.hp, pos: { x: o.p[0], y: o.p[1], z: o.p[2] }, r: o.r, h: o.h, tris: o.t, box: null, foot: o.f ?? null, on: Number.isInteger(o.s) ? o.s : -1 }));
+    for (const it of this.items) it.tris0 = it.tris.length; // (past it: faces a hole made, gone each match)
     this.byTri = new Map();
     for (const [i, it] of this.items.entries()) for (const id of it.tris) this.byTri.set(id, i);
     // (each piece's bounds, from its triangles, when the map is here)
@@ -58,6 +62,20 @@ export class Forest {
     return out;
   }
 
+  // A grenade at `at` against a building's wall (world/wallHole.js): a hole through it in the map, as each
+  // player's game cuts it (its new faces the building's from now on). Returns true if it made one.
+  hole(at) {
+    const S = this.map?.solids;
+    if (!S) return false;
+    const owner = (id) => { const i = this.byTri.get(id); return i !== undefined && WALLED.has(this.items[i].kind) && this.items[i].hp > 0 ? this.items[i] : null; };
+    const h = findWallHole(S, at, owner);
+    if (!h) return false;
+    const it = h.owner, i = this.items.indexOf(it);
+    const ids = S.punch(h.planes, h.c, h.r + 0.3, (id) => S.kind[id] === 0 && owner(id) === it);
+    for (const id of ids) { it.tris.push(id); this.byTri.set(id, i); }
+    return true;
+  }
+
   // Every piece hurt so far: [[i, health], ...] (for those who join a match under way).
   state() {
     const out = [];
@@ -67,7 +85,7 @@ export class Forest {
 
   // All whole again (a new match).
   reset() {
-    for (const it of this.items) it.hp = it.max;
+    for (const it of this.items) { it.hp = it.max; if (it.tris0 !== undefined) { for (const id of it.tris.splice(it.tris0)) this.byTri.delete(id); } }
     this.map?.unhide();
   }
 }

@@ -20,6 +20,7 @@ import { addSpringBone, weightIn } from './springBones.js';
 import { steadyHead, shoulders } from './headShoulders.js';
 import { spine, newSpineState, posture, newPostureState } from './spine.js';
 import { FOOT_SPEED, WARP, cadenceOf } from './gaitFit.js';
+import { STRAFE_JUMP } from './locomotion.js';
 import { Ragdoll } from './ragdoll.js';
 import { fingerChains, restTurns, solveGrip, gripKey } from './handGrip.js';
 import { buildRifle } from './rifle.js';
@@ -104,7 +105,7 @@ const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 const _sq = { p: new THREE.Quaternion(), l: new THREE.Quaternion() };
 const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
-const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', WALL_CLIMB.name, 'rope_hang', 'stairs_up', 'stairs_down']);
+const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', 'hang_idle', 'window_vault', WALL_CLIMB.name, 'rope_hang', 'stairs_up', 'stairs_down']);
 // (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
 // Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
 // stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
@@ -341,7 +342,7 @@ export function setSlimeClips(gltf) {
   CLIP_SETS.pistol = { ...readClips(gltf, 'slime_hold'), fire: { rate: 1.6, rapidGap: 0.45, rapidHold: 0.35 } };
 }
 const SLIME_KINDS = ['slime_idle', 'slime_walk', 'slime_run', 'slime_aim', 'slime_fire', 'slime_rapid', 'slime_charged', 'slime_reload'];
-const SLIME_OFF = /^(rope_hang|hang_push|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
+const SLIME_OFF = /^(rope_hang|hang_push|hang_idle|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
 
 const _e1 = new THREE.Euler();
 
@@ -403,6 +404,13 @@ export class Character {
         // (The running jump: its leaps' own rise and fall of the hips out, the jump lifts the body; the crouch
         // into each push-off and landing kept.)
         if (clip.name === 'run_jump' && /Hips\.position$/.test(t.name)) flatLeaps(t, RUN_JUMP_LEAPS);
+        // (The wall grab, hang_idle: made jumping up to the wall and settling into the hang, its hips rising and
+        // dropping 0.6 m; here the hands are on the edge already, so the hips kept where they end, hanging.)
+        if (clip.name === 'hang_idle' && /Hips\.position$/.test(t.name)) { const v = t.values, y = v[v.length - 2]; for (let i = 1; i < v.length; i += 3) v[i] = y; }
+        // (The jumps while strafing: their leap's rise and fall out, the jump itself lifts the body.)
+        if (/^strafe_jump_/.test(clip.name) && /Hips\.position$/.test(t.name)) flatLeaps(t, [STRAFE_JUMP.leap]);
+        // (The window vault: its dive's rise out, the vault lifts the body over.)
+        if (clip.name === 'window_vault' && /Hips\.position$/.test(t.name)) flatLeaps(t, [[1.6, 2.75]]);
         // (The stairs loops: the climb or the drop over each loop out of the hips' height, the stairs move the body.)
         if ((clip.name === 'stairs_up' || clip.name === 'stairs_down') && /Hips\.position$/.test(t.name)) {
           const v = t.values, n = v.length / 3, T = t.times, drop = v[(n - 1) * 3 + 1] - v[1], span = T[n - 1] - T[0];
@@ -3197,7 +3205,7 @@ export class Character {
     // back as in the bind pose (upright, square to the wall, no side bend or twist).
     // (Under the hang clip, hang_push: its own hanging body and legs, so none of the squaring and the tilt, and its
     // legs until the knee comes up onto the top.)
-    const cw = this.currentName === 'hang_push' ? (this.actions.hang_push?.getEffectiveWeight() ?? 0) : 0;
+    const cw = this.currentName === 'hang_push' || this.currentName === 'hang_idle' ? (this.actions[this.currentName]?.getEffectiveWeight() ?? 0) : 0;
     this._squareSpine(W * stand * (1 - cw));
     // The whole body tilted back, one straight line (about the hips: the arms' IK puts the hands back on the edge).
     const tilt = HANG_POSE.tilt * (1 - h.lift) * stand * W * DG * (1 - cw);

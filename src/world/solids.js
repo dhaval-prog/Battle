@@ -1,6 +1,7 @@
 // Solid map pieces (houses): their triangles, kept in a grid on the ground, so the player
 // can't walk through walls, stands on floors and stairs, and shots and the camera stop at them.
 import * as THREE from 'three';
+import { outside as outsidePrism } from './wallHole.js';
 
 const CELL = 2; // grid cell, metres
 const STEP = 0.68; // anything lower than this under the feet is stepped up onto (a step of the stairs in the sofa, 0.63 m in the room as it is now; not the 0.7 m concrete base)
@@ -365,6 +366,32 @@ export class Solids {
   // Is face id one of `range`'s (or what a dent made of them)?
   inRange(id, range) { return (range && id >= range[0] && id < range[1]) || !!this.dented?.has(id); }
 
+  // A hole through a wall (world/wallHole.js): the faces pick(id) says are its walls, round c within r, cut round
+  // the prism `planes` ([nx, ny, nz, d] each; inside: n.p < d for all), their parts outside it put back as new
+  // faces (what each is made of kept). Returns the new faces' ids. Put back by uncarve().
+  punch(planes, c, r, pick) {
+    const near = [];
+    this._near(c.x, c.z, r + 1.5, (id) => { if (this.bot[id] < c.y + r + 0.2 && this.top[id] > c.y - r - 0.2 && !this._hidden?.has(id) && pick(id)) near.push(id); });
+    const base = this.kind.length, cut = [], added = [], P = this.pos;
+    this.carved ??= { base, removed: [], holes: [] };
+    for (const id of near) {
+      const o = id * 9, tri = [[P[o], P[o + 1], P[o + 2]], [P[o + 3], P[o + 4], P[o + 5]], [P[o + 6], P[o + 7], P[o + 8]]];
+      if (planes.some((Q) => tri.every((q) => q[0] * Q[0] + q[1] * Q[1] + q[2] * Q[2] > Q[3]))) continue; // (wholly outside one side)
+      cut.push(id);
+      for (const poly of outsidePrism(tri, planes)) for (let k = 1; k < poly.length - 1; k++) {
+        const n0 = this.kind.length;
+        _a.fromArray(poly[0]); _b.fromArray(poly[k]); _c.fromArray(poly[k + 1]);
+        this._addTri(_a, _b, _c, this.see[id], this.furn[id], this.metal[id]);
+        if (this.kind.length > n0) added.push(n0);
+      }
+    }
+    if (!cut.length) return added;
+    for (const id of cut) this._unlist(id);
+    this.carved.removed.push(...cut);
+    this._stamp = new Uint32Array(this.kind.length);
+    return added;
+  }
+
   // Faces [a, b) out of the grid (a tree felled, a rock broken: world/forestBreak.js); they stop nothing.
   // Put back by unhide().
   hide(a, b) {
@@ -390,6 +417,7 @@ export class Solids {
       if (keep.length !== list.length) { if (keep.length) this.cells.set(key2, keep); else this.cells.delete(key2); }
     }
     for (const id of new Set(k.removed)) if (id < k.base) this._relist(id);
+    if (this._hidden) for (const id of [...this._hidden]) if (id >= k.base) this._hidden.delete(id); // (faces a hole made, gone)
     for (const a of [this.kind, this.see, this.furn, this.top, this.bot]) a.length = k.base;
     this.pos.length = k.base * 9;
     this._stamp = new Uint32Array(this.kind.length);
@@ -407,6 +435,7 @@ export class Solids {
     this._cellsOf(id, (k) => { const l = this.cells.get(k); if (!l) return; const i = l.indexOf(id); if (i >= 0) l.splice(i, 1); if (!l.length) this.cells.delete(k); });
   }
   _relist(id) {
+    if (id >= this.kind.length) return; // (a face a hole made, gone with uncarve)
     this._cellsOf(id, (k) => { const l = this.cells.get(k) || this.cells.set(k, []).get(k); if (!l.includes(id)) l.push(id); });
   }
 

@@ -343,6 +343,7 @@ export class Room {
     // The furniture it breaks into: holes you can go into from now on (as each player's game cuts them).
     this.holes.push(m.at.map(r2)); // (for those who join later)
     if (this.map?.solids) { const h = findHole(this.map.solids, m.at.map(r2)); if (h) this.map.solids.carve(h.c, h.r, BLAST.grain, h.bump, h.mat); }
+    this.forest?.hole(m.at.map(r2)); // (a hole in a building's wall: world/wallHole.js)
     if (this.forest) { const d = this.forest.blast(m.at, B); if (d.length) this._trees(d, m.at, null, true, out, p); } // (the forest round it, and the town)
     for (const q of this.players.values()) {
       if (!q.alive || q.sky === 1) continue;

@@ -75,3 +75,16 @@ test('clips: standing, moving, aiming, turning, in the air', () => {
   assert.ok(Math.abs(locomotionClip({ ...s, moving: true, gait: 'walk', dir: 'left', aim: true }).timeScale - AIM_STRAFE.speed / AIM_STRAFE.left) < 1e-9);
   assert.equal(locomotionClip({ ...s, moving: true, gait: 'crouch' }).timeScale, 1);
 });
+
+test('clips: a pistol in the hands strafes with its own clips; a jump to the side plays the strafe jump', async () => {
+  const { PISTOL_STRAFE } = await import('../src/player/locomotion.js');
+  const all = new Set(['idle', 'walk_left', 'walk_right', 'run_left', 'run_right', 'strafe_pistol_left', 'strafe_pistol_right', 'strafe_jump_left', 'strafe_jump_right', 'jump_up', 'jump_loop']);
+  const s = { grounded: true, moving: true, gait: 'run', dir: 'left', has: (n) => all.has(n), aim: false };
+  const l = locomotionClip({ ...s, pistol: true });
+  assert.equal(l.clip, 'strafe_pistol_left');
+  assert.ok(l.timeScale > 0 && l.timeScale <= PISTOL_STRAFE.max);
+  assert.equal(locomotionClip({ ...s, pistol: true, dir: 'right' }).clip, 'strafe_pistol_right');
+  assert.notEqual(locomotionClip({ ...s, pistol: false }).clip, 'strafe_pistol_left'); // (a rifle: as before)
+  assert.notEqual(locomotionClip({ ...s, pistol: true, dir: 'forward' }).clip, 'strafe_pistol_left');
+  assert.deepEqual(locomotionClip({ ...s, grounded: false, sideJump: 'right' }), { clip: 'strafe_jump_right', timeScale: 0 });
+});

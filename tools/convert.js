@@ -376,7 +376,8 @@ window.convertAnimPack = async ({ url, pick, packs = [{ url, pick }] }) => {
   const anims = [];
   let a;
   for (const pk of packs) {
-    const f = await load(pk.url);
+    // (a .glb: its scene, with its clips on it, like an FBX's)
+    const f = pk.url.endsWith('.glb') ? await new GLTFLoader().loadAsync(pk.url).then((g) => Object.assign(g.scene, { animations: g.animations })) : await load(pk.url);
     a ??= f;
     let restY = 1; f.traverse((o) => { if (/Hips$/.test(o.name) && restY === 1) restY = o.position.y; });
     for (const [from, to] of Object.entries(pk.pick)) {

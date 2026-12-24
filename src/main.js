@@ -19,6 +19,8 @@ import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { buildTown } from './world/town.js';
 import { createForestBreak } from './world/forestBreak.js';
 import { townBreakables, townKinds } from './world/townBreak.js';
+import { findWallHole, cutMeshes, restoreMeshes } from './world/wallHole.js';
+const WALLED = new Set(['house', 'station', 'tower']); // (the town's pieces a grenade blows holes in)
 import { FOREST_RULES } from './world/forestRules.js';
 import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
@@ -609,6 +611,25 @@ gunFx.floorAt = (x, z, y) => solids.groundAt(x, z, y);
 // What a grenade does to the furniture: a scorched hole and debris, the TV's screen shattered (fx/blastMarks.js).
 const blastMarks = new BlastMarks(scene, { get solids() { return solids; }, impacts: gunFx.impacts, surfaceAt: gunFx.surfaceAt,
   pieces: () => fades.flatMap((f) => f.meshes.map((mesh, i) => ({ mesh, material: f.plain[i] })).filter((p) => !p.mesh.userData.tvScreen && !p.mesh.userData.outline)) });
+// And to a building's wall: a hole through it (world/wallHole.js; the server cuts the same: server/src/forest.js
+// hole), cut in its collision and its model; whole again with the furniture (clear).
+const wallHoles = new Set(); // (the buildings' groups with holes cut)
+{
+  const blast = blastMarks.blast.bind(blastMarks), clear = blastMarks.clear.bind(blastMarks);
+  blastMarks.blast = (at, quiet = false) => { blast(at, quiet); wallHole(at); };
+  blastMarks.clear = () => { clear(); for (const g of wallHoles) restoreMeshes(g); wallHoles.clear(); forestBreak?.dropFaces?.(); };
+}
+function wallHole(at) {
+  if (!forestBreak?.owner || !solids) return;
+  const owner = (id) => { const it = forestBreak.owner(id); return it && WALLED.has(it.kind) ? it : null; };
+  const h = findWallHole(solids, at, owner);
+  if (!h) return;
+  const it = h.owner;
+  forestBreak.addFaces(it.i, solids.punch(h.planes, h.c, h.r + 0.3, (id) => solids.kind[id] === 0 && owner(id) === it));
+  it.mesh.updateMatrixWorld(true);
+  if (cutMeshes(it.mesh, h.planes)) wallHoles.add(it.mesh);
+  townK?.hole?.(it, h.c, h.n, h.r);
+}
 const hitFx = new HitFx(gunFx.pops, document.body, gunFx.smoke); // (how someone shows a hit: fx/hits.js)
 const sense = createSense(camera); // (hits on you, gunfire and footsteps round you: ui/sense.js)
 let grenades = null;
@@ -869,6 +890,7 @@ function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' 
 let heroOrderT = 0;
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
 let town = null; // the town in the room's middle (world/town.js)
+let townK = null; // (the town's pieces breaking: world/townBreak.js)
 let forestBreak = null; // its trees, stumps, log and rocks breaking (world/forestBreak.js; online, as the server says)
 let scenery = null; // the static scenery's impostors and its culling, copy by copy on the GPU (world/scenery.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
@@ -1316,7 +1338,7 @@ function loadWorld() {
       roomForest.breakables.push(...townBreakables({ solids, town, cover }));
       const townSound = (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.4 }); };
       forestBreak = createForestBreak({
-        kinds: townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse }),
+        kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse }),
         root: roomForest.root, solids, items: roomForest.breakables, mats: roomForest.breakMats, leafMap: roomForest.leafMap,
         culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
@@ -1411,10 +1433,13 @@ function loadGame() {
   // Taking cover and moving, looking and shooting from behind it (tools/convert.mjs cover; player/coverAnim.js).
   loader.loadAsync('/models/cover.glb').then((g) => g.animations).catch(() => []),
   Promise.resolve(null), // (was the slime gun's own clips: the pistol is held with the usual two-handed pose)
+  // The project owner's own clips (tools/convert.mjs moves): crouch-walking sideways, the jump while strafing, the
+  // shouldered strafe right; swapped in by name, the left ones mirrored for the right.
+  loader.loadAsync('/models/moves.glb').then((g) => g.animations).catch(() => []),
   ];
   let settled = 0;
   for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
-  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, coverClips, slimeAnims]) => {
+  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, coverClips, slimeAnims, moveClips]) => {
   joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
@@ -1422,7 +1447,8 @@ function loadGame() {
   gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips, ...climbClips, ...zipClips, ...stairClips, ...coverClips);
   // (the cover clips made looking one way along the wall: their mirror images, for the other side)
   for (const c of coverClips) if (MIRRORED.includes(c.name)) gltf.animations.push(mirrorClip(c));
-  for (const c of rifle2) {
+  const mirrored = moveClips.filter((c) => /_left$/.test(c.name) && !moveClips.some((q) => q.name === c.name.replace(/_left$/, '_right'))).map((c) => mirrorClip(c, c.name.replace(/_left$/, '_right')));
+  for (const c of [...rifle2, ...moveClips, ...mirrored]) {
     const i = gltf.animations.findIndex((a) => a.name === c.name);
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
   }
@@ -4103,8 +4129,8 @@ let sniperZoom = 'snipe4';
 const lastOptic = { m: 0, g: null }; // (placeCamera: the scope on the gun in the hands last frame)
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
-const GUN_SIGHT = { pistol: 'iron', shotgun: 'bead', tommy: 'bead', smg: 'bead' }; // (the shotgun and the Thompson: no sight view, a little zoom: SIGHTS.bead)
-const OPTIC_SIGHT = { smg: { 2: '2x', 4: '4x' } };
+const GUN_SIGHT = { pistol: 'bead', shotgun: 'bead', tommy: 'bead', smg: 'bead' }; // (no sight view on these, only a little zoom over the shoulder: SIGHTS.bead)
+const OPTIC_SIGHT = {}; // (no gun but the sniper takes a scope now)
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
   if (g === 'sniper') return mag === 8 ? sniperZoom : 'snipe4';
