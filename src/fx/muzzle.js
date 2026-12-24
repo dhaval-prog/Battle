@@ -8,8 +8,9 @@ import { GUN_STYLE } from './style.js';
 const N = 4; // variants per atlas
 const S = 128; // pixels per variant
 export const FLASH_TIME = 0.09; // s on screen per shot
-// size: the glow's width (m); streaks: the old fan of flame seen from the side (off).
-export const REAL_FLASH = { size: 0.13, streaks: false };
+// size: the glow's width (m); core: the white-hot middle's width (m) and colour (a touch of violet, as a camera
+// sees a rifle's flash); streaks: the old fan of flame seen from the side (off).
+export const REAL_FLASH = { size: 0.22, core: 0.085, coreColor: 0xf2ecff, streaks: false };
 
 function atlas(paint) {
   const c = document.createElement('canvas');
@@ -97,6 +98,14 @@ export function createMuzzleFlash() {
   const sideB = new THREE.Mesh(sideGeo, sideMat);
   sideB.rotation.z = Math.PI / 2;
   group.add(front);
+  // (the white-hot middle: a smaller, brighter glow over it, so it reads as a burst and blooms)
+  const cm = FRONT.clone(); cm.repeat.set(1 / N, 1);
+  const coreMat = new THREE.SpriteMaterial({ map: cm, color: REAL_FLASH.coreColor, transparent: true, depthWrite: false, toneMapped: false, fog: false, blending: THREE.AdditiveBlending });
+  const core = new THREE.Sprite(coreMat);
+  core.scale.setScalar(REAL_FLASH.core);
+  core.renderOrder = 3;
+  core.position.z = 0.025;
+  group.add(core);
   if (REAL_FLASH.streaks) group.add(sideA, sideB);
   for (const m of group.children) m.userData.noAO = true;
   group.visible = false;
@@ -122,6 +131,7 @@ export function createMuzzleFlash() {
       } else {
         frontMat.map.offset.x = Math.floor(Math.random() * N) / N;
         frontMat.rotation = Math.random() * Math.PI * 2;
+        coreMat.map.offset.x = Math.floor(Math.random() * N) / N; coreMat.rotation = Math.random() * Math.PI * 2;
         sideMat.map.offset.x = Math.floor(Math.random() * N) / N;
         group.rotation.z = Math.random() * Math.PI * 2;
         base = rnd(0.85, 1.15) * (wide ? 2.1 : 1);

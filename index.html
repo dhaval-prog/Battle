@@ -66,7 +66,7 @@
         <button data-act="swap" class="act swapgun" aria-label="Change gun"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13"/><path d="M14 5l3 3-3 3"/><path d="M20 16H7"/><path d="M10 13l-3 3 3 3"/></svg><small data-swapto>Slime Gun</small></button>
         <button id="grenadeCancel" class="act cancel hidden" aria-label="Cancel grenade">✕</button>
       </div>
-      <div id="crosshair">+</div>
+      <div id="crosshair"></div>
       <svg id="ammoArc" viewBox="-100 -100 200 200" aria-hidden="true"><g class="ticks"></g><path class="rl-track" d="M0 92 A92 92 0 0 0 92 0" pathLength="100"/><path class="rl-fill" d="M0 92 A92 92 0 0 0 92 0" pathLength="100"/></svg>
       <div id="suppress" class="hidden" aria-hidden="true"></div>
       <div id="blastFlash" aria-hidden="true"></div>
@@ -170,6 +170,12 @@
           <button data-camera="shoulder">Over the shoulder<small>Close, player on the left, clear view of the crosshair</small></button>
           <button data-camera="centre">Centred<small>Player in the middle of the screen</small></button>
         </div>
+        <div class="label">Aim camera</div>
+        <div class="seg">
+          <button data-aimcam="close">Close<small>Down at the shoulder: the gun runs flat to the crosshair, the head out of the way</small></button>
+          <button data-aimcam="high">High<small>Higher and further back, over the head: more of the player and the ground in view</small></button>
+        </div>
+        <div class="note">How the camera sits while aiming the guns without a scope. Scopes always look through the lens.</div>
         <div class="label">Look sensitivity <b id="lookSensVal"></b></div>
         <input id="lookSens" class="slider" type="range" min="30" max="200" step="5" aria-label="Look sensitivity" />
         <div class="note">How fast the camera turns when you drag (or move the mouse). 100% is the original speed.</div>

@@ -1511,6 +1511,12 @@ function loadGame() {
     if (h > 0.3) play('land', { volume: Math.min(1, 0.4 + h * 0.22), rate: rand(0.94, 1.04) * (h > 2.5 ? 0.92 : 1), wet: 0.05, echo: 0.03 });
     if (h > FALL_CAM.shakeFrom) { camShake(Math.min(FALL_CAM.shakeMax, (h - FALL_CAM.shakeFrom) * FALL_CAM.shake)); buzz(Math.min(60, 15 + h * 4)); } // (a big drop: the view jolts; Camera shake)
   };
+  // Down a wall face (the controller's WALL_SLIDE): the hands slapping onto it, then the scrape (wallFx, each frame).
+  ctl.onWallSlide = (what, at, speed) => {
+    if (what !== 'start') { wallFx.on = false; return; }
+    wallFx.on = true; wallFx.t = 0; wallFx.dust = 0;
+    play('rollSlap', { volume: Math.min(0.8, 0.35 + speed * 0.04), rate: rand(0.95, 1.1), pos: at, camera, wet: 0.05, echo: 0.02 }); buzz(15);
+  };
   // Catching a ledge: each hand slapping onto the edge; the hand put down again further on as the knee comes up.
   ctl.onHang = (what) => {
     const at = hero.root.position;
@@ -3914,6 +3920,27 @@ let sprintCam = 0, sprintLean = 0, lastYaw = 0;
 // Landing from over `shakeFrom` m: a jolt of the view by how far (shake per m, at most shakeMax).
 const FALL_CAM = { from: 5, full: 14, back: 0.6, up: 0.25, fov: 7, tilt: 0.07, in: 3, out: 6, shakeFrom: 2.5, shake: 0.07, shakeMax: 0.45 };
 let fallCam = 0;
+// Sliding down a wall face: the scrape every `every` s (louder the faster), dust off the wall at the hands every
+// `dust` s, the view shaking a little (shake; Camera shake).
+const WALL_FX = { every: 0.22, dust: 0.07, shake: 0.06 };
+const wallFx = { on: false, t: 0, dust: 0 };
+const _wfx = new THREE.Vector3();
+function wallSlideFx(dt) {
+  if (!wallFx.on || !ctl.wallSliding) { wallFx.on = false; return; }
+  const sp = Math.max(0, -ctl.vy), k = Math.min(1, sp / 14), at = hero.root.position;
+  if ((wallFx.t -= dt) <= 0) { wallFx.t = WALL_FX.every * rand(0.85, 1.15); play('rollSlide', { volume: 0.2 + 0.45 * k, rate: rand(1.0, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 }); }
+  if ((wallFx.dust -= dt) <= 0) {
+    wallFx.dust = WALL_FX.dust;
+    for (const b of [hero.bones.LeftHand, hero.bones.RightHand, hero.bones.LeftToeBase ?? hero.bones.LeftFoot]) {
+      if (!b) continue;
+      b.getWorldPosition(_wfx);
+      effects.smoke.spawn({ pos: _wfx.clone(), vel: new THREE.Vector3(rand(-0.2, 0.2), rand(0.4, 1.0) * (0.5 + k), rand(-0.2, 0.2)), drag: 2.5, gravity: 0.02,
+        size: rand(0.08, 0.14), size1: rand(0.35, 0.55), grow: 0.4, life: rand(0.6, 1.0), frame0: 8, frame1: 50, color: [0.6, 0.57, 0.52], color1: [0.68, 0.65, 0.6],
+        alpha: 0.14 * (0.5 + k), fadeIn: 0.05, fadeOut: 0.5, wind: 0.2, spin: rand(-0.6, 0.6) });
+    }
+  }
+  camShake(WALL_FX.shake * k);
+}
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 // Each footfall on the run and the sprint: the camera dips a touch with the weight coming down (STEP_KICK; off
 // with the Camera shake setting).
@@ -4141,7 +4168,7 @@ const SIGHTS = {
   '4x': { zoom: 4, sway: 1.6, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 4x
   '2x': { zoom: 2, sway: 1.25, sens: SCOPE_MATCH, kind: 'x4', scope: true }, // the Thompson's 2x (a loot box's)
   // The pump shotgun: aiming (or the aim-and-fire button) only zooms in a little over the shoulder; no sight view.
-  bead: { zoom: 1.25, sway: 1.1, sens: 1, kind: 'bead', third: true },
+  bead: { zoom: 1.3, sway: 1.1, sens: 1, kind: 'bead', third: true },
   snipe4: { zoom: 4, sway: 1.7, sens: SCOPE_MATCH, kind: 'sniper', scope: true }, // the sniper's scope, 4x...
   snipe8: { zoom: 8, sway: 2.4, sens: SCOPE_MATCH * 0.55, kind: 'sniper', scope: true }, // ...and 8x (an 8x fitted)
   // The slime gun's glowing dot: aimed from behind the shoulder, not through a sight (third: the camera stays where
@@ -4340,7 +4367,19 @@ function sightFlash(kill) {
 // 0.5 s), so a quick second shot is hard (the spread is wider until it settles: fire). And the scope's dark edge
 // lags a little behind turning and moving, as if seen through glass.
 const sKick = { v: 0, settle: 0.16, side: 0 }, edge = { x: 0, y: 0, yaw: 0, pitch: 0 };
+// The crosshair: a ring as wide as the shots' spread now (aimSpread: wider moving, opening up through a burst,
+// closing after), a dot in the middle (CROSS: px; ease /s).
+const CROSS = { min: 9, max: 46, ease: 14 };
+let crossR = CROSS.min;
+function crossTick(dt) {
+  const inp = ctl?.input; if (!inp) return;
+  const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
+  const r = Math.tan(aimSpread(inp, moving) + sKick.v * 0.004) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * innerHeight / 2;
+  crossR += (THREE.MathUtils.clamp(r, CROSS.min, CROSS.max) - crossR) * (1 - Math.exp(-CROSS.ease * dt));
+  crossEl.style.setProperty('--cr', `${(crossR * 2).toFixed(1)}px`);
+}
 function reticleTick(dt, S) {
+  crossTick(dt);
   sKick.v *= Math.exp(-dt * 4.6 / sKick.settle);
   const v = sKick.v, big = S.scope ? 1 : 0.45;
   sightEl.style.setProperty('--kx', `${(sKick.side * v * 1.6 * big).toFixed(2)}vmin`);
@@ -4532,7 +4571,8 @@ function placeCamera() {
     camera.rotateZ(-hero.peek * PEEK_CAM.tilt * ads); // peeking tilts the view too
   }
   hero.hideBody(touching);
-  camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads);
+  camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads)
+    - (aimSettle < AIM_CAM.settleT ? AIM_CAM.settle * Math.sin(Math.PI * aimSettle / AIM_CAM.settleT) : 0);
   camera.near = ads > 0.01 && !S.third ? 0.02 : 0.1;
   camera.updateProjectionMatrix();
   if (effects.shake > 0.01 && settings.shake !== false) { // (Settings: Camera shake)
@@ -4572,7 +4612,7 @@ let fovPunch = 0; // degrees the view widens for a moment after a heavy shot
 let recoilDebt = 0; // part of the recoil climb that recovers after the burst
 // How much the recoil is cut through the sight (fully aimed): the aim's climb, its sideways wander, the camera's
 // jolt, the reticle's jump and the gun's own kick; back: how much more of the climb comes back down after.
-const ADS_RECOIL = { climb: 0.55, wander: 0.6, jolt: 0.6, reticle: 0.45, gun: 0.8, back: 0.25 };
+const ADS_RECOIL = { climb: 0.7, wander: 0.65, jolt: 0.7, reticle: 0.45, gun: 0.5, back: 0.45 };
 const muzzlePos = new THREE.Vector3();
 const shotDir = new THREE.Vector3();
 const shotHit = new THREE.Vector3();
@@ -4598,6 +4638,14 @@ const _lookAt = new THREE.Vector3(), _chest = new THREE.Vector3(), _feetAt = new
 // far above the head the camera looks from (m, eased out while aiming), and how much closer aiming brings it.
 // pubg: the classic battle-royale third person: well back and above, the player low and left of the
 // crosshair, with a wide view of the ground ahead.
+// Aiming over the shoulder (the guns without a sight view): the camera comes down to the shoulder's height (drop, m)
+// and in behind it (in, m), a little further right (side, m), with the aim's own easing (ads: 0.18 s), so the head
+// goes off the left of the view and the gun runs flat in towards the crosshair. The aim-in's blur (blur: of the sprint's
+// speed blur, at its peak half way) and its settle (settle: degrees the view narrows past, then back, over settleT s).
+// shot: the camera nudged back each shot (m; at most shotMax), gone at shotBack /s, for a steady view that still
+// feels the gun.
+const AIM_CAM = { drop: 0.25, in: 0.35, side: 0.06, blur: 0.55, settle: 1.1, settleT: 0.22, shot: 0.022, shotMax: 0.06, shotBack: 18 };
+let aimSettle = 9, shotPush = 0, adsWas = 0, aimClose = 1; // (aimClose: 1 Close, 0 High: Settings › Aim camera, eased)
 const CAMERAS = {
   pubg: { dist: 1.8, side: 0.36, up: 0.05, aimIn: 0.75 },
   shoulder: { dist: 1.5, side: 0.42, up: 0, aimIn: 0.3 },
@@ -4845,7 +4893,13 @@ function updatePlay(dt) {
     const turn = dt > 0 ? THREE.MathUtils.euclideanModulo(yaw - lastYaw + Math.PI, Math.PI * 2) - Math.PI : 0; lastYaw = yaw;
     const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
     sprintLean += (leanWant - sprintLean) * (1 - Math.exp(-5 * dt)); } else lastYaw = yaw; // (vaulting: the sprint's view held)
-  speedBlur?.set(settings.shake !== false ? sprintCam : 0);
+  // (aiming in: a short blur on the way, then the view settles: AIM_CAM)
+  if (adsT >= 1 && adsWas < 1) aimSettle = 0;
+  adsWas = adsT; aimSettle += dt;
+  shotPush *= Math.exp(-AIM_CAM.shotBack * dt);
+  const aimBlur = adsWanted && adsT < 1 ? AIM_CAM.blur * 4 * adsT * (1 - adsT) : 0;
+  speedBlur?.set(settings.shake !== false ? Math.max(sprintCam, aimBlur) : 0);
+  wallSlideFx(dt);
   { const f = !ctl.grounded && !ctl.move && !ctl.sky && !ctl.dead ? THREE.MathUtils.clamp((-ctl.vy - FALL_CAM.from) / (FALL_CAM.full - FALL_CAM.from), 0, 1) : 0;
     fallCam += (f - fallCam) * (1 - Math.exp(-(f > fallCam ? FALL_CAM.in : FALL_CAM.out) * dt));
     camHeight.big = settings.shake !== false; }
@@ -4860,7 +4914,7 @@ function updatePlay(dt) {
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
   { const hk = (ctl.move?.kind === 'hang' && !(ctl.move.ledge?.on && ctl.input.aim)) || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back; // lying down: a little further back, to see over the body
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back - AIM_CAM.in * ads * aimClose + shotPush; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -4868,7 +4922,8 @@ function updatePlay(dt) {
   // Lower crouched, and close to the ground lying down (eased, so getting down and up is smooth).
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
-  pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up + fallCam * FALL_CAM.up;
+  aimClose += ((settings.aimCam === 'high' ? 0 : 1) - aimClose) * (1 - Math.exp(-8 * dt));
+  pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up + fallCam * FALL_CAM.up - AIM_CAM.drop * ads * (1 - proneK) * aimClose;
   rollDip *= Math.exp(-7 * dt); stepKick *= Math.exp(-STEP_KICK.decay * dt);
   pivot.y -= rollDip * 0.1 + sprintCam * SPRINT_CAM.down + (settings.shake !== false ? stepKick * STEP_KICK.dip : 0); // (a roll's hard contact: a small dip)
   if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 0.8;
@@ -4883,7 +4938,7 @@ function updatePlay(dt) {
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += ((CAM.side + aim * 0.3 + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * (0.3 + AIM_CAM.side * aimClose) + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
@@ -5093,6 +5148,7 @@ function fire(inp) {
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
   recoilDebt += climb * (0.5 + ADS_RECOIL.back * a);
   yaw += rand(-0.0025, 0.0025) * G.climb * (1 - ADS_RECOIL.wander * a);
+  shotPush = Math.min(AIM_CAM.shotMax, shotPush + AIM_CAM.shot * first * G.kick); // (the view nudged back, not up: AIM_CAM)
   kick = Math.min(kick + 0.005 * first * G.kick * (1 - ADS_RECOIL.jolt * a), 0.018 * G.kick); // (the camera's jolt: small; the gun itself kicks, player/character.js GUN_KICK)
   gunAnim?.fired();
   lowAmmoClick();
