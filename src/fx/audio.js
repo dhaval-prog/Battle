@@ -171,6 +171,7 @@ function buildGraph() {
   buffers.treeCrack = [0, 1, 2].map((i) => make(1.3, (d, sr) => treeCrack(d, sr, i)));
   buffers.treeFall = [0, 1].map((i) => make(2.6, (d, sr) => treeFall(d, sr, i)));
   buffers.rockBreak = [0, 1].map((i) => make(1, (d, sr) => rockBreak(d, sr, i)));
+  buffers.collapse = [0, 1].map((i) => make(4, (d, sr) => collapse(d, sr, i)));
 }
 
 // ---- playback ------------------------------------------------------------------------------
@@ -1173,6 +1174,25 @@ function treeFall(d, sr, variant) {
     s += (bp - bp2) * Math.exp(-t / 0.9) * Math.min(1, t / 0.05) * 1.6;
     for (const c of snaps) { const u = t - c.at; if (u > 0 && u < 0.05) s += hp * Math.exp(-u / 0.006) * c.a; }
     d[i] = softClip(s, 1.5) * (t > 2.3 ? Math.max(0, 1 - (t - 2.3) / 0.3) : 1);
+  }
+}
+// A building coming down (world/townBreak.js): a crack, then a long deep rumble with masonry clattering and
+// thumping down through it, dying away.
+function collapse(d, sr, variant) {
+  const rnd = seeded(1201 + variant * 71), bits = [], thumps = [];
+  for (let k = 0; k < 70; k++) bits.push({ at: 0.15 + rnd() ** 1.2 * 3.2, a: 0.1 + rnd() * 0.35, f: 600 + rnd() * 2400 });
+  for (let k = 0; k < 9; k++) thumps.push({ at: 0.3 + rnd() * 2.6, a: 0.5 + rnd() * 0.6, f: 40 + rnd() * 30 });
+  let lp = 0, lp2 = 0, hp = 0, prev = 0, ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = rnd() * 2 - 1;
+    lp += (n - lp) * 0.03; lp2 += (n - lp2) * 0.003; hp = 0.7 * (hp + n - prev); prev = n;
+    ph += (2 * Math.PI * (55 + 120 * Math.exp(-t / 0.03))) / sr;
+    const env = Math.min(1, t / 0.25) * Math.exp(-Math.max(0, t - 1.6) / 0.9);
+    let s = Math.sin(ph) * Math.exp(-t / 0.15) * 1.4 + hp * Math.exp(-t / 0.04) * 1.2; // (the crack)
+    s += (lp2 * 9 + lp * 1.6) * env; // (the rumble)
+    for (const b of bits) { const u = t - b.at; if (u > 0 && u < 0.06) s += (hp * 0.6 + Math.sin(2 * Math.PI * b.f * u) * 0.4) * Math.exp(-u / 0.01) * b.a; }
+    for (const b of thumps) { const u = t - b.at; if (u > 0 && u < 0.4) s += Math.sin(2 * Math.PI * b.f * u) * Math.exp(-u / 0.12) * b.a; }
+    d[i] = softClip(s, 1.5) * (t > 3.7 ? Math.max(0, 1 - (t - 3.7) / 0.3) : 1);
   }
 }
 // A rock cracking apart: a hard knock, then stones clattering down.

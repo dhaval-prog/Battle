@@ -21,6 +21,7 @@ import { findHole, BLAST } from '../../src/world/blastHole.js';
 import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
 import { blastDamage, blastCover } from '../../src/player/vitals.js';
 import { MELEE, isBehind, meleeDamage } from '../../src/player/melee.js';
+import { FOREST_RULES, shotDamage } from '../../src/world/forestRules.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
 const HISTORY_MS = 1000; // positions kept for looking back
@@ -281,7 +282,7 @@ export class Room {
     // Into a tree, a stump, the log or a rock (the shooter's game says which; the server's map must stop it there too).
     if ((m.hit === null || m.hit === undefined) && Number.isInteger(m.tree) && this.forest && wall < 300) {
       const end = m.from.map((v, j) => v + dir[j] * wall);
-      if (this.forest.shotOn(m.tree, stopId, end)) this._trees(this.forest.damage(m.tree, gun.damage), m.from, end, false, out);
+      if (this.forest.shotOn(m.tree, stopId, end)) { const it = this.forest.items[m.tree]; this._trees(this.forest.damage(m.tree, shotDamage(it, gun.damage)), m.from, end, false, out, p); }
     }
     if (m.hit === null || m.hit === undefined) return;
     const q = this.players.get(m.hit);
@@ -336,13 +337,13 @@ export class Room {
   }
 
   // A blast at `at` (a grenade's): everyone sees it, the furniture breaks, everyone near is hurt.
-  _blast(p, at, out, why) {
+  _blast(p, at, out, why, B) {
     const m = { at };
     out.all.push({ t: 'boom', id: p.id, at: m.at.map(r2) });
     // The furniture it breaks into: holes you can go into from now on (as each player's game cuts them).
     this.holes.push(m.at.map(r2)); // (for those who join later)
     if (this.map?.solids) { const h = findHole(this.map.solids, m.at.map(r2)); if (h) this.map.solids.carve(h.c, h.r, BLAST.grain, h.bump, h.mat); }
-    if (this.forest) { const d = this.forest.blast(m.at); if (d.length) this._trees(d, m.at, null, true, out); } // (the forest round it)
+    if (this.forest) { const d = this.forest.blast(m.at, B); if (d.length) this._trees(d, m.at, null, true, out, p); } // (the forest round it, and the town)
     for (const q of this.players.values()) {
       if (!q.alive || q.sky === 1) continue;
       const chest = [q.pos[0], q.pos[1] + (q.k === POSTURE.prone ? 0.3 : q.k === POSTURE.crouch ? 0.7 : 1.1), q.pos[2]];
@@ -354,12 +355,17 @@ export class Room {
   }
 
   // The forest hurt: [[i, health now], ...] (or one, or null) from a shot (from, at) or a blast at `from`; to everyone.
-  _trees(d, from, at, blast, out) {
+  // The fuel stop broken goes up (world/townBreak.js): a blast at it, by whoever broke it.
+  _trees(d, from, at, blast, out, p = null) {
     if (!d || !d.length) return;
     const msg = { t: 'tree', d: Array.isArray(d[0]) ? d : [d], from: from.map(r2) };
     if (at) msg.at = at.map(r2);
     if (blast) msg.b = 1;
     out.all.push(msg); out.reply.push(msg);
+    for (const [i, hp] of msg.d) {
+      const it = this.forest.items[i];
+      if (hp <= 0 && it?.kind === 'station' && p) this._blast(p, [it.pos.x, it.pos.y + 1.2, it.pos.z], out, 'grenade', FOREST_RULES.station);
+    }
   }
 
   _self(p, m, out) {

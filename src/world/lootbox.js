@@ -149,6 +149,17 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
 
   return {
     boxes,
+    // A building came down (world/townBreak.js): the boxes that stood in it (inside box, a Box3) drop to the ground
+    // under them, with what's in them.
+    fallIn(box, groundAt) {
+      for (const b of boxes) {
+        if (b.pos.x < box.min.x || b.pos.x > box.max.x || b.pos.z < box.min.z || b.pos.z > box.max.z) continue;
+        const y = groundAt(b.pos.x, b.pos.z, b.pos.y + 0.2), dy = y - b.pos.y;
+        if (dy > -0.05) continue;
+        b.pos.y = y; b.group.position.y = y;
+        for (const c of b.contents) { const it = c.it; if (!it?.ground) continue; it.ground.position.y += dy; if (it.base != null) it.base += dy; if (it.floorY != null) it.floorY += dy; }
+      }
+    },
     // spots: [[x, z, y (the floor under, or undefined), yaw (or random)], ...]; y: the height the box stands at.
     // Resolves once every box and what's in it is ready (then warm(), below).
     place(spots, groundAt) {

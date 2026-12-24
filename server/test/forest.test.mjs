@@ -5,7 +5,7 @@ import { Forest } from '../src/forest.js';
 import { MapCollision } from '../src/map.js';
 import { packMap } from '../../src/net/mapdata.js';
 import { GUN, POSTURE } from '../../src/net/protocol.js';
-import { FOREST_RULES, forestBlast } from '../../src/world/forestRules.js';
+import { FOREST_RULES, forestBlast, shotDamage } from '../../src/world/forestRules.js';
 
 // A made-up map: one tree's trunk, a square post 0.8 m wide and 4 m high at (0, -10). Its 8 triangles are all the
 // map's, so they're 0..7 in the file.
@@ -100,4 +100,33 @@ test('forest: the TV unit\'s boards: one shot breaks a piece, a grenade only tho
   assert.equal(f.damage(i, GUN.tommy.damage)[1], 0);
   const p = planks[200].p, out = f.blast([p[0] - 1, p[1], p[2]]).filter(([j]) => table.items[j].k === 'plank'); // (a tree near it may be hurt too)
   assert.ok(out.length > 5 && out.length < planks.length / 3);
+});
+
+test('town: walls, barriers and buildings break; a wall piece comes down with the one under it; the fuel stop goes up', async () => {
+  const { readFileSync } = await import('node:fs');
+  const bytes = readFileSync(new URL('../map/collision.bin', import.meta.url));
+  const table = JSON.parse(readFileSync(new URL('../map/forest.json', import.meta.url), 'utf8'));
+  const map = new MapCollision(bytes), forest = new Forest(table, map);
+  const kinds = (k) => forest.items.map((it, i) => [it, i]).filter(([it]) => it.kind === k);
+  for (const k of ['wall', 'barrier', 'house', 'station']) assert.ok(kinds(k).length, k);
+  for (const [it] of [...kinds('wall'), ...kinds('barrier'), ...kinds('house')]) assert.ok(it.tris.length && it.foot && it.hp === FOREST_RULES.town[it.kind]);
+  // A bullet does a part of its damage to them (the room scales it: shotDamage).
+  const [bar, bi] = kinds('barrier')[0];
+  assert.deepEqual(forest.damage(bi, shotDamage(bar, GUN.tommy.damage)), [bi, Math.round((bar.max - shotDamage(bar, GUN.tommy.damage)) * 10) / 10]);
+  // A stacked wall piece falls with the one under it.
+  const [top, ti] = forest.items.map((it, i) => [it, i]).find(([it]) => it.on >= 0);
+  const d = forest.damage(top.on, 1e4);
+  assert.ok(Array.isArray(d[0]) && d.some(([j, hp]) => j === ti && hp === 0));
+  // A grenade beside a house hurts it; next to the fuel stop, the room blows it up: the blast hurts the one near it.
+  const [st, si] = kinds('station')[0];
+  let t = 1000;
+  const r = new Room({ now: () => t, random: () => 0, map, forest });
+  const { player: a } = r.join('A'), { player: b } = r.join('B');
+  put(r, a.id, st.pos.x + st.foot[0] + 20, st.pos.z); put(r, b.id, st.pos.x + st.foot[0] + 3, st.pos.z);
+  r.players.get(a.id).grenades = 9;
+  st.hp = 10;
+  const out = r.receive(a.id, { t: 'boom', at: [st.pos.x + st.foot[0] + 0.5, 0.3, st.pos.z] });
+  assert.ok(trees(out).some((m) => m.d.some(([j, hp]) => j === si && hp === 0)));
+  assert.equal(out.all.filter((m) => m.t === 'boom').length, 2); // (the grenade, then the fuel stop)
+  assert.ok(r.players.get(b.id).hp < 100);
 });
