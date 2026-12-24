@@ -8,7 +8,6 @@
 import * as THREE from 'three';
 import { PRONE, PRONE_TOSS } from './prone.js';
 import { ROLL_CLIP, LAND_ROLL, rollAlong, rollContacts, rollClipLen, rollClipTime } from './roll.js';
-import { WALL_CLIMB, wallClimbFrom } from './climbclip.js';
 import { DIRS, SPEED, PACE, AIM_STRAFE, STRAFE_JUMP, pickGait, pickDir, locomotionClip } from './locomotion.js';
 import { COVER, findCover, snapTo, coverSides, tangentOf, seekCover } from './cover.js';
 // In cover, the wall going on past a gap (controller _gapCover): looked for from `min` m past the edge to `max`
@@ -37,7 +36,6 @@ const JUMP_SPEED = 7.6; // m/s up: about 1.6 m high, 0.84 s in the air
 // rest are without it).
 export const DODGE = {
   land: { f: [rollClipLen('land'), 4.7] }, // (a jump on the sprint landing in a roll: _startLandRoll)
-  mantle: { f: [rollClipLen('mantle'), 1.9] }, // (up over an edge, rolling on onto the top: _startMantleRoll; shorter with less room)
   stand: { f: [rollClipLen('stand'), 4.2], b: [1.0, 2.2], l: [0.95, 2.4], r: [0.95, 2.4] },
   crouch: { f: [rollClipLen('crouch'), 1.9], b: [0.9, 1.4], l: [0.8, 1.5], r: [0.8, 1.5] },
   prone: { f: [0.75, 0.8], b: [0.75, 0.6], l: [0.9, 1.0], r: [0.9, 1.0] },
@@ -113,38 +111,12 @@ const BACKPEDAL = 0.72; // running backwards (and backwards at a slant): this sh
 const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5, pull: 0.24 };
 // (pull: going up, the hands come this much nearer the feet at full speed, the elbows bent: the body pulled up
 // to the clamp, not hanging off straight arms.)
-// Catching a ledge out of a jump and climbing up (mantling: _airLedge, _startHang, _updateHang).
-//   reach: the most an edge can be above the feet for the hands to get to it, arms up (m; the body's own reach,
-//     Character.hangReach, if less); low: an edge less than this above the feet is climbed straight over (the
-//     ground climb's move), not hung from; d: how far ahead (m) a wall is looked for; face: the body's distance
-//     from the wall hanging (m); room: headroom needed on top (m); depth: floor needed past the edge (m);
-//   the parts' times (s): catch (the hands onto the edge, the body swinging in under it), hold (hanging), pull
-//     (elbows bending, the chest up past the edge), press (the shoulders over the hands, the arms pushing down,
-//     straightening), knee (one knee up onto the top, the body over it), stand.
-//   The hands (m): hands, pressHands: each this far to the side of the middle hanging, and pushing down (a
-//     little in, the elbows flared out: from behind, < and >); hook, press, plant: how far in past the edge
-//     the wrist is hanging (fingers hooked over the lip), pushing down (the heels of the hands), and the knee's
-//     side hand put down again further on as the knee comes up; stagger (s): the second hand catches this much
-//     after the first; seat (m): the most a hand's own spot may be off the edge's height (else the edge's).
-// Up over an edge with room on top: at the end of the knee the body and head tip forward (character.js
-// HANG_POSE.roll), and it rolls forward over the shoulder onto the top and up (no standing straight up first).
-// room (m): flat floor needed past where it comes over (within `flat` of the top's height); else it stands.
-// at: of the way through the knee coming up (the hips about level with the edge, the chest over it) it stops
-// going up and bends forward from there instead: over `tip` s, the chest and head down, the body `fwd` m on over
-// the edge, then into the roll from that height (eased up onto the top over the roll's first `rise` s).
 // The running jump (a jump on the sprint): its own clip (public/models/jump.glb, `run_jump`: a Mixamo "Running
 // Jump", a leap and a land, twice), one leap of it played over the flight: from `from` (s, the push off the ground)
 // to `to` (the feet touching down), timed from the take-off to the landing (from the height and the fall), so it
 // lands as the body does; eased in over `fade` s from the sprint. Its own rise and fall of the hips is taken out
 // (character.js): the jump itself lifts the body.
 export const RUN_JUMP = { from: 0.42, to: 1.13, fade: 0.1 };
-// Catching an edge (_startHang): the 'Hang and Push with Foot' clip under the hang (the hands still put on the edge
-// by the arms' IK): feet, about when (s) its feet are on the wall, crouched under the hands.
-const HANG_CLIP = { name: 'hang_push', feet: 0.62, fade: 0.1 };
-// Hanging on from the edge (LEDGE): the project owner's "Grab Wall Midair Idle" (hang_idle): the knees up, the feet
-// braced on the wall, then letting the legs down into a straight hang, held there; climbing up from it goes on in
-// the hang clip from its feet on the wall.
-const HANG_IDLE = { name: 'hang_idle', fade: 0.12, back: 0.2 };
 // The vault (over something waist high, or out through a window): the project owner's "Going Through Window"
 // (window_vault), its dive from `from` (s, the push off) to `to` (landed, crouched) played over the vault, which
 // lasts at least `T` s with it.
@@ -185,57 +157,11 @@ export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: 
   auto: { near: 0.3, nearPer: 0.03, far: 0.35, farPer: 0.06, look: 1.7, every: 1, contact: 0.25 },
   barDrop: 0.12, front: 0.15, past: 0.05, land: 0.8, hips: 0.12, lift: 0.08, ease: 0.4, runBack: 0.93, plant: { at: 0.25, hold: 0.2 },
   duck: { room: 0.1, max: 55 } };
-// Climbing up onto a wall (the mantle clip, WALL_CLIMB) at the pace it came in at: the clip played `rate` faster per
-// m/s over `pace` (up to `max` times), and on into the run as soon as the feet are up on the top (WALL_CLIMB.rise[1]) and over it,
-// not crouched there still to the end of the clip; the run clip fading in over `fade` s. Lower ledges (under
-// WALL_CLIMB.low) are a hop up at the run's pace (_startVault, style 'hop'). The auto vault (VAULT.auto) climbs
-// too, on the sprint, onto anything up to `auto` m.
-export const CLIMB_KEEP = { pace: 3, rate: 0.12, max: 1.45, fade: 0.25, auto: 1.3 };
-// Hanging from a ledge (a jump straight up at a wall, the stick let go: _startHang with l.hang; _ledgeHold):
-//   speed: shimmying along it (m/s, the stick pushed all the way); ahead: the edge must go on this far past the
-//     body's middle to shimmy on (m); stride, stepT: each hand moves on this far (m), taking this long (s), the
-//     one in the way it goes first; arc: the hand lifting off the top as it moves (m); bob: the body's dip with
-//     each hand's step (m);
-//   push, pushT: the stick pushed into the wall (climbing up) or away from it (letting go) this far, this long (s);
-//   aimIn, aimOut: the free hand coming off the top for the gun (a weight a second) and back onto it;
-//   turn: aiming, the chest opened this far round to the free (right) side when the aim is straight out
-//     behind (rad); spread: the shots hanging, this much wilder (main.js fire: k times, plus add).
-export const LEDGE = { speed: 0.75, ahead: 0.22, stride: 0.3, stepT: 0.2, arc: 0.06, bob: 0.018, push: 0.6, pushT: 0.18, aimIn: 5, aimOut: 4, turn: 1.15, spread: { k: 1.8, add: 0.012 } };
-export const MANTLE_ROLL = { room: 1.5, flat: 0.12, at: 0.32, tip: 0.26, fwd: 0.14, rise: 0.2 };
-// The mantle as one flowing movement (_updateHang): how much each part of the posture starts before the last ends
-// (of the press's time: lift, the arms still bending as the press starts; over, the knee coming up before the press
-// is done; of the pull's: press, the hands turning to push before the chest is all the way up; of the knee's: up,
-// standing up as the knee is still coming on, pressOn: still pushing as the knee comes up); rollOver: how far
-// the knee comes up onto the top tipping into a roll; dip (m): the hips sinking a touch as it tips forward.
-export const MANTLE_FLOW = { lift: 0.8, press: 0.3, pressOn: 0.3, over: 0.6, up: 0.35, rollOver: 0.5, dip: 0.03 };
-// A smooth curve through keys [[t, a, b], ...] at time t (cubic Hermite, monotone: no overshoot; the speed carried
-// on through each key, still at the first, and at the last unless `go` (going on at the last key's speed)). [a, b].
+// Up onto a ledge: under HOP_UP m above the feet a hop up onto it at the run's pace (_startVault, style 'hop'; the auto
+// vault too, on the sprint). Anything higher can't be climbed: no catching ledges, hanging or climbing up walls.
+export const HOP_UP = 0.7;
 // The vault's way along (of the way, at time s of it): quickest at the take-off and the landing, slowest over the top (VAULT.ease).
 function vaultX(s) { return s + (VAULT.ease / (1 + VAULT.ease)) * Math.sin(2 * Math.PI * s) / (2 * Math.PI); }
-function hermite(K, t, go = false) {
-  const n = K.length;
-  if (t <= K[0][0]) return [K[0][1], K[0][2]];
-  if (t >= K[n - 1][0]) return [K[n - 1][1], K[n - 1][2]];
-  let i = 0;
-  while (t > K[i + 1][0]) i++;
-  const h = K[i + 1][0] - K[i][0], u = (t - K[i][0]) / h, out = [];
-  for (const c of [1, 2]) {
-    const sl = (j) => (K[j + 1][c] - K[j][c]) / (K[j + 1][0] - K[j][0]);
-    const tan = (j) => {
-      if (j === 0) return 0;
-      if (j === n - 1) return go ? sl(n - 2) : 0;
-      const a = sl(j - 1), b = sl(j);
-      return a * b <= 0 ? 0 : 2 / (1 / a + 1 / b); // (harmonic mean: monotone)
-    };
-    const p0 = K[i][c], p1 = K[i + 1][c], m0 = tan(i) * h, m1 = tan(i + 1) * h, u2 = u * u, u3 = u2 * u;
-    out.push((2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * m1);
-  }
-  return out;
-}
-export const HANG = {
-  reach: 2.2, low: 1.2, d: 0.62, face: 0.3, room: 1.2, depth: 0.5, catch: 0.16, hold: 0.32, pull: 0.5, press: 0.16, knee: 0.42, stand: 0.32,
-  hands: 0.23, pressHands: 0.18, hook: -0.015, pressIn: 0.09, plant: 0.26, stagger: 0.1, seat: 0.12,
-};
 // The sprint slide (_startSlide, _updateSlide): Crouch pressed while sprinting forwards drops the body into a knee
 // slide (Character's slide pose, as into cover) for `dur` s, the speed it went in with (at least `min` m/s) easing
 // down to `end` m/s (about 3 m in all); the stick steers it a little (`steer` rad/s). It ends early against a wall
@@ -279,8 +205,8 @@ const along = (out, a, via, b, e) => {
   const pts = [a, ...via, b], n = pts.length - 1, i = Math.min(n - 1, Math.floor(e * n));
   return out.lerpVectors(pts[i], pts[i + 1], e * n - i);
 };
-const _c = new THREE.Vector3(), _o = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3(), _hn = new THREE.Vector3(), _cv = new THREE.Vector3();
-const _cs = new THREE.Vector3(), _cs2 = new THREE.Vector3(), _cs3 = new THREE.Vector3(), _cs4 = new THREE.Vector3(), _cs5 = new THREE.Vector3();
+const _c = new THREE.Vector3(), _o = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3(), _cv = new THREE.Vector3();
+const _cs4 = new THREE.Vector3(), _cs5 = new THREE.Vector3();
 
 const _xcv = new THREE.Vector3(); // (the crosshair cover's search point)
 export class PlayerController {
@@ -521,19 +447,6 @@ export class PlayerController {
     this.onDodge?.(kind, dir);
   }
 
-  // Up over an edge (_updateHang, MANTLE_ROLL): tipped forward over the knee onto the hands, rolling on over the
-  // shoulder onto the top, `dist` m, and up (the stick held: straight on into the run).
-  _startMantleRoll(dist, low) {
-    const c = this.c, kind = 'mantle', dir = 'f', way = this.facing, len = DODGE.mantle.f[0], p = c.root.position;
-    const floor = this.solids ? this.solids.groundAt(p.x, p.z, p.y + 1) : p.y;
-    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0, carry: SPEED.run, below: Math.max(0, floor - low) };
-    c.play(ROLL_CLIP.name, { fade: 0.14, once: true, restart: true, timeScale: 0 });
-    if (c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = ROLL_CLIP.mantle.from;
-    c.rollPose = { kind, dir, u: 0, clip: true };
-    this.state = 'roll';
-    this.onDodge?.(kind, dir);
-  }
-
   _updateDodge(dt, camYaw) {
     const c = this.c, d = this.dodge, root = c.root, inp = this.input;
     d.t += dt;
@@ -560,9 +473,9 @@ export class PlayerController {
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(d.way) * step, this.box.z0, this.box.z1);
     this.solids?.push(root.position, true, true);
     if (this.solids) {
-      const g = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3 + (d.below ?? 0));
+      const g = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3);
       // (rolled off an edge: not down to the ground below in one go, but falling from here, out of the roll)
-      if (!d.below && g < root.position.y - 0.45) {
+      if (g < root.position.y - 0.45) {
         this.dodge = null; c.rollPose = null; this.state = ''; this.crouched = false;
         this.grounded = false; this.vy = 0; this._peakY = root.position.y; this._offEdge = { t: 0 }; c.offEdge = true;
         if (this._drawAfter) { this._drawAfter = false; c.holster(false); }
@@ -570,7 +483,6 @@ export class PlayerController {
       }
       root.position.y = g;
     }
-    if (d.below) root.position.y -= d.below * (1 - smooth01(d.t / MANTLE_ROLL.rise)); // (rolling up onto the top from below its edge)
     root.rotation.y = this.facing;
     c.rollPose.u = u;
     if (d.clip && c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = rollClipTime(d.kind, u);
@@ -704,362 +616,15 @@ export class PlayerController {
       }
       break;
     }
-    if (room < 1.2 || rise < 0.5) return null; // no room to get up there (or too low to climb: a step)
+    if (room < 1.2 || rise < 0.5 || rise >= HOP_UP) return null; // no room to get up there, too low (a step), or too high to hop up (no climbing up walls: a jump)
     return { kind: 'climb', d, top, to: new THREE.Vector3(p.x + f.x * (d + 0.4), top, p.z + f.z * (d + 0.4)) };
-  }
-
-  // A ledge to catch out of a jump, right now: { top, d, n (the wall's face, pointing out), rise } or null.
-  // Only once a jump, going at it (on the sprint or the stick held), with the edge in reach of the hands and room
-  // on top to stand; a wall too high, a ledge with something over it, or no floor past the edge: nothing.
-  _airLedge() {
-    const w = this.solids, inp = this.input;
-    if (!w || !this._jumped || this._grabbed || this.move || this.dodge || this.dead || this.prone || this.sky) return null;
-    // (the stick let go, a jump straight up at a wall close ahead: hanging from its top, LEDGE)
-    const hang = !this._vault && !this._airRun && Math.hypot(inp.moveX, inp.moveY) < 0.3;
-    const p = this.c.root.position, f = _f.set(Math.sin(this.facing), 0, Math.cos(this.facing));
-    const reach = Math.min(HANG.reach, this.c.hangReach ?? 2.05);
-    let d = Infinity;
-    const n = _hn;
-    for (const h of [0.7, 1.05, 1.4, 1.75]) {
-      const hit = w.raycast(_o.set(p.x, p.y + h, p.z), f, HANG.d);
-      if (hit && Math.abs(hit.normal.y) < 0.5 && hit.distance < d) { d = hit.distance; n.copy(hit.normal).setY(0).normalize(); }
-    }
-    if (d === Infinity || (hang && d > HANG.d * 0.8)) return null;
-    if (n.dot(f) > 0) n.negate();
-    if (n.dot(f) > -0.6) return null; // (a wall met side-on: no)
-    // Its top, just past the face, no higher than the hands reach.
-    let top = -Infinity;
-    for (const k of [0.06, 0.14, 0.26]) {
-      const y = w.groundAt(p.x + f.x * (d + k), p.z + f.z * (d + k), p.y + reach + 0.3);
-      top = Math.max(top, y);
-    }
-    const rise = top - p.y;
-    if (rise < (hang ? HANG.low : 0.45) || rise > reach) return null;
-    // A floor to stand on past the edge, headroom over it, and nothing in the way of the body going over
-    // (hanging, not needed: then it can't climb up from there, only shimmy, shoot and let go).
-    const ok = this._roomOnTop(p, f, d, top);
-    if (!ok && !hang) return null;
-    return { top, d, n: n.clone(), rise, hang, canClimb: ok };
-  }
-  _roomOnTop(p, f, d, top) {
-    const w = this.solids, ex = p.x + f.x * (d + HANG.depth), ez = p.z + f.z * (d + HANG.depth);
-    if (Math.abs(w.groundAt(ex, ez, top + 0.3) - top) > 0.15) return false;
-    if (w.ceilingAt(ex, ez, top + 0.05) - top < HANG.room) return false;
-    for (const h of [0.3, 1.0]) if (w.raycast(_o.set(p.x, top + h, p.z), f, d + HANG.depth + 0.3)) return false;
-    return true;
-  }
-
-  // Caught: the hands onto the edge and the body in under it, facing the wall; then (_updateHang) hanging a
-  // moment, pulling up, a knee onto the top, over and up, and on (into the sprint with the stick held).
-  // A low edge (under HANG.low above the feet) is climbed straight over instead.
-  _startHang(l) {
-    const c = this.c, p = c.root.position;
-    this._grabbed = true; this._vault = false;
-    this._airRun = false; c.airRun = false; this._sideJump = null;
-    const f = _f.copy(l.n).negate(); // into the wall
-    this.facing = Math.atan2(f.x, f.z);
-    const wallClip = c.has(WALL_CLIMB.name) && c.climbPath && !l.hang;
-    if (!l.hang && l.rise < HANG.low && !(wallClip && l.rise >= WALL_CLIMB.low)) {
-      this._jumped = false;
-      return this._startLedge({ kind: 'climb', d: l.d, top: l.top, to: new THREE.Vector3(p.x + f.x * (l.d + 0.4), l.top, p.z + f.z * (l.d + 0.4)) });
-    }
-    const face = new THREE.Vector3(p.x + f.x * l.d, l.top, p.z + f.z * l.d); // the edge, straight ahead
-    if (wallClip) return this._startWallClimb(l, f);
-    const reach = Math.min(HANG.reach, c.hangReach ?? 2.05);
-    this.move = {
-      kind: 'hang', t: 0, from: p.clone(), vy: this.vy, edge: face, dir: f.clone(), top: l.top,
-      // the feet hanging, arms up; or, caught with the edge lower than that (about the chest), only a little sag
-      // onto bent arms and straight on up; never down into a floor close below
-      hangY: Math.max(l.top - reach, p.y - 0.12, (this.solids?.groundAt(p.x, p.z, p.y + 0.3) ?? 0) + 0.2),
-      at: new THREE.Vector3(face.x - f.x * HANG.face, 0, face.z - f.z * HANG.face),
-      to: new THREE.Vector3(face.x + f.x * 0.42, l.top, face.z + f.z * 0.42),
-      knee: Math.random() < 0.5 ? 1 : -1, // which knee goes up first (1: the right)
-      // hanging there (LEDGE): until the stick or Jump says otherwise
-      ledge: l.hang ? { on: true, climb: !!l.canClimb, push: 0, back: 0, shoot: 0, step: null, bobT: 0 } : null,
-    };
-    // Where each hand goes (sd 1: the right), on the top as it really is under it (an uneven top: each hand
-    // its own height); the knee's side catches first.
-    const m0 = this.move, spot = (sd, inn, wide) => this._edgeSpot(m0, sd, inn, wide);
-    m0.hands = [1, -1].map((sd) => ({ sd, hook: spot(sd, HANG.hook), press: spot(sd, HANG.pressIn, HANG.pressHands), plant: spot(sd, HANG.plant), tc: HANG.catch * 0.6 + (sd === m0.knee ? 0 : HANG.stagger), hit: false }));
-    // (Caught high, arms already bent: hardly a hang, and a shorter pull.)
-    const m = this.move, high = smooth01((m.hangY - (l.top - reach)) / 0.5);
-    m.hold = HANG.hold * (1 - 0.75 * high);
-    // With the hang clip (HANG_CLIP: hanging, the legs swinging back, the knees up and the feet onto the wall) the
-    // hold runs on to where its feet find the wall, the pull up then starting off them (caught high: sooner).
-    m.clip = c.has(HANG_CLIP.name);
-    if (m.clip) m.hold = Math.max(m.hold, (HANG_CLIP.feet - HANG.catch) * (1 - 0.6 * high));
-    // Room on top to roll on over (MANTLE_ROLL): flat floor straight on from where it comes over, and how far.
-    if (c.has(ROLL_CLIP.name)) {
-      let room = 0;
-      for (let d = 0.3; d <= DODGE.mantle.f[1] + 0.25; d += 0.15) {
-        const x = face.x + f.x * d, z = face.z + f.z * d, g = this.solids?.groundAt(x, z, l.top + 0.3) ?? l.top;
-        if (Math.abs(g - l.top) > MANTLE_ROLL.flat) break;
-        room = d;
-      }
-      m.roll = room >= MANTLE_ROLL.room ? Math.min(DODGE.mantle.f[1], room - 0.35) : 0;
-    }
-    m.pull = HANG.pull * Math.max(0.45, (l.top - 0.95 - m.hangY) / Math.max(0.3, reach - 0.95));
-    this.busy = 'climb';
-    this.vy = 0;
-    this._fallT = 0; c.fallT = 0;
-    // Both hands for the edge: the gun goes onto the back, and comes back once up.
-    this._drawAfter = c.armed && c.holster(true);
-    if (l.hang && c.has(HANG_IDLE.name)) { m.idle = true; c.play(HANG_IDLE.name, { fade: HANG_IDLE.fade, once: true, restart: true }); }
-    else if (m.clip) {
-      c.play(HANG_CLIP.name, { fade: HANG_CLIP.fade, once: true, restart: true });
-      // (caught high: on into it, past the long hang)
-      c.actions[HANG_CLIP.name].time = HANG_CLIP.feet * 0.6 * high;
-    } else c.play('idle', { fade: 0.15 });
-    this.onClimb?.('hang');
-  }
-
-  // A spot on the edge being hung from (m.edge, m.top, m.dir): off = how far to the climber's right of the middle,
-  // inn = how far in over the top (on the top as it really is under it: an uneven top, each hand its own height).
-  _edgeSpot(m, sd, inn, wide = HANG.hands, off = sd * wide) {
-    const f = m.dir, q = m.edge.clone().addScaledVector(_cs5.set(-f.z, 0, f.x), off).addScaledVector(f, Math.max(0.03, inn));
-    const g = this.solids?.groundAt(q.x, q.z, m.top + HANG.seat);
-    q.y = g != null && Math.abs(g - m.top) < HANG.seat ? g : m.top;
-    if (inn < 0.03) q.addScaledVector(f, inn - 0.03); // (hooked: the wrist just out over the lip)
-    return q;
-  }
-
-  // Hanging from the ledge (LEDGE): the stick along it shimmies, into it (or Jump) climbs up, away from it (or
-  // Crouch) lets go; aiming, the right hand comes off the top with the gun and shoots one-handed. Returns 'climb'
-  // (on into the pull up), 'drop' (let go) or nothing (still hanging).
-  _ledgeHold(dt) {
-    const m = this.move, L = m.ledge, c = this.c, p = c.root.position, inp = this.input, f = m.dir, side = _cs.set(-f.z, 0, f.x);
-    const cy = this._camYaw ?? this.facing, fx = Math.sin(cy), fz = Math.cos(cy);
-    const amount = Math.hypot(inp.moveX, inp.moveY), l = amount || 1;
-    const wx = (fx * inp.moveY - fz * inp.moveX) / l, wz = (fz * inp.moveY + fx * inp.moveX) / l;
-    const along = amount > 0.3 ? wx * side.x + wz * side.z : 0, into = amount > 0.3 ? wx * f.x + wz * f.z : 0;
-    // Aiming: the gun into the right hand (off the back), the hand off the top.
-    const gun = !c.rifleGone && !!c.rifle;
-    const aim = !!inp.aim && gun;
-    if (aim && c.rifleHand === 'holster') c.holster(false);
-    L.shoot = Math.max(0, Math.min(1, L.shoot + (aim && c.rifleHand === 'right' ? LEDGE.aimIn : -LEDGE.aimOut) * dt));
-    if (!aim && L.shoot <= 0 && c.rifleHand === 'right' && !c._hol) { c.holster(true); this._drawAfter = true; }
-    // Shooting one-handed (main.js fire reads shotFired; wilder hanging: LEDGE.spread).
-    this.fireTimer -= dt;
-    if (inp.fire && aim && L.shoot > 0.8 && c.rifleHand === 'right' && !c._hol && this.vitals?.mag > 0 && this.fireTimer <= 0) {
-      this.fireTimer = this.fireInterval ?? FIRE_INTERVAL;
-      this._lastShot = 0;
-      this.vitals.mag--;
-      c.muzzleFlash();
-      this.shotFired = true;
-    }
-    // Up: Jump, or the stick held into the wall a moment (not with the gun out).
-    L.push = into > LEDGE.push ? L.push + dt : 0;
-    L.back = into < -LEDGE.push ? L.back + dt : 0;
-    if ((inp.jump || L.push > LEDGE.pushT) && L.climb && L.shoot <= 0 && !L.step) { inp.jump = false; return 'climb'; }
-    if (inp.crouch || L.back > LEDGE.pushT) { inp.crouch = inp.jump = false; return 'drop'; }
-    inp.jump = false;
-    // Along it, while the edge goes on (and nothing's in the way beside the body).
-    let moved = 0;
-    if (Math.abs(along) > 0.35 && L.shoot < 0.2) {
-      const sd = Math.sign(along), step = LEDGE.speed * Math.min(1, Math.abs(along) * 1.3) * dt;
-      const e = this._edgeAt(m, sd * (step + LEDGE.ahead));
-      if (e && !this.solids.raycast(_o.set(p.x, m.top - 0.55, p.z), _cs2.copy(side).multiplyScalar(sd), step + 0.3)) {
-        const e2 = this._edgeAt(m, sd * step);
-        if (e2) {
-          const dy = e2.top - m.top;
-          m.edge.copy(e2.edge); m.top = e2.top; m.hangY += dy;
-          m.at.set(m.edge.x - f.x * HANG.face, 0, m.edge.z - f.z * HANG.face);
-          L.climb = this._roomOnTop(_cs3.set(m.at.x, m.hangY, m.at.z), f, HANG.face, m.top);
-          moved = sd;
-        }
-      }
-    }
-    // The hands: each on the edge where it was put, moved on by turns as the body goes (the one in the way first).
-    for (const hd of m.hands) {
-      const S = hd.step;
-      if (S) {
-        S.k = Math.min(1, S.k + dt / LEDGE.stepT);
-        hd.hook = this._edgeSpot(m, hd.sd, HANG.hook, HANG.hands, S.off0 + (S.off1 - S.off0) * smooth01(S.k));
-        hd.hook.y += LEDGE.arc * Math.sin(Math.PI * S.k);
-        if (S.k >= 1) { hd.step = null; hd.off = S.off1; this.onHang?.('hand', hd.sd); }
-        continue;
-      }
-      hd.off ??= hd.sd * HANG.hands;
-      // (kept where it was on the edge: its offset from the middle shifts as the middle moves)
-      if (moved) hd.off -= moved * LEDGE.speed * Math.min(1, Math.abs(along) * 1.3) * dt;
-      hd.hook = this._edgeSpot(m, hd.sd, HANG.hook, HANG.hands, hd.off);
-      const rest = hd.sd * HANG.hands, lag = (rest - hd.off) * (moved || 0), other = m.hands.find((h) => h !== hd);
-      const lead = hd.sd === moved;
-      if (moved && !other.step && lag > LEDGE.stride * (lead ? 0.25 : 0.5)) hd.step = { k: 0, off0: hd.off, off1: rest + moved * LEDGE.stride * 0.5 };
-    }
-    // (stopped: the hands back where they hang)
-    if (!moved) for (const hd of m.hands) if (!hd.step && Math.abs(hd.off - hd.sd * HANG.hands) > 0.04 && !m.hands.some((h) => h.step)) hd.step = { k: 0, off0: hd.off, off1: hd.sd * HANG.hands };
-    L.bobT += moved ? dt : 0;
-    const stepping = m.hands.find((h) => h.step);
-    m.bob = stepping ? -LEDGE.bob * Math.sin(Math.PI * stepping.step.k) : 0;
-    return null;
-  }
-  // The edge `off` m along it (to the climber's right) from the middle of where it hangs: { edge, top } or null
-  // (no wall face there, or its top too far up or down from this one's).
-  _edgeAt(m, off) {
-    const f = m.dir, side = _cs4.set(-f.z, 0, f.x), w = this.solids;
-    const bx = m.at.x + side.x * off, bz = m.at.z + side.z * off;
-    const hit = w.raycast(_o.set(bx - f.x * 0.1, m.top - 0.2, bz - f.z * 0.1), f, HANG.face + 0.45);
-    if (!hit || Math.abs(hit.normal.y) > 0.5) return null;
-    const d = hit.distance - 0.1;
-    let top = -Infinity;
-    for (const k of [0.05, 0.12, 0.22]) top = Math.max(top, w.groundAt(bx + f.x * (d + k), bz + f.z * (d + k), m.top + 0.3));
-    if (!(Math.abs(top - m.top) < 0.2)) return null;
-    // (headroom for the hands over the top)
-    if (w.ceilingAt(bx + f.x * (d + 0.1), bz + f.z * (d + 0.1), top + 0.02) - top < 0.12) return null;
-    return { edge: new THREE.Vector3(bx + f.x * d, top, bz + f.z * d), top };
-  }
-
-  // The mantle with its clip (WALL_CLIMB, player/climbclip.js): taken up from where the body is on it now (as much
-  // of the climb as is left to go up: the foot on the wall, or, caught high, the hands already going onto the top),
-  // the body moved along the clip's own path, stretched to fit: its feet onto the top where the wall really is.
-  _startWallClimb(l, f) {
-    const c = this.c, p = c.root.position, W = WALL_CLIMB;
-    const u = c.climbAt(W.rise[1]).up / W.top; // (metres a cm of the clip)
-    const t0 = wallClimbFrom((l.top - p.y) / u);
-    const P0 = c.climbAt(t0), P1 = c.climbAt(W.done);
-    const along = Math.max(0.05, P1.fwd - P0.fwd);
-    // (on, at the end: as far past the face as in the clip; up: onto the top)
-    const kf = Math.max(0.2, (l.d + P1.fwd - W.face * u) / along);
-    const ky = (l.top - p.y) / Math.max(0.05, P1.up - P0.up);
-    const rate = THREE.MathUtils.clamp(1 + Math.max(0, (this._lastSpeed ?? 0) - CLIMB_KEEP.pace) * CLIMB_KEEP.rate, 1, CLIMB_KEEP.max);
-    this.move = { kind: 'wall', t: t0, t0, from: p.clone(), dir: f.clone(), P0, kf, ky, top: l.top, hit: false, rate, run: c.current?._clipName ?? null };
-    this.busy = 'climb';
-    this.vy = 0;
-    this._fallT = 0; c.fallT = 0;
-    // Both hands for the wall: the gun goes onto the back, and comes back once up.
-    this._drawAfter = c.armed && c.holster(true);
-    c.play(W.name, { fade: W.fade, once: true, restart: true, timeScale: rate });
-    c.actions[W.name].time = t0;
-    this.onClimb?.('hang');
-  }
-
-  _updateWallClimb(dt) {
-    const m = this.move, c = this.c, p = c.root.position, W = WALL_CLIMB;
-    m.t += dt * (m.rate ?? 1);
-    const P = c.climbAt(Math.min(m.t, W.done));
-    p.x = m.from.x + m.dir.x * (P.fwd - m.P0.fwd) * m.kf;
-    p.z = m.from.z + m.dir.z * (P.fwd - m.P0.fwd) * m.kf;
-    p.y = m.from.y + (P.up - m.P0.up) * m.ky;
-    c.climbPose = { kind: 'wall', dir: m.dir, s: Math.min(1, (m.t - m.t0) / (W.done - m.t0)) };
-    this.moveSpeed = 0;
-    // The hands slapping onto the top.
-    if (!m.hit && m.t >= Math.min(W.hands - 0.06, m.t0 + 0.05)) { m.hit = true; this.onHang?.('hand', 1); this.onHang?.('hand', -1); }
-    // (the stick held: on into the run as soon as the feet are up, CLIMB_KEEP; let go, the clip to its end, crouched)
-    const on = Math.hypot(this.input.moveX, this.input.moveY) > 0.15;
-    const onTop = on && m.t >= W.rise[1] && (!this.solids || this.solids.groundAt(p.x, p.z, p.y + 0.3) > m.top - 0.15); // (over the top, not still over the edge)
-    if (m.t < W.done && !onTop) return true;
-    if (on && m.run && c.has(m.run)) c.play(m.run, { fade: CLIMB_KEEP.fade });
-    // Up: on the floor at the top, and (the stick held) straight on into the run.
-    p.y = this.solids ? this.solids.groundAt(p.x, p.z, p.y + STEP_UP) : m.top;
-    c.climbPose = null;
-    this._jumped = false;
-    this._endMove();
-    return false;
-  }
-
-  _updateHang(dt) {
-    const m = this.move, c = this.c, p = c.root.position, H = HANG, inp = this.input;
-    m.t += dt;
-    const t1 = H.catch, t2 = t1 + m.hold, t3 = t2 + m.pull, tp = t3 + H.press, t4 = tp + H.knee, t5 = t4 + H.stand;
-    const t = m.t;
-    let grip = 1, lift = 0, over = 0, up = 0, press = 0, phase;
-    if (t < t1) { // catching: in under the edge, the rise taken out (a little sag onto the arms at the end)
-      phase = 'catch';
-      const e = ease(t / t1);
-      p.x = m.from.x + (m.at.x - m.from.x) * e;
-      p.z = m.from.z + (m.at.z - m.from.z) * e;
-      p.y = m.from.y + (m.hangY - m.from.y) * e + m.vy * 0.25 * t1 * Math.sin(Math.PI * t / t1) * 0.5;
-      grip = smooth01(t / (t1 * 0.6));
-    } else if (t < t2 || m.ledge?.on) { // hanging: a small sag and bounce off the arms, the legs swinging under
-      phase = 'hold';
-      // Hanging there (LEDGE): the clock held in the hang, the hang clip held with the feet braced on the wall.
-      if (m.ledge?.on) {
-        m.t = t1 + Math.min(m.t - t1, m.hold * 0.999);
-        if (m.clip && c.actions[HANG_CLIP.name] && c.actions[HANG_CLIP.name].time >= HANG_CLIP.feet) c.actions[HANG_CLIP.name].timeScale = 0;
-        const r = this._ledgeHold(dt);
-        if (r === 'climb') {
-          m.ledge.on = false;
-          if (m.idle && m.clip) { m.idle = false; c.play(HANG_CLIP.name, { fade: HANG_IDLE.back, once: true, restart: true }); c.actions[HANG_CLIP.name].time = HANG_CLIP.feet; }
-          if (c.actions[HANG_CLIP.name]) c.actions[HANG_CLIP.name].timeScale = 1;
-          for (const hd of m.hands) { hd.hook = this._edgeSpot(m, hd.sd, HANG.hook); hd.press = this._edgeSpot(m, hd.sd, HANG.pressIn, HANG.pressHands); hd.plant = this._edgeSpot(m, hd.sd, HANG.plant); hd.step = null; }
-          m.hold = Math.max(0.01, m.t - t1); m.path = null;
-          m.to.set(m.edge.x + m.dir.x * 0.42, m.top, m.edge.z + m.dir.z * 0.42);
-          if (c.rifleHand === 'right' && c.holster(true)) this._drawAfter = true;
-          return true;
-        }
-        if (r === 'drop') return this._letGo();
-      }
-      const u = m.ledge?.on ? 1 : (t - t1) / m.hold;
-      p.x = m.at.x; p.z = m.at.z;
-      p.y = m.hangY - 0.04 * Math.sin(Math.PI * Math.min(1, u * 1.6)) * (1 - u) + (m.bob ?? 0);
-    } else { // pulling up, pressing over the hands, a knee onto the top, up (or tipping into the roll)
-      // One continuous movement, not a string of stops: the body along a smooth curve through where it is at
-      // the end of each part (Hermite, its speed carried on through each, only still at the start and at the
-      // end), and each part of the posture overlapping the next (MANTLE_FLOW).
-      const R = MANTLE_ROLL, F = MANTLE_FLOW, tk = tp + R.at * H.knee, tb = tk + R.tip, ek = ease(R.at);
-      const yk = m.top - 0.82 + 0.82 * Math.sin(ek * Math.PI / 2), dk = 0.13 + (HANG.face - 0.01) * ek;
-      m.path ??= m.roll
-        ? [[t2, 0, m.hangY], [t3, 0.08, m.top - 0.95], [tp, 0.13, m.top - 0.82], [tk, dk, yk], [tb, dk + R.fwd, yk - F.dip]]
-        : [[t2, 0, m.hangY], [t3, 0.08, m.top - 0.95], [tp, 0.13, m.top - 0.82], [t4, HANG.face + 0.12, m.top], [t5, HANG.face + 0.42 + 0.0, m.top]];
-      const [d, y] = hermite(m.path, t, !!m.roll);
-      p.x = m.at.x + m.dir.x * d; p.z = m.at.z + m.dir.z * d; p.y = y;
-      lift = smooth01((t - t2) / (t3 - t2 + F.lift * H.press));
-      press = smooth01((t - (t3 - F.press * m.pull)) / (tp - t3 + F.press * m.pull + F.pressOn * H.knee));
-      over = m.roll ? F.rollOver * smooth01((t - (tp - F.over * H.press)) / (tb - tp + F.over * H.press))
-        : smooth01((t - (tp - F.over * H.press)) / (t4 - tp + F.over * H.press));
-      up = m.roll ? 0 : smooth01((t - (t4 - F.up * H.knee)) / (t5 - t4 + F.up * H.knee));
-      if (m.roll) m.bend = Math.min(1, Math.max(0, (t - tk) / R.tip));
-      const u = Math.max(0, (t - t4) / H.stand); grip = 1 - smooth01(u / 0.75);
-      phase = t < t3 ? 'pull' : t < tp ? 'press' : t < t4 ? 'knee' : 'stand';
-    }
-    c.climbPose = { kind: 'hang', edge: m.edge, dir: m.dir, top: m.top, grip, lift, over, up, press, knee: m.knee, hands: m.hands, phase, t, roll: m.bend ?? 0, shoot: m.ledge?.shoot ?? 0 };
-    // Each hand slapping onto the edge as it catches; the knee's side hand put down again further on.
-    for (const hd of m.hands) if (!hd.hit && t >= hd.tc) { hd.hit = true; this.onHang?.('hand', hd.sd); }
-    // (The hang clip done with as the knee comes up onto the top: the stand-up from the standing clip again.)
-    if (m.clip && over >= 0.25) { m.clip = false; c.play('idle', { fade: 0.35 }); }
-    if (!m.planted && over >= 0.5) { m.planted = true; this.onHang?.('plant', m.knee); }
-    this.moveSpeed = 0;
-    // Over the knee with room on top: tipped forward, on into a roll over the shoulder and up (MANTLE_ROLL).
-    if (m.roll && m.bend >= 1) {
-      const low = p.y;
-      c.climbPose = null;
-      this._jumped = false;
-      const draw = this._drawAfter; this._drawAfter = false;
-      this._endMove();
-      this._drawAfter = draw; // (the gun back once up out of the roll)
-      this._startMantleRoll(m.roll, low);
-      return false;
-    }
-    if (t < t5) return true;
-    // Up: on the floor at the top, and (the stick held) straight on into the run.
-    p.y = this.solids ? this.solids.groundAt(p.x, p.z, p.y + STEP_UP) : m.top;
-    c.climbPose = null;
-    this._jumped = false;
-    this._endMove();
-    return false;
-  }
-
-  // Letting go of the ledge: a short fall from under it (not caught again until the next jump).
-  _letGo() {
-    const m = this.move, p = this.c.root.position;
-    p.x -= m.dir.x * 0.08; p.z -= m.dir.z * 0.08;
-    if (this.c.actions[HANG_CLIP.name]) this.c.actions[HANG_CLIP.name].timeScale = 1;
-    this.c.climbPose = null;
-    this.move = null; this.busy = null; this.grounded = false; this.vy = 0; this._peakY = p.y;
-    this._jumped = false; this._grabbed = true;
-    if (this._drawAfter) { this._drawAfter = false; this.c.holster(false); }
-    this.c.play('idle', { fade: 0.2 });
-    return false;
   }
 
   _startLedge(l) {
     this._airRun = false; this.c.airRun = false; this._sideJump = null;
     const p = this.c.root.position;
     const rise = l.top - p.y;
-    // Up onto something chest high or more: the mantle clip (WALL_CLIMB), taken up partway (the hands going onto it).
-    if (l.kind === 'climb' && rise >= WALL_CLIMB.low && this.c.has(WALL_CLIMB.name) && this.c.climbPath) return this._startWallClimb(l, _f.clone());
-    if (l.kind === 'climb') return this._startVault(l, rise, true); // (lower: a hop up onto it, at the run's pace)
+    if (l.kind === 'climb') return this._startVault(l, rise, true); // (a hop up onto it, at the run's pace)
     const face = new THREE.Vector3(p.x + _f.x * Math.max(0, l.d - 0.32), 0, p.z + _f.z * Math.max(0, l.d - 0.32));
     const T = l.kind === 'vault' ? 0.5 + rise * 0.15 : 0.45 + rise * 0.35;
     // edge: the top of the wall's face, where the hands go.
@@ -1416,8 +981,6 @@ export class PlayerController {
     const m = this.move, root = this.c.root, p = root.position, inp = this.input, w = this.solids;
     if (m.kind === 'ascend') return this._updateAscend(dt);
     if (m.kind === 'zip') return this._updateZip(dt);
-    if (m.kind === 'hang') return this._updateHang(dt);
-    if (m.kind === 'wall') return this._updateWallClimb(dt);
     if (m.kind === 'vault' && m.style) return this._updateVault(dt);
     m.t += dt;
     const s = Math.min(1, m.t / m.T), k = 0.55; // up to the top by k of the way, then over
@@ -1510,7 +1073,7 @@ export class PlayerController {
     if (this.move) {
       if (this._updateMove(dt)) {
         root.rotation.y = this.facing;
-        Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: this.move.kind === 'ascend' || this.move.kind === 'hang' || this.move.kind === 'wall' ? 0 : 1, head: 0.5 });
+        Object.assign(c.aimTarget, { yaw: 0, pitch: 0, ik: this.move.kind === 'ascend' ? 0 : 1, head: 0.5 });
         c.stanceTarget = 0; c.peekTarget = 0; c.hipTwistTarget = 0;
         this.state = this.move.kind;
         return;
@@ -1558,7 +1121,7 @@ export class PlayerController {
       && this._moving && this._dir === 'forward' && (this._gait === 'run' || this._gait === 'sprint') && (this._lastSpeed ?? 0) > 2.5
       && (this._avTick = ((this._avTick ?? 0) + 1) % VAULT.auto.every) === 0) {
       const fd = this._footDown(), l = this.ledge(true), A = VAULT.auto, v = this._lastSpeed;
-      const up = l?.kind === 'climb' && this._gait === 'sprint' && l.top - this.c.root.position.y <= CLIMB_KEEP.auto;
+      const up = l?.kind === 'climb' && this._gait === 'sprint';
       if ((l?.kind === 'vault' || up) && l.d < A.far + v * A.farPer && (l.d < A.near + v * A.nearPer || fd)) { this._startLedge(l); return; }
     }
     if (inp.jump) {
@@ -1569,7 +1132,7 @@ export class PlayerController {
         if (this.crouched) { if (!this._lowRoof()) this.crouched = false; } else {
           this.vy = JUMP_SPEED;
           this.grounded = false;
-          this._jumped = true; this._grabbed = false; // (a ledge may be caught on the way: _airLedge)
+          this._jumped = true;
           this._offEdge = null; c.offEdge = false; c.airLean = Math.min(1, (this._moving ? this._lastSpeed ?? 0 : 0) / 6);
           this._airT = 0; c.airT = 0; // (time in the air: the arms and legs cycling, character._airCycle)
           // On the sprint: a running jump (knees bent, pushed up, arms forward), running on in the air, and down
@@ -1784,9 +1347,6 @@ export class PlayerController {
       else { root.position.x += this._fling.x * dt; root.position.z += this._fling.z * dt; this.solids?.push(root.position, false, true); }
     }
     if (!this.grounded) {
-      // A ledge in reach of the hands: caught (mantling).
-      const hl = this._airLedge();
-      if (hl) { this._startHang(hl); return; }
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
       if (this.vy < 0 && !this.move && !this.prone) this.c.fallT = this._fallT = fallT + dt;
       // (about how long until it lands, any fall: the legs and arms getting ready for the ground, character._airLife)
