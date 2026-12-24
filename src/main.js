@@ -18,6 +18,8 @@ import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { buildTown } from './world/town.js';
 import { createForestBreak } from './world/forestBreak.js';
+import { townBreakables, townKinds } from './world/townBreak.js';
+import { FOREST_RULES } from './world/forestRules.js';
 import { Scenery } from './world/scenery.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
@@ -1292,6 +1294,16 @@ function loadWorld() {
       for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures(), ...stoneStairTextures(), ...insideTextures()]) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
     }
+    // Low cover on the open floor: road barriers (world/coverProps.js), solid, kept clear of.
+    let cover = null;
+    {
+      await loadBarrierModels(loader);
+      const before = scene.children.length;
+      cover = buildCoverProps(scene, solids, { K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2) });
+      roomFurniture.push(...cover.boxes);
+      for (const t of coverPropTextures()) renderer.initTexture(t);
+      for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+    }
     // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
     // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
     await breathe(); step(0.84);
@@ -1300,20 +1312,16 @@ function loadWorld() {
       roomFurniture.push(...roomForest.boxes);
       // (the TV unit's boards break with the forest's pieces, and online the server keeps their health with them)
       roomForest.breakables.push(...buildTvPlanks({ scene, solids, K: ROOM.scale, wood: tvUnitWood(scene) }).items);
+      // (and the town's walls, barriers and buildings: world/townBreak.js)
+      roomForest.breakables.push(...townBreakables({ solids, town, cover }));
+      const townSound = (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.4 }); };
       forestBreak = createForestBreak({
+        kinds: townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse }),
         root: roomForest.root, solids, items: roomForest.breakables, mats: roomForest.breakMats, leafMap: roomForest.leafMap,
         culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
       });
     } catch (e) { console.warn('room forest', e); }
-    // Low cover on the open floor: road barriers (world/coverProps.js), solid, kept clear of.
-    {
-      await loadBarrierModels(loader);
-      const before = scene.children.length;
-      roomFurniture.push(...buildCoverProps(scene, solids, { K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2) }).boxes);
-      for (const t of coverPropTextures()) renderer.initTexture(t);
-      for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
-    }
     // Far off, the trees, ferns and rocks are drawn as impostors; what's out of the view or
     // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
     await breathe(); step(0.95);
@@ -2597,6 +2605,19 @@ function updateGrenadeAim(dt) {
 const roundCm = (v) => v.set(Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100);
 
 // Held too long: the grenade explodes in the hand, which nobody survives.
+// The fuel stop went up (world/townBreak.js): offline, a blast like a grenade's (hurting everyone near it, and the
+// town round it far harder); online the server's blast, seen as its 'boom'.
+function townExplode(at) {
+  if (online) return;
+  effects.explode(at, camera);
+  blastMarks.blast(at);
+  forestBreak?.blast(at, FOREST_RULES.station);
+  blastHurt(at, null, 'grenade');
+}
+// A building came down: the loot boxes in it drop to the ground.
+function townCollapse(it) {
+  lootBoxes?.fallIn(it.box ?? new THREE.Box3(), (x, z, y) => solids.groundAt(x, z, y));
+}
 function blowUpInHand() {
   const at = new THREE.Vector3();
   if (heldGrenade) heldGrenade.getWorldPosition(at);

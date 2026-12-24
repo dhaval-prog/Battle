@@ -30,6 +30,7 @@ const { chromium } = require('playwright');
     const at = m.packedIndex({ pos: s.pos, see: s.see, furn: s.furn, live: m.liveIds(s) }), r2 = (v) => Math.round(v * 100) / 100;
     const forest = { hash: m.mapHash(bytes), items: (__game.forestBreak?.items ?? []).map((it) => ({
       k: it.kind, hp: r2(it.max ?? it.hp), p: [it.pos.x, it.pos.y, it.pos.z].map(r2), r: r2(it.r ?? 0.5), h: r2(it.h ?? 0),
+      ...(it.foot ? { f: it.foot.map((v) => Math.round(v * 1000) / 1000) } : {}), ...(it.onItem ? { s: it.onItem.i } : {}),
       t: (it.faces ?? []).flatMap(([a, b]) => Array.from({ length: b - a }, (_, j) => at.get(a + j))).filter((v) => v !== undefined).sort((x, y) => x - y),
     })) };
     let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

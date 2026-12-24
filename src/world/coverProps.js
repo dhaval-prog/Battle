@@ -6,7 +6,8 @@
 // (its footprint by its height) in world/solids.js (the multiplayer server's map has them too,
 // tools/export-map.cjs); kept clear of by loot and spawns (the footprints returned, as the containers').
 //   await loadBarrierModels(loader)  once, before they're built (main.js)
-//   buildCoverProps(scene, solids, { K, floorAt }) -> { root, boxes: [THREE.Box3, ...] (their footprints) }
+//   buildCoverProps(scene, solids, { K, floorAt }) -> { root, boxes: [THREE.Box3, ...] (their footprints), pieces:
+//   [{ seen, solid, len, deep, high, file }] (each barrier: world/townBreak.js breaks them) }
 import * as THREE from 'three';
 
 // Where they stand: [kind, x, z, yaw] with x, z in the room's own metres (as FOREST_CONTAINERS: scaled with the
@@ -60,28 +61,30 @@ function hash(x, z, k = 0) {
 const hidden = new THREE.MeshBasicMaterial({ visible: false });
 
 // One spot's barriers, round its middle along x: each piece seen (its model) and its box into `hit`.
-function barriers(group, hit, x, z, M) {
+function barriers(group, hit, x, z, M, pieces) {
   const k = M.high / (M.y1 - M.y0), L = M.len * k, D = M.deep * k;
   const n = Math.max(1, Math.round(BARRIERS.run / L)), span = n * L + (n - 1) * BARRIERS.gap;
   for (let i = 0; i < n; i++) {
     const cx = -span / 2 + L / 2 + i * (L + BARRIERS.gap), turn = (hash(x, z, i + 1) - 0.5) * 0.12, cz = (hash(x, z, i + 7) - 0.5) * 0.12;
     const src = loaded.get(M.file);
+    let seen = null;
     if (src) {
-      const m = src.clone();
-      m.scale.setScalar(k); m.position.set(cx, -M.y0 * k, cz); m.rotation.y = turn;
-      group.add(m);
+      seen = src.clone();
+      seen.scale.setScalar(k); seen.position.set(cx, -M.y0 * k, cz); seen.rotation.y = turn;
+      group.add(seen);
     }
     const b = new THREE.Mesh(new THREE.BoxGeometry(L, M.high, D), src ? hidden : new THREE.MeshStandardMaterial({ color: '#9a9a96', roughness: 0.9 }));
     b.position.set(cx, M.high / 2, cz); b.rotation.y = turn;
-    if (!src) { b.castShadow = b.receiveShadow = true; group.add(b.clone()); }
+    if (!src) { b.castShadow = b.receiveShadow = true; seen = b.clone(); group.add(seen); }
     hit.add(b);
+    pieces.push({ seen, solid: b, len: L, deep: D, high: M.high, file: M.file }); // (each piece breaks on its own: world/townBreak.js)
   }
 }
 
 export function buildCoverProps(scene, solids, { K, floorAt, list = COVER_PROPS }) {
   const root = new THREE.Group(); root.name = 'cover_props';
   const hits = new THREE.Group(); // (not drawn: only into the solids)
-  const boxes = [];
+  const boxes = [], pieces = [];
   // Which model goes where: each as often as the others, in a shuffled order (fixed: the same for everyone).
   const order = list.map((_, i) => i % BARRIERS.models.length);
   let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -90,7 +93,7 @@ export function buildCoverProps(scene, solids, { K, floorAt, list = COVER_PROPS 
     const x = rx * K, z = rz * K, y = floorAt(x, z);
     const g = new THREE.Group(), h = new THREE.Group();
     g.position.set(x, y, z); g.rotation.y = yaw; h.position.copy(g.position); h.rotation.y = yaw;
-    barriers(g, h, x, z, BARRIERS.models[order[n]]);
+    barriers(g, h, x, z, BARRIERS.models[order[n]], pieces);
     g.traverse((o) => { if (o.isMesh) o.userData.ghost = true; });
     root.add(g); hits.add(h);
     h.updateMatrixWorld(true);
@@ -100,5 +103,5 @@ export function buildCoverProps(scene, solids, { K, floorAt, list = COVER_PROPS 
   root.updateMatrixWorld(true);
   hits.updateMatrixWorld(true);
   solids.add(hits);
-  return { root, boxes };
+  return { root, boxes, pieces };
 }

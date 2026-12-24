@@ -11,7 +11,8 @@ export class Forest {
   // table: forest.json ({ hash, items: [{ k, hp, p: [x, y, z], r, h, t: [triangle ids] }] }); map: map.js MapCollision, or null.
   constructor(table, map = null) {
     this.map = map;
-    this.items = table.items.map((o) => ({ kind: o.k, max: o.hp, hp: o.hp, pos: { x: o.p[0], y: o.p[1], z: o.p[2] }, r: o.r, h: o.h, tris: o.t, box: null }));
+    // (the town's pieces too: foot, their footprint [half x, half z, yaw]; on, the piece one stands on: it comes down with it)
+    this.items = table.items.map((o) => ({ kind: o.k, max: o.hp, hp: o.hp, pos: { x: o.p[0], y: o.p[1], z: o.p[2] }, r: o.r, h: o.h, tris: o.t, box: null, foot: o.f ?? null, on: Number.isInteger(o.s) ? o.s : -1 }));
     this.byTri = new Map();
     for (const [i, it] of this.items.entries()) for (const id of it.tris) this.byTri.set(id, i);
     // (each piece's bounds, from its triangles, when the map is here)
@@ -32,22 +33,27 @@ export class Forest {
     return !!b && !!end && end[0] > b[0] - NEAR && end[0] < b[3] + NEAR && end[1] > b[1] - NEAR && end[1] < b[4] + NEAR && end[2] > b[2] - NEAR && end[2] < b[5] + NEAR;
   }
 
-  // Damage to piece i: [i, its health now] (0: broken; its triangles out of the map), or null.
+  // Damage to piece i: [i, its health now] (0: broken; its triangles out of the map), or null; broken, with what
+  // stood on it: [[i, 0], [j, 0], ...].
   damage(i, dmg) {
     const it = this.items[i];
     if (!it || it.hp <= 0 || !(dmg > 0)) return null;
     it.hp = Math.max(0, it.hp - dmg);
-    if (it.hp <= 0) this.map?.hide(it.tris);
-    return [i, Math.round(it.hp * 10) / 10];
+    if (it.hp > 0) return [i, Math.round(it.hp * 10) / 10];
+    this.map?.hide(it.tris);
+    const out = [[i, 0]];
+    for (const [j, o] of this.items.entries()) if (o.on === i && o.hp > 0) { const d = this.damage(j, o.hp); if (d) out.push(...(Array.isArray(d[0]) ? d : [d])); }
+    return out.length > 1 ? out : out[0];
   }
 
-  // A grenade at `at` ([x, y, z]): [[i, health now], ...] for every piece it hurt.
-  blast(at) {
+  // A grenade at `at` ([x, y, z]) (or a bigger blast: B, as FOREST_RULES.blast): [[i, health now], ...] for every
+  // piece it hurt.
+  blast(at, B) {
     const p = { x: at[0], y: at[1], z: at[2] }, out = [];
     for (const [i, it] of this.items.entries()) {
       if (it.hp <= 0) continue;
-      const d = this.damage(i, forestBlast(it, p));
-      if (d) out.push(d);
+      const d = this.damage(i, forestBlast(it, p, B));
+      if (d) out.push(...(Array.isArray(d[0]) ? d : [d]));
     }
     return out;
   }

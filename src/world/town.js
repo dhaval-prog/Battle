@@ -367,7 +367,7 @@ function flight(kit, M, [x0, z0, x1, z1], y, down, group) {
 }
 
 export function buildTown({ scene, solids }) {
-  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [];
+  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [];
   root.name = 'town';
   // The pad: a thin slab of concrete (its top 6 cm up: stepped onto).
   {
@@ -382,7 +382,7 @@ export function buildTown({ scene, solids }) {
   for (const b of BUILDINGS) {
     if (b.house && hasHouse(b.house)) {
       const h = buildHouse(b, at(b.x, b.z)), inside = houseInside(h); // (its rooms, doorways, stairs: world/houseInside.js)
-      root.add(h.group); loot.push(...(inside.loot.length ? inside.loot : h.loot)); boxes.push(h.box); houses.push(h);
+      h.name = b.house; root.add(h.group); loot.push(...(inside.loot.length ? inside.loot : h.loot)); boxes.push(h.box); houses.push(h);
       continue;
     }
     const { group, loot: l, flights } = building(b), [x, z] = at(b.x, b.z);
@@ -402,8 +402,7 @@ export function buildTown({ scene, solids }) {
     const wall = (x0, z0, x1, z1) => {
       const W = wallFor(arm++);
       if (!W) { k.box(brown, x0, 0, z0, x1, C.h, z1); return; }
-      if (W.boxSolid) k.box(HIDDEN, x0, 0, z0, x1, C.h, z1);
-      wallPieces(g, W, x0, z0, x1, z1, C.h);
+      panels.push(...wallPieces(g, W, x0, z0, x1, z1, C.h)); // (each piece with its own collision: they break one by one)
     };
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const x = cx + sx * hx, z = cz + sz * hz;
@@ -419,7 +418,7 @@ export function buildTown({ scene, solids }) {
   // (world/houses.js; open between its legs).
   if (hasHouse('watertower')) {
     const M = TANK_MODEL, h = buildHouse({ ...M, house: 'watertower' }, at(TANK.x, TANK.z));
-    root.add(h.group); boxes.push(h.box);
+    h.name = 'watertower'; root.add(h.group); boxes.push(h.box); houses.push(h);
   } else {
     const [x, z] = at(TANK.x, TANK.z), k = new Kit(), r = TANK.r, base = 1.0;
     k.box(M.trim, x - r * 0.9, 0, z - r * 0.9, x + r * 0.9, base, z + r * 0.9);
@@ -472,5 +471,5 @@ export function buildTown({ scene, solids }) {
     boxes.push((open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
   }
   root.traverse((o) => { if (o.isMesh && o.material === HIDDEN) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
-  return { root, boxes, loot, stairs, keepOut: keepOut() };
+  return { root, boxes, loot, stairs, houses, panels, keepOut: keepOut() };
 }

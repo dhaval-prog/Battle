@@ -15,7 +15,7 @@
 // each player's game shows what it says (net: 'tree' messages, and the forest as it is for those who join late).
 // All put back for the next match (reset).
 import * as THREE from 'three';
-import { FOREST_RULES, forestBlast, fallTurn } from './forestRules.js';
+import { FOREST_RULES, forestBlast, fallTurn, shotDamage } from './forestRules.js';
 
 export const FOREST_BREAK = {
   ...FOREST_RULES, // hp, blast (shared with the online server: world/forestRules.js)
@@ -31,7 +31,7 @@ const _c = new THREE.Color(), _v = new THREE.Vector3(), _w = new THREE.Vector3()
 const rand = (a, b) => a + Math.random() * (b - a);
 
 // A pool of small pieces (one instanced mesh): thrown, tumbling, bouncing, lying, then sinking away.
-class Pieces {
+export class Pieces {
   constructor(root, geo, mat, max, { leaf = false } = {}) {
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -83,7 +83,9 @@ class Pieces {
 // items: what can break (made by roomForest.js: see there); mats: { bark, cut } for the logs and stumps;
 // leafMap: the fallen leaves' picture; culler(): the scenery's culler (world/cull.js), or null; ground(x, z, y);
 // effects: fx/explosion.js Effects (its smoke for the dust; shake); sound(name, pos, volume).
-export function createForestBreak({ root, solids, items, mats, leafMap, culler, ground, effects, sound }) {
+// kinds: { [kind]: { hit(it, amount, from, at, blast), break(it, from), settle(it) }, update(dt, camera), reset() }: the
+// pieces of other kinds (the town's: world/townBreak.js), with their health kept here like the forest's.
+export function createForestBreak({ root, solids, items, mats, leafMap, culler, ground, effects, sound, kinds = null }) {
   const F = FOREST_BREAK;
   const chipGeo = new THREE.BoxGeometry(1, 0.45, 0.28);
   const stoneGeo = new THREE.IcosahedronGeometry(0.6, 0);
@@ -97,6 +99,7 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
   const stumps = []; // the splintered stumps left where trees broke
   const byFace = items.filter((it) => it.faces?.length).flatMap((it) => it.faces.map(([a, b]) => [a, b, it]));
   for (const [i, it] of items.entries()) { it.i = i; it.max = it.hp; it.shake = 0; it.lean = 0; it.leanDir = new THREE.Vector3(1, 0, 0); }
+  kinds?.attach?.(items);
 
   const C = () => culler?.() ?? null;
   // An instanced copy (a tree, a rock) put at matrix m (16 numbers), or gone.
@@ -178,6 +181,7 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
     if (it.broken) return;
     it.broken = true; it.hp = 0;
     for (const [a, b] of it.faces ?? []) solids.hide(a, b);
+    if (kinds?.[it.kind]) { kinds[it.kind].break(it, from); for (const o of items) if (o.onItem === it && !o.broken) breakIt(o, from); return; } // (and what stood on it)
     if (it.kind === 'tree') {
       const dir = new THREE.Vector3().subVectors(it.pos, from ?? _v.set(it.pos.x - 1, 0, it.pos.z)).setY(0);
       if (dir.lengthSq() < 1e-4) dir.set(rand(-1, 1), 0, rand(-1, 1));
@@ -240,6 +244,7 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
     it.hp -= amount;
     if (from) { it.leanDir.subVectors(it.pos, from).setY(0); if (it.leanDir.lengthSq() < 1e-4) it.leanDir.set(1, 0, 0); it.leanDir.normalize(); }
     if (it.hp <= 0) { breakIt(it, from); return; }
+    if (kinds?.[it.kind]) { kinds[it.kind].hit(it, amount, from, at, !at); return; }
     if (it.kind === 'tree') {
       it.shake = Math.min(1.2, it.shake + 0.35 + amount / 120);
       const hurt = 1 - it.hp / it.max;
@@ -263,12 +268,12 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
     items,
     // A bullet's hit on face id (solids.lastId) at `at`, along dir, from `from`, doing `amount`.
     shot(id, at, from, amount) {
-      for (const [a, b, it] of byFace) if (id >= a && id < b) { damage(it, amount, from, at); return true; }
+      for (const [a, b, it] of byFace) if (id >= a && id < b) { damage(it, shotDamage(it, amount), from, at); return true; }
       return false;
     },
-    // A grenade at `at`.
-    blast(at) {
-      for (const it of items) if (!it.broken) blastHit(it, forestBlast(it, at), at);
+    // A grenade at `at` (or a bigger blast: B, as FOREST_RULES.blast).
+    blast(at, B) {
+      for (const it of items) if (!it.broken) blastHit(it, forestBlast(it, at, B), at);
     },
     // The face id (solids.lastId) a shot hit: the number of the item it's part of, or -1.
     itemOf(id) {
@@ -294,6 +299,7 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
       }
       it.broken = true; it.hp = 0;
       for (const [a, b] of it.faces ?? []) solids.hide(a, b);
+      if (kinds?.[it.kind]) { kinds[it.kind].settle(it); for (const o of items) if (o.onItem === it && !o.broken) this.settle(o.i, 0); return; }
       hide(it);
       if (it.kind === 'tree') makeStump(it);
     },
@@ -354,6 +360,7 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
         if (l.t > l.life + F.sink) { root.remove(l.m); l.m.geometry.dispose(); logs.splice(i, 1); }
       }
       chips.update(dt, ground); stones.update(dt, ground); leaves.update(dt, ground);
+      kinds?.update(dt, camera);
     },
     // Everything as new (a new match).
     reset() {
@@ -362,6 +369,7 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
       for (const s of stumps) { root.remove(s); s.geometry.dispose(); }
       falling.length = logs.length = stumps.length = 0;
       chips.clear(); stones.clear(); leaves.clear();
+      kinds?.reset();
       solids.unhide();
       const c = C();
       if (c) c.restoreCopies();

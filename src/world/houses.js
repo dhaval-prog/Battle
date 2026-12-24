@@ -106,13 +106,26 @@ export function wallPieces(group, W, x0, z0, x1, z1, h) {
   const rows = W.rows ? Math.max(1, Math.round(h / WALL_ROW)) : 1, rh = h / rows;
   const n = W.rows ? Math.max(1, Math.round(len / (rh * size.x / size.y))) : 1, sl = len / n;
   const sx = sl / size.x, sy = rh / size.y, sz = thick / size.z;
-  for (let r = 0; r < rows; r++) for (let i = 0; i < n; i++) for (const src of [M.seen, M.solid]) {
-    if (!src) continue;
-    const m = src.clone(), u = -len / 2 + sl * (i + 0.5);
-    m.scale.set(sx, sy, sz);
-    m.rotation.y = alongX ? 0 : Math.PI / 2;
-    const cx = (x0 + x1) / 2 + (alongX ? u : 0), cz = (z0 + z1) / 2 + (alongX ? 0 : u);
-    m.position.set(cx - (alongX ? mid.x * sx : mid.z * sz), r * rh - M.box.min.y * sy, cz - (alongX ? mid.z * sz : -mid.x * sx));
-    group.add(m);
+  const panels = [], hide = new THREE.MeshBasicMaterial({ visible: false });
+  for (let r = 0; r < rows; r++) for (let i = 0; i < n; i++) {
+    const u = -len / 2 + sl * (i + 0.5), cx = (x0 + x1) / 2 + (alongX ? u : 0), cz = (z0 + z1) / 2 + (alongX ? 0 : u);
+    const P = { seen: null, solid: null, x: cx, y: r * rh, z: cz, len: sl, h: rh, thick, yaw: alongX ? 0 : Math.PI / 2, file: W.file };
+    for (const src of [M.seen, M.solid]) {
+      if (!src) continue;
+      const m = src.clone();
+      m.scale.set(sx, sy, sz);
+      m.rotation.y = alongX ? 0 : Math.PI / 2;
+      m.position.set(cx - (alongX ? mid.x * sx : mid.z * sz), r * rh - M.box.min.y * sy, cz - (alongX ? mid.z * sz : -mid.x * sx));
+      group.add(m);
+      if (src === M.seen) P.seen = m; else P.solid = m;
+    }
+    // (what collides: the model's own shape, or this piece's box)
+    if (W.boxSolid) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(alongX ? sl : thick, rh, alongX ? thick : sl), hide);
+      b.position.set(cx, r * rh + rh / 2, cz); b.visible = false; b.name = 'wall_solid';
+      group.add(b); P.solid = b;
+    }
+    panels.push(P);
   }
+  return panels; // (each piece: it breaks on its own, world/townBreak.js)
 }
