@@ -30,42 +30,14 @@ export const TV_DECOR = {
   frame: { w: 0.11, h: 0.075, border: 0.005 },
 };
 
-// Returns { group, parts }: parts are the pieces to cull one by one (main.js: scenery.addObject: off the view or
-// behind the horizon, not drawn): one per compartment (its two stairs' nosings and rails, its lamps and pictures)
-// and one per flight of steps outside.
 export function buildTvUnitDecor({ scene, K }) {
   const D = TV_DECOR, group = new THREE.Group();
   group.name = 'tv_unit_decor';
   group.scale.setScalar(K);
-  const mats = {
-    nosing: new THREE.MeshStandardMaterial({ color: D.nosing.color, roughness: 0.45, metalness: 0.05 }),
-    steel: new THREE.MeshStandardMaterial({ color: D.rail.color, roughness: 0.35, metalness: 0.8 }),
-    nosingGeo: new THREE.CapsuleGeometry(D.nosing.h / 2, 1, 2, 8).rotateZ(Math.PI / 2),
-    postGeo: new THREE.CylinderGeometry(D.rail.post, D.rail.post, D.rail.h, 8).translate(0, D.rail.h / 2, 0),
-  };
-  const glowTex = glowTexture(), parts = [];
-  const part = (name) => { const g = new THREE.Group(); g.name = name; group.add(g); parts.push(g); return g; };
-  TVB.bays.forEach(([zlo, zhi], bi) => {
-    const cell = part(`tv_unit_decor_bay${bi}`);
-    dressStairs([TVB.lower[bi], TVB.upper[bi]], cell, mats);
-    for (const [storey, y, xLamp] of [['lower', TVB.floor, 2.2], ['upper', TVB.shelf[1], 2.12]]) {
-      // (wall lamps on both side panels, facing into the compartment, half way up the storey)
-      for (const [z, nz] of [[zlo + 0.0006, 1], [zhi - 0.0006, -1]]) cell.add(wallLamp(xLamp, y + D.lamp.y * (storey === 'lower' ? 0.9 : 0.8), z, nz, glowTex));
-      // (a framed picture on the back wall)
-      cell.add(picture((zlo + zhi) / 2, y + (storey === 'lower' ? 0.13 : 0.12), bi * 2 + (storey === 'upper' ? 1 : 0)));
-    }
-  });
-  TVB.outside.forEach((s, i) => dressStairs([s], part(`tv_unit_decor_steps${i}`), mats));
-  scene.add(group);
-  return { group, parts };
-}
-
-// Stairs' nosings (one per step, instanced) and handrails (posts every few steps on each open side, instanced, and
-// a rail along their tops) into `parent`.
-function dressStairs(stairs, parent, mats) {
-  const D = TV_DECOR;
+  const stairs = [...TVB.lower, ...TVB.upper, ...TVB.outside];
+  // Nosings: one per step, instanced.
   const nCount = stairs.reduce((a, s) => a + s.n, 0);
-  const nos = new THREE.InstancedMesh(mats.nosingGeo, mats.nosing, nCount);
+  const nos = new THREE.InstancedMesh(new THREE.CapsuleGeometry(D.nosing.h / 2, 1, 2, 8).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: D.nosing.color, roughness: 0.45, metalness: 0.05 }), nCount);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), at = new THREE.Vector3();
   let k = 0;
   for (const s of stairs) {
@@ -78,7 +50,9 @@ function dressStairs(stairs, parent, mats) {
     }
   }
   nos.instanceMatrix.needsUpdate = true; nos.castShadow = true; nos.receiveShadow = true;
-  parent.add(nos);
+  group.add(nos);
+  // Handrails: posts every few steps on each open side, a rail along their tops (and a newel post top and bottom).
+  const steel = new THREE.MeshStandardMaterial({ color: D.rail.color, roughness: 0.35, metalness: 0.8 });
   const posts = [], rails = [];
   for (const s of stairs) for (const side of s.open) {
     const x = side < 0 ? s.x0 + D.rail.inset : s.x1 - D.rail.inset;
@@ -88,18 +62,28 @@ function dressStairs(stairs, parent, mats) {
     const a = tops[0], b = tops.at(-1), dir = b.clone().sub(a).normalize();
     rails.push([a.clone().addScaledVector(dir, -0.004), b.clone().addScaledVector(dir, 0.004)]);
   }
-  if (posts.length) {
-    const post = new THREE.InstancedMesh(mats.postGeo, mats.steel, posts.length);
-    posts.forEach(([x, y, z], i) => { m4.makeTranslation(x, y, z); post.setMatrixAt(i, m4); });
-    post.instanceMatrix.needsUpdate = true; post.castShadow = true;
-    parent.add(post);
-  }
+  const post = new THREE.InstancedMesh(new THREE.CylinderGeometry(D.rail.post, D.rail.post, D.rail.h, 8).translate(0, D.rail.h / 2, 0), steel, posts.length);
+  posts.forEach(([x, y, z], i) => { m4.makeTranslation(x, y, z); post.setMatrixAt(i, m4); });
+  post.instanceMatrix.needsUpdate = true; post.castShadow = true;
+  group.add(post);
   for (const [a, b] of rails) {
-    const len = a.distanceTo(b), mesh = new THREE.Mesh(new THREE.CylinderGeometry(D.rail.r, D.rail.r, len, 10), mats.steel);
+    const len = a.distanceTo(b), mesh = new THREE.Mesh(new THREE.CylinderGeometry(D.rail.r, D.rail.r, len, 10), steel);
     mesh.position.copy(a).add(b).multiplyScalar(0.5);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-    mesh.castShadow = true; parent.add(mesh);
+    mesh.castShadow = true; group.add(mesh);
   }
+  // Each compartment: two wall lamps and a picture.
+  const glowTex = glowTexture();
+  TVB.bays.forEach(([zlo, zhi], bi) => {
+    for (const [storey, y, xLamp] of [['lower', TVB.floor, 2.2], ['upper', TVB.shelf[1], 2.12]]) {
+      // (wall lamps on both side panels, facing into the compartment, half way up the storey)
+      for (const [z, nz] of [[zlo + 0.0006, 1], [zhi - 0.0006, -1]]) group.add(wallLamp(xLamp, y + D.lamp.y * (storey === 'lower' ? 0.9 : 0.8), z, nz, glowTex));
+      // (a framed picture on the back wall)
+      group.add(picture((zlo + zhi) / 2, y + (storey === 'lower' ? 0.13 : 0.12), bi * 2 + (storey === 'upper' ? 1 : 0)));
+    }
+  });
+  scene.add(group);
+  return group;
 }
 
 // A brass wall lamp with a warm frosted shade, and its glow on the wall round it.
@@ -160,7 +144,7 @@ export function buildTvPlanks({ scene, solids, K, wood = null }) {
   const P = TV_PLANKS, F = TVB.front * K + P.inset + P.thick / 2;
   let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647); // (the same boards every time: the server's table)
   const pieces = [];
-  for (const [bi, [zlo, zhi]] of TVB.bays.entries()) {
+  for (const [zlo, zhi] of TVB.bays) {
     const y0 = TVB.floor * K, y1 = (TVB.floor + (TVB.shelf[0] - TVB.floor) * P.up) * K, z0 = zlo * K, z1 = zhi * K;
     const rows = Math.max(1, Math.round((y1 - y0) / P.row)), rh = (y1 - y0) / rows;
     for (let r = 0; r < rows; r++) {
@@ -172,7 +156,7 @@ export function buildTvPlanks({ scene, solids, K, wood = null }) {
         let len = P.len[0] + rnd() * (P.len[1] - P.len[0]);
         if (first) { len *= 0.35 + rnd() * 0.65; first = false; }
         if (z1 - (z + len) < P.len[0] * 0.5) len = z1 - z; // (no sliver at the end)
-        pieces.push({ bay: bi, x, y: yb + P.gap / 2 + h / 2, z: z + len / 2, h, len: len - P.joint, tone: rnd() });
+        pieces.push({ x, y: yb + P.gap / 2 + h / 2, z: z + len / 2, h, len: len - P.joint, tone: rnd() });
         z += len;
       }
     }
@@ -190,14 +174,11 @@ export function buildTvPlanks({ scene, solids, K, wood = null }) {
       mats.push(new THREE.MeshToonMaterial({ name: 'tv_planks', map, color: wood.color.clone(), gradientMap: wood.gradientMap ?? null }));
     } else mats.push(new THREE.MeshStandardMaterial({ map: pineTexture(), roughness: 0.82 }));
   }
-  // (one group a compartment, each its own copies: culled one by one, main.js scenery.addObject)
-  const nb = TVB.bays.length, counts = new Array(nb * W.copies).fill(0);
-  pieces.forEach((pc, i) => { pc.v = pc.bay * W.copies + (i % W.copies); pc.idx = counts[pc.v]++; });
-  const parts = TVB.bays.map((_, b) => { const g = new THREE.Group(); g.name = `tv_planks_bay${b}`; scene.add(g); return g; });
-  const insts = counts.map((n, v) => {
-    const inst = new THREE.InstancedMesh(geo, mats[v % W.copies], Math.max(1, n));
-    inst.count = n; inst.name = 'tv_planks'; inst.castShadow = true; inst.receiveShadow = true;
-    parts[Math.floor(v / W.copies)].add(inst);
+  const counts = new Array(W.copies).fill(0);
+  pieces.forEach((pc, i) => { pc.v = i % W.copies; pc.idx = counts[pc.v]++; });
+  const insts = mats.map((m, v) => {
+    const inst = new THREE.InstancedMesh(geo, m, counts[v]);
+    inst.name = 'tv_planks'; inst.castShadow = true; inst.receiveShadow = true;
     return inst;
   });
   const proxies = new THREE.Group(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
@@ -210,10 +191,10 @@ export function buildTvPlanks({ scene, solids, K, wood = null }) {
     const box = new THREE.Mesh(geo); box.position.copy(pos); box.scale.copy(sc); proxies.add(box);
     return { kind: 'plank', hp: FOREST_RULES.hp.plank, pos, r: pc.len / 2, h: pc.h, meshes: [inst], idx: pc.idx, mat: m4.toArray(), box };
   });
-  for (const inst of insts) { inst.instanceMatrix.needsUpdate = true; if (inst.instanceColor) inst.instanceColor.needsUpdate = true; }
+  for (const inst of insts) { inst.instanceMatrix.needsUpdate = true; inst.instanceColor.needsUpdate = true; scene.add(inst); }
   solids.add(proxies); // (one go: every piece's faces, each its own range)
   for (const it of items) { const r = solids.ranges.get(it.box); it.faces = r ? [r] : []; delete it.box; }
-  return { meshes: insts, items, parts };
+  return { meshes: insts, items };
 }
 // The boards in the TV unit's wood: its texture repeats this often a game metre (the unit's UVs: 10.5 a room
 // metre), `copies` copies of the grain, each board's shade varied by up to `vary`.
