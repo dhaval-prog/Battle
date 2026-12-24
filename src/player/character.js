@@ -15,6 +15,7 @@ import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
 import { dressUp } from './look.js';
 import { cartoon } from './cartoon.js';
+import { contactShadow, BAKED } from '../fx/bakedAO.js';
 import { dualQuatSkinning } from './dqskin.js';
 import { addSpringBone, weightIn } from './springBones.js';
 import { steadyHead, shoulders } from './headShoulders.js';
@@ -408,6 +409,8 @@ export class Character {
   constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, outfit = null, limbs = true, sharedFlash = false } = {}) {
     this.sharedFlash = sharedFlash;
     this.root = new THREE.Group(); // moved/turned by the controller
+    // A soft contact shadow on the floor under the feet (fx/bakedAO.js), fading and spreading going up (_blobTick).
+    this._blob = contactShadow(BAKED.blob.size * 0.5); this.root.add(this._blob); this._blobT = Math.random() * 3 | 0; this._blobY = 0;
     this.model = gltf.scene;
     this.root.add(this.model);
     this.model.traverse((o) => {
@@ -986,8 +989,23 @@ export class Character {
   // lite (a CPU soldier far away or out of view, main.js): the fine touches nobody could see from there are
   // left out (the knees' fix, breathing, the head turning the way it goes, the follow-through, the fingers round
   // the grip, the hair, the forearm twist).
+  // The contact shadow on the floor under it (the floor found every third frame), dimmer and wider going up off it;
+  // gone dead (the ragdoll has its own shadows).
+  _blobTick() {
+    const b = this._blob, G = Character.groundAt, p = this.root.position;
+    if (!b) return;
+    if (G && ++this._blobT % 3 === 0) { const y = G(p.x, p.z, p.y + 0.4); this._blobY = Number.isFinite(y) ? y : p.y; }
+    const up = Math.max(0, p.y - this._blobY), B = BAKED.blob, k = 1 - Math.min(1, up / B.fade);
+    b.visible = k > 0.02 && !this._rag && this.root.visible;
+    b.position.set(0, (this._blobY - p.y) / (this.root.scale.y || 1) + 0.02, 0);
+    b.material.opacity = B.opacity * k * (0.6 + 0.4 * BAKED.k.value);
+    const sc = BAKED.blob.size * 0.5 * (1 + B.spread * (1 - k)) / (this.root.scale.x || 1);
+    b.scale.set(sc, 1, sc);
+  }
+
   update(dt) {
     const lite = !!this.lite;
+    this._blobTick();
     if (this._rollSave) { this.model.quaternion.copy(this._rollSave.q); this.model.position.copy(this._rollSave.p); this._rollSave = null; }
     if (this._fik.hipsSave) { this.bones.Hips.position.copy(this._fik.hipsSave); this._fik.hipsSave = null; } // (the clip's own, if it has none)
     // (turns laid on bones the clip under them has no track for (the in-air clip's hips: _sideVault): put back, or

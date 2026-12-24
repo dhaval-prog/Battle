@@ -53,7 +53,8 @@ import { capTextures, freeImagesAfterUpload, reloadOnContextLoss } from './memor
 import { prepareProneClips } from './player/prone.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { SceneAOPass } from './fx/ao.js';
+import { bakeAO, BAKED } from './fx/bakedAO.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { settings, saveSettings, SCOPE_MATCH, weakPhone } from './settings.js';
@@ -271,16 +272,12 @@ let aoPass = null, bloomPass = null; // (turned off by the PerformanceManager wh
 if (HIGH) {
   const rt = new THREE.WebGLRenderTarget(...viewSize(), { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
-  composer.addPass(new RenderPass(scene, camera));
-  const ao = aoPass = new GTAOPass(scene, camera, ...viewSize());
-  ao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1, scale: 1 });
-  // Overlays (the grenade arc) must not cast ambient occlusion: hide them from the AO pass too.
-  const hideForAo = ao._overrideVisibility.bind(ao);
-  ao._overrideVisibility = function () {
-    hideForAo();
-    this.scene.traverse((o) => { if (o.userData.noAO && o.visible) { o.visible = false; this._visibilityCache.push(o); } });
-  };
-  ao.blendIntensity = 0.9;
+  // The scene and its ambient occlusion in one (fx/ao.js SceneAOPass: from the scene's own depth, at half size,
+  // easing off where it's sunlit and far off; overlays, smoke and particles drawn after it: no occlusion from or on them).
+  const ao = aoPass = new SceneAOPass(scene, camera, ...viewSize());
+  const aoQuality = () => (!settings.ao || settings.ao === 'auto' ? (isTouch ? 'low' : 'high') : settings.ao);
+  ao.setQuality(aoQuality());
+  addEventListener('battle:ao', () => { ao.setQuality(aoQuality()); bakedK(); }); // (Settings › Ambient occlusion)
   composer.addPass(ao);
   // Bloom: only very bright things glow (fire, muzzle flash, tracers).
   composer.addPass(bloomPass = new UnrealBloomPass(new THREE.Vector2(...viewSize()), 0.5, 0.4, 1.4));
@@ -310,11 +307,14 @@ const QUALITY = [
   { shadow: SHADOW, bloom: true },
   { shadow: SHADOW, bloom: true, ao: true },
 ];
+// The baked shade (fx/bakedAO.js) at half with the screen-space occlusion on (it'd double it), full without.
+function bakedK() { BAKED.k.value = aoPass && aoPass.aoOn && aoPass.quality !== 'off' ? 0.5 : 1; }
 function applyQuality(level) {
   const q = QUALITY[level];
   const sh = field.sun.shadow;
   if (sh.mapSize.x !== q.shadow) { sh.mapSize.setScalar(q.shadow); sh.map?.dispose(); sh.map = null; }
-  if (aoPass) aoPass.enabled = !!q.ao;
+  if (aoPass) aoPass.aoOn = !!q.ao; // (the scene's still drawn by it: only the occlusion goes)
+  bakedK();
   if (bloomPass) bloomPass.enabled = !!q.bloom;
 }
 const perf = new PerformanceManager({
@@ -327,9 +327,9 @@ const perf = new PerformanceManager({
   },
   applyQuality,
   dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: VLOW ? 0.75 : 1, dprMin: Math.min(VLOW ? 0.6 : 0.75, renderer.getPixelRatio()),
-  // High on a phone starts without ambient occlusion (the most costly screen effect a phone can drop) and
-  // turns it on only when frames have time to spare; on a computer it starts with it, as before.
-  level: HIGH && !isTouch ? 3 : 2, maxLevel: HIGH ? 3 : 2,
+  // High starts with ambient occlusion, a phone too (at half size, from the scene's own depth, it's cheap: fx/ao.js);
+  // it's the first thing dropped when frames slow.
+  level: HIGH ? 3 : 2, maxLevel: HIGH ? 3 : 2,
 });
 applyQuality(perf.level);
 // Settings > Resolution: 'auto' leaves the resolution to the PerformanceManager (above); a fixed one ('native':
@@ -3258,8 +3258,22 @@ function setEnemyCount(n) {
 // (NAV_BUDGET ms) so nothing stalls; until it's ready they run straight at you, as before.
 let nav = null, navBuild = null;
 const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
+// The baked shade at the foot of walls and props, and the props' contact shadows (fx/bakedAO.js): once, when the map's in.
+// (everything at the top of the scene but the guns and the effects' pools, and nothing with a body in it)
+const BAKE_SKIP = /^(tommy|pistol|smg|sniper|scope|shotgun|sticky|smoke|injector|ao composite|footprints|town_break_chunks|contact shadow)/;
+let baked = false;
+function bakeWorld() {
+  if (baked) return; baked = true;
+  const ground = (x, z, y) => solids.ground(x, z, y);
+  for (const c of [...scene.children]) {
+    if (BAKE_SKIP.test(c.name) || c.isLight) continue;
+    let body = false; c.traverse((o) => { if (o.isSkinnedMesh) body = true; });
+    if (!body) bakeAO(c, { blobs: c.name === 'cover_props' ? c : null, ground });
+  }
+}
 function startNav() {
   loadMarks.world = performance.now() / 1000;
+  bakeWorld();
   checkMap();
   syncForest(); // (online: trees felled before the map was in)
   if (solids.box.isEmpty()) { loadMarks.nav = loadMarks.world; return; } // (an empty field: nothing to walk round)
@@ -5940,4 +5954,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, BAKED, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };

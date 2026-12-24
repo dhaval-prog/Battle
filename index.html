@@ -135,6 +135,14 @@
           <button data-graphics="verylow">Very Low<small>For older phones (iPhone 11, XR, SE): no shadows, simple shading, smaller textures, the least memory</small></button>
         </div>
         <div class="note">The game reloads to apply the change.</div>
+        <div class="label">Ambient occlusion</div>
+        <div class="seg">
+          <button data-ao="auto">Auto<small>High on a computer, Low on a phone</small></button>
+          <button data-ao="high">High<small>Soft shade in corners, creases and where things meet the ground, the smoothest</small></button>
+          <button data-ao="low">Low<small>The same shade, fewer samples: lighter on the device</small></button>
+          <button data-ao="off">Off<small>No soft shade in corners (baked shade at the foot of walls and props stays)</small></button>
+        </div>
+        <div class="note">High graphics only; applies straight away. It still steps off by itself if frames slow.</div>
         <div class="label">Resolution</div>
         <div class="seg" id="resSeg"></div>
         <div class="note" id="resNote">How many pixels the game draws. Higher is sharper and harder work for the device; a fixed resolution stays put (shadows and effects still step down if frames slow).</div>
