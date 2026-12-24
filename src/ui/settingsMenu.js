@@ -77,6 +77,12 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
   markAim();
   for (const o of aimCams) o.addEventListener('click', () => { settings.aimCam = o.dataset.aimcam; saveSettings(); markAim(); });
 
+  // Ambient occlusion (fx/ao.js; High graphics only): applies straight away (onAo, main.js).
+  const aos = sheet.querySelectorAll('[data-ao]');
+  const markAo = () => aos.forEach((o) => o.classList.toggle('active', o.dataset.ao === (settings.ao ?? 'auto')));
+  markAo();
+  for (const o of aos) o.addEventListener('click', () => { settings.ao = o.dataset.ao; saveSettings(); markAo(); window.dispatchEvent(new Event('battle:ao')); });
+
   // On / off switches that apply straight away.
   const toggle = (attr, key, after) => {
     const btns = sheet.querySelectorAll(`[data-${attr}]`);

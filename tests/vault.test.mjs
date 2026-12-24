@@ -10,7 +10,7 @@ function vault(top, speed, beyond = 0) {
   const played = [], landed = [];
   const c = { root: new THREE.Object3D(), play: (n) => played.push(n), land: (v) => landed.push(v), has: () => true };
   const ctl = Object.create(PlayerController.prototype);
-  Object.assign(ctl, { c, _lastSpeed: speed, solids: { groundAt: (x, z) => (z > 1.0 ? beyond : 0) }, onClimb() {}, onLand() {} });
+  Object.assign(ctl, { c, _lastSpeed: speed, solids: { groundAt: (x, z) => (z > 1.0 ? beyond : 0), raycast: () => null }, onClimb() {}, onLand() {} });
   const d = 0.6, deep = 0.4, to = new THREE.Vector3(0, beyond, d + deep + 0.6);
   ctl._startVault({ kind: 'vault', d, top, deep, to }, top);
   const m = ctl.move, path = [];
@@ -28,8 +28,15 @@ test('waist high: a side vault, low over the top (the hips just over it), slower
   const over = path.filter((p) => p.z > 0.6 && p.z < 1.0);
   assert.ok(over.length > 0 && over.every((p) => p.y + 0.9 > 0.9 + 0.08 && p.y + 0.9 < 0.9 + 0.25), JSON.stringify(over.map((p) => p.y.toFixed(2))));
   // one arc (a thrown body's): the height's second difference the same all the way, no flat top, no sudden pop up
-  const dd = path.slice(2, -1).map((p, i) => p.y - 2 * path[i + 1].y + path[i].y);
-  assert.ok(Math.max(...dd) - Math.min(...dd) < 1e-6 && dd[0] < 0);
+  // (after the take-off step on the floor: VAULT_PREP)
+  const air = path.findIndex((p) => p.y > 1e-6), arc = path.slice(air + 1, -1);
+  assert.ok(air > 2, `step: ${air}`);
+  // one smooth arc: up then down once (its top over the bar: the hand's push sends it on and down), no pop
+  const ys = arc.map((p) => p.y), top = ys.indexOf(Math.max(...ys));
+  assert.ok(top > 0 && top < ys.length - 1);
+  assert.ok(ys.every((y, i) => i === 0 || (i <= top ? y >= ys[i - 1] : y <= ys[i - 1])));
+  const dd = arc.slice(2).map((p, i) => p.y - 2 * arc[i + 1].y + arc[i].y);
+  assert.ok(dd.every((d) => d < 1e-6 && d > -0.02), JSON.stringify(dd.map((d) => d.toFixed(3))));
   // on all the way (no stop), quickest in and out, slowest over the top
   const steps = path.slice(1, -1).map((p, i) => p.z - path[i].z); // (the last one's cut short at the end)
   const mid = steps[Math.floor(steps.length / 2)];

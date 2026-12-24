@@ -15,6 +15,7 @@ import { rollShape } from './roll.js';
 import { tintPants } from './pants.js';
 import { dressUp } from './look.js';
 import { cartoon } from './cartoon.js';
+import { contactShadow, BAKED } from '../fx/bakedAO.js';
 import { dualQuatSkinning } from './dqskin.js';
 import { addSpringBone, weightIn } from './springBones.js';
 import { steadyHead, shoulders } from './headShoulders.js';
@@ -239,8 +240,11 @@ const HANG_SHOOT = { turn: 1.15, hips: 0.35, reach: 0.9, drop: 0.04 };
 // towards it (side on to the wall), the body leaning back `lean`° and over the planted arm `roll`°, the hips let
 // down to `hipsOver` m over the top, the legs swung over together on the other side (the feet `legOut` m out from the
 // middle at the top of their arc, `legUp` m over the top plus `knee` m, `gap` m apart, the near leg `trail` of the vault
-// behind the far one), the head kept on the way ahead.
-const SIDE_VAULT = { reach: 0.14, out: 0.1, turn: 62, lean: 8, roll: 26, hipsOver: 0.3, legOut: 0.4, legUp: 0.06, knee: 0.02, gap: 0.12, trail: 0.03 };
+// behind the far one), the head kept on the way ahead. Not curled up over it: the legs swung out long to the side
+// (legOut), the body upright over the planted hand and leaning away from the legs (roll). The take-off step
+// (controller VAULT_PREP, c.pr): the hips sunk `dip` m into it. Through a window (c.win): both hands on the sill,
+// the other `win2` m to the far side of the first.
+const SIDE_VAULT = { reach: 0.14, out: 0.1, turn: 62, lean: 14, roll: 34, hipsOver: 0.18, legOut: 0.62, legUp: 0.06, knee: 0.02, gap: 0.18, trail: 0.05, dip: 0.06, win2: 0.42 };
 const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0, lean: 58, nod: 34 } };
 // (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the bend forward, the chest
 // tips this much further forward (deg) and the head nods down (deg), into the roll.)
@@ -405,6 +409,8 @@ export class Character {
   constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, outfit = null, limbs = true, sharedFlash = false } = {}) {
     this.sharedFlash = sharedFlash;
     this.root = new THREE.Group(); // moved/turned by the controller
+    // A soft contact shadow on the floor under the feet (fx/bakedAO.js), fading and spreading going up (_blobTick).
+    this._blob = contactShadow(BAKED.blob.size * 0.5); this.root.add(this._blob); this._blobT = Math.random() * 3 | 0; this._blobY = 0;
     this.model = gltf.scene;
     this.root.add(this.model);
     this.model.traverse((o) => {
@@ -983,10 +989,28 @@ export class Character {
   // lite (a CPU soldier far away or out of view, main.js): the fine touches nobody could see from there are
   // left out (the knees' fix, breathing, the head turning the way it goes, the follow-through, the fingers round
   // the grip, the hair, the forearm twist).
+  // The contact shadow on the floor under it (the floor found every third frame), dimmer and wider going up off it;
+  // gone dead (the ragdoll has its own shadows).
+  _blobTick() {
+    const b = this._blob, G = Character.groundAt, p = this.root.position;
+    if (!b) return;
+    if (G && ++this._blobT % 3 === 0) { const y = G(p.x, p.z, p.y + 0.4); this._blobY = Number.isFinite(y) ? y : p.y; }
+    const up = Math.max(0, p.y - this._blobY), B = BAKED.blob, k = 1 - Math.min(1, up / B.fade);
+    b.visible = k > 0.02 && !this._rag && this.root.visible;
+    b.position.set(0, (this._blobY - p.y) / (this.root.scale.y || 1) + 0.02, 0);
+    b.material.opacity = B.opacity * k * (0.6 + 0.4 * BAKED.k.value);
+    const sc = BAKED.blob.size * 0.5 * (1 + B.spread * (1 - k)) / (this.root.scale.x || 1);
+    b.scale.set(sc, 1, sc);
+  }
+
   update(dt) {
     const lite = !!this.lite;
+    this._blobTick();
     if (this._rollSave) { this.model.quaternion.copy(this._rollSave.q); this.model.position.copy(this._rollSave.p); this._rollSave = null; }
     if (this._fik.hipsSave) { this.bones.Hips.position.copy(this._fik.hipsSave); this._fik.hipsSave = null; } // (the clip's own, if it has none)
+    // (turns laid on bones the clip under them has no track for (the in-air clip's hips: _sideVault): put back, or
+    // they'd stack up frame on frame and tumble the body)
+    if (this._qSave) { for (const [b, q] of this._qSave) b.quaternion.copy(q); this._qSave = null; }
     // Dead and limp (ragdoll.js): the body falls as a body; no clip, nothing laid over it but the hair's and gear's
     // springs.
     if (this._rag) {
@@ -3356,6 +3380,13 @@ export class Character {
     const w = smooth(0, Math.max(0.08, c.s1), s) * (1 - smooth(c.s2, end, s));
     const arc = Math.sin(Math.PI * cl(s / end, 0, 1)); // (builds and unwinds: most over the top)
     this.model.updateMatrixWorld(true);
+    // the take-off step: the hips sinking into it, coming back up as it leaves the floor
+    const pr = c.pr ?? 0;
+    if (pr > 0 && s < pr * 1.6) {
+      const dip = P.dip * Math.sin(Math.PI * cl(s / (pr * 1.6), 0, 1));
+      if (!this._fik.hipsSave) this._fik.hipsSave = hips.position.clone();
+      const h = hips.getWorldPosition(_cl.a); h.y -= dip; hips.parent.worldToLocal(h); hips.position.copy(h); hips.updateMatrixWorld(true);
+    }
     if (w > 0.01) {
       // the hips let down nearer the top (the legs tuck under it)
       const h = hips.getWorldPosition(_cl.a), want = Math.max(root.y + 0.25, c.edge.y + P.hipsOver), drop = Math.max(0, h.y - want) * w;
@@ -3363,7 +3394,8 @@ export class Character {
         if (!this._fik.hipsSave) this._fik.hipsSave = hips.position.clone(); // (put back before the clips next frame)
         h.y -= drop; hips.parent.worldToLocal(h); hips.position.copy(h); hips.updateMatrixWorld(true);
       }
-      // turned side on, round towards the planted hand; leaning back and over it
+      // turned side on, round towards the planted hand; leaning back and over it (put back next frame: update)
+      if (!this._qSave) this._qSave = [hips, B.Neck, B.Head].filter(Boolean).map((b) => [b, b.quaternion.clone()]);
       const toHand = _cl.f.copy(right).multiplyScalar(sd);
       const turn = Math.sign(c.dir.z * toHand.x - c.dir.x * toHand.z) * P.turn * DG * arc;
       rotateWorld(hips, _q1.setFromAxisAngle(up, turn));
@@ -3383,7 +3415,7 @@ export class Character {
       const u = cl((sl - sh) / (1 - sh), 0, 1), b = smooth(Math.max(0, sh - 0.06), c.s1, sl) * (1 - smooth(c.s2 - 0.02, Math.min(1, c.s2 + 0.3), sl));
       const t = _cl.t.copy(root)
         .addScaledVector(c.dir, -0.05 + 0.33 * smooth(0, 1, u)) // (from under the body to on ahead, for the floor)
-        .addScaledVector(right, (-sd * P.legOut + k * P.gap * 0.5) * b) // (out to the side over the top)
+        .addScaledVector(right, (-sd * P.legOut * (c.win ? 0.2 : 1) + k * P.gap * 0.5) * b) // (out to the side over the top; through a window, between the hands)
         .setY(Math.max(root.y, c.edge.y + P.legUp) * b + root.y * (1 - b) + P.knee * b); // (knees up over it, then down)
       const pole = _cl.pole.copy(c.dir).multiplyScalar(0.7).addScaledVector(up, 0.4 * b).addScaledVector(right, -sd * 0.5 * b).normalize();
       this._armIK(U, L, F, t, pole, lw, CLIMB_REACH, CLIMB_FOLD);
@@ -3397,6 +3429,13 @@ export class Character {
       if (s < c.sh) t.y += (1 - s / Math.max(0.02, c.sh)) * 0.15; // (reaching: coming down onto it)
       const pole = _cl.pole.copy(right).multiplyScalar(sd).addScaledVector(c.dir, -0.4).addScaledVector(up, 0.3).normalize();
       this._armIK(A, Fa, Hd, t, pole, wh, CLIMB_REACH, CLIMB_FOLD);
+      // through a window: the other hand on the sill too, across from the first (the legs go through between)
+      const nm2 = sd < 0 ? 'Right' : 'Left', A2 = B[nm2 + 'Arm'], F2 = B[nm2 + 'ForeArm'], H2 = B[nm2 + 'Hand'];
+      if (c.win && A2 && F2 && H2) {
+        t.addScaledVector(right, -sd * P.win2);
+        const pole2 = _cl.pole.copy(right).multiplyScalar(-sd).addScaledVector(c.dir, -0.4).addScaledVector(up, 0.3).normalize();
+        this._armIK(A2, F2, H2, t, pole2, wh, CLIMB_REACH, CLIMB_FOLD);
+      }
     }
     this.model.updateMatrixWorld(true);
   }

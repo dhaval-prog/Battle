@@ -2,6 +2,7 @@
 // ring, a twinkle) that pop in bigger than their size, settle, then shrink away to nothing. One draw call;
 // the sprites are cut out (alpha test), so they need no sorting and keep a crisp edge.
 import * as THREE from 'three';
+import { SMOKE_UNIFORMS, SMOKE_GLSL } from './sunLit.js';
 
 const COLS = 4, ROWS = 3, S = 256; // atlas: 4 x 3 tiles of 256 px
 export const TILE = { PUFF: 0, PUFF2: 1, STAR: 2, POW: 3, BAM: 4, ZAP: 5, TWINKLE: 6, RING: 7, BALL: 8, SPARK: 9, CHIP: 10, DIZZY: 11 };
@@ -137,7 +138,9 @@ attribute vec3 iPos;
 attribute vec3 iSRT;  // size, rotation, tile
 attribute vec4 iCol;  // fill tint, alpha (soft smoke)
 varying vec2 vUv;
+varying vec2 vQ;
 varying vec4 vCol;
+varying float vDepth;
 void main() {
   float c = cos(iSRT.y), s = sin(iSRT.y);
   vec2 o = vec2(c * position.x - s * position.y, s * position.x + c * position.y) * iSRT.x;
@@ -148,17 +151,26 @@ void main() {
   float t = iSRT.z;
   vUv = (vec2(mod(t, ${COLS}.0), ${ROWS - 1}.0 - floor(t / ${COLS}.0)) + uv) / vec2(${COLS}.0, ${ROWS}.0);
   vCol = iCol;
+  vQ = vec2(c * position.x - s * position.y, s * position.x + c * position.y) * 2.0;
+  vDepth = -mv.z;
 }`;
 const FRAG = /* glsl */ `
 uniform sampler2D map;
 varying vec2 vUv;
+varying vec2 vQ;
 varying vec4 vCol;
+varying float vDepth;
+#ifdef SOFT
+uniform vec3 camRight;
+uniform vec3 camUp;
+${SMOKE_GLSL}
+#endif
 void main() {
   vec4 t = texture2D(map, vUv);
 #ifdef SOFT
-  float a = t.a * vCol.a;
+  float a = t.a * vCol.a * softWall(vDepth); // (soft where it meets a wall: fx/sunLit.js)
   if (a < 0.003) discard;
-  gl_FragColor = vec4(t.rgb * vCol.rgb, a);
+  gl_FragColor = vec4(smokeLight(t.rgb * vCol.rgb, vQ, camRight, camUp), a); // (lit by the sun)
 #else
   if (t.a < 0.5) discard;
   // The tint colours the fill; the ink outline stays black.
@@ -186,6 +198,7 @@ export class Pops {
     this.aCol = attr('iCol', 4);
     geo.instanceCount = 0;
     this.uniforms = { map: { value: soft ? paintSoft() : paint() }, camRight: { value: new THREE.Vector3(1, 0, 0) }, camUp: { value: new THREE.Vector3(0, 1, 0) } };
+    if (soft) Object.assign(this.uniforms, SMOKE_UNIFORMS);
     const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide,
       ...(soft ? { defines: { SOFT: '' }, transparent: true, depthWrite: false } : {}) });
     this.mesh = new THREE.Mesh(geo, mat);

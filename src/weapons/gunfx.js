@@ -9,6 +9,7 @@ import { play } from '../fx/audio.js';
 import { Pops, TILE } from '../fx/pop.js';
 import { Impacts } from '../fx/impacts.js';
 import { GUN_STYLE, HIT_STYLE } from '../fx/style.js';
+import { MuzzleBeams } from '../fx/muzzleBeam.js';
 
 const MAX_CASINGS = 60;
 const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
@@ -22,6 +23,19 @@ const OWN_TRACER = { guns: ['tommy', 'smg', 'pistol'], bold: 1.6, len: 3.2 };
 // faster than a tracer round.
 const PELLET_SPEED = 400, PELLET_BLUR = 2.5;
 const CASING_LIFE = 12, SHELL_LIFE = 40;
+// The sound of a round going into what has none of its own (audio.js hit_<kind>): rock cracks like a wall, earth and grass thud.
+// The player's barrel: each shot heats it `shot`, it cools `cool`/s; hot over `from` (a long burst), the air over it shimmers.
+export const BARREL_HEAT = { shot: 0.045, cool: 0.09, from: 0.55 };
+const HIT_SOUND = { stone: 'wall', dirt: 'fabric', grass: 'fabric' };
+// A casing down on its side rolls on across its length: `keep` of its speed that way, slowing by `drag`/s, still
+// under `stop` m/s.
+const CASING_ROLL = { keep: 0.9, drag: 2.2, stop: 0.04 };
+// The sound and the bounce of a casing landing, by what it lands on (main.js groundKind: the footsteps' surfaces).
+const CASING_SOUND = {
+  tile: { snd: 'tink', vol: 1, rate: 1, bounce: 1, roll: 1 }, metal: { snd: 'tink', vol: 1.1, rate: 1.12, bounce: 1, roll: 1 },
+  wood: { snd: 'tink', vol: 0.7, rate: 0.78, bounce: 0.8, roll: 0.8 }, fabric: { snd: 'tink', vol: 0, rate: 1, bounce: 0.2, roll: 0.1 },
+  grass: { snd: 'shellTap', vol: 0.35, rate: 1.3, bounce: 0.25, roll: 0.1 }, needles: { snd: 'shellTap', vol: 0.45, rate: 1.2, bounce: 0.35, roll: 0.25 },
+};
 // A burst lasts while shots come under a second apart.
 const BURST_GAP = 0.18, HEAVY_GAP = 1;
 // Ejection port on the Thompson, in gun space (origin at the pistol grip, barrel +Z, right = -X).
@@ -135,14 +149,17 @@ export class GunFx {
     // Real hits on things (fx/impacts.js, GUN_STYLE.realHits): surfaceAt(p, dir) -> { normal, kind } tells what
     // was hit (main.js sets it); floorAt(x, z, y) where the bits land.
     this.impacts = new Impacts(scene, this.smoke);
+    this.beams = new MuzzleBeams(scene); // (the flash's light in the smoke and dust in front of the gun: fx/muzzleBeam.js)
     this.surfaceAt = null;
     this.floorAt = null;
+    this.groundKind = null; // (p) -> 'tile' | 'wood' | 'fabric' | 'grass' | 'needles' (main.js: the footsteps' surfaces) for the casings
 
     this.shots = 0; // bullets fired (every GUN_STYLE.tracerEvery-th one is a full streak)
     this.burst = 0; // shots in the current burst
     this.sinceShot = 99;
     this.wisp = 0; // seconds of barrel smoke left
     this.ads = 0; // how far the player is aiming down the sight (less smoke from their own gun)
+    this.heat = 0; // how hot the player's barrel is (0..1: BARREL_HEAT): over `from`, the air over it shimmers (fx/heatHaze.js)
   }
 
   // A shot: from the muzzle (world) along dir, landing at `hit` (or null = sky).
@@ -157,6 +174,7 @@ export class GunFx {
     // (the barrel smoke after a burst is the player's own gun's: only their own shots count towards it, not
     // the soldiers' or other players' - those used to set the player's barrel smoking when they hadn't fired)
     if (own) {
+      if (!plasma) this.heat = Math.min(1, this.heat + BARREL_HEAT.shot); // (the barrel heating up: its haze, main.js)
       if (casing || (pellet && smoke)) this.burst++;
       this.heavy = pellet;
       this.sinceShot = 0;
@@ -188,6 +206,12 @@ export class GunFx {
       this.smoke.puffs(start.clone().addScaledVector(dir, 0.15), { n: 2 + Math.round(h * SMOKE_BUILD.extra), size: 0.14 * (1 + h * SMOKE_BUILD.size), speed: 0.6, up: 0.35, life: 1 * (1 + h * 0.6), color: SMOKE, spread: 0.04 + h * 0.04, alpha: 0.55 * (1 + h * SMOKE_BUILD.alpha), grow: 3, drift: dir.clone().multiplyScalar(0.8) });
     }
     if (own) { this._hazeAt = start; this._hazeDir = dir.clone(); this._hazeOk = this.ads <= 0.5 && !plasma; }
+    // The flash lighting the air in front of the muzzle: more the more smoke hangs round it (and a burst's own).
+    if (!plasma && (!pellet || smoke)) {
+      let n = 0; for (const q of this.smoke.list) if (q.age > 0 && q.pos.distanceToSquared(start) < 4) n++;
+      const haze = Math.min(1, n / 10 + (own ? Math.min(0.4, this.burst / 15) : 0.1));
+      this.beams.flash(start, dir, haze, own && this.ads > 0.5 ? 0.35 : 1);
+    }
     if (casing) this.eject(rifle, portAt);
     if (plasma) this.acidMuzzle(start, dir, own && this.ads > 0.5);
   }
@@ -242,7 +266,7 @@ export class GunFx {
       if (d > r) continue;
       const k = 1 - d / r, s = 2 + 7 * k;
       c.vel.set(dx / (d || 1) * s + rand(-0.5, 0.5), 2 + 5 * k * rand(0.6, 1), dz / (d || 1) * s + rand(-0.5, 0.5));
-      c.rest = false; c.bounces = 0; c.age = Math.min(c.age, 1);
+      c.rest = false; c.roll = null; c.bounces = 0; c.age = Math.min(c.age, 1);
       c.spin.set(rand(-30, 30), rand(-30, 30), rand(-30, 30));
     }
   }
@@ -298,7 +322,7 @@ export class GunFx {
     this.impacts.hit(p, s.normal, s.kind, dir, small, { chunky: gun === 'tommy' || gun === 'smg', thin: this._thin });
     if (gun === 'slime') this.plasmaSplash(p, s.normal); // (no slime gun now: the pistol fires real rounds)
     if (gun === 'slime' && !small) this.impacts.glow(p, s.normal, HIT_GLOW[gun].c, HIT_GLOW[gun].size * rand(0.85, 1.15));
-    return s.kind; // (for its sound: audio.js hit_<kind>)
+    return HIT_SOUND[s.kind] ?? s.kind; // (for its sound: audio.js hit_<kind>)
   }
 
   // The slime gun's blob splashing on a surface: a flat ring of green goo and blobs of slime flung out.
@@ -358,6 +382,8 @@ export class GunFx {
 
   update(dt, camera, muzzle) {
     this.clock = (this.clock ?? 0) + dt;
+    this.beams.update(dt);
+    this.heat = Math.max(0, this.heat - BARREL_HEAT.cool * dt);
     // Acid sizzling where the slime gun hit someone: green vapour bubbling up, a drop now and then.
     for (let i = this.sizzles.length - 1; i >= 0; i--) {
       const z = this.sizzles[i];
@@ -403,28 +429,51 @@ export class GunFx {
       c.age += dt;
       if (c.age > (c.shell ? SHELL_LIFE : CASING_LIFE)) { cs.splice(i, 1); continue; }
       if (c.rest) continue;
+      const r = (c.shell ? CASING_R * SHELL_SCALE.x : CASING_R * BIG_BRASS) * (GUN_STYLE.toonCasings ? TOON_CASING * 1.45 : 1);
+      // (the floor under it: the tiles, a building's upper floor, a hill; worked out again as it moves)
+      if (c.floor === undefined || Math.abs(c.pos.x - c.fx) + Math.abs(c.pos.z - c.fz) > 0.15) {
+        const f = this.floorAt ? this.floorAt(c.pos.x, c.pos.z, c.pos.y + 0.3) : 0;
+        c.floor = Number.isFinite(f) ? f : 0; c.fx = c.pos.x; c.fz = c.pos.z;
+      }
+      // Rolling on its side (CASING_ROLL): across its length, slowing, curving a little (brass is tapered), a faint
+      // clink now and then; off an edge it drops again.
+      if (c.roll) {
+        const R = c.roll, sp = R.v.length();
+        c.pos.addScaledVector(R.v, dt);
+        R.v.applyAxisAngle(Y, R.curve * dt).multiplyScalar(Math.exp(-CASING_ROLL.drag * dt));
+        c.q.premultiply(_q.setFromAxisAngle(R.axis.set(R.v.z, 0, -R.v.x).normalize(), -sp / r * dt));
+        if (c.pos.y - r > c.floor + 0.04) { c.vel.copy(R.v); c.roll = null; continue; } // (off the edge)
+        c.pos.y = c.floor + r;
+        if ((R.tick -= dt) <= 0 && sp > 0.12) { R.tick = rand(0.12, 0.3); if (R.loud) play('tink', { volume: Math.min(0.12, sp * 0.1), rate: rand(1.25, 1.45), pos: c.pos, camera, wet: 0.2, echo: 0 }); }
+        if (sp < CASING_ROLL.stop) { c.roll = null; c.rest = true; }
+        continue;
+      }
       c.vel.y -= 9.8 * dt;
       c.pos.addScaledVector(c.vel, dt);
       c.q.multiply(_q.setFromEuler(new THREE.Euler(c.spin.x * dt, c.spin.y * dt, c.spin.z * dt))).normalize();
-      const r = (c.shell ? CASING_R * SHELL_SCALE.x : CASING_R * BIG_BRASS) * (GUN_STYLE.toonCasings ? TOON_CASING * 1.45 : 1);
-      if (c.pos.y < r) {
-        c.pos.y = r;
-        if (c.bounces < 4 && Math.abs(c.vel.y) > 0.45) {
-          if (c.shell) play('shellTap', { volume: Math.min(0.4, Math.abs(c.vel.y) * 0.14), rate: rand(0.92, 1.08), pos: c.pos, camera, wet: 0.12, echo: 0 }); // plastic: a dull tap
-          else play('tink', { volume: Math.min(0.5, Math.abs(c.vel.y) * 0.16) * (c.bounces ? 0.65 : 1), rate: rand(0.94, 1.08), pos: c.pos, camera, wet: 0.25, echo: 0 }); // brass on the tile
+      if (c.pos.y < c.floor + r) {
+        c.pos.y = c.floor + r;
+        // What it lands on (CASING_SOUND): brass rings on tile and metal, knocks on wood, all but silent in grass or on a sofa.
+        const kind = this.groundKind ? this.groundKind(c.pos) : 'tile', S = CASING_SOUND[kind] ?? CASING_SOUND.tile;
+        if (c.bounces < 4 && Math.abs(c.vel.y) > 0.45 && S.vol > 0) {
+          if (c.shell) play('shellTap', { volume: Math.min(0.4, Math.abs(c.vel.y) * 0.14) * S.vol, rate: rand(0.92, 1.08) * S.rate, pos: c.pos, camera, wet: 0.12, echo: 0 }); // plastic: a dull tap
+          else play(S.snd, { volume: Math.min(0.5, Math.abs(c.vel.y) * 0.16) * (c.bounces ? 0.65 : 1) * S.vol, rate: rand(0.94, 1.08) * S.rate, pos: c.pos, camera, wet: 0.25, echo: 0 }); // brass on the floor
         }
         c.bounces++;
-        if (Math.abs(c.vel.y) > 0.55) {
-          c.vel.y = -c.vel.y * (c.shell ? 0.35 : 0.48); // (brass: a lively bounce or three on the mat)
+        if (Math.abs(c.vel.y) > 0.55 && S.bounce > 0) {
+          c.vel.y = -c.vel.y * (c.shell ? 0.35 : 0.48) * S.bounce; // (brass: a lively bounce or three on hard floors, hardly any on soft)
           c.vel.x *= c.shell ? 0.5 : 0.62;
           c.vel.z *= c.shell ? 0.5 : 0.62;
           c.spin.multiplyScalar(c.shell ? 0.5 : 0.7);
         } else {
-          // Lie flat: cylinder axis horizontal, keep its heading.
-          c.rest = true;
+          // Down on its side: cylinder axis level, keeping its heading; then rolling on across its length with what's
+          // left of its speed (not a shotgun shell's square rim much, nor in grass), or lying still.
           const ax = _v.set(0, 1, 0).applyQuaternion(c.q).setY(0);
           const yaw = ax.lengthSq() > 1e-6 ? Math.atan2(ax.x, ax.z) : rand(0, Math.PI * 2);
           c.q.setFromAxisAngle(Y, yaw).multiply(_q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
+          const across = _v2.set(Math.cos(yaw), 0, -Math.sin(yaw)), v = c.vel.dot(across) * CASING_ROLL.keep * S.roll * (c.shell ? 0.4 : 1) + rand(-0.15, 0.15) * S.roll;
+          if (Math.abs(v) > CASING_ROLL.stop * 2) c.roll = { v: across.clone().multiplyScalar(v), axis: new THREE.Vector3(), curve: rand(0.6, 1.6) * (Math.random() < 0.5 ? -1 : 1), tick: 0.1, loud: S.snd === 'tink' };
+          else c.rest = true;
         }
       }
     }

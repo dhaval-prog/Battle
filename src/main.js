@@ -53,7 +53,14 @@ import { capTextures, freeImagesAfterUpload, reloadOnContextLoss } from './memor
 import { prepareProneClips } from './player/prone.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { SceneAOPass } from './fx/ao.js';
+import { bakeAO, BAKED } from './fx/bakedAO.js';
+import { SUN, sunTick } from './fx/sunLit.js';
+import { GodRaysPass } from './fx/godRays.js';
+import { buildShafts } from './fx/shafts.js';
+import { kickDust, DUST_OF } from './fx/moveDust.js';
+import { Ambient } from './fx/ambient.js';
+import { HeatHazePass } from './fx/heatHaze.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { settings, saveSettings, SCOPE_MATCH, weakPhone } from './settings.js';
@@ -90,7 +97,7 @@ import { SkyFx } from './fx/skyfx.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
-import { GunFx, HIT_GLOW } from './weapons/gunfx.js';
+import { BARREL_HEAT, GunFx, HIT_GLOW } from './weapons/gunfx.js';
 import { GunAnim } from './weapons/gunAnim.js';
 import { NEW_GUNS, scopeFits, loadFileGuns, makePistol } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
@@ -267,21 +274,21 @@ const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL &&
 let composer = null;
 let ripple = null; // explosion shockwave distortion (High only)
 let speedBlur = null; // the picture's edges smeared on the sprint (High only: fx/speedBlur.js)
-let aoPass = null, bloomPass = null; // (turned off by the PerformanceManager when frames are slow)
+let aoPass = null, bloomPass = null, godRays = null, shafts = null, haze = null; // (shafts: fx/shafts.js; haze: fx/heatHaze.js) // (turned off by the PerformanceManager when frames are slow)
 if (HIGH) {
   const rt = new THREE.WebGLRenderTarget(...viewSize(), { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
-  composer.addPass(new RenderPass(scene, camera));
-  const ao = aoPass = new GTAOPass(scene, camera, ...viewSize());
-  ao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1, scale: 1 });
-  // Overlays (the grenade arc) must not cast ambient occlusion: hide them from the AO pass too.
-  const hideForAo = ao._overrideVisibility.bind(ao);
-  ao._overrideVisibility = function () {
-    hideForAo();
-    this.scene.traverse((o) => { if (o.userData.noAO && o.visible) { o.visible = false; this._visibilityCache.push(o); } });
-  };
-  ao.blendIntensity = 0.9;
+  // The scene and its ambient occlusion in one (fx/ao.js SceneAOPass: from the scene's own depth, at half size,
+  // easing off where it's sunlit and far off; overlays, smoke and particles drawn after it: no occlusion from or on them).
+  const ao = aoPass = new SceneAOPass(scene, camera, ...viewSize());
+  const aoQuality = () => (!settings.ao || settings.ao === 'auto' ? (isTouch ? 'low' : 'high') : settings.ao);
+  ao.setQuality(aoQuality());
+  addEventListener('battle:ao', () => { ao.setQuality(aoQuality()); bakedK(); }); // (Settings › Ambient occlusion)
   composer.addPass(ao);
+  // Sunlight streaming past the edges of what's in front of the sun (fx/godRays.js; from the same depth).
+  composer.addPass(godRays = new GodRaysPass(camera, ao));
+  // The air shimmering over a blast's heat and a hot barrel (fx/heatHaze.js).
+  composer.addPass(haze = new HeatHazePass(camera));
   // Bloom: only very bright things glow (fire, muzzle flash, tracers).
   composer.addPass(bloomPass = new UnrealBloomPass(new THREE.Vector2(...viewSize()), 0.5, 0.4, 1.4));
   ripple = createRipple();
@@ -310,12 +317,16 @@ const QUALITY = [
   { shadow: SHADOW, bloom: true },
   { shadow: SHADOW, bloom: true, ao: true },
 ];
+// The baked shade (fx/bakedAO.js) at half with the screen-space occlusion on (it'd double it), full without.
+function bakedK() { BAKED.k.value = aoPass && aoPass.aoOn && aoPass.quality !== 'off' ? 0.5 : 1; }
 function applyQuality(level) {
   const q = QUALITY[level];
   const sh = field.sun.shadow;
   if (sh.mapSize.x !== q.shadow) { sh.mapSize.setScalar(q.shadow); sh.map?.dispose(); sh.map = null; }
-  if (aoPass) aoPass.enabled = !!q.ao;
+  if (aoPass) aoPass.aoOn = !!q.ao; // (the scene's still drawn by it: only the occlusion goes)
+  bakedK();
   if (bloomPass) bloomPass.enabled = !!q.bloom;
+  if (godRays) godRays.enabled = !!q.bloom;
 }
 const perf = new PerformanceManager({
   renderer,
@@ -327,9 +338,9 @@ const perf = new PerformanceManager({
   },
   applyQuality,
   dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: VLOW ? 0.75 : 1, dprMin: Math.min(VLOW ? 0.6 : 0.75, renderer.getPixelRatio()),
-  // High on a phone starts without ambient occlusion (the most costly screen effect a phone can drop) and
-  // turns it on only when frames have time to spare; on a computer it starts with it, as before.
-  level: HIGH && !isTouch ? 3 : 2, maxLevel: HIGH ? 3 : 2,
+  // High starts with ambient occlusion, a phone too (at half size, from the scene's own depth, it's cheap: fx/ao.js);
+  // it's the first thing dropped when frames slow.
+  level: HIGH ? 3 : 2, maxLevel: HIGH ? 3 : 2,
 });
 applyQuality(perf.level);
 // Settings > Resolution: 'auto' leaves the resolution to the PerformanceManager (above); a fixed one ('native':
@@ -455,22 +466,7 @@ const loadMarks = { playable: null, world: null, nav: null };
 const overlay = BENCH_ON || new URLSearchParams(location.search).has('perf') || localStorage.getItem('perfOverlay') === '1'
   ? perfOverlay(perf, renderer) : null;
 
-// Soft dark spot under the feet (cheap contact shadow, both qualities).
-const blob = (() => {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  grd.addColorStop(0, 'rgba(0,0,0,0.55)');
-  grd.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = grd;
-  g.fillRect(0, 0, 128, 128);
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
-  m.rotation.x = -Math.PI / 2;
-  m.renderOrder = 1;
-  scene.add(m);
-  return m;
-})();
+// (The soft dark spot under each character's feet: Character's own contact shadow, fx/bakedAO.js.)
 
 // Soft light from the camera side so the player's front is never in shadow.
 const fill = new THREE.DirectionalLight(0xffffff, 1.1);
@@ -598,7 +594,7 @@ const _sfFrom = new THREE.Vector3();
 gunFx.surfaceAt = (p, dir) => {
   if (!dir) return null;
   const t = solids.ray(_sfFrom.copy(p).addScaledVector(dir, -0.25), dir, 0.5, 'shot');
-  if (t === Infinity) return { normal: new THREE.Vector3(0, 1, 0), kind: 'floor' };
+  if (t === Infinity) { const g = roomForest?.surfaceAt(p); return { normal: new THREE.Vector3(0, 1, 0), kind: g ? (g === 'grass' ? 'grass' : 'dirt') : 'floor' }; }
   const normal = solids.lastNormal.clone();
   if (normal.dot(dir) > 0) normal.negate();
   let kind = normal.y > 0.7 && p.y < 0.2 ? 'floor' : 'wall';
@@ -607,11 +603,15 @@ gunFx.surfaceAt = (p, dir) => {
     kind = f && /^sofa/.test(f.key) ? 'fabric' : 'wood';
   }
   const fk = roomForest?.kindOf(solids.lastId); // (the forest's trunks, stumps and log are wood; its rocks stone)
-  if (fk) kind = fk === 'wood' ? 'wood' : 'wall';
-  else if (solids.metal[solids.lastId]) kind = 'metal'; // (the containers, the tank, lamps, rails, the ribbed sheds: sparks and a ping)
+  if (fk) kind = fk === 'wood' ? 'wood' : 'stone';
+  else if (solids.metal[solids.lastId]) kind = 'metal';
+  else if (normal.y > 0.7 && !solids.furn[solids.lastId]) { const g = roomForest?.surfaceAt(p); if (g) kind = g === 'grass' ? 'grass' : 'dirt'; } // (the forest floor: soil and needles, or grass)
   return { normal, kind };
 };
 gunFx.floorAt = (x, z, y) => solids.groundAt(x, z, y);
+gunFx.groundKind = (p) => surfaceAt(p); // (what a casing lands on: its clink, its bounce, its roll)
+// Life in the air (fx/ambient.js): leaves falling in the forest, embers and ash over a blast, dust stirred up indoors.
+const ambient = new Ambient(scene, { inForest: () => !!(hero && roomForest?.surfaceAt(hero.root.position)), floorAt: (x, z, y) => solids.groundAt(x, z, y), quality: VLOW ? 'low' : 'high' });
 // What a grenade does to the furniture: a scorched hole and debris, the TV's screen shattered (fx/blastMarks.js).
 const blastMarks = new BlastMarks(scene, { get solids() { return solids; }, impacts: gunFx.impacts, surfaceAt: gunFx.surfaceAt,
   pieces: () => fades.flatMap((f) => f.meshes.map((mesh, i) => ({ mesh, material: f.plain[i] })).filter((p) => !p.mesh.userData.tvScreen && !p.mesh.userData.outline)) });
@@ -1320,6 +1320,8 @@ function loadWorld() {
       for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures(), ...stoneStairTextures(), ...insideTextures()]) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
     }
+    // The sun coming in through the windows and doors on the town's sunny sides, with dust in it (fx/shafts.js; not on Very Low).
+    if (!VLOW) shafts = buildShafts(scene, town.openings, { dust: FULL });
     // Low cover on the open floor: road barriers (world/coverProps.js), solid, kept clear of.
     let cover = null;
     {
@@ -1508,6 +1510,7 @@ function loadGame() {
   };
   ctl.onLand = (h) => { // (no fall damage: a fall from any height only lands hard)
     // Coming down: the boots slamming down, the weight and the gear (the harder the further it fell).
+    if (h > 0.6) { const at = hero.root.position; kickDust(effects.smoke, at, surfaceAt(at), { n: 3 + Math.min(5, Math.round(h)), power: Math.min(1, h / 4), up: 0.3 }); } // (a ring of dust out round the feet, more the further it fell)
     if (h > 0.3) play('land', { volume: Math.min(1, 0.4 + h * 0.22), rate: rand(0.94, 1.04) * (h > 2.5 ? 0.92 : 1), wet: 0.05, echo: 0.03 });
     if (h > FALL_CAM.shakeFrom) { camShake(Math.min(FALL_CAM.shakeMax, (h - FALL_CAM.shakeFrom) * FALL_CAM.shake)); buzz(Math.min(60, 15 + h * 4)); } // (a big drop: the view jolts; Camera shake)
   };
@@ -1515,6 +1518,7 @@ function loadGame() {
   ctl.onWallSlide = (what, at, speed) => {
     if (what !== 'start') { wallFx.on = false; return; }
     wallFx.on = true; wallFx.t = 0; wallFx.dust = 0;
+    { const ws = ctl.wallSlide, s = ws && gunFx.surfaceAt(_wfx.copy(ws.at).addScaledVector(ws.n, 0.1), _wfd.copy(ws.n).negate()); wallFx.col = DUST_OF[s?.kind] ?? DUST_OF.wall; } // (the dust off the wall in its own colour)
     play('rollSlap', { volume: Math.min(0.8, 0.35 + speed * 0.04), rate: rand(0.95, 1.1), pos: at, camera, wet: 0.05, echo: 0.02 }); buzz(15);
   };
   // Catching a ledge: each hand slapping onto the edge; the hand put down again further on as the knee comes up.
@@ -1522,6 +1526,22 @@ function loadGame() {
     const at = hero.root.position;
     if (what === 'hand') { play('rollSlap', { volume: 0.55, rate: rand(1.05, 1.2), pos: at, camera, wet: 0.05, echo: 0.02 }); buzz(12); }
     else play('rollSlap', { volume: 0.3, rate: rand(1.1, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 });
+  };
+  // Vaulting (VAULT_SFX): the hand slapping down on the top, the clothes and gear going over it, the feet landing
+  // on the far side; a small dip of the view as the weight goes onto the hand.
+  ctl.onVault = (what, at, m) => {
+    const o = { pos: at, camera, wet: 0.05, echo: 0.02 }, V = VAULT_SFX;
+    if (what === 'plant') {
+      play('rollSlap', { ...o, volume: V.slap, rate: rand(1.0, 1.15) }); buzz(10);
+      play('gear', { ...o, volume: V.gear, rate: rand(0.95, 1.15) });
+      play('whoosh', { ...o, volume: V.cloth, rate: rand(1.3, 1.5) });
+      if (settings.shake !== false) camHeight.kick(V.dip);
+      if (at) kickDust(effects.smoke, at, topKind(at), { n: 2, power: 0.3, up: 0.6, size: 0.7 }); // (dust off the top under the hand, as what it's made of)
+    } else if (what === 'land' && m.style === 'side') {
+      kickDust(effects.smoke, at, surfaceAt(at), { n: 3, power: 0.55, dir: m.dir }); // (the feet coming down, the dust thrown on the way it's going)
+      play('sprint_' + surfaceAt(at), { ...o, volume: V.land, rate: rand(0.88, 0.96) });
+      play('gear', { ...o, volume: V.gear * 0.7, rate: rand(0.9, 1.05) }); buzz(14);
+    }
   };
   ctl.ascenders = ascenders; // (filled once the room is in)
   ctl.aim = { get from() { return rayFrom; }, get dir() { return aimRay; } }; // (the crosshair's line, kept up to date by the camera: the Cover button's +)
@@ -2825,6 +2845,7 @@ const GREN_FEEL = { reach: 16, ear: 0.2, flash: 0.25, dirt: 6, shove: 7, shoveSp
 let stunT = 0;
 const blastFlashEl = document.getElementById('blastFlash'), blastDirtEl = document.getElementById('blastDirt');
 function blastFeel(pos) {
+  ambient.blast(pos); haze?.blast(pos); // (embers, ash and dust; the heat shimmering over it)
   gearDrops?.hop?.(pos, GREN_FEEL.items);
   gunFx.blastPush(pos, GREN_FEEL.items);
   if (!hero || !ctl || mode !== 'play') return;
@@ -3244,8 +3265,22 @@ function setEnemyCount(n) {
 // (NAV_BUDGET ms) so nothing stalls; until it's ready they run straight at you, as before.
 let nav = null, navBuild = null;
 const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
+// The baked shade at the foot of walls and props, and the props' contact shadows (fx/bakedAO.js): once, when the map's in.
+// (everything at the top of the scene but the guns and the effects' pools, and nothing with a body in it)
+const BAKE_SKIP = /^(tommy|pistol|smg|sniper|scope|shotgun|sticky|smoke|injector|ao composite|footprints|town_break_chunks|contact shadow)/;
+let baked = false;
+function bakeWorld() {
+  if (baked) return; baked = true;
+  const ground = (x, z, y) => solids.ground(x, z, y);
+  for (const c of [...scene.children]) {
+    if (BAKE_SKIP.test(c.name) || c.isLight) continue;
+    let body = false; c.traverse((o) => { if (o.isSkinnedMesh) body = true; });
+    if (!body) bakeAO(c, { blobs: c.name === 'cover_props' ? c : null, ground });
+  }
+}
 function startNav() {
   loadMarks.world = performance.now() / 1000;
+  bakeWorld();
   checkMap();
   syncForest(); // (online: trees felled before the map was in)
   if (solids.box.isEmpty()) { loadMarks.nav = loadMarks.world; return; } // (an empty field: nothing to walk round)
@@ -3906,6 +3941,9 @@ let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 // Climbing up onto a wall: the same glide (`climb`: camera.js HEIGHT.climb), the sprint's view kept, and a small dip as
 // the hands land on the top (`hands`: a landing's dip at that many m/s).
 const VAULT_CAM = { roll: 0.035, plant: 0.03, hands: 4.5 };
+// The vault's sounds (ctl.onVault): the hand's slap, the gear and the clothes over the top, the landing's step (a
+// touch heavier and lower than a running one); dip: the view's kick down (m/s) as the hand takes the weight.
+const VAULT_SFX = { slap: 0.55, gear: 0.35, cloth: 0.22, land: 0.95, dip: 4 };
 const vaulting = () => ctl?.move?.kind === 'vault' && !!ctl.move.style;
 const wallUp = () => ctl?.move?.kind === 'wall';
 let vaultWas = null;
@@ -3923,8 +3961,8 @@ let fallCam = 0;
 // Sliding down a wall face: the scrape every `every` s (louder the faster), dust off the wall at the hands every
 // `dust` s, the view shaking a little (shake; Camera shake).
 const WALL_FX = { every: 0.22, dust: 0.07, shake: 0.06 };
-const wallFx = { on: false, t: 0, dust: 0 };
-const _wfx = new THREE.Vector3();
+const wallFx = { on: false, t: 0, dust: 0, col: null };
+const _wfx = new THREE.Vector3(), _wfd = new THREE.Vector3();
 function wallSlideFx(dt) {
   if (!wallFx.on || !ctl.wallSliding) { wallFx.on = false; return; }
   const sp = Math.max(0, -ctl.vy), k = Math.min(1, sp / 14), at = hero.root.position;
@@ -3935,7 +3973,7 @@ function wallSlideFx(dt) {
       if (!b) continue;
       b.getWorldPosition(_wfx);
       effects.smoke.spawn({ pos: _wfx.clone(), vel: new THREE.Vector3(rand(-0.2, 0.2), rand(0.4, 1.0) * (0.5 + k), rand(-0.2, 0.2)), drag: 2.5, gravity: 0.02,
-        size: rand(0.08, 0.14), size1: rand(0.35, 0.55), grow: 0.4, life: rand(0.6, 1.0), frame0: 8, frame1: 50, color: [0.6, 0.57, 0.52], color1: [0.68, 0.65, 0.6],
+        size: rand(0.08, 0.14), size1: rand(0.35, 0.55), grow: 0.4, life: rand(0.6, 1.0), frame0: 8, frame1: 50, color: wallFx.col.c, color1: wallFx.col.c1,
         alpha: 0.14 * (0.5 + k), fadeIn: 0.05, fadeOut: 0.5, wind: 0.2, spin: rand(-0.6, 0.6) });
     }
   }
@@ -4900,6 +4938,7 @@ function updatePlay(dt) {
   const aimBlur = adsWanted && adsT < 1 ? AIM_CAM.blur * 4 * adsT * (1 - adsT) : 0;
   speedBlur?.set(settings.shake !== false ? Math.max(sprintCam, aimBlur) : 0);
   wallSlideFx(dt);
+  slideDust(dt);
   { const f = !ctl.grounded && !ctl.move && !ctl.sky && !ctl.dead ? THREE.MathUtils.clamp((-ctl.vy - FALL_CAM.from) / (FALL_CAM.full - FALL_CAM.from), 0, 1) : 0;
     fallCam += (f - fallCam) * (1 - Math.exp(-(f > fallCam ? FALL_CAM.in : FALL_CAM.out) * dt));
     camHeight.big = settings.shake !== false; }
@@ -5669,6 +5708,22 @@ const stepFeet = [{ m: Infinity, armed: false }, { m: Infinity, armed: false }];
 let gunAnim = null;
 let stepAt = null, stepYaw = 0, crawlAcc = 0, stepGap = 0, stepCount = 0, stepKind = null; // (counted, for tests)
 const _stepDown = new THREE.Vector3(0, -1, 0), _stepP = new THREE.Vector3(), _footP = new THREE.Vector3();
+// What the top of something is made of, under a point on it (for the vault's dust): the bullets' surfaces.
+const _tkP = new THREE.Vector3(), _tkD = new THREE.Vector3(0, -1, 0);
+function topKind(p) { return gunFx.surfaceAt(_tkP.copy(p).setY(p.y + 0.15), _tkD)?.kind ?? 'wall'; }
+// Sliding along the floor (the controller's slide): dust off the floor at the feet as it goes, by the surface.
+let slideDustT = 0;
+const _hazeAt = new THREE.Vector3();
+function slideDust(dt) {
+  if (!ctl?.sliding || !ctl.grounded) { slideDustT = 0; return; }
+  if ((slideDustT -= dt) > 0) return;
+  slideDustT = 0.06;
+  const at = hero.root.position, f = _tkP.set(Math.sin(hero.root.rotation.y), 0, Math.cos(hero.root.rotation.y));
+  kickDust(effects.smoke, _wfx.copy(at).addScaledVector(f, 0.3), surfaceAt(at), { n: 1, power: 0.45, dir: f.multiplyScalar(0.6), up: 0.35, size: 0.8 });
+}
+// Under a roof (a ceiling within 7 m overhead): inside a building.
+const _inP = new THREE.Vector3(), _inUp = new THREE.Vector3(0, 1, 0);
+function indoors(p) { return solids.ray(_inP.copy(p).setY(p.y + 1.6), _inUp, 7, 'shot') < 7; }
 function surfaceAt(p) {
   const fs = roomForest?.surfaceAt(p); if (fs) return fs; // (the forest: its grass, or leaves and needles)
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
@@ -5679,17 +5734,18 @@ function surfaceAt(p) {
 // few soft puffs, pale, low and gone in under a second (more and bigger on the sprint).
 const STEP_DUST = { from: 4.5, sprint: 5.8, color: [0.76, 0.67, 0.54], color1: [0.88, 0.83, 0.74], alpha: 0.34, alphaSprint: 0.5 };
 const _dustFwd = new THREE.Vector3();
-function stepDust(p, foot, speed) {
+function stepDust(p, foot, speed, kind = 'tile') {
+  const D = DUST_OF[kind] ?? DUST_OF.tile; // (in the colour of what it's off, as much as that gives: fx/moveDust.js)
   const bone = foot ? hero.bones.RightFoot : hero.bones.LeftFoot;
   const at = bone ? bone.getWorldPosition(_footP) : _footP.copy(p);
   const sprint = speed > STEP_DUST.sprint;
   _dustFwd.set(Math.sin(hero.root.rotation.y), 0, Math.cos(hero.root.rotation.y));
-  for (let i = 0, n = sprint ? 3 : 2; i < n; i++) {
+  for (let i = 0, n = Math.max(1, Math.round((sprint ? 3 : 2) * D.k)); i < n; i++) {
     effects.smoke.spawn({
       pos: new THREE.Vector3(at.x + rand(-0.12, 0.12), p.y + 0.16, at.z + rand(-0.12, 0.12)), // (a little up: the soft edge fades a puff right on the floor)
       vel: new THREE.Vector3(-_dustFwd.x * rand(0.15, 0.45) + rand(-0.35, 0.35), rand(0.2, 0.5), -_dustFwd.z * rand(0.15, 0.45) + rand(-0.35, 0.35)), // (a little back, out to the sides and up)
       drag: 2.4, gravity: 0.03, size: rand(0.2, 0.3), size1: rand(0.7, sprint ? 1.2 : 0.9), grow: 0.5, life: rand(0.55, 0.9), frame0: 8, frame1: 50,
-      color: STEP_DUST.color, color1: STEP_DUST.color1, alpha: sprint ? STEP_DUST.alphaSprint : STEP_DUST.alpha, fadeIn: 0.05, fadeOut: 0.5, wind: 0.2, spin: rand(-0.8, 0.8),
+      color: kind === 'tile' ? STEP_DUST.color : D.c, color1: kind === 'tile' ? STEP_DUST.color1 : D.c1, alpha: (sprint ? STEP_DUST.alphaSprint : STEP_DUST.alpha) * D.a, fadeIn: 0.05, fadeOut: 0.5, wind: 0.2, spin: rand(-0.8, 0.8),
     });
   }
 }
@@ -5733,7 +5789,8 @@ function updateSteps(dt) {
   if (low) play('gear', { volume: COVER_UI.step.gear, rate: rand(1.05, 1.25), wet: 0.03, echo: 0 });
   const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
   if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
-  if (kind !== 'sand' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed);
+  if (kind !== 'sand' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed, kind);
+  if (speed > STEP_DUST.from && indoors(p)) ambient.stir(p, speed > STEP_DUST.sprint ? 3 : 2, 0.7); // (running about inside: dust up into the air, catching the light)
   // A print where the foot came down, if the boots picked something up (fx/footprints.js).
   if (!ctl.prone) {
     const fb = foot ? hero.bones.RightFoot : hero.bones.LeftFoot, at = fb ? fb.getWorldPosition(_footP) : _footP.copy(p);
@@ -5884,15 +5941,15 @@ function tick(dt, render = true) {
     if (mode === 'play') updateGlints(); // (after the camera: the lens glints toward where you look from)
     field.follow(spec ? spec.root.position : hero.root.position);
     fill.target.position.copy(hero.root.position);
-    const h = hero.root.position.y;
-    const gy = solids.groundAt(hero.root.position.x, hero.root.position.z, h + 0.3); // (hills, floors)
-    blob.position.set(hero.root.position.x, gy + 0.01, hero.root.position.z);
-    blob.material.opacity = Math.max(0, 1 - (h - gy) * 0.8);
   }
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
   flashLights.update(dt, camera.position); // (the CPU soldiers' muzzle flashes share a few lights)
   if (render && mode === 'play' && hero) placeAmmoArc();
   if (!render) return;
+  shafts?.update(dt, renderer);
+  ambient.update(dt, camera, renderer);
+  if (haze) { haze.tick(dt); const hot = hero && gunFx.heat > BARREL_HEAT.from && mode === 'play' && !ctl?.dead ? (gunFx.heat - BARREL_HEAT.from) / (1 - BARREL_HEAT.from) : 0; haze.barrel(hot && hero.muzzle ? hero.muzzle.getWorldPosition(_hazeAt) : null, hot); }
+  sunTick(scene, camera, aoPass); // (the sun's direction for the haze, the smoke and the rays; the smoke's soft edges: fx/sunLit.js)
   if (composer) composer.render();
   else renderer.render(scene, camera);
 }
@@ -5923,4 +5980,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };

@@ -2,7 +2,7 @@
 // on hard surfaces, a jet of dust out along the surface's normal in the colour of what was hit, a spray of
 // small bits that fall and bounce, and a hole left in the surface that fades after a while.
 // Surfaces (IMPACT): 'fabric' (the sofas: no flash, dark fibres, a soft puff), 'wood' (the TV unit), 'floor'
-// (the tiles) and 'wall' (anything else).
+// (the tiles), 'metal', 'stone' (rocks), 'dirt' and 'grass' (the forest floor) and 'wall' (anything else).
 import * as THREE from 'three';
 
 export const IMPACT = {
@@ -13,6 +13,12 @@ export const IMPACT = {
   // (SPARKS), hardly any dust, few bits, a small bright hole.
   metal: { flash: 0.3, dust: [0.55, 0.53, 0.5], bits: [0.35, 0.36, 0.38], n: 3, puff: 0.08, speed: 2, hole: 0.04, holeDark: 0.6, sparks: 14 },
   wall: { flash: 0.18, dust: [0.9, 0.88, 0.84], bits: [0.55, 0.53, 0.5], n: 10, puff: 0.15, speed: 2.8, hole: 0.055, holeDark: 0.75 },
+  // Rock (the forest's boulders): sharp grey chips flung hard, a few sparks off the stone, a grey puff.
+  stone: { flash: 0.22, dust: [0.66, 0.65, 0.62], bits: [0.42, 0.41, 0.39], n: 13, puff: 0.14, speed: 3.4, hole: 0.045, holeDark: 0.7, sparks: 4 },
+  // Earth (the forest floor, its needles and leaves): no flash, a brown spray of soil and clods kicked up high.
+  dirt: { flash: 0, dust: [0.45, 0.36, 0.26], bits: [0.24, 0.17, 0.11], n: 15, puff: 0.2, speed: 3.6, hole: 0.07, holeDark: 0.85 },
+  // Grass: blades and soil, a little dust.
+  grass: { flash: 0, dust: [0.5, 0.45, 0.32], bits: [0.22, 0.38, 0.12], n: 13, puff: 0.16, speed: 3.1, hole: 0.06, holeDark: 0.8 },
 };
 // The furniture's own bigger reaction on top (in metres, the furniture being giant): the TV unit throws wood
 // splinters (long thin sticks) and chunks with a puff of sawdust; a sofa throws scraps of its navy fabric and

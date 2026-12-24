@@ -229,7 +229,7 @@ function holedSlab(kit, mat, x0, z0, x1, z1, y, t, holes) {
 // One building, in its own space (its middle on the ground at 0): returns { group, loot }.
 function building(b) {
   const M = materials(), kit = new Kit(), W = mm(b.w), D = mm(b.d), hx = W / 2, hz = D / 2, T = WALL;
-  const wall = wallMat(b.color), loot = [];
+  const wall = wallMat(b.color), loot = [], openings = []; // (openings: the windows and doors, for the sun coming in: fx/shafts.js)
   const top = b.h - PARAPET; // the roof's top (the parapet round it up to b.h)
   const levels = b.levels ?? [0], nf = levels.length;
   // The stairs: alternate between two columns along the stair wall, each flight running the other way, so each
@@ -301,6 +301,12 @@ function building(b) {
       }
     }
     holedWall(-hl, hl, 0, b.h, holes, (u0, u1, y0, y1) => kit.box(y0 >= top - 0.01 ? wall : mat, ...F.at(u0, u1, y0, y1)));
+    // Each window and door: its outside face (x or z fixed), its floor (the level it's on).
+    for (const h of holes) {
+      if (h[2] >= top - 0.02) continue; // (the gaps in the parapet: open to the sky anyway)
+      const fl = [...levels].reverse().find((y) => y <= h[2] + 0.01) ?? 0, out = { n: -hz, s: hz, w: -hx, e: hx }[f];
+      openings.push({ face: f, u0: h[0], u1: h[1], y0: h[2], y1: h[3], floor: fl + (fl === 0 ? 0.15 : 0), out });
+    }
     // Sills under the windows and a dark band at each floor's level (the slab's edge), seen only.
     for (const h of holes) if (h[2] > 0.5 && h[3] - h[2] < 2) { const [x0, , z0, x1, , z1] = F.at(h[0] - 0.1, h[1] + 0.1, 0, 0); const o = 0.12; kit.box(M.trim, x0 - (f === 'w' ? o : 0), h[2] - 0.12, z0 - (f === 'n' ? o : 0), x1 + (f === 'e' ? o : 0), h[2], z1 + (f === 's' ? o : 0), true); }
   }
@@ -335,7 +341,7 @@ function building(b) {
   group.name = 'town_' + b.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   kit.build(group, group.name);
   for (const f of stone) { const m = stoneFlight(f); if (m) group.add(m); }
-  return { group, loot, flights };
+  return { group, loot, flights, openings };
 }
 
 // The bridge: a deck with rails each side, on two beams; between a and b (game m, x z), at y.
@@ -372,7 +378,7 @@ function flight(kit, M, [x0, z0, x1, z1], y, down, group) {
 }
 
 export function buildTown({ scene, solids }) {
-  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [];
+  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [];
   root.name = 'town';
   // The pad: a thin slab of concrete (its top 6 cm up: stepped onto).
   {
@@ -390,7 +396,8 @@ export function buildTown({ scene, solids }) {
       h.name = b.house; root.add(h.group); loot.push(...(inside.loot.length ? inside.loot : h.loot)); boxes.push(h.box); houses.push(h);
       continue;
     }
-    const { group, loot: l, flights } = building(b), [x, z] = at(b.x, b.z);
+    const { group, loot: l, flights, openings: op } = building(b), [x, z] = at(b.x, b.z);
+    for (const o of op) openings.push({ ...o, x, z, y: 0.06 });
     for (const f of flights) stairs.push({ name: b.name, x: x + f.walk[0], z0: z + f.walk[1], z1: z + f.walk[2], y0: f.from + 0.06, y1: f.y + 0.06 });
     group.position.set(x, 0.06, z);
     root.add(group);
@@ -476,5 +483,5 @@ export function buildTown({ scene, solids }) {
     boxes.push((open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
   }
   root.traverse((o) => { if (o.isMesh && o.material === HIDDEN) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
-  return { root, boxes, loot, stairs, houses, panels, keepOut: keepOut() };
+  return { root, boxes, loot, stairs, houses, panels, openings, keepOut: keepOut() };
 }

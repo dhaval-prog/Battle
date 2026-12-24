@@ -2,6 +2,7 @@
 // and soft edges where they meet the ground. Used for fire, smoke, dust,
 // dirt and barrel smoke.
 import * as THREE from 'three';
+import { SMOKE_UNIFORMS, SMOKE_GLSL } from './sunLit.js';
 
 const VERT = /* glsl */ `
 uniform vec3 camRight;
@@ -11,6 +12,7 @@ attribute vec2 iSR;   // size, rotation
 attribute vec4 iCol;  // colour + alpha
 attribute float iFrame;
 varying vec2 vUv;
+varying vec2 vQ;
 varying vec4 vCol;
 varying float vFrame;
 varying float vY;
@@ -24,6 +26,7 @@ void main() {
   vec4 mvPosition = viewMatrix * vec4(wp, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   vUv = uv;
+  vQ = vec2(c * position.x - s * position.y, s * position.x + c * position.y) * 2.0; // (where in the billow, turned with it: its lighting)
   vCol = iCol;
   vFrame = iFrame;
   vDepth = -mvPosition.z;
@@ -36,12 +39,16 @@ uniform vec2 grid;
 uniform float frames;
 uniform float soft;
 uniform float intensity;
+uniform vec3 camRight;
+uniform vec3 camUp;
 varying vec2 vUv;
+varying vec2 vQ;
 varying vec4 vCol;
 varying float vFrame;
 varying float vY;
 varying float vDepth;
 #include <fog_pars_fragment>
+${SMOKE_GLSL}
 vec4 frameTex(float f) {
   f = clamp(f, 0.0, frames - 1.0);
   float col = mod(f, grid.x);
@@ -56,6 +63,7 @@ void main() {
   a *= smoothstep(1.0, 0.8, length(vUv * 2.0 - 1.0)); // never show the tile's square edge
   a *= clamp(vY / soft, 0.0, 1.0);                    // fade out where it meets the ground
   a *= smoothstep(0.2, 1.0, vDepth);                  // and right in front of the camera
+  a *= softWall(vDepth);                              // and where it meets a wall (High: fx/sunLit.js)
   float fogF = 0.0;
   vec3 fogC = vec3(0.0);
   #ifdef USE_FOG
@@ -67,6 +75,7 @@ void main() {
   #else
     // Thin wisps scatter daylight: pale grey rather than dark against the sky.
     vec3 c = mix(vec3(0.62, 0.63, 0.65), t.rgb * vCol.rgb * intensity, smoothstep(0.05, 0.6, t.a));
+    c = smokeLight(c, vQ, camRight, camUp); // (lit by the sun: fx/sunLit.js)
     gl_FragColor = vec4(mix(c, fogC, fogF), a);
   #endif
   #include <tonemapping_fragment>
@@ -104,6 +113,7 @@ export class Particles {
       camRight: { value: new THREE.Vector3(1, 0, 0) }, camUp: { value: new THREE.Vector3(0, 1, 0) },
     }]);
     this.uniforms.map.value = map;
+    Object.assign(this.uniforms, SMOKE_UNIFORMS); // (the sun's light on smoke, the soft edge at walls: shared, fx/sunLit.js; fire's added light isn't lit)
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
       transparent: true, depthWrite: false, fog: true,
