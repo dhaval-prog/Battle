@@ -5,7 +5,7 @@ import { Forest } from '../src/forest.js';
 import { MapCollision } from '../src/map.js';
 import { packMap } from '../../src/net/mapdata.js';
 import { GUN, POSTURE } from '../../src/net/protocol.js';
-import { FOREST_RULES, forestBlast } from '../../src/world/forestRules.js';
+import { FOREST_RULES, forestBlast, shotDamage } from '../../src/world/forestRules.js';
 
 // A made-up map: one tree's trunk, a square post 0.8 m wide and 4 m high at (0, -10). Its 8 triangles are all the
 // map's, so they're 0..7 in the file.
@@ -100,4 +100,70 @@ test('forest: the TV unit\'s boards: one shot breaks a piece, a grenade only tho
   assert.equal(f.damage(i, GUN.tommy.damage)[1], 0);
   const p = planks[200].p, out = f.blast([p[0] - 1, p[1], p[2]]).filter(([j]) => table.items[j].k === 'plank'); // (a tree near it may be hurt too)
   assert.ok(out.length > 5 && out.length < planks.length / 3);
+});
+
+test('town: walls, barriers and buildings break; a wall piece comes down with the one under it; the fuel stop goes up', async () => {
+  const { readFileSync } = await import('node:fs');
+  const bytes = readFileSync(new URL('../map/collision.bin', import.meta.url));
+  const table = JSON.parse(readFileSync(new URL('../map/forest.json', import.meta.url), 'utf8'));
+  const map = new MapCollision(bytes), forest = new Forest(table, map);
+  const kinds = (k) => forest.items.map((it, i) => [it, i]).filter(([it]) => it.kind === k);
+  for (const k of ['wall', 'barrier', 'house', 'station']) assert.ok(kinds(k).length, k);
+  for (const [it] of [...kinds('wall'), ...kinds('barrier'), ...kinds('house')]) assert.ok(it.tris.length && it.foot && it.hp === FOREST_RULES.town[it.kind]);
+  // A bullet does a part of its damage to them (the room scales it: shotDamage).
+  const [bar, bi] = kinds('barrier')[0];
+  assert.deepEqual(forest.damage(bi, shotDamage(bar, GUN.tommy.damage)), [bi, Math.round((bar.max - shotDamage(bar, GUN.tommy.damage)) * 10) / 10]);
+  // A stacked wall piece falls with the one under it.
+  const [top, ti] = forest.items.map((it, i) => [it, i]).find(([it]) => it.on >= 0);
+  const d = forest.damage(top.on, 1e4);
+  assert.ok(Array.isArray(d[0]) && d.some(([j, hp]) => j === ti && hp === 0));
+  // A grenade beside a house hurts it; next to the fuel stop, the room blows it up: the blast hurts the one near it.
+  const [st, si] = kinds('station')[0];
+  let t = 1000;
+  const r = new Room({ now: () => t, random: () => 0, map, forest });
+  const { player: a } = r.join('A'), { player: b } = r.join('B');
+  put(r, a.id, st.pos.x + st.foot[0] + 20, st.pos.z); put(r, b.id, st.pos.x + st.foot[0] + 3, st.pos.z);
+  r.players.get(a.id).grenades = 9;
+  st.hp = 10;
+  const out = r.receive(a.id, { t: 'boom', at: [st.pos.x + st.foot[0] + 0.5, 0.3, st.pos.z] });
+  assert.ok(trees(out).some((m) => m.d.some(([j, hp]) => j === si && hp === 0)));
+  assert.equal(out.all.filter((m) => m.t === 'boom').length, 2); // (the grenade, then the fuel stop)
+  assert.ok(r.players.get(b.id).hp < 100);
+});
+
+// A house: a wall 6 m wide, 3 m high and 0.3 m thick across z = -5 (its faces cut in two triangles each: 12).
+function house() {
+  const quad = (a, b, c, d) => [...a, ...b, ...c, ...a, ...c, ...d];
+  const x0 = -3, x1 = 3, z0 = -5.15, z1 = -4.85, h = 3;
+  const pos = [
+    ...quad([x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1]), ...quad([x0, 0, z0], [x1, 0, z0], [x1, h, z0], [x0, h, z0]),
+    ...quad([x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0]), ...quad([x1, 0, z0], [x1, 0, z1], [x1, h, z1], [x1, h, z0]),
+    ...quad([x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1]), ...quad([x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]),
+  ];
+  const map = new MapCollision(packMap({ pos, see: new Array(12).fill(0) }));
+  const table = { hash: map.hash, items: [{ k: 'house', hp: 1e6, p: [0, 0, -5], r: 3, h: 3, t: [...Array(12).keys()], f: [3, 0.15, 0] }] };
+  let t = 1000;
+  const r = new Room({ now: () => t, random: () => 0, map, forest: new Forest(table, map) });
+  return { r, map };
+}
+
+test('a grenade against a house wall blows a hole through it, there to walk and shoot through; whole again next match', () => {
+  const { r, map } = house(), { player: a } = r.join('A');
+  r.join('B');
+  put(r, a.id, 0, 0);
+  const through = () => map.clear([0, 0.9, -3], [0, 0.9, -7], 'shot');
+  assert.ok(!through());
+  r.receive(a.id, { t: 'boom', at: [0, 0.1, -4.4] }); // (on the ground, 0.45 m in front of it)
+  assert.ok(through(), 'the hole: a shot goes through');
+  assert.ok(!map.clear([2.7, 0.9, -3], [2.7, 0.9, -7], 'shot'), 'the wall beside it still stands');
+  assert.ok(!map.clear([0, 2.8, -3], [0, 2.8, -7], 'shot'), 'and over it');
+  const hole = r.forest.items[0].tris.length;
+  assert.ok(hole > 12, 'the pieces round the hole are the house');
+  // Far from the wall: no hole.
+  r.receive(a.id, { t: 'boom', at: [2, 0.1, -1] });
+  assert.equal(r.forest.items[0].tris.length, hole);
+  // A new match: whole again.
+  r.match = null; r._start(a, { all: [], reply: [] });
+  assert.ok(!through());
+  assert.equal(r.forest.items[0].tris.length, 12);
 });

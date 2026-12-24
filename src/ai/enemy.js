@@ -63,6 +63,9 @@ const COVER = {
 const BAG = { heal: 2, healHp: 42, reach: 1.5, box: 32, resupply: 20 }; // s an injection takes, hp it gives back; m to a box to loot it, m it looks for a box after landing / for more
 const PATH = { every: [2.5, 3.5], moved: 3, reach: 0.7 }; // s between new paths, m the goal moves before one, m at a point
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// Melee (player/melee.js): someone within `near` m, in front of it (within `cone` rad): it strikes, then not again
+// for `cool` s (give or take); o.onMeleeHit(enemy, strike) lands it.
+const BOT_MELEE = { near: 1.45, cone: 1.2, cool: 1.3 };
 const rand = (a, b) => a + Math.random() * (b - a);
 const _e = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _m = new THREE.Vector3();
 
@@ -93,6 +96,7 @@ export class Enemy {
     this.bag = { grenades: 0, bandages: 0 }; // what it has picked up (from loot boxes)
     this.armed = true; // (false from boarding the plane until it has picked up a gun)
     this.tac = null; // its part in its squad's plan (ai/tactics.js), or null (on its own)
+    this.ctl.onMeleeHit = (M) => this.o.onMeleeHit?.(this, M);
     this.ctl.onHealDone = () => { this.bag.bandages = Math.max(0, this.bag.bandages - 1); this.hp = Math.min(ENEMY_HP, this.hp + BAG.healHp); };
     // Its grenade throw: the controller's toss (as yours), the grenade into the right hand, let go at the top.
     this.ctl.onGrenadeStart = () => { this.c.handsBusy = true; if (!this.c.rifleGone) { this.c.drawNow?.(); this.c.rifleTo('left'); } };
@@ -151,6 +155,7 @@ export class Enemy {
     this.duckT = 0; // s ducked after a hit while peeking
     this.coverAgain = 0; // s before it looks for cover again
     this.hitT = 0; // s since it was last hit
+    this.staggerT = 0; this.meleeT = 0; // s left staggered by a strike (no moving or shooting); before its own next strike
     this.hitBy = null; this.following = false;
     this.armed = true;
     this.bag.grenades = 0; this.bag.bandages = 0;
@@ -207,7 +212,7 @@ export class Enemy {
     // (Not inside the furniture: o.free(x, z), if given; another way round if it is.)
     const p = this.c.root.position, at = () => {
       const a = this.ctl.facing + rand(-0.8, 0.8) + (k > 8 ? rand(-Math.PI, Math.PI) : 0), d = rand(5, 9);
-      return [THREE.MathUtils.clamp(p.x + Math.sin(a) * d, -this.o.bounds, this.o.bounds), THREE.MathUtils.clamp(p.z + Math.cos(a) * d, -this.o.bounds, this.o.bounds)];
+      const b = this.ctl.box; return [THREE.MathUtils.clamp(p.x + Math.sin(a) * d, b.x0, b.x1), THREE.MathUtils.clamp(p.z + Math.cos(a) * d, b.z0, b.z1)];
     };
     let k = 0, [x, z] = at();
     while (this.o.free && !this.o.free(x, z) && ++k < 30) [x, z] = at();
@@ -290,7 +295,7 @@ export class Enemy {
   // player: { pos (feet), alive, crouched, prone, moving }; active: false outside play (it stands still).
   update(dt, player, active) {
     const ctl = this.ctl, inp = ctl.input, p = this.c.root.position;
-    Object.assign(inp, { moveX: 0, moveY: 0, aim: false, fire: false, walk: false, jump: false });
+    Object.assign(inp, { moveX: 0, moveY: 0, aim: false, fire: false, sprint: false, walk: false, jump: false });
     if (ctl.dead) {
       this.deadT += dt;
       if (this.deadT > RESPAWN && active && !this.noRespawn) { if (this.o.respawn) this.o.respawn(this); else this.spawn(); } // (main.js: in by the plane)
@@ -311,7 +316,19 @@ export class Enemy {
       else this._runTo(dt, l.x, l.z, 1);
     } else if (active && player.alive) { if (this.loot && this.armed) this.loot = null; this._think(dt, player); }
     // (done with cover, or off somewhere else: away from the wall, with the clip for it unless it's in a hurry)
-    if (ctl.cover && !(this.cover && this.inCover) && !this.dead) ctl.leaveCover(!this.cover);
+    if (ctl.cover && !(this.cover && this.inCover) && !this.dead) ctl.leaveCover(!this.cover && !ctl.input.sprint);
+    // Struck: staggered (BOT_MELEE). Right on top of whoever it's after: a strike of its own.
+    this.meleeT -= dt;
+    if (this.staggerT > 0) { this.staggerT -= dt; this.yaw = ctl.facing; Object.assign(inp, { moveX: 0, moveY: 0, fire: false, sprint: false, jump: false }); } // (reeling: not turning either)
+    else if (active && !ctl.dead && !ctl.sky && player?.alive && player.pos && this.meleeT <= 0 && !ctl.melee) {
+      const dx = player.pos.x - p.x, dz = player.pos.z - p.z, d = Math.hypot(dx, dz), face = Math.atan2(dx, dz);
+      if (d < BOT_MELEE.near && d > 0.05 && Math.abs(player.pos.y - p.y) < 1.2 && Math.abs(wrap(face - ctl.facing)) < BOT_MELEE.cone
+        && ctl.startMelee({ kind: this.armed ? 'butt' : 'punch', fin: false, lx: dx / d, lz: dz / d, dist: Math.max(0, d - 1.05), face, target: player })) {
+        this.meleeT = BOT_MELEE.cool * (0.8 + Math.random() * 0.6);
+        inp.fire = false;
+        this.o.onMeleeStart?.(this);
+      }
+    }
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {
       ctl.shotFired = false;
@@ -347,6 +364,7 @@ export class Enemy {
     this.c.aimDir = null;
     this._crouch(false);
     this._goTo(dt, g.x, p.y, g.z, gd);
+    this.ctl.input.sprint = out && gd > 6;
     return true;
   }
 
@@ -606,8 +624,9 @@ export class Enemy {
     if (this.alerted > 0 && !this._los) { this.yaw = Math.atan2(gx, gz); inp.aim = true; return; }
     if (gd < 2) { this.yaw = Math.atan2(this.lastSeen.x - p.x, this.lastSeen.z - p.z); return; } // there, and they're not: look round
     this._goTo(dt, this.goal.x, this.goal.y, this.goal.z, gd);
+    if (stance === 'push' && gd > 18 && role !== 'support') inp.sprint = true; // (ahead: it hurries)
     // (near where the enemy was, not pushing: it walks, quieter and steadier, ready for them)
-    if (!this.following && this.lostT > 1.5 && Math.hypot(this.lastSeen.x - p.x, this.lastSeen.z - p.z) < 16 && stance !== 'push') inp.walk = true;
+    else if (!this.following && this.lostT > 1.5 && Math.hypot(this.lastSeen.x - p.x, this.lastSeen.z - p.z) < 16 && stance !== 'push') inp.walk = true;
   }
 
   // Aim at tgt and fire short bursts with pauses (once it has had you in sight a moment).

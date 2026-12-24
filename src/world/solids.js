@@ -1,6 +1,7 @@
 // Solid map pieces (houses): their triangles, kept in a grid on the ground, so the player
 // can't walk through walls, stands on floors and stairs, and shots and the camera stop at them.
 import * as THREE from 'three';
+import { outside as outsidePrism } from './wallHole.js';
 
 const CELL = 2; // grid cell, metres
 const STEP = 0.68; // anything lower than this under the feet is stepped up onto (a step of the stairs in the sofa, 0.63 m in the room as it is now; not the 0.7 m concrete base)
@@ -20,6 +21,7 @@ export class Solids {
     this.pos = []; // 9 floats per triangle
     this.kind = []; // 0 wall, 1 floor (faces up or down)
     this.furn = []; // 1: the furniture's (userData.furniture): the camera sees through it ('camwall'; main.js fades it)
+    this.metal = []; // 1: metal (its material's metalness 0.2 or more, or userData.metal): a bullet sparks and pings off it
     this.see = []; // 0 solid, 1 see-through grille (bullets and the view pass), 2 + n glass pane n
     this.panes = []; // { mesh, broken, box } glass that breaks
     this.top = []; // highest point of each triangle
@@ -49,12 +51,13 @@ export class Solids {
       const g = m.geometry, P = g.attributes.position, I = g.index;
       const n = I ? I.count : P.count;
       const first = this.kind.length;
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material, metal = m.userData.metal || (mat?.metalness ?? 0) >= 0.2 ? 1 : 0;
       for (let i = 0; i < n; i += 3) {
         const ia = I ? I.getX(i) : i, ib = I ? I.getX(i + 1) : i + 1, ic = I ? I.getX(i + 2) : i + 2;
         _a.fromBufferAttribute(P, ia).applyMatrix4(m.matrixWorld);
         _b.fromBufferAttribute(P, ib).applyMatrix4(m.matrixWorld);
         _c.fromBufferAttribute(P, ic).applyMatrix4(m.matrixWorld);
-        this._addTri(_a, _b, _c, see, m.userData.furniture ? 1 : 0);
+        this._addTri(_a, _b, _c, see, m.userData.furniture ? 1 : 0, metal);
       }
       this.ranges.set(m, [first, this.kind.length]);
       if (m.userData.camThrough) this.camThrough.push([first, this.kind.length]);
@@ -74,7 +77,7 @@ export class Solids {
     this._stamp = new Uint32Array(this.kind.length);
   }
 
-  _addTri(a, b, c, see, furn = 0) {
+  _addTri(a, b, c, see, furn = 0, metal = 0) {
     _e1.subVectors(b, a); _e2.subVectors(c, a); _h.crossVectors(_e1, _e2);
     const area = _h.length();
     if (area < 1e-6) return;
@@ -83,6 +86,7 @@ export class Solids {
     this.kind.push(Math.abs(_h.y / area) > 0.6 ? 1 : 0);
     this.see.push(see);
     this.furn.push(furn);
+    this.metal.push(metal);
     this.top.push(Math.max(a.y, b.y, c.y));
     this.bot.push(Math.min(a.y, b.y, c.y));
     this.box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
@@ -362,6 +366,32 @@ export class Solids {
   // Is face id one of `range`'s (or what a dent made of them)?
   inRange(id, range) { return (range && id >= range[0] && id < range[1]) || !!this.dented?.has(id); }
 
+  // A hole through a wall (world/wallHole.js): the faces pick(id) says are its walls, round c within r, cut round
+  // the prism `planes` ([nx, ny, nz, d] each; inside: n.p < d for all), their parts outside it put back as new
+  // faces (what each is made of kept). Returns the new faces' ids. Put back by uncarve().
+  punch(planes, c, r, pick) {
+    const near = [];
+    this._near(c.x, c.z, r + 1.5, (id) => { if (this.bot[id] < c.y + r + 0.2 && this.top[id] > c.y - r - 0.2 && !this._hidden?.has(id) && pick(id)) near.push(id); });
+    const base = this.kind.length, cut = [], added = [], P = this.pos;
+    this.carved ??= { base, removed: [], holes: [] };
+    for (const id of near) {
+      const o = id * 9, tri = [[P[o], P[o + 1], P[o + 2]], [P[o + 3], P[o + 4], P[o + 5]], [P[o + 6], P[o + 7], P[o + 8]]];
+      if (planes.some((Q) => tri.every((q) => q[0] * Q[0] + q[1] * Q[1] + q[2] * Q[2] > Q[3]))) continue; // (wholly outside one side)
+      cut.push(id);
+      for (const poly of outsidePrism(tri, planes)) for (let k = 1; k < poly.length - 1; k++) {
+        const n0 = this.kind.length;
+        _a.fromArray(poly[0]); _b.fromArray(poly[k]); _c.fromArray(poly[k + 1]);
+        this._addTri(_a, _b, _c, this.see[id], this.furn[id], this.metal[id]);
+        if (this.kind.length > n0) added.push(n0);
+      }
+    }
+    if (!cut.length) return added;
+    for (const id of cut) this._unlist(id);
+    this.carved.removed.push(...cut);
+    this._stamp = new Uint32Array(this.kind.length);
+    return added;
+  }
+
   // Faces [a, b) out of the grid (a tree felled, a rock broken: world/forestBreak.js); they stop nothing.
   // Put back by unhide().
   hide(a, b) {
@@ -387,6 +417,7 @@ export class Solids {
       if (keep.length !== list.length) { if (keep.length) this.cells.set(key2, keep); else this.cells.delete(key2); }
     }
     for (const id of new Set(k.removed)) if (id < k.base) this._relist(id);
+    if (this._hidden) for (const id of [...this._hidden]) if (id >= k.base) this._hidden.delete(id); // (faces a hole made, gone)
     for (const a of [this.kind, this.see, this.furn, this.top, this.bot]) a.length = k.base;
     this.pos.length = k.base * 9;
     this._stamp = new Uint32Array(this.kind.length);
@@ -404,6 +435,7 @@ export class Solids {
     this._cellsOf(id, (k) => { const l = this.cells.get(k); if (!l) return; const i = l.indexOf(id); if (i >= 0) l.splice(i, 1); if (!l.length) this.cells.delete(k); });
   }
   _relist(id) {
+    if (id >= this.kind.length) return; // (a face a hole made, gone with uncarve)
     this._cellsOf(id, (k) => { const l = this.cells.get(k) || this.cells.set(k, []).get(k); if (!l.includes(id)) l.push(id); });
   }
 

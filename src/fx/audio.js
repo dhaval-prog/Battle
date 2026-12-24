@@ -6,7 +6,7 @@
 const SOUND_SPEED = 343;
 
 let ctx = null;
-let master = null, reverbIn = null, echoIn = null;
+let master = null, reverbIn = null, echoIn = null, deafLp = null, deafGain = null, rawOut = null;
 const buffers = {};
 
 // Browsers only allow sound after a tap/click: call this from an input handler.
@@ -34,7 +34,16 @@ function buildGraph() {
   comp.release.value = 0.15;
   master = ctx.createGain();
   master.gain.value = 0.9;
-  master.connect(comp).connect(ctx.destination);
+  // Deafened by a blast close by (deafen()): everything but the ringing goes through a low-pass that closes
+  // down and opens up again, and a little quieter.
+  deafLp = ctx.createBiquadFilter();
+  deafLp.type = 'lowpass';
+  deafLp.frequency.value = 20000;
+  deafGain = ctx.createGain();
+  master.connect(deafLp).connect(deafGain).connect(comp).connect(ctx.destination);
+  rawOut = ctx.createGain(); // (the ringing in the ears: past the muffle)
+  rawOut.gain.value = 0.9;
+  rawOut.connect(comp);
 
   // The room's reverb.
   const conv = ctx.createConvolver();
@@ -64,12 +73,40 @@ function buildGraph() {
   buffers.gun = [0, 1, 2, 3].map((i) => make(0.4, (d, sr) => tommyShot(d, sr, i))); // (the Tommy gun's, the soldiers' too)
   buffers.pistol = [0, 1, 2].map((i) => make(0.35, (d, sr) => pistolShot(d, sr, i)));
   buffers.boom = make(4, explosion);
+  // A grenade close by: a sharp crack with a thump you feel; far off: a low rolling rumble (fx/explosion.js);
+  // after it, bits of what it threw up pattering down. Ears ringing after a blast close by (deafen).
+  buffers.boomNear = [0, 1].map((i) => make(1.2, (d, sr) => blastCrack(d, sr, i)));
+  buffers.boomFar = [0, 1].map((i) => make(3.5, (d, sr) => blastRumble(d, sr, i)));
+  buffers.debris = [0, 1, 2].map((i) => make(2.2, (d, sr) => debrisPatter(d, sr, i)));
+  buffers.ring = make(4, earRing);
+  // Grenade handling: the pin pulled, the throw's whoosh, a smoke canister bouncing.
+  buffers.pinPull = make(0.35, (d, sr) => { metal(d, sr, [[0, 0.5, 3600], [0.09, 0.9, 2700], [0.11, 0.5, 4800]], 0, 0.02); hiss(d, sr, 0.02, 0.07, 0.15, 3000); });
+  buffers.whoosh = [0, 1].map((i) => make(0.5, (d, sr) => whoosh(d, sr, i)));
+  // Melee (player/melee.js): a fast swish of the swing; a punch landing (a deep smack and the cloth); the stock of
+  // the gun landing (a hard woody thunk); a finishing crack; a knock on wood, a thump into something soft.
+  buffers.swish = [0, 1, 2].map((i) => make(0.28, (d, sr) => swish(d, sr, i)));
+  buffers.punchHit = [0, 1, 2].map((i) => make(0.35, (d, sr) => smack(d, sr, i, false)));
+  buffers.buttHit = [0, 1, 2].map((i) => make(0.4, (d, sr) => smack(d, sr, i, true)));
+  buffers.boneCrack = [0, 1].map((i) => make(0.3, (d, sr) => boneCrack(d, sr, i)));
+  buffers.knockWood = [0, 1].map((i) => make(0.3, (d, sr) => knock(d, sr, i)));
+  buffers.nadeBounce = [0, 1, 2].map((i) => make(0.35, (d, sr) => metal(d, sr, [[0, 1, 900 + i * 170], [0.008, 0.5, 2100 + i * 200]], 120 + i * 15, 0.06)));
   buffers.tink = [0, 1, 2, 3, 4].map((i) => make(0.25, (d, sr) => tink(d, sr, i)));
   buffers.hit = [0, 1, 2].map(() => make(0.15, impact));
   // A bullet into each of the room's surfaces (fx/impacts.js kinds).
   for (const kind of ['floor', 'wall', 'wood', 'fabric']) buffers['hit_' + kind] = [0, 1, 2].map((i) => make(kind === 'floor' ? 0.6 : 0.3, (d, sr) => hitOn(d, sr, kind, i)));
   buffers.click = make(0.12, aimClick);
   buffers.mark = make(0.09, hitTick);
+  // A shot landing (main.js hitMark): a meaty body thud, a bright ping for a head shot, a heavy crunch with a bass
+  // thump for a kill; a bullet into metal (the containers, lamps, the tank): a ricochet ping.
+  buffers.hitBody = [0, 1, 2].map((i) => make(0.18, (d, sr) => bodyThud(d, sr, i)));
+  buffers.hitHead = [0, 1].map((i) => make(0.45, (d, sr) => headPing(d, sr, i)));
+  buffers.killHit = [0, 1].map((i) => make(0.6, (d, sr) => killCrunch(d, sr, i)));
+  buffers.hit_metal = [0, 1, 2].map((i) => make(0.5, (d, sr) => metalPing(d, sr, i)));
+  // A bullet going past close by: its supersonic crack and the whiz of it (near misses).
+  buffers.whiz = [0, 1, 2].map((i) => make(0.35, (d, sr) => whiz(d, sr, i)));
+  // The trigger on an empty gun (dry fire), and the action's click on the last rounds of a magazine.
+  buffers.dryFire = make(0.12, (d, sr) => metal(d, sr, [[0, 0.9, 3400], [0.018, 0.5, 2100]], 0, 0.012));
+  buffers.lowAmmo = make(0.08, (d, sr) => metal(d, sr, [[0, 0.7, 4200]], 0, 0.01));
   buffers.rackBack = make(0.16, (d, sr) => rack(d, sr, 0));
   buffers.rackFwd = make(0.14, (d, sr) => rack(d, sr, 1));
   // Reloads (weapons/gunAnim.js): the Thompson's drum out, in, and dropped; the pistol's slide and cells; the
@@ -127,13 +164,6 @@ function buildGraph() {
   buffers.creak = [0, 1, 2].map((i) => make(0.7, (d, sr) => iceCreak(d, sr, i)));
   buffers.iceBreak = [0, 1].map((i) => make(0.8, (d, sr) => iceShatter(d, sr, i)));
   buffers.trolley = make(0.3, (d, sr) => metal(d, sr, [[0, 1, 1700], [0.03, 0.6, 2600], [0.08, 0.4, 0, 0.08]], 120));
-  // The grappling rope: the throw's swish (the rope paying out through the air), the hook biting into the ring
-  // (a hard clank and the rope snapping taut), and the rope creaking under the weight through the bottom of a swing.
-  buffers.ropeThrow = make(0.45, (d, sr) => { hiss(d, sr, 0, 0.18, 0.55, 2600); hiss(d, sr, 0.08, 0.32, 0.35, 1400); });
-  buffers.ropeBite = make(0.4, (d, sr) => { metal(d, sr, [[0, 1, 2100], [0.012, 0.7, 3300], [0.05, 0.5, 0, 0.06]], 160); hiss(d, sr, 0.01, 0.12, 0.25, 700); });
-  // (the air rushing past through the bottom of a fast swing: a swell of low wind)
-  buffers.ropeWhoosh = make(0.7, (d, sr) => { hiss(d, sr, 0, 0.65, 0.5, 900); hiss(d, sr, 0.1, 0.45, 0.25, 2200); for (let i = 0; i < d.length; i++) d[i] *= Math.sin(Math.PI * Math.min(1, i / sr / 0.7)); });
-  buffers.ropeCreak = make(0.5, (d, sr) => { for (let i = 0; i < d.length; i++) { const u = i / sr; d[i] += Math.sin(2 * Math.PI * (140 + 40 * Math.sin(u * 23)) * u) * 0.18 * Math.sin(Math.PI * Math.min(1, u / 0.5)) * (0.6 + 0.4 * Math.sin(u * 180)); } });
   // A med inject going in: the spring's click, then the medicine hissing in.
   buffers.inject = make(0.6, inject);
   // Trees that are shot or blown down (world/forestBreak.js): the trunk splitting at the foot with a groan, the
@@ -141,13 +171,15 @@ function buildGraph() {
   buffers.treeCrack = [0, 1, 2].map((i) => make(1.3, (d, sr) => treeCrack(d, sr, i)));
   buffers.treeFall = [0, 1].map((i) => make(2.6, (d, sr) => treeFall(d, sr, i)));
   buffers.rockBreak = [0, 1].map((i) => make(1, (d, sr) => rockBreak(d, sr, i)));
+  buffers.collapse = [0, 1].map((i) => make(4, (d, sr) => collapse(d, sr, i)));
 }
 
 // ---- playback ------------------------------------------------------------------------------
 // opts: volume, rate, pos (world) + camera for pan/distance, wet (reverb), echo
 export const soundLog = { on: false, names: [] }; // (for tests: which sounds were asked for)
 // muffle: a cutoff (Hz) for the sound's high end (in a hollow in the furniture: dull).
-export function play(name, { volume = 1, rate = 1, pos = null, camera = null, wet = 0.35, echo = 0.3, muffle = 0 } = {}) {
+// raw: straight out, past the deafened muffle (the ringing in your own ears). delay: s before it starts.
+export function play(name, { volume = 1, rate = 1, pos = null, camera = null, wet = 0.35, echo = 0.3, muffle = 0, raw = false, delay = 0 } = {}) {
   if (soundLog.on) soundLog.names.push(name);
   if (!ctx || ctx.state !== 'running') return;
   let buf = buffers[name];
@@ -161,7 +193,7 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
     pan = dist > 0.5 ? Math.max(-1, Math.min(1, (dx * e[0] + dy * e[1] + dz * e[2]) / dist)) * 0.75 : 0;
   }
   const att = 1 / (1 + dist * 0.06); // further = quieter
-  const t0 = ctx.currentTime + dist / SOUND_SPEED;
+  const t0 = ctx.currentTime + dist / SOUND_SPEED + delay;
   const src = ctx.createBufferSource();
   src.buffer = buf;
   src.playbackRate.value = rate;
@@ -177,6 +209,7 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
     p.pan.value = pan;
     node = node.connect(p);
   }
+  if (raw) { node.connect(rawOut); src.start(t0); return; }
   node.connect(master);
   const send = ctx.createGain();
   send.gain.value = Math.min(1, wet + dist * 0.01);
@@ -185,6 +218,112 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
   es.gain.value = echo * Math.min(1.5, 0.6 + dist * 0.02);
   node.connect(es).connect(echoIn);
   src.start(t0);
+}
+
+// Deafened by a blast (k 0..1 how close): the world's sound dulls to a thud and comes back over secs s.
+export function deafen(k, secs = 2.5) {
+  if (!ctx || !deafLp) return;
+  const t = ctx.currentTime, f = deafLp.frequency, g = deafGain.gain;
+  const low = 20000 * Math.pow(350 / 20000, Math.min(1, k)); // (k 1: 350 Hz)
+  f.cancelScheduledValues(t); g.cancelScheduledValues(t);
+  f.setValueAtTime(Math.min(f.value, low), t);
+  f.setTargetAtTime(low, t, 0.01);
+  f.setTargetAtTime(20000, t + secs * 0.35, secs * 0.3);
+  g.setValueAtTime(g.value, t);
+  g.setTargetAtTime(1 - 0.45 * k, t, 0.01);
+  g.setTargetAtTime(1, t + secs * 0.35, secs * 0.3);
+}
+
+// A blast close by: a hard crack, a deep thump falling in pitch, and roar.
+function blastCrack(d, sr, v) {
+  let lp = 0, lp2 = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, f = 55 * Math.exp(-t * 2.5) + 28 + v * 4;
+    lp += (noise() - lp) * 0.12; lp2 += (lp - lp2) * 0.05;
+    d[i] = noise() * Math.exp(-t / 0.006) * 1.3 + Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.28) * 1.1 + lp * Math.exp(-t / 0.18) * 1.4 + lp2 * Math.exp(-t / 0.5) * 2.5;
+  }
+}
+// Far off: no crack, a low rolling rumble that swells and rolls on.
+function blastRumble(d, sr, v) {
+  let lp = 0, lp2 = 0, seed = 3 + v * 17;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const rolls = Array.from({ length: 5 }, (_, k) => [0.05 + k * 0.35 + rnd() * 0.25, 0.5 + rnd() * 0.5]);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.03; lp2 += (lp - lp2) * 0.03;
+    let env = Math.min(1, t / 0.06) * Math.exp(-t / 0.9);
+    for (const [at, a] of rolls) if (t > at) env += a * 0.4 * Math.exp(-(t - at) / 0.4) * Math.min(1, (t - at) / 0.05);
+    d[i] = lp2 * env * 9 + Math.sin(2 * Math.PI * 34 * t) * Math.exp(-t / 0.6) * 0.5;
+  }
+}
+// Bits coming down after a blast: a shower of small ticks and taps, thinning out.
+function debrisPatter(d, sr, v) {
+  let seed = 31 + v * 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let k = 0; k < 46; k++) {
+    const at = Math.pow(rnd(), 1.7) * 1.9, a = (0.25 + rnd() * 0.75) * (1 - at / 2.2), f = 900 + rnd() * 3500, len = 0.01 + rnd() * 0.03;
+    const i0 = Math.floor(at * sr);
+    for (let i = i0; i < Math.min(d.length, i0 + len * sr * 4); i++) {
+      const t = (i - i0) / sr;
+      d[i] += (Math.sin(2 * Math.PI * f * t) * 0.5 + noise() * 0.6) * Math.exp(-t / len) * a * 0.5;
+    }
+  }
+}
+// The ringing in your ears: a high tone and its beat, fading slowly.
+function earRing(d, sr) {
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    d[i] = (Math.sin(2 * Math.PI * 3950 * t) * 0.7 + Math.sin(2 * Math.PI * 4010 * t) * 0.3) * Math.min(1, t / 0.08) * Math.exp(-t / 1.4) * 0.35;
+  }
+}
+// A throw: air rushing past, rising and falling.
+function whoosh(d, sr, v) {
+  let a = 0, b = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, env = Math.sin(Math.PI * Math.min(1, t / 0.42)) ** 2;
+    const k = 0.08 + 0.25 * env + v * 0.03;
+    a += (noise() - a) * k; b += (a - b) * k;
+    d[i] = (a - b) * env * 2.2;
+  }
+}
+
+// A melee swing: air torn past quickly, a sharp rise and a fast fall, brighter than a throw.
+function swish(d, sr, v) {
+  let a = 0, b = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, u = t / 0.2, env = u < 1 ? Math.sin(Math.PI * u ** 0.7) ** 2 : 0;
+    const k = 0.15 + 0.5 * env + v * 0.04;
+    a += (noise() - a) * k; b += (a - b) * k;
+    d[i] = (a - b) * env * 2.6;
+  }
+}
+// A strike landing on a body: a deep low thump with a fast fall in pitch (the weight), a slap of noise (skin and
+// cloth), and a little body (lp noise). The stock of a gun: harder and woodier, a knock in the middle.
+function smack(d, sr, v, wood) {
+  let lp = 0;
+  const f0 = (wood ? 120 : 95) + v * 9;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, f = f0 * (0.55 + 0.45 * Math.exp(-t * 40));
+    lp += (noise() - lp) * 0.18;
+    d[i] = Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.07) * 1.3 + noise() * Math.exp(-t / 0.012) * (wood ? 0.6 : 0.9) + lp * Math.exp(-t / 0.05) * 1.6
+      + (wood ? Math.sin(2 * Math.PI * (640 + v * 40) * t) * Math.exp(-t / 0.02) * 0.6 : 0);
+  }
+}
+// A finisher: a dry crack (sharp noise bursts close together) over a short low thud.
+function boneCrack(d, sr, v) {
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    let c = 0;
+    for (const at of [0, 0.011 + v * 0.003, 0.024]) if (t >= at) c += noise() * Math.exp(-(t - at) / 0.004);
+    d[i] = c * 0.9 + Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t / 0.08) * 0.8;
+  }
+}
+// A hard knock on wood: a hollow tone and its partial, gone quickly.
+function knock(d, sr, v) {
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, f = 210 + v * 35;
+    d[i] = (Math.sin(2 * Math.PI * f * t) + 0.5 * Math.sin(2 * Math.PI * f * 2.7 * t)) * Math.exp(-t / 0.045) + noise() * Math.exp(-t / 0.006) * 0.7;
+  }
 }
 
 function inject(d, sr) {
@@ -825,6 +964,61 @@ function aimClick(d, sr) {
 }
 
 // Hit marker: a short, bright tick.
+// A body hit: a short low punch with a wet slap on top.
+function bodyThud(d, sr, v) {
+  let lp = 0;
+  const f = 95 + v * 18;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.25;
+    d[i] = Math.sin(2 * Math.PI * f * t * (1 - t * 2)) * Math.exp(-t / 0.045) * 0.9 + lp * Math.exp(-t / 0.02) * 1.6 + noise() * Math.exp(-t / 0.002) * 0.3;
+  }
+}
+// A head shot: a bright metallic ping with a ring, over a small crack.
+function headPing(d, sr, v) {
+  const f = 1850 + v * 140;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    d[i] = (Math.sin(2 * Math.PI * f * t) + 0.45 * Math.sin(2 * Math.PI * f * 2.76 * t) + 0.25 * Math.sin(2 * Math.PI * f * 5.4 * t)) * Math.exp(-t / 0.11) * 0.55
+      + noise() * Math.exp(-t / 0.003) * 0.5;
+  }
+}
+// A kill: a crunch (grit bursts) over a deep thump falling in pitch.
+function killCrunch(d, sr, v) {
+  let lp = 0, seed = 7 + v * 13;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const bursts = Array.from({ length: 7 }, (_, k) => [k * 0.012 + rnd() * 0.01, 0.4 + rnd() * 0.6]);
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.35;
+    let g = 0;
+    for (const [at, a] of bursts) if (t >= at) g += a * Math.exp(-(t - at) / 0.006);
+    const f = 70 * Math.exp(-t * 3) + 38;
+    d[i] = Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.16) * 1.1 + lp * g * 0.9 + noise() * Math.exp(-t / 0.004) * 0.4;
+  }
+}
+// A bullet off metal: a hard tick, then a ringing ping sliding down a little (a ricochet), with a short scrape.
+function metalPing(d, sr, v) {
+  const f = 2300 + v * 450;
+  let ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, ff = f * (1 - 0.18 * Math.min(1, t / 0.25));
+    ph += 2 * Math.PI * ff / sr;
+    d[i] = (Math.sin(ph) + 0.4 * Math.sin(ph * 2.71) + 0.2 * Math.sin(ph * 4.1)) * Math.exp(-t / 0.13) * 0.45 + noise() * Math.exp(-t / 0.004) * 0.9;
+  }
+}
+// A near miss: a sharp crack (the bullet's shock wave), then a short whistling whiz sweeping down.
+function whiz(d, sr, v) {
+  let lp = 0, ph = 0;
+  const f0 = 2600 + v * 500;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, ff = f0 * Math.exp(-t * 5);
+    ph += 2 * Math.PI * ff / sr;
+    lp += (noise() - lp) * 0.4;
+    const env = Math.sin(Math.PI * Math.min(1, t / 0.3)) ** 2;
+    d[i] = noise() * Math.exp(-t / 0.0025) * 1.2 + (Math.sin(ph) * 0.25 + lp * 0.5) * env * 0.7;
+  }
+}
 function hitTick(d, sr) {
   for (let i = 0; i < d.length; i++) {
     const t = i / sr;
@@ -980,6 +1174,25 @@ function treeFall(d, sr, variant) {
     s += (bp - bp2) * Math.exp(-t / 0.9) * Math.min(1, t / 0.05) * 1.6;
     for (const c of snaps) { const u = t - c.at; if (u > 0 && u < 0.05) s += hp * Math.exp(-u / 0.006) * c.a; }
     d[i] = softClip(s, 1.5) * (t > 2.3 ? Math.max(0, 1 - (t - 2.3) / 0.3) : 1);
+  }
+}
+// A building coming down (world/townBreak.js): a crack, then a long deep rumble with masonry clattering and
+// thumping down through it, dying away.
+function collapse(d, sr, variant) {
+  const rnd = seeded(1201 + variant * 71), bits = [], thumps = [];
+  for (let k = 0; k < 70; k++) bits.push({ at: 0.15 + rnd() ** 1.2 * 3.2, a: 0.1 + rnd() * 0.35, f: 600 + rnd() * 2400 });
+  for (let k = 0; k < 9; k++) thumps.push({ at: 0.3 + rnd() * 2.6, a: 0.5 + rnd() * 0.6, f: 40 + rnd() * 30 });
+  let lp = 0, lp2 = 0, hp = 0, prev = 0, ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, n = rnd() * 2 - 1;
+    lp += (n - lp) * 0.03; lp2 += (n - lp2) * 0.003; hp = 0.7 * (hp + n - prev); prev = n;
+    ph += (2 * Math.PI * (55 + 120 * Math.exp(-t / 0.03))) / sr;
+    const env = Math.min(1, t / 0.25) * Math.exp(-Math.max(0, t - 1.6) / 0.9);
+    let s = Math.sin(ph) * Math.exp(-t / 0.15) * 1.4 + hp * Math.exp(-t / 0.04) * 1.2; // (the crack)
+    s += (lp2 * 9 + lp * 1.6) * env; // (the rumble)
+    for (const b of bits) { const u = t - b.at; if (u > 0 && u < 0.06) s += (hp * 0.6 + Math.sin(2 * Math.PI * b.f * u) * 0.4) * Math.exp(-u / 0.01) * b.a; }
+    for (const b of thumps) { const u = t - b.at; if (u > 0 && u < 0.4) s += Math.sin(2 * Math.PI * b.f * u) * Math.exp(-u / 0.12) * b.a; }
+    d[i] = softClip(s, 1.5) * (t > 3.7 ? Math.max(0, 1 - (t - 3.7) / 0.3) : 1);
   }
 }
 // A rock cracking apart: a hard knock, then stones clattering down.

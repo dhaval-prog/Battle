@@ -11,17 +11,10 @@ import { Character } from '../player/character.js';
 import { clipScale } from '../player/locomotion.js';
 import { POSTURE, bodyHit } from './protocol.js';
 import { createWearer } from '../world/gearDrops.js';
+import { NEW_GUNS } from '../world/newGuns.js';
 import { DROP } from '../world/skydrop.js';
 import { DODGE } from '../player/controller.js';
 import { ROLL_CLIP as ROLL_ANIM, LAND_ROLL, rollClipTime } from '../player/roll.js';
-import { GrappleRope, HookLauncher } from '../world/ropeSwing.js';
-import { ROPE_NET } from './grapple.js';
-
-// Their grappling rope (rp: net/grapple.js): drawn from their hand to where they threw it, their body hanging from
-// it the way their own game hangs it (Character._ropePose, from how they move); further than ROPE_FAR m away
-// it's worked out more roughly, past ROPE_HIDE not at all.
-const ROPE_FAR = 40, ROPE_HIDE = 90;
-const _rh = new THREE.Vector3(), _rh2 = new THREE.Vector3(), _rh3 = new THREE.Vector3();
 
 const ROLL_CLIP = /^roll_(stand|crouch|prone|land|mantle)_([fblr])$/; // a roll, sent as its kind and way (main.js updateOnline)
 const COVER_RUN_CLIP = /^cv([ls])_(.+)$/; // running low into cover (l) or the knee slide (s), before the clip (main.js updateOnline)
@@ -100,11 +93,11 @@ export class RemotePlayer {
         if (!this.alive) { this.alive = true; this.clip = null; this.c.stopRagdoll?.(); }
         // Empty hands (in the drop, or no gun picked up yet): the gun goes, the arms hang; back when they have one.
         // Which gun: the ones built in code show as themselves, any other as the Thompson.
-        const kind = ['sniper', 'shotgun'].includes(s.g) ? s.g : 'tommy';
+        const kind = [...NEW_GUNS, 'pistol'].includes(s.g) ? s.g : 'tommy';
         const want = s.g && this.c.rifle.userData.gun !== kind && this.c.gunObj(kind);
         if (want && this.c.backGun !== want && this.c.setRifleCarried(false) && this.c.setGunKind('hand', kind)) this.c.setRifleCarried(true);
         // The scope on their gun (o: 2, 4 or 8; 0 none), as it is on theirs; on the Thompson, in place of the red dot.
-        if ((this.c.rifle.userData.opticMag ?? 0) !== (s.o || 0) || this._o !== s.o) { this._o = s.o; this.c.wantSight = s.o ? '4x' : 'red'; this.c.fitOptic(s.o || 0); if (kind === 'tommy') this.c.setSight(s.o ? '4x' : 'red'); }
+        if ((this.c.rifle.userData.opticMag ?? 0) !== (s.o || 0) || this._o !== s.o) { this._o = s.o; this.c.wantSight = s.o ? '4x' : 'red'; this.c.fitOptic(s.o || 0); if (kind === 'smg') this.c.setSight(s.o ? '4x' : 'red'); }
         if (!s.g && this.c.rifleHand === 'right') this.c.holster(true);
         else if (s.g && this.c.rifleHand === 'holster') this.c.holster(false);
         // (running low into cover or sliding into it: the body's pose, Character.lowRunTarget / slideTarget; then the clip)
@@ -149,47 +142,7 @@ export class RemotePlayer {
       this.c.rollPose = R.t < len ? { kind: R.kind, dir: R.dir, u: R.t / len, clip: R.clip } : null;
       if (R.clip && R.t < len && this.c.actions[ROLL_ANIM.name]) this.c.actions[ROLL_ANIM.name].time = rollClipTime(R.kind, R.t / len);
     } else this.c.rollPose = null;
-    this._ropeUpdate(dt);
     this.c.update(dt);
-  }
-
-  // Their rope and their body on it (see ROPE_FAR).
-  _ropeUpdate(dt) {
-    const s = this.state, rp = this.alive && s ? s.rp : null, r = this.c.root.position;
-    if (!rp && !this.rope) return;
-    if (!this.rope) { if (!r || !this.c.root.parent) return; this.rope = new GrappleRope(this.c.root.parent); this.launcher = new HookLauncher(this.c.root.parent); }
-    const rope = this.rope, cam = this.viewFrom;
-    const far = cam ? cam.distanceTo(r) : 0;
-    rope.far = far > ROPE_FAR;
-    const held = rp && rp[0] === ROPE_NET.held;
-    // Their launcher in the right hand while the rope's out, pointing at where the hook is (aiming as it flies).
-    const L = this.launcher, show = (!!rp || rope.busy) && far <= ROPE_HIDE;
-    L.show(show);
-    this.c.ropeAim = rp && rp[0] === ROPE_NET.fly ? 1 : 0;
-    this.c.ropeLook = rp && rp[0] !== ROPE_NET.held ? (this._ropeTip ?? (this._ropeTip = new THREE.Vector3())).set(rp[1], rp[2], rp[3]) : null;
-    if (show) {
-      const rh = this.c.bones.RightHand ? this.c.bones.RightHand.getWorldPosition(_rh2) : _rh2.set(r.x, r.y + 1.5, r.z);
-      const to = rp ? _rh3.set(rp[1], rp[2], rp[3]) : rope.tip;
-      L.place(rh, _rh3.subVectors(to, rh).normalize(), !rope.busy, dt);
-      this.c.ropeGripL = L.gripL ?? null;
-    }
-    if (rp && rp[0] === ROPE_NET.fly && rope.state !== 'fly') L.fire();
-    const hand = held ? _rh.set(r.x, r.y + 2.05, r.z) : show ? L.muzzle(_rh) : this.c.bones.RightHand ? this.c.bones.RightHand.getWorldPosition(_rh) : _rh.set(r.x, r.y + 1.5, r.z);
-    rope.net(rp ? rp[0] : 0, rp ? [rp[1], rp[2], rp[3]] : null, !!rp && rp[4] > 0, hand);
-    if (far > ROPE_HIDE) { rope.tube.visible = false; rope.hook.visible = false; }
-    else if (rope.busy) { rope.tube.visible = true; rope.hook.visible = true; rope.update(dt, hand); }
-    // Hanging from it: their body along the rope, its legs and arms as the swing goes (their speed from how they
-    // move here).
-    const v = this._ropeV ?? (this._ropeV = new THREE.Vector3()), last = this._ropeAt ?? (this._ropeAt = r.clone());
-    if (dt > 0) v.lerp(_rh.subVectors(r, last).multiplyScalar(1 / dt), 1 - Math.exp(-8 * dt));
-    last.copy(r);
-    if (held) {
-      const cp = this._ropePoseObj ?? (this._ropePoseObj = { kind: 'rope', grip: new THREE.Vector3(), u: new THREE.Vector3(), w: 1, v: new THREE.Vector3(), a: null, pivot: new THREE.Vector3(), R: 0 });
-      cp.pivot.set(rp[1], rp[2], rp[3]); cp.grip.set(r.x, r.y + 2.05, r.z);
-      cp.u.subVectors(cp.grip, cp.pivot); cp.R = cp.u.length(); cp.u.normalize();
-      cp.v.copy(v);
-      this.c.climbPose = cp;
-    } else this.c.climbPose = null;
   }
 
   // Their plane: shown while they sit in it (over their seat, nose along f), gone once they jump.
@@ -216,7 +169,6 @@ export class RemotePlayer {
 
   dispose(scene) {
     this.gone = true;
-    this.rope?.dispose(); this.launcher?.dispose();
     scene.remove(this.c.root);
     if (this.plane) this.plane.removeFromParent();
     this.tag.material.map.dispose(); this.tag.material.dispose();

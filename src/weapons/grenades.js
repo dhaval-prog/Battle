@@ -205,7 +205,9 @@ export class Grenades {
       g.acc += dt;
       while (g.acc >= STEP) {
         g.acc -= STEP;
-        if (stepBody(g, STEP) && g.stuck) {
+        const sp = g.vel.length(), hit = stepBody(g, STEP);
+        if (hit && !g.sticky && sp > 1.2) this.onBounce?.(g.pos.clone(), sp); // (a canister bouncing: main.js clinks)
+        if (hit && g.stuck) {
           // Just stuck: face out of the surface, a wet slap; on someone if it hit them (stickTo: main.js).
           g.mesh.quaternion.setFromUnitVectors(_up, g.normal);
           this.onStick?.(g.pos.clone(), g.by);

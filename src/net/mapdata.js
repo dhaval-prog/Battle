@@ -56,15 +56,22 @@ export function packMap({ pos, see, furn = null, live, paths = [] }) {
 }
 
 // The triangles quantized, and their fixed order (order[k]: the k-th packed triangle's place in ids).
+// (A triangle the centimetres flatten to nothing is left out: the server's Solids would skip it as it loads, and
+// every triangle after it would then have another number there than the forest's table gives it.)
 function packed({ pos, see, furn = null, live }) {
-  const ids = live ?? Array.from({ length: see.length }, (_, i) => i);
-  const n = ids.length;
-  const Q = new Int16Array(n * 9), S = new Uint8Array(n);
-  for (let k = 0; k < n; k++) {
-    const id = ids[k];
-    for (let j = 0; j < 9; j++) Q[k * 9 + j] = q(pos[id * 9 + j]);
-    S[k] = (see[id] >= 2 ? 2 : see[id]) | ((furn?.[id] ?? 0) & 3) << 2;
+  const all = live ?? Array.from({ length: see.length }, (_, i) => i);
+  const Q0 = new Int16Array(all.length * 9), ids = [];
+  for (let k = 0, m = 0; k < all.length; k++) {
+    const id = all[k], o = m * 9;
+    for (let j = 0; j < 9; j++) Q0[o + j] = q(pos[id * 9 + j]);
+    const ux = (Q0[o + 3] - Q0[o]) / CM, uy = (Q0[o + 4] - Q0[o + 1]) / CM, uz = (Q0[o + 5] - Q0[o + 2]) / CM;
+    const vx = (Q0[o + 6] - Q0[o]) / CM, vy = (Q0[o + 7] - Q0[o + 1]) / CM, vz = (Q0[o + 8] - Q0[o + 2]) / CM;
+    if (Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) < 2e-6) continue; // (as Solids._addTri, with room for float32)
+    ids.push(id); m++;
   }
+  const n = ids.length;
+  const Q = Q0.subarray(0, n * 9), S = new Uint8Array(n);
+  for (let k = 0; k < n; k++) { const id = ids[k]; S[k] = (see[id] >= 2 ? 2 : see[id]) | ((furn?.[id] ?? 0) & 3) << 2; }
   const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
     for (let j = 0; j < 9; j++) { const d = Q[a * 9 + j] - Q[b * 9 + j]; if (d) return d; }
     return S[a] - S[b];

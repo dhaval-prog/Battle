@@ -125,7 +125,12 @@ if (mode === 'gun') {
 } else if (mode === 'hang') {
   // Catching a ledge: a "Hang and Push with Foot" (bones mixamorig<Bone>, in metres; put at raw/hang/hang_push.fbx),
   // its hips' moves kept (scaled to the soldier): public/models/hang.glb.
-  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/hang/hang_push.fbx', pick: { Hang_and_Push_with_Foot: 'hang_push' }, hips: 102.55, center: true, rest: true }] });
+  // Hanging on from the ledge (LEDGE), still: the project owner's "Grab Wall Midair Idle" (raw/hang/grab_wall.glb, a
+  // model with its clip; bones mixamorig<Bone>, in metres), looping: `hang_idle`.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [
+    { url: '/raw/hang/hang_push.fbx', pick: { Hang_and_Push_with_Foot: 'hang_push' }, hips: 102.55, center: true, rest: true },
+    { url: '/raw/hang/grab_wall.glb', pick: { Grab_Wall_Midair_Idle: 'hang_idle' }, hips: 102.55, center: true },
+  ] });
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/hang.glb', buf);
   console.log('wrote public/models/hang.glb', (buf.length / 1e6).toFixed(2), 'MB');
@@ -133,7 +138,9 @@ if (mode === 'gun') {
   // The mantle: a Mixamo "Sprint To Wall Climb" (put at raw/mantle/wall_climb.fbx: a sprint, a foot up the wall,
   // the hands onto a top 2.43 m up and over onto it), its hips' moves kept (the game moves the body along them,
   // fitted to the wall: character.js WALL_CLIMB): public/models/climb.glb.
-  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/mantle/wall_climb.fbx', pick: { 'mixamo.com': 'wall_climb' }, hips: 102.55, center: true }] });
+  // (Now the project owner's "Sprint To Wall Climb-2", raw/mantle/wall_climb2.fbx: the same climb made on a body
+  // with its hips at 1.0 m, not 1.03; scaled to the soldier it's the same path, so WALL_CLIMB's times hold.)
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [{ url: '/raw/mantle/wall_climb2.fbx', pick: { 'mixamo.com': 'wall_climb' }, hips: 102.55, center: true }] });
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/climb.glb', buf);
   console.log('wrote public/models/climb.glb', (buf.length / 1e6).toFixed(2), 'MB');
@@ -149,6 +156,26 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/zip.glb', buf);
   console.log('wrote public/models/zip.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'moves') {
+  // The project owner's Mixamo clips (raw/moves/, bones mixamorig1<Bone>, the hips 1.0 m up), the hips' moves kept
+  // (the game takes their way along the ground off): crouch-walking left and right (`walk_crouching_left` and
+  // `_right`, in place of the soldier's own), a jump while strafing left (`strafe_jump_left`; right: its mirror
+  // image), the shouldered strafes (`strafe_aim_left` and `_right`, in place of rifle2's), the pistol's strafes
+  // (`strafe_pistol_left`, `_right`) and going through a window (`window_vault`: the vault). public/models/moves.glb,
+  // swapped in by name (main.js).
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [
+    { url: '/raw/moves/crouch_strafe_left.fbx', pick: { 'mixamo.com': 'walk_crouching_left' }, hips: 102.55, center: true },
+    { url: '/raw/moves/crouch_strafe_right.fbx', pick: { 'mixamo.com': 'walk_crouching_right' }, hips: 102.55, center: true },
+    { url: '/raw/moves/strafe_left.fbx', pick: { 'mixamo.com': 'strafe_aim_left' }, hips: 102.55, center: true },
+    { url: '/raw/moves/pistol_strafe_left.fbx', pick: { 'mixamo.com': 'strafe_pistol_left' }, hips: 102.55, center: true },
+    { url: '/raw/moves/pistol_strafe_right.fbx', pick: { 'mixamo.com': 'strafe_pistol_right' }, hips: 102.55, center: true },
+    { url: '/raw/moves/window.fbx', pick: { 'mixamo.com': 'window_vault' }, hips: 102.55, center: true },
+    { url: '/raw/moves/strafe_jump_left.fbx', pick: { 'mixamo.com': 'strafe_jump_left' }, hips: 102.55, center: true },
+    { url: '/raw/moves/strafe_right.fbx', pick: { 'mixamo.com': 'strafe_aim_right' }, hips: 102.55, center: true },
+  ] });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/moves.glb', buf);
+  console.log('wrote public/models/moves.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'stairs') {
   // Running up stairs: a Mixamo "Running Up Stairs" (put at raw/stairs/run_up.fbx), its hips' moves kept (the game
   // takes the way forward off and the climb out of their height: character.js). Running down stairs plays

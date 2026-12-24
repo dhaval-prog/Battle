@@ -10,7 +10,7 @@ import { useDualQuatSkinning } from '../player/dqskin.js';
 import { makeInjector } from './injector.js';
 import { makeSmokeGrenade } from '../weapons/smokeGrenade.js';
 import { makeStickyGrenade } from '../weapons/grenades.js';
-import { makeNewGun, NEW_GUNS, makeScope, SCOPE_COLOUR, shotgunReady } from './newGuns.js';
+import { makeNewGun, NEW_GUNS, makeScope, SCOPE_COLOUR, fileGunsReady, makePistol } from './newGuns.js';
 
 export const GEAR = [
   // (helmets 1, 3, 4, 5, 7 and 9 of the release were taken out; the ids of the others stay as they were)
@@ -23,10 +23,11 @@ export const GEAR_BY_ID = Object.fromEntries(GEAR.map((g) => [g.id, g]));
 // anyone online who has one on, but none lie about).
 export const ON_GROUND = [];
 // The guns can lie on the ground too (the one in the hands is put down to make room for another).
-export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Slime Gun', size: 0.76 },
+export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', size: 0.8 }, pistol: { id: 'pistol', kind: 'gun', name: 'Pistol', size: 0.42 },
   // (built in code: world/newGuns.js)
   sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
-  shotgun: { id: 'shotgun', kind: 'gun', name: 'Pump Shotgun', size: 0.95 } }; // (built in code: world/newGuns.js)
+  shotgun: { id: 'shotgun', kind: 'gun', name: 'Pump Shotgun', size: 0.95 },
+  smg: { id: 'smg', kind: 'gun', name: 'SMG', size: 0.62 } }; // (built in code: world/newGuns.js)
 // Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
@@ -48,7 +49,8 @@ const SIZE = { helmet: 0.3, armor: 0.62 }; // m: the item's largest side, lying 
 const models = new Map();
 export function loadGear(loader, id) {
   if (!models.has(id) && SCOPE_ITEMS[id]) models.set(id, Promise.resolve(makeScope(SCOPE_ITEMS[id].mag)));
-  if (!models.has(id) && NEW_GUNS.includes(id)) models.set(id, id === 'shotgun' ? shotgunReady.then(() => makeNewGun(id)) : Promise.resolve(makeNewGun(id)));
+  if (!models.has(id) && NEW_GUNS.includes(id)) models.set(id, fileGunsReady().then(() => makeNewGun(id)));
+  if (!models.has(id) && id === 'pistol') models.set(id, fileGunsReady().then(() => makePistol() ?? new THREE.Group()));
   if (!models.has(id) && GUN_ITEMS[id]) models.set(id, loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene.getObjectByName(id) || g.scene));
   if (!models.has(id) && SUPPLY[id]?.model === 'smoke') models.set(id, Promise.resolve(makeSmokeGrenade()));
   if (!models.has(id) && SUPPLY[id]?.model === 'sticky') models.set(id, Promise.resolve(makeStickyGrenade()));
@@ -116,7 +118,7 @@ export function createWearer(character, charId) {
 // A gun on the ground glows in its rarity colour (a soft pool of light on the floor under it and a faint column
 // over it, pulsing) and, lying loose, turns slowly round, bobbing a little (spin(dt) each frame).
 const _up = new THREE.Vector3(0, 1, 0);
-export const GUN_RARITY = { tommy: 0xa855f7, pistol: 0x3b9bff, sniper: 0xf5b70a, shotgun: 0xa855f7 };
+export const GUN_RARITY = { tommy: 0xa855f7, pistol: 0x3b9bff, sniper: 0xf5b70a, shotgun: 0xa855f7, smg: 0x3b9bff };
 let glowTex = null;
 function glowTexture() {
   if (glowTex) return glowTex;
@@ -348,6 +350,31 @@ export function createGearDrops({ scene, loader, groundAt, hero, charId, places,
         b.scale.set(s * 0.35, s * 0.9, 1);
         if (camera) { b.rotation.y = Math.atan2(camera.position.x - b.position.x, camera.position.z - b.position.z); }
         b.material.opacity = 0.22 * pulse;
+      }
+      // Thrown up by a blast (hop): a jump and a turn, landing back where it lay.
+      for (const it of items) {
+        const h = it.hop, g = it.ground;
+        if (!h) continue;
+        if (!g) { it.hop = null; continue; }
+        if (h.y0 === undefined) h.y0 = g.position.y;
+        h.t += dt;
+        const u = Math.min(1, h.t / h.dur);
+        if (!it.spin) g.position.y = h.y0;
+        g.position.y += h.up * 4 * u * (1 - u);
+        g.rotateOnWorldAxis(_up, h.turn * dt * (1 - u));
+        if (u >= 1) { if (!it.spin) g.position.y = h.y0; it.hop = null; }
+      }
+    },
+    // A blast at `at`: what's lying within r m jumps, higher the nearer (main.js blastFeel; seen only, it lands
+    // back in its place, so online everyone still agrees where it lies).
+    hop(at, r = 6) {
+      for (const it of items) {
+        const g = it.ground;
+        if (!g || it.sealed || it.hop) continue;
+        const d = Math.hypot(g.position.x - at.x, g.position.z - at.z);
+        if (d > r) continue;
+        const k = 1 - d / r;
+        it.hop = { t: 0, dur: 0.35 + 0.35 * k, up: 0.15 + 0.6 * k, turn: (Math.random() - 0.5) * 14 * k };
       }
     },
     // Shows the Pick up button for the nearest item within reach.

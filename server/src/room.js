@@ -19,8 +19,9 @@
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { findHole, BLAST } from '../../src/world/blastHole.js';
 import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
-import { blastDamage } from '../../src/player/vitals.js';
-import { GRAPPLE, onRope } from '../../src/net/grapple.js';
+import { blastDamage, blastCover } from '../../src/player/vitals.js';
+import { MELEE, isBehind, meleeDamage } from '../../src/player/melee.js';
+import { FOREST_RULES, shotDamage } from '../../src/world/forestRules.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
 const HISTORY_MS = 1000; // positions kept for looking back
@@ -143,6 +144,7 @@ export class Room {
       case 'st': this._state(p, msg, out); break;
       case 'shot': this._shot(p, msg, out); break;
       case 'boom': this._boom(p, msg, out); break;
+      case 'melee': this._melee(p, msg, out); break;
       case 'smoke': this._smoke(p, msg, out); break;
       case 'self': this._self(p, msg, out); break;
       case 'heal': this._heal(p, out); break;
@@ -154,36 +156,9 @@ export class Room {
     return out;
   }
 
-  // Could a grappling hook have bitten at `tip` (a body at pos)? With no map, anywhere; with it, the line from the
-  // chest toward it meets a face (any solid) within GRAPPLE.bite of it, and it's high enough over the feet.
-  _bites(pos, tip) {
-    if (tip[1] < pos[1] + 1) return false;
-    const M = this.map;
-    if (!M) return true;
-    const from = [pos[0], pos[1] + 1.45, pos[2]], dx = tip[0] - from[0], dy = tip[1] - from[1], dz = tip[2] - from[2];
-    const len = Math.hypot(dx, dy, dz);
-    if (len < 0.5) return true;
-    const t = M.firstHit(from, [dx / len, dy / len, dz / len], len + GRAPPLE.bite);
-    return t < Infinity && Math.abs(t - len) <= GRAPPLE.bite;
-  }
-
   _state(p, m, out) {
     if (!isVec(m.p)) return;
     const now = this.now();
-    // The grappling rope (net/grapple.js): [phase, x, y, z, bit]. Held (phase 2) only where its hook can be: a new anchor
-    // only with the map's face there (the line from the body's chest to it stopped within GRAPPLE.bite of it), and
-    // the body where hanging from it could put it: then (and for a moment after letting go: in flight off the
-    // swing) the body goes faster and higher off the ground than on foot.
-    p.rp = null;
-    if (Array.isArray(m.rp) && m.rp.length >= 4 && [1, 2, 3, 4].includes(m.rp[0]) && isVec(m.rp.slice(1, 4))) {
-      const tip = m.rp.slice(1, 4).map(Number), pos = m.p.map(Number);
-      if (!onRope(pos, tip)) { /* (too far: not drawn, not taken) */ } else if (m.rp[0] === 2) {
-        const same = p.anchor && Math.hypot(tip[0] - p.anchor[0], tip[1] - p.anchor[1], tip[2] - p.anchor[2]) < 0.05;
-        if (p.alive && (same || this._bites(pos, tip))) { p.anchor = tip; p.rp = [2, ...tip.map(r2), 1]; p.ropeT = now; }
-      } else p.rp = [m.rp[0], ...tip.map(r2), m.rp[4] ? 1 : 0];
-    }
-    if (!p.rp || p.rp[0] !== 2) p.anchor = null;
-    const swing = !!p.ropeT && now - p.ropeT < GRAPPLE.air * 1000;
     // Coming in by plane: in the plane (sky 1) only within the drop's time; falling from it (sky 2) until down, however
     // long that takes on a slow device, but only ever down (no higher than the lowest it's been, give or take).
     const inPlane = m.sky === 1 && p.drop > now;
@@ -205,11 +180,11 @@ export class Room {
       if (p.placed) {
         const dt = Math.max(0.001, (now - p.last) / 1000);
         const flat = Math.hypot(m.p[0] - p.pos[0], m.p[2] - p.pos[2]);
-        if (flat > (swing ? GRAPPLE.speed2 : MOVE.speed) * Math.min(dt, 1) + MOVE.slack || Math.abs(m.p[1] - p.pos[1]) > 40 * Math.min(dt, 1) + MOVE.slack) {
+        if (flat > MOVE.speed * Math.min(dt, 1) + MOVE.slack || Math.abs(m.p[1] - p.pos[1]) > 40 * Math.min(dt, 1) + MOVE.slack) {
           out.reply.push({ t: 'fix', p: p.pos.map(r2) });
           return;
         }
-        const back = this.map && this._mapMove(p, m, dt, swing);
+        const back = this.map && this._mapMove(p, m, dt);
         if (back) { out.reply.push({ t: 'fix', p: back.map(r2) }); return; }
       } else {
         // The first position after a spawn: near the spawn point (any height: the client puts it on the ground).
@@ -238,7 +213,7 @@ export class Room {
   }
 
   // A move from p.pos to m.p checked against the map: where to put the player back to, or null if it's fine.
-  _mapMove(p, m, dt, swing = false) {
+  _mapMove(p, m, dt) {
     const M = this.map, np = m.p.map(Number);
     if (np[1] < -2) return p.lastGround; // (under the field)
     // On or by a climb (an ascender), climbers go up walls, over edges and through the hatches in floors: only the speed
@@ -249,8 +224,6 @@ export class Room {
     const k = m.k === POSTURE.prone || m.k === POSTURE.crouch ? m.k : POSTURE.stand, h = CHEST[k];
     const line = (y) => M.clear([p.pos[0], p.pos[1] + y, p.pos[2]], [np[0], np[1] + y, np[2]], 'body');
     if (!line(h) && !line(OVER)) return p.pos;
-    // (on the grappling rope, or just off it: up in the air as the swing goes)
-    if (swing) { p.air = 0; p.groundY = np[1]; p.lastGround = np; return null; }
     const g = M.ground(np[0], np[2], np[1]);
     if (np[1] <= g + ON_FLOOR) {
       p.air = 0; p.groundY = g; p.lastGround = np;
@@ -309,7 +282,7 @@ export class Room {
     // Into a tree, a stump, the log or a rock (the shooter's game says which; the server's map must stop it there too).
     if ((m.hit === null || m.hit === undefined) && Number.isInteger(m.tree) && this.forest && wall < 300) {
       const end = m.from.map((v, j) => v + dir[j] * wall);
-      if (this.forest.shotOn(m.tree, stopId, end)) this._trees(this.forest.damage(m.tree, gun.damage), m.from, end, false, out);
+      if (this.forest.shotOn(m.tree, stopId, end)) { const it = this.forest.items[m.tree]; this._trees(this.forest.damage(m.tree, shotDamage(it, gun.damage)), m.from, end, false, out, p); }
     }
     if (m.hit === null || m.hit === undefined) return;
     const q = this.players.get(m.hit);
@@ -333,6 +306,29 @@ export class Room {
     out.all.push({ t: 'smoke', id: p.id, at: m.at.map(r2) });
   }
 
+  // A melee strike (player/melee.js MELEE): shown to everyone; a hit counts if the one struck was within reach
+  // (where the striker saw them: its ping and the delay others are shown behind, as for a shot), with no wall
+  // between the chests, and not sooner after the last strike than one can be made. From behind: a takedown.
+  _melee(p, m, out) {
+    if (!p.alive || p.sky === 1 || p.sky === 2) return;
+    const kind = m.kind === 'butt' ? 'butt' : 'punch', fin = !!m.fin, now = this.now();
+    if (now - (p.meleeAt ?? -1e9) < MELEE.cool * 1000 * 0.8) return;
+    p.meleeAt = now;
+    out.all.push({ t: 'melee', id: p.id, kind, fin: fin ? 1 : 0 });
+    if (m.hit === null || m.hit === undefined) return;
+    const q = this.players.get(m.hit);
+    if (!q || !q.alive || q === p || q.sky === 1 || q.sky === 2) return;
+    const at = this.posAt(q, now - Math.min(MAX_REWIND_MS, p.rtt / 2 + INTERP_MS));
+    const near = (pos) => Math.hypot(pos[0] - p.pos[0], pos[2] - p.pos[2]) <= MELEE.reach + MELEE.slack && Math.abs(pos[1] - p.pos[1]) < 1.6;
+    if (!near(at.pos) && !near(q.pos)) return;
+    if (this.map) {
+      const a = [p.pos[0], p.pos[1] + CHEST[p.k ?? 0], p.pos[2]], b = [q.pos[0], q.pos[1] + CHEST[q.k ?? 0], q.pos[2]];
+      if (!this.map.clear(a, b, 'shot')) return;
+    }
+    const behind = isBehind(q.f ?? 0, q.pos[0], q.pos[2], p.pos[0], p.pos[2]);
+    this._damage(q, meleeDamage(kind, fin, behind), p, { from: [p.pos[0], p.pos[1] + 1.1, p.pos[2]], why: 'melee', fin: behind ? 2 : fin ? 1 : 0 }, out);
+  }
+
   _boom(p, m, out) {
     if (!isVec(m.at) || p.grenades <= 0) return;
     if (Math.hypot(m.at[0] - p.pos[0], m.at[2] - p.pos[2]) > 45) return; // (further than a throw goes)
@@ -341,29 +337,36 @@ export class Room {
   }
 
   // A blast at `at` (a grenade's): everyone sees it, the furniture breaks, everyone near is hurt.
-  _blast(p, at, out, why) {
+  _blast(p, at, out, why, B) {
     const m = { at };
     out.all.push({ t: 'boom', id: p.id, at: m.at.map(r2) });
     // The furniture it breaks into: holes you can go into from now on (as each player's game cuts them).
     this.holes.push(m.at.map(r2)); // (for those who join later)
     if (this.map?.solids) { const h = findHole(this.map.solids, m.at.map(r2)); if (h) this.map.solids.carve(h.c, h.r, BLAST.grain, h.bump, h.mat); }
-    if (this.forest) { const d = this.forest.blast(m.at); if (d.length) this._trees(d, m.at, null, true, out); } // (the forest round it)
+    this.forest?.hole(m.at.map(r2)); // (a hole in a building's wall: world/wallHole.js)
+    if (this.forest) { const d = this.forest.blast(m.at, B); if (d.length) this._trees(d, m.at, null, true, out, p); } // (the forest round it, and the town)
     for (const q of this.players.values()) {
       if (!q.alive || q.sky === 1) continue;
       const chest = [q.pos[0], q.pos[1] + (q.k === POSTURE.prone ? 0.3 : q.k === POSTURE.crouch ? 0.7 : 1.1), q.pos[2]];
-      const d = blastDamage(Math.hypot(chest[0] - m.at[0], chest[1] - m.at[1], chest[2] - m.at[2]));
+      let d = blastDamage(Math.hypot(chest[0] - m.at[0], chest[1] - m.at[1], chest[2] - m.at[2]));
+      if (d > 0 && this.map) d *= blastCover((a, b) => this.map.clear(a, b, 'shot'), m.at, chest); // (walls and furniture shield)
       if (d <= 0) continue;
       this._damage(q, d, p, { from: m.at, why }, out);
     }
   }
 
   // The forest hurt: [[i, health now], ...] (or one, or null) from a shot (from, at) or a blast at `from`; to everyone.
-  _trees(d, from, at, blast, out) {
+  // The fuel stop broken goes up (world/townBreak.js): a blast at it, by whoever broke it.
+  _trees(d, from, at, blast, out, p = null) {
     if (!d || !d.length) return;
     const msg = { t: 'tree', d: Array.isArray(d[0]) ? d : [d], from: from.map(r2) };
     if (at) msg.at = at.map(r2);
     if (blast) msg.b = 1;
     out.all.push(msg); out.reply.push(msg);
+    for (const [i, hp] of msg.d) {
+      const it = this.forest.items[i];
+      if (hp <= 0 && it?.kind === 'station' && p) this._blast(p, [it.pos.x, it.pos.y + 1.2, it.pos.z], out, 'grenade', FOREST_RULES.station);
+    }
   }
 
   _self(p, m, out) {
@@ -371,9 +374,11 @@ export class Room {
     this._damage(p, Math.min(m.dmg, MAX_HP * 10), null, { why: m.why === 'fall' ? 'fall' : 'self' }, out);
   }
 
-  _damage(q, dmg, by, { head = false, from = null, why = 'bullet' }, out) {
+  _damage(q, dmg, by, { head = false, from = null, why = 'bullet', fin }, out) {
+    if (why === 'melee') dmg = Math.min(dmg, q.hp); // (a takedown: all that's left)
     q.hp = Math.max(0, q.hp - dmg);
     const hit = { t: 'hit', target: q.id, by: by?.id ?? null, dmg: Math.round(dmg * 10) / 10, hp: Math.round(q.hp * 10) / 10, head, from: from?.map(r2) ?? null, why };
+    if (fin !== undefined) hit.fin = fin;
     // (To everyone: the target, the shooter for its hit marker, and the rest for the kill feed. The sender of
     // the message that caused it is the shooter or, hurting itself, the target: it gets it as a reply.)
     out.all.push(hit); out.reply.push(hit);
@@ -406,7 +411,7 @@ export class Room {
   // Everyone's state, for the snapshot sent to all.
   snapshot() {
     const pl = [];
-    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0, 0, p.rp ?? null]);
+    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0, 0]);
     return { t: 'snap', ts: this.now(), pl };
   }
 }

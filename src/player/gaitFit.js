@@ -17,9 +17,9 @@ export const FOOT_SPEED = {
   sprint_forward: 6.61, sprint_forward_left: 6.67, sprint_forward_right: 6.83, sprint_left: 6.78, sprint_right: 6.73,
   sprint_backward: 7.22, sprint_backward_left: 6.95, sprint_backward_right: 6.66,
   walk_crouching_forward: 2.0, walk_crouching_forward_left: 2.05, walk_crouching_forward_right: 2.11,
-  walk_crouching_left: 2.06, walk_crouching_right: 2.03,
+  walk_crouching_left: 1.09, walk_crouching_right: 1.05, // (the project owner's clips)
   walk_crouching_backward: 2.05, walk_crouching_backward_left: 2.1, walk_crouching_backward_right: 2.04,
-  strafe_aim_left: 1.04, strafe_aim_right: 0.64, run_empty: 5.97,
+  strafe_aim_left: 1.39, strafe_aim_right: 0.41, strafe_pistol_left: 2.2, strafe_pistol_right: 2.5, run_empty: 5.97,
 };
 
 // The pace (x the speed-matched one) by gait: walk a little quicker, run and sprint slower.

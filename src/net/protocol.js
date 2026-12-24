@@ -13,6 +13,8 @@
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone);
 //        tree: the forest piece it went into instead (world/forestBreak.js items, server/map/forest.json)
 //   { t: 'boom', at: [x, y, z] }                   your grenade went off there
+//   { t: 'melee', kind: 'butt' | 'punch', fin, hit: id | null }   you struck (player/melee.js): who it landed on, if
+//        anyone; the server checks the reach, the wall between, the time since the last and if it was from behind
 //   { t: 'self', dmg, why }                        you hurt yourself (a fall)
 //   { t: 'heal' }                                  you finished injecting a med inject
 //   { t: 'respawn' }                               you want to come back (after dying)
@@ -31,6 +33,8 @@
 //   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
 //   { t: 'kill', target, by, head }
 //   { t: 'boom', id, at }                          someone's grenade (for the blast)
+//   { t: 'melee', id, kind, fin }                  someone struck (for the pose and the swish); a hit it landed comes
+//        as 'hit' with why 'melee' and fin (1 the finisher, 2 a takedown from behind), for the shove and stagger
 //   { t: 'tree', d: [[i, hp], ...], from, at?, b? }  forest pieces hurt (hp now; 0 broken) by a shot from `from` into
 //        `at`, or (b: 1) a blast at `from`; welcome carries trees: [[i, hp], ...], those hurt before you came
 //   { t: 'spawn', id, spawn: [x, z] }              back in the game there, with full health
@@ -64,11 +68,12 @@ export const HEAL = { hp: 15, count: 5, time: 2, gap: 1800 };
 // The guns: damage per hit and the shortest time between shots (s), as in the game (main.js GUNS).
 export const GUN = {
   tommy: { damage: 22, interval: 0.085 },
-  pistol: { damage: 28, interval: 0.18 },
+  pistol: { damage: 26, interval: 0.2 }, // the pistol (a revolver-style hand gun, in the slime gun's place)
   sniper: { damage: 75, interval: 1.25 }, // the sniper rifle: one heavy round, a bolt worked between
   // The pump shotgun: 12 gauge, 9 pellets a shot (each pellet its own shot message), each 11 a hit, out to
   // 26 m.
   shotgun: { damage: 11, interval: 0.55, pellets: 9, range: 26 },
+  smg: { damage: 15, interval: 0.07 }, // the SMG: a quick spray of light rounds, less a hit than the Thompson's
 };
 // Postures.
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };
@@ -84,7 +89,7 @@ export const MOVE = { speed: 10.5, slack: 1.5 };
 // clear of the furniture.)
 export const ROOM_GROW = 1 / (0.54 * 0.6);
 export const SPAWNS = [
-  [0, 6.4], [0, 14], [10, 12], [12, 2], [-6, -4], [6, -4], [0, -7.5], [-8.7, -6.4], [11, -8.5], [10.5, 15.5], [6.5, -3],
+  [1.5, 6.4], [0, 14], [10, 12], [14, 2], [-6, -4], [6, -4], [0, -7.5], [-8.7, -6.4], [11, -8.5], [10.5, 15.5], [6.5, -3],
 ].map(([x, z]) => [Math.round(x * ROOM_GROW * 100) / 100, Math.round(z * ROOM_GROW * 100) / 100]);
 
 const sq = (x) => x * x;

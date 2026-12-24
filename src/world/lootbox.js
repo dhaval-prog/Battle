@@ -25,12 +25,12 @@ export const LOOT_BOX = {
   size: [1.903 * CRATE_MODEL.scale, 0.777 * CRATE_MODEL.scale, 1.312 * CRATE_MODEL.scale], // m: length, height, depth
   open: 2.2, // m: anyone this near (and level with it) opens it
   lid: 0.45, // s the lid takes to swing open
-  guns: ['tommy', 'pistol', 'sniper', 'shotgun'], // every gun there is (world/gearDrops.js GUN_ITEMS)
+  guns: ['tommy', 'pistol', 'sniper', 'shotgun', 'smg'], // every gun there is (world/gearDrops.js GUN_ITEMS)
   // How often each gun is picked for a box, relative to the others.
-  odds: { tommy: 10, pistol: 7, sniper: 6, shotgun: 7 },
+  odds: { tommy: 10, pistol: 7, sniper: 6, shotgun: 7, smg: 9 },
   wall: 0.05, // m: the sides' thickness
-  scope: 1, // the chance a box has a scope in it (world/newGuns.js makeScope): every box
-  scopeOdds: { scope2: 45, scope4: 35, scope8: 20 }, // which one, relative to the others
+  scope: 0.35, // the chance a box has a scope in it (world/newGuns.js makeScope)
+  scopeOdds: { scope8: 1 }, // which one, relative to the others (only the sniper takes a scope now: the 8x)
 };
 // What a box holds: two guns at random (by LOOT_BOX.odds), a lot of grenades, a lot of Red Smoke, two of bandages (and maybe a scope).
 // extra: one more thing to put in it (or null): Crimson's Arc Shield, for one (main.js), in a slot of its own.
@@ -38,7 +38,7 @@ export function boxContents(rnd = Math.random, extra = null) {
   const g = LOOT_BOX.guns, w = g.map((k) => LOOT_BOX.odds[k] ?? 1), sum = w.reduce((a, b) => a + b, 0);
   const gun = () => { let r = rnd() * sum; for (let i = 0; i < g.length; i++) if ((r -= w[i]) < 0) return g[i]; return g[0]; };
   const out = [gun(), gun(), 'grenades', 'smokes', 'bandages', 'bandages'];
-  // Every box has a scope too, picked at random: a 2x often, a 4x sometimes, an 8x now and then.
+  // Some boxes have the sniper's 8x scope too.
   if (rnd() < LOOT_BOX.scope) { const o = Object.entries(LOOT_BOX.scopeOdds), t = o.reduce((a, [, w]) => a + w, 0); let r = rnd() * t, k = o[0][0]; for (const [id, w] of o) if ((r -= w) < 0) { k = id; break; } out.push(k); }
   if (extra) { while (out.length < 7) out.push(null); out.push(extra); }
   return out;
@@ -149,6 +149,17 @@ export function createLootBoxes({ scene, solids, gearDrops, loader, onOpen = () 
 
   return {
     boxes,
+    // A building came down (world/townBreak.js): the boxes that stood in it (inside box, a Box3) drop to the ground
+    // under them, with what's in them.
+    fallIn(box, groundAt) {
+      for (const b of boxes) {
+        if (b.pos.x < box.min.x || b.pos.x > box.max.x || b.pos.z < box.min.z || b.pos.z > box.max.z) continue;
+        const y = groundAt(b.pos.x, b.pos.z, b.pos.y + 0.2), dy = y - b.pos.y;
+        if (dy > -0.05) continue;
+        b.pos.y = y; b.group.position.y = y;
+        for (const c of b.contents) { const it = c.it; if (!it?.ground) continue; it.ground.position.y += dy; if (it.base != null) it.base += dy; if (it.floorY != null) it.floorY += dy; }
+      }
+    },
     // spots: [[x, z, y (the floor under, or undefined), yaw (or random)], ...]; y: the height the box stands at.
     // Resolves once every box and what's in it is ready (then warm(), below).
     place(spots, groundAt) {

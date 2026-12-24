@@ -6,13 +6,34 @@ export const FOREST_RULES = {
   blast: { full: 2.5, none: 9, damage: 360 }, // m: a grenade's damage to them, full within `full`, none past `none`
   // The light pine boards across the TV unit's lower compartments (world/tvUnitDecor.js buildTvPlanks): one bullet
   // breaks a piece out (a hole), a grenade blows out what's near it, but not across the room (`blastKind`).
-  blastKind: { plank: { full: 1.4, none: 3.4, damage: 360 } },
+  // The town breaks too (world/townBreak.js): the courtyard's wall panels, the barriers, the houses, the water
+  // tower and the fuel stop (which goes up when it breaks). A bullet does only `shot` of its damage to them (a wall
+  // soaks up bullets; a house barely notices them); a grenade's blast does it all.
+  blastKind: {
+    plank: { full: 1.4, none: 3.4, damage: 360 },
+    wall: { full: 1.2, none: 4.5, damage: 360 }, barrier: { full: 1.2, none: 4.5, damage: 360 },
+    house: { full: 1.5, none: 6, damage: 360 }, station: { full: 1.5, none: 6, damage: 360 }, tower: { full: 1.5, none: 6, damage: 360 },
+  },
+  town: { wall: 600, barrier: 320, house: 1800, station: 900, tower: 1100 }, // hp
+  shot: { wall: 0.35, barrier: 0.6, house: 0.06, station: 0.25, tower: 0.12 }, // of a bullet's damage
+  station: { full: 4, none: 12, damage: 900 }, // the fuel stop going up: what it does to the town round it
 };
+// A bullet's damage `dmg` to item `it` (less to the town's walls and buildings).
+export const shotDamage = (it, dmg) => dmg * (FOREST_RULES.shot[it.kind] ?? 1);
+// The town's big pieces have a footprint (foot: [half x, half z, yaw]) and stand h m tall: distance to them is
+// to their box, not their middle.
+const BIG = new Set(['wall', 'barrier', 'house', 'station', 'tower']);
 
 // A grenade at `at` ({x, y, z}): its damage to item `it` ({ kind, pos: {x, y, z}, r, h }), 0 if out of reach (a
 // plank's pos is its middle).
-export function forestBlast(it, at) {
-  const B = FOREST_RULES.blastKind[it.kind] ?? FOREST_RULES.blast;
+export function forestBlast(it, at, B = FOREST_RULES.blastKind[it.kind] ?? FOREST_RULES.blast) {
+  if (BIG.has(it.kind) && it.foot) {
+    const [hx, hz, yaw] = it.foot, dx = at.x - it.pos.x, dz = at.z - it.pos.z, c = Math.cos(yaw), s = Math.sin(yaw);
+    const lx = dx * c - dz * s, lz = dx * s + dz * c; // (into its own frame)
+    const ox = Math.max(0, Math.abs(lx) - hx), oz = Math.max(0, Math.abs(lz) - hz), oy = Math.max(0, it.pos.y - at.y, at.y - (it.pos.y + (it.h ?? 2)));
+    const d = Math.hypot(ox, oy, oz);
+    return d >= B.none ? 0 : B.damage * Math.min(1, (B.none - d) / (B.none - B.full));
+  }
   const top = it.pos.y + (it.kind === 'tree' ? Math.min(it.h * 0.4, 6) : it.kind === 'plank' ? 0 : 1.5);
   const dy = Math.max(0, it.pos.y - at.y, at.y - top);
   const d = Math.max(0, Math.hypot(it.pos.x - at.x, it.pos.z - at.z, dy) - (it.r ?? 0.5));
