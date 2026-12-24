@@ -162,7 +162,7 @@ export class SceneAOPass extends Pass {
     const late = this._late, had = this._had; had.length = 0;
     for (const o of late) { had.push(o.layers.mask); o.layers.enable(LATE_LAYER); o.layers.disable(0); }
     renderer.setRenderTarget(this.sceneRT); renderer.clear(); renderer.render(scene, camera);
-    for (let i = 0; i < late.length; i++) late[i].layers.mask = had[i];
+    // (they stay on the late layer only till step 5 has drawn them: the camera sees nothing else then)
     // 2. the occlusion from its depth, smoothed; 3. shaped
     const depth = this.sceneRT.depthTexture, cam = camera, u = this.gtao.uniforms;
     u.tDepth.value = depth; u.cameraNear.value = cam.near; u.cameraFar.value = cam.far;
@@ -182,6 +182,7 @@ export class SceneAOPass extends Pass {
     camera.layers.set(LATE_LAYER); this.compQuad.visible = true;
     renderer.setRenderTarget(target); renderer.clear(); renderer.render(scene, camera);
     this.compQuad.visible = false; camera.layers.mask = mask; scene.background = bg; sm.autoUpdate = au;
+    for (let i = 0; i < late.length; i++) late[i].layers.mask = had[i];
   }
 
   _quad(renderer, mat, rt) {

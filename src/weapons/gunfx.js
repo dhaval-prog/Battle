@@ -9,6 +9,7 @@ import { play } from '../fx/audio.js';
 import { Pops, TILE } from '../fx/pop.js';
 import { Impacts } from '../fx/impacts.js';
 import { GUN_STYLE, HIT_STYLE } from '../fx/style.js';
+import { MuzzleBeams } from '../fx/muzzleBeam.js';
 
 const MAX_CASINGS = 60;
 const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
@@ -135,6 +136,7 @@ export class GunFx {
     // Real hits on things (fx/impacts.js, GUN_STYLE.realHits): surfaceAt(p, dir) -> { normal, kind } tells what
     // was hit (main.js sets it); floorAt(x, z, y) where the bits land.
     this.impacts = new Impacts(scene, this.smoke);
+    this.beams = new MuzzleBeams(scene); // (the flash's light in the smoke and dust in front of the gun: fx/muzzleBeam.js)
     this.surfaceAt = null;
     this.floorAt = null;
 
@@ -188,6 +190,12 @@ export class GunFx {
       this.smoke.puffs(start.clone().addScaledVector(dir, 0.15), { n: 2 + Math.round(h * SMOKE_BUILD.extra), size: 0.14 * (1 + h * SMOKE_BUILD.size), speed: 0.6, up: 0.35, life: 1 * (1 + h * 0.6), color: SMOKE, spread: 0.04 + h * 0.04, alpha: 0.55 * (1 + h * SMOKE_BUILD.alpha), grow: 3, drift: dir.clone().multiplyScalar(0.8) });
     }
     if (own) { this._hazeAt = start; this._hazeDir = dir.clone(); this._hazeOk = this.ads <= 0.5 && !plasma; }
+    // The flash lighting the air in front of the muzzle: more the more smoke hangs round it (and a burst's own).
+    if (!plasma && (!pellet || smoke)) {
+      let n = 0; for (const q of this.smoke.list) if (q.age > 0 && q.pos.distanceToSquared(start) < 4) n++;
+      const haze = Math.min(1, n / 10 + (own ? Math.min(0.4, this.burst / 15) : 0.1));
+      this.beams.flash(start, dir, haze, own && this.ads > 0.5 ? 0.35 : 1);
+    }
     if (casing) this.eject(rifle, portAt);
     if (plasma) this.acidMuzzle(start, dir, own && this.ads > 0.5);
   }
@@ -358,6 +366,7 @@ export class GunFx {
 
   update(dt, camera, muzzle) {
     this.clock = (this.clock ?? 0) + dt;
+    this.beams.update(dt);
     // Acid sizzling where the slime gun hit someone: green vapour bubbling up, a drop now and then.
     for (let i = this.sizzles.length - 1; i >= 0; i--) {
       const z = this.sizzles[i];
