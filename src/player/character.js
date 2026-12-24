@@ -47,7 +47,7 @@ const FRONT_GRIP = new THREE.Vector3(0, 0.01, 0.23);
 // The gun's kick you can see (each shot, x the gun's kick and less through the sight: main.js recoilScale): m back
 // into the hand and up, radians the muzzle rises, twists and rolls (each shot its own way), how fast it settles
 // (/s), and a buzz while held shaking (m).
-export const GUN_KICK = { back: 0.075, up: 0.014, pitch: 0.17, twist: 0.035, roll: 0.06, settle: 13, buzz: 0.0035 };
+export const GUN_KICK = { back: 0.095, up: 0.01, pitch: 0.1, twist: 0.03, roll: 0.05, settle: 15, buzz: 0.0035 };
 const PEEK_ANGLE = 37 * Math.PI / 180; // sideways lean when peeking (at the chest and head)
 // How it's shared down the spine: more of it low, so a deep lean bends the whole back, not just the chest.
 const SPINE_SHARE = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
@@ -2402,7 +2402,7 @@ export class Character {
     this._sinceFlash = 0;
     this.flashTime = FLASH_TIME;
     this.flash.fire({ wide: false, first });
-    this._flashI = GUN_STYLE.softLight ? 3 : 11; // (soft: a weaker light that doesn't light the shooter up)
+    this._flashI = GUN_STYLE.softLight ? 3 : 15; // (soft: a weaker light that doesn't light the shooter up)
     this.recoil = Math.min(1.4, this.recoil + 1);
     this._kickSide = Math.random() * 2 - 1; // (each shot twists it a little its own way)
     if (CLIP_SETS[this.rifle?.userData.gun]) this._slimeShot();

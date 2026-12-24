@@ -7,12 +7,12 @@ import * as THREE from 'three';
 
 export const IMPACT = {
   fabric: { flash: 0, dust: [0.2, 0.2, 0.22], bits: [0.03, 0.03, 0.035], n: 3, puff: 0.12, speed: 1.6, hole: 0.07, holeDark: 0.85 },
-  wood: { flash: 0.16, dust: [0.42, 0.31, 0.2], bits: [0.12, 0.075, 0.04], n: 6, puff: 0.1, speed: 2.6, hole: 0.05, holeDark: 0.9 },
-  floor: { flash: 0.18, dust: [0.86, 0.85, 0.82], bits: [0.5, 0.49, 0.47], n: 6, puff: 0.12, speed: 2.8, hole: 0.06, holeDark: 0.7 },
+  wood: { flash: 0.18, dust: [0.42, 0.31, 0.2], bits: [0.12, 0.075, 0.04], n: 11, puff: 0.13, speed: 2.8, hole: 0.05, holeDark: 0.9 },
+  floor: { flash: 0.18, dust: [0.86, 0.85, 0.82], bits: [0.5, 0.49, 0.47], n: 9, puff: 0.15, speed: 3, hole: 0.06, holeDark: 0.7 },
   // Metal (the containers, the tank, lamps, rails, ribbed sheds): a bigger hot flash, a spray of sparks
   // (SPARKS), hardly any dust, few bits, a small bright hole.
-  metal: { flash: 0.3, dust: [0.55, 0.53, 0.5], bits: [0.35, 0.36, 0.38], n: 2, puff: 0.07, speed: 2, hole: 0.04, holeDark: 0.6, sparks: 9 },
-  wall: { flash: 0.18, dust: [0.9, 0.88, 0.84], bits: [0.55, 0.53, 0.5], n: 6, puff: 0.12, speed: 2.6, hole: 0.055, holeDark: 0.75 },
+  metal: { flash: 0.3, dust: [0.55, 0.53, 0.5], bits: [0.35, 0.36, 0.38], n: 3, puff: 0.08, speed: 2, hole: 0.04, holeDark: 0.6, sparks: 14 },
+  wall: { flash: 0.18, dust: [0.9, 0.88, 0.84], bits: [0.55, 0.53, 0.5], n: 10, puff: 0.15, speed: 2.8, hole: 0.055, holeDark: 0.75 },
 };
 // The furniture's own bigger reaction on top (in metres, the furniture being giant): the TV unit throws wood
 // splinters (long thin sticks) and chunks with a puff of sawdust; a sofa throws scraps of its navy fabric and

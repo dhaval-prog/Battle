@@ -15,6 +15,9 @@ const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
 const MAX_TRACERS = 32;
 const TRACER_SPEED = 220; // m/s (much slower than a real bullet so the eye can follow it)
 const TRACER_LEN = 2.4; // m: a thin glowing streak
+// Your own rounds (own): every one of a rifle's (OWN_TRACER.guns) draws a full streak, `bold` times as wide and
+// `len` m long, so you see where the burst goes.
+const OWN_TRACER = { guns: ['tommy', 'smg', 'pistol'], bold: 1.6, len: 3.2 };
 // Buckshot has no tracer: each pellet only shows as a faint 2.5 m blur out of the muzzle, flying
 // faster than a tracer round.
 const PELLET_SPEED = 400, PELLET_BLUR = 2.5;
@@ -29,7 +32,7 @@ const BRASS = new THREE.Color(0xe8b64c), HULL = new THREE.Color(0xa8231c);
 const rand = (a, b) => a + Math.random() * (b - a);
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3(1, 1, 1);
 const Y = new THREE.Vector3(0, 1, 0);
-const ROUND = [1, 0.5, 0.16], PLASMA = [0.45, 1, 0.12], WHITE = [1, 0.85, 0.7]; // (WHITE: the sniper's long streak) // bullet colours (the glow; the head is white-hot)
+const ROUND = [1, 0.74, 0.2], PLASMA = [0.45, 1, 0.12], WHITE = [1, 0.85, 0.7]; // (WHITE: the sniper's long streak) // bullet colours (the glow; the head is white-hot)
 const DUST = [0.96, 0.88, 0.72], SMOKE = [1, 1, 1], DIRT = [0.62, 0.48, 0.33];
 const TOON_CASING = 1.4; // cartoon casings: this much bigger
 const BIG_BRASS = 1; // the brass at its real size
@@ -167,9 +170,10 @@ export class GunFx {
     this.shots++;
     // (each gun counts its own rounds, so every third of yours streaks whatever the others fire)
     const white = gun === 'sniper'; // (every sniper round draws a long white streak)
-    const short = !white && !pellet && !plasma && n % every !== 0;
-    const seen = white || (!pellet && !short && (GUN_STYLE.tracerGuns ?? [gun]).includes(gun));
-    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, pellet, plasma, body, onLand, short, seen, white, loud: !pellet || smoke, gun, thin: own && this.ads > 0.5 });
+    const mine = own && !pellet && !plasma && OWN_TRACER.guns.includes(gun);
+    const short = !white && !pellet && !plasma && !mine && n % every !== 0;
+    const seen = white || mine || (!pellet && !short && (GUN_STYLE.tracerGuns ?? [gun]).includes(gun));
+    this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: hit ? hit.clone() : null, pellet, plasma, body, onLand, short, seen, white, loud: !pellet || smoke, gun, thin: own && this.ads > 0.5, bold: mine });
     // Smoke: a puff or two popping out of the muzzle; buckshot: a bigger cloud of them. Your own shots while
     // aiming down the sight (this.ads, 0..1, set by the game) make far less, so it doesn't hide the target.
     if (own && this.ads > 0.5) {
@@ -291,7 +295,7 @@ export class GunFx {
   // gun: its own mark on top (HIT_GLOW): the Thompson's chunky splinters, the pistol's plasma splash, a glowing hole.
   _realHit(p, dir, small, gun = null) {
     const s = this.surfaceAt?.(p, dir) ?? { normal: new THREE.Vector3(0, 1, 0), kind: 'floor' };
-    this.impacts.hit(p, s.normal, s.kind, dir, small, { chunky: gun === 'tommy', thin: this._thin });
+    this.impacts.hit(p, s.normal, s.kind, dir, small, { chunky: gun === 'tommy' || gun === 'smg', thin: this._thin });
     if (gun === 'slime') this.plasmaSplash(p, s.normal); // (no slime gun now: the pistol fires real rounds)
     if (gun === 'slime' && !small) this.impacts.glow(p, s.normal, HIT_GLOW[gun].c, HIT_GLOW[gun].size * rand(0.85, 1.15));
     return s.kind; // (for its sound: audio.js hit_<kind>)
@@ -453,7 +457,7 @@ export class GunFx {
         if (t.hit) t.body ? this._bodyImpact(t.hit, t.plasma, t.body === 'me', t.dir, camera) : t.pellet ? this._pelletImpact(t.hit, camera, t.loud, t.dir) : this._impact(t.hit, camera, t.dir, t.gun);
       }
       // The streak slides into the impact point, then is gone.
-      if (t.traveled - (t.pellet ? 0 : t.short ? SHORT_LEN : t.white ? 7 : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);
+      if (t.traveled - (t.pellet ? 0 : t.short ? SHORT_LEN : t.white ? 7 : t.bold ? OWN_TRACER.len : TRACER_LEN) >= t.dist) this.tracers.splice(i, 1);
     }
     for (const t of this.tracers) {
       // Buckshot: only a thin blur out of the muzzle, for the first two frames.
@@ -461,8 +465,8 @@ export class GunFx {
       if (!t.seen) continue; // (unseen rounds only land)
       const reach = t.pellet ? Math.min(t.dist, PELLET_BLUR) : Math.min(t.traveled, t.dist);
       const head = _v.copy(t.start).addScaledVector(t.dir, reach);
-      const tail = _v2.copy(t.start).addScaledVector(t.dir, t.pellet ? 0.4 : Math.min(t.dist, Math.max(0.5, t.traveled - (t.short ? SHORT_LEN : t.white ? 7 : TRACER_LEN))));
-      const width = (t.pellet ? 0.008 : 0.028 + head.distanceTo(camPos) * 0.0022) * (t.plasma ? 1.5 : t.short ? 0.6 : t.white ? 0.5 : 1); // stays visible far away
+      const tail = _v2.copy(t.start).addScaledVector(t.dir, t.pellet ? 0.4 : Math.min(t.dist, Math.max(0.5, t.traveled - (t.short ? SHORT_LEN : t.white ? 7 : t.bold ? OWN_TRACER.len : TRACER_LEN))));
+      const width = (t.pellet ? 0.008 : 0.028 + head.distanceTo(camPos) * 0.0022) * (t.plasma ? 1.5 : t.short ? 0.6 : t.white ? 0.5 : t.bold ? OWN_TRACER.bold : 1); // stays visible far away
       const c = t.plasma ? PLASMA : t.white ? WHITE : ROUND;
       if (!t.pellet) this.pops.once(head, 0.07 + head.distanceTo(camPos) * 0.004, TILE.BALL, c); // (round from the front too)
       for (let k = 0; k < 4; k++) C.set(c, n * 12 + k * 3);

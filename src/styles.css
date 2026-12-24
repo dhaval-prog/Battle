@@ -44,7 +44,9 @@ body.touch .clips button, body.touch #panel .wrap button { font-size: 14px; padd
 @media (max-height: 500px) { #panel { padding: 10px; gap: 8px; } .clips { max-height: 30dvh; } #panel .title { display: none; } }
 
 /* ---- play HUD ---- */
-#crosshair { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); color: rgba(255,255,255,.85); font-size: 26px; font-weight: 300; text-shadow: 0 0 3px #000; pointer-events: none; }
+/* The crosshair: a ring as wide as the shots' spread (main.js crossTick: --cr), a dot in the middle. */
+#crosshair { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); color: rgba(255,255,255,.85); font-size: 0; width: var(--cr, 18px); height: var(--cr, 18px); box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 50%; opacity: .9; box-shadow: 0 0 2px rgba(0,0,0,.55), inset 0 0 2px rgba(0,0,0,.55); pointer-events: none; }
+#crosshair::after { content: ''; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px; border-radius: 50%; background: currentColor; box-shadow: 0 0 2px #000; }
 .state { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); color: #fff; font-size: 12px; background: rgba(0,0,0,.35); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
 #actions { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); width: 230px; height: 230px; pointer-events: none; }
 .act { position: fixed; transform: translate(-50%, -50%) scale(calc(var(--s, 1) * var(--p, 1))); transition: transform .06s, filter .06s, box-shadow .15s, opacity .4s; pointer-events: auto; border-radius: 50%; width: 62px; height: 62px; padding: 0 !important; font-size: 11px !important; font-weight: 700; background: rgba(12,16,12,.5); border: 2.5px solid rgba(255,255,255,.7); color: #fff; touch-action: none; display: grid; place-items: center; box-shadow: 0 2px 8px rgba(0,0,0,.45); opacity: calc(var(--o, 1) * var(--fade, .7)); }
