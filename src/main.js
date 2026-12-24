@@ -1293,8 +1293,7 @@ function loadWorld() {
     if (ctl) ctl.ascenders = ascenders;
     // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
     // The TV unit's stairs and compartments dressed (world/tvUnitDecor.js: nosings, handrails, rugs, lamps, prints).
-    // (each compartment's and each outside flight's own part, culled off the view or behind the horizon: world/cull.js)
-    { const tvd = buildTvUnitDecor({ scene, K: ROOM.scale }); toonify(tvd.group, { skip: (o) => o.material?.emissiveIntensity > 0 }); for (const g of tvd.parts) scenery?.addObject(g, { name: 'tv unit decor' }); }
+    { const tvd = buildTvUnitDecor({ scene, K: ROOM.scale }); toonify(tvd, { skip: (o) => o.material?.emissiveIntensity > 0 }); }
     decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale, ext: ROOM_EXT, rug: false });
     for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
     // The floor's tiles, the play mat's panels and hinges and the curtains' rings: each kind one mesh (a draw
@@ -1334,7 +1333,7 @@ function loadWorld() {
       roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
       roomFurniture.push(...roomForest.boxes);
       // (the TV unit's boards break with the forest's pieces, and online the server keeps their health with them)
-      { const pl = buildTvPlanks({ scene, solids, K: ROOM.scale, wood: tvUnitWood(scene) }); roomForest.breakables.push(...pl.items); for (const g of pl.parts) scenery?.addObject(g, { name: 'tv planks' }); }
+      roomForest.breakables.push(...buildTvPlanks({ scene, solids, K: ROOM.scale, wood: tvUnitWood(scene) }).items);
       // (and the town's walls, barriers and buildings: world/townBreak.js)
       roomForest.breakables.push(...townBreakables({ solids, town, cover }));
       const townSound = (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.4 }); };
