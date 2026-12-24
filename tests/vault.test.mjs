@@ -66,3 +66,18 @@ test('the camera glides over a vault: only some of its rise, smooth, back level 
   for (let i = 1; i < ys.length; i++) assert.ok(Math.abs(ys[i][1] - ys[i - 1][1]) < 0.08); // (no pop)
   assert.ok(Math.abs(ys.at(-1)[1]) < 0.01);
 });
+
+test('a window: the same side vault, ducking under a low top', async () => {
+  const THREE = await import('three');
+  const { PlayerController } = await import('../src/player/controller.js');
+  const run = (room) => {
+    const c = { root: new THREE.Object3D(), play() {}, land() {}, has: () => true };
+    const ctl = Object.create(PlayerController.prototype);
+    Object.assign(ctl, { c, _lastSpeed: 4, solids: { groundAt: () => 0 }, onClimb() {}, onLand() {} });
+    ctl._startLedge({ kind: 'vault', d: 0.5, top: 0.9, deep: 0.3, bar: 0.3, win: true, room, to: new THREE.Vector3(0, 0, 1.4) });
+    return ctl.move;
+  };
+  const tall = run(1.6), low = run(0.6);
+  assert.equal(tall.style, 'side'); assert.equal(tall.duck, 0); // (room to spare: upright)
+  assert.ok(low.duck > 0.5, `ducks under a low top: ${low.duck}`);
+});

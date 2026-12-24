@@ -155,7 +155,8 @@ export const WINDOW_VAULT = { name: 'window_vault', from: 1.55, to: 2.9, T: 0.8,
 // the body just clearing the top (`clear` m over it: the body's floor; a side vault's legs tuck up over it, character.js), straight on into the run.
 //  - by its height: under `hopMax` m a long stride over it (style 'hop', from `low` m up: only running at it, by
 //    itself); up to the top of the reach a one-hand side vault (style 'side': character.js _sideVault);
-//  - a window: open air over the top no higher than `window` m (a lintel over it);
+//  - a window: open air over the top no higher than `window` m (a lintel over it): the same side vault (it used to
+//    be the head-first dive, WINDOW_VAULT, now unused), ducking under the top where the head wouldn't clear it (`duck`);
 //  - a drop behind: landing with the knees bent by how far it came down (Character.land), a long one a real fall;
 //  - auto (the controller's autoVault, Settings › Auto vault): running or sprinting straight at it, over it by
 //    itself, taking off from a foot as it comes down (at its lowest, under `contact` m) between `far` and `near` m out
@@ -169,9 +170,10 @@ export const WINDOW_VAULT = { name: 'window_vault', from: 1.55, to: 2.9, T: 0.8,
 //    bar (`bar`: its own width, down to `barDrop` m below the top) from `front` m before the near face to `past` m
 //    past the far one, landing as far past it as it took off before it (times `land`); the hand put down
 //    `plant.at` m before the face and held `plant.hold` s.
-export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: [0.25, 0.75], clear: { hop: 0.05, side: 0 }, window: 1.9, fall: 1.2,
+export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: [0.36, 0.75], clear: { hop: 0.05, side: 0 }, window: 1.9, fall: 1.2,
   auto: { near: 0.3, nearPer: 0.03, far: 0.35, farPer: 0.06, look: 1.7, every: 1, contact: 0.25 },
-  barDrop: 0.12, front: 0.15, past: 0.05, land: 0.8, hips: 0.12, lift: 0.08, ease: 0.25, runBack: 0.6, plant: { at: 0.25, hold: 0.12 } };
+  barDrop: 0.12, front: 0.15, past: 0.05, land: 0.8, hips: 0.12, lift: 0.08, ease: 0.25, runBack: 0.6, plant: { at: 0.25, hold: 0.12 },
+  duck: { room: 0.1, max: 55 } };
 // Hanging from a ledge (a jump straight up at a wall, the stick let go: _startHang with l.hang; _ledgeHold):
 //   speed: shimmying along it (m/s, the stick pushed all the way); ahead: the edge must go on this far past the
 //     body's middle to shimmy on (m); stride, stepT: each hand moves on this far (m), taking this long (s), the
@@ -615,7 +617,7 @@ export class PlayerController {
         // (the top bar's own width, where the floor first goes a little below the top: a barricade's splayed legs under it don't count)
         let bar = 0.04;
         while (bar < k && w.groundAt(p.x + f.x * (d + bar + 0.05), p.z + f.z * (d + bar + 0.05), top + 0.3) > top - VAULT.barDrop) bar += 0.05;
-        return { kind: 'vault', d, top, deep: k, bar: Math.min(bar, k), win: room < VAULT.window, to: new THREE.Vector3(bx, beyond, bz) };
+        return { kind: 'vault', d, top, deep: k, bar: Math.min(bar, k), win: room < VAULT.window, room, to: new THREE.Vector3(bx, beyond, bz) };
       }
       break;
     }
@@ -973,7 +975,7 @@ export class PlayerController {
     const T = l.kind === 'vault' ? 0.5 + rise * 0.15 : 0.45 + rise * 0.35;
     // edge: the top of the wall's face, where the hands go.
     const edge = new THREE.Vector3(p.x + _f.x * l.d, l.top, p.z + _f.z * l.d);
-    if (l.kind === 'vault' && !l.win) return this._startVault(l, rise);
+    if (l.kind === 'vault') return this._startVault(l, rise); // (a window too: the side vault, ducking under its top)
     const win = l.kind === 'vault' && this.c.has(WINDOW_VAULT.name);
     this.move = { kind: l.kind, t: 0, T: win ? Math.max(T, WINDOW_VAULT.T) : T, from: p.clone(), face, over: l.top + (l.kind === 'vault' ? 0.12 : 0.04), to: l.to, edge, dir: _f.clone(), win };
     this.busy = 'climb';
@@ -1004,6 +1006,11 @@ export class PlayerController {
     // (`hips` m), the body as low as that (the legs fold up and swing round over it: character.js), not thrown high.
     const hipUp = this.c.bones?.Hips ? THREE.MathUtils.clamp(this.c.bones.Hips.getWorldPosition(_o).y - p.y, 0.5, 1.3) : 0.9;
     const over = style === 'side' ? Math.max(p.y, l.top + VAULT.hips - hipUp) : l.top + VAULT.clear.hop;
+    // Through a window: the head kept `duck.room` m under its top, the body bent forward under it as far as that takes
+    // (`duck.max`° at most), going through.
+    const headUp = this.c.bones?.Head && this.c.bones?.Hips ? THREE.MathUtils.clamp(this.c.bones.Head.getWorldPosition(_o).y - this.c.bones.Hips.getWorldPosition(_t).y, 0.3, 1) : 0.6;
+    const low = l.win && Number.isFinite(l.room) ? VAULT.hips + headUp + VAULT.duck.room - l.room : 0;
+    const duck = low > 0 ? Math.min(VAULT.duck.max * Math.PI / 180, Math.acos(THREE.MathUtils.clamp((headUp - low) / headUp, -1, 1))) : 0;
     // (the stretch the feet are over the top bar: from just before the near face to just past the far one)
     const bar = l.bar ?? l.deep ?? 0.3;
     const s1 = THREE.MathUtils.clamp((l.d - VAULT.front) / D, 0.05, 0.7), s2 = THREE.MathUtils.clamp((l.d + bar + VAULT.past) / D, s1 + 0.06, 0.92);
@@ -1016,7 +1023,7 @@ export class PlayerController {
     const sh = THREE.MathUtils.clamp((l.d - VAULT.plant.at) / D, 0.03, s1), sr = Math.min(s2, sh + VAULT.plant.hold / T);
     const edge = new THREE.Vector3(p.x + dir.x * l.d, l.top, p.z + dir.z * l.d);
     this.move = { kind: 'vault', style, t: 0, T, from: p.clone(), to: l.to.clone(), over, s1, s2, sh, sr, K, edge, dir, deep: l.deep ?? 0.3, bar, v: D / T,
-      run: this.c.current?._clipName ?? null, hipUp };
+      run: this.c.current?._clipName ?? null, hipUp, duck, win: !!l.win };
     this.busy = 'climb'; this.vy = 0;
     if (style === 'side') this.c.play('jump_loop', { fade: 0.12 });
     this.onClimb?.('vault');
@@ -1056,7 +1063,7 @@ export class PlayerController {
       this._fling = { x: m.dir.x * m.v, z: m.dir.z * m.v, t: 0.5 };
       return false;
     }
-    this.c.climbPose = { kind: 'vault', style: m.style, edge: m.edge, dir: m.dir, s, s1: m.s1, s2: m.s2, sh: m.sh, sr: m.sr, T: m.T, deep: m.deep, bar: m.bar };
+    this.c.climbPose = { kind: 'vault', style: m.style, edge: m.edge, dir: m.dir, s, s1: m.s1, s2: m.s2, sh: m.sh, sr: m.sr, T: m.T, deep: m.deep, bar: m.bar, duck: m.duck };
     this.moveSpeed = m.v;
     if (s < 1) return true;
     p.y = w ? w.groundAt(p.x, p.z, p.y + STEP_UP) : p.y;
@@ -1432,7 +1439,7 @@ export class PlayerController {
       && this._moving && this._dir === 'forward' && (this._gait === 'run' || this._gait === 'sprint') && (this._lastSpeed ?? 0) > 2.5
       && (this._avTick = ((this._avTick ?? 0) + 1) % VAULT.auto.every) === 0) {
       const fd = this._footDown(), l = this.ledge(true), A = VAULT.auto, v = this._lastSpeed;
-      if (l?.kind === 'vault' && !l.win && l.d < A.far + v * A.farPer && (l.d < A.near + v * A.nearPer || fd)) { this._startLedge(l); return; }
+      if (l?.kind === 'vault' && l.d < A.far + v * A.farPer && (l.d < A.near + v * A.nearPer || fd)) { this._startLedge(l); return; }
     }
     if (inp.jump) {
       inp.jump = false;

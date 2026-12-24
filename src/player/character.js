@@ -214,7 +214,7 @@ const HANG_SHOOT = { turn: 1.15, hips: 0.35, reach: 0.9, drop: 0.04 };
 // down to `hipsOver` m over the top, the legs swung over together on the other side (the feet `legOut` m out from the
 // middle at the top of their arc, `legUp` m over the top plus `knee` m, `gap` m apart, the near leg `trail` of the vault
 // behind the far one), the head kept on the way ahead.
-const SIDE_VAULT = { reach: 0.14, out: 0.1, turn: 62, lean: 8, roll: 26, hipsOver: 0.3, legOut: 0.4, legUp: 0.06, knee: 0.02, gap: 0.12, trail: 0.06 };
+const SIDE_VAULT = { reach: 0.14, out: 0.1, turn: 62, lean: 8, roll: 26, hipsOver: 0.3, legOut: 0.4, legUp: 0.06, knee: 0.02, gap: 0.12, trail: 0.03 };
 const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0, lean: 58, nod: 34 } };
 // (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the bend forward, the chest
 // tips this much further forward (deg) and the head nods down (deg), into the roll.)
@@ -3198,12 +3198,12 @@ export class Character {
   }
 
   // The one-hand side vault (SIDE_VAULT): c: the climbPose { edge, dir, s (0..1 over the vault), s1..s2 (the feet
-  // over the top bar), sh..sr (the hand down on it), T, bar }. In phases, not one held pose:
+  // over the top bar), sh..sr (the hand down on it), T, bar, duck (rad: bent forward under a window's top) }. In phases, not one held pose:
   //  - the hand reaches out over the last stride, goes down just before the face, holds while the body goes up past
   //    it (the arm straightening: the push), then lets go and the arm swings on with the clip;
   //  - the hips turn side on and lean back over the planted arm as it goes up, and unwind coming down;
-  //  - the legs swing round together on an arc: knees up and out to the side over the top, then on ahead and down
-  //    for the floor, the far leg first, the near one a little after.
+  //  - the legs swing round together on an arc: knees up and out to the side by the time the body reaches the face,
+  //    held up over the whole top (a thick wall too), then on ahead and down for the floor, the far leg first.
   _sideVault(c) {
     const B = this.bones, P = SIDE_VAULT, DG = Math.PI / 180, root = this.root.position, hips = B.Hips;
     if (!hips) return;
@@ -3225,7 +3225,7 @@ export class Character {
       const toHand = _cl.f.copy(right).multiplyScalar(sd);
       const turn = Math.sign(c.dir.z * toHand.x - c.dir.x * toHand.z) * P.turn * DG * arc;
       rotateWorld(hips, _q1.setFromAxisAngle(up, turn));
-      rotateWorld(hips, _q1.setFromAxisAngle(right, P.lean * DG * arc));
+      rotateWorld(hips, _q1.setFromAxisAngle(right, P.lean * DG * arc - (c.duck ?? 0) * arc)); // (through a window: bent forward under its top)
       rotateWorld(hips, _q1.setFromAxisAngle(c.dir, P.roll * DG * arc * sd));
       // the eyes on the landing
       for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(up, -turn * 0.8 * share));
@@ -3235,10 +3235,12 @@ export class Character {
     const lw = smooth(0, Math.max(0.08, c.s1 * 0.9), s) * (1 - smooth(0.82, 1, s));
     if (lw > 0.01) for (const [k, U, L, F] of [[-1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
       if (!U || !L || !F) continue;
-      const lag = k === -sd ? 0 : P.trail; // (the leg on the far side leads)
-      const u = cl((s - (c.s1 - 0.12) - lag) / (1 - (c.s1 - 0.12)), 0, 1), b = Math.sin(Math.PI * Math.min(1, u * 1.25));
+      const lag = k === -sd ? 0 : P.trail, sl = s - lag; // (the leg on the far side leads)
+      // up by the time the body reaches the face (from the hand going down), held up across the whole top, then down
+      const sh = Math.min(c.sh ?? c.s1 * 0.5, c.s1 - 0.04);
+      const u = cl((sl - sh) / (1 - sh), 0, 1), b = smooth(Math.max(0, sh - 0.06), c.s1, sl) * (1 - smooth(c.s2 - 0.02, Math.min(1, c.s2 + 0.3), sl));
       const t = _cl.t.copy(root)
-        .addScaledVector(c.dir, -0.12 + 0.4 * smooth(0, 1, u)) // (from under the body to on ahead, for the floor)
+        .addScaledVector(c.dir, -0.05 + 0.33 * smooth(0, 1, u)) // (from under the body to on ahead, for the floor)
         .addScaledVector(right, (-sd * P.legOut + k * P.gap * 0.5) * b) // (out to the side over the top)
         .setY(Math.max(root.y, c.edge.y + P.legUp) * b + root.y * (1 - b) + P.knee * b); // (knees up over it, then down)
       const pole = _cl.pole.copy(c.dir).multiplyScalar(0.7).addScaledVector(up, 0.4 * b).addScaledVector(right, -sd * 0.5 * b).normalize();
