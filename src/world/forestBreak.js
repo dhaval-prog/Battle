@@ -391,7 +391,7 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
       for (const it of items) {
         it.hp = it.max; it.broken = false; it.shake = 0; it.lean = 0; it.moved = false;
         if (it.mesh) it.mesh.visible = true;
-        if (it.meshes && !c) place(it, null);
+        if (it.meshes) place(it, null); // (a copy the culler draws: as placed again; one it doesn't, the TV unit's boards: its matrix back)
       }
     },
   };
