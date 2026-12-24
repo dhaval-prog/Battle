@@ -95,7 +95,14 @@ function cap(t, max) {
   const html = typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement;
   const canvasIn = typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement;
   // (a picture's turn-over on upload, flipY, works on a canvas but not on an ImageBitmap: only bitmaps already the
-  // right way up are redrawn; canvases drawn in code are left as they are)
+  // right way up are redrawn; canvases drawn in code are left as they are. A model's picture (GLTFLoader, which
+  // reads them as ImageBitmaps in Chrome and in Safari 17 on) is marked for sending before the loader sets its
+  // flipY to false: looked at again once the loader is done with it, and sent again smaller if it was sent.)
+  if (bitmap && t.flipY && !t.userData.capLater) {
+    t.userData.capLater = true;
+    setTimeout(() => { if (t.image === img && !t.flipY) { cap(t, max); if (t.image !== img) t.needsUpdate = true; } }, 0);
+    return;
+  }
   if (!(html && img.complete) && !(bitmap && !t.flipY)) return;
   if (canvasIn) return;
   const k = max / Math.max(img.width, img.height), c = document.createElement('canvas');
