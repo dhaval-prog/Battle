@@ -4645,7 +4645,7 @@ const _lookAt = new THREE.Vector3(), _chest = new THREE.Vector3(), _feetAt = new
 // shot: the camera nudged back each shot (m; at most shotMax), gone at shotBack /s, for a steady view that still
 // feels the gun.
 const AIM_CAM = { drop: 0.25, in: 0.35, side: 0.06, blur: 0.55, settle: 1.1, settleT: 0.22, shot: 0.022, shotMax: 0.06, shotBack: 18 };
-let aimSettle = 9, shotPush = 0, adsWas = 0;
+let aimSettle = 9, shotPush = 0, adsWas = 0, aimClose = 1; // (aimClose: 1 Close, 0 High: Settings › Aim camera, eased)
 const CAMERAS = {
   pubg: { dist: 1.8, side: 0.36, up: 0.05, aimIn: 0.75 },
   shoulder: { dist: 1.5, side: 0.42, up: 0, aimIn: 0.3 },
@@ -4914,7 +4914,7 @@ function updatePlay(dt) {
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
   { const hk = (ctl.move?.kind === 'hang' && !(ctl.move.ledge?.on && ctl.input.aim)) || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back - AIM_CAM.in * ads + shotPush; // lying down: a little further back, to see over the body
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back - AIM_CAM.in * ads * aimClose + shotPush; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -4922,7 +4922,8 @@ function updatePlay(dt) {
   // Lower crouched, and close to the ground lying down (eased, so getting down and up is smooth).
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
-  pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up + fallCam * FALL_CAM.up - AIM_CAM.drop * ads * (1 - proneK);
+  aimClose += ((settings.aimCam === 'high' ? 0 : 1) - aimClose) * (1 - Math.exp(-8 * dt));
+  pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up + fallCam * FALL_CAM.up - AIM_CAM.drop * ads * (1 - proneK) * aimClose;
   rollDip *= Math.exp(-7 * dt); stepKick *= Math.exp(-STEP_KICK.decay * dt);
   pivot.y -= rollDip * 0.1 + sprintCam * SPRINT_CAM.down + (settings.shake !== false ? stepKick * STEP_KICK.dip : 0); // (a roll's hard contact: a small dip)
   if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 0.8;
@@ -4937,7 +4938,7 @@ function updatePlay(dt) {
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += ((CAM.side + aim * (0.3 + AIM_CAM.side) + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * (0.3 + AIM_CAM.side * aimClose) + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);

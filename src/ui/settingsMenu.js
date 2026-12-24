@@ -71,6 +71,12 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
     });
   }
 
+  // Aim camera (main.js AIM_CAM): close at the shoulder or high over the head; applies straight away.
+  const aimCams = sheet.querySelectorAll('[data-aimcam]');
+  const markAim = () => aimCams.forEach((o) => o.classList.toggle('active', o.dataset.aimcam === (settings.aimCam ?? 'close')));
+  markAim();
+  for (const o of aimCams) o.addEventListener('click', () => { settings.aimCam = o.dataset.aimcam; saveSettings(); markAim(); });
+
   // On / off switches that apply straight away.
   const toggle = (attr, key, after) => {
     const btns = sheet.querySelectorAll(`[data-${attr}]`);

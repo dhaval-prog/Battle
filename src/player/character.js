@@ -89,6 +89,10 @@ export const AIR_LIFE = { tuck: 0.32, knee: 0.5, lean: 0.08, back: 0.05, look: 0
 // one foot braced against it (brace: of the leg's length below the hip; `toe` m off it), the other leg hanging
 // (hang, `away` m off it); the chest leaning back off it (back, rad) and the head looking down past the shoulder
 // (look, rad). Eased in at `in`/s, out at `out`/s, and let go `land` s before the ground (the legs then meet it).
+// The in-air clip (jump_loop) held still on one frame (s into its 1 s loop), as the layers over it expect: played
+// on, it looped through a fold of the body sideways at the waist near its loop point (the head down to the hips'
+// height in a long fall).
+export const JUMP_HOLD = 0.42;
 export const WALL_POSE = { handUp: 0.12, handOut: 0.2, palm: 0.04, brace: 0.62, toe: 0.07, hang: 0.9, away: 0.14, back: 0.12, look: 0.35, turn: 0.25, in: 9, out: 6, land: 0.2 };
 export const LAND_POSE = { down: 0.08, dur: 0.45, depth: 0.24, pitch: 0.35, nod: 0.2, arms: 0.75, out: 0.3, stagger: 0.09, moving: 0.65,
   hand: 0.56, handPitch: 1.2, hold: 0.28, holdHigh: 0.55, durHard: 0.8, durHigh: 1.1, reach: [0.42, 0.17], tip: 0.3 };
@@ -803,6 +807,7 @@ export class Character {
     const { fade = 0.2, once = false, timeScale = 1, onDone = null, restart = false, reverse = false } = opts;
     next.timeScale = reverse ? -Math.abs(timeScale) : timeScale;
     next._ts0 = next.timeScale; next._clipName = name; // (its pace as asked: update fits the gait clips' to a person's)
+    if (name === 'jump_loop' && !reverse) next.timeScale = next._ts0 = 0; // (held still: JUMP_HOLD)
     if (next === this.current && !restart) return true;
     const from = this.current;
     const w0 = next !== from ? this._blend.get(next) ?? 0 : 0;
@@ -819,6 +824,7 @@ export class Character {
     next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
     next.clampWhenFinished = once;
     next.play();
+    if (name === 'jump_loop' && !reverse && !resume) next.time = JUMP_HOLD; // (on its held frame)
     if (from && from !== next && fade > 0) {
       this._blendRate = 1 / fade;
       if (!this._blend.has(from)) this._blend.set(from, 1);
