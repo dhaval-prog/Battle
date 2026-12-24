@@ -77,7 +77,7 @@ import { fixLook, randomLook, packLook, unpackLook, allowLook, STARS, unlockedBe
 import { deployWipe } from './ui/deployWipe.js';
 import { actionsOf, held, keyLabel, keysOf, keyName, openKeysEditor } from './ui/keybinds.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
-import { CameraHeight, Shoulder, TOO_CLOSE } from './player/camera.js';
+import { CameraHeight, HEIGHT, Shoulder, TOO_CLOSE } from './player/camera.js';
 import { characterMeshes } from './player/fitprofile.js';
 import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -3896,8 +3896,11 @@ let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 // Over a barrier or a low wall (the controller's VAULT): the camera glides over at about chest height (camera.js
 // HEIGHT.vault), keeps the sprint's view, tilts `roll` rad towards the planted hand, dips its aim `plant` rad as the
 // hand goes down, and dips on the landing by how far it came down.
-const VAULT_CAM = { roll: 0.035, plant: 0.03 };
+// Climbing up onto a wall: the same glide (`climb`: camera.js HEIGHT.climb), the sprint's view kept, and a small dip as
+// the hands land on the top (`hands`: a landing's dip at that many m/s).
+const VAULT_CAM = { roll: 0.035, plant: 0.03, hands: 4.5 };
 const vaulting = () => ctl?.move?.kind === 'vault' && !!ctl.move.style;
+const wallUp = () => ctl?.move?.kind === 'wall';
 let vaultWas = null;
 const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05, in: 3, out: 2, side: 0.12 };
 // Running, the camera trails the body a little (its pace x `lag` s, at most `max` m; eased at `ease` /s), so
@@ -4631,7 +4634,7 @@ function updateFocus(dt) {
   // The height eases (stairs, jumps) and dips a little on a hard landing; climbing and falls are followed closely.
   if (ctl?.sky) { camHeight.reset(hero.root.position.y); focus.copy(focusTarget); return; } // (up high, followed exactly)
   focus.y = ctl && mode === 'play'
-    ? camHeight.update(dt, hero.root.position.y, { grounded: ctl.grounded, climbing: !!ctl.move, vy: ctl.vy, vaulting: vaulting() })
+    ? camHeight.update(dt, hero.root.position.y, { grounded: ctl.grounded, climbing: !!ctl.move, vy: ctl.vy, vaulting: vaulting() || wallUp(), follow: wallUp() ? HEIGHT.climb : HEIGHT.vault })
     : (camHeight.reset(hero.root.position.y), hero.root.position.y);
 }
 const camHeight = new CameraHeight();
@@ -4829,8 +4832,9 @@ function updatePlay(dt) {
   // (a vault's landing: the dip, by how far it came down)
   { const m = vaulting() ? ctl.move : null;
     if (vaultWas && !m && ctl.grounded) camHeight.kick(Math.sqrt(2 * 18 * Math.max(0, vaultWas.over - hero.root.position.y)));
-    vaultWas = m; }
-  if (!vaulting()) { const on = (ctl.sliding || (ctl._gaitNow === 'sprint' && moving && !ctl.crouched)) && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.prone ? 1 : 0;
+    vaultWas = m;
+    if (wallUp() && ctl.move.hit && !ctl.move.camHit && settings.shake !== false) { ctl.move.camHit = true; camHeight.kick(VAULT_CAM.hands); } }
+  if (!vaulting() && !wallUp()) { const on = (ctl.sliding || (ctl._gaitNow === 'sprint' && moving && !ctl.crouched)) && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.prone ? 1 : 0;
     sprintCam += (on - sprintCam) * (1 - Math.exp(-(on ? SPRINT_CAM.in : SPRINT_CAM.out) * dt));
     const turn = dt > 0 ? THREE.MathUtils.euclideanModulo(yaw - lastYaw + Math.PI, Math.PI * 2) - Math.PI : 0; lastYaw = yaw;
     const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
