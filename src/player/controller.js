@@ -159,15 +159,19 @@ export const WINDOW_VAULT = { name: 'window_vault', from: 1.55, to: 2.9, T: 0.8,
 //  - a drop behind: landing with the knees bent by how far it came down (Character.land), a long one a real fall;
 //  - auto (the controller's autoVault, Settings › Auto vault): running or sprinting straight at it, over it by
 //    itself, taking off from a foot as it comes down (at its lowest, under `contact` m) between `far` and `near` m out
-//    (each plus `farPer` / `nearPer` s of the pace: about 1.2 to 0.9 m on the sprint), at `near` whatever the feet
+//    (each plus `farPer` / `nearPer` s of the pace: about 0.75 to 0.5 m on the sprint: one stride, the hands straight
+//    onto it), at `near` whatever the feet
 //    (looking out `look` m for it);
+//  - a side vault keeps low: the hips only `hips` m over the top (the legs fold and swing round over it), at least
+//    `lift` m off the floor; slower over the top than at the take-off and the landing (`ease` of the pace), back
+//    into the run clip from `runBack` of the way (the legs reach for the floor out of it);
 //  - the way over: one arc (a thrown body's: a parabola) from the take-off to the landing, as low as clears the top
 //    bar (`bar`: its own width, down to `barDrop` m below the top) from `front` m before the near face to `past` m
 //    past the far one, landing as far past it as it took off before it (times `land`); the hand put down
 //    `plant.at` m before the face and held `plant.hold` s.
 export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: [0.25, 0.75], clear: { hop: 0.05, side: 0 }, window: 1.9, fall: 1.2,
-  auto: { near: 0.55, nearPer: 0.05, far: 0.45, farPer: 0.12, look: 1.7, every: 1, contact: 0.25 },
-  barDrop: 0.12, front: 0.15, past: 0.05, land: 1, plant: { at: 0.25, hold: 0.12 } };
+  auto: { near: 0.3, nearPer: 0.03, far: 0.35, farPer: 0.06, look: 1.7, every: 1, contact: 0.25 },
+  barDrop: 0.12, front: 0.15, past: 0.05, land: 0.8, hips: 0.12, lift: 0.08, ease: 0.25, runBack: 0.6, plant: { at: 0.25, hold: 0.12 } };
 // Hanging from a ledge (a jump straight up at a wall, the stick let go: _startHang with l.hang; _ledgeHold):
 //   speed: shimmying along it (m/s, the stick pushed all the way); ahead: the edge must go on this far past the
 //     body's middle to shimmy on (m); stride, stepT: each hand moves on this far (m), taking this long (s), the
@@ -993,9 +997,13 @@ export class PlayerController {
       } }
     const v0 = THREE.MathUtils.clamp(this._lastSpeed ?? 0, VAULT.speed.min, VAULT.speed.max);
     const D = Math.max(0.5, Math.hypot(l.to.x - p.x, l.to.z - p.z));
-    const T = THREE.MathUtils.clamp(D / v0, VAULT.T[0], VAULT.T[1]);
+    // (slower over the top, where the hand takes the weight, `ease` of the pace either way: in and out at the pace it came)
+    const T = THREE.MathUtils.clamp(D * (1 + VAULT.ease) / v0, VAULT.T[0], VAULT.T[1]);
     const style = rise < VAULT.hopMax ? 'hop' : 'side';
-    const over = l.top + VAULT.clear[style];
+    // A hop: the body's floor over the top (the run's own legs step over). A side vault: the hips just over the top
+    // (`hips` m), the body as low as that (the legs fold up and swing round over it: character.js), not thrown high.
+    const hipUp = this.c.bones?.Hips ? THREE.MathUtils.clamp(this.c.bones.Hips.getWorldPosition(_o).y - p.y, 0.5, 1.3) : 0.9;
+    const over = style === 'side' ? Math.max(p.y, l.top + VAULT.hips - hipUp) : l.top + VAULT.clear.hop;
     // (the stretch the feet are over the top bar: from just before the near face to just past the far one)
     const bar = l.bar ?? l.deep ?? 0.3;
     const s1 = THREE.MathUtils.clamp((l.d - VAULT.front) / D, 0.05, 0.7), s2 = THREE.MathUtils.clamp((l.d + bar + VAULT.past) / D, s1 + 0.06, 0.92);
@@ -1003,12 +1011,14 @@ export class PlayerController {
     const y0 = p.y, y1 = l.to.y;
     let K = 0;
     for (let i = 0; i <= 8; i++) { const u = s1 + (s2 - s1) * i / 8; K = Math.max(K, (over - y0 - (y1 - y0) * u) / (u * (1 - u))); }
+    K = Math.max(K, VAULT.lift * 4); // (always a little lift off the floor: `lift` m at the top of the arc)
     // the hand down just before the near face, held a moment (pushing off), then let go
     const sh = THREE.MathUtils.clamp((l.d - VAULT.plant.at) / D, 0.03, s1), sr = Math.min(s2, sh + VAULT.plant.hold / T);
     const edge = new THREE.Vector3(p.x + dir.x * l.d, l.top, p.z + dir.z * l.d);
-    this.move = { kind: 'vault', style, t: 0, T, from: p.clone(), to: l.to.clone(), over, s1, s2, sh, sr, K, edge, dir, deep: l.deep ?? 0.3, bar, v: D / T };
+    this.move = { kind: 'vault', style, t: 0, T, from: p.clone(), to: l.to.clone(), over, s1, s2, sh, sr, K, edge, dir, deep: l.deep ?? 0.3, bar, v: D / T,
+      run: this.c.current?._clipName ?? null, hipUp };
     this.busy = 'climb'; this.vy = 0;
-    if (style === 'side') this.c.play('jump_loop', { fade: 0.1 });
+    if (style === 'side') this.c.play('jump_loop', { fade: 0.12 });
     this.onClimb?.('vault');
   }
 
@@ -1032,8 +1042,12 @@ export class PlayerController {
     const m = this.move, p = this.c.root.position, w = this.solids;
     m.t += dt;
     const s = Math.min(1, m.t / m.T);
-    p.x = m.from.x + (m.to.x - m.from.x) * s;
-    p.z = m.from.z + (m.to.z - m.from.z) * s;
+    // on: quickest at the take-off and the landing, slowest over the top (VAULT.ease)
+    const sx = s + (VAULT.ease / (1 + VAULT.ease)) * Math.sin(2 * Math.PI * s) / (2 * Math.PI);
+    p.x = m.from.x + (m.to.x - m.from.x) * sx;
+    p.z = m.from.z + (m.to.z - m.from.z) * sx;
+    // coming down: back into the run under the legs (they reach for the floor from it, not from the in-air pose)
+    if (m.style === 'side' && m.run && !m.back && s > VAULT.runBack) { m.back = true; this.c.play(m.run, { fade: 0.18 }); }
     const dy = m.to.y - m.from.y;
     p.y = m.from.y + dy * s + m.K * s * (1 - s);
     if (s >= m.s2 && m.from.y - m.to.y > VAULT.fall) { // (a long drop behind, below where it set off: off the top, falling, still going)

@@ -214,7 +214,7 @@ const HANG_SHOOT = { turn: 1.15, hips: 0.35, reach: 0.9, drop: 0.04 };
 // down to `hipsOver` m over the top, the legs swung over together on the other side (the feet `legOut` m out from the
 // middle at the top of their arc, `legUp` m over the top plus `knee` m, `gap` m apart, the near leg `trail` of the vault
 // behind the far one), the head kept on the way ahead.
-const SIDE_VAULT = { reach: 0.14, out: 0.1, turn: 62, lean: 12, roll: 36, hipsOver: 0.3, legOut: 0.34, legUp: 0.12, knee: 0.08, gap: 0.12, trail: 0.06 };
+const SIDE_VAULT = { reach: 0.14, out: 0.1, turn: 62, lean: 8, roll: 26, hipsOver: 0.3, legOut: 0.4, legUp: 0.06, knee: 0.02, gap: 0.12, trail: 0.06 };
 const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0, lean: 58, nod: 34 } };
 // (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the bend forward, the chest
 // tips this much further forward (deg) and the head nods down (deg), into the roll.)

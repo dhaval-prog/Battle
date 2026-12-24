@@ -18,21 +18,22 @@ function vault(top, speed, beyond = 0) {
   return { m, path, played, landed, ctl };
 }
 
-test('waist high: a side vault at the pace it came in at, just clearing the top', () => {
+test('waist high: a side vault, low over the top (the hips just over it), slower over the top than in and out', () => {
   const { m, path, played, landed } = vault(0.9, 6.5);
   assert.equal(m.style, 'side');
   assert.ok(played.includes('jump_loop'));
-  assert.ok(Math.abs(m.v - 6.5) < 1.5, `pace kept: ${m.v}`);
+  assert.ok(m.v > 6.5 * 0.65 && m.v < 6.5, `pace: ${m.v}`);
   assert.ok(m.T >= VAULT.T[0] && m.T <= VAULT.T[1]);
-  // over the barrier's top (z 0.6 to 1.0) the feet are above it, but not by much
+  // over the barrier's top (z 0.6 to 1.0) the hips (0.9 m up off the body's floor here) just over it, not thrown high
   const over = path.filter((p) => p.z > 0.6 && p.z < 1.0);
-  assert.ok(over.length > 0 && over.every((p) => p.y > 0.9 && p.y < 0.9 + 0.4), JSON.stringify(over.map((p) => p.y.toFixed(2))));
+  assert.ok(over.length > 0 && over.every((p) => p.y + 0.9 > 0.9 + 0.08 && p.y + 0.9 < 0.9 + 0.25), JSON.stringify(over.map((p) => p.y.toFixed(2))));
   // one arc (a thrown body's): the height's second difference the same all the way, no flat top, no sudden pop up
   const dd = path.slice(2, -1).map((p, i) => p.y - 2 * path[i + 1].y + path[i].y);
   assert.ok(Math.max(...dd) - Math.min(...dd) < 1e-6 && dd[0] < 0);
-  // it goes forward at an even pace (no stop at the top)
+  // on all the way (no stop), quickest in and out, slowest over the top
   const steps = path.slice(1, -1).map((p, i) => p.z - path[i].z); // (the last one's cut short at the end)
-  assert.ok(Math.max(...steps) / Math.min(...steps.filter((s) => s > 0)) < 1.05);
+  const mid = steps[Math.floor(steps.length / 2)];
+  assert.ok(steps.every((s) => s > 0) && steps[0] > mid * 1.3 && steps.at(-1) > mid * 1.3);
   assert.equal(path.at(-1).y, 0); assert.equal(landed.length, 1);
 });
 
