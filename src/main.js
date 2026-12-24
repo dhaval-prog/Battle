@@ -1509,6 +1509,7 @@ function loadGame() {
   ctl.onLand = (h) => { // (no fall damage: a fall from any height only lands hard)
     // Coming down: the boots slamming down, the weight and the gear (the harder the further it fell).
     if (h > 0.3) play('land', { volume: Math.min(1, 0.4 + h * 0.22), rate: rand(0.94, 1.04) * (h > 2.5 ? 0.92 : 1), wet: 0.05, echo: 0.03 });
+    if (h > FALL_CAM.shakeFrom) { camShake(Math.min(FALL_CAM.shakeMax, (h - FALL_CAM.shakeFrom) * FALL_CAM.shake)); buzz(Math.min(60, 15 + h * 4)); } // (a big drop: the view jolts; Camera shake)
   };
   // Catching a ledge: each hand slapping onto the edge; the hand put down again further on as the knee comes up.
   ctl.onHang = (what) => {
@@ -3908,6 +3909,11 @@ const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05,
 const RUN_CAM = { lag: 0.035, max: 0.22, ease: 4 };
 const runLag = new THREE.Vector3();
 let sprintCam = 0, sprintLean = 0, lastYaw = 0;
+// Falling (not a jump's own hop): from `from` m/s down to `full` m/s the camera eases back (back m) and up (up m),
+// the view widens (fov deg) and tilts down a little towards the ground (tilt rad); in at `in`/s, out at `out`/s.
+// Landing from over `shakeFrom` m: a jolt of the view by how far (shake per m, at most shakeMax).
+const FALL_CAM = { from: 5, full: 14, back: 0.6, up: 0.25, fov: 7, tilt: 0.07, in: 3, out: 6, shakeFrom: 2.5, shake: 0.07, shakeMax: 0.45 };
+let fallCam = 0;
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 // Each footfall on the run and the sprint: the camera dips a touch with the weight coming down (STEP_KICK; off
 // with the Camera shake setting).
@@ -4840,7 +4846,10 @@ function updatePlay(dt) {
     const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
     sprintLean += (leanWant - sprintLean) * (1 - Math.exp(-5 * dt)); } else lastYaw = yaw; // (vaulting: the sprint's view held)
   speedBlur?.set(settings.shake !== false ? sprintCam : 0);
-  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + sprintCam * SPRINT_CAM.fov - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
+  { const f = !ctl.grounded && !ctl.move && !ctl.sky && !ctl.dead ? THREE.MathUtils.clamp((-ctl.vy - FALL_CAM.from) / (FALL_CAM.full - FALL_CAM.from), 0, 1) : 0;
+    fallCam += (f - fallCam) * (1 - Math.exp(-(f > fallCam ? FALL_CAM.in : FALL_CAM.out) * dt));
+    camHeight.big = settings.shake !== false; }
+  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + sprintCam * SPRINT_CAM.fov + fallCam * FALL_CAM.fov - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
@@ -4851,7 +4860,7 @@ function updatePlay(dt) {
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
   { const hk = (ctl.move?.kind === 'hang' && !(ctl.move.ledge?.on && ctl.input.aim)) || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back; // lying down: a little further back, to see over the body
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -4859,7 +4868,7 @@ function updatePlay(dt) {
   // Lower crouched, and close to the ground lying down (eased, so getting down and up is smooth).
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
-  pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up;
+  pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up + fallCam * FALL_CAM.up;
   rollDip *= Math.exp(-7 * dt); stepKick *= Math.exp(-STEP_KICK.decay * dt);
   pivot.y -= rollDip * 0.1 + sprintCam * SPRINT_CAM.down + (settings.shake !== false ? stepKick * STEP_KICK.dip : 0); // (a roll's hard contact: a small dip)
   if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 0.8;
@@ -4916,6 +4925,7 @@ function updatePlay(dt) {
   // Standing rolls: the view leans a little with the body (into a roll to the side; a touch, forward or back).
   if (ctl.dodge?.kind === 'stand' || ctl.dodge?.kind === 'land' || ctl.dodge?.kind === 'mantle') { const d = ctl.dodge; camera.rotateZ(Math.sin(Math.PI * Math.min(1, d.t / d.len)) * (d.dir === 'l' ? 0.05 : d.dir === 'r' ? -0.05 : 0.02)); }
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
+  if (fallCam > 1e-3) camera.rotateX(-FALL_CAM.tilt * fallCam); // (falling: a look down towards the ground)
   if (Math.abs(sprintLean) > 1e-4) camera.rotateZ(sprintLean); // (sprinting: into the turn)
   if (vaulting() && ctl.move.style === 'side' && settings.shake !== false) { // (VAULT_CAM: towards the planted hand; a dip as it goes down)
     const m = ctl.move, s = Math.min(1, m.t / m.T), sd = hero.rifleHand === 'left' ? 1 : -1;

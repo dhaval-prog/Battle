@@ -234,7 +234,15 @@ export const HANG = {
 export const STOP_SKID = { from: 3.5, carry: 0.55, dur: 0.28, sound: 5.5 };
 export const SLIDE = { dur: 0.7, min: 5.5, end: 3.2, steer: 1.2, blocked: 0.35, cool: 0.4 };
 const LAND_ROLL_MIN = 0.4; // m: a jump on the sprint coming down at least this far lands in a roll (not onto something as high)
-const LAND_CLIP = 3; // m: a fall standing still from higher than this plays the landing clip (shorter: the knees only)
+// Coming down from a height (FALL_LAND), by how far it fell (m): under `soft` the knees only (Character.land); from
+// there a deep landing (Character.landPose: the knees well bent, the chest over, the arms out in front), slowed to
+// `slow` of the pace and back to it over `back` s (more for a bigger drop) with the stick held; from `roll` on the
+// move, the forward roll (LAND_ROLL); from `roll` standing still, down onto one hand (three-point), still for
+// `hold` s (`holdHigh` from `high` m) before it can move, then up.
+export const FALL_LAND = { soft: 1, roll: 2.5, high: 5, slow: 0.45, back: 0.4, hold: 0.28, holdHigh: 0.55 };
+// Running off an edge (not a jump): the run's own clip kept going `keep` s into the air (the last stride carried
+// on), not the jump's tucked pose at once.
+export const OFF_EDGE = { keep: 0.22 };
 const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can't stand up)
 // Walking into a wall: below `stand` of the move let through (eased at `ease`), the legs stand still; below
 // `walk`, a run slows to a walk.
@@ -442,11 +450,20 @@ export class PlayerController {
     return true;
   }
 
+  // The pace kept just after a landing from a height (FALL_LAND): `k` of it at first, back to all of it over `back` s.
+  _landK() {
+    const L = this._landSlow;
+    if (!L) return 1;
+    const u = THREE.MathUtils.clamp((L.t - L.hold) / L.back, 0, 1);
+    return L.k + (1 - L.k) * u * u * (3 - 2 * u);
+  }
+
   // Landing from a jump on the sprint: the roll from the hands touching down (ROLL_CLIP.land), straight on the way
   // it was running, carrying its speed; then (the stick held) back into the sprint.
   _startLandRoll() {
     const c = this.c, kind = 'land', dir = 'f', [len, dist] = DODGE.land.f, way = this.facing;
-    this.dodge = { kind, dir, t: 0, len, dist, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0, carry: SPEED.sprint };
+    const pace = THREE.MathUtils.clamp((this._lastSpeed ?? SPEED.sprint) / SPEED.sprint, 0.6, 1); // (a run's roll is shorter than a sprint's)
+    this.dodge = { kind, dir, t: 0, len, dist: dist * pace, done: 0, way, way0: way, face0: way, turn: 0, clip: true, hits: rollContacts(kind, dir, true), hit: 0, carry: Math.max(SPEED.run, this._lastSpeed ?? SPEED.sprint) }; // (the pace it came in at)
     c.play(ROLL_CLIP.name, { fade: 0.1, once: true, restart: true, timeScale: 0 });
     if (c.actions[ROLL_CLIP.name]) c.actions[ROLL_CLIP.name].time = ROLL_CLIP.land.from;
     c.rollPose = { kind, dir, u: 0, clip: true };
@@ -492,7 +509,17 @@ export class PlayerController {
     root.position.x = THREE.MathUtils.clamp(root.position.x + Math.sin(d.way) * step, this.box.x0, this.box.x1);
     root.position.z = THREE.MathUtils.clamp(root.position.z + Math.cos(d.way) * step, this.box.z0, this.box.z1);
     this.solids?.push(root.position, true, true);
-    if (this.solids) root.position.y = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3 + (d.below ?? 0));
+    if (this.solids) {
+      const g = this.solids.groundAt(root.position.x, root.position.z, root.position.y + 0.3 + (d.below ?? 0));
+      // (rolled off an edge: not down to the ground below in one go, but falling from here, out of the roll)
+      if (!d.below && g < root.position.y - 0.45) {
+        this.dodge = null; c.rollPose = null; this.state = ''; this.crouched = false;
+        this.grounded = false; this.vy = 0; this._peakY = root.position.y; this._offEdge = { t: 0 }; c.offEdge = true;
+        if (this._drawAfter) { this._drawAfter = false; c.holster(false); }
+        return;
+      }
+      root.position.y = g;
+    }
     if (d.below) root.position.y -= d.below * (1 - smooth01(d.t / MANTLE_ROLL.rise)); // (rolling up onto the top from below its edge)
     root.rotation.y = this.facing;
     c.rollPose.u = u;
@@ -1463,6 +1490,7 @@ export class PlayerController {
           this.vy = JUMP_SPEED;
           this.grounded = false;
           this._jumped = true; this._grabbed = false; // (a ledge may be caught on the way: _airLedge)
+          this._offEdge = null; c.offEdge = false; c.airLean = Math.min(1, (this._moving ? this._lastSpeed ?? 0 : 0) / 6);
           this._airT = 0; c.airT = 0; // (time in the air: the arms and legs cycling, character._airCycle)
           // On the sprint: a running jump (knees bent, pushed up, arms forward), running on in the air, and down
           // into a roll (_startLandRoll), straight back into the sprint.
@@ -1537,6 +1565,10 @@ export class PlayerController {
       else if ((this.healing.t += dt) >= this.healing.dur) { this.healing = null; this.onHealDone?.(); }
     }
     if (amount < 0.15 || (this.busy && !runToss)) amount = 0;
+    // (just down from a height: still while down on the hand, then slowed, back to the pace: FALL_LAND)
+    const LS = this._landSlow;
+    if (LS && ((LS.t += dt) >= LS.hold + LS.back || !this.grounded)) this._landSlow = null;
+    if (this._landSlow && LS.t < LS.hold) amount = 0;
     let moving = amount > 0;
 
     // Walk / run / sprint (with hysteresis: see locomotion.js).
@@ -1633,6 +1665,7 @@ export class PlayerController {
       // On stairs, slower: up more than down, eased in and out so the change isn't a jolt (STAIR_PACE).
       this._stairK = THREE.MathUtils.damp(this._stairK ?? 1, this.grounded && this._stairOn ? STAIR_PACE[this._stairOn] : 1, STAIR_PACE.ease, dt);
       speed *= this._stairK;
+      speed *= this._landK();
       this._lastSpeed = speed; this._lastWay = [wx, wz];
       const x0 = root.position.x, z0 = root.position.z;
       root.position.x = THREE.MathUtils.clamp(root.position.x + wx * speed * dt, this.box.x0, this.box.x1);
@@ -1648,11 +1681,18 @@ export class PlayerController {
 
     // ---- vertical --------------------------------------------------------------------
     // On a floor: up a step, down a step, or off the edge.
+    if (this.grounded) this._offY = root.position.y; // (where it last stood: a fall is measured from there, FALL_LAND)
     if (this.grounded && this.solids) {
       const g = this.solids.ground(root.position.x, root.position.z, root.position.y);
       // (going down stairs: down each step, not a little fall off every one)
       if (g >= root.position.y - (this._stairOn === 'down' ? STEP_UP + 0.05 : 0.3)) root.position.y = this._stairOn ? this._stairRamp(g, dt) : g;
-      else { this.grounded = false; this.vy = 0; this._peakY = root.position.y; }
+      else {
+        this.grounded = false; this.vy = 0; this._peakY = root.position.y;
+        // (off the edge on the run: the stride carried on into the air for a moment, OFF_EDGE)
+        const cur = c.currentName ?? '', run = moving && (gait === 'run' || gait === 'sprint') && /^(run|sprint)/.test(cur);
+        this._offEdge = { t: 0, clip: run ? cur : null, ts: run ? c.actions[cur]?.timeScale ?? 1 : 1 };
+        c.offEdge = run ? 'run' : true; c.airLean = Math.min(1, (moving ? this._lastSpeed ?? 0 : 0) / 6);
+      }
     }
     if (this._skid) { // pulled up short of cover: sliding to a stop
       const S = this._skid;
@@ -1669,6 +1709,9 @@ export class PlayerController {
       if (hl) { this._startHang(hl); return; }
       const floor = this.solids ? this.solids.ground(root.position.x, root.position.z, root.position.y) : 0;
       if (this.vy < 0 && !this.move && !this.prone) this.c.fallT = this._fallT = fallT + dt;
+      // (about how long until it lands, any fall: the legs and arms getting ready for the ground, character._airLife)
+      { const hh = Math.max(0, root.position.y - floor); this.c.airLand = (this.vy + Math.sqrt(this.vy * this.vy + 2 * GRAVITY * hh)) / GRAVITY; }
+      if (this._offEdge) this._offEdge.t += dt;
       this.c.airRun = !!this._airRun;
       // How long it's been in the air on a running jump, and about how long until it lands (for the arms and legs
       // cycling, and coming round to meet the ground: character._airCycle).
@@ -1706,9 +1749,18 @@ export class PlayerController {
         // (Not into a wall close ahead, as after jumping at one too high to catch: it just lands.)
         const fw = _f.set(Math.sin(this.facing), 0, Math.cos(this.facing));
         const wall = this.solids?.raycast(_o.set(root.position.x, root.position.y + 0.5, root.position.z), fw, 1.8);
-        if (airRun && fell > LAND_ROLL_MIN && !wall && !this.prone && c.has(ROLL_CLIP.name)) { this._startLandRoll(); return; }
-        // (a short drop: the knees take it (Character.land), nothing else stops; only a big one plays the clip)
-        if (!moving && fell > LAND_CLIP) this._oneShot('jump_down', 0.08, 2);
+        this._offEdge = null; c.offEdge = false; this._fallT = 0; c.fallT = 0; c.airLand = null; // (down: no longer falling, this frame too)
+        // On the move from a height, or a jump on the sprint: the forward roll. Standing still from a height: down
+        // onto a hand. Otherwise, from a metre or so: a deep landing, slowed a moment (FALL_LAND).
+        // (by how far below where it left the ground it came down: a plain jump's own height is no fall)
+        const F = FALL_LAND, drop = Math.max((this._offY ?? floor) - floor, fell - JUMP_SPEED * JUMP_SPEED / (2 * GRAVITY));
+        if (!wall && !this.prone && c.has(ROLL_CLIP.name) && ((airRun && fell > LAND_ROLL_MIN) || (moving && drop >= F.roll))) { this._startLandRoll(); return; }
+        if (drop >= F.soft && !this.prone) {
+          const hard = !moving && drop >= F.roll;
+          c.landPose?.(drop, moving, hard);
+          this._landSlow = hard ? { t: 0, hold: drop >= F.high ? F.holdHigh : F.hold, back: F.back * 1.4, k: 0.3 }
+            : { t: 0, hold: 0, back: F.back * Math.min(1.6, 0.6 + drop / 4), k: F.slow };
+        }
       }
     }
 
@@ -1780,6 +1832,10 @@ export class PlayerController {
       grounded: this.grounded, vy: this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched, sideJump: this._sideJump, pistol: c.rifle?.userData.gun === 'pistol' && !(c.rifleGone || c.holstered || c._rifleHidden),
       aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden), airRun: !!this._airRun,
     });
+    // (off an edge on the run: the stride carried on a moment, OFF_EDGE; slowed after a landing: the legs too)
+    const OE = this._offEdge;
+    if (!this.grounded && OE?.clip && OE.t < OFF_EDGE.keep && c.has(OE.clip)) { clip = OE.clip; scale = OE.ts; arms = false; }
+    if (this._landSlow && this.grounded) scale *= Math.max(0.6, this._landK());
     // (in cover, or stepping out of it: its own clips, player/coverAnim.js)
     const cc = this._coverClip(dt, inp, cov);
     if (cc) { clip = cc.clip; scale = cc.ts; arms = false; }

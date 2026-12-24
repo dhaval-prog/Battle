@@ -16,6 +16,7 @@ export const HEIGHT = {
   snap: 3, // m: a jump this big at once is a teleport (respawn): no easing
   dipPerSpeed: 0.014, // m of dip per m/s of landing speed above dipMinSpeed (a plain jump: about 5 cm)
   dipMax: 0.08, // m: the deepest dip (a fall of about 4 m or more)
+  dipBig: 0.2, // m: the deepest with Camera shake on (CameraHeight.big): a long fall lands harder (about 0.17 m from 10 m)
   dipMinSpeed: 2.5, // m/s: softer landings (a small hop, a step down) don't dip
   spring: 18, // the dip's spring (critically damped): back in about 0.3 s
   vault: 0.35, // share of a vault's rise and fall the camera follows (the rest held back, so it glides over: no pop up and drop)
@@ -47,7 +48,7 @@ export class CameraHeight {
     if (wasAir && grounded && !climbing) {
       const speed = -this._vy;
       // A critically damped spring kicked with velocity v peaks at v / (k e): kick so the low point is the dip.
-      if (speed > HEIGHT.dipMinSpeed) this.dipV -= Math.min(HEIGHT.dipMax, (speed - HEIGHT.dipMinSpeed) * HEIGHT.dipPerSpeed) * HEIGHT.spring * Math.E;
+      if (speed > HEIGHT.dipMinSpeed) this.dipV -= Math.min(this.big ? HEIGHT.dipBig : HEIGHT.dipMax, (speed - HEIGHT.dipMinSpeed) * HEIGHT.dipPerSpeed) * HEIGHT.spring * Math.E;
     }
     this._air = !grounded && !climbing;
     this._vy = vy;
