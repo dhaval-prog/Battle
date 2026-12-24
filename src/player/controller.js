@@ -174,6 +174,12 @@ export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: 
   auto: { near: 0.3, nearPer: 0.03, far: 0.35, farPer: 0.06, look: 1.7, every: 1, contact: 0.25 },
   barDrop: 0.12, front: 0.15, past: 0.05, land: 0.8, hips: 0.12, lift: 0.08, ease: 0.25, runBack: 0.6, plant: { at: 0.25, hold: 0.12 },
   duck: { room: 0.1, max: 55 } };
+// Climbing up onto a wall (the mantle clip, WALL_CLIMB) at the pace it came in at: the clip played `rate` faster per
+// m/s over `pace` (up to `max` times), and on into the run as soon as the feet are up on the top (WALL_CLIMB.rise[1]) and over it,
+// not crouched there still to the end of the clip; the run clip fading in over `fade` s. Lower ledges (under
+// WALL_CLIMB.low) are a hop up at the run's pace (_startVault, style 'hop'). The auto vault (VAULT.auto) climbs
+// too, on the sprint, onto anything up to `auto` m.
+export const CLIMB_KEEP = { pace: 3, rate: 0.12, max: 1.45, fade: 0.25, auto: 1.3 };
 // Hanging from a ledge (a jump straight up at a wall, the stick let go: _startHang with l.hang; _ledgeHold):
 //   speed: shimmying along it (m/s, the stick pushed all the way); ahead: the edge must go on this far past the
 //     body's middle to shimmy on (m); stride, stepT: each hand moves on this far (m), taking this long (s), the
@@ -839,20 +845,21 @@ export class PlayerController {
     // (on, at the end: as far past the face as in the clip; up: onto the top)
     const kf = Math.max(0.2, (l.d + P1.fwd - W.face * u) / along);
     const ky = (l.top - p.y) / Math.max(0.05, P1.up - P0.up);
-    this.move = { kind: 'wall', t: t0, t0, from: p.clone(), dir: f.clone(), P0, kf, ky, top: l.top, hit: false };
+    const rate = THREE.MathUtils.clamp(1 + Math.max(0, (this._lastSpeed ?? 0) - CLIMB_KEEP.pace) * CLIMB_KEEP.rate, 1, CLIMB_KEEP.max);
+    this.move = { kind: 'wall', t: t0, t0, from: p.clone(), dir: f.clone(), P0, kf, ky, top: l.top, hit: false, rate, run: c.current?._clipName ?? null };
     this.busy = 'climb';
     this.vy = 0;
     this._fallT = 0; c.fallT = 0;
     // Both hands for the wall: the gun goes onto the back, and comes back once up.
     this._drawAfter = c.armed && c.holster(true);
-    c.play(W.name, { fade: W.fade, once: true, restart: true });
+    c.play(W.name, { fade: W.fade, once: true, restart: true, timeScale: rate });
     c.actions[W.name].time = t0;
     this.onClimb?.('hang');
   }
 
   _updateWallClimb(dt) {
     const m = this.move, c = this.c, p = c.root.position, W = WALL_CLIMB;
-    m.t += dt;
+    m.t += dt * (m.rate ?? 1);
     const P = c.climbAt(Math.min(m.t, W.done));
     p.x = m.from.x + m.dir.x * (P.fwd - m.P0.fwd) * m.kf;
     p.z = m.from.z + m.dir.z * (P.fwd - m.P0.fwd) * m.kf;
@@ -861,7 +868,11 @@ export class PlayerController {
     this.moveSpeed = 0;
     // The hands slapping onto the top.
     if (!m.hit && m.t >= Math.min(W.hands - 0.06, m.t0 + 0.05)) { m.hit = true; this.onHang?.('hand', 1); this.onHang?.('hand', -1); }
-    if (m.t < W.done) return true;
+    // (the stick held: on into the run as soon as the feet are up, CLIMB_KEEP; let go, the clip to its end, crouched)
+    const on = Math.hypot(this.input.moveX, this.input.moveY) > 0.15;
+    const onTop = on && m.t >= W.rise[1] && (!this.solids || this.solids.groundAt(p.x, p.z, p.y + 0.3) > m.top - 0.15); // (over the top, not still over the edge)
+    if (m.t < W.done && !onTop) return true;
+    if (on && m.run && c.has(m.run)) c.play(m.run, { fade: CLIMB_KEEP.fade });
     // Up: on the floor at the top, and (the stick held) straight on into the run.
     p.y = this.solids ? this.solids.groundAt(p.x, p.z, p.y + STEP_UP) : m.top;
     c.climbPose = null;
@@ -971,6 +982,7 @@ export class PlayerController {
     const rise = l.top - p.y;
     // Up onto something chest high or more: the mantle clip (WALL_CLIMB), taken up partway (the hands going onto it).
     if (l.kind === 'climb' && rise >= WALL_CLIMB.low && this.c.has(WALL_CLIMB.name) && this.c.climbPath) return this._startWallClimb(l, _f.clone());
+    if (l.kind === 'climb') return this._startVault(l, rise, true); // (lower: a hop up onto it, at the run's pace)
     const face = new THREE.Vector3(p.x + _f.x * Math.max(0, l.d - 0.32), 0, p.z + _f.z * Math.max(0, l.d - 0.32));
     const T = l.kind === 'vault' ? 0.5 + rise * 0.15 : 0.45 + rise * 0.35;
     // edge: the top of the wall's face, where the hands go.
@@ -987,13 +999,13 @@ export class PlayerController {
 
   // Over a barrier, a barricade or a low wall (VAULT): at the pace it came in at, a long stride over (hop) or a
   // one-hand side vault, straight on into the run.
-  _startVault(l, rise) {
+  _startVault(l, rise, climb = false) {
     const p = this.c.root.position, dir = new THREE.Vector3(l.to.x - p.x, 0, l.to.z - p.z).normalize();
     // Landing about as far past the top bar as it took off before it (`land` of that), so the arc's even, not steep
     // up and short down; nearer if something's in the way out there.
     { const w = this.solids, bar0 = l.bar ?? l.deep ?? 0.3, out = l.d + bar0 + Math.max(VAULT_PAST, (l.d - VAULT.front) * VAULT.land);
       const now = Math.hypot(l.to.x - p.x, l.to.z - p.z);
-      if (w && out > now && !w.raycast(_o.set(p.x, l.top + 0.3, p.z), dir, out + 0.25)) {
+      if (!climb && w && out > now && !w.raycast(_o.set(p.x, l.top + 0.3, p.z), dir, out + 0.25)) {
         const x = p.x + dir.x * out, z = p.z + dir.z * out, y = w.groundAt(x, z, l.top + 0.3);
         if (Math.abs(y - l.to.y) < 0.3) l = { ...l, to: new THREE.Vector3(x, y, z) };
       } }
@@ -1001,7 +1013,7 @@ export class PlayerController {
     const D = Math.max(0.5, Math.hypot(l.to.x - p.x, l.to.z - p.z));
     // (slower over the top, where the hand takes the weight, `ease` of the pace either way: in and out at the pace it came)
     const T = THREE.MathUtils.clamp(D * (1 + VAULT.ease) / v0, VAULT.T[0], VAULT.T[1]);
-    const style = rise < VAULT.hopMax ? 'hop' : 'side';
+    const style = climb || rise < VAULT.hopMax ? 'hop' : 'side';
     // A hop: the body's floor over the top (the run's own legs step over). A side vault: the hips just over the top
     // (`hips` m), the body as low as that (the legs fold up and swing round over it: character.js), not thrown high.
     const hipUp = this.c.bones?.Hips ? THREE.MathUtils.clamp(this.c.bones.Hips.getWorldPosition(_o).y - p.y, 0.5, 1.3) : 0.9;
@@ -1012,7 +1024,7 @@ export class PlayerController {
     const low = l.win && Number.isFinite(l.room) ? VAULT.hips + headUp + VAULT.duck.room - l.room : 0;
     const duck = low > 0 ? Math.min(VAULT.duck.max * Math.PI / 180, Math.acos(THREE.MathUtils.clamp((headUp - low) / headUp, -1, 1))) : 0;
     // (the stretch the feet are over the top bar: from just before the near face to just past the far one)
-    const bar = l.bar ?? l.deep ?? 0.3;
+    const bar = climb ? D : l.bar ?? l.deep ?? 0.3; // (up onto it: over the top to the end)
     const s1 = THREE.MathUtils.clamp((l.d - VAULT.front) / D, 0.05, 0.7), s2 = THREE.MathUtils.clamp((l.d + bar + VAULT.past) / D, s1 + 0.06, 0.92);
     // One arc: y = from + (to - from) s + K s (1 - s), K the least that keeps it over the top all the way from s1 to s2.
     const y0 = p.y, y1 = l.to.y;
@@ -1439,7 +1451,8 @@ export class PlayerController {
       && this._moving && this._dir === 'forward' && (this._gait === 'run' || this._gait === 'sprint') && (this._lastSpeed ?? 0) > 2.5
       && (this._avTick = ((this._avTick ?? 0) + 1) % VAULT.auto.every) === 0) {
       const fd = this._footDown(), l = this.ledge(true), A = VAULT.auto, v = this._lastSpeed;
-      if (l?.kind === 'vault' && l.d < A.far + v * A.farPer && (l.d < A.near + v * A.nearPer || fd)) { this._startLedge(l); return; }
+      const up = l?.kind === 'climb' && this._gait === 'sprint' && l.top - this.c.root.position.y <= CLIMB_KEEP.auto;
+      if ((l?.kind === 'vault' || up) && l.d < A.far + v * A.farPer && (l.d < A.near + v * A.nearPer || fd)) { this._startLedge(l); return; }
     }
     if (inp.jump) {
       inp.jump = false;

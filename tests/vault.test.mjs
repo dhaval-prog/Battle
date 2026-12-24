@@ -81,3 +81,19 @@ test('a window: the same side vault, ducking under a low top', async () => {
   assert.equal(tall.style, 'side'); assert.equal(tall.duck, 0); // (room to spare: upright)
   assert.ok(low.duck > 0.5, `ducks under a low top: ${low.duck}`);
 });
+
+test('a low ledge to climb: a hop up onto it at the run pace, landing on the top', async () => {
+  const THREE = await import('three');
+  const { PlayerController } = await import('../src/player/controller.js');
+  const played = [], c = { root: new THREE.Object3D(), play: (n) => played.push(n), land() {}, has: () => true };
+  const ctl = Object.create(PlayerController.prototype);
+  Object.assign(ctl, { c, _lastSpeed: 4, solids: { groundAt: (x, z) => (z > 0.5 ? 0.6 : 0) }, onClimb() {}, onLand() {}, input: { moveX: 0, moveY: 1 } });
+  ctl._startLedge({ kind: 'climb', d: 0.5, top: 0.6, to: new THREE.Vector3(0, 0.6, 0.9) });
+  const m = ctl.move;
+  assert.equal(m.style, 'hop'); assert.equal(played.length, 0); // (the run's own legs)
+  assert.ok(m.v >= 2.4, `on, not stopping: ${m.v}`); // (a short hop: at least VAULT.T[0] long)
+  let minOver = Infinity;
+  for (let i = 0; i < 200 && ctl.move; i++) { ctl._updateVault(1 / 60); if (c.root.position.z > 0.55 && ctl.move) minOver = Math.min(minOver, c.root.position.y); }
+  assert.ok(minOver >= 0.6, `over the top edge: ${minOver}`);
+  assert.equal(c.root.position.y, 0.6);
+});
