@@ -170,9 +170,20 @@ export const WINDOW_VAULT = { name: 'window_vault', from: 1.55, to: 2.9, T: 0.8,
 //    bar (`bar`: its own width, down to `barDrop` m below the top) from `front` m before the near face to `past` m
 //    past the far one, landing as far past it as it took off before it (times `land`); the hand put down
 //    `plant.at` m before the face and held `plant.hold` s.
-export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: [0.36, 0.75], clear: { hop: 0.05, side: 0 }, window: 1.9, fall: 1.2,
+// Real time (VAULT_TIME, s from the take-off to the feet down): a side vault `slow` s coming in at `slowAt` m/s or
+// less, `run` s at a run's pace, `sprint` at a sprint's, `perM` more for each m it stands over `ref` m; through a
+// window `window` s (from a sill `winRef` m up); a hop (under hopMax) no quicker than `hop`. (Before: the time
+// from the pace alone, 0.39 s over a 0.9 m barricade on the sprint.) Over it the hand takes the weight `plant` s (VAULT.plant.hold).
+// Over it the body keeps `keep` of the pace it came in at (landing further on where there's room). Out of it (VAULT_OUT): the pace cut to `k` at the landing (the hand's push and the landing take it), back over
+// `back` s, never on faster than it came in.
+export const VAULT_TIME = { slow: 0.72, slowAt: 3.4, run: 0.62, sprint: 0.52, perM: 0.15, ref: 0.9, window: 0.85, winRef: 1.1, hop: 0.36 };
+export const VAULT_OUT = { k: 0.75, back: 0.5, keep: 0.75 };
+// The step into a side vault (VAULT_PREP): the last `t` s still on the floor, on at the pace, the hips sinking
+// `dip` m into the take-off (character.js _sideVault), then the arc.
+export const VAULT_PREP = { t: 0.1, dip: 0.06 };
+export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: [0.36, 1.1], clear: { hop: 0.05, side: 0 }, window: 1.9, fall: 1.2,
   auto: { near: 0.3, nearPer: 0.03, far: 0.35, farPer: 0.06, look: 1.7, every: 1, contact: 0.25 },
-  barDrop: 0.12, front: 0.15, past: 0.05, land: 0.8, hips: 0.12, lift: 0.08, ease: 0.25, runBack: 0.6, plant: { at: 0.25, hold: 0.12 },
+  barDrop: 0.12, front: 0.15, past: 0.05, land: 0.8, hips: 0.12, lift: 0.08, ease: 0.4, runBack: 0.93, plant: { at: 0.25, hold: 0.2 },
   duck: { room: 0.1, max: 55 } };
 // Climbing up onto a wall (the mantle clip, WALL_CLIMB) at the pace it came in at: the clip played `rate` faster per
 // m/s over `pace` (up to `max` times), and on into the run as soon as the feet are up on the top (WALL_CLIMB.rise[1]) and over it,
@@ -199,6 +210,8 @@ export const MANTLE_ROLL = { room: 1.5, flat: 0.12, at: 0.32, tip: 0.26, fwd: 0.
 export const MANTLE_FLOW = { lift: 0.8, press: 0.3, pressOn: 0.3, over: 0.6, up: 0.35, rollOver: 0.5, dip: 0.03 };
 // A smooth curve through keys [[t, a, b], ...] at time t (cubic Hermite, monotone: no overshoot; the speed carried
 // on through each key, still at the first, and at the last unless `go` (going on at the last key's speed)). [a, b].
+// The vault's way along (of the way, at time s of it): quickest at the take-off and the landing, slowest over the top (VAULT.ease).
+function vaultX(s) { return s + (VAULT.ease / (1 + VAULT.ease)) * Math.sin(2 * Math.PI * s) / (2 * Math.PI); }
 function hermite(K, t, go = false) {
   const n = K.length;
   if (t <= K[0][0]) return [K[0][1], K[0][2]];
@@ -1065,19 +1078,25 @@ export class PlayerController {
   // one-hand side vault, straight on into the run.
   _startVault(l, rise, climb = false) {
     const p = this.c.root.position, dir = new THREE.Vector3(l.to.x - p.x, 0, l.to.z - p.z).normalize();
+    const v0 = THREE.MathUtils.clamp(this._lastSpeed ?? 0, VAULT.speed.min, VAULT.speed.max);
+    const style = climb || rise < VAULT.hopMax ? 'hop' : 'side', VT = VAULT_TIME;
+    // (real time: VAULT_TIME)
+    const pace = THREE.MathUtils.clamp((v0 - SPEED.run) / (SPEED.sprint - SPEED.run), 0, 1), slow = THREE.MathUtils.clamp((SPEED.run - v0) / (SPEED.run - VT.slowAt), 0, 1);
+    const real = l.win ? VT.window + VT.perM * Math.max(0, rise - VT.winRef) : VT.run + (VT.sprint - VT.run) * pace + (VT.slow - VT.run) * slow + VT.perM * (rise - VT.ref);
     // Landing about as far past the top bar as it took off before it (`land` of that), so the arc's even, not steep
     // up and short down; nearer if something's in the way out there.
-    { const w = this.solids, bar0 = l.bar ?? l.deep ?? 0.3, out = l.d + bar0 + Math.max(VAULT_PAST, (l.d - VAULT.front) * VAULT.land);
+    { const w = this.solids, bar0 = l.bar ?? l.deep ?? 0.3;
+      // (a side vault: far enough on that it keeps VAULT_OUT.keep of the pace it came in at over the real time)
+      const out = Math.max(l.d + bar0 + Math.max(VAULT_PAST, (l.d - VAULT.front) * VAULT.land), style === 'side' ? VAULT_OUT.keep * v0 * THREE.MathUtils.clamp(real, VAULT.T[0], VAULT.T[1]) : 0);
       const now = Math.hypot(l.to.x - p.x, l.to.z - p.z);
-      if (!climb && w && out > now && !w.raycast(_o.set(p.x, l.top + 0.3, p.z), dir, out + 0.25)) {
+      if (!climb && w?.raycast && out > now && !w.raycast(_o.set(p.x, l.top + 0.3, p.z), dir, out + 0.25)) {
         const x = p.x + dir.x * out, z = p.z + dir.z * out, y = w.groundAt(x, z, l.top + 0.3);
         if (Math.abs(y - l.to.y) < 0.3) l = { ...l, to: new THREE.Vector3(x, y, z) };
       } }
-    const v0 = THREE.MathUtils.clamp(this._lastSpeed ?? 0, VAULT.speed.min, VAULT.speed.max);
     const D = Math.max(0.5, Math.hypot(l.to.x - p.x, l.to.z - p.z));
     // (slower over the top, where the hand takes the weight, `ease` of the pace either way: in and out at the pace it came)
-    const T = THREE.MathUtils.clamp(D * (1 + VAULT.ease) / v0, VAULT.T[0], VAULT.T[1]);
-    const style = climb || rise < VAULT.hopMax ? 'hop' : 'side';
+    // (a hop at the run's own pace, no quicker than VT.hop)
+    const T = THREE.MathUtils.clamp(style === 'hop' ? Math.max(VT.hop, D * (1 + VAULT.ease) / v0) : real, VAULT.T[0], VAULT.T[1]);
     // A hop: the body's floor over the top (the run's own legs step over). A side vault: the hips just over the top
     // (`hips` m), the body as low as that (the legs fold up and swing round over it: character.js), not thrown high.
     const hipUp = this.c.bones?.Hips ? THREE.MathUtils.clamp(this.c.bones.Hips.getWorldPosition(_o).y - p.y, 0.5, 1.3) : 0.9;
@@ -1092,16 +1111,28 @@ export class PlayerController {
     const s1 = THREE.MathUtils.clamp((l.d - VAULT.front) / D, 0.05, 0.7), s2 = THREE.MathUtils.clamp((l.d + bar + VAULT.past) / D, s1 + 0.06, 0.92);
     // One arc: y = from + (to - from) s + K s (1 - s), K the least that keeps it over the top all the way from s1 to s2.
     const y0 = p.y, y1 = l.to.y;
+    // (a side vault: the take-off step first, on the floor for `pr` of the time: VAULT_PREP; the arc over the rest)
+    const pr = style === 'side' ? Math.min(VAULT_PREP.t / T, s1 * 0.6) : 0, arcU = (u) => (u - pr) / (1 - pr);
+    // (its top over the middle of the bar, not half way along a long landing: the arc's time bent by `skew`, so it
+    // peaks when the body's over the bar (the hand's push sends it on and down from there))
+    let skew = 1;
+    if (style === 'side') {
+      const mid = (s1 + s2) / 2; let tb = mid; // (the time the body's over the bar's middle: sx(tb) = mid)
+      for (let i = 0; i < 20; i++) tb -= (vaultX(tb) - mid) / Math.max(0.2, 1 + VAULT.ease / (1 + VAULT.ease) * Math.cos(2 * Math.PI * tb));
+      const ub = THREE.MathUtils.clamp(arcU(tb), 0.25, 0.75);
+      skew = Math.log(0.5) / Math.log(ub);
+    }
+    const bend = (u) => Math.pow(THREE.MathUtils.clamp(u, 0, 1), skew);
     let K = 0;
-    for (let i = 0; i <= 8; i++) { const u = s1 + (s2 - s1) * i / 8; K = Math.max(K, (over - y0 - (y1 - y0) * u) / (u * (1 - u))); }
+    for (let i = 0; i <= 8; i++) { const u = arcU(s1 + (s2 - s1) * i / 8), g = bend(u); K = Math.max(K, (over - y0 - (y1 - y0) * u) / (g * (1 - g))); }
     K = Math.max(K, VAULT.lift * 4); // (always a little lift off the floor: `lift` m at the top of the arc)
     // the hand down just before the near face, held a moment (pushing off), then let go
-    const sh = THREE.MathUtils.clamp((l.d - VAULT.plant.at) / D, 0.03, s1), sr = Math.min(s2, sh + VAULT.plant.hold / T);
+    const sh = Math.max(pr + 0.02, THREE.MathUtils.clamp((l.d - VAULT.plant.at) / D, 0.03, s1)), sr = Math.min(s2, sh + VAULT.plant.hold / T);
     const edge = new THREE.Vector3(p.x + dir.x * l.d, l.top, p.z + dir.z * l.d);
-    this.move = { kind: 'vault', style, t: 0, T, from: p.clone(), to: l.to.clone(), over, s1, s2, sh, sr, K, edge, dir, deep: l.deep ?? 0.3, bar, v: D / T,
-      run: this.c.current?._clipName ?? null, hipUp, duck, win: !!l.win };
+    this.move = { kind: 'vault', style, t: 0, T, from: p.clone(), to: l.to.clone(), over, s1, s2, sh, sr, K, pr, skew, edge, dir, deep: l.deep ?? 0.3, bar, v: D / T,
+      run: this.c.current?._clipName ?? null, hipUp, duck, win: !!l.win, vIn: this._lastSpeed ?? v0 };
     this.busy = 'climb'; this.vy = 0;
-    if (style === 'side') this.c.play('jump_loop', { fade: 0.12 });
+    // (a side vault: into the in-air clip off the take-off step, _updateVault; a hop keeps the run's legs)
     this.onClimb?.('vault');
   }
 
@@ -1126,27 +1157,39 @@ export class PlayerController {
     m.t += dt;
     const s = Math.min(1, m.t / m.T);
     // on: quickest at the take-off and the landing, slowest over the top (VAULT.ease)
-    const sx = s + (VAULT.ease / (1 + VAULT.ease)) * Math.sin(2 * Math.PI * s) / (2 * Math.PI);
+    const sx = vaultX(s);
     p.x = m.from.x + (m.to.x - m.from.x) * sx;
     p.z = m.from.z + (m.to.z - m.from.z) * sx;
     // coming down: back into the run under the legs (they reach for the floor from it, not from the in-air pose)
-    if (m.style === 'side' && m.run && !m.back && s > VAULT.runBack) { m.back = true; this.c.play(m.run, { fade: 0.18 }); }
-    const dy = m.to.y - m.from.y;
-    p.y = m.from.y + dy * s + m.K * s * (1 - s);
+    if (m.style === 'side' && !m.air && s >= (m.pr ?? 0)) { m.air = true; this.c.play('jump_loop', { fade: 0.1 }); }
+    if (m.style === 'side' && m.run && !m.back && s > VAULT.runBack) { m.back = true; this.c.play(m.run, { fade: 0.1 }); }
+    // the hand on the top: its slap, the clothes over it (main.js: onVault)
+    if (!m.planted && s >= (m.sh ?? 0)) { m.planted = true; this.onVault?.('plant', m.edge, m); }
+    const dy = m.to.y - m.from.y, pr = m.pr ?? 0, sa = Math.max(0, (s - pr) / (1 - pr)); // (the arc's own time, after the step)
+    const g = Math.pow(sa, m.skew ?? 1);
+    p.y = m.from.y + dy * sa + m.K * g * (1 - g);
     if (s >= m.s2 && m.from.y - m.to.y > VAULT.fall) { // (a long drop behind, below where it set off: off the top, falling, still going)
       this.move = null; this.busy = null; this.grounded = false; this._peakY = p.y;
-      this.vy = (dy + m.K * (1 - 2 * s)) / m.T; // (going down as fast as the arc was)
-      this._fling = { x: m.dir.x * m.v, z: m.dir.z * m.v, t: 0.5 };
+      this.vy = (dy + m.K * (1 - 2 * g) * (m.skew ?? 1) * Math.pow(Math.max(sa, 1e-3), (m.skew ?? 1) - 1)) / (m.T * (1 - pr)); // (going down as fast as the arc was)
+      const fv = Math.max(m.v, VAULT_OUT.keep * (m.vIn ?? m.v)); // (on off the top at the pace it kept)
+      this._fling = { x: m.dir.x * fv, z: m.dir.z * fv, t: 0.5 };
       return false;
     }
-    this.c.climbPose = { kind: 'vault', style: m.style, edge: m.edge, dir: m.dir, s, s1: m.s1, s2: m.s2, sh: m.sh, sr: m.sr, T: m.T, deep: m.deep, bar: m.bar, duck: m.duck };
+    this.c.climbPose = { kind: 'vault', style: m.style, edge: m.edge, dir: m.dir, s, s1: m.s1, s2: m.s2, sh: m.sh, sr: m.sr, T: m.T, pr, win: m.win, deep: m.deep, bar: m.bar, duck: m.duck };
     this.moveSpeed = m.v;
     if (s < 1) return true;
     p.y = w ? w.groundAt(p.x, p.z, p.y + STEP_UP) : p.y;
     this._endMove();
-    // Landing: the knees take it, by how far it came down (a hop's hardly at all).
+    // Landing: the knees take it, by how far it came down (a hop's hardly at all); a side vault's down into the knees
+    // (LAND_POSE's moving landing: about 12 cm) with the head on; the pace cut and got back (VAULT_OUT).
     const h = Math.max(0, m.over - p.y);
     this.c.land?.(Math.sqrt(2 * GRAVITY * h) * (m.style === 'hop' ? 0.5 : 1), true);
+    if (m.style === 'side') {
+      this.c.landPose?.(Math.max(1, m.from.y - p.y + 1), true, false);
+      this._lastSpeed = Math.min(this._lastSpeed ?? m.vIn, m.vIn);
+      this._landSlow = { t: 0, hold: 0, back: VAULT_OUT.back, k: VAULT_OUT.k };
+    }
+    this.onVault?.('land', p, m);
     if (h > 0.3) this.onLand?.(h);
     return false;
   }

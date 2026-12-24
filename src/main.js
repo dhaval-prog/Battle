@@ -1523,6 +1523,20 @@ function loadGame() {
     if (what === 'hand') { play('rollSlap', { volume: 0.55, rate: rand(1.05, 1.2), pos: at, camera, wet: 0.05, echo: 0.02 }); buzz(12); }
     else play('rollSlap', { volume: 0.3, rate: rand(1.1, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 });
   };
+  // Vaulting (VAULT_SFX): the hand slapping down on the top, the clothes and gear going over it, the feet landing
+  // on the far side; a small dip of the view as the weight goes onto the hand.
+  ctl.onVault = (what, at, m) => {
+    const o = { pos: at, camera, wet: 0.05, echo: 0.02 }, V = VAULT_SFX;
+    if (what === 'plant') {
+      play('rollSlap', { ...o, volume: V.slap, rate: rand(1.0, 1.15) }); buzz(10);
+      play('gear', { ...o, volume: V.gear, rate: rand(0.95, 1.15) });
+      play('whoosh', { ...o, volume: V.cloth, rate: rand(1.3, 1.5) });
+      if (settings.shake !== false) camHeight.kick(V.dip);
+    } else if (what === 'land' && m.style === 'side') {
+      play('sprint_' + surfaceAt(at), { ...o, volume: V.land, rate: rand(0.88, 0.96) });
+      play('gear', { ...o, volume: V.gear * 0.7, rate: rand(0.9, 1.05) }); buzz(14);
+    }
+  };
   ctl.ascenders = ascenders; // (filled once the room is in)
   ctl.aim = { get from() { return rayFrom; }, get dir() { return aimRay; } }; // (the crosshair's line, kept up to date by the camera: the Cover button's +)
   // Running into cover: the knee slide (dust, the scrape), the back hitting high cover (thud, shake, buzz), the
@@ -3906,6 +3920,9 @@ let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 // Climbing up onto a wall: the same glide (`climb`: camera.js HEIGHT.climb), the sprint's view kept, and a small dip as
 // the hands land on the top (`hands`: a landing's dip at that many m/s).
 const VAULT_CAM = { roll: 0.035, plant: 0.03, hands: 4.5 };
+// The vault's sounds (ctl.onVault): the hand's slap, the gear and the clothes over the top, the landing's step (a
+// touch heavier and lower than a running one); dip: the view's kick down (m/s) as the hand takes the weight.
+const VAULT_SFX = { slap: 0.55, gear: 0.35, cloth: 0.22, land: 0.95, dip: 4 };
 const vaulting = () => ctl?.move?.kind === 'vault' && !!ctl.move.style;
 const wallUp = () => ctl?.move?.kind === 'wall';
 let vaultWas = null;
