@@ -193,6 +193,12 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
 
   return {
     wall: piece, barrier: piece, house: piece, station: piece, tower: piece,
+    // A hole blown in a building's wall (world/wallHole.js): its rubble thrown out towards the blast (n), dust.
+    hole(it, c, n, r) {
+      throwChunks(it, c, n, Math.round(10 + r * 10), 4.5, 0.32, 6);
+      dust(c, 5, r, 0.8);
+      sound('rockBreak', c, 0.8);
+    },
     update(dt, camera) {
       for (const it of shaking) {
         it.shakeT -= dt;

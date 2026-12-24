@@ -175,7 +175,7 @@ export const shellMaterials = () => ({ shell: mats().shell, brass: mats().brass 
 export const SCOPE_MAGS = [2, 4, 8];
 export const SCOPE_COLOUR = { 2: 0x3ddc84, 4: 0xa855f7, 8: 0xf5b70a };
 // Which scopes fit which gun (the sniper has its own 4x: an 8x makes it a 4-8x).
-export const SCOPE_FITS = { smg: [2, 4], sniper: [8] }; // (the SMG takes the 2x or the 4x, the sniper the 8x; the Thompson none)
+export const SCOPE_FITS = { sniper: [8] }; // (only the sniper takes a scope, the 8x; the Thompson, the SMG and the pistol none)
 export const scopeFits = (gun, mag) => !!SCOPE_FITS[gun]?.includes(mag);
 const bandMat = {};
 const band = (mag) => (bandMat[mag] ??= new THREE.MeshPhysicalMaterial({ color: SCOPE_COLOUR[mag], roughness: 0.35, clearcoat: 0.6, emissive: SCOPE_COLOUR[mag], emissiveIntensity: 0.25 }));

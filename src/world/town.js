@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildContainer, buildOpenContainer, CONTAINER } from './container.js';
 import { houseInside } from './houseInside.js';
-import { buildHouse, hasHouse, wallFor, wallPieces } from './houses.js';
+import { buildHouse, hasHouse, wallFor, wallPieces, bridgeModel } from './houses.js';
 import { stoneFlight, stoneCopies, STONE_RISERS, hasStoneStairs } from './stoneStairs.js';
 
 // The pad's north-west corner in the room (game m): its west edge just clear of the left sofa, its north edge in
@@ -338,6 +338,9 @@ function building(b) {
 
 // The bridge: a deck with rails each side, on two beams; between a and b (game m, x z), at y.
 function bridge(M) {
+  // (the stone arch bridge model, if it's in: world/houses.js bridgeModel)
+  const stone = bridgeModel(at(...BRIDGE.a), at(...BRIDGE.b), BRIDGE.y);
+  if (stone) return stone.group;
   const [ax, az] = at(...BRIDGE.a), [bx, bz] = at(...BRIDGE.b), L = Math.hypot(bx - ax, bz - az) + 0.8, hw = BRIDGE.w / 2, y = BRIDGE.y;
   const g = new THREE.Group(), k = new Kit();
   k.box(M.wood, -hw, y - 0.3, -L / 2, hw, y, L / 2);

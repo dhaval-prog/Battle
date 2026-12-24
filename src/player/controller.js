@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { PRONE, PRONE_TOSS } from './prone.js';
 import { ROLL_CLIP, LAND_ROLL, rollAlong, rollContacts, rollClipLen, rollClipTime } from './roll.js';
 import { WALL_CLIMB, wallClimbFrom } from './climbclip.js';
-import { DIRS, SPEED, PACE, AIM_STRAFE, pickGait, pickDir, locomotionClip } from './locomotion.js';
+import { DIRS, SPEED, PACE, AIM_STRAFE, STRAFE_JUMP, pickGait, pickDir, locomotionClip } from './locomotion.js';
 import { COVER, findCover, snapTo, coverSides, tangentOf, seekCover } from './cover.js';
 // In cover, the wall going on past a gap (controller _gapCover): looked for from `min` m past the edge to `max`
 // (every `step`), the spot `into` m past the gap; the camera looking along the wall at least `look` to pick it.
@@ -141,6 +141,15 @@ export const RUN_JUMP = { from: 0.42, to: 1.13, fade: 0.1 };
 // Catching an edge (_startHang): the 'Hang and Push with Foot' clip under the hang (the hands still put on the edge
 // by the arms' IK): feet, about when (s) its feet are on the wall, crouched under the hands.
 const HANG_CLIP = { name: 'hang_push', feet: 0.62, fade: 0.1 };
+// Hanging on from the edge (LEDGE): the project owner's "Grab Wall Midair Idle" (hang_idle): the knees up, the feet
+// braced on the wall, then letting the legs down into a straight hang, held there; climbing up from it goes on in
+// the hang clip from its feet on the wall.
+const HANG_IDLE = { name: 'hang_idle', fade: 0.12, back: 0.2 };
+// The vault (over something waist high, or out through a window): the project owner's "Going Through Window"
+// (window_vault), its dive from `from` (s, the push off) to `to` (landed, crouched) played over the vault, which
+// lasts at least `T` s with it.
+const VAULT_DEEP = 1.5, VAULT_PAST = 0.6; // m: the deepest top vaulted over; where the vault lands past its far edge
+export const WINDOW_VAULT = { name: 'window_vault', from: 1.55, to: 2.9, T: 0.8, fade: 0.08 };
 // Hanging from a ledge (a jump straight up at a wall, the stick let go: _startHang with l.hang; _ledgeHold):
 //   speed: shimmying along it (m/s, the stick pushed all the way); ahead: the edge must go on this far past the
 //     body's middle to shimmy on (m); stride, stepT: each hand moves on this far (m), taking this long (s), the
@@ -572,12 +581,16 @@ export class PlayerController {
     const rise = top - p.y;
     if (rise < 0.5 || rise > 1.75) return null;
     for (const h of [0.25, 0.75]) if (w.raycast(_o.set(p.x, top + h, p.z), f, d + 0.7)) return null;
-    // Over it and down (a sill or low wall with a drop behind: out of a window), or up onto it.
-    const bx = p.x + f.x * (d + 0.95), bz = p.z + f.z * (d + 0.95);
-    const beyond = w.groundAt(bx, bz, top + 0.3);
+    // Over it and down (a sill, a low wall, a barrier or barricade with a drop behind: out of a window, over the
+    // top), or up onto it. Its far edge: where the floor first drops away past the face (VAULT_DEEP at most, a barricade's splayed legs: past
+    // that it's a top to stand on); the landing VAULT_PAST beyond it.
     const room = w.ceilingAt(ax, az, top + 0.05) - top;
-    if (top - beyond > 0.4 && !w.raycast(_o.set(p.x, top + 0.3, p.z), f, d + 1.2)) {
-      return { kind: 'vault', d, top, to: new THREE.Vector3(bx, beyond, bz) };
+    for (let k = 0.15; k <= VAULT_DEEP + 1e-6; k += 0.1) {
+      const y = w.groundAt(p.x + f.x * (d + k), p.z + f.z * (d + k), top + 0.3);
+      if (y > top - 0.4 && y < top + 0.3) continue;
+      const bx = p.x + f.x * (d + k + VAULT_PAST), bz = p.z + f.z * (d + k + VAULT_PAST), beyond = w.groundAt(bx, bz, top + 0.3);
+      if (top - beyond > 0.4 && !w.raycast(_o.set(p.x, top + 0.3, p.z), f, d + k + VAULT_PAST + 0.25)) return { kind: 'vault', d, top, to: new THREE.Vector3(bx, beyond, bz) };
+      break;
     }
     if (room < 1.2) return null; // no room to get up there
     return { kind: 'climb', d, top, to: new THREE.Vector3(p.x + f.x * (d + 0.4), top, p.z + f.z * (d + 0.4)) };
@@ -630,7 +643,7 @@ export class PlayerController {
   _startHang(l) {
     const c = this.c, p = c.root.position;
     this._grabbed = true; this._vault = false;
-    this._airRun = false; c.airRun = false;
+    this._airRun = false; c.airRun = false; this._sideJump = null;
     const f = _f.copy(l.n).negate(); // into the wall
     this.facing = Math.atan2(f.x, f.z);
     const wallClip = c.has(WALL_CLIMB.name) && c.climbPath && !l.hang;
@@ -679,7 +692,8 @@ export class PlayerController {
     this._fallT = 0; c.fallT = 0;
     // Both hands for the edge: the gun goes onto the back, and comes back once up.
     this._drawAfter = c.armed && c.holster(true);
-    if (m.clip) {
+    if (l.hang && c.has(HANG_IDLE.name)) { m.idle = true; c.play(HANG_IDLE.name, { fade: HANG_IDLE.fade, once: true, restart: true }); }
+    else if (m.clip) {
       c.play(HANG_CLIP.name, { fade: HANG_CLIP.fade, once: true, restart: true });
       // (caught high: on into it, past the long hang)
       c.actions[HANG_CLIP.name].time = HANG_CLIP.feet * 0.6 * high;
@@ -849,6 +863,7 @@ export class PlayerController {
         const r = this._ledgeHold(dt);
         if (r === 'climb') {
           m.ledge.on = false;
+          if (m.idle && m.clip) { m.idle = false; c.play(HANG_CLIP.name, { fade: HANG_IDLE.back, once: true, restart: true }); c.actions[HANG_CLIP.name].time = HANG_CLIP.feet; }
           if (c.actions[HANG_CLIP.name]) c.actions[HANG_CLIP.name].timeScale = 1;
           for (const hd of m.hands) { hd.hook = this._edgeSpot(m, hd.sd, HANG.hook); hd.press = this._edgeSpot(m, hd.sd, HANG.pressIn, HANG.pressHands); hd.plant = this._edgeSpot(m, hd.sd, HANG.plant); hd.step = null; }
           m.hold = Math.max(0.01, m.t - t1); m.path = null;
@@ -922,7 +937,7 @@ export class PlayerController {
   }
 
   _startLedge(l) {
-    this._airRun = false; this.c.airRun = false;
+    this._airRun = false; this.c.airRun = false; this._sideJump = null;
     const p = this.c.root.position;
     const rise = l.top - p.y;
     // Up onto something chest high or more: the mantle clip (WALL_CLIMB), taken up partway (the hands going onto it).
@@ -931,10 +946,12 @@ export class PlayerController {
     const T = l.kind === 'vault' ? 0.5 + rise * 0.15 : 0.45 + rise * 0.35;
     // edge: the top of the wall's face, where the hands go.
     const edge = new THREE.Vector3(p.x + _f.x * l.d, l.top, p.z + _f.z * l.d);
-    this.move = { kind: l.kind, t: 0, T, from: p.clone(), face, over: l.top + (l.kind === 'vault' ? 0.12 : 0.04), to: l.to, edge, dir: _f.clone() };
+    const win = l.kind === 'vault' && this.c.has(WINDOW_VAULT.name);
+    this.move = { kind: l.kind, t: 0, T: win ? Math.max(T, WINDOW_VAULT.T) : T, from: p.clone(), face, over: l.top + (l.kind === 'vault' ? 0.12 : 0.04), to: l.to, edge, dir: _f.clone(), win };
     this.busy = 'climb';
     this.vy = 0;
-    this.c.play('jump_up', { fade: 0.08, once: true, timeScale: 1.2 / T });
+    if (win) { this.c.play(WINDOW_VAULT.name, { fade: WINDOW_VAULT.fade, timeScale: 0, restart: true }); this.c.actions[WINDOW_VAULT.name].time = WINDOW_VAULT.from; }
+    else this.c.play('jump_up', { fade: 0.08, once: true, timeScale: 1.2 / T });
     this.onClimb?.(l.kind);
   }
 
@@ -1165,6 +1182,7 @@ export class PlayerController {
     m.t += dt;
     const s = Math.min(1, m.t / m.T), k = 0.55; // up to the top by k of the way, then over
     this.c.climbPose = { kind: m.kind, edge: m.edge, dir: m.dir, s };
+    if (m.win && this.c.actions[WINDOW_VAULT.name]) this.c.actions[WINDOW_VAULT.name].time = WINDOW_VAULT.from + (WINDOW_VAULT.to - WINDOW_VAULT.from) * s;
     if (s < k) {
       const e = ease(s / k);
       p.x = m.from.x + (m.face.x - m.from.x) * e;
@@ -1308,7 +1326,11 @@ export class PlayerController {
           // On the sprint: a running jump (knees bent, pushed up, arms forward), running on in the air, and down
           // into a roll (_startLandRoll), straight back into the sprint.
           this._airRun = this._gaitNow === 'sprint' && Math.hypot(inp.moveX, inp.moveY) > 0.5;
+          // Moving straight sideways (not on the sprint): the jump while strafing, that way.
+          const side = DIRS[this._dirIdx] === 'left' || DIRS[this._dirIdx] === 'right' ? DIRS[this._dirIdx] : null;
+          this._sideJump = !this._airRun && side && Math.hypot(inp.moveX, inp.moveY) > 0.5 && c.has('strafe_jump_' + side) ? side : null;
           if (this._airRun && c.has('run_jump')) { c.play('run_jump', { fade: RUN_JUMP.fade, timeScale: 0 }); c.actions.run_jump.time = RUN_JUMP.from; }
+          else if (this._sideJump) { const n = 'strafe_jump_' + side; c.play(n, { fade: STRAFE_JUMP.fade, timeScale: 0 }); c.actions[n].time = STRAFE_JUMP.leap[0]; }
           else c.play('jump_up', { fade: this._airRun ? 0.12 : 0.08, once: true, timeScale: this._airRun ? 1.6 : 1.4 });
         }
       }
@@ -1517,6 +1539,13 @@ export class PlayerController {
         const rj = this.c.actions.run_jump;
         if (rj && this.c.currentName === 'run_jump') rj.time = RUN_JUMP.from + (RUN_JUMP.to - RUN_JUMP.from) * Math.min(1, this._airT / Math.max(0.05, this._airT + this.c.airLand));
       }
+      // The jump while strafing (STRAFE_JUMP): its leap over the flight, from the take-off to the landing.
+      if (this._sideJump) {
+        this._sideT = (this._sideT ?? 0) + dt;
+        const hh = Math.max(0, root.position.y - floor), land = (this.vy + Math.sqrt(this.vy * this.vy + 2 * GRAVITY * hh)) / GRAVITY;
+        const sj = this.c.actions['strafe_jump_' + this._sideJump], [a, b] = STRAFE_JUMP.leap;
+        if (sj && this.c.currentName === 'strafe_jump_' + this._sideJump) sj.time = a + (b - a) * Math.min(1, this._sideT / Math.max(0.05, this._sideT + land));
+      } else this._sideT = 0;
       this.vy -= GRAVITY * dt;
       root.position.y += this.vy * dt;
       if (root.position.y > this.roof) { root.position.y = this.roof; this.vy = Math.min(0, this.vy); } // (head under the ceiling)
@@ -1532,7 +1561,7 @@ export class PlayerController {
         if (this.dead) return;
         // A jump on the sprint: the knees take it and it goes straight on into a forward roll, and up running.
         const airRun = this._airRun;
-        this._airRun = false; c.airRun = false; this._jumped = false; this._vault = false; c.airT = 0;
+        this._airRun = false; c.airRun = false; this._jumped = false; this._vault = false; c.airT = 0; this._sideJump = null;
         // (Not into a wall close ahead, as after jumping at one too high to catch: it just lands.)
         const fw = _f.set(Math.sin(this.facing), 0, Math.cos(this.facing));
         const wall = this.solids?.raycast(_o.set(root.position.x, root.position.y + 0.5, root.position.z), fw, 1.8);
@@ -1607,7 +1636,7 @@ export class PlayerController {
     const st = this._stairs(dt, animMoving && this.grounded ? SPEED[animGait] * (this._stairK ?? 1) : 0);
     let { clip, timeScale: scale, arms } = locomotionClip({
       stairs: st.on, climb: st.climb,
-      grounded: this.grounded, vy: this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched,
+      grounded: this.grounded, vy: this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched, sideJump: this._sideJump, pistol: c.rifle?.userData.gun === 'pistol' && !(c.rifleGone || c.holstered || c._rifleHidden),
       aim: inp.aim, fire: inp.fire, shooting, turning: this._turning, turnRate, has: (n) => c.has(n), handsEmpty: !!(c.rifleGone || c.holstered || c._rifleHidden), airRun: !!this._airRun,
     });
     // (in cover, or stepping out of it: its own clips, player/coverAnim.js)

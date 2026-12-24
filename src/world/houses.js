@@ -10,7 +10,7 @@
 //   buildHouse(b, [x, z])  (world/town.js) -> { group (seen and solid), box (THREE.Box3 on the floor), loot }
 import * as THREE from 'three';
 
-export const HOUSES = ['house1', 'subwayhouse2', 'stonehouse4', 'fuelstop', 'watertower'];
+export const HOUSES = ['house1', 'subwayhouse2', 'stonehouse4', 'fuelstop', 'watertower', 'stonebridge']; // (stonebridge: the bridge between two of them, bridgeModel)
 export const HOUSE_FIT = 0.95; // (of the footprint: a little room round it)
 // Which way the model's door faces (its +z) turned to face a side of the footprint.
 const FACE = { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2 };
@@ -55,6 +55,36 @@ export function buildHouse(b, [x, z]) {
   const hx = size.x * k / 2, hz = size.z * k / 2; // (its half-size along its own x and z)
   const loot = [[x + f.x * (hz + 1.2), z + f.z * (hz + 1.2), 0.06, yaw], [x - f.x * (hz + 1.2) + s.x * (hx - 1), z - f.z * (hz + 1.2) + s.z * (hx - 1), 0.06, yaw]];
   return { group, box, loot, scale: k, height: size.y * k };
+}
+
+// The stone arch bridge (tools/pack-bridge.mjs: its span along the model's x, its ends cut off) between a and b
+// (game m, x z: the two houses' faces), its feet on the ground: scaled so its deck, which humps up over the arch,
+// is at y where it meets each face (read off the model: straight down onto its middle line), so you walk off one
+// terrace, up over the hump and down onto the other. -> { group (seen and solid) } or null (not loaded).
+export function bridgeModel([ax, az], [bx, bz], y) {
+  const H = loaded.get('stonebridge');
+  if (!H) return null;
+  const mid = H.box.getCenter(new THREE.Vector3()), L = Math.hypot(bx - ax, bz - az);
+  if (!H.deck) { // (the deck's height over the model's foot along its middle line, model units: [x, h])
+    const rc = new THREE.Raycaster(), d = new THREE.Vector3(0, -1, 0); H.seen.updateMatrixWorld(true); H.deck = [];
+    for (let x = H.box.min.x; x <= H.box.max.x; x += (H.box.max.x - H.box.min.x) / 60) {
+      rc.set(new THREE.Vector3(x, H.box.max.y + 1, mid.z), d);
+      const hit = rc.intersectObject(H.seen, true)[0];
+      if (hit) H.deck.push([x - mid.x, hit.point.y - H.box.min.y]);
+    }
+  }
+  const deckAt = (u) => { const D = H.deck; let best = D[0]; for (const q of D) if (Math.abs(Math.abs(q[0]) - Math.abs(u)) < Math.abs(Math.abs(best[0]) - Math.abs(u))) best = q; return best[1]; };
+  let lo = 1, hi = 40; // (the scale: its deck at the faces, L / 2 out from its middle, at y)
+  for (let i = 0; i < 40; i++) { const s = (lo + hi) / 2; if (s * deckAt(L / 2 / s) < y) lo = s; else hi = s; }
+  const k = (lo + hi) / 2, group = new THREE.Group(); group.name = 'town_bridge';
+  group.position.set((ax + bx) / 2, 0.06, (az + bz) / 2); group.rotation.y = Math.atan2(-(bz - az), bx - ax);
+  for (const src of [H.seen, H.solid]) {
+    const m = src.clone();
+    m.scale.setScalar(k); m.position.set(-mid.x * k, -H.box.min.y * k, -mid.z * k);
+    group.add(m);
+  }
+  group.updateMatrixWorld(true);
+  return { group, scale: k };
 }
 
 // The courtyard's walls (world/town.js) from four wall models (public/models/walls/, packed by tools/pack-scans.mjs),

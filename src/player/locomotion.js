@@ -63,12 +63,20 @@ export const paceFor = (gait, handsEmpty) => SPEED[gait] * (handsEmpty ? 1 : PAC
 const CLIP_SPEED = { walk: 1.9, run: 4.6, sprint: 6.6 };
 const EMPTY_RUN = 5.97;
 // Played slower to match the pace, so the feet don't slide.
-export const clipScale = (clip) => { const k = clip.split('_')[0]; return CLIP_SPEED[k] && !clip.includes('crouch') ? SPEED[k] / CLIP_SPEED[k] : clip.includes('crouch') ? SPEED.crouch / 1.7 : 1; };
+// (the crouch-walks sideways, the project owner's "Crouch Walk Strafe Left" and "Right": 1.09 and 1.05 m/s at their own pace)
+const OWN_SPEED = { walk_crouching_left: 1.09, walk_crouching_right: 1.05 };
+export const clipScale = (clip) => { const k = clip.split('_')[0]; return OWN_SPEED[clip] ? SPEED[clip.includes('crouch') ? 'crouch' : k] / OWN_SPEED[clip] : CLIP_SPEED[k] && !clip.includes('crouch') ? SPEED[k] / CLIP_SPEED[k] : clip.includes('crouch') ? SPEED.crouch / 1.7 : 1; };
 // Walking straight sideways while aiming or shooting: the shouldered strafes, at a slower pace. The clips
 // step 1.41 m/s (left) and 0.76 m/s (right); played at the pace's speed.
 // The sprint's clip in the air (a jump on the sprint) at this share of its pace: the strides long and slow.
 const AIR_RUN = 0.7;
-export const AIM_STRAFE = { speed: 1.3, left: 1.13, right: 0.81 }; // (both stepping about every 0.45 s: the right clip's own pace is much slower than the left's)
+// (the right one: the project owner's "Strafe Right", wide slow steps, 0.41 m/s at its own pace: played at most `max`
+// times as fast, the feet's stride warp making up the rest)
+export const AIM_STRAFE = { speed: 1.3, left: 1.39, right: 0.41, max: 2.4 };
+// With the pistol in the hands, going straight sideways (walking or running): the project owner's "Pistol Strafe"
+// clips (strafe_pistol_left, _right), quick light steps at 2.2 and 2.5 m/s at their own pace; played at the body's
+// pace, at most `max` times as fast.
+export const PISTOL_STRAFE = { left: 2.2, right: 2.5, max: 1.6 };
 
 // The legs' clip (not prone, not a one-shot). s: { grounded, vy, current (the clip playing), moving, gait,
 // dir (a DIRS name, forward diagonals already folded into 'forward'), crouched, aim, fire, shooting, turning,
@@ -77,6 +85,11 @@ export const AIM_STRAFE = { speed: 1.3, left: 1.13, right: 0.81 }; // (both step
 // m/s): the stairs clips, going forward on foot, played so they climb or drop as fast as the body does (their own
 // rates: `up`, `down`, m/s), within `min` and `max` of their own pace.
 export const STAIRS = { up: 0.81, down: 1.22, min: 0.8, max: 3 };
+// A jump while walking or running straight sideways: its own clip (strafe_jump_left, and its mirror image
+// strafe_jump_right: the project owner's Mixamo "Left Strafe Jump", tools/convert.mjs moves), its leap (from the
+// feet leaving the ground to touching down again, s) played over the flight (the controller times it), eased in
+// over `fade` s. Its own rise and fall of the hips is taken out (character.js): the jump itself lifts the body.
+export const STRAFE_JUMP = { leap: [0.12, 0.55], fade: 0.08 };
 
 export function locomotionClip(s) {
   let clip;
@@ -91,6 +104,7 @@ export function locomotionClip(s) {
     if (s.handsEmpty && s.has('run_empty')) return { clip: 'run_empty', timeScale: AIR_RUN * SPEED.sprint / EMPTY_RUN };
     if (s.has('sprint_forward')) return { clip: 'sprint_forward', timeScale: AIR_RUN * clipScale('sprint_forward') };
   }
+  if (!s.grounded && s.sideJump && s.has('strafe_jump_' + s.sideJump)) return { clip: 'strafe_jump_' + s.sideJump, timeScale: 0 };
   if (!s.grounded) clip = s.vy > 1.5 && s.current === 'jump_up' ? 'jump_up' : 'jump_loop';
   else if (!s.moving) {
     if (s.crouched) clip = s.aim || s.shooting ? 'idle_crouching_aiming' : 'idle_crouching';
@@ -111,8 +125,9 @@ export function locomotionClip(s) {
     const fwd = s.dir === 'forward' || s.dir === 'forward_left' || s.dir === 'forward_right';
     if (s.gait === 'sprint' && s.handsEmpty && fwd && s.has('run_empty')) return { clip: 'run_empty', timeScale: SPEED.sprint / EMPTY_RUN };
     if (s.gait === 'run' && s.handsEmpty && fwd && s.has('run_empty') && clip === 'run_forward') return { clip, timeScale: clipScale(clip), arms: true };
+    if (s.pistol && (s.gait === 'walk' || s.gait === 'run') && (s.dir === 'left' || s.dir === 'right') && s.has('strafe_pistol_' + s.dir)) return { clip: 'strafe_pistol_' + s.dir, timeScale: Math.min(PISTOL_STRAFE.max, (s.speed ?? SPEED[s.gait]) / PISTOL_STRAFE[s.dir]) };
     if (s.gait === 'walk' && (s.aim || s.fire) && (s.dir === 'left' || s.dir === 'right') && s.has('strafe_aim_' + s.dir)) clip = 'strafe_aim_' + s.dir;
   }
-  const timeScale = clip.startsWith('strafe_aim_') ? AIM_STRAFE.speed / AIM_STRAFE[clip.slice(11)] : s.moving ? clipScale(clip) * (s.handsEmpty ? 1 : PACE.armed) : clip.startsWith('walk') ? 1.15 : 1;
+  const timeScale = clip.startsWith('strafe_aim_') ? Math.min(AIM_STRAFE.max, AIM_STRAFE.speed / AIM_STRAFE[clip.slice(11)]) : s.moving ? clipScale(clip) * (s.handsEmpty ? 1 : PACE.armed) : clip.startsWith('walk') ? 1.15 : 1;
   return { clip, timeScale };
 }

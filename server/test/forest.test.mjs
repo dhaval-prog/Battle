@@ -130,3 +130,40 @@ test('town: walls, barriers and buildings break; a wall piece comes down with th
   assert.equal(out.all.filter((m) => m.t === 'boom').length, 2); // (the grenade, then the fuel stop)
   assert.ok(r.players.get(b.id).hp < 100);
 });
+
+// A house: a wall 6 m wide, 3 m high and 0.3 m thick across z = -5 (its faces cut in two triangles each: 12).
+function house() {
+  const quad = (a, b, c, d) => [...a, ...b, ...c, ...a, ...c, ...d];
+  const x0 = -3, x1 = 3, z0 = -5.15, z1 = -4.85, h = 3;
+  const pos = [
+    ...quad([x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1]), ...quad([x0, 0, z0], [x1, 0, z0], [x1, h, z0], [x0, h, z0]),
+    ...quad([x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0]), ...quad([x1, 0, z0], [x1, 0, z1], [x1, h, z1], [x1, h, z0]),
+    ...quad([x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1]), ...quad([x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]),
+  ];
+  const map = new MapCollision(packMap({ pos, see: new Array(12).fill(0) }));
+  const table = { hash: map.hash, items: [{ k: 'house', hp: 1e6, p: [0, 0, -5], r: 3, h: 3, t: [...Array(12).keys()], f: [3, 0.15, 0] }] };
+  let t = 1000;
+  const r = new Room({ now: () => t, random: () => 0, map, forest: new Forest(table, map) });
+  return { r, map };
+}
+
+test('a grenade against a house wall blows a hole through it, there to walk and shoot through; whole again next match', () => {
+  const { r, map } = house(), { player: a } = r.join('A');
+  r.join('B');
+  put(r, a.id, 0, 0);
+  const through = () => map.clear([0, 0.9, -3], [0, 0.9, -7], 'shot');
+  assert.ok(!through());
+  r.receive(a.id, { t: 'boom', at: [0, 0.1, -4.4] }); // (on the ground, 0.45 m in front of it)
+  assert.ok(through(), 'the hole: a shot goes through');
+  assert.ok(!map.clear([2.7, 0.9, -3], [2.7, 0.9, -7], 'shot'), 'the wall beside it still stands');
+  assert.ok(!map.clear([0, 2.8, -3], [0, 2.8, -7], 'shot'), 'and over it');
+  const hole = r.forest.items[0].tris.length;
+  assert.ok(hole > 12, 'the pieces round the hole are the house');
+  // Far from the wall: no hole.
+  r.receive(a.id, { t: 'boom', at: [2, 0.1, -1] });
+  assert.equal(r.forest.items[0].tris.length, hole);
+  // A new match: whole again.
+  r.match = null; r._start(a, { all: [], reply: [] });
+  assert.ok(!through());
+  assert.equal(r.forest.items[0].tris.length, 12);
+});

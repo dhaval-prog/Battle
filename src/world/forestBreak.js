@@ -98,7 +98,8 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
   const logs = []; // logs rolling and lying, then sinking
   const stumps = []; // the splintered stumps left where trees broke
   const byFace = items.filter((it) => it.faces?.length).flatMap((it) => it.faces.map(([a, b]) => [a, b, it]));
-  for (const [i, it] of items.entries()) { it.i = i; it.max = it.hp; it.shake = 0; it.lean = 0; it.leanDir = new THREE.Vector3(1, 0, 0); }
+  const byFace0 = byFace.length;
+  for (const [i, it] of items.entries()) { it.i = i; it.faces0 = it.faces?.length ?? 0; it.max = it.hp; it.shake = 0; it.lean = 0; it.leanDir = new THREE.Vector3(1, 0, 0); }
   kinds?.attach?.(items);
 
   const C = () => culler?.() ?? null;
@@ -274,6 +275,20 @@ export function createForestBreak({ root, solids, items, mats, leafMap, culler, 
     // A grenade at `at` (or a bigger blast: B, as FOREST_RULES.blast).
     blast(at, B) {
       for (const it of items) if (!it.broken) blastHit(it, forestBlast(it, at, B), at);
+    },
+    // Faces a hole in item i's wall made (world/wallHole.js: its pieces round the hole), its own from now on
+    // (shot, and gone with it when it breaks); and the item a face is part of (the item itself, or null).
+    addFaces(i, ids) {
+      const it = items[i];
+      if (!it) return;
+      for (const id of ids) { it.faces.push([id, id + 1]); byFace.push([id, id + 1, it]); }
+      if (it.broken) for (const id of ids) solids.hideId(id);
+    },
+    // The holes' faces dropped (gone from the map: solids.uncarve, a new match).
+    dropFaces() { byFace.length = byFace0; for (const it of items) if (it.faces) it.faces.length = it.faces0; },
+    owner(id) {
+      for (const [a, b, it] of byFace) if (id >= a && id < b) return it.broken ? null : it;
+      return null;
     },
     // The face id (solids.lastId) a shot hit: the number of the item it's part of, or -1.
     itemOf(id) {

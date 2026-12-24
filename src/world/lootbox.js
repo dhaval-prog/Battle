@@ -29,8 +29,8 @@ export const LOOT_BOX = {
   // How often each gun is picked for a box, relative to the others.
   odds: { tommy: 10, pistol: 7, sniper: 6, shotgun: 7, smg: 9 },
   wall: 0.05, // m: the sides' thickness
-  scope: 1, // the chance a box has a scope in it (world/newGuns.js makeScope): every box
-  scopeOdds: { scope2: 45, scope4: 35, scope8: 20 }, // which one, relative to the others
+  scope: 0.35, // the chance a box has a scope in it (world/newGuns.js makeScope)
+  scopeOdds: { scope8: 1 }, // which one, relative to the others (only the sniper takes a scope now: the 8x)
 };
 // What a box holds: two guns at random (by LOOT_BOX.odds), a lot of grenades, a lot of Red Smoke, two of bandages (and maybe a scope).
 // extra: one more thing to put in it (or null): Crimson's Arc Shield, for one (main.js), in a slot of its own.
@@ -38,7 +38,7 @@ export function boxContents(rnd = Math.random, extra = null) {
   const g = LOOT_BOX.guns, w = g.map((k) => LOOT_BOX.odds[k] ?? 1), sum = w.reduce((a, b) => a + b, 0);
   const gun = () => { let r = rnd() * sum; for (let i = 0; i < g.length; i++) if ((r -= w[i]) < 0) return g[i]; return g[0]; };
   const out = [gun(), gun(), 'grenades', 'smokes', 'bandages', 'bandages'];
-  // Every box has a scope too, picked at random: a 2x often, a 4x sometimes, an 8x now and then.
+  // Some boxes have the sniper's 8x scope too.
   if (rnd() < LOOT_BOX.scope) { const o = Object.entries(LOOT_BOX.scopeOdds), t = o.reduce((a, [, w]) => a + w, 0); let r = rnd() * t, k = o[0][0]; for (const [id, w] of o) if ((r -= w) < 0) { k = id; break; } out.push(k); }
   if (extra) { while (out.length < 7) out.push(null); out.push(extra); }
   return out;
