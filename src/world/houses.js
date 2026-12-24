@@ -7,11 +7,21 @@
 // (houses/col/: 3 000 to 12 000 faces, never drawn), so you walk round its real walls and can stand on its roofs
 // (closed: no way inside). It's in the multiplayer server's map too (tools/export-map.cjs).
 //   await loadHouseModels(loader)  once, before the town is built (main.js)
-//   buildHouse(b, [x, z])  (world/town.js) -> { group (seen and solid), box (THREE.Box3 on the floor), loot }
+//   buildHouse(b, [x, z])  (world/town.js) -> { group (seen and solid), box (THREE.Box3 on the floor), loot, doors (HOUSE_DOORS) }
 import * as THREE from 'three';
 
 export const HOUSES = ['house1', 'subwayhouse2', 'stonehouse4', 'fuelstop', 'watertower', 'stonebridge']; // (stonebridge: the bridge between two of them, bridgeModel)
 export const HOUSE_FIT = 0.95; // (of the footprint: a little room round it)
+// The model's own ways in, on its front (+z), measured off each model once: u its middle across the model's width
+// (0 its left edge, 1 its right, seen from in front), w its width and h its height (of the model's width and height).
+// An arch is an open way through (no door to cut: the rooms either side open off it). world/houseInside.js cuts
+// its doorways there, and nowhere else on the front near them.
+export const HOUSE_DOORS = {
+  house1: [{ u: 0.669, w: 0.14, h: 0.406 }], // (the wooden door)
+  stonehouse4: [{ u: 0.517, w: 0.327, h: 0.275 }], // (the glass double door)
+  subwayhouse2: [{ u: 0.51, w: 0.249, h: 0.45, arch: true }], // (the archway through it)
+  fuelstop: [{ u: 0.4, w: 0.07, h: 0.432 }], // (the kiosk's door, under the canopy)
+};
 // Which way the model's door faces (its +z) turned to face a side of the footprint.
 const FACE = { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2 };
 
@@ -54,7 +64,7 @@ export function buildHouse(b, [x, z]) {
   const f = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw), s = new THREE.Vector3(f.z, 0, -f.x);
   const hx = size.x * k / 2, hz = size.z * k / 2; // (its half-size along its own x and z)
   const loot = [[x + f.x * (hz + 1.2), z + f.z * (hz + 1.2), 0.06, yaw], [x - f.x * (hz + 1.2) + s.x * (hx - 1), z - f.z * (hz + 1.2) + s.z * (hx - 1), 0.06, yaw]];
-  return { group, box, loot, scale: k, height: size.y * k };
+  return { group, box, loot, scale: k, height: size.y * k, doors: HOUSE_DOORS[b.house] ?? [] };
 }
 
 // The stone arch bridge (tools/pack-bridge.mjs: its span along the model's x, its ends cut off) between a and b
