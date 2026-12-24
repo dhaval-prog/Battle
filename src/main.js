@@ -83,6 +83,7 @@ import { boneKey } from './player/fitgear.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
+import { createSpeedBlur } from './fx/speedBlur.js';
 import { play, skySound, soundLog, forestSound, deafen } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
@@ -265,6 +266,7 @@ const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL &&
 // where feet meet the ground). Rendered through a composer with MSAA.
 let composer = null;
 let ripple = null; // explosion shockwave distortion (High only)
+let speedBlur = null; // the picture's edges smeared on the sprint (High only: fx/speedBlur.js)
 let aoPass = null, bloomPass = null; // (turned off by the PerformanceManager when frames are slow)
 if (HIGH) {
   const rt = new THREE.WebGLRenderTarget(...viewSize(), { type: THREE.HalfFloatType, samples: 4 });
@@ -284,6 +286,8 @@ if (HIGH) {
   composer.addPass(bloomPass = new UnrealBloomPass(new THREE.Vector2(...viewSize()), 0.5, 0.4, 1.4));
   ripple = createRipple();
   composer.addPass(ripple.pass);
+  speedBlur = createSpeedBlur();
+  composer.addPass(speedBlur.pass);
   composer.addPass(new OutputPass());
 } else if (!renderer.getContextAttributes()?.antialias) {
   // No smoothing from the graphics card (Low): a cheap smoothing pass over the finished picture (FXAA)
@@ -3889,7 +3893,11 @@ let rollDip = 0; // a roll's hardest contacts: the camera dips a little (and com
 let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 // Sprinting the camera drops back a little and lower, the view a touch wider, and leans into the turns: eased in
 // and out (slower out), so the body pulls ahead as it gets going and the camera catches up as it stops.
-const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05, in: 3, out: 2 };
+const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05, in: 3, out: 2, side: 0.12 };
+// Running, the camera trails the body a little (its pace x `lag` s, at most `max` m; eased at `ease` /s), so
+// it pulls ahead on a start and the camera catches up on a stop.
+const RUN_CAM = { lag: 0.035, max: 0.22, ease: 4 };
+const runLag = new THREE.Vector3();
 let sprintCam = 0, sprintLean = 0, lastYaw = 0;
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 // Each footfall on the run and the sprint: the camera dips a touch with the weight coming down (STEP_KICK; off
@@ -4604,6 +4612,11 @@ function updateFocus(dt) {
   coverCam.x += ((C && !C.run ? C.n.x * COVER_CAM.out : 0) - coverCam.x) * k;
   coverCam.z += ((C && !C.run ? C.n.z * COVER_CAM.out : 0) - coverCam.z) * k;
   focusTarget.x += coverCam.x; focusTarget.z += coverCam.z;
+  // (trailing a little behind a run)
+  { const v = hero._mo?.v, on = onFoot && v ? footCam : 0, e = 1 - Math.exp(-RUN_CAM.ease * dt);
+    const lx = on ? -v.x * RUN_CAM.lag : 0, lz = on ? -v.z * RUN_CAM.lag : 0, l = Math.hypot(lx, lz), cap = l > RUN_CAM.max ? RUN_CAM.max / l : 1;
+    runLag.x += (lx * cap - runLag.x) * e; runLag.z += (lz * cap - runLag.z) * e;
+    focusTarget.x += runLag.x; focusTarget.z += runLag.z; }
   const fr = 1 - Math.exp(-10 * dt);
   focus.x += (focusTarget.x - focus.x) * fr;
   focus.z += (focusTarget.z - focus.z) * fr;
@@ -4811,6 +4824,7 @@ function updatePlay(dt) {
     const turn = dt > 0 ? THREE.MathUtils.euclideanModulo(yaw - lastYaw + Math.PI, Math.PI * 2) - Math.PI : 0; lastYaw = yaw;
     const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
     sprintLean += (leanWant - sprintLean) * (1 - Math.exp(-5 * dt)); }
+  speedBlur?.set(settings.shake !== false ? sprintCam : 0);
   thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + sprintCam * SPRINT_CAM.fov - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
@@ -4845,7 +4859,7 @@ function updatePlay(dt) {
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += ((CAM.side + aim * 0.3) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * 0.3 + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);

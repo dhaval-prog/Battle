@@ -34,6 +34,7 @@ import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
 import { TURN_CLIPS, stripTurnYaw } from './turnStep.js';
 import { meleeTimes, meleeCurve } from './melee.js';
 import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from './action.js';
+import { runStyle, newRunStyleState } from './runStyle.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
 
@@ -973,6 +974,7 @@ export class Character {
     this._updateSlime(dt);
     if (!lite) this._fixLegs(dt);
     this._skyBody(dt);
+    if (!lite) runStyle(this, this._runStyle ??= newRunStyleState(), dt, this._act.w); // (the run driving forward: runStyle.js)
     const w = this.aimW, t = this.aimTarget;
     for (const k in w) w[k] = damp(w[k], t[k], 8, dt);
 
