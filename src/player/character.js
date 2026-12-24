@@ -84,6 +84,12 @@ export const AIR_LIFE = { tuck: 0.32, knee: 0.5, lean: 0.08, back: 0.05, look: 0
 // on the move `moving` of it. hard (standing still, from 2.5 m): down onto one hand, further down (hand m) and over
 // (handPitch), tipped to the hand's side (tip rad), the hand `reach` m ahead of the hips and out to its side; held `hold` s (holdHigh from 5 m), up
 // by durHard (durHigh). With a gun in the hands, the arms keep it (only the other hand goes down).
+// Falling down a wall face (_wallPose; the controller's WALL_SLIDE): the hands flat on it (both with empty hands;
+// with a gun, the other hand), `handUp` m over the shoulders and `handOut` m out to each side, `palm` m off it;
+// one foot braced against it (brace: of the leg's length below the hip; `toe` m off it), the other leg hanging
+// (hang, `away` m off it); the chest leaning back off it (back, rad) and the head looking down past the shoulder
+// (look, rad). Eased in at `in`/s, out at `out`/s, and let go `land` s before the ground (the legs then meet it).
+export const WALL_POSE = { handUp: 0.12, handOut: 0.2, palm: 0.04, brace: 0.62, toe: 0.07, hang: 0.9, away: 0.14, back: 0.12, look: 0.35, turn: 0.25, in: 9, out: 6, land: 0.2 };
 export const LAND_POSE = { down: 0.08, dur: 0.45, depth: 0.24, pitch: 0.35, nod: 0.2, arms: 0.75, out: 0.3, stagger: 0.09, moving: 0.65,
   hand: 0.56, handPitch: 1.2, hold: 0.28, holdHigh: 0.55, durHard: 0.8, durHigh: 1.1, reach: [0.42, 0.17], tip: 0.3 };
 // Lying still (_proneLife): the prone clip barely moves. The weight rolls slowly from side to side (roll, rad, over
@@ -194,6 +200,7 @@ const AIR_CYCLE = {
   land: 0.18, out: 14,
 };
 const _ac = { d: new THREE.Vector3(), b: new THREE.Vector3(), t: new THREE.Vector3(), r: new THREE.Vector3(), p: new THREE.Vector3(), v: new THREE.Vector3(), f: new THREE.Vector3(), ax: new THREE.Vector3(), sh: new THREE.Vector3(), e: new THREE.Vector3(), h: new THREE.Vector3(), q: new THREE.Quaternion() };
+const _wpv = { t: new THREE.Vector3(), p: new THREE.Vector3(), h: new THREE.Vector3(), k: new THREE.Vector3(), f: new THREE.Vector3() };
 const _lpv = { h: new THREE.Vector3(), t: new THREE.Vector3(), p: new THREE.Vector3() };
 const _ld = { feet: [new THREE.Vector3(), new THREE.Vector3()], a: new THREE.Vector3(), h: new THREE.Vector3(), pole: new THREE.Vector3() };
 const _fl = { a: new THREE.Vector3(), fwd: new THREE.Vector3(), side: new THREE.Vector3(), hip: new THREE.Vector3(), knee: new THREE.Vector3(), foot: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3(), up: new THREE.Vector3() };
@@ -1097,7 +1104,7 @@ export class Character {
     this._updateFall(dt);
     this._landTick(dt);
     this._updateLand();
-    if (!lite) { this._landPose(w.yaw ?? 0); this._airCarry(); }
+    if (!lite) { this._landPose(w.yaw ?? 0); this._airCarry(); this._wallPose(dt, w.yaw ?? 0); }
     if (!lite) this._spreadTwist();
     this._skyLate();
     // The spring bones last, on the body as it ends up (full detail only: far off they rest).
@@ -1548,13 +1555,53 @@ export class Character {
     const ry = this.root.rotation.y, left = _t1.set(Math.cos(ry), 0, -Math.sin(ry)), fwd = _t2.set(Math.sin(ry), 0, Math.cos(ry));
     if (Math.abs(a) >= 1e-3) for (const [n, sh] of [['Spine', 0.4], ['Spine1', 0.35], ['Spine2', 0.25]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(left, a * sh));
     // The free arms: out for balance, going round slowly falling longer, forward for the ground (AIR_LIFE).
-    if (R) for (const [s, sd] of [['Left', 1], ['Right', -1]]) {
+    const ww = 1 - (this._wsW ?? 0); // (on a wall face: its hands instead, _wallPose)
+    if (R && ww > 0.01) for (const [s, sd] of [['Left', 1], ['Right', -1]]) {
       const b = B[s + 'Arm']; if (!b) continue;
       const ph = R.m + (sd > 0 ? 0 : 0.7);
-      rotateWorld(b, _q1.setFromAxisAngle(fwd, sd * ((A.arms + A.flail * Math.sin(R.t + (sd > 0 ? 0 : 2.1))) * R.fall * (1 - 0.6 * R.prep) + 0.3 * Math.cos(ph) * R.mill)));
-      if (R.mill > 0.01) rotateWorld(b, _q1.setFromAxisAngle(left, -A.millAmt * Math.sin(ph) * R.mill));
-      if (R.pw > 0.01) rotateWorld(b, _q1.setFromAxisAngle(left, -A.prepArms * R.pw));
-      if (B[s + 'ForeArm']) rotateWorld(B[s + 'ForeArm'], _q1.setFromAxisAngle(fwd, sd * 0.25 * R.fall));
+      rotateWorld(b, _q1.setFromAxisAngle(fwd, sd * ((A.arms + A.flail * Math.sin(R.t + (sd > 0 ? 0 : 2.1))) * R.fall * (1 - 0.6 * R.prep) + 0.3 * Math.cos(ph) * R.mill) * ww));
+      if (R.mill > 0.01) rotateWorld(b, _q1.setFromAxisAngle(left, -A.millAmt * Math.sin(ph) * R.mill * ww));
+      if (R.pw > 0.01) rotateWorld(b, _q1.setFromAxisAngle(left, -A.prepArms * R.pw * ww));
+      if (B[s + 'ForeArm']) rotateWorld(B[s + 'ForeArm'], _q1.setFromAxisAngle(fwd, sd * 0.25 * R.fall * ww));
+    }
+    this.model.updateMatrixWorld(true);
+  }
+  // Down a wall face (WALL_POSE): hands flat on it sliding down, one foot braced on it, the other leg hanging, the
+  // chest back off it and the head looking down for the ground; let go just before the ground.
+  _wallPose(dt, aim) {
+    const S = this.wallSlide, B = this.bones, W = WALL_POSE;
+    const on = !!S && !(S.land != null && S.land < W.land) && !this.climbPose && !this.rollPose && !this.prone;
+    this._wsW = damp(this._wsW ?? 0, on ? 1 : 0, on ? W.in : W.out, dt);
+    if (S) { const L = (this._wsAt ??= { n: new THREE.Vector3(), at: new THREE.Vector3(), side: 1 }); if (!this._wsOn) L.side = Math.random() < 0.5 ? 1 : -1; L.n.copy(S.n); L.at.copy(S.at); }
+    this._wsOn = !!S;
+    const w = this._wsW, P = this._wsAt;
+    if (w < 0.01 || !P || !B.Hips) return;
+    const ry = this.root.rotation.y, left = _t1.set(Math.cos(ry), 0, -Math.sin(ry)), n = P.n;
+    // the chest back off the wall, turned a little to look down past the braced side; the head down
+    for (const [b, sh] of [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]]) if (B[b]) rotateWorld(B[b], _q1.setFromAxisAngle(left, -W.back * sh * w));
+    if (B.Head) { rotateWorld(B.Head, _q1.setFromAxisAngle(left, W.look * w * (1 - aim))); rotateWorld(B.Head, _q1.setFromAxisAngle(UP, P.side * W.turn * w * (1 - aim))); }
+    this.model.updateMatrixWorld(true);
+    const onWall = (v, off) => v.addScaledVector(n, -(v.clone().sub(P.at).dot(n)) + off); // (onto the wall's face, `off` m out)
+    // the hands: flat on it over the shoulders, sliding down with the body
+    const free = this._handsFree(), gunHand = this.rifleHand === 'left' ? 'Left' : 'Right';
+    for (const [s, sd] of [['Left', 1], ['Right', -1]]) {
+      if (!free && s === gunHand) continue;
+      const A = B[s + 'Arm'], F = B[s + 'ForeArm'], H = B[s + 'Hand'];
+      if (!A || !F || !H) continue;
+      const t = onWall(A.getWorldPosition(_wpv.t).addScaledVector(UP, W.handUp).addScaledVector(left, sd * W.handOut), W.palm);
+      const pole = _wpv.p.set(0, -1, 0).addScaledVector(left, sd * 0.7).addScaledVector(n, 0.3).normalize();
+      this._armIK(A, F, H, t, pole, w);
+    }
+    // the legs: one foot braced on it (the knee bent up), the other hanging a little off it
+    for (const [s, sd] of [['Left', 1], ['Right', -1]]) {
+      const U = B[s + 'UpLeg'], K = B[s + 'Leg'], F = B[s + 'Foot'];
+      if (!U || !K || !F) continue;
+      const hip = U.getWorldPosition(_wpv.h), len = hip.distanceTo(K.getWorldPosition(_wpv.k)) + _wpv.k.distanceTo(F.getWorldPosition(_wpv.f));
+      const brace = sd === P.side, t = _wpv.t.copy(hip);
+      if (brace) onWall(t.addScaledVector(UP, -len * W.brace), W.toe);
+      else t.addScaledVector(UP, -len * W.hang).addScaledVector(n, W.away).addScaledVector(left, sd * 0.05);
+      const pole = _wpv.p.copy(n).negate().addScaledVector(UP, 0.4).normalize(); // (the knee towards the wall)
+      this._armIK(U, K, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
     }
     this.model.updateMatrixWorld(true);
   }

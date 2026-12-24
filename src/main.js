@@ -1511,6 +1511,12 @@ function loadGame() {
     if (h > 0.3) play('land', { volume: Math.min(1, 0.4 + h * 0.22), rate: rand(0.94, 1.04) * (h > 2.5 ? 0.92 : 1), wet: 0.05, echo: 0.03 });
     if (h > FALL_CAM.shakeFrom) { camShake(Math.min(FALL_CAM.shakeMax, (h - FALL_CAM.shakeFrom) * FALL_CAM.shake)); buzz(Math.min(60, 15 + h * 4)); } // (a big drop: the view jolts; Camera shake)
   };
+  // Down a wall face (the controller's WALL_SLIDE): the hands slapping onto it, then the scrape (wallFx, each frame).
+  ctl.onWallSlide = (what, at, speed) => {
+    if (what !== 'start') { wallFx.on = false; return; }
+    wallFx.on = true; wallFx.t = 0; wallFx.dust = 0;
+    play('rollSlap', { volume: Math.min(0.8, 0.35 + speed * 0.04), rate: rand(0.95, 1.1), pos: at, camera, wet: 0.05, echo: 0.02 }); buzz(15);
+  };
   // Catching a ledge: each hand slapping onto the edge; the hand put down again further on as the knee comes up.
   ctl.onHang = (what) => {
     const at = hero.root.position;
@@ -3914,6 +3920,27 @@ let sprintCam = 0, sprintLean = 0, lastYaw = 0;
 // Landing from over `shakeFrom` m: a jolt of the view by how far (shake per m, at most shakeMax).
 const FALL_CAM = { from: 5, full: 14, back: 0.6, up: 0.25, fov: 7, tilt: 0.07, in: 3, out: 6, shakeFrom: 2.5, shake: 0.07, shakeMax: 0.45 };
 let fallCam = 0;
+// Sliding down a wall face: the scrape every `every` s (louder the faster), dust off the wall at the hands every
+// `dust` s, the view shaking a little (shake; Camera shake).
+const WALL_FX = { every: 0.22, dust: 0.07, shake: 0.06 };
+const wallFx = { on: false, t: 0, dust: 0 };
+const _wfx = new THREE.Vector3();
+function wallSlideFx(dt) {
+  if (!wallFx.on || !ctl.wallSliding) { wallFx.on = false; return; }
+  const sp = Math.max(0, -ctl.vy), k = Math.min(1, sp / 14), at = hero.root.position;
+  if ((wallFx.t -= dt) <= 0) { wallFx.t = WALL_FX.every * rand(0.85, 1.15); play('rollSlide', { volume: 0.2 + 0.45 * k, rate: rand(1.0, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 }); }
+  if ((wallFx.dust -= dt) <= 0) {
+    wallFx.dust = WALL_FX.dust;
+    for (const b of [hero.bones.LeftHand, hero.bones.RightHand, hero.bones.LeftToeBase ?? hero.bones.LeftFoot]) {
+      if (!b) continue;
+      b.getWorldPosition(_wfx);
+      effects.smoke.spawn({ pos: _wfx.clone(), vel: new THREE.Vector3(rand(-0.2, 0.2), rand(0.4, 1.0) * (0.5 + k), rand(-0.2, 0.2)), drag: 2.5, gravity: 0.02,
+        size: rand(0.08, 0.14), size1: rand(0.35, 0.55), grow: 0.4, life: rand(0.6, 1.0), frame0: 8, frame1: 50, color: [0.6, 0.57, 0.52], color1: [0.68, 0.65, 0.6],
+        alpha: 0.14 * (0.5 + k), fadeIn: 0.05, fadeOut: 0.5, wind: 0.2, spin: rand(-0.6, 0.6) });
+    }
+  }
+  camShake(WALL_FX.shake * k);
+}
 let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 // Each footfall on the run and the sprint: the camera dips a touch with the weight coming down (STEP_KICK; off
 // with the Camera shake setting).
@@ -4846,6 +4873,7 @@ function updatePlay(dt) {
     const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
     sprintLean += (leanWant - sprintLean) * (1 - Math.exp(-5 * dt)); } else lastYaw = yaw; // (vaulting: the sprint's view held)
   speedBlur?.set(settings.shake !== false ? sprintCam : 0);
+  wallSlideFx(dt);
   { const f = !ctl.grounded && !ctl.move && !ctl.sky && !ctl.dead ? THREE.MathUtils.clamp((-ctl.vy - FALL_CAM.from) / (FALL_CAM.full - FALL_CAM.from), 0, 1) : 0;
     fallCam += (f - fallCam) * (1 - Math.exp(-(f > fallCam ? FALL_CAM.in : FALL_CAM.out) * dt));
     camHeight.big = settings.shake !== false; }

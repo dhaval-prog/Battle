@@ -243,6 +243,11 @@ export const FALL_LAND = { soft: 1, roll: 2.5, high: 5, slow: 0.45, back: 0.4, h
 // Running off an edge (not a jump): the run's own clip kept going `keep` s into the air (the last stride carried
 // on), not the jump's tucked pose at once.
 export const OFF_EDGE = { keep: 0.22 };
+// Falling down a wall face (_wallSlide): coming down faster than `from` m/s with a wall within `reach` m ahead at
+// chest height (`at` m up; facing it, or the way it moves) and more than `above` m over the floor: turned to face
+// it (at `turn`/s), kept `gap` m off it, and the hands and feet on it take `grip` of the fall's pull (a person
+// pressed against a wall slows only a little). Character._wallPose has the body; main.js the scrape and dust.
+export const WALL_SLIDE = { from: -1.5, reach: 0.7, at: 1.0, above: 0.9, turn: 10, gap: 0.36, grip: 0.18 };
 const LOW_ROOF = 1.8; // m: under a ceiling lower than this you crouch (and can't stand up)
 // Walking into a wall: below `stand` of the move let through (eased at `ease`), the legs stand still; below
 // `walk`, a run slows to a walk.
@@ -447,6 +452,38 @@ export class PlayerController {
     c.rollPose = { kind, dir, u: 0, clip };
     this.state = 'roll';
     this.onDodge?.(kind, dir);
+    return true;
+  }
+
+  // Down a wall face (WALL_SLIDE): true while on it. c.wallSlide: { n (the wall's normal), at (a point on it),
+  // t (s on it), land (s to the ground) } for the body (Character._wallPose).
+  get wallSliding() { return !!this._ws; }
+  _wallSlide(dt, floor) {
+    const W = WALL_SLIDE, c = this.c, p = c.root.position, S = this._ws;
+    let hit = null;
+    if (this.solids && this.vy < W.from && !this.move && !this.sky && !this.prone && !this.dead && p.y - floor > W.above) {
+      const ways = S ? [Math.atan2(-S.n.x, -S.n.z), this.facing] : [this.facing];
+      if (this._lastWay && this._moving) ways.push(Math.atan2(this._lastWay[0], this._lastWay[1]));
+      for (const a of ways) {
+        const f = _f.set(Math.sin(a), 0, Math.cos(a));
+        const r = this.solids.raycast(_o.set(p.x, p.y + W.at, p.z), f, W.reach);
+        if (r && Math.abs(r.normal.y) < 0.35 && f.dot(r.normal) < -0.5) { hit = { d: r.distance, n: r.normal, at: _o.addScaledVector(f, r.distance) }; break; }
+      }
+    }
+    if (!hit) {
+      if (S) { this._ws = null; c.wallSlide = null; this.onWallSlide?.('end', null, -this.vy); }
+      return false;
+    }
+    const s = this._ws ??= { t: 0, n: new THREE.Vector3(), at: new THREE.Vector3(), fresh: true };
+    s.t += dt; s.d = hit.d;
+    s.n.set(hit.n.x, 0, hit.n.z).normalize(); s.at.copy(hit.at);
+    this.vy += GRAVITY * W.grip * dt; // (the hands and feet on it: a little of the pull taken)
+    // turned to face it, and kept just off it
+    this.facing += wrap(Math.atan2(-s.n.x, -s.n.z) - this.facing) * (1 - Math.exp(-W.turn * dt));
+    c.root.rotation.y = this.facing;
+    if (hit.d < W.gap) { p.x += s.n.x * (W.gap - hit.d); p.z += s.n.z * (W.gap - hit.d); }
+    c.wallSlide = { n: s.n, at: s.at, t: s.t, land: c.airLand };
+    if (s.fresh) { s.fresh = false; this.onWallSlide?.('start', s.at, -this.vy); }
     return true;
   }
 
@@ -1712,6 +1749,7 @@ export class PlayerController {
       // (about how long until it lands, any fall: the legs and arms getting ready for the ground, character._airLife)
       { const hh = Math.max(0, root.position.y - floor); this.c.airLand = (this.vy + Math.sqrt(this.vy * this.vy + 2 * GRAVITY * hh)) / GRAVITY; }
       if (this._offEdge) this._offEdge.t += dt;
+      this._wallSlide(dt, floor);
       this.c.airRun = !!this._airRun;
       // How long it's been in the air on a running jump, and about how long until it lands (for the arms and legs
       // cycling, and coming round to meet the ground: character._airCycle).
@@ -1750,6 +1788,7 @@ export class PlayerController {
         const fw = _f.set(Math.sin(this.facing), 0, Math.cos(this.facing));
         const wall = this.solids?.raycast(_o.set(root.position.x, root.position.y + 0.5, root.position.z), fw, 1.8);
         this._offEdge = null; c.offEdge = false; this._fallT = 0; c.fallT = 0; c.airLand = null; // (down: no longer falling, this frame too)
+        if (this._ws) { this._ws = null; c.wallSlide = null; this.onWallSlide?.('end', null, 0); }
         // On the move from a height, or a jump on the sprint: the forward roll. Standing still from a height: down
         // onto a hand. Otherwise, from a metre or so: a deep landing, slowed a moment (FALL_LAND).
         // (by how far below where it left the ground it came down: a plain jump's own height is no fall)
