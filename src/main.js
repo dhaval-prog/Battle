@@ -3893,6 +3893,12 @@ let rollDip = 0; // a roll's hardest contacts: the camera dips a little (and com
 let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 // Sprinting the camera drops back a little and lower, the view a touch wider, and leans into the turns: eased in
 // and out (slower out), so the body pulls ahead as it gets going and the camera catches up as it stops.
+// Over a barrier or a low wall (the controller's VAULT): the camera glides over at about chest height (camera.js
+// HEIGHT.vault), keeps the sprint's view, tilts `roll` rad towards the planted hand, dips its aim `plant` rad as the
+// hand goes down, and dips on the landing by how far it came down.
+const VAULT_CAM = { roll: 0.035, plant: 0.03 };
+const vaulting = () => ctl?.move?.kind === 'vault' && !!ctl.move.style;
+let vaultWas = null;
 const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05, in: 3, out: 2, side: 0.12 };
 // Running, the camera trails the body a little (its pace x `lag` s, at most `max` m; eased at `ease` /s), so
 // it pulls ahead on a start and the camera catches up on a stop.
@@ -4625,7 +4631,7 @@ function updateFocus(dt) {
   // The height eases (stairs, jumps) and dips a little on a hard landing; climbing and falls are followed closely.
   if (ctl?.sky) { camHeight.reset(hero.root.position.y); focus.copy(focusTarget); return; } // (up high, followed exactly)
   focus.y = ctl && mode === 'play'
-    ? camHeight.update(dt, hero.root.position.y, { grounded: ctl.grounded, climbing: !!ctl.move, vy: ctl.vy })
+    ? camHeight.update(dt, hero.root.position.y, { grounded: ctl.grounded, climbing: !!ctl.move, vy: ctl.vy, vaulting: vaulting() })
     : (camHeight.reset(hero.root.position.y), hero.root.position.y);
 }
 const camHeight = new CameraHeight();
@@ -4820,11 +4826,15 @@ function updatePlay(dt) {
   // Close over-the-shoulder camera; zooms in while aiming.
   const aim = inp.aim ? 1 : 0;
   camDt = dt;
-  { const on = (ctl.sliding || (ctl._gaitNow === 'sprint' && moving && !ctl.crouched)) && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.prone ? 1 : 0;
+  // (a vault's landing: the dip, by how far it came down)
+  { const m = vaulting() ? ctl.move : null;
+    if (vaultWas && !m && ctl.grounded) camHeight.kick(Math.sqrt(2 * 18 * Math.max(0, vaultWas.over - hero.root.position.y)));
+    vaultWas = m; }
+  if (!vaulting()) { const on = (ctl.sliding || (ctl._gaitNow === 'sprint' && moving && !ctl.crouched)) && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.prone ? 1 : 0;
     sprintCam += (on - sprintCam) * (1 - Math.exp(-(on ? SPRINT_CAM.in : SPRINT_CAM.out) * dt));
     const turn = dt > 0 ? THREE.MathUtils.euclideanModulo(yaw - lastYaw + Math.PI, Math.PI * 2) - Math.PI : 0; lastYaw = yaw;
     const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
-    sprintLean += (leanWant - sprintLean) * (1 - Math.exp(-5 * dt)); }
+    sprintLean += (leanWant - sprintLean) * (1 - Math.exp(-5 * dt)); } else lastYaw = yaw; // (vaulting: the sprint's view held)
   speedBlur?.set(settings.shake !== false ? sprintCam : 0);
   thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + sprintCam * SPRINT_CAM.fov - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
@@ -4903,6 +4913,12 @@ function updatePlay(dt) {
   if (ctl.dodge?.kind === 'stand' || ctl.dodge?.kind === 'land' || ctl.dodge?.kind === 'mantle') { const d = ctl.dodge; camera.rotateZ(Math.sin(Math.PI * Math.min(1, d.t / d.len)) * (d.dir === 'l' ? 0.05 : d.dir === 'r' ? -0.05 : 0.02)); }
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
   if (Math.abs(sprintLean) > 1e-4) camera.rotateZ(sprintLean); // (sprinting: into the turn)
+  if (vaulting() && ctl.move.style === 'side' && settings.shake !== false) { // (VAULT_CAM: towards the planted hand; a dip as it goes down)
+    const m = ctl.move, s = Math.min(1, m.t / m.T), sd = hero.rifleHand === 'left' ? 1 : -1;
+    const bump = Math.sin(Math.PI * THREE.MathUtils.clamp(s / Math.min(1, m.s2 + 0.25), 0, 1));
+    camera.rotateZ(-sd * VAULT_CAM.roll * bump);
+    camera.rotateX(-VAULT_CAM.plant * Math.sin(Math.PI * THREE.MathUtils.clamp((s - m.sh + 0.1) / (m.sr - m.sh + 0.2), 0, 1)));
+  }
   updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5, _feetAt.copy(hero.root.position));
   thirdPos.copy(camera.position);
   // Where the crosshair points: the ground, or far away into the sky (seen

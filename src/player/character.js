@@ -212,8 +212,9 @@ const HANG_SHOOT = { turn: 1.15, hips: 0.35, reach: 0.9, drop: 0.04 };
 // free hand put on the top past the near edge (`reach` m on, `out` m out to its side), the hips turned `turn`° round
 // towards it (side on to the wall), the body leaning back `lean`° and over the planted arm `roll`°, the hips let
 // down to `hipsOver` m over the top, the legs swung over together on the other side (the feet `legOut` m out from the
-// middle, `legFwd` m ahead, `legUp` m over the top, `gap` m apart), the head kept on the way ahead.
-const SIDE_VAULT = { reach: 0.14, out: 0.1, turn: 62, lean: 12, roll: 36, hipsOver: 0.3, legOut: 0.34, legFwd: 0.18, legUp: 0.12, gap: 0.12 };
+// middle at the top of their arc, `legUp` m over the top plus `knee` m, `gap` m apart, the near leg `trail` of the vault
+// behind the far one), the head kept on the way ahead.
+const SIDE_VAULT = { reach: 0.14, out: 0.1, turn: 62, lean: 12, roll: 36, hipsOver: 0.3, legOut: 0.34, legUp: 0.12, knee: 0.08, gap: 0.12, trail: 0.06 };
 const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0, lean: 58, nod: 34 } };
 // (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the bend forward, the chest
 // tips this much further forward (deg) and the head nods down (deg), into the roll.)
@@ -3196,44 +3197,60 @@ export class Character {
     }
   }
 
-  // The one-hand side vault (SIDE_VAULT): c: the climbPose { edge, dir, s, s1, s2, deep }.
+  // The one-hand side vault (SIDE_VAULT): c: the climbPose { edge, dir, s (0..1 over the vault), s1..s2 (the feet
+  // over the top bar), sh..sr (the hand down on it), T, bar }. In phases, not one held pose:
+  //  - the hand reaches out over the last stride, goes down just before the face, holds while the body goes up past
+  //    it (the arm straightening: the push), then lets go and the arm swings on with the clip;
+  //  - the hips turn side on and lean back over the planted arm as it goes up, and unwind coming down;
+  //  - the legs swing round together on an arc: knees up and out to the side over the top, then on ahead and down
+  //    for the floor, the far leg first, the near one a little after.
   _sideVault(c) {
     const B = this.bones, P = SIDE_VAULT, DG = Math.PI / 180, root = this.root.position, hips = B.Hips;
     if (!hips) return;
-    const up = _cl.up.set(0, 1, 0), right = _cl.side.set(-c.dir.z, 0, c.dir.x); // (the vaulter's right)
+    const s = c.s, cl = THREE.MathUtils.clamp, up = _cl.up.set(0, 1, 0), right = _cl.side.set(-c.dir.z, 0, c.dir.x); // (the vaulter's right)
     const sd = this.rifleHand === 'left' ? 1 : -1; // the free hand goes on the top (the left, the gun in the right)
-    const w = smooth(0, Math.max(0.06, c.s1 * 0.85), c.s) * (1 - smooth(c.s2, 1, c.s));
-    if (w < 0.01) return;
+    const end = Math.min(1, c.s2 + 0.3);
+    // the body: in by the take-off, out on the way down (back to the run by the landing)
+    const w = smooth(0, Math.max(0.08, c.s1), s) * (1 - smooth(c.s2, end, s));
+    const arc = Math.sin(Math.PI * cl(s / end, 0, 1)); // (builds and unwinds: most over the top)
     this.model.updateMatrixWorld(true);
-    // the hips let down nearer the top (the legs tuck under it)
-    const h = hips.getWorldPosition(_cl.a), want = Math.max(root.y + 0.25, c.edge.y + P.hipsOver), drop = Math.max(0, h.y - want) * w;
-    if (drop > 1e-4) {
-      if (!this._fik.hipsSave) this._fik.hipsSave = hips.position.clone(); // (put back before the clips next frame)
-      h.y -= drop; hips.parent.worldToLocal(h); hips.position.copy(h); hips.updateMatrixWorld(true);
+    if (w > 0.01) {
+      // the hips let down nearer the top (the legs tuck under it)
+      const h = hips.getWorldPosition(_cl.a), want = Math.max(root.y + 0.25, c.edge.y + P.hipsOver), drop = Math.max(0, h.y - want) * w;
+      if (drop > 1e-4) {
+        if (!this._fik.hipsSave) this._fik.hipsSave = hips.position.clone(); // (put back before the clips next frame)
+        h.y -= drop; hips.parent.worldToLocal(h); hips.position.copy(h); hips.updateMatrixWorld(true);
+      }
+      // turned side on, round towards the planted hand; leaning back and over it
+      const toHand = _cl.f.copy(right).multiplyScalar(sd);
+      const turn = Math.sign(c.dir.z * toHand.x - c.dir.x * toHand.z) * P.turn * DG * arc;
+      rotateWorld(hips, _q1.setFromAxisAngle(up, turn));
+      rotateWorld(hips, _q1.setFromAxisAngle(right, P.lean * DG * arc));
+      rotateWorld(hips, _q1.setFromAxisAngle(c.dir, P.roll * DG * arc * sd));
+      // the eyes on the landing
+      for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(up, -turn * 0.8 * share));
+      this.model.updateMatrixWorld(true);
     }
-    // turned side on, round towards the planted hand; leaning back and over it
-    const toHand = _cl.f.copy(right).multiplyScalar(sd);
-    const turn = Math.sign(c.dir.z * toHand.x - c.dir.x * toHand.z) * P.turn * DG * w;
-    rotateWorld(hips, _q1.setFromAxisAngle(up, turn));
-    rotateWorld(hips, _q1.setFromAxisAngle(right, P.lean * DG * w));
-    rotateWorld(hips, _q1.setFromAxisAngle(c.dir, P.roll * DG * w * sd));
-    // the head on the way ahead
-    for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(up, -turn * 0.75 * share));
-    this.model.updateMatrixWorld(true);
-    // the legs over together on the other side
-    const legY = Math.max(root.y + 0.05, c.edge.y + P.legUp);
-    for (const [k, U, L, F] of [[-1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
+    // the legs round on their arc
+    const lw = smooth(0, Math.max(0.08, c.s1 * 0.9), s) * (1 - smooth(0.82, 1, s));
+    if (lw > 0.01) for (const [k, U, L, F] of [[-1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
       if (!U || !L || !F) continue;
-      const lead = k === -sd ? 1 : 0; // (the leg on the far side leads)
-      const t = _cl.t.copy(root).addScaledVector(c.dir, P.legFwd + lead * 0.06).addScaledVector(right, -sd * P.legOut + k * P.gap * 0.5).setY(legY + lead * 0.04);
-      const pole = _cl.pole.copy(c.dir).multiplyScalar(0.7).addScaledVector(up, 0.4).addScaledVector(right, -sd * 0.5).normalize();
-      this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
+      const lag = k === -sd ? 0 : P.trail; // (the leg on the far side leads)
+      const u = cl((s - (c.s1 - 0.12) - lag) / (1 - (c.s1 - 0.12)), 0, 1), b = Math.sin(Math.PI * Math.min(1, u * 1.25));
+      const t = _cl.t.copy(root)
+        .addScaledVector(c.dir, -0.12 + 0.4 * smooth(0, 1, u)) // (from under the body to on ahead, for the floor)
+        .addScaledVector(right, (-sd * P.legOut + k * P.gap * 0.5) * b) // (out to the side over the top)
+        .setY(Math.max(root.y, c.edge.y + P.legUp) * b + root.y * (1 - b) + P.knee * b); // (knees up over it, then down)
+      const pole = _cl.pole.copy(c.dir).multiplyScalar(0.7).addScaledVector(up, 0.4 * b).addScaledVector(right, -sd * 0.5 * b).normalize();
+      this._armIK(U, L, F, t, pole, lw, CLIMB_REACH, CLIMB_FOLD);
     }
-    // the free hand on the top, from just before the near face until the body's past it
-    const wh = smooth(0, Math.max(0.05, c.s1 * 0.7), c.s) * (1 - smooth(c.s2 - 0.02, c.s2 + 0.12, c.s));
+    // the free hand: out over the last stride, down on the top, held (the push), let go
+    const T = c.T ?? 0.5, rel = 0.07 / T;
+    const wh = smooth(0, Math.max(0.02, c.sh), s) * (1 - smooth(c.sr, c.sr + rel, s));
     const nm = sd < 0 ? 'Left' : 'Right', A = B[nm + 'Arm'], Fa = B[nm + 'ForeArm'], Hd = B[nm + 'Hand'];
     if (wh > 0.01 && A && Fa && Hd) {
-      const t = _cl.t.copy(c.edge).addScaledVector(c.dir, Math.min(P.reach, (c.deep ?? 0.3) * 0.6)).addScaledVector(right, sd * P.out).setY(c.edge.y + 0.03);
+      const t = _cl.t.copy(c.edge).addScaledVector(c.dir, Math.min(P.reach, (c.bar ?? 0.3) * 0.5)).addScaledVector(right, sd * P.out).setY(c.edge.y + 0.03);
+      if (s < c.sh) t.y += (1 - s / Math.max(0.02, c.sh)) * 0.15; // (reaching: coming down onto it)
       const pole = _cl.pole.copy(right).multiplyScalar(sd).addScaledVector(c.dir, -0.4).addScaledVector(up, 0.3).normalize();
       this._armIK(A, Fa, Hd, t, pole, wh, CLIMB_REACH, CLIMB_FOLD);
     }
