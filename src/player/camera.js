@@ -18,6 +18,8 @@ export const HEIGHT = {
   dipMax: 0.08, // m: the deepest dip (a fall of about 4 m or more)
   dipMinSpeed: 2.5, // m/s: softer landings (a small hop, a step down) don't dip
   spring: 18, // the dip's spring (critically damped): back in about 0.3 s
+  vault: 0.35, // share of a vault's rise and fall the camera follows (the rest held back, so it glides over: no pop up and drop)
+  vaultLag: 0.8, // m: the most held back over a vault
 };
 
 // The camera's height is the feet's plus an offset that eases back to 0. Of each frame's movement of the
@@ -30,7 +32,12 @@ export class CameraHeight {
   get y() { return this.feet + this.off; }
   // y: the feet's height; grounded, climbing: the body's state; vy: its vertical speed (m/s, + up).
   // Returns the height the camera follows.
-  update(dt, y, { grounded = true, climbing = false, vy = 0 } = {}) {
+  // A landing's dip from outside (a vault's landing: the controller carries the body down, so it never looks like a fall here).
+  kick(speed) {
+    if (speed > HEIGHT.dipMinSpeed) this.dipV -= Math.min(HEIGHT.dipMax, (speed - HEIGHT.dipMinSpeed) * HEIGHT.dipPerSpeed) * HEIGHT.spring * Math.E;
+  }
+  // vaulting: over a barrier or a low wall (HEIGHT.vault: only some of the rise and fall followed).
+  update(dt, y, { grounded = true, climbing = false, vy = 0, vaulting = false } = {}) {
     if (!(dt > 0)) return this.y + this.dip;
     if (Math.abs(y - this.feet) > HEIGHT.snap) { this.reset(y); return y; }
     const wasAir = this._air;
@@ -46,10 +53,11 @@ export class CameraHeight {
     this.feet = y;
     // A fall (including the frame that lands) passes straight through; a step on the ground eases.
     const falling = dy < 0 && (wasAir || !grounded);
-    const pass = climbing || falling ? 1 : grounded ? 0 : HEIGHT.rise;
+    const pass = vaulting ? HEIGHT.vault : climbing || falling ? 1 : grounded ? 0 : HEIGHT.rise;
     this.off -= dy * (1 - pass);
-    this.off *= 1 - ease(grounded || climbing ? HEIGHT.ground : HEIGHT.air, dt);
-    this.off = Math.min(HEIGHT.maxLag, Math.max(-HEIGHT.maxLag, this.off));
+    if (!vaulting) this.off *= 1 - ease(grounded || climbing ? HEIGHT.ground : HEIGHT.air, dt); // (over a vault: held, eased back once it's done)
+    const lag = vaulting || Math.abs(this.off) > HEIGHT.maxLag ? Math.max(HEIGHT.maxLag, Math.min(HEIGHT.vaultLag, Math.abs(this.off))) : HEIGHT.maxLag;
+    this.off = Math.min(lag, Math.max(-lag, this.off));
     // The dip's spring (critically damped: down and back without bouncing).
     // Stepped exactly (not by Euler), so it behaves the same at 30 fps and 120 fps.
     const k = HEIGHT.spring, e = Math.exp(-k * dt), c = this.dipV + k * this.dip;

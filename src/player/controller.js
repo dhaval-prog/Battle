@@ -152,15 +152,22 @@ const VAULT_DEEP = 1.5, VAULT_PAST = 0.6; // m: the deepest top vaulted over; wh
 export const WINDOW_VAULT = { name: 'window_vault', from: 1.55, to: 2.9, T: 0.8, fade: 0.08 };
 // The vault over a barrier, a barricade or a low wall (not a window: that's the dive, WINDOW_VAULT): at the pace it
 // came in at (`speed`: at least min, at most max m/s; `T` s at the least and the most), over and down in one go,
-// the body just clearing the top (`clear` m over it: the feet, the hips higher), straight on into the run.
+// the body just clearing the top (`clear` m over it: the body's floor; a side vault's legs tuck up over it, character.js), straight on into the run.
 //  - by its height: under `hopMax` m a long stride over it (style 'hop', from `low` m up: only running at it, by
 //    itself); up to the top of the reach a one-hand side vault (style 'side': character.js _sideVault);
 //  - a window: open air over the top no higher than `window` m (a lintel over it);
 //  - a drop behind: landing with the knees bent by how far it came down (Character.land), a long one a real fall;
 //  - auto (the controller's autoVault, Settings › Auto vault): running or sprinting straight at it, over it by
-//    itself once it's within `reach` m plus `per` s of the pace (looking out `look` m for it).
-export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: [0.25, 0.75], clear: { hop: 0.05, side: 0.1 }, window: 1.9, fall: 1.2,
-  auto: { reach: 0.4, per: 0.16, look: 1.7, every: 2 } };
+//    itself, taking off from a foot as it comes down (at its lowest, under `contact` m) between `far` and `near` m out
+//    (each plus `farPer` / `nearPer` s of the pace: about 1.2 to 0.9 m on the sprint), at `near` whatever the feet
+//    (looking out `look` m for it);
+//  - the way over: one arc (a thrown body's: a parabola) from the take-off to the landing, as low as clears the top
+//    bar (`bar`: its own width, down to `barDrop` m below the top) from `front` m before the near face to `past` m
+//    past the far one, landing as far past it as it took off before it (times `land`); the hand put down
+//    `plant.at` m before the face and held `plant.hold` s.
+export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: [0.25, 0.75], clear: { hop: 0.05, side: 0 }, window: 1.9, fall: 1.2,
+  auto: { near: 0.55, nearPer: 0.05, far: 0.45, farPer: 0.12, look: 1.7, every: 1, contact: 0.25 },
+  barDrop: 0.12, front: 0.15, past: 0.05, land: 1, plant: { at: 0.25, hold: 0.12 } };
 // Hanging from a ledge (a jump straight up at a wall, the stick let go: _startHang with l.hang; _ledgeHold):
 //   speed: shimmying along it (m/s, the stick pushed all the way); ahead: the edge must go on this far past the
 //     body's middle to shimmy on (m); stride, stepT: each hand moves on this far (m), taking this long (s), the
@@ -600,7 +607,12 @@ export class PlayerController {
       const y = w.groundAt(p.x + f.x * (d + k), p.z + f.z * (d + k), top + 0.3);
       if (y > top - 0.4 && y < top + 0.3) continue;
       const bx = p.x + f.x * (d + k + VAULT_PAST), bz = p.z + f.z * (d + k + VAULT_PAST), beyond = w.groundAt(bx, bz, top + 0.3);
-      if (top - beyond > 0.4 && !w.raycast(_o.set(p.x, top + 0.3, p.z), f, d + k + VAULT_PAST + 0.25)) return { kind: 'vault', d, top, deep: k, win: room < VAULT.window, to: new THREE.Vector3(bx, beyond, bz) };
+      if (top - beyond > 0.4 && !w.raycast(_o.set(p.x, top + 0.3, p.z), f, d + k + VAULT_PAST + 0.25)) {
+        // (the top bar's own width, where the floor first goes a little below the top: a barricade's splayed legs under it don't count)
+        let bar = 0.04;
+        while (bar < k && w.groundAt(p.x + f.x * (d + bar + 0.05), p.z + f.z * (d + bar + 0.05), top + 0.3) > top - VAULT.barDrop) bar += 0.05;
+        return { kind: 'vault', d, top, deep: k, bar: Math.min(bar, k), win: room < VAULT.window, to: new THREE.Vector3(bx, beyond, bz) };
+      }
       break;
     }
     if (room < 1.2 || rise < 0.5) return null; // no room to get up there (or too low to climb: a step)
@@ -971,18 +983,47 @@ export class PlayerController {
   // one-hand side vault, straight on into the run.
   _startVault(l, rise) {
     const p = this.c.root.position, dir = new THREE.Vector3(l.to.x - p.x, 0, l.to.z - p.z).normalize();
+    // Landing about as far past the top bar as it took off before it (`land` of that), so the arc's even, not steep
+    // up and short down; nearer if something's in the way out there.
+    { const w = this.solids, bar0 = l.bar ?? l.deep ?? 0.3, out = l.d + bar0 + Math.max(VAULT_PAST, (l.d - VAULT.front) * VAULT.land);
+      const now = Math.hypot(l.to.x - p.x, l.to.z - p.z);
+      if (w && out > now && !w.raycast(_o.set(p.x, l.top + 0.3, p.z), dir, out + 0.25)) {
+        const x = p.x + dir.x * out, z = p.z + dir.z * out, y = w.groundAt(x, z, l.top + 0.3);
+        if (Math.abs(y - l.to.y) < 0.3) l = { ...l, to: new THREE.Vector3(x, y, z) };
+      } }
     const v0 = THREE.MathUtils.clamp(this._lastSpeed ?? 0, VAULT.speed.min, VAULT.speed.max);
     const D = Math.max(0.5, Math.hypot(l.to.x - p.x, l.to.z - p.z));
     const T = THREE.MathUtils.clamp(D / v0, VAULT.T[0], VAULT.T[1]);
     const style = rise < VAULT.hopMax ? 'hop' : 'side';
     const over = l.top + VAULT.clear[style];
-    // (the stretch the body is up over the top: from just before the near face to just past the far one)
-    const s1 = THREE.MathUtils.clamp((l.d - 0.3) / D, 0.1, 0.6), s2 = THREE.MathUtils.clamp((l.d + (l.deep ?? 0.3) + 0.1) / D, s1 + 0.08, 0.9);
+    // (the stretch the feet are over the top bar: from just before the near face to just past the far one)
+    const bar = l.bar ?? l.deep ?? 0.3;
+    const s1 = THREE.MathUtils.clamp((l.d - VAULT.front) / D, 0.05, 0.7), s2 = THREE.MathUtils.clamp((l.d + bar + VAULT.past) / D, s1 + 0.06, 0.92);
+    // One arc: y = from + (to - from) s + K s (1 - s), K the least that keeps it over the top all the way from s1 to s2.
+    const y0 = p.y, y1 = l.to.y;
+    let K = 0;
+    for (let i = 0; i <= 8; i++) { const u = s1 + (s2 - s1) * i / 8; K = Math.max(K, (over - y0 - (y1 - y0) * u) / (u * (1 - u))); }
+    // the hand down just before the near face, held a moment (pushing off), then let go
+    const sh = THREE.MathUtils.clamp((l.d - VAULT.plant.at) / D, 0.03, s1), sr = Math.min(s2, sh + VAULT.plant.hold / T);
     const edge = new THREE.Vector3(p.x + dir.x * l.d, l.top, p.z + dir.z * l.d);
-    this.move = { kind: 'vault', style, t: 0, T, from: p.clone(), to: l.to.clone(), over, s1, s2, edge, dir, deep: l.deep ?? 0.3, v: D / T };
+    this.move = { kind: 'vault', style, t: 0, T, from: p.clone(), to: l.to.clone(), over, s1, s2, sh, sr, K, edge, dir, deep: l.deep ?? 0.3, bar, v: D / T };
     this.busy = 'climb'; this.vy = 0;
     if (style === 'side') this.c.play('jump_loop', { fade: 0.1 });
     this.onClimb?.('vault');
+  }
+
+  // A foot coming down onto the floor just now (the auto vault takes off from it).
+  _footDown() {
+    // (the foot at its lowest: it was going down and now isn't, low over the floor)
+    const B = this.c.bones, y0 = this.c.root.position.y, F = this._feetY ?? (this._feetY = [[0, 0], [0, 0]]);
+    let down = false;
+    [B?.LeftFoot, B?.RightFoot].forEach((b, i) => {
+      if (!b) return;
+      const y = b.getWorldPosition(_o).y - y0, [py, pv] = F[i], v = y - py;
+      if (pv < 0 && v >= 0 && y < VAULT.auto.contact) down = true;
+      F[i] = [y, v];
+    });
+    return down;
   }
 
   // The vault's way over (_startVault): on at its pace, up to just over the top by s1, along it to s2, then down
@@ -993,18 +1034,15 @@ export class PlayerController {
     const s = Math.min(1, m.t / m.T);
     p.x = m.from.x + (m.to.x - m.from.x) * s;
     p.z = m.from.z + (m.to.z - m.from.z) * s;
-    if (s < m.s1) p.y = m.from.y + (m.over - m.from.y) * Math.sin((s / m.s1) * Math.PI / 2);
-    else if (s < m.s2) p.y = m.over + 0.03 * Math.sin(((s - m.s1) / (m.s2 - m.s1)) * Math.PI);
-    else {
-      if (m.from.y - m.to.y > VAULT.fall) { // (a long drop behind, below where it set off: off the top, falling, still going)
-        this.move = null; this.busy = null; this.grounded = false; this.vy = 0; this._peakY = p.y;
-        this._fling = { x: m.dir.x * m.v, z: m.dir.z * m.v, t: 0.5 };
-        return false;
-      }
-      const e = (s - m.s2) / (1 - m.s2);
-      p.y = m.over + (m.to.y - m.over) * e * e;
+    const dy = m.to.y - m.from.y;
+    p.y = m.from.y + dy * s + m.K * s * (1 - s);
+    if (s >= m.s2 && m.from.y - m.to.y > VAULT.fall) { // (a long drop behind, below where it set off: off the top, falling, still going)
+      this.move = null; this.busy = null; this.grounded = false; this._peakY = p.y;
+      this.vy = (dy + m.K * (1 - 2 * s)) / m.T; // (going down as fast as the arc was)
+      this._fling = { x: m.dir.x * m.v, z: m.dir.z * m.v, t: 0.5 };
+      return false;
     }
-    this.c.climbPose = { kind: 'vault', style: m.style, edge: m.edge, dir: m.dir, s, s1: m.s1, s2: m.s2, deep: m.deep };
+    this.c.climbPose = { kind: 'vault', style: m.style, edge: m.edge, dir: m.dir, s, s1: m.s1, s2: m.s2, sh: m.sh, sr: m.sr, T: m.T, deep: m.deep, bar: m.bar };
     this.moveSpeed = m.v;
     if (s < 1) return true;
     p.y = w ? w.groundAt(p.x, p.z, p.y + STEP_UP) : p.y;
@@ -1379,8 +1417,8 @@ export class PlayerController {
     if (!inp.jump && this.autoVault !== false && this.grounded && !this.busy && !this.move && !this.cover && !this.crouched && !this.prone
       && this._moving && this._dir === 'forward' && (this._gait === 'run' || this._gait === 'sprint') && (this._lastSpeed ?? 0) > 2.5
       && (this._avTick = ((this._avTick ?? 0) + 1) % VAULT.auto.every) === 0) {
-      const l = this.ledge(true);
-      if (l?.kind === 'vault' && !l.win && l.d < VAULT.auto.reach + this._lastSpeed * VAULT.auto.per) { this._startLedge(l); return; }
+      const fd = this._footDown(), l = this.ledge(true), A = VAULT.auto, v = this._lastSpeed;
+      if (l?.kind === 'vault' && !l.win && l.d < A.far + v * A.farPer && (l.d < A.near + v * A.nearPer || fd)) { this._startLedge(l); return; }
     }
     if (inp.jump) {
       inp.jump = false;
