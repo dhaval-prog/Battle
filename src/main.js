@@ -4763,6 +4763,7 @@ function updatePlay(dt) {
   inp.moveX = mx;
   inp.moveY = my;
   inp.sprint = held(keys, 'sprint');
+  ctl.autoVault = settings.autoVault !== false; // (Settings › Auto vault: the controller's VAULT.auto)
   inp.walk = held(keys, 'walk');
   inp.jumpHeld = held(keys, 'jump') || jumpTouch;
   inp.peek = peek;

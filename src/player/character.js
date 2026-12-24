@@ -208,6 +208,12 @@ const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, 
 // right as the aim goes out behind (rad, at full); hips, the share of it in the hips (the rest up the spine);
 // reach, the right arm this much of its length out along the aim; drop (m), the hand that much below the aim line.
 const HANG_SHOOT = { turn: 1.15, hips: 0.35, reach: 0.9, drop: 0.04 };
+// The one-hand side vault (the controller's VAULT, style 'side': _sideVault), over the in-air clip (jump_loop): the
+// free hand put on the top past the near edge (`reach` m on, `out` m out to its side), the hips turned `turn`° round
+// towards it (side on to the wall), the body leaning back `lean`° and over the planted arm `roll`°, the hips let
+// down to `hipsOver` m over the top, the legs swung over together on the other side (the feet `legOut` m out from the
+// middle, `legFwd` m ahead, `legUp` m over the top, `gap` m apart), the head kept on the way ahead.
+const SIDE_VAULT = { reach: 0.14, out: 0.1, turn: 62, lean: 12, roll: 36, hipsOver: 0.3, legOut: 0.34, legFwd: 0.18, legUp: 0.12, gap: 0.12 };
 const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0, lean: 58, nod: 34 } };
 // (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the bend forward, the chest
 // tips this much further forward (deg) and the head nods down (deg), into the roll.)
@@ -3171,6 +3177,7 @@ export class Character {
     this._hangW = damp(this._hangW ?? 0, c?.kind === 'hang' ? 1 : 0, c?.kind === 'hang' ? 18 : 7, dt);
     if (c?.kind === 'hang') this._lastHang = c;
     if (this._hangW > 0.01 && this._lastHang) this._hangPose(this._lastHang, this._hangW);
+    if (c?.kind === 'vault' && c.style) { if (c.style === 'side') this._sideVault(c); return; } // (a hop over: the run's own legs)
     if (c && c.kind !== 'ascend' && c.kind !== 'hang' && c.kind !== 'wall') {
       // On for most of the way up, letting go as the body comes over.
       const w = smooth(0.02, 0.15, c.s) * (1 - smooth(c.kind === 'vault' ? 0.5 : 0.62, c.kind === 'vault' ? 0.8 : 0.9, c.s));
@@ -3187,6 +3194,50 @@ export class Character {
         this._armIK(A, F, H, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
       }
     }
+  }
+
+  // The one-hand side vault (SIDE_VAULT): c: the climbPose { edge, dir, s, s1, s2, deep }.
+  _sideVault(c) {
+    const B = this.bones, P = SIDE_VAULT, DG = Math.PI / 180, root = this.root.position, hips = B.Hips;
+    if (!hips) return;
+    const up = _cl.up.set(0, 1, 0), right = _cl.side.set(-c.dir.z, 0, c.dir.x); // (the vaulter's right)
+    const sd = this.rifleHand === 'left' ? 1 : -1; // the free hand goes on the top (the left, the gun in the right)
+    const w = smooth(0, Math.max(0.06, c.s1 * 0.85), c.s) * (1 - smooth(c.s2, 1, c.s));
+    if (w < 0.01) return;
+    this.model.updateMatrixWorld(true);
+    // the hips let down nearer the top (the legs tuck under it)
+    const h = hips.getWorldPosition(_cl.a), want = Math.max(root.y + 0.25, c.edge.y + P.hipsOver), drop = Math.max(0, h.y - want) * w;
+    if (drop > 1e-4) {
+      if (!this._fik.hipsSave) this._fik.hipsSave = hips.position.clone(); // (put back before the clips next frame)
+      h.y -= drop; hips.parent.worldToLocal(h); hips.position.copy(h); hips.updateMatrixWorld(true);
+    }
+    // turned side on, round towards the planted hand; leaning back and over it
+    const toHand = _cl.f.copy(right).multiplyScalar(sd);
+    const turn = Math.sign(c.dir.z * toHand.x - c.dir.x * toHand.z) * P.turn * DG * w;
+    rotateWorld(hips, _q1.setFromAxisAngle(up, turn));
+    rotateWorld(hips, _q1.setFromAxisAngle(right, P.lean * DG * w));
+    rotateWorld(hips, _q1.setFromAxisAngle(c.dir, P.roll * DG * w * sd));
+    // the head on the way ahead
+    for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(up, -turn * 0.75 * share));
+    this.model.updateMatrixWorld(true);
+    // the legs over together on the other side
+    const legY = Math.max(root.y + 0.05, c.edge.y + P.legUp);
+    for (const [k, U, L, F] of [[-1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [1, B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
+      if (!U || !L || !F) continue;
+      const lead = k === -sd ? 1 : 0; // (the leg on the far side leads)
+      const t = _cl.t.copy(root).addScaledVector(c.dir, P.legFwd + lead * 0.06).addScaledVector(right, -sd * P.legOut + k * P.gap * 0.5).setY(legY + lead * 0.04);
+      const pole = _cl.pole.copy(c.dir).multiplyScalar(0.7).addScaledVector(up, 0.4).addScaledVector(right, -sd * 0.5).normalize();
+      this._armIK(U, L, F, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
+    }
+    // the free hand on the top, from just before the near face until the body's past it
+    const wh = smooth(0, Math.max(0.05, c.s1 * 0.7), c.s) * (1 - smooth(c.s2 - 0.02, c.s2 + 0.12, c.s));
+    const nm = sd < 0 ? 'Left' : 'Right', A = B[nm + 'Arm'], Fa = B[nm + 'ForeArm'], Hd = B[nm + 'Hand'];
+    if (wh > 0.01 && A && Fa && Hd) {
+      const t = _cl.t.copy(c.edge).addScaledVector(c.dir, Math.min(P.reach, (c.deep ?? 0.3) * 0.6)).addScaledVector(right, sd * P.out).setY(c.edge.y + 0.03);
+      const pole = _cl.pole.copy(right).multiplyScalar(sd).addScaledVector(c.dir, -0.4).addScaledVector(up, 0.3).normalize();
+      this._armIK(A, Fa, Hd, t, pole, wh, CLIMB_REACH, CLIMB_FOLD);
+    }
+    this.model.updateMatrixWorld(true);
   }
 
   // Metres in the world for a cm of the clips' hips moves (the body's size: the cover clips' paths, coverAnim.js).
