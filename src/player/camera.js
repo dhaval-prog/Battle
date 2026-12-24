@@ -21,7 +21,6 @@ export const HEIGHT = {
   spring: 18, // the dip's spring (critically damped): back in about 0.3 s
   vault: 0.35, // share of a vault's rise and fall the camera follows (the rest held back, so it glides over: no pop up and drop)
   vaultLag: 0.8, // m: the most held back over a vault
-  climb: 0.6, // share of a climb up onto a wall the camera follows as it goes (the rest eased in after, at `air`'s rate)
 };
 
 // The camera's height is the feet's plus an offset that eases back to 0. Of each frame's movement of the

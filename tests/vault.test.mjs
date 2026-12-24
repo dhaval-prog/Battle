@@ -104,3 +104,25 @@ test('a low ledge to climb: a hop up onto it at the run pace, landing on the top
   assert.ok(minOver >= 0.6, `over the top edge: ${minOver}`);
   assert.equal(c.root.position.y, 0.6);
 });
+
+test('no mantling: a top HOP_UP or more above the feet is not climbed (a jump); lower, a hop up onto it', async () => {
+  const THREE = await import('three');
+  const { PlayerController, HOP_UP } = await import('../src/player/controller.js');
+  const ledgeFor = (H) => {
+    // a block from z 0.6 to 3 m, H m high; nothing over it
+    const inBlock = (z) => z >= 0.6 && z <= 3;
+    const solids = {
+      raycast: (o, d, far) => (o.y < H && d.z > 0 && 0.6 - o.z >= 0 && 0.6 - o.z <= far ? { distance: 0.6 - o.z, normal: new THREE.Vector3(0, 0, -1) } : null),
+      groundAt: (x, z, y) => (inBlock(z) && y >= H ? H : 0),
+      ceilingAt: () => 99,
+    };
+    const ctl = Object.create(PlayerController.prototype);
+    Object.assign(ctl, { c: { root: new THREE.Object3D() }, solids, grounded: true, facing: 0 });
+    return ctl.ledge();
+  };
+  assert.equal(ledgeFor(HOP_UP - 0.1)?.kind, 'climb');
+  assert.equal(ledgeFor(1.3), null);
+  assert.equal(ledgeFor(1.7), null);
+  assert.equal(typeof PlayerController.prototype._startHang, 'undefined');
+  assert.equal(typeof PlayerController.prototype._airLedge, 'undefined');
+});

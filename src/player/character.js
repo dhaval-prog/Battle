@@ -31,7 +31,6 @@ import { makeInjector, setDose, INJECTOR } from '../world/injector.js';
 import { createHealAura } from '../fx/healAura.js';
 import { flashLights } from '../fx/flashlights.js';
 import { PRONE_TOSS } from './prone.js';
-import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
 import { TURN_CLIPS, stripTurnYaw } from './turnStep.js';
 import { meleeTimes, meleeCurve } from './melee.js';
 import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from './action.js';
@@ -131,7 +130,7 @@ const _v5 = new THREE.Vector3(); // the turn axis (_turnAxis)
 const _sq = { p: new THREE.Quaternion(), l: new THREE.Quaternion() };
 const _hv6 = new THREE.Vector3(), _v7 = new THREE.Vector3(), _hm = { a: new THREE.Matrix4(), b: new THREE.Matrix4() }; // (_handTo)
 // Clips made with the arms free (no rifle held): with empty hands the arms are left to them (_updateHolster).
-const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'hang_push', 'hang_idle', 'window_vault', WALL_CLIMB.name, 'rope_hang', 'stairs_up', 'stairs_down']);
+const FREE_ARMS = new Set(['run_empty', 'skydive', 'skydive_2', 'roll', 'dive_roll', 'run_jump', 'window_vault', 'rope_hang', 'stairs_up', 'stairs_down']);
 // (Lying down the prone clips move the arms too: crawling on the elbows, also with empty hands.)
 // Running with empty hands (locomotion.js `arms`): the legs play the gun run (`legs`), the same pace, step and
 // stance as with a gun, and the arms (and chest) swing free over it from `clip`, kept in step with the legs:
@@ -227,14 +226,6 @@ const LAND = { depth: 1.7, max: 0.17, moving: 0.45, heavy: 0.7, deeper: 0.6 }; /
 const COVER_POSE = { drop: 0.2, lean: 22, slideDrop: 0.1, slideBack: 24, legOut: 0.62, kneeBack: 0.28, hitK: 160, hitDamp: 11, hitBack: 9, hitDrop: 0.05, slap: 0.45, palm: 1.25, palmOut: 0.34, plantRate: 6 };
 const _cv = { a: new THREE.Vector3(), h: new THREE.Vector3(), side: new THREE.Vector3(), f: new THREE.Vector3(), r: new THREE.Vector3(), up: new THREE.Vector3(), t: new THREE.Vector3(), pole: new THREE.Vector3() };
 const ASC_POSE = { chestIn: 9, lookUp: 30, backOut: 6, lookDown: 24, tuck: 0.2, tuckFwd: 0.14, reach: 0.06, reachBack: 0.03, landAt: 1.2, landBend: 0.16, landFwd: 0.08 };
-// Hanging from a ledge (_hangPose): tilt (deg): the whole body tilted back as one straight line from the hands
-// (the head in towards the wall, the feet out from it; the legs going on in line with the back, not bent at the
-// hips), less as it pulls up; the spine's lean in (deg) hanging, more pulling up, more over the top; the head up
-// at the edge (deg); the legs' swing (m).
-// Shooting one-handed hanging from a ledge (controller LEDGE, climbPose.shoot): turn, the chest opened round to the
-// right as the aim goes out behind (rad, at full); hips, the share of it in the hips (the rest up the spine);
-// reach, the right arm this much of its length out along the aim; drop (m), the hand that much below the aim line.
-const HANG_SHOOT = { turn: 1.15, hips: 0.35, reach: 0.9, drop: 0.04 };
 // The one-hand side vault (the controller's VAULT, style 'side': _sideVault), over the in-air clip (jump_loop): the
 // free hand put on the top past the near edge (`reach` m on, `out` m out to its side), the hips turned `turn`° round
 // towards it (side on to the wall), the body leaning back `lean`° and over the planted arm `roll`°, the hips let
@@ -245,21 +236,6 @@ const HANG_SHOOT = { turn: 1.15, hips: 0.35, reach: 0.9, drop: 0.04 };
 // (controller VAULT_PREP, c.pr): the hips sunk `dip` m into it. Through a window (c.win): both hands on the sill,
 // the other `win2` m to the far side of the first.
 const SIDE_VAULT = { reach: 0.14, out: 0.1, turn: 62, lean: 14, roll: 34, hipsOver: 0.18, legOut: 0.62, legUp: 0.06, knee: 0.02, gap: 0.18, trail: 0.05, dip: 0.06, win2: 0.42 };
-const HANG_POSE = { tilt: 14, lean: 0, pullLean: 22, overLean: 18, lookUp: 36, sway: 0.07, roll: { from: 0, lean: 58, nod: 34 } };
-// (roll: going on into a roll over the top (controller MANTLE_ROLL): from `from` of the bend forward, the chest
-// tips this much further forward (deg) and the head nods down (deg), into the roll.)
-// The hands on the edge (_hangPose; where each goes: the controller's HANG). reachT (s): each hand's last bit to
-// the edge; settle, settleT: how far (m) and how long it gives as the weight comes on; hookUp: the wrist this
-// high over the top hooked (m), hookTip: the fingers tipped down over the lip, hookCurl: the fingers' curl
-// (0..1 of a fist); pressFrom, pressTo: the shoulder this far over the top (m) from hooking to pressing; heel:
-// the wrist above the top pressing (m), turnIn: the fingers turned in pressing, pressCurl; plantFrom, plantTo:
-// the knee's side hand moved on over this part of the knee coming up, plantArc (m) high; peel: lifted this
-// much letting go (m), palmBack: tipped up.
-const HANG_HANDS = {
-  reachT: 0.1, settle: 0.022, settleT: 0.14, hookUp: 0.012, hookTip: 0.12, hookCurl: 0.45,
-  pressFrom: -0.12, pressTo: 0.18, heel: 0.03, turnIn: 0.65, pressCurl: 0.12,
-  plantFrom: 0.08, plantTo: 0.45, plantArc: 0.08, peel: 0.07, palmBack: 0.5,
-};
 const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // climbing: the joint limits (only a straightening guard)
 // Looping gaits whose cycles line up (each starts on the same foot): blending from one to another keeps
 // the step's phase, so the legs don't pass through each other mid-blend.
@@ -380,7 +356,7 @@ export function setSlimeClips(gltf) {
   CLIP_SETS.pistol = { ...readClips(gltf, 'slime_hold'), fire: { rate: 1.6, rapidGap: 0.45, rapidHold: 0.35 } };
 }
 const SLIME_KINDS = ['slime_idle', 'slime_walk', 'slime_run', 'slime_aim', 'slime_fire', 'slime_rapid', 'slime_charged', 'slime_reload'];
-const SLIME_OFF = /^(rope_hang|hang_push|hang_idle|wall_climb|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
+const SLIME_OFF = /^(rope_hang|skydive|dive_roll|roll|prone)/; // (clips that pose the arms their own way)
 
 const _e1 = new THREE.Euler();
 
@@ -431,12 +407,8 @@ export class Character {
     for (const clip of gltf.animations) {
       // Root motion off: keep the hips over the spot horizontally (the game
       // moves the character), but keep their height (crouch, jump, fall).
-      // (Once per clip: the clips are shared by every character made from the same model, and the mantle's lift
-      // taken off again for each one sank the body underground while climbing, by more the more soldiers there were.)
-      if (clip.userData?.fixed) { if (clip.userData.climbPath) this.climbPath = clip.userData.climbPath; }
-      else for (const t of clip.tracks) {
-        // (The mantle clip: its way forward and its lift out, kept as its path; the controller moves the body along it.)
-        if (clip.name === WALL_CLIMB.name && /Hips\.position$/.test(t.name)) this.climbPath = (clip.userData ??= {}).climbPath = wallClimbPath(t);
+      // (Once per clip: the clips are shared by every character made from the same model.)
+      if (!clip.userData?.fixed) for (const t of clip.tracks) {
         if (/Hips\.position$/.test(t.name)) {
           const v = t.values;
           for (let i = 0; i < v.length; i += 3) { v[i] = v[0]; v[i + 2] = v[2]; }
@@ -444,9 +416,6 @@ export class Character {
         // (The running jump: its leaps' own rise and fall of the hips out, the jump lifts the body; the crouch
         // into each push-off and landing kept.)
         if (clip.name === 'run_jump' && /Hips\.position$/.test(t.name)) flatLeaps(t, RUN_JUMP_LEAPS);
-        // (The wall grab, hang_idle: made jumping up to the wall and settling into the hang, its hips rising and
-        // dropping 0.6 m; here the hands are on the edge already, so the hips kept where they end, hanging.)
-        if (clip.name === 'hang_idle' && /Hips\.position$/.test(t.name)) { const v = t.values, y = v[v.length - 2]; for (let i = 1; i < v.length; i += 3) v[i] = y; }
         // (The jumps while strafing: their leap's rise and fall out, the jump itself lifts the body.)
         if (/^strafe_jump_/.test(clip.name) && /Hips\.position$/.test(t.name)) flatLeaps(t, [STRAFE_JUMP.leap]);
         // (The window vault: its dive's rise out, the vault lifts the body over.)
@@ -543,7 +512,6 @@ export class Character {
     this.setBackGun(pistol);
     this._guns = { [this.rifle.userData.gun]: this.rifle }; // every gun's model by kind (gunObj)
     if (this.backGun?.children.length) this._guns[this.backGun.userData.gun] = this.backGun;
-    this._measureHang();
     this._measureThrow();
     // High graphics: sharp textures at glancing angles (cloth).
     if (quality === 'high') {
@@ -646,21 +614,6 @@ export class Character {
   // Where the grenade leaves the hand (root space), standing and lying down; and, lying down, how far the
   // rifle points off the way the body faces (the controller turns the body by that much, so the gun
   // points where you look).
-  // How high above the feet the hands get to with the arms straight up (catching a ledge: the controller's
-  // HANG; the body hangs this far under the edge): the shoulders' height standing, the arm's length, a little
-  // for the fingers curled over the top.
-  _measureHang() {
-    const B = this.bones, a = this.actions.idle;
-    this.hangReach = 2.05;
-    if (!B.LeftArm || !B.LeftForeArm || !B.LeftHand || !a) return;
-    this.play('idle', { fade: 0, restart: true });
-    a.time = 0;
-    this.mixer.update(0);
-    this.root.updateMatrixWorld(true);
-    const sh = B.LeftArm.getWorldPosition(new THREE.Vector3()), el = B.LeftForeArm.getWorldPosition(new THREE.Vector3()), h = B.LeftHand.getWorldPosition(new THREE.Vector3());
-    this.hangReach = sh.y - this.root.position.y + (sh.distanceTo(el) + el.distanceTo(h)) * 0.97 + 0.06;
-  }
-
   _measureThrow() {
     this._throwStand = new THREE.Vector3(-0.2, 1.75, 0.1);
     this._throwProne = new THREE.Vector3(-0.2, 0.75, 0.4);
@@ -3336,16 +3289,8 @@ export class Character {
       }
     }
     this._coverLimbs(dt);
-    // Caught on a ledge out of a jump (the controller's _updateHang): c: { edge, dir, top, grip (hands on: 0..1),
-    // lift (pulled up: 0..1), over (a knee on the top and the body over: 0..1), up (standing: 0..1), knee (which
-    // goes first: 1 the right), phase, t }. Both hands on the top of the edge (held there: only the arms bend), the
-    // body leaning in over it as it comes up, the head up at the edge hanging; the legs hanging together under
-    // it, swinging a little, then scrabbling at the wall, one knee up onto the top and the other after it.
-    this._hangW = damp(this._hangW ?? 0, c?.kind === 'hang' ? 1 : 0, c?.kind === 'hang' ? 18 : 7, dt);
-    if (c?.kind === 'hang') this._lastHang = c;
-    if (this._hangW > 0.01 && this._lastHang) this._hangPose(this._lastHang, this._hangW);
     if (c?.kind === 'vault' && c.style) { if (c.style === 'side') this._sideVault(c); return; } // (a hop over: the run's own legs)
-    if (c && c.kind !== 'ascend' && c.kind !== 'hang' && c.kind !== 'wall') {
+    if (c && c.kind !== 'ascend') {
       // On for most of the way up, letting go as the body comes over.
       const w = smooth(0.02, 0.15, c.s) * (1 - smooth(c.kind === 'vault' ? 0.5 : 0.62, c.kind === 'vault' ? 0.8 : 0.9, c.s));
       if (w < 0.01) return;
@@ -3442,144 +3387,6 @@ export class Character {
 
   // Metres in the world for a cm of the clips' hips moves (the body's size: the cover clips' paths, coverAnim.js).
   cmScale() { return this.bones.Hips.parent.getWorldScale(_cu).y; }
-
-  // Where the mantle clip's path is at time t (WALL_CLIMB), in metres: { fwd, up }.
-  climbAt(t) {
-    const u = this.bones.Hips.parent.getWorldScale(_cu).y / this.root.scale.y, P = wallClimbAt(this.climbPath, t);
-    return { fwd: P.fwd * u, up: P.up * u };
-  }
-
-  _hangPose(h, W) {
-    const B = this.bones, root = this.root.position, up = _cl.up.set(0, 1, 0), DG = Math.PI / 180;
-    const side = _cl.side.set(-h.dir.z, 0, h.dir.x); // the climber's right
-    const stand = 1 - h.up;
-    // Square and straight first: the idle clip under the hang stands with the hips cocked to one side and the spine
-    // curving back over them (a standing pose); hanging there's no weight on the feet, so the hips and spine are put
-    // back as in the bind pose (upright, square to the wall, no side bend or twist).
-    // (Under the hang clip, hang_push: its own hanging body and legs, so none of the squaring and the tilt, and its
-    // legs until the knee comes up onto the top.)
-    const cw = this.currentName === 'hang_push' || this.currentName === 'hang_idle' ? (this.actions[this.currentName]?.getEffectiveWeight() ?? 0) : 0;
-    this._squareSpine(W * stand * (1 - cw));
-    // The whole body tilted back, one straight line (about the hips: the arms' IK puts the hands back on the edge).
-    const tilt = HANG_POSE.tilt * (1 - h.lift) * stand * W * DG * (1 - cw);
-    if (tilt > 1e-4 && B.Hips) rotateWorld(B.Hips, _q1.setFromAxisAngle(side, -tilt));
-    // The chest in over the edge as it comes up (and up straight again standing); the head up at the edge.
-    const R = HANG_POSE.roll, tip = smooth(R.from, 1, h.roll ?? 0); // (tipping forward into a roll over the top)
-    const lean = (HANG_POSE.lean + HANG_POSE.pullLean * h.lift + HANG_POSE.overLean * h.over + R.lean * tip) * stand * W * DG;
-    for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -lean * share));
-    const nod = (HANG_POSE.lookUp * (1 - h.lift) - R.nod * tip) * W * DG;
-    if (Math.abs(nod) > 1e-4) for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -nod * share));
-    this.model.updateMatrixWorld(true);
-    // The hands (HANG_HANDS; their spots from the controller, on the top as it is under each): the lead hand
-    // slaps on first, the other a moment later, each settling a little as the weight comes onto it; hanging and
-    // pulling, the palms flat on the top, the fingers forward and curled over, the wrist just out over the lip,
-    // the elbows out to the sides, then back and down; once the shoulders come up over them, the hands turn
-    // in and push down on their heels, the elbows swinging back and up; as the knee comes up, the hand on its
-    // side lifts and goes down again further on; standing, the hands peel off, the front one first, the
-    // back one pushing off last.
-    const P = HANG_HANDS, shoot = (h.shoot ?? 0) * W;
-    // Aiming hanging: the chest (and a little the hips) opened round to the right, towards where the aim goes.
-    if (shoot > 0.01 && this.aimDir) {
-      const ax = this.aimDir.x * h.dir.x + this.aimDir.z * h.dir.z; // (1: into the wall, -1: straight out behind)
-      const as = this.aimDir.x * side.x + this.aimDir.z * side.z; // (+: to the climber's right)
-      const k = HANG_SHOOT.turn * shoot * smooth(-0.2, 1, (1 - ax) / 2 + Math.max(0, as) * 0.3) * (as < -0.6 ? 0.4 : 1);
-      if (B.Hips) rotateWorld(B.Hips, _q1.setFromAxisAngle(up, -k * HANG_SHOOT.hips));
-      for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(up, -k * (1 - HANG_SHOOT.hips) * share));
-      this.model.updateMatrixWorld(true);
-    }
-    for (const hd of h.hands ?? []) {
-      const sd = hd.sd, nm = sd > 0 ? 'Right' : 'Left', A = B[nm + 'Arm'], F = B[nm + 'ForeArm'], Hd = B[nm + 'Hand'];
-      if (sd > 0 && shoot > 0.01) { this._hangAim(A, F, Hd, shoot); if (shoot > 0.99) continue; }
-      if (!A || !F || !Hd) continue;
-      const t0 = hd.tc - P.reachT, gin = smooth(t0, hd.tc, h.t);
-      // The press: by where the shoulder is (the chest come up to the edge), or the controller's press.
-      const sh = A.getWorldPosition(_cl.sh);
-      const pr = Math.max(h.press ?? 0, smooth(P.pressFrom, P.pressTo, sh.y - h.top));
-      const at = _cl.t.copy(hd.hook).lerp(hd.press, pr);
-      at.y += pr * P.heel; // (pressing: the wrist above the heel of the hand)
-      at.y += P.hookUp * (1 - pr);
-      // Settling as it takes the weight.
-      at.y -= P.settle * Math.sin(Math.PI * smooth(hd.tc, hd.tc + P.settleT, h.t)) * (h.t > hd.tc ? 1 : 0);
-      // The knee's side hand moved on as the knee comes up (an arc up and over).
-      const k = sd === h.knee ? smooth(P.plantFrom, P.plantTo, h.over) : 0;
-      if (k > 0) { at.lerp(_cl.a.copy(hd.plant).setY(hd.plant.y + P.heel), k); at.y += P.plantArc * Math.sin(Math.PI * k); }
-      // Off: the front hand first, the back one pushing off last (up off the top as it lets go).
-      const rel = sd === h.knee ? smooth(0, 0.45, h.up) : smooth(0.2, 0.8, h.up);
-      at.y += P.peel * rel;
-      at.y = Math.max(at.y, (k > 0 ? hd.plant.y : hd.press.y) + 0.01); // (never down through the top)
-      const w = gin * (1 - smooth(0.35, 1, rel)) * W * (sd > 0 ? 1 - shoot : 1);
-      if (w < 0.01) continue;
-      const pull = h.lift * (1 - pr);
-      // (Pressing: the elbows flared out to the sides, a little back and up: from behind, < and >.)
-      const pole = _cl.pole.copy(side).multiplyScalar(sd * (0.8 - 0.4 * pull + 1.0 * pr)).addScaledVector(h.dir, -0.25 - 0.75 * pull + 0.75 * pr)
-        .addScaledVector(up, -0.2 - 0.3 * pull + 0.35 * pr).normalize();
-      this._armIK(A, F, Hd, at, pole, w, CLIMB_REACH, CLIMB_FOLD);
-      // The hand turned flat on the top, fingers forward; turned in pressing; tipped up peeling off.
-      this.model.updateMatrixWorld(true);
-      const fing = _cl.f.copy(h.dir).addScaledVector(side, -sd * P.turnIn * pr).normalize();
-      fing.addScaledVector(up, -P.hookTip * (1 - pr)).normalize();
-      const palm = _cl.n.set(0, -1, 0).addScaledVector(h.dir, P.palmBack * rel).normalize();
-      this._handTo(nm, fing, palm, w);
-      const curl = P.hookCurl * (1 - pr) + P.pressCurl * pr;
-      this._curlHand(nm, curl, w * (1 - 0.6 * rel));
-    }
-    // The legs.
-    const lw = W * stand * (1 - cw * (1 - smooth(0, 0.6, h.over)));
-    if (lw < 0.01) return;
-    this.model.updateMatrixWorld(true);
-    const sway = HANG_POSE.sway * Math.sin(h.t * 7.5) * Math.exp(-h.t * 1.5) * (1 - h.lift);
-    for (const [sd, U, L, F] of [[1, B.RightUpLeg, B.RightLeg, B.RightFoot], [-1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot]]) {
-      if (!U || !L || !F) continue;
-      const hip = U.getWorldPosition(_fl.hip), knee = L.getWorldPosition(_fl.knee), foot = F.getWorldPosition(_fl.foot);
-      const len = hip.distanceTo(knee) + knee.distanceTo(foot);
-      // Hanging: straight down under the hips (the body one straight line from the hands down, not bowed with
-      // the knees forward to the wall), together, swinging a little.
-      const t = _fl.t.copy(hip).addScaledVector(side, sd * 0.02).addScaledVector(h.dir, -Math.sin(tilt / W || 0) * len + sway);
-      t.y -= len * Math.cos(tilt / W || 0);
-      // Pulling up: the knees giving, the toes finding the wall, a step each.
-      const wall = h.edge.clone().addScaledVector(h.dir, -0.1);
-      const scrab = h.lift * (1 - h.over);
-      if (scrab > 0) {
-        const fx = wall.x - hip.x, fz = wall.z - hip.z, a = fx * h.dir.x + fz * h.dir.z; // how far in to the wall
-        t.addScaledVector(h.dir, (Math.min(a - 0.04, 0.02) - (t.x - hip.x) * h.dir.x - (t.z - hip.z) * h.dir.z) * scrab);
-        t.y += (0.07 + 0.05 * Math.sin(h.t * 14 + (sd > 0 ? 0 : Math.PI))) * scrab;
-      }
-      // Over: the leading knee up onto the top (the foot on it just past the edge), the other following.
-      const lead = sd === h.knee, k = lead ? smooth(0, 0.6, h.over) : smooth(0.45, 1, h.over);
-      if (k > 0) {
-        const on = _fl.up.copy(h.edge).addScaledVector(h.dir, lead ? 0.12 : 0.02).addScaledVector(side, sd * 0.11).setY(h.top + 0.04);
-        t.lerp(on, k);
-      }
-      const pole = _fl.pole.copy(h.dir).addScaledVector(up, 0.25 + 0.5 * k + 0.8 * scrab).normalize();
-      this._armIK(U, L, F, t, pole, lw, CLIMB_REACH, CLIMB_FOLD);
-      // Never a knee into the wall (below the top): the foot back from it until the knee clears.
-      if (k < 1) {
-        U.updateMatrixWorld(true);
-        const kn = L.getWorldPosition(_fl.knee), into = (kn.x - h.edge.x) * h.dir.x + (kn.z - h.edge.z) * h.dir.z + 0.08;
-        if (into > 0 && kn.y < h.top) { t.addScaledVector(h.dir, -into * 1.5); this._armIK(U, L, F, t, pole, lw, CLIMB_REACH, CLIMB_FOLD); }
-      }
-    }
-  }
-
-  // The right arm out along the aim with the gun, one-handed, hanging (HANG_SHOOT): the hand turned so the barrel
-  // points where the aim does; the head looking along it.
-  _hangAim(A, F, Hd, w) {
-    if (!A || !F || !Hd || !this.aimDir) return;
-    const sh = A.getWorldPosition(_cl.sh), el = F.getWorldPosition(_cl.a), hd = Hd.getWorldPosition(_cl.n);
-    const len = sh.distanceTo(el) + el.distanceTo(hd);
-    const at = _cl.t.copy(sh).addScaledVector(this.aimDir, len * HANG_SHOOT.reach);
-    at.y -= HANG_SHOOT.drop;
-    const pole = _cl.pole.set(0, -1, 0).addScaledVector(this.aimDir, -0.3).normalize();
-    this._armIK(A, F, Hd, at, pole, w, CLIMB_REACH, CLIMB_FOLD);
-    this.model.updateMatrixWorld(true);
-    // (the barrel: from the hand to the muzzle, turned onto the aim)
-    if (this.muzzle && this.rifleHand === 'right' && !this._hol) {
-      const h0 = Hd.getWorldPosition(_cl.a), mz = this.muzzle.getWorldPosition(_cl.f), bar = mz.sub(h0).normalize();
-      if (bar.lengthSq() > 0.5) rotateWorld(Hd, _q1.setFromUnitVectors(bar, this.aimDir).slerp(_q2.identity(), 1 - w));
-      this.model.updateMatrixWorld(true);
-    }
-    this._lookHead(this.aimDir, w);
-  }
 
   // Two-bone IK with an elbow direction (pole), blended by w.
   // maxReach, fold: the joint limits (default the arms'; climbing passes looser ones: a hand

@@ -40,7 +40,7 @@ import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
-import { PlayerController, LEDGE } from './player/controller.js';
+import { PlayerController } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
@@ -1432,8 +1432,6 @@ function loadGame() {
   // The running jump: a jump on the sprint, take-off to landing (tools/convert.mjs jump).
   loader.loadAsync('/models/jump.glb').then((g) => g.animations).catch(() => []),
   // Catching a ledge: hanging and pushing up with a foot (tools/convert.mjs hang).
-  loader.loadAsync('/models/hang.glb').then((g) => g.animations).catch(() => []),
-  loader.loadAsync('/models/climb.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/zip.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
   // Taking cover and moving, looking and shooting from behind it (tools/convert.mjs cover; player/coverAnim.js).
@@ -1445,12 +1443,12 @@ function loadGame() {
   ];
   let settled = 0;
   for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
-  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, climbClips, zipClips, stairClips, coverClips, slimeAnims, moveClips]) => {
+  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, zipClips, stairClips, coverClips, slimeAnims, moveClips]) => {
   joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
-  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips, ...climbClips, ...zipClips, ...stairClips, ...coverClips);
+  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...zipClips, ...stairClips, ...coverClips);
   // (the cover clips made looking one way along the wall: their mirror images, for the other side)
   for (const c of coverClips) if (MIRRORED.includes(c.name)) gltf.animations.push(mirrorClip(c));
   const mirrored = moveClips.filter((c) => /_left$/.test(c.name) && !moveClips.some((q) => q.name === c.name.replace(/_left$/, '_right'))).map((c) => mirrorClip(c, c.name.replace(/_left$/, '_right')));
@@ -3938,14 +3936,11 @@ let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 // Over a barrier or a low wall (the controller's VAULT): the camera glides over at about chest height (camera.js
 // HEIGHT.vault), keeps the sprint's view, tilts `roll` rad towards the planted hand, dips its aim `plant` rad as the
 // hand goes down, and dips on the landing by how far it came down.
-// Climbing up onto a wall: the same glide (`climb`: camera.js HEIGHT.climb), the sprint's view kept, and a small dip as
-// the hands land on the top (`hands`: a landing's dip at that many m/s).
-const VAULT_CAM = { roll: 0.035, plant: 0.03, hands: 4.5 };
+const VAULT_CAM = { roll: 0.035, plant: 0.03 };
 // The vault's sounds (ctl.onVault): the hand's slap, the gear and the clothes over the top, the landing's step (a
 // touch heavier and lower than a running one); dip: the view's kick down (m/s) as the hand takes the weight.
 const VAULT_SFX = { slap: 0.55, gear: 0.35, cloth: 0.22, land: 0.95, dip: 4 };
 const vaulting = () => ctl?.move?.kind === 'vault' && !!ctl.move.style;
-const wallUp = () => ctl?.move?.kind === 'wall';
 let vaultWas = null;
 const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05, in: 3, out: 2, side: 0.12 };
 // Running, the camera trails the body a little (its pace x `lag` s, at most `max` m; eased at `ease` /s), so
@@ -3979,7 +3974,6 @@ function wallSlideFx(dt) {
   }
   camShake(WALL_FX.shake * k);
 }
-let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 // Each footfall on the run and the sprint: the camera dips a touch with the weight coming down (STEP_KICK; off
 // with the Camera shake setting).
 const STEP_KICK = { run: 0.35, sprint: 1, dip: 0.035, decay: 14 };
@@ -4726,7 +4720,7 @@ function updateFocus(dt) {
   // The height eases (stairs, jumps) and dips a little on a hard landing; climbing and falls are followed closely.
   if (ctl?.sky) { camHeight.reset(hero.root.position.y); focus.copy(focusTarget); return; } // (up high, followed exactly)
   focus.y = ctl && mode === 'play'
-    ? camHeight.update(dt, hero.root.position.y, { grounded: ctl.grounded, climbing: !!ctl.move, vy: ctl.vy, vaulting: vaulting() || wallUp(), follow: wallUp() ? HEIGHT.climb : HEIGHT.vault })
+    ? camHeight.update(dt, hero.root.position.y, { grounded: ctl.grounded, climbing: !!ctl.move, vy: ctl.vy, vaulting: vaulting(), follow: HEIGHT.vault })
     : (camHeight.reset(hero.root.position.y), hero.root.position.y);
 }
 const camHeight = new CameraHeight();
@@ -4847,7 +4841,7 @@ function updatePlay(dt) {
   syncGun();
   showCoords();
   const inp = ctl.input;
-  if ((hero.holstered && !ctl.move?.ledge?.on) || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground (hanging from a ledge, aiming brings it out: controller LEDGE)
+  if (hero.holstered || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground
   // Keyboard or joystick -> camera-relative move input.
   let mx = 0, my = 0;
   if (held(keys, 'forward')) my += 1;
@@ -4925,8 +4919,8 @@ function updatePlay(dt) {
   { const m = vaulting() ? ctl.move : null;
     if (vaultWas && !m && ctl.grounded) camHeight.kick(Math.sqrt(2 * 18 * Math.max(0, vaultWas.over - hero.root.position.y)));
     vaultWas = m;
-    if (wallUp() && ctl.move.hit && !ctl.move.camHit && settings.shake !== false) { ctl.move.camHit = true; camHeight.kick(VAULT_CAM.hands); } }
-  if (!vaulting() && !wallUp()) { const on = (ctl.sliding || (ctl._gaitNow === 'sprint' && moving && !ctl.crouched)) && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.prone ? 1 : 0;
+  }
+  if (!vaulting()) { const on = (ctl.sliding || (ctl._gaitNow === 'sprint' && moving && !ctl.crouched)) && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.prone ? 1 : 0;
     sprintCam += (on - sprintCam) * (1 - Math.exp(-(on ? SPRINT_CAM.in : SPRINT_CAM.out) * dt));
     const turn = dt > 0 ? THREE.MathUtils.euclideanModulo(yaw - lastYaw + Math.PI, Math.PI * 2) - Math.PI : 0; lastYaw = yaw;
     const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
@@ -4952,8 +4946,7 @@ function updatePlay(dt) {
   skyCam += ((sp === 'plane' ? 7 : sp === 'fall' ? 3.4 - diveK * 0.9 : sp === 'roll' ? 2.2 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
-  { const hk = (ctl.move?.kind === 'hang' && !(ctl.move.ledge?.on && ctl.input.aim)) || ctl.move?.kind === 'wall'; hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back - AIM_CAM.in * ads * aimClose + shotPush; // lying down: a little further back, to see over the body
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back - AIM_CAM.in * ads * aimClose + shotPush; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -4977,7 +4970,7 @@ function updatePlay(dt) {
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += ((CAM.side + aim * (0.3 + AIM_CAM.side * aimClose) + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * (0.3 + AIM_CAM.side * aimClose) + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
@@ -5017,7 +5010,7 @@ function updatePlay(dt) {
     camera.lookAt(_lookAt.copy(camera.position).add(lookDir));
   }
   // Standing rolls: the view leans a little with the body (into a roll to the side; a touch, forward or back).
-  if (ctl.dodge?.kind === 'stand' || ctl.dodge?.kind === 'land' || ctl.dodge?.kind === 'mantle') { const d = ctl.dodge; camera.rotateZ(Math.sin(Math.PI * Math.min(1, d.t / d.len)) * (d.dir === 'l' ? 0.05 : d.dir === 'r' ? -0.05 : 0.02)); }
+  if (ctl.dodge?.kind === 'stand' || ctl.dodge?.kind === 'land') { const d = ctl.dodge; camera.rotateZ(Math.sin(Math.PI * Math.min(1, d.t / d.len)) * (d.dir === 'l' ? 0.05 : d.dir === 'r' ? -0.05 : 0.02)); }
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
   if (fallCam > 1e-3) camera.rotateX(-FALL_CAM.tilt * fallCam); // (falling: a look down towards the ground)
   if (Math.abs(sprintLean) > 1e-4) camera.rotateZ(sprintLean); // (sprinting: into the turn)
@@ -5154,8 +5147,6 @@ function fire(inp) {
   }
   // Shooting blind from behind cover (player/cover.js, controller _coverMove): out over its top or round its edge,
   // wherever the crosshair is, and much wilder (COVER_BLIND).
-  // Hanging from a ledge, one-handed: wilder (controller LEDGE.spread).
-  if (ctl.move?.ledge?.on) spread = spread * LEDGE.spread.k + LEDGE.spread.add;
   if (ctl.cover?.blind) {
     shotFrom.copy(ctl.cover.shot);
     _aimDir.copy(aimAt).sub(shotFrom).normalize();
@@ -5590,9 +5581,6 @@ async function startBench() {
 // The device test's run: 60 m straight ahead from where you start, and back.
 const BENCH_ROUTE = Array.from({ length: 7 }, (_, i) => [SPAWN.x, SPAWN.z - i * 10]);
 const ASC_CAM = { turn: 5, up: -0.12, down: 0.3, zip: 0.12 }; // (on an ascender: how fast it turns; the pitch going up, coming down)
-// Catching a ledge: the camera swings round straight behind the body (how fast), looking a little down at it
-// (pitch), and stands further back (m) and centred (no over-the-shoulder offset), so the whole back is seen.
-const HANG_CAM = { turn: 6, pitch: 0.12, back: 1.1 };
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function driveBench(dt, inp) {
   const o = benchStep(BENCH_ROUTE, bench.s, hero.root.position, dt);
@@ -5891,14 +5879,6 @@ function tick(dt, render = true) {
       const e = 1 - Math.exp(-ASC_CAM.turn * dt);
       yaw += wrapAngle(ctl.facing - Math.PI - yaw) * e;
       pitch += ((am.kind === 'zip' ? ASC_CAM.zip : am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
-    }
-    // (hanging from a ledge, controller LEDGE: the camera free to look round and aim; turned to the wall only
-    // once it climbs)
-    const hm = (ctl?.move?.kind === 'hang' && !ctl.move.ledge?.on) || ctl?.move?.kind === 'wall' ? ctl.move : null;
-    if (hm) {
-      const e = 1 - Math.exp(-HANG_CAM.turn * dt);
-      yaw += wrapAngle(hm.dir ? Math.atan2(hm.dir.x, hm.dir.z) - Math.PI - yaw : 0) * e;
-      pitch += (HANG_CAM.pitch - pitch) * e * 0.6;
     }
     skyDrop.update(dt, effects);
     // The room's ceiling (not in the menu's view from above).
