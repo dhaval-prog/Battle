@@ -23,7 +23,7 @@ export const FOOT_SPEED = {
 };
 
 // The pace (x the speed-matched one) by gait: walk a little quicker, run and sprint slower.
-export const CADENCE = { walk: 1.11, run: 0.82, sprint: 0.85, crouch: 1, run_empty: 0.95, strafe: 1 };
+export const CADENCE = { walk: 1.11, run: 0.77, sprint: 0.8, crouch: 1, run_empty: 0.86, strafe: 1 }; // (run and sprint: longer, fewer steps)
 // The stride warp kept within this (a step at most this much longer or shorter than the clip's).
 export const WARP = { min: 0.7, max: 1.32 };
 

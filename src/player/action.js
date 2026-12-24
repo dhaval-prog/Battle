@@ -17,10 +17,11 @@
 // in cover or sliding.
 import * as THREE from 'three';
 
-export const BOOST = { bob: 0.45, swing: 0.3, avg: 0.35 };
+// (bob: below 0 the clip's bounce is made smaller: the run travels forward rather than springing up and down)
+export const BOOST = { bob: -0.35, swing: 0.3, armSwing: 0.55, avg: 0.35 };
 export const READY = { drop: 0.06, lean: 0.12, shift: 0.022, shiftRate: 0.55, scan: { every: [3.5, 6.5], angle: 0.42, turn: 0.35, hold: 0.7 } };
 export const TACTICAL = { drop: 0.045, lean: 0.07 };
-export const LEAN = { max: 0.17, top: 7.2, pow: 1.3 };
+export const LEAN = { max: 0.3, top: 6.6, pow: 1.2 }; // (about 10° on the run, 17° on the sprint)
 export const START_STOP = { startDip: 0.5, startLean: 1.2, stopFrom: 3, stopShare: 0.45, stopDip: 0.9, stopLean: -2.2, k: 120, c: 13, maxDip: 0.09, maxLean: 0.2 };
 export const GUN_SWAY = { turn: 0.045, max: 0.12, stiff: 110, damp: 12, step: 0.012, aim: 0.25 };
 
@@ -65,7 +66,7 @@ export function clipBoost(c, A, dt) {
     avg.slerp(b.quaternion, ease);
     const arm = n.includes('Arm');
     if (arm && !armsFree) continue; // (holding a gun: the hands stay on it)
-    const kk = k * BOOST.swing * (arm ? 1.2 : 1);
+    const kk = k * (arm ? BOOST.armSwing : BOOST.swing);
     if (kk > 0.005) b.quaternion.copy(_q.copy(avg).slerp(b.quaternion, 1 + kk));
   }
 }
