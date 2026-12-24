@@ -54,16 +54,18 @@ export const TANK_MODEL = { w: 52, d: 52 };
 // The bridge: from BLDG 4's south face to the wing's north face (plan mm), 4 m wide, its deck level with their
 // terraces.
 export const BRIDGE = { a: [157.1, 136.1], b: [85, 199.6], w: 4, y: TERRACE };
+// (it crosses the faces at a slant: as wide along them as w over the cosine; m)
+const BRIDGE_GAP = BRIDGE.w * Math.hypot(BRIDGE.b[0] - BRIDGE.a[0], BRIDGE.b[1] - BRIDGE.a[1]) / Math.abs(BRIDGE.b[1] - BRIDGE.a[1]) + 0.1;
 // The wing's deck off its east side at the terrace's height (plan mm, x0 z0 x1 z1), a flight down to the north along its east
 // end and one down to the south from its west end.
 export const DECK = { rect: [105, 274.9, 175, 317.3], y: TERRACE, flights: [{ rect: [175, 238, 196, 317.3], down: 'n' }, { rect: [106.4, 317.3, 129.3, 375], down: 's' }] };
-// The street lamps (plan mm; 6 m posts: their height wasn't given).
-export const LAMPS = [[112.1, 153.5], [542.8, 162.6], [499.3, 380.3], [30.8, 546.3], [432.8, 552.1], [133.9, 580.7]];
+// The street lamps (plan mm; 6 m posts: their height wasn't given). (The one by the bridge stands well off it.)
+export const LAMPS = [[40, 170], [542.8, 162.6], [499.3, 380.3], [30.8, 546.3], [432.8, 552.1], [133.9, 580.7]];
 export const LAMP_H = 6;
 // The shipping containers (plan mm, their length 60 mm a 20-foot one, 122 a 40-foot one, turned `rot` degrees
-// from lying along +x, clockwise seen from above), and their colours.
+// from lying along +x, clockwise seen from above), and their colours. (None under the bridge.)
 export const CONTAINERS = [
-  [348.1, 115.7, 60, 70, 0xb04030], [91.2, 147.5, 60, 0, 0x345c96], [701.7, 157.4, 122, 0, 0x8a8f92], [678.5, 206.7, 60, 30, 0xb04030],
+  [348.1, 115.7, 60, 70, 0xb04030], [45, 140, 60, 0, 0x345c96], [701.7, 157.4, 122, 0, 0x8a8f92], [678.5, 206.7, 60, 30, 0xb04030],
   [235.3, 256.6, 60, 85, 0xd67c30], [460.3, 311.5, 60, 70, 0x427c48], [703.1, 317.3, 60, 90, 0x8a8f92], [252.4, 357.1, 60, -50, 0x345c96],
   [344.6, 394, 122, 30, 0x345c96], [76.6, 458.1, 60, 90, 0x783440], [422.5, 483.3, 60, -50, 0xd67c30], [501.5, 498.2, 122, 65, 0x8a8f92],
   [611.5, 515.4, 60, -30, 0xd67c30], [167.1, 607, 60, 0, 0xd67c30], [250.7, 597.9, 60, -40, 0xd67c30], [404.2, 601.3, 122, 22, 0x783440],
@@ -284,7 +286,7 @@ function building(b) {
     const doorAt = (u, y, w = 1.6, h = 2.6) => holes.push([u - w / 2, u + w / 2, y + 0.15, y + h]);
     for (const [s, u] of b.doors ?? []) if (s === f) doorAt(u, 0);
     const gap = (u, w) => holes.push([u - w / 2, u + w / 2, top - 0.01, b.h + 1]);
-    if (b.bridgeDoor?.[0] === f) gap(b.bridgeDoor[1], 2.4);
+    if (b.bridgeDoor?.[0] === f) gap(b.bridgeDoor[1], BRIDGE_GAP); // (as wide as the bridge where it meets the face: its side walls meet the parapet)
     if (b.deckDoor?.[0] === f) gap(b.deckDoor[1], 2.0);
     if (b.bay?.[0] === f) holes.push([b.bay[1] - b.bay[2] / 2, b.bay[1] + b.bay[2] / 2, 0.15, b.bay[3]]);
     const nwin = Math.max(1, Math.floor((F.len - 2) / 3.5));
@@ -339,7 +341,7 @@ function building(b) {
 // The bridge: a deck with rails each side, on two beams; between a and b (game m, x z), at y.
 function bridge(M) {
   // (the stone arch bridge model, if it's in: world/houses.js bridgeModel)
-  const stone = bridgeModel(at(...BRIDGE.a), at(...BRIDGE.b), BRIDGE.y);
+  const stone = bridgeModel(at(...BRIDGE.a), at(...BRIDGE.b), BRIDGE.y, BRIDGE.w);
   if (stone) return stone.group;
   const [ax, az] = at(...BRIDGE.a), [bx, bz] = at(...BRIDGE.b), L = Math.hypot(bx - ax, bz - az) + 0.8, hw = BRIDGE.w / 2, y = BRIDGE.y;
   const g = new THREE.Group(), k = new Kit();

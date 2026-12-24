@@ -70,8 +70,10 @@ export function buildHouse(b, [x, z]) {
 // The stone arch bridge (tools/pack-bridge.mjs: its span along the model's x, its ends cut off) between a and b
 // (game m, x z: the two houses' faces), its feet on the ground: scaled so its deck, which humps up over the arch,
 // is at y where it meets each face (read off the model: straight down onto its middle line), so you walk off one
-// terrace, up over the hump and down onto the other. -> { group (seen and solid) } or null (not loaded).
-export function bridgeModel([ax, az], [bx, bz], y) {
+// terrace, up over the hump and down onto the other. Across, it's w wide (its arch and deck keep their shape along
+// it), and it's cut off at the two faces, along their lines (they face north and south: the model runs on past
+// them, down into the ground, and would come up through the terraces). -> { group (seen and solid) } or null.
+export function bridgeModel([ax, az], [bx, bz], y, w) {
   const H = loaded.get('stonebridge');
   if (!H) return null;
   const mid = H.box.getCenter(new THREE.Vector3()), L = Math.hypot(bx - ax, bz - az);
@@ -88,13 +90,63 @@ export function bridgeModel([ax, az], [bx, bz], y) {
   for (let i = 0; i < 40; i++) { const s = (lo + hi) / 2; if (s * deckAt(L / 2 / s) < y) lo = s; else hi = s; }
   const k = (lo + hi) / 2, group = new THREE.Group(); group.name = 'town_bridge';
   group.position.set((ax + bx) / 2, 0.06, (az + bz) / 2); group.rotation.y = Math.atan2(-(bz - az), bx - ax);
+  const kw = w ? w / (H.box.max.z - H.box.min.z) : k;
   for (const src of [H.seen, H.solid]) {
     const m = src.clone();
-    m.scale.setScalar(k); m.position.set(-mid.x * k, -H.box.min.y * k, -mid.z * k);
+    m.scale.set(k, k, kw); m.position.set(-mid.x * k, -H.box.min.y * k, -mid.z * kw);
     group.add(m);
   }
   group.updateMatrixWorld(true);
+  trimWorldZ(group, Math.min(az, bz), Math.max(az, bz));
   return { group, scale: k };
+}
+
+// Every mesh in `group` cut to x0 <= z <= x1 (z in the world): a face across a cut is clipped at it (its corners'
+// attributes weighted), one past it dropped. Each mesh gets its own geometry.
+function trimWorldZ(group, x0, x1) {
+  const v = new THREE.Vector3();
+  group.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry, p = g.attributes.position, idx = g.index ? g.index.array : [...Array(p.count).keys()];
+    const xs = new Float32Array(p.count);
+    for (let i = 0; i < p.count; i++) xs[i] = v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).z;
+    const groupOf = (t) => { for (const G of g.groups) if (t >= G.start && t < G.start + G.count) return G.materialIndex ?? 0; return 0; };
+    const names = Object.keys(g.attributes), cols = Object.fromEntries(names.map((n) => [n, []])), tris = [];
+    for (let t = 0; t < idx.length; t += 3) {
+      const ids = [idx[t], idx[t + 1], idx[t + 2]], x = ids.map((i) => xs[i]);
+      if (Math.max(...x) < x0 || Math.min(...x) > x1) continue;
+      // (the triangle as weights over its corners, clipped at each cut)
+      let poly = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      const xOf = (w) => w[0] * x[0] + w[1] * x[1] + w[2] * x[2];
+      for (const f of [(w) => xOf(w) - x0, (w) => x1 - xOf(w)]) {
+        const out = [];
+        for (let k = 0; k < poly.length; k++) {
+          const P = poly[k], Q = poly[(k + 1) % poly.length], fp = f(P), fq = f(Q);
+          if (fp >= 0) out.push(P);
+          if ((fp >= 0) !== (fq >= 0)) { const s = fp / (fp - fq); out.push([0, 1, 2].map((e) => P[e] + (Q[e] - P[e]) * s)); }
+        }
+        poly = out; if (poly.length < 3) break;
+      }
+      if (poly.length < 3) continue;
+      const mi = g.groups.length ? groupOf(t) : 0;
+      for (let k = 1; k + 1 < poly.length; k++) tris.push([mi, ids, [poly[0], poly[k], poly[k + 1]]]);
+    }
+    tris.sort((a, b) => a[0] - b[0]);
+    const groups = [];
+    tris.forEach(([mi, ids, ws], n) => {
+      for (const w of ws) for (const name of names) {
+        const A = g.attributes[name];
+        for (let e = 0; e < A.itemSize; e++) cols[name].push(w[0] * A.getComponent(ids[0], e) + w[1] * A.getComponent(ids[1], e) + w[2] * A.getComponent(ids[2], e));
+      }
+      if (!groups.length || groups[groups.length - 1].materialIndex !== mi) groups.push({ start: n * 3, count: 0, materialIndex: mi });
+      groups[groups.length - 1].count += 3;
+    });
+    const G2 = new THREE.BufferGeometry();
+    for (const name of names) { const A = g.attributes[name]; G2.setAttribute(name, new THREE.BufferAttribute(new Float32Array(cols[name]), A.itemSize, A.normalized)); }
+    if (g.groups.length) for (const q of groups) G2.addGroup(q.start, q.count, q.materialIndex);
+    G2.computeBoundingBox(); G2.computeBoundingSphere();
+    o.geometry = G2;
+  });
 }
 
 // The courtyard's walls (world/town.js) from four wall models (public/models/walls/, packed by tools/pack-scans.mjs),
