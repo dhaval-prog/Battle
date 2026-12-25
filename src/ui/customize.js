@@ -53,8 +53,8 @@ export function customize(el, { look, stars = 0, slots = [null, null, null], onL
     $$('input[data-k]').forEach((inp) => { inp.value = look[inp.dataset.k]; inp.parentElement.classList.toggle('on', !FIELDS.find((f) => f.key === inp.dataset.k).options.includes(look[inp.dataset.k])); inp.parentElement.style.background = look[inp.dataset.k]; });
     $$('[data-slot]').forEach((s) => {
       const l = slots[+s.dataset.slot];
-      const keys = body === 'bald' ? ['hair', 'top'] : ['robot', 'finish'];
-      s.querySelector('small').textContent = l ? keys.map((k) => option(k, l[k]).name).join(' · ') : 'Empty';
+      const keys = body === 'bald' ? ['hair', 'top'] : body === 'cyborg' ? ['robot', 'finish'] : []; // (the Explorer and the Islander: as they come)
+      s.querySelector('small').textContent = l ? (keys.map((k) => option(k, l[k]).name).join(' · ') || 'Saved') : 'Empty';
       s.querySelector('[data-load]').disabled = !l;
     });
   }

@@ -11,6 +11,16 @@ export const CHARACTERS = [
     desc: 'Fresh off the street: pick their hair, a tank top, track pants and shoes in Customize character — or go bald and barefoot.',
     th: { bg: 'linear-gradient(115deg,#f0a05a 0%,#d8603a 42%,#a8342c 100%)', ink: '#3a120c', btn: '#7a2416', panel: 'rgba(96,26,16,.6)', bar: '#ffd36a',
       on: 'linear-gradient(165deg,#3fd6a8 0%,#1f8a76 100%)', off: '#7a2a1c', lock: 'rgba(70,18,10,.55)' } },
+  // (the project owner's own models: tools/pack-character.mjs; the Islander came with no skeleton, rigged by
+  // tools/rig-twin.mjs with tools/joints/islander.json)
+  { key: 'explorer', name: 'Explorer', role: 'Scout', look: 'Cargo pants, boots and a holster',
+    desc: 'Been everywhere, packed light: a worn tee, cargo pants, sturdy boots and a holster on the hip.',
+    th: { bg: 'linear-gradient(115deg,#9aa85a 0%,#6a7a3a 42%,#3e4a22 100%)', ink: '#1c220c', btn: '#3a4418', panel: 'rgba(36,44,14,.6)', bar: '#f0d070',
+      on: 'linear-gradient(165deg,#f0a040 0%,#b8601c 100%)', off: '#3e4a1c', lock: 'rgba(28,34,10,.55)' } },
+  { key: 'islander', name: 'Islander', role: 'Support', look: 'Flower shirt, shorts and sandals',
+    desc: 'Straight off the beach: a loud flower shirt, linen shorts and sandals — and in no hurry, until the shooting starts.',
+    th: { bg: 'linear-gradient(115deg,#4ad0c8 0%,#2a9aa8 42%,#1a5e7a 100%)', ink: '#0a2a32', btn: '#14506a', panel: 'rgba(10,52,70,.6)', bar: '#ff9a7a',
+      on: 'linear-gradient(165deg,#ff7a8a 0%,#d8406a 100%)', off: '#16506a', lock: 'rgba(8,40,54,.55)' } },
 ];
 // The card a body belongs to (a style's key gives its card), and the style itself (null: a card without styles).
 export const familyOf = (k) => CHARACTERS.find((c) => c.key === k || c.styles?.some((s) => s.key === k)) ?? CHARACTERS[0];
