@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { splitGun } from './gunParts.js';
 import { pumpShotgun } from '../world/newGuns.js';
+import { reloadKeys } from '../player/gunGrip.js';
 
 export const RELOAD_STEPS = {
   // p: when (through the clip); s: the sound (fx/audio.js), with its volume and pitch.
@@ -79,13 +80,16 @@ export class GunAnim {
     const rifle = this.hero.rifle, kind = rifle?.userData.gun;
     const parts = kind ? splitGun(rifle, kind) : null;
     const P = this.pose;
-    P.pos.set(0, 0, 0); P.rot.identity(); P.ikOff = 0;
+    P.pos.set(0, 0, 0); P.rot.identity(); P.ikOff = 0; P.reload = null;
     // Reload.
     if (reloadP !== null && reloadP !== undefined && kind) {
       if (!this.reload || this.reload.kind !== kind || reloadP < this.reload.p - 0.2) this.reload = { kind, p: 0, next: 0 };
       const R = this.reload, steps = RELOAD_STEPS[kind] ?? [];
       R.p = reloadP;
       while (R.next < steps.length && steps[R.next].p <= reloadP) this._step(steps[R.next++], rifle, parts, kind);
+      // the left hand's path through it (gunGrip.js: the well, the pouch, the charging handle; character.js follows it)
+      R.keys ??= steps.length ? reloadKeys(steps) : null;
+      if (R.keys) P.reload = { p: reloadP, keys: R.keys, kind };
     } else if (this.reload) { this.reload = null; this._home(parts, kind); }
     this._parts(parts, kind, rifle);
     if (kind === 'shotgun') {

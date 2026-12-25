@@ -3152,7 +3152,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   // the hands are busy.
   if (ctl.coverDuck?.()) return;
   if (!ctl.reloading && !ctl.busy && !ctl.healing) hero.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
-  if (from) hero.hitKick(from, amount / 25); // (the body gives the way the shot pushes it)
+  if (from) hero.hitKick(from, amount / 25, head ? 'head' : null); // (the body gives the way the shot pushes it; a head shot snaps the head)
   hitView(amount, ang);
 }
 // Hit (HIT_VIEW): the view is knocked, up and away from the side the shot came from, more for a bigger hit, and
@@ -5211,7 +5211,7 @@ function shootRound(G, spread, k, n) {
   if (!online && eh) {
     const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
     if (who.ctl) who.ctl._shotK = KILL_MOMENT.push[gunInHands ?? 'tommy'] ?? 1; // (a kill throws the body along the shot: harder from the heavy guns)
-    const kill = who.damage(amount, shotFrom.clone(), meCb);
+    const kill = who.damage(amount, shotFrom.clone(), meCb, head ? 'head' : hit.clone()); // (where it hit: that part flinches)
     if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
     const at = hit.clone(), dir = shotDir.clone();
     onLand = () => { hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera }); if (kill) killMoment(head); };
