@@ -119,6 +119,7 @@ export function showHome({ character = 'cyborg', onCharacter, styles = {}, lite 
     });
     sel.querySelector('b').textContent = charName(pick);
     el.customizer?.limbs(pick === 'cyborg');
+    el.customizer?.body(familyOf(pick).key);
   };
   const choose = (k) => {
     if (k === pick) return;

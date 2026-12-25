@@ -389,6 +389,7 @@ export class Character {
       o.receiveShadow = true;
       o.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
       for (const m of [].concat(o.material)) m.color?.setRGB(1, 1, 1);
+      if (o.userData.wear) return; // (the Rookie's hair and clothes: player/wear.js, shown and hidden by its look)
       if (/hair/i.test(o.name)) this._setupHair(o);
       if (head.test(o.name)) (this._headMeshes ??= []).push(o);
     });

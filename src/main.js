@@ -81,7 +81,8 @@ import { showResults } from './ui/results.js';
 import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
 import { showHome } from './ui/home.js';
 import { charName, familyOf } from './ui/characters.js';
-import { fixLook, randomLook, packLook, unpackLook, allowLook, STARS, unlockedBetween } from './player/look.js';
+import { fixLook, randomLook, packLook, unpackLook, allowLook, STARS, unlockedBetween, WEAR } from './player/look.js';
+import { loadWear, attachWear } from './player/wear.js';
 import { deployWipe } from './ui/deployWipe.js';
 import { actionsOf, held, keyLabel, keysOf, keyName, openKeysEditor } from './ui/keybinds.js';
 import { packMap, liveIds, mapHash } from './net/mapdata.js';
@@ -1407,6 +1408,9 @@ function addFlag(house, color) {
 // The character and everything the match needs (guns, clips, the soldiers): loaded with the map on Deploy (loadWorld),
 // or for Customize character, not behind the home screen (a plain grey backdrop). heroProgress: 0..1, for the card.
 let gameP = null, heroProgress = 0;
+// A body's file and, for the Rookie, its wearables (lite: the light textures), put on it before it's copied.
+const withWear = (b, bodyP, lite) => b !== 'bald' ? bodyP
+  : Promise.all([bodyP, loadWear(loader, WEAR, lite).catch(() => new Map())]).then(([g, wear]) => { attachWear(g.scene, wear); return g; });
 function loadGame() {
   if (gameP) return gameP;
   const parts = [
@@ -1423,7 +1427,8 @@ function loadGame() {
   loadFileGuns(loader).then(() => makePistol()),
   // Lying down (prone): its clips, added to the soldier's (player/prone.js).
   loader.loadAsync('/models/prone.glb').then((g) => g.animations).catch(() => []),
-  loader.loadAsync(bodyUrl(BODY), setPct),
+  // (the Rookie: with its hair, clothes and shoes, every option, put on the body hidden: player/wear.js)
+  withWear(BODY, loader.loadAsync(bodyUrl(BODY), setPct), !FULL),
   loader.loadAsync('/models/rifle2.glb').then((g) => g.animations).catch(() => []),
   // The drop from the plane: skydiving, diving head first, and the landing roll (tools/convert.mjs drop).
   loader.loadAsync('/models/skydive.glb').then((g) => g.animations).catch(() => []),
@@ -1475,7 +1480,7 @@ function loadGame() {
     if (!loading.has(b)) {
       loading.add(b);
       // (Another body: the light textures, half the download; it's mostly a CPU soldier across the room.)
-      loader.loadAsync(b !== BODY ? `/models/${b}-lite.glb` : bodyUrl(b)).then((g) => { joinVertices(g.scene); templates.set(b, g.scene); bodyLoaded(); }, () => templates.set(b, templates.get(BODY)));
+      withWear(b, loader.loadAsync(b !== BODY ? `/models/${b}-lite.glb` : bodyUrl(b)), true).then((g) => { joinVertices(g.scene); templates.set(b, g.scene); bodyLoaded(); }, () => templates.set(b, templates.get(BODY)));
     }
     return null;
   };
