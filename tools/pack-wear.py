@@ -27,27 +27,40 @@ from mathutils.bvhtree import BVHTree
 
 ITEMS = {
   # kind, source, triangles, push-out (m), what's hidden under it (m: how far out from the skin it may be)
-  'hair_silver': dict(kind='hair', src='SilverHair.glb', tris=8000, clear=0.004, remesh=0.0025, solid=0.002, cap=True, cover=0.05, dummy=True),
-  'hair_brown': dict(kind='hair', src='BrownHair.glb', tris=8000, clear=0.004, remesh=0.0025, solid=0.002, cap=True, cover=0.05),
+  'hair_silver': dict(kind='hair', src='SilverHair.glb', tris=10000, clear=0.004, remesh=0.0025, solid=0.0035, cap=True, cover=0.05, dummy=True),
+  'hair_brown': dict(kind='hair', src='BrownHair.glb', tris=10000, clear=0.004, remesh=0.0025, solid=0.003, cap=True, cover=0.05),
   'top_white': dict(kind='top', src='White_Tank_Top.glb', tris=3000, clear=0.01, cover=0.07),
-  'top_green': dict(kind='top', src='Green_NLC_Tank_Top.glb', tris=3000, clear=0.01, cover=0.07),
-  'bottom_black': dict(kind='bottom', src='Black_Track.glb', tris=5000, clear=0.012, smooth=4, cover=0.09, remesh=0.006, solid=0.004),
-  'bottom_white': dict(kind='bottom', src='White_Track.glb', tris=6000, clear=0.012, smooth=4, cover=0.09, remesh=0.004, solid=0.008),
+  'top_green': dict(kind='top', src='Green_NLC_Tank_Top.glb', tris=3000, clear=0.01, cover=0.07, hug=False, pose=False, over=False),  # (a loose jersey of two layers: wrapping it in, or moving it for the poses, folds them through each other)
+  'bottom_black': dict(kind='bottom', src='Black_Track.glb', tris=6000, clear=0.010, smooth=8, cover=0.09, remesh=0.006, solid=0.004),
+  'bottom_white': dict(kind='bottom', src='White_Track.glb', tris=6000, clear=0.010, smooth=8, cover=0.09, remesh=0.004, solid=0.008),
   'shoes_1': dict(kind='shoes', src='Shoes1.glb', tris=3000, clear=0.003, cover=0.05, pair=True, remesh=0.003),
   'shoes_2': dict(kind='shoes', src='Shoes2.glb', tris=3000, clear=0.003, cover=0.05, pair=False, toe=(-1, 0), remesh=0.003),
 }
 FIT = {
-  'top': dict(ease_w=1.10, ease_d=1.12, neck=0.012, hem=-0.07, chest=0.08),  # chest width and depth with room, top over the neck's base, hem from the hips joint
-  'bottom': dict(ease_w=1.18, ease_d=1.24, waist=0.06, cuff=-0.005),  # waist over the hips joint, cuff under the ankle joint
+  'top': dict(ease_w=1.10, ease_d=1.12, neck=0.012, hem=-0.09, chest=0.08),  # chest width and depth with room, top over the neck's base, hem from the hips joint
+  'bottom': dict(ease_w=1.18, ease_d=1.24, waist=0.08, cuff=-0.005),  # waist over the hips joint, cuff under the ankle joint
   'shoes': dict(len=1.10, sole=0.004, heel=0.012),  # length over the foot's, sole under it, heel behind it
   'hair': dict(dummy=0.93, width=1.16, top=0.03, back=0.012),  # width over the head's, top over it, nudged back
 }
+# Wrapped onto the body: a point within reach of the skin (beyond its clearance) comes part of the way in (k: what's
+# left of its gap), so the cloth follows the body's shape instead of hanging off it in lumps. cuff: the trousers'
+# lowest 12 cm drawn in tighter, round the ankle and the top of the shoe.
+HUG = {
+  'top': dict(k=0.6, reach=0.05),
+  'bottom': dict(k=0.5, reach=0.07, cuff=0.25),
+  'hair': dict(k=0.8, reach=0.04),
+}
+# The layers, innermost first: each kind is fitted over those before it (the trousers over the shoes' tops, a top's
+# hem over the trousers' waistband), so one never cuts through another, whatever is worn with it.
+ORDER = ['shoes', 'bottom', 'top', 'hair']
+OVER = {'bottom': ('shoes', 0.004, lambda p: p.z < bone_head['LeftFoot'].z + 0.16),
+        'top': ('bottom', 0.006, lambda p: p.z < bone_head['Hips'].z + 0.16)}
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 RESKIN = '--reskin' in argv
 argv = [a for a in argv if a != '--reskin']
 body_path, src_dir, out_dir = argv[:3]
-only = argv[3:] or list(ITEMS)
+only = sorted(argv[3:] or list(ITEMS), key=lambda n: ORDER.index(ITEMS[n]['kind']))
 os.makedirs(out_dir, exist_ok=True)
 
 def objs_of(fn):
@@ -299,7 +312,7 @@ def remesh(g, voxel, tris, solid=0):
   while g.data.uv_layers: g.data.uv_layers.remove(g.data.uv_layers[0])
   g.data.uv_layers.new(name='UVMap')
   bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
-  bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.004)
+  bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.006)
   bpy.ops.object.mode_set(mode='OBJECT')
   size = 1024
   img = bpy.data.images.new(g.name + '_col', size, size)
@@ -312,11 +325,44 @@ def remesh(g, voxel, tris, solid=0):
   nt.nodes.active = tn
   sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.samples = 1; sc.cycles.device = 'CPU'
   sc.render.bake.use_selected_to_active = True; sc.render.bake.cage_extrusion = voxel * 2; sc.render.bake.max_ray_distance = voxel * 6
-  sc.render.bake.use_pass_direct = False; sc.render.bake.use_pass_indirect = False; sc.render.bake.margin = 6
+  sc.render.bake.use_pass_direct = False; sc.render.bake.use_pass_indirect = False; sc.render.bake.margin = 0
   bpy.ops.object.select_all(action='DESELECT'); src.select_set(True); g.select_set(True); bpy.context.view_layer.objects.active = g
   bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'})
+  # Which texels the bake really reached: the original lit white, baked again (a texel its rays missed stays black).
+  hit = bpy.data.images.new(g.name + '_hit', size, size)
+  em = bpy.data.materials.new('hit'); em.use_nodes = True; ent = em.node_tree; ent.nodes.clear()
+  eo = ent.nodes.new('ShaderNodeOutputMaterial'); ee = ent.nodes.new('ShaderNodeEmission'); ent.links.new(ee.outputs[0], eo.inputs[0])
+  for i in range(len(src.data.materials)): src.data.materials[i] = em
+  if not src.data.materials: src.data.materials.append(em)
+  tn.image = hit
+  bpy.ops.object.bake(type='EMIT')
+  tn.image = img
+  fill_misses(img, hit)
+  bpy.data.images.remove(hit); bpy.data.materials.remove(em)
   img.pack()
   bpy.data.objects.remove(src)
+
+# The texels a bake didn't reach (between the unwrap's islands, and any its rays missed inside them) take the colour
+# of the nearest that it did, spreading out ring by ring; so no black shows at an island's edge when the game's
+# smaller copies of the picture blend neighbouring texels (the dark cracks that looked like tears).
+def fill_misses(img, hit, rounds=96):
+  import numpy as np
+  n = img.size[0]
+  a = np.empty(n * n * 4, np.float32); img.pixels.foreach_get(a); a = a.reshape(n, n, 4)
+  m = np.empty(n * n * 4, np.float32); hit.pixels.foreach_get(m); ok = m.reshape(n, n, 4)[..., 0] > 0.5
+  col = a[..., :3] * ok[..., None]; got = ok.copy()
+  for _ in range(rounds):
+    if got.all(): break
+    s = np.zeros_like(col); c = np.zeros(got.shape, np.float32); cg = col * got[..., None]; fg = got.astype(np.float32)
+    for dy in (-1, 0, 1):
+      for dx in (-1, 0, 1):
+        if dy or dx: s += np.roll(np.roll(cg, dy, 0), dx, 1); c += np.roll(np.roll(fg, dy, 0), dx, 1)
+    new = (~got) & (c > 0)
+    col[new] = s[new] / c[new][:, None]; got |= new
+  if not got.all(): col[~got] = col[got].mean(0)
+  a[..., :3] = col; a[..., 3] = 1
+  img.pixels.foreach_set(a.ravel())
+  print('  bake reached', round(100 * ok.mean(), 1), '% of the picture; the rest filled')
 
 # The silver hair comes on a dummy face, neck and collar, one smooth piece with the hair (one material, no seam).
 # In its own frame, looking out from the middle of the head (from a point on its upright axis, no higher than
@@ -439,6 +485,96 @@ def push_out(g, clear):
   g.data.update()
   print('  pushed out', moved, 'points')
 
+# Wrapped onto the body (HUG): a point near the skin comes part of the way in; for trousers the cuffs most.
+def hug(g, kind):
+  H = HUG.get(kind)
+  if not H or ITEMS[CUR].get('hug') is False: return
+  clear = ITEMS[CUR]['clear']; cz = bone_head['LeftFoot'].z + 0.12; n = 0
+  for v in g.data.vertices:
+    p = g.matrix_world @ v.co
+    loc, nor, idx, dist = body_tree.find_nearest(p)
+    if loc is None: continue
+    d = (p - loc).dot(nor)
+    k = H['k']
+    if kind == 'bottom' and p.z < cz: k = H['cuff'] + (H['k'] - H['cuff']) * sm(cz - 0.12, cz, p.z)
+    if kind == 'top': k = 1 + (k - 1) * sm(bone_head['Hips'].z + 0.02, bone_head['Hips'].z + 0.12, p.z)  # (below the waist a top hangs: wrapping its loose hem in folds it)
+    if k < 0.99 and clear < d < clear + H['reach'] / k:
+      d2 = clear + (d - clear) * k
+      d2 = d2 + (d - d2) * sm(clear + H['reach'], clear + H['reach'] / k, d)  # (further out: let go gently)
+      v.co = g.matrix_world.inverted() @ (p - nor * (d - d2)); n += 1
+  g.data.update()
+  print('  wrapped', n, 'points onto the body')
+
+# The things worn under this one (OVER: shoes under trousers, trousers under a top), as they were fitted: this run's,
+# or the ones already in the out folder. Each a tree of its surface.
+FITTED = {}
+def under(kind):
+  if kind not in OVER: return []
+  low = OVER[kind][0]; trees = []
+  for name, it in ITEMS.items():
+    if it['kind'] != low: continue
+    if name not in FITTED:
+      if not os.path.exists(os.path.join(out_dir, name + '.glb')): continue
+      h = reload(name); FITTED[name] = ([h.matrix_world @ v.co for v in h.data.vertices], [tuple(q.vertices) for q in h.data.polygons]); bpy.data.objects.remove(h)
+    trees.append(BVHTree.FromPolygons(*FITTED[name]))
+  return trees
+
+# Over the layers beneath: a point inside one, or nearer it than the gap, goes out to the gap (OVER's), in the band
+# where they meet (the ankles, the waist).
+def push_over(g, kind):
+  trees = under(kind) if ITEMS[CUR].get('over', True) else []
+  if not trees: return
+  _, gap, zone = OVER[kind]; n = 0
+  mw = g.matrix_world; P = [mw @ v.co for v in g.data.vertices]; D = [Vector() for _ in P]
+  for i, p in enumerate(P):
+    if not zone(p): continue
+    for t in trees:
+      loc, nor, idx, dist = t.find_nearest(p + D[i])
+      if loc is None or dist > 0.05: continue
+      d = (p + D[i] - loc).dot(nor)
+      if d < gap: D[i] += nor * (gap - d); n += 1
+  # (each move spread over the neighbours, fading, so the cloth bulges over the waistband instead of stepping out
+  # in a ridge where the band ends)
+  nb = [[] for _ in P]
+  for e in g.data.edges: a, b = e.vertices; nb[a].append(b); nb[b].append(a)
+  for _ in range(6):
+    nD = list(D)
+    for i, ns in enumerate(nb):
+      if not ns: continue
+      m = sum((D[k] for k in ns), Vector()) / len(ns) * 0.75
+      if m.length > nD[i].length: nD[i] = m
+    D = nD
+  inv = mw.inverted()
+  for v, p, d in zip(g.data.vertices, P, D): v.co = inv @ (p + d)
+  g.data.update()
+  print('  over', OVER[kind][0], ':', n, 'points moved out')
+
+# Hair: the bits of the dummy face left lying on the body's own face (in front of it, below the brows) go; what hangs
+# in front of the eyes is lifted to sit on the brow.
+def clear_face(g):
+  face = [o for o in bodies if not o.name.startswith('Body')]
+  if not face: return
+  vs, ns, tris, _ = B[face[0].name]
+  ft = BVHTree.FromPolygons(vs, tris)
+  brow = bone_head['Head'].z + 0.15  # (the top of the painted brows)
+  def front(p):
+    loc, nor, idx, dist = ft.find_nearest(p)
+    return loc is not None and nor.y < -0.45 and abs(p.x) < 0.075 and p.z < brow + 0.01, (dist if loc is not None else 9)
+  bm = bmesh.new(); bm.from_mesh(g.data); bm.verts.ensure_lookup_table()
+  M = g.matrix_world; Mi = M.inverted()
+  info = [front(M @ v.co) for v in bm.verts]
+  gone = [f for f in bm.faces if all(info[v.index][0] and info[v.index][1] < 0.014 and (M @ v.co).z < brow for v in f.verts)]
+  bmesh.ops.delete(bm, geom=gone, context='FACES')
+  bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+  lifted = 0
+  for v in bm.verts:
+    p = M @ v.co
+    ok, _ = front(p)
+    if ok and p.z < brow + 0.01:
+      p.z = brow + 0.01 - (brow + 0.01 - p.z) * 0.2; p.y -= 0.004; v.co = Mi @ p; lifted += 1
+  bm.to_mesh(g.data); bm.free(); g.data.update()
+  print('  face: dropped', len(gone), 'faces, lifted', lifted, 'points off the eyes')
+
 # Trousers rebuilt as one surface can be joined between the thighs: a sheet that stretches from one leg to the
 # other, or from the hips straight to a knee, when a leg comes up. Faces whose corners follow both legs, or the
 # hips and a shin, are cut.
@@ -493,6 +629,25 @@ def spring_share(kind, p):
     return {n: 0.6 * k} if k > 0 else {}
   return {}
 
+def smooth_weights(g, rounds, f=0.6):
+  import numpy as np
+  nv, ng = len(g.data.vertices), len(g.vertex_groups)
+  W = np.zeros((nv, ng), np.float32)
+  for v in g.data.vertices:
+    for x in v.groups: W[v.index, x.group] = x.weight
+  e = np.empty(len(g.data.edges) * 2, np.int64); g.data.edges.foreach_get('vertices', e); e = e.reshape(-1, 2)
+  deg = np.bincount(e.ravel(), minlength=nv).astype(np.float32)[:, None]
+  # (only where it stands off the skin: near it, the body's own weights exactly, so it moves with the skin)
+  clear = ITEMS[CUR]['clear']; M = g.matrix_world
+  fv = np.array([f * sm(clear * 1.5, clear + 0.03, body_tree.find_nearest(M @ v.co)[3] or 0) for v in g.data.vertices], np.float32)[:, None]
+  for _ in range(rounds):
+    S = np.zeros_like(W); np.add.at(S, e[:, 0], W[e[:, 1]]); np.add.at(S, e[:, 1], W[e[:, 0]])
+    W = np.where(deg > 0, (1 - fv) * W + fv * S / np.maximum(deg, 1), W)
+  for k, vg in enumerate(g.vertex_groups):
+    col = W[:, k]; on = np.nonzero(col > 1e-4)[0]
+    vg.remove(range(nv))
+    for i in on: vg.add([int(i)], float(col[i]), 'REPLACE')
+
 def skin(g, kind):
   bpy.context.view_layer.objects.active = g
   bpy.ops.object.select_all(action='DESELECT'); g.select_set(True)
@@ -505,6 +660,8 @@ def skin(g, kind):
     m.use_vert_data = True; m.data_types_verts = {'VGROUP_WEIGHTS'}; m.vert_mapping = 'POLYINTERP_NEAREST'
     bpy.ops.object.datalayout_transfer(modifier='w')
     bpy.ops.object.modifier_apply(modifier='w')
+    if kind in ('top', 'bottom'):  # (smoothed over the cloth: neighbours follow the bones alike, so it doesn't tear apart between them)
+      smooth_weights(g, 3)
     bpy.ops.object.vertex_group_limit_total(group_select_mode='ALL', limit=4)
     bpy.ops.object.vertex_group_normalize_all(lock_active=False)
     if kind == 'bottom': cut_webs(g)
@@ -537,11 +694,18 @@ def skin(g, kind):
     top = sorted(ws.items(), key=lambda q: -q[1])[:4]; t = sum(x for _, x in top) or 1
     for k, (gi, x) in enumerate(top): J[k][v.index] = float(gi); W[k][v.index] = x / t
   if springs: print('  spring bones on', springs, 'points')
+  # (the groups made again from the final weights, so the pose check moves it as the game will)
+  g.vertex_groups.clear()
+  vgs = [g.vertex_groups.new(name=n) for n in names]
+  for i in range(len(g.data.vertices)):
+    for k in range(4):
+      if W[k][i] > 0: vgs[int(J[k][i])].add([i], W[k][i], 'REPLACE')
   for k in range(4):
     for nm, arr in ((f'_J{k}', J[k]), (f'_W{k}', W[k])):
       a = g.data.attributes.new(nm, 'FLOAT', 'POINT'); a.data.foreach_set('value', arr)
   g['bones'] = json.dumps(names)
 
+HID = set()  # (the body points the last item hides, by place: for the pose check)
 def covered(g, reach):
   # the body's points with the wearable over them (along the skin's normal, within reach), less a ring at the edges
   m = g.data; m.calc_loop_triangles()
@@ -562,12 +726,106 @@ def covered(g, reach):
       kx, ky = key(bvs[x]), key(bvs[y]); nb.setdefault(kx, set()).add(ky); nb.setdefault(ky, set()).add(kx)
   keep = {k for k, h in hit.items() if h and all(hit.get(j, False) for j in nb.get(k, ()))}
   bm.free()
+  HID.clear(); HID.update(keep)
   # in the body mesh's own space (as the game's model has it: cm, Y up)
   out = []
   for k in keep:
     p = inv @ Vector(k)  # Blender's own local (Z up)
     out.append([round(p.x, 2), round(p.z, 2), round(-p.y, 2)])
   return out
+
+# ---- the pose check: the body and the wearable posed together, where skin that still shows comes through ------------
+# Each pose turns bones about the world's axes (Blender's: X across the body, Y back to front... the body faces -Y,
+# Z up), parents first, from the bind pose (the T-pose). Arms down by the sides, aiming, crouched, mid-stride,
+# kneeling, reaching up.
+POSES = {
+  'bind':   [],
+  'down':   [('LeftArm', 'Y', 75), ('RightArm', 'Y', -75)],
+  'aim':    [('LeftArm', 'Y', 35), ('RightArm', 'Y', -35), ('LeftArm', 'Z', -55), ('RightArm', 'Z', 55), ('LeftForeArm', 'Z', -60), ('RightForeArm', 'Z', 60)],
+  'crouch': [('Spine', 'X', 25), ('LeftUpLeg', 'X', -100), ('RightUpLeg', 'X', -100), ('LeftLeg', 'X', 125), ('RightLeg', 'X', 125), ('LeftFoot', 'X', -25), ('RightFoot', 'X', -25), ('LeftArm', 'Y', 60), ('RightArm', 'Y', -60)],
+  'stride': [('LeftUpLeg', 'X', -50), ('LeftLeg', 'X', 45), ('RightUpLeg', 'X', 25), ('RightLeg', 'X', 55), ('LeftArm', 'Y', 70), ('RightArm', 'Y', -70)],
+  'kneel':  [('LeftUpLeg', 'X', -90), ('LeftLeg', 'X', 90), ('RightUpLeg', 'X', 10), ('RightLeg', 'X', 110), ('RightFoot', 'X', 40)],
+  'up':     [('LeftArm', 'Y', -70), ('RightArm', 'Y', 70)],
+}
+def set_pose(steps):
+  for pb in arm.pose.bones: pb.matrix_basis = Matrix.Identity(4)
+  bpy.context.view_layer.update()
+  R = arm.matrix_world.to_3x3().normalized().inverted()
+  for name, ax, deg in steps:
+    pb = arm.pose.bones.get('mixamorig1' + name)
+    if pb is None: continue
+    axis = R @ Vector({'X': (1, 0, 0), 'Y': (0, 1, 0), 'Z': (0, 0, 1)}[ax])
+    h = pb.head.copy()
+    pb.matrix = Matrix.Translation(h) @ Matrix.Rotation(math.radians(deg), 4, axis.normalized()) @ Matrix.Translation(-h) @ pb.matrix
+    bpy.context.view_layer.update()
+
+# For each point of the wearable, how far the skin comes through it in the worst pose, where that skin shows (not
+# hidden under it). Returns those depths and how many points each pose had through.
+def poke(g, clear):
+  mod = g.modifiers.new('pose', 'ARMATURE'); mod.object = arm
+  need, counts = {}, {}; where = {}; arms = set()
+  vis_tri = [not all(tuple(round(c, 4) for c in bvs[i]) in HID for i in t) for t in btris]
+  for pname, steps in POSES.items():
+    set_pose(steps)
+    d = bpy.context.evaluated_depsgraph_get()
+    eb = body.evaluated_get(d); mb = eb.to_mesh(); M = body.matrix_world
+    tree = BVHTree.FromPolygons([M @ v.co for v in mb.vertices], btris); eb.to_mesh_clear()
+    eg = g.evaluated_get(d); mg = eg.to_mesh(); Mg = g.matrix_world
+    n = 0
+    for v in mg.vertices:
+      q = Mg @ v.co
+      loc, nor, fi, dist = tree.find_nearest(q)
+      if loc is None or dist > 0.04 or not vis_tri[fi]: continue
+      sd = (q - loc).dot(nor)
+      if sd < clear * 0.4:
+        n += 1; need[v.index] = max(need.get(v.index, 0), min(0.03, clear - sd))
+        if re.match(r'^(Left|Right)(Arm|ForeArm)', bone_of(btris[fi][0])): arms.add(v.index)
+        if os.environ.get('POKE_WHERE'): where.setdefault(pname, {}).setdefault(bone_of(btris[fi][0]), 0); where[pname][bone_of(btris[fi][0])] += 1
+    eg.to_mesh_clear()
+    counts[pname] = n
+  set_pose([])
+  g.modifiers.remove(mod)
+  if where: print('   where (the skin\'s bone):', where)
+  return need, counts, arms
+
+# Where it came through, the wearable stands that much further off the skin (in the bind pose), spread a little over
+# its neighbours so it doesn't bulge in spots; checked again after.
+def pose_fix(g, kind):
+  clear = ITEMS[CUR]['clear']
+  need, before, arms = poke(g, clear)
+  M = g.matrix_world; Mi = M.inverted(); P = [M @ v.co for v in g.data.vertices]; D = [Vector() for _ in P]
+  # Where an arm hanging down comes through a top's side, the side comes in against the ribs instead (pushed out,
+  # it would only meet the arm sooner).
+  for i in arms:
+    loc, nor, idx, dist = body_tree.find_nearest(P[i])
+    if loc is None: continue
+    d = (P[i] - loc).dot(nor)
+    if d > clear: D[i] = -nor * (d - clear)
+    need.pop(i, None)
+  # Elsewhere the cloth goes out as far as the skin came through.
+  for i, x in need.items():
+    loc, nor, idx, dist = body_tree.find_nearest(P[i])
+    if loc is not None: D[i] = nor * x
+  if arms or need:
+    # Each move capped and spread over the neighbours, fading, so the cloth moves as a piece (one point at a time,
+    # each along its own bit of skin, it crumpled into shards).
+    for k, d in enumerate(D):
+      if d.length > 0.025: D[k] = d * (0.025 / d.length)
+    nb = [[] for _ in P]
+    for e in g.data.edges: a, b = e.vertices; nb[a].append(b); nb[b].append(a)
+    for _ in range(4):
+      nD = list(D)
+      for k, ns in enumerate(nb):
+        if not ns: continue
+        m = sum((D[q] for q in ns), Vector()) / len(ns)
+        nD[k] = D[k] * 0.5 + m * 0.5 if D[k].length >= m.length else m * 0.8
+      D = nD
+    for v, p, d in zip(g.data.vertices, P, D): v.co = Mi @ (p + d)
+    g.data.update()
+    print('  moved for the poses:', sum(1 for d in D if d.length > 1e-4), 'points')
+  after = poke(g, clear)[1] if need or arms else before
+  print('  poses, points the skin came through (before -> after):', {k: f'{before[k]}->{after[k]}' for k in before})
+  return dict(before=before, after=after)
 
 # The body's shapes on the wearable: each point takes the offsets of the nearest bit of skin, less the further out it is.
 def copy_shapes(g):
@@ -609,7 +867,7 @@ def reload(item):  # (fitted before: its out folder's glb)
   return g
 
 for item in only:
-  it = ITEMS[item]
+  it = ITEMS[item]; CUR = item
   print(item)
   if RESKIN:
     g = reload(item)
@@ -627,11 +885,16 @@ for item in only:
   else: fit_hair(g, it, dummy)
   if it.get('remesh'): remesh(g, it['remesh'], it['tris'], it.get('solid', 0))
   if it.get('smooth'): smooth(g, it['smooth'])
+  if it['kind'] == 'hair': clear_face(g)
   push_out(g, it['clear'])
+  hug(g, it['kind'])
+  push_over(g, it['kind'])
   if it.get('cap'): add_cap(g)
   skin(g, it['kind'])
   hide = covered(g, it['cover']) if it.get('cover') else []
   print('  hides', len(hide), 'body points')
-  export(g, item, dict(kind=it['kind'], hide=hide, bones=json.loads(g['bones']), shapes=copy_shapes(g)))
+  check = pose_fix(g, it['kind']) if it['kind'] != 'hair' and it.get('pose', True) else poke(g, it['clear'])[1] if it['kind'] != 'hair' else None
+  FITTED[item] = ([g.matrix_world @ v.co for v in g.data.vertices], [tuple(q.vertices) for q in g.data.polygons])
+  export(g, item, dict(kind=it['kind'], hide=hide, bones=json.loads(g['bones']), shapes=copy_shapes(g), poses=check))
   bpy.data.objects.remove(g)
 print('done')
