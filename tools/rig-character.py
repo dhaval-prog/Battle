@@ -1,5 +1,5 @@
 # Deepens the Cyborg's rig in Blender (run with Blender's Python, e.g. the bpy module: pip install bpy):
-#   python tools/rig-character.py public/models/cyborg.glb raw/char/cyborg-rig.json [raw/char/cyborg-rig.blend]
+#   python tools/rig-character.py raw/char/cyborg-base.glb raw/char/cyborg-rig.json [raw/char/cyborg-rig.blend]
 # then node tools/apply-rig.mjs (writes the rig into the game model, keeping its textures and bones as they are).
 # What it adds (RIG below; all new bones are named mixamorig1<Name>, so every Mixamo clip still plays):
 #  1. twist bones: two along each upper arm, forearm and thigh, the segment's skin weights shared out along it
