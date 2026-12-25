@@ -120,7 +120,10 @@ export function setupHands(bones, chainsOf, rest) {
     });
     joints.forEach((j, i) => j.quaternion.copy(save[i]));
     hand.updateMatrixWorld(true);
-    out[side] = { hand, fingers, w: 0, splay: 0 };
+    // the palm's way and its middle, in the hand's own frame (for keeping it out of the gun: gunGrip.js)
+    const hq = hand.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const palmN = n.clone().applyQuaternion(hq), palmAt = hand.worldToLocal(P.clone().lerp(mid.js[0].getWorldPosition(new THREE.Vector3()), 0.55));
+    out[side] = { hand, fingers, w: 0, splay: 0, palmN, palmAt };
   }
   return out;
 }
