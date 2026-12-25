@@ -1525,22 +1525,6 @@ function loadGame() {
     if (what === 'hand') { play('rollSlap', { volume: 0.55, rate: rand(1.05, 1.2), pos: at, camera, wet: 0.05, echo: 0.02 }); buzz(12); }
     else play('rollSlap', { volume: 0.3, rate: rand(1.1, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 });
   };
-  // Vaulting (VAULT_SFX): the hand slapping down on the top, the clothes and gear going over it, the feet landing
-  // on the far side; a small dip of the view as the weight goes onto the hand.
-  ctl.onVault = (what, at, m) => {
-    const o = { pos: at, camera, wet: 0.05, echo: 0.02 }, V = VAULT_SFX;
-    if (what === 'plant') {
-      play('rollSlap', { ...o, volume: V.slap, rate: rand(1.0, 1.15) }); buzz(10);
-      play('gear', { ...o, volume: V.gear, rate: rand(0.95, 1.15) });
-      play('whoosh', { ...o, volume: V.cloth, rate: rand(1.3, 1.5) });
-      if (settings.shake !== false) camHeight.kick(V.dip);
-      if (at) kickDust(effects.smoke, at, topKind(at), { n: 2, power: 0.3, up: 0.6, size: 0.7 }); // (dust off the top under the hand, as what it's made of)
-    } else if (what === 'land' && m.style === 'side') {
-      kickDust(effects.smoke, at, surfaceAt(at), { n: 3, power: 0.55, dir: m.dir }); // (the feet coming down, the dust thrown on the way it's going)
-      play('sprint_' + surfaceAt(at), { ...o, volume: V.land, rate: rand(0.88, 0.96) });
-      play('gear', { ...o, volume: V.gear * 0.7, rate: rand(0.9, 1.05) }); buzz(14);
-    }
-  };
   ctl.ascenders = ascenders; // (filled once the room is in)
   ctl.aim = { get from() { return rayFrom; }, get dir() { return aimRay; } }; // (the crosshair's line, kept up to date by the camera: the Cover button's +)
   // Running into cover: the knee slide (dust, the scrape), the back hitting high cover (thud, shake, buzz), the
@@ -3933,13 +3917,8 @@ let rollDip = 0; // a roll's hardest contacts: the camera dips a little (and com
 let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 // Sprinting the camera drops back a little and lower, the view a touch wider, and leans into the turns: eased in
 // and out (slower out), so the body pulls ahead as it gets going and the camera catches up as it stops.
-// Over a barrier or a low wall (the controller's VAULT): the camera glides over at about chest height (camera.js
-// HEIGHT.vault), keeps the sprint's view, tilts `roll` rad towards the planted hand, dips its aim `plant` rad as the
-// hand goes down, and dips on the landing by how far it came down.
-const VAULT_CAM = { roll: 0.035, plant: 0.03 };
-// The vault's sounds (ctl.onVault): the hand's slap, the gear and the clothes over the top, the landing's step (a
-// touch heavier and lower than a running one); dip: the view's kick down (m/s) as the hand takes the weight.
-const VAULT_SFX = { slap: 0.55, gear: 0.35, cloth: 0.22, land: 0.95, dip: 4 };
+// A hop over something knee high or up onto a low ledge (the controller's VAULT): the camera glides over (camera.js
+// HEIGHT.vault) and dips on the landing by how far it came down.
 const vaulting = () => ctl?.move?.kind === 'vault' && !!ctl.move.style;
 let vaultWas = null;
 const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05, in: 3, out: 2, side: 0.12 };
@@ -5014,12 +4993,6 @@ function updatePlay(dt) {
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
   if (fallCam > 1e-3) camera.rotateX(-FALL_CAM.tilt * fallCam); // (falling: a look down towards the ground)
   if (Math.abs(sprintLean) > 1e-4) camera.rotateZ(sprintLean); // (sprinting: into the turn)
-  if (vaulting() && ctl.move.style === 'side' && settings.shake !== false) { // (VAULT_CAM: towards the planted hand; a dip as it goes down)
-    const m = ctl.move, s = Math.min(1, m.t / m.T), sd = hero.rifleHand === 'left' ? 1 : -1;
-    const bump = Math.sin(Math.PI * THREE.MathUtils.clamp(s / Math.min(1, m.s2 + 0.25), 0, 1));
-    camera.rotateZ(-sd * VAULT_CAM.roll * bump);
-    camera.rotateX(-VAULT_CAM.plant * Math.sin(Math.PI * THREE.MathUtils.clamp((s - m.sh + 0.1) / (m.sr - m.sh + 0.2), 0, 1)));
-  }
   updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5, _feetAt.copy(hero.root.position));
   thirdPos.copy(camera.position);
   // Where the crosshair points: the ground, or far away into the sky (seen
@@ -5697,8 +5670,7 @@ let gunAnim = null;
 let stepAt = null, stepYaw = 0, crawlAcc = 0, stepGap = 0, stepCount = 0, stepKind = null; // (counted, for tests)
 const _stepDown = new THREE.Vector3(0, -1, 0), _stepP = new THREE.Vector3(), _footP = new THREE.Vector3();
 // What the top of something is made of, under a point on it (for the vault's dust): the bullets' surfaces.
-const _tkP = new THREE.Vector3(), _tkD = new THREE.Vector3(0, -1, 0);
-function topKind(p) { return gunFx.surfaceAt(_tkP.copy(p).setY(p.y + 0.15), _tkD)?.kind ?? 'wall'; }
+const _tkP = new THREE.Vector3();
 // Sliding along the floor (the controller's slide): dust off the floor at the feet as it goes, by the surface.
 let slideDustT = 0;
 const _hazeAt = new THREE.Vector3();
