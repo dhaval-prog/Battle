@@ -31,7 +31,7 @@ export const TOWN_BREAK = {
 const COLOR = {
   concrete_barrier: 0x9d9b95, orange_barrier: 0xe06a28, construction_barricade_barrier: 0xd8d3c8,
   standalone_walls: 0x9b8e7c, wall2: 0x7f6a55, wall3: 0xa2705a, wall4: 0x8e8270,
-  house: 0x8c7c68, station: 0x8f8a82, tower: 0x6a4630, subwayhouse2: 0x5e4c40, stonehouse4: 0x7e7468, house1: 0x8a7660,
+  house: 0x8c7c68, station: 0x8f8a82, tower: 0x6a4630, subwayhouse2: 0x5e4c40, stonehouse4: 0x7e7468, house1: 0x8a7660, cornerblock: 0x8a8884,
 };
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Color(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const rand = (a, b) => a + Math.random() * (b - a);
