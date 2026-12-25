@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { dressBuilding } from './greenery.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { buildContainer, buildOpenContainer, CONTAINER } from './container.js';
+import { buildContainer, buildOpenContainer, buildWalkInContainer, CONTAINER } from './container.js';
 import { houseInside } from './houseInside.js';
 import { buildHouse, hasHouse, wallFor, wallPieces, bridgeModel } from './houses.js';
 import { stoneFlight, stoneCopies, STONE_RISERS, hasStoneStairs } from './stoneStairs.js';
@@ -609,7 +609,9 @@ export function buildTown({ scene, solids }) {
   for (const [i, [, , , , color]] of CONTAINERS.entries()) {
     const { x, z, yaw, l, len } = place[i], open = len < 100 && opened < OPEN_CONTAINERS && doorsClear(i);
     if (open) opened++;
-    boxes.push((open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
+    // (The red ones that stand open are the teal site cabin, the green one the insulated container: models to walk into.)
+    const model = !open ? null : color === 0xb04030 || color === 0x783440 ? 'cabin' : color === 0x427c48 ? 'coldbox' : null;
+    boxes.push(model ? buildWalkInContainer(scene, solids, { ...CONTAINER, l, x, z, yaw }, model) : (open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
   }
   root.traverse((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
   return { root, boxes, loot, stairs, houses, panels, openings, greenery, keepOut: keepOut() };

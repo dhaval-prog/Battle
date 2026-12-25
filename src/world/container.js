@@ -19,16 +19,29 @@ export const CONTAINER = { room: [1.9084, 1.8857], w: 2.5, l: 6.1, h: 3.2 };
 // and roof (y; the office's aerial and roof vents stand above its roof). Fitted to a footprint, it's stretched to
 // the length and width and made as tall as the two stretches' mean makes it: about 2.3 to 3 m.
 export const CONTAINER_MODELS = [
-  { file: 'container2', len: 1.9, wid: 0.97, y0: -0.718, y1: 0.12 },
+  { file: 'cargo', len: 1.9, wid: 0.72, y0: -0.377, y1: 0.377, walkIn: 'cargo' }, // (in the old dark site office's place: doors swung open, to walk into: WALK_IN)
   { file: 'container3', len: 1.9, wid: 0.836, y0: -0.475, y1: 0.476 },
   { file: 'container4', len: 1.905, wid: 0.654, y0: -0.368, y1: 0.368 },
   { file: 'container5', len: 0.954, wid: 0.352, y0: -0.174, y1: 0.174 },
 ];
+// The containers to walk into, from models (the project owner's own): each one's walls, roof and floor in its own
+// units (x along, its open end or side named by `open`; y up; z across), which collide as invisible boxes inside
+// the model, so they scale with it. rot: the model's turn in the container's own frame (+π/2: its -x end at +z).
+//   cargo: an orange box, its doors swung open at its -x end (where the dark site office stood).
+//   cabin: a teal site cabin, open at its -x end, with a side door (where the town's red containers stood open).
+//   coldbox: a green and cream insulated one, open along its +z side (where the green one stood open).
+export const WALK_IN = {
+  cargo: { x0: -0.95, x1: 0.95, xin: 0.875, z0: -0.36, z1: 0.36, zin: 0.33, bot: -0.377, floor: -0.337, roof: 0.354, top: 0.377, open: '-x' },
+  cabin: { x0: -0.95, x1: 0.91, xin: 0.89, z0: -0.322, z1: 0.283, zin0: -0.29, zin1: 0.264, bot: -0.32, floor: -0.304, roof: 0.286, top: 0.32, open: '-x',
+    door: { x0: -0.63, x1: -0.37, top: 0.2 } }, // (the side door, in its +z wall)
+  coldbox: { x0: -0.91, x1: 0.91, xin: 0.89, z0: -0.374, z1: 0.38, zin: 0.33, bot: -0.514, floor: -0.431, roof: 0.319, top: 0.35, open: '+z' },
+};
+const WALK_FILES = { cabin: { len: 1.86, wid: 0.605, y0: -0.32, y1: 0.32 }, coldbox: { len: 1.82, wid: 0.754, y0: -0.514, y1: 0.35 } };
 const fitOf = (M, w, l) => { const sx = l / M.len, sz = w / M.wid, sy = (sx + sz) / 2; return { sx, sy, sz, h: (M.y1 - M.y0) * sy }; };
 
 const loaded = new Map(); // file -> the model's scene
 export async function loadContainerModels(loader) {
-  await Promise.all(CONTAINER_MODELS.map(async (M) => {
+  await Promise.all([...CONTAINER_MODELS, ...Object.keys(WALK_FILES).map((file) => ({ file }))].map(async (M) => {
     if (loaded.has(M.file)) return;
     try {
       const g = await loader.loadAsync(`/models/containers/${M.file}.glb`);
@@ -62,6 +75,11 @@ export function buildContainer(scene, solids, { x: px, z: pz, w, l, yaw = 0, y =
     const M = pick(px, pz, k), f = fitOf(M, w, each), zc = -l / 2 + each * (k + 0.5);
     top = Math.max(top, f.h);
     const src = loaded.get(M.file);
+    if (src && M.walkIn) { // (one to walk into: its own walls collide; its open end outwards, at either end of a pair)
+      walkIn(group, src, WALK_IN[M.walkIn], f, n === 2 && k === 0 ? -Math.PI / 2 : Math.PI / 2, -M.y0 * f.sy, zc);
+      top = Math.max(top, f.h);
+      continue;
+    }
     if (src) {
       const m = src.clone();
       m.scale.set(f.sx, f.sy, f.sz);
@@ -81,6 +99,42 @@ export function buildContainer(scene, solids, { x: px, z: pz, w, l, yaw = 0, y =
   solids.add(group);
   const local = new THREE.Box3(new THREE.Vector3(-w / 2 - 0.1, 0, -l / 2 - 0.1), new THREE.Vector3(w / 2 + 0.1, top, l / 2 + 0.1));
   return local.applyMatrix4(group.matrixWorld); // (its box on the floor, in the world)
+}
+
+// A model to walk into, in `group` at (0, y, zc), stretched by f and turned rot: the model seen, and its walls, roof
+// and floor (W, in its own units) as invisible metal boxes inside it.
+function walkIn(group, src, W, f, rot, y, zc) {
+  const m = src.clone();
+  m.scale.set(f.sx, f.sy, f.sz); m.rotation.y = rot; m.position.set(0, y, zc);
+  const box = (x0, y0, z0, x1, y1, z1) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), colliderMat);
+    b.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); b.visible = false; b.userData.metal = true; m.add(b);
+  };
+  const zin0 = W.zin0 ?? -W.zin, zin1 = W.zin1 ?? W.zin;
+  box(W.x0, W.bot, W.z0, W.x1, W.floor, W.z1); // the floor
+  box(W.x0, W.roof, W.z0, W.x1, W.top, W.z1); // the roof
+  if (W.open !== '+x') box(W.xin, W.floor, W.z0, W.x1, W.roof, W.z1); // the closed end(s)
+  if (W.open === '+z') box(W.x0, W.floor, W.z0, -W.xin, W.roof, W.z1);
+  box(W.x0, W.floor, W.z0, W.x1, W.roof, zin0); // the -z side
+  if (W.open !== '+z') { // the +z side (round its door, if it has one)
+    const D = W.door;
+    if (!D) box(W.x0, W.floor, zin1, W.x1, W.roof, W.z1);
+    else { box(W.x0, W.floor, zin1, D.x0, W.roof, W.z1); box(D.x1, W.floor, zin1, W.x1, W.roof, W.z1); box(D.x0, D.top, zin1, D.x1, W.roof, W.z1); }
+  }
+  group.add(m);
+  return m;
+}
+// One of the town's open containers as a model to walk into (cabin or coldbox: town.js picks by its colour).
+export function buildWalkInContainer(scene, solids, { x: px, z: pz, w, l, yaw = 0, y = 0 }, file) {
+  const M = WALK_FILES[file], src = loaded.get(file), f = fitOf(M, w, l);
+  if (!src) return buildOpenContainer(scene, solids, { x: px, z: pz, w, l, yaw, y });
+  const g = new THREE.Group();
+  g.name = 'container_open'; g.position.set(px, y, pz); g.rotation.y = yaw;
+  const W = WALK_IN[file];
+  walkIn(g, src, W, f, W.open === '+z' ? -Math.PI / 2 : Math.PI / 2, -M.y0 * f.sy, 0);
+  scene.add(g); g.updateMatrixWorld(true); solids.add(g);
+  const local = new THREE.Box3(new THREE.Vector3(-w / 2 - 0.15, 0, -l / 2 - 0.1), new THREE.Vector3(w / 2 + 0.15, f.h, l / 2 + 0.1));
+  return local.applyMatrix4(g.matrixWorld);
 }
 
 // ---- open containers: an empty steel box you can walk into ------------------------------------------------
