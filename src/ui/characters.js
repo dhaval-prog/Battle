@@ -21,6 +21,12 @@ export const CHARACTERS = [
     desc: 'Straight off the beach: a loud flower shirt, linen shorts and sandals — and in no hurry, until the shooting starts.',
     th: { bg: 'linear-gradient(115deg,#4ad0c8 0%,#2a9aa8 42%,#1a5e7a 100%)', ink: '#0a2a32', btn: '#14506a', panel: 'rgba(10,52,70,.6)', bar: '#ff9a7a',
       on: 'linear-gradient(165deg,#ff7a8a 0%,#d8406a 100%)', off: '#16506a', lock: 'rgba(8,40,54,.55)' } },
+  // (the project owner's own model, rigged by tools/rig-twin.mjs with tools/joints/papa.json; its legs lengthened
+  // to fit the shared skeleton: README)
+  { key: 'papa', name: 'Papa', role: 'Veteran', look: 'Yellow jersey, rolled jeans and sandals',
+    desc: 'Lanky, tired and unbothered: a yellow football jersey, rolled-up jeans and sandals. He has seen it all, twice.',
+    th: { bg: 'linear-gradient(115deg,#ffd84a 0%,#2fa85a 46%,#1a5a9a 100%)', ink: '#1a2a10', btn: '#1a6a3a', panel: 'rgba(16,60,40,.6)', bar: '#ffe066',
+      on: 'linear-gradient(165deg,#3a8ae0 0%,#1a4e9a 100%)', off: '#1a6a3a', lock: 'rgba(12,44,28,.55)' } },
 ];
 // The card a body belongs to (a style's key gives its card), and the style itself (null: a card without styles).
 export const familyOf = (k) => CHARACTERS.find((c) => c.key === k || c.styles?.some((s) => s.key === k)) ?? CHARACTERS[0];
