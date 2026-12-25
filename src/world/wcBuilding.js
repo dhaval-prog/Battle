@@ -11,16 +11,29 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 //    units (rounded casing, fan grille, valves, taped copper pipes, drain hose, brackets); junction boxes, cables
 //    and conduits; vent grilles and an exhaust fan; roof units, vent stacks, exhaust vents and pipe runs.
 //  - The street: pallets, plastic crates, barrels, rubbish bags, Korean shop signs, a kebab A-frame stand and board,
-//    red lanterns, graffiti and handwritten markings, a kerb, a strip of road and drain grates.
-// Laid out in world metres for BLDG 2 at its plan place (centre 0.79, -2.43: south face z 4.57, east face x 8.79,
-// roof 4.56, parapet top 5.68); moved along if the building is ever moved. The static parts are merged by
-// material (a few dozen draw calls).
+//    red lanterns, graffiti and handwritten markings, a kerb and drain grates.
+// Dressed the same on BLDG 2 and BLDG 4 (WC_BUILDINGS): the layout is drawn once in world metres for BLDG 2 at its
+// plan place (centre 0.79, -2.43: south face z 4.57, east face x 8.79, roof 4.56, parapet top 5.68) and fitted to
+// each building: every piece moved (not stretched) to the same place on the other's faces, only long runs (cables,
+// pipes) bent to fit; wall pieces slid clear of its windows and doors; nothing in its keepOut boxes (BLDG 4's
+// bridge). The front duct, the ivy and the street edge are each building's own (spec). The static parts are merged by
+// material (a few dozen draw calls a building).
 export const WC = {
   centre: [0.79, -2.43], // (where the layout below was drawn for)
   font: '"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", "WenQuanYi Zen Hei", sans-serif',
   glow: { wall: 0.42, trim: 0.36 }, // (the paint's own warm glow: keeps the shade cream)
   roof: 4.56, parapet: 5.68, south: 4.57, east: 8.79, pad: 0.06,
 };
+
+// Each building: its mesh's name, half sizes (m), where its front duct ends on the west (m from its middle), its ivy
+// ('greenery': its own, from world/greenery.js, made cartoon; 'curtains': painted cartoon vines over the parapet),
+// its street edge ([x0, x1] along x, the kerb's z, which side of it the drain grates lie (+-1 in z) and their x; world m) and the boxes
+// nothing goes in ([x0, y0, z0, x1, y1, z1] from its middle).
+export const WC_BUILDINGS = [
+  { name: 'town_bldg_2', hx: 8, hz: 7, ductWest: -6.69, ivy: 'greenery', street: { x: [-12.2, 13.8], kerb: 8.45, side: -1, grates: [1.6, -3.8] }, keepOut: [] },
+  { name: 'town_bldg_4', hx: 9, hz: 6, ductWest: -3.3, ivy: 'curtains', street: { x: [-16.0, -0.7], kerb: -11.8, side: 1, grates: [-9.0, -4.2] },
+    keepOut: [[-9.5, 0.2, 5.6, -3.5, 9, 18]] }, // (the bridge: off its south face, 6.5 m west of its middle, and the stone arch under it)
+];
 
 let seed = 7;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -74,18 +87,25 @@ function cartoonLeaves(t) {
   return n;
 }
 
-export function buildWatercolourBldg2({ scene, town }) {
-  const bldg = town?.root?.getObjectByName('town_bldg_2');
+export function buildWatercolourTown({ scene, town }) {
+  return WC_BUILDINGS.map((spec) => buildWatercolour({ scene, town, spec })).filter(Boolean);
+}
+export const buildWatercolourBldg2 = ({ scene, town }) => buildWatercolour({ scene, town, spec: WC_BUILDINGS[0] });
+
+export function buildWatercolour({ scene, town, spec }) {
+  const bldg = town?.root?.getObjectByName(spec.name);
   if (!bldg) return null;
   seed = 7;
   // (its centre: the openings world/town.js lists carry their building's centre; the one nearest the mesh's middle)
   const mid = new THREE.Box3().setFromObject(bldg).getCenter(new THREE.Vector3());
   const near = (town.openings ?? []).reduce((b, o) => (!b || Math.hypot(o.x - mid.x, o.z - mid.z) < Math.hypot(b.x - mid.x, b.z - mid.z) ? o : b), null);
   const wp = near ? new THREE.Vector3(near.x, 0, near.z) : mid;
-  const hx = 8, hz = 7; // (its half sizes, m: world/town.js BLDG 2, 160 x 140 plan mm / 10)
-  const root = new THREE.Group(); root.name = 'bldg2_watercolour'; root.userData.ghost = true;
-  root.position.set(wp.x - WC.centre[0], 0, wp.z - WC.centre[1]);
+  const { hx, hz } = spec;
+  const root = new THREE.Group(); root.name = 'wc_' + spec.name; root.userData.ghost = true;
   scene.add(root);
+  // The layout (drawn for BLDG 2) to this building: along a face scaled to its length, out from a face as it is.
+  const fit1 = (l, h2, h) => (Math.abs(l) <= h2 ? (l * h) / h2 : Math.sign(l) * (h + Math.abs(l) - h2));
+  const FX = (x) => wp.x + fit1(x - WC.centre[0], 8, hx), FZ = (z) => wp.z + fit1(z - WC.centre[1], 7, hz);
 
   // ---- the walls, trim and roof repainted ----
   const wallTex = wash('#f3e6d3', ['rgba(242,180,170,A)', 'rgba(170,200,230,A)', 'rgba(250,215,160,A)', 'rgba(200,180,220,A)'], true);
@@ -95,7 +115,7 @@ export function buildWatercolourBldg2({ scene, town }) {
   const done = new Map(), box = new THREE.Box3();
   const repaint = (m, o) => {
     if (!m || m.transparent || !m.visible) return m;
-    if (isBrick(m)) return WALL;
+    if (isBrick(m) || o.name === spec.name) return WALL;
     box.setFromObject(o);
     const roof = box.min.y > WC.roof - 0.3 && box.max.y < WC.parapet + 0.4 && box.max.y - box.min.y < 0.5;
     const key = m.uuid + (roof ? 'r' : '');
@@ -117,7 +137,7 @@ export function buildWatercolourBldg2({ scene, town }) {
 
   // ---- its ivy as cartoon leaves (the same material, so the wind sway stays) ----
   const leafDone = new Set();
-  town.greenery?.traverse((o) => {
+  if (spec.ivy === 'greenery') town.greenery?.traverse((o) => {
     if (!o.isMesh) return;
     for (const m of [].concat(o.material)) {
       if (leafDone.has(m) || m.customProgramCacheKey?.() !== 'greenery-ivy' || !m.map) continue;
@@ -130,12 +150,18 @@ export function buildWatercolourBldg2({ scene, town }) {
   const TX = (t, e = 0.28) => new THREE.MeshToonMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: e });
   const INK = new THREE.MeshBasicMaterial({ color: 0x262a33, side: THREE.BackSide });
   const FRAME = TM(0x2c3038, 0.15), STEEL = TM(0x4a525c, 0.2), CAB = TM(0x22262d, 0.1), BOXM = TM(0xa8aea6, 0.3);
+  const ground = new THREE.Group(); ground.position.y = WC.pad; root.add(ground); // (things standing on the town's pad)
+  const direct = new THREE.Group(); root.add(direct); // (placed straight at this building, not fitted)
+  const fitted = (parent) => parent === root || parent === ground;
   const put = (geo, m, x, y, z, rx = 0, ry = 0, rz = 0, ink = false, parent = root) => {
+    if (fitted(parent)) {
+      if (x === 0 && y === 0 && z === 0) { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) p.setXYZ(i, FX(p.getX(i)), p.getY(i), FZ(p.getZ(i))); geo.computeBoundingSphere(); } // (a run drawn in world m: bent to fit)
+      else { x = FX(x); z = FZ(z); }
+    }
     const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); parent.add(o);
     if (ink) { const s = new THREE.Mesh(geo, INK); s.position.copy(o.position); s.rotation.copy(o.rotation); s.scale.setScalar(ink === true ? 1.05 : ink); parent.add(s); }
     return o;
   };
-  const ground = new THREE.Group(); ground.position.y = WC.pad; root.add(ground); // (things standing on the town's pad)
 
   // ---- dark metal window frames: round the openings world/town.js cut (each face's u flipped if a ray says so) ----
   const ray = new THREE.Raycaster();
@@ -152,10 +178,26 @@ export function buildWatercolourBldg2({ scene, town }) {
     const ns = o.face === 'n' || o.face === 's', n = { n: -1, s: 1, w: -1, e: 1 }[o.face], sg = flip[o.face];
     const a = sg * o.u0, b = sg * o.u1, cu = (a + b) / 2, w = Math.abs(b - a), y0 = o.y0 + o.y, y1 = o.y1 + o.y, cy = (y0 + y1) / 2, hh = y1 - y0, door = o.y0 < 0.25, T0 = 0.07;
     const out = o.out + n * 0.03;
-    const bar = (bu, by, bw, bh) => put(new THREE.BoxGeometry(ns ? bw : 0.08, bh, ns ? 0.08 : bw), FRAME, ns ? WC.centre[0] + bu : WC.centre[0] + out, by, ns ? WC.centre[1] + out : WC.centre[1] + bu);
+    const bar = (bu, by, bw, bh) => put(new THREE.BoxGeometry(ns ? bw : 0.08, bh, ns ? 0.08 : bw), FRAME, ns ? wp.x + bu : wp.x + out, by, ns ? wp.z + out : wp.z + bu, 0, 0, 0, false, direct);
     bar(cu - w / 2, cy, T0, hh + T0); bar(cu + w / 2, cy, T0, hh + T0); bar(cu, y1, w + T0, T0);
     if (!door) { bar(cu, y0, w + T0, T0); bar(cu, cy, w, 0.04); bar(cu, cy, 0.04, hh); }
   }
+
+  // Wall pieces slid along their face (up to 2.4 m) clear of its windows and doors: x z (fitted, world), the piece's
+  // half width along the face, its bottom and top; back the x z to put it at (unfitted: put fits it again).
+  const rects = ops.map((o) => { const sg = flip[o.face]; const a = sg * o.u0, b = sg * o.u1; return { face: o.face, u0: Math.min(a, b) - 0.15, u1: Math.max(a, b) + 0.15, y0: o.y0 + o.y - 0.15, y1: o.y1 + o.y + 0.15 }; });
+  const clear = (x, z, half, y0, y1) => {
+    const fx = FX(x), fz = FZ(z), face = Math.abs(fz - (wp.z + hz)) < 0.8 ? 's' : Math.abs(fx - (wp.x + hx)) < 0.8 ? 'e' : null;
+    if (!face) return [x, z];
+    const ns = face === 's', u = ns ? fx - wp.x : fz - wp.z, lim = (ns ? hx : hz) - half - 0.2;
+    const hit = (uu) => rects.some((r) => r.face === face && uu + half > r.u0 && uu - half < r.u1 && y1 > r.y0 && y0 < r.y1);
+    for (const d of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.2, -1.2, 1.5, -1.5, 1.8, -1.8, 2.1, -2.1, 2.4, -2.4]) {
+      const uu = u + d; if (Math.abs(uu) > lim || hit(uu)) continue;
+      const back = (v, c, h2, h) => { const l = v - c; return WC.centre[ns ? 0 : 1] + (Math.abs(l) <= h ? (l * h2) / h : Math.sign(l) * (h2 + Math.abs(l) - h)); };
+      return ns ? [back(wp.x + uu, wp.x, 8, hx), z] : [x, back(wp.z + uu, wp.z, 7, hz)];
+    }
+    return [x, z];
+  };
 
   // ---- a metal fire-escape ladder with a safety cage, east face, north end ----
   { const lz = -4.4, lx = WC.east + 0.32, top = WC.parapet + 1.0;
@@ -174,15 +216,15 @@ export function buildWatercolourBldg2({ scene, town }) {
     for (let i = 0; i < 6; i++) { x.fillStyle = 'rgba(80,70,60,0.08)'; x.fillRect(rnd() * w, h * 0.6, 20 + rnd() * 40, h * 0.4); }
   }, true);
   const DUCT = new THREE.MeshToonMaterial({ map: ductTex, color: 0xdfe6ee, emissive: 0xffffff, emissiveMap: ductTex, emissiveIntensity: 0.14 });
-  const ductRun = (len, x, y, z, ry = 0, rz = 0, sx = 0.5, sy = 0.4) => {
+  const ductRun = (len, x, y, z, ry = 0, rz = 0, sx = 0.5, sy = 0.4, parent = root) => {
     const geo = new THREE.BoxGeometry(len, sy, sx), uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * len / 1.6);
-    return put(geo, DUCT, x, y, z, 0, ry, rz, true);
+    return put(geo, DUCT, x, y, z, 0, ry, rz, true, parent);
   };
-  { const dy = WC.parapet - 0.75, dzS = WC.south + 0.42;
-    ductRun(12.6, 0.5, dy, dzS); ductRun(dy - 0.9, 6.95, (dy + 0.9) / 2, dzS, 0, Math.PI / 2);
-    put(new THREE.BoxGeometry(0.9, 0.8, 0.7), TM(0xb8c0c8), 6.95, 0.49, dzS - 0.05, 0, 0, 0, true, ground);
-    ductRun(1.6, -5.9, dy + 0.65, dzS, 0, Math.PI / 2); ductRun(1.4, -5.9, WC.parapet + 0.55, 3.95, Math.PI / 2);
-    for (let x = -5.4; x < 7; x += 1.5) put(new THREE.BoxGeometry(0.05, 0.05, 0.45), STEEL, x, dy - 0.24, WC.south + 0.22); }
+  { const dy = WC.parapet - 0.75, face = wp.z + hz, dzS = face + 0.42, xw = wp.x + spec.ductWest, xe = wp.x + hx - 1.84, L = xe - xw;
+    ductRun(L, (xw + xe) / 2, dy, dzS, 0, 0, 0.5, 0.4, direct); ductRun(dy - 0.9, xe, (dy + 0.9) / 2, dzS, 0, Math.PI / 2, 0.5, 0.4, direct);
+    put(new THREE.BoxGeometry(0.9, 0.8, 0.7), TM(0xb8c0c8), xe, WC.pad + 0.49, dzS - 0.05, 0, 0, 0, true, direct);
+    ductRun(1.6, xw, dy + 0.65, dzS, 0, Math.PI / 2, 0.5, 0.4, direct); ductRun(1.4, xw, WC.parapet + 0.55, face - 0.62, Math.PI / 2, 0, 0.5, 0.4, direct);
+    for (let x = xw + 0.5; x < xe; x += 1.5) put(new THREE.BoxGeometry(0.05, 0.05, 0.45), STEEL, x, dy - 0.24, face + 0.22, 0, 0, 0, false, direct); }
   { const P = WC.parapet, rd = new THREE.CatmullRomCurve3([[8.4, P + 0.4, 1.8], [9.2, P + 0.3, 1.8], [9.25, P - 0.6, 1.9], [9.25, 2.2, 2.0], [9.3, 1.6, 2.6], [9.3, 0.6, 2.7]].map((p) => new THREE.Vector3(...p)));
     const geo = new THREE.TubeGeometry(rd, 60, 0.2, 14), uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 6, uv.getY(i));
     put(geo, DUCT, 0, 0, 0, 0, 0, 0, true); }
@@ -228,7 +270,8 @@ export function buildWatercolourBldg2({ scene, town }) {
   const streakTex = draw(32, 256, (x) => { const g = x.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, 'rgba(110,90,80,0.35)'); g.addColorStop(1, 'rgba(110,90,80,0)'); x.fillStyle = g; x.fillRect(6, 0, 20, 256); });
   const STREAK = new THREE.MeshBasicMaterial({ map: streakTex, transparent: true, depthWrite: false });
   const acUnit = (x, y, z, ry, drop) => {
-    const u = new THREE.Group(); u.position.set(x, y, z); u.rotation.y = ry; root.add(u);
+    [x, z] = clear(x, z, 0.5, y - drop, y + 0.35);
+    const u = new THREE.Group(); u.position.set(FX(x), y, FZ(z)); u.rotation.y = ry; root.add(u);
     const W = 0.78, H = 0.56, D = 0.28, r = 0.035;
     put(new THREE.BoxGeometry(W, H, D - 2 * r), CASE, 0, 0, 0, 0, 0, 0, 1.04, u);
     put(new THREE.BoxGeometry(W - 2 * r, H - 2 * r + 0.001, D), CASE, 0, 0, 0, 0, 0, 0, false, u);
@@ -263,7 +306,7 @@ export function buildWatercolourBldg2({ scene, town }) {
 
   // ---- on the ground: pallets, plastic crates, barrels, rubbish bags ----
   const WOOD = TM(0xc49a68, 0.3), WOOD2 = TM(0xa77b4e, 0.25);
-  const pallet = (x, y, z, ry) => { const p = new THREE.Group(); p.position.set(x, y, z); p.rotation.y = ry; ground.add(p);
+  const pallet = (x, y, z, ry) => { const p = new THREE.Group(); p.position.set(FX(x), y, FZ(z)); p.rotation.y = ry; ground.add(p);
     for (let i = 0; i < 5; i++) put(new THREE.BoxGeometry(1.2, 0.025, 0.14), i % 2 ? WOOD : WOOD2, 0, 0.13, -0.4 + i * 0.2, 0, 0, 0, 1.04, p);
     for (const z2 of [-0.4, 0, 0.4]) put(new THREE.BoxGeometry(1.2, 0.1, 0.1), WOOD2, 0, 0.06, z2, 0, 0, 0, false, p); };
   pallet(-6.6, 0, 5.4, 0.1); pallet(-6.6, 0.15, 5.4, 0.18); pallet(-6.6, 0.3, 5.4, 0.05); pallet(-7.6, 0.6, 5.0, 1.3);
@@ -291,7 +334,7 @@ export function buildWatercolourBldg2({ scene, town }) {
     x.strokeStyle = 'rgba(60,50,70,0.55)'; x.lineWidth = 6; x.strokeRect(4, 4, w - 8, h - 8);
   });
   const EDGE = new THREE.MeshBasicMaterial({ color: 0xd8d8d8 });
-  const blade = (x, y, z, ry, bg, txt) => { const sm = new THREE.MeshBasicMaterial({ map: signTex(bg, '#fffaf0', 256, 840, txt) }); put(new THREE.BoxGeometry(0.08, 1.8, 0.55), [sm, sm, EDGE, EDGE, EDGE, EDGE], x, y, z, 0, ry); };
+  const blade = (x, y, z, ry, bg, txt) => { [x, z] = clear(x, z, 0.35, y - 0.9, y + 0.9); const sm = new THREE.MeshBasicMaterial({ map: signTex(bg, '#fffaf0', 256, 840, txt) }); put(new THREE.BoxGeometry(0.08, 1.8, 0.55), [sm, sm, EDGE, EDGE, EDGE, EDGE], x, y, z, 0, ry); };
   blade(9.15, 3.0, -6.5, 0, '#e2726a', '분식'); blade(9.15, 2.8, 0.5, 0, '#5c8fc4', '세탁소');
   blade(-4.5, 2.9, 4.95, Math.PI / 2, '#f0b54e', '약국'); blade(5.5, 2.8, 4.95, Math.PI / 2, '#7cb38a', '식당');
   put(new THREE.BoxGeometry(3.2, 0.06, 0.9), TM(0x6f9fd0, 0.3), -0.6, 2.45, 5.0, 0.18);
@@ -309,7 +352,7 @@ export function buildWatercolourBldg2({ scene, town }) {
     x.strokeStyle = '#2b2020'; x.lineWidth = 10; x.strokeRect(5, 5, w - 10, h - 10);
   });
   { const KF = new THREE.MeshBasicMaterial({ map: kebabFace }), AF = TM(0xc8352c, 0.25), stand = new THREE.Group();
-    stand.position.set(10.2, 0, -1.6); stand.rotation.y = Math.PI / 2 - 0.35; ground.add(stand);
+    stand.position.set(FX(10.2), 0, FZ(-1.6)); stand.rotation.y = Math.PI / 2 - 0.35; ground.add(stand);
     for (const sg of [-1, 1]) { const p = new THREE.Group(); p.rotation.x = sg * 0.2; stand.add(p);
       put(new THREE.BoxGeometry(0.62, 0.95, 0.03), AF, 0, 0.55, sg * 0.11, 0, 0, 0, 1.04, p);
       put(new THREE.PlaneGeometry(0.56, 0.84), KF, 0, 0.56, sg * 0.128, 0, sg > 0 ? 0 : Math.PI, 0, false, p); } }
@@ -321,20 +364,43 @@ export function buildWatercolourBldg2({ scene, town }) {
     x.fillStyle = '#ffe27a'; x.beginPath(); x.moveTo(440, 40); x.lineTo(470, 90); x.lineTo(420, 70); x.fill(); });
   const scrawl = decal(512, 256, (x) => { x.fillStyle = '#d23a32'; x.font = `bold 70px ${WC.font}`; x.fillText('주차금지', 20, 90); x.font = 'bold 40px sans-serif'; x.fillStyle = '#2a2a33'; x.fillText('NO PARKING →', 24, 160); x.strokeStyle = '#2a2a33'; x.lineWidth = 5; for (let i = 0; i < 5; i++) { x.beginPath(); x.moveTo(360 + i * 18, 200); x.lineTo(360 + i * 18, 245); x.stroke(); } x.beginPath(); x.moveTo(350, 240); x.lineTo(450, 205); x.stroke(); });
   const squiggle = decal(512, 256, (x) => { x.lineCap = 'round'; x.lineWidth = 14; x.strokeStyle = '#3fae6a'; x.beginPath(); for (let i = 0; i < 7; i++) { x.moveTo(40 + i * 62, 200); x.bezierCurveTo(60 + i * 62, 40, 90 + i * 62, 60, 80 + i * 62, 210); } x.stroke(); x.lineWidth = 5; x.strokeStyle = '#1d2030'; x.stroke(); x.fillStyle = '#1d2030'; x.font = 'italic 34px sans-serif'; x.fillText('sk8 or die  2026', 140, 240); });
-  put(new THREE.PlaneGeometry(2.0, 1.0), tag, 3.2, 0.85, WC.south + 0.02);
-  put(new THREE.PlaneGeometry(1.8, 0.9), scrawl, -4.0, 1.0, WC.south + 0.02);
-  put(new THREE.PlaneGeometry(2.2, 1.1), squiggle, WC.east + 0.02, 0.85, -5.6, 0, Math.PI / 2);
-  put(new THREE.PlaneGeometry(1.6, 0.8), tag, WC.east + 0.02, 1.0, 1.0, 0, Math.PI / 2);
+  const wallDecal = (w, hh, m, x, y, z, ry = 0) => { [x, z] = clear(x, z, w / 2, y - hh / 2, y + hh / 2); put(new THREE.PlaneGeometry(w, hh), m, x, y, z, 0, ry); };
+  wallDecal(2.0, 1.0, tag, 3.2, 0.85, WC.south + 0.02);
+  wallDecal(1.8, 0.9, scrawl, -4.0, 1.0, WC.south + 0.02);
+  wallDecal(2.2, 1.1, squiggle, WC.east + 0.02, 0.85, -5.6, Math.PI / 2);
+  wallDecal(1.6, 0.8, tag, WC.east + 0.02, 1.0, 1.0, Math.PI / 2);
 
-  // ---- the street edge: a kerb, a strip of road with lane marks, drain grates (just above the town's pad) ----
-  const asphalt = draw(512, 512, (x, w, h) => { x.fillStyle = '#5a5d66'; x.fillRect(0, 0, w, h); for (let i = 0; i < 4000; i++) { x.fillStyle = `rgba(${rnd() > 0.5 ? '255,255,255' : '0,0,0'},0.07)`; x.fillRect(rnd() * w, rnd() * h, 2, 2); } for (let i = 0; i < 12; i++) { const cx = rnd() * w, cy = rnd() * h, g = x.createRadialGradient(cx, cy, 5, cx, cy, 120); g.addColorStop(0, 'rgba(90,110,150,0.12)'); g.addColorStop(1, 'rgba(90,110,150,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); } }, true);
-  asphalt.repeat.set(6, 1.5);
-  put(new THREE.PlaneGeometry(26, 5.5), TX(asphalt, 0.22), 0.8, 0.012, 11.3, -Math.PI / 2, 0, 0, false, ground);
-  const DASH = new THREE.MeshBasicMaterial({ color: 0xf2efe4 });
-  for (let x = -11; x < 13; x += 2.4) put(new THREE.PlaneGeometry(1.3, 0.14), DASH, x, 0.016, 11.3, -Math.PI / 2, 0, 0, false, ground);
-  put(new THREE.BoxGeometry(26, 0.16, 0.3), TM(0xcfcac0, 0.3), 0.8, 0.08, 8.45, 0, 0, 0, true, ground);
-  const GRATE = new THREE.MeshToonMaterial({ map: draw(128, 64, (x, w, h) => { x.fillStyle = '#3a3d44'; x.fillRect(0, 0, w, h); x.fillStyle = '#101216'; for (let i = 10; i < w - 6; i += 12) x.fillRect(i, 8, 6, h - 16); x.strokeStyle = '#6b707a'; x.lineWidth = 6; x.strokeRect(3, 3, w - 6, h - 6); }) });
-  for (const x of [1.6, -3.8]) put(new THREE.PlaneGeometry(0.9, 0.42), GRATE, x, 0.014, 8.1, -Math.PI / 2, 0, 0, false, ground);
+  // ---- the street edge: a kerb and drain grates (just above the town's pad; no road) ----
+  { const R = spec.street, len = R.x[1] - R.x[0], mx = (R.x[0] + R.x[1]) / 2, y = WC.pad;
+    put(new THREE.BoxGeometry(len, 0.16, 0.3), TM(0xcfcac0, 0.3), mx, y + 0.08, R.kerb, 0, 0, 0, true, direct);
+    const GRATE = new THREE.MeshToonMaterial({ map: draw(128, 64, (x, w, h) => { x.fillStyle = '#3a3d44'; x.fillRect(0, 0, w, h); x.fillStyle = '#101216'; for (let i = 10; i < w - 6; i += 12) x.fillRect(i, 8, 6, h - 16); x.strokeStyle = '#6b707a'; x.lineWidth = 6; x.strokeRect(3, 3, w - 6, h - 6); }) });
+    const gz = R.kerb + R.side * 0.38;
+    for (const x of R.grates) put(new THREE.PlaneGeometry(0.9, 0.42), GRATE, x, y + 0.014, gz, -Math.PI / 2, 0, 0, false, direct); }
+
+  // ---- cartoon ivy curtains over the parapet (a building without world/greenery.js ivy) ----
+  if (spec.ivy === 'curtains') {
+    const vine = draw(256, 512, (x) => {
+      const leaf = (px, py, s, col) => { x.save(); x.translate(px, py); x.rotate((rnd() - 0.5) * 1.6); x.beginPath(); x.moveTo(0, -s); x.quadraticCurveTo(s, -s * 0.2, 0, s); x.quadraticCurveTo(-s, -s * 0.2, 0, -s); x.closePath(); x.fillStyle = col; x.fill(); x.lineWidth = 3; x.strokeStyle = '#18342a'; x.stroke(); x.restore(); };
+      const tones = ['#2e7040', '#58aa54', '#a8d86e'];
+      for (let k = 0; k < 7; k++) { let px = 20 + k * 34 + rnd() * 10, py = 0; const len = 160 + rnd() * 320, pts = [];
+        x.strokeStyle = '#2e5a3a'; x.lineWidth = 3; x.beginPath(); x.moveTo(px, 0);
+        while (py < len) { py += 12; px += Math.sin(py * 0.05 + k) * 2; x.lineTo(px, py); pts.push([px, py]); } x.stroke();
+        pts.forEach(([a, b], i) => { if (!(i % 2)) leaf(a + (rnd() - 0.5) * 14, b, 9 + rnd() * 6, tones[Math.floor(rnd() * 3)]); }); }
+      for (let i = 0; i < 40; i++) leaf(rnd() * 256, rnd() * 50, 12 + rnd() * 6, tones[i % 3]);
+    });
+    const IVY = new THREE.MeshToonMaterial({ map: vine, alphaTest: 0.5, side: THREE.DoubleSide, emissive: 0x1e3a22, emissiveIntensity: 0.5 });
+    const top = WC.parapet - 0.06;
+    for (const [u, w] of [[-1.5, 1.6], [3.5, 2.0], [7.2, 1.3]]) put(new THREE.PlaneGeometry(w, w * 2), IVY, wp.x + u, top - w, wp.z + hz + 0.07, 0, 0, 0, false, direct);
+    for (const [u, w] of [[-4.0, 1.5], [0.5, 1.8], [4.2, 1.4]]) put(new THREE.PlaneGeometry(w, w * 2), IVY, wp.x + hx + 0.07, top - w, wp.z + u, 0, Math.PI / 2, 0, false, direct);
+  }
+
+  // ---- nothing in its keepOut boxes ----
+  if (spec.keepOut.length) {
+    root.updateMatrixWorld(true);
+    const ko = spec.keepOut.map(([x0, y0, z0, x1, y1, z1]) => new THREE.Box3(new THREE.Vector3(wp.x + x0, y0, wp.z + z0), new THREE.Vector3(wp.x + x1, y1, wp.z + z1)));
+    const gone = []; root.traverse((o) => { if (o.isMesh && ko.some((k) => k.intersectsBox(box.setFromObject(o)))) gone.push(o); });
+    gone.forEach((o) => o.removeFromParent());
+  }
 
   mergeByMaterial(root);
   root.traverse((o) => { o.userData.ghost = true; o.userData.noAO = true; });
