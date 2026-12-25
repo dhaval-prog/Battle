@@ -79,6 +79,30 @@ const kids = joints.map((_, i) => parentOf.map((p, c) => (p === i ? c : -1)).fil
   }
   if (fixed) console.log(`skin weights: ${fixed} points no longer follow a hand or forearm`);
 }
+// 0b. Mitten hands (MITTEN=1: a model whose fingers aren't modelled apart, one block of a hand): what the four fingers
+// had goes to the hand, so curling them round a gun doesn't crumple the block (the thumb, apart, still moves).
+if (process.env.MITTEN) {
+  const finger = keys.map((k) => /^(Left|Right)Hand(Index|Middle|Ring|Pinky)\d/.test(k));
+  let moved = 0;
+  for (const mesh of root.listMeshes()) for (const prim of mesh.listPrimitives()) {
+    const J = prim.getAttribute('JOINTS_0'), W = prim.getAttribute('WEIGHTS_0');
+    if (!J || !W) continue;
+    const j = [], w = [];
+    for (let i = 0; i < J.getCount(); i++) {
+      J.getElement(i, j); W.getElement(i, w);
+      let any = false;
+      for (let k = 0; k < 4; k++) if (finger[j[k]] && w[k] > 0) {
+        const hand = index[keys[j[k]].startsWith('Left') ? 'LeftHand' : 'RightHand'];
+        const h = j.indexOf(hand);
+        if (h >= 0 && h !== k) { w[h] += w[k]; w[k] = 0; } else j[k] = hand;
+        any = true;
+      }
+      if (any) { J.setElement(i, j); W.setElement(i, w); moved++; }
+    }
+  }
+  console.log(`mitten hands: ${moved} points follow the hand, not its fingers`);
+}
+
 // Which child a bone is aimed by (Hips: the spine, a hand: its middle finger).
 const AIM = { Hips: 'Spine', Spine2: 'Neck', LeftHand: 'LeftHandMiddle1', RightHand: 'RightHandMiddle1' };
 const aimChild = (i) => (AIM[keys[i]] != null ? index[AIM[keys[i]]] : kids[i][0]);

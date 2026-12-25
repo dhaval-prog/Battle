@@ -83,6 +83,32 @@ for (const mesh of root.listMeshes()) {
   for (const p of mesh.listPrimitives()) for (const t of targets) p.addTarget(t);
   mesh.setWeights(names.map(() => 0)).setExtras({ ...mesh.getExtras(), targetNames: names });
 }
-armature.setExtras({ ...armature.getExtras(), rig: { twist: rig.twist, hair: rig.hair, corrective: rig.corrective } });
+
+// Eyelids (if the rig has them), a mesh of their own on the face's node's place, skinned to the head:
+// folded flat at rest (nothing to draw), closed by a shape per eye.
+if (rig.lids) {
+  const L = rig.lids, n = L.pos.length, faceNode = root.listNodes().find((x) => x.getName() === 'Face') ?? root.listNodes().find((x) => x.getSkin() === skin);
+  const acc = (name, type, arr) => doc.createAccessor(name).setType(type).setArray(arr).setBuffer(root.listBuffers()[0]);
+  const head = jointIndex.get(L.bone);
+  const prim = doc.createPrimitive()
+    .setAttribute('POSITION', acc('lidPos', 'VEC3', new Float32Array(L.pos.flat())))
+    .setAttribute('NORMAL', acc('lidNrm', 'VEC3', new Float32Array(L.nrm.flat())))
+    .setAttribute('TEXCOORD_0', acc('lidUv', 'VEC2', new Float32Array(L.uv.flat())))
+    .setAttribute('JOINTS_0', acc('lidJ', 'VEC4', new Uint16Array(n * 4).map((_, i) => (i % 4 ? 0 : head))))
+    .setAttribute('WEIGHTS_0', acc('lidW', 'VEC4', new Float32Array(n * 4).map((_, i) => (i % 4 ? 0 : 1))))
+    .setIndices(acc('lidIdx', 'SCALAR', new Uint16Array(L.idx)))
+    .setMaterial(faceNode.getMesh().listPrimitives()[0].getMaterial());
+  for (const side of ['L', 'R']) {
+    const d = new Float32Array(n * 3);
+    L.closed.forEach((v, i) => { if (L.side[i] === side) d.set(v, i * 3); });
+    prim.addTarget(doc.createPrimitiveTarget('blink_' + side).setAttribute('POSITION', acc('blink_' + side, 'VEC3', d)));
+  }
+  const node = doc.createNode('FaceLids').setMesh(doc.createMesh('FaceLids').addPrimitive(prim).setWeights([0, 0]).setExtras({ targetNames: ['blink_L', 'blink_R'] }))
+    .setTranslation(faceNode.getTranslation()).setRotation(faceNode.getRotation()).setScale(faceNode.getScale()).setSkin(skin);
+  (faceNode.getParentNode?.() ?? faceNode.listParents().find((p) => p.propertyType === "Node") ?? root.listScenes()[0]).addChild(node);
+}
+const extra = {};
+for (const k of ['cloth', 'muscle', 'face']) if (rig[k]) extra[k] = rig[k];
+armature.setExtras({ ...armature.getExtras(), rig: { twist: rig.twist, hair: rig.hair, corrective: rig.corrective, ...extra } });
 await io.write(out, doc);
 console.log(out, joints.length, 'joints;', names.length, 'shapes');

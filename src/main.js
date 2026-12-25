@@ -173,7 +173,9 @@ let BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
 // (limbs: the robot or human limbs swapped only on the original Cyborg, the model player/lookLimbs.js is made for: on the
 // Cyborg Boy, Crimson Cruzeiro and Sentinel it cut their shins at the knee and hung a mirrored one in the
 // wrong place. They keep their own arms and legs.)
-const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: 'outline', outfit, limbs: b === 'cyborg' });
+// (REAL: bodies shown as they came, the model's own materials with no cartoon outline: Vera, at the owner's wish)
+const REAL = new Set(['vera', 'clerk', 'chacha', 'chachi', 'lady']);
+const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: REAL.has(b) ? 'real' : 'outline', outfit, limbs: b === 'cyborg' });
 // Your look as you made it, less anything not unlocked yet (stars: awardStars).
 const myLook = () => allowLook(settings.look, settings.stars | 0);
 // Stars: a round won is 1, a match won 3 (a team match, a battle royale, first place online); they open the
@@ -892,7 +894,8 @@ function makeSilhouette(model) {
 function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 'silhouette') o.renderOrder = Math.max(o.renderOrder, 2); }); }
 // The player's soft warm rim light (world/look.js rimLight), so they stand out against the bright room: with
 // the order, again now and then (what's picked up later).
-function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
+// (a REAL body keeps its own look: the warm rim over her many strands of hair turned it all gold)
+function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || REAL.has(BODY) && o.isSkinnedMesh || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
 let town = null; // the town in the room's middle (world/town.js)

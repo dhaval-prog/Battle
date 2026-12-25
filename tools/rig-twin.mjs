@@ -50,7 +50,7 @@ const doc = await io.read(src);
 const root = doc.getRoot();
 await doc.transform(weld());
 const prim = root.listMeshes()[0].listPrimitives()[0];
-{
+if (prim.getIndices().getCount() > TRIS * 3) { // (a model already lighter than that is kept as it is)
   const pos = new Float32Array(prim.getAttribute('POSITION').getArray()), uv = new Float32Array(prim.getAttribute('TEXCOORD_0').getArray());
   const [idx, err] = MeshoptSimplifier.simplifyWithAttributes(new Uint32Array(prim.getIndices().getArray()), pos, 3, uv, 2, [2, 2], null, TRIS * 3, 0.01, []);
   prim.getIndices().setArray(new Uint32Array(idx));

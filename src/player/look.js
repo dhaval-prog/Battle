@@ -2,11 +2,12 @@
 // random). What can be chosen is in player/lookData.js; here it's put on a character:
 //
 //   dressUp(root, look, { model, limbs }) -> api: api.set(look) changes it all at once; api.setTeam(hex | null) puts the
-//   team's armband on (or takes it off); api.update() and api.setHidden(on) do nothing (nothing extra to hide).
+//   team's armband on (or takes it off); api.setHidden(on) marks the camera as over the sight;
+//   api.update() does nothing.
 //
 // The cyborg's own hair, face, skin and clothes are always as they are; on top of them:
 //  - robot or human limbs (player/lookLimbs.js): a geometry per mix, shared;
-//  - painted on the body in its shader (player/lookPaint.js): the metal's finish and the team's armband.
+//  - painted on the body in its shader (player/lookPaint.js): the metal's finish and the team's armband;
 import { fixLook, option, ROBOT_PARTS } from './lookData.js';
 import { lookUniforms, patchLook } from './lookPaint.js';
 import { limbGeometry } from './lookLimbs.js';

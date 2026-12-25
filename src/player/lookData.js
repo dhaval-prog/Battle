@@ -1,20 +1,21 @@
 // What a look can be: every choice on the home screen's Customize character panel (ui/home.js), each with its
 // options, what a new player starts with, and what is earned by winning (stars). The cyborg is otherwise always
-// its original self: only which limbs are metal and the metal's finish change.
+// its original self: only which limbs are metal and the metal's finish change. The other characters come as they are.
+// One look holds every character's choices; each field says whose it is (body).
 // No three.js here: the server's tests and the UI read it too.
 //
 // look: { field key: option key, or a colour '#rrggbb' } for every field in FIELDS (fixLook fills in the rest).
 
-// A field: { key, name, tab, kind: 'pick' | 'color', options (pick: [{ key, name, color?, stars? }]; color: the
-// swatches), def }. stars: how many stars it takes to unlock (lookStars); without, it's free. (Nothing of the cyborg's is locked now: every option is free.)
+// A field: { key, name, tab, body, kind: 'pick' | 'color', options (pick: [{ key, name, color?, stars? }];
+// color: the swatches), def }. stars: how many stars it takes to unlock (lookStars); without, it's free. (Nothing of the cyborg's is locked now: every option is free.)
 const C = (key, name, color, stars) => ({ key, name, color, stars });
 export const FIELDS = [
-  { key: 'robot', name: 'Robot parts', tab: 'robot', kind: 'pick', def: 'leg', options: [
+  { key: 'robot', name: 'Robot parts', tab: 'robot', body: 'cyborg', kind: 'pick', def: 'leg', options: [
     C('none', 'None'), C('armL', 'Left arm'), C('armR', 'Right arm'), C('leg', 'Left leg'), C('classic', 'Arm and leg'), C('full', 'Full cyborg')] },
-  { key: 'finish', name: 'Metal finish', tab: 'robot', kind: 'pick', def: 'steel', options: [
+  { key: 'finish', name: 'Metal finish', tab: 'robot', body: 'cyborg', kind: 'pick', def: 'steel', options: [
     C('steel', 'Steel'), C('gunmetal', 'Gunmetal', '#4a4f57'), C('chrome', 'Chrome', '#e6eaef'), C('black', 'Black', '#18191c'), C('gold', 'Gold', '#e0b040')] },
 ];
-export const TABS = [{ key: 'robot', name: 'Robot' }];
+export const TABS = [{ key: 'robot', name: 'Robot', body: 'cyborg' }];
 const BY = Object.fromEntries(FIELDS.map((f) => [f.key, f]));
 export const field = (k) => BY[k];
 export const option = (k, v) => BY[k]?.options.find?.((o) => o.key === v) ?? null;
@@ -43,7 +44,7 @@ export function packLook(l) {
 export function unpackLook(s) {
   if (!s) return null;
   const parts = String(s).split('.');
-  if (parts.length === 6 && /[a-z]{3}/.test(parts[0])) return fixLook({}); // (the first version: only hair and clothes, gone now)
+  if (parts.length === 6 && /[a-z]{3}/.test(parts[0])) return fixLook({}); // (the first version: only hair and clothes, gone now; a later string's Rookie outfit after the robot's is left unread)
   const l = {};
   FIELDS.forEach((f, i) => {
     const p = parts[i];
