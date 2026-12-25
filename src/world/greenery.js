@@ -156,7 +156,7 @@ export function dressBuilding(kit, M, b, { hx, hz, top, h, T, sx, windows }) {
     for (let x = -hx + 0.4; x <= hx - 0.3; x += 0.9) kit.box(P.pipe, x - 0.015, gy - G.h - 0.02, z0, x + 0.015, gy - G.h + 0.02, z1, true);
     // the downpipes: near each end and one between windows, clear of doors and windows
     const wins = windows[f] ?? [], clear = (u) => !wins.some((w) => u > w[0] - 0.25 && u < w[1] + 0.25);
-    const spots = [-hx + 0.35, hx - 0.35, f === 'n' ? -hx / 2 : hx / 2].filter(clear);
+    const spots = [-hx + 0.75, hx - 0.75, f === 'n' ? -hx / 2 : hx / 2].filter(clear);
     for (const u of spots) {
       const o = G.w / 2, top0 = F.p(u, gy - G.h, o), elbow = F.p(u, gy - G.h - 0.18, o), wallTop = F.p(u, gy - G.h - 0.42, PIPE.off);
       kit.geo(P.pipe, pipeGeo(top0, elbow)); kit.geo(P.pipe, pipeGeo(elbow, wallTop));

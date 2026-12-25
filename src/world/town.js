@@ -38,13 +38,13 @@ const H = TERRACE + 1.0;
 // (m above the ground: just the ground floor), its colour, the doors on the ground floor (side: n s e w, where along it from the
 // building's middle, m) and which inside wall the stairs run along. `house`: a house model stands there instead,
 // fitted to the footprint, its door where the first door was (world/houses.js; the plain building if it doesn't load).
-// `dress`: planters with bushes, ivy over the parapet, gutters and downpipes (world/greenery.js).
+// `brick`: warm red-orange brick walls with stone blocks up the corners (brickMat, quoins). `dress`: planters with bushes, ivy over the parapet, gutters and downpipes (world/greenery.js).
 export const BUILDINGS = [
   { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: H, levels: [0], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5] },
   { name: 'Gas station', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, kind: 'canopy', color: 0xe2c880, house: 'fuelstop', grow: 1.3 },
   { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, house: 'subwayhouse2', doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e' },
   { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: H, levels: [0], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2] },
-  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w', dress: true },
+  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w', dress: true, brick: true },
   { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, house: 'stonehouse4', doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
   { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, house: 'house1', doors: [['n', -2], ['w', 1]], stairs: 'e', ribbed: 0.4 },
 ];
@@ -174,6 +174,61 @@ const wallMat = (color, ribbed = false) => {
   return M.walls.get(key);
 };
 
+// Brick: warm red-orange bricks in running bond (a 2 m repeat: 26 courses of 9 bricks, about 21 x 6.5 cm with 1 cm
+// joints), each brick its own shade (a few darker, burnt ones), speckled, in pale mortar; a bump map sinks the
+// joints. Stone: pale sandstone for the corner blocks, in three tints.
+let BRICK = null;
+function brickMat() {
+  if (BRICK) return BRICK;
+  rnd = 29;
+  const S = 1024, rows = 26, per = 9, ch = S / rows, bw = S / per, j = 3.2;
+  const bricks = [];
+  for (let r = 0; r < rows; r++) for (let k = -1; k < per; k++) bricks.push([(k + (r % 2) * 0.5) * bw, r * ch, R(), R(), R()]);
+  const map = canvasTex(S, S, (g) => {
+    g.fillStyle = '#b8ab98'; g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 4000; i++) { g.fillStyle = `rgba(${R() < 0.5 ? '255,255,255' : '70,60,50'},0.12)`; g.fillRect(R() * S, R() * S, 2, 2); }
+    for (const [x, y, a, b2, c] of bricks) {
+      const burnt = c < 0.1, h = 10 + (a - 0.5) * 9, l = burnt ? 26 + b2 * 6 : 38 + (b2 - 0.5) * 12, sat = burnt ? 38 : 58 + (c - 0.5) * 16;
+      for (const xx of [x, x - S]) {
+        g.fillStyle = `hsl(${h},${sat}%,${l}%)`; g.fillRect(xx + j / 2, y + j / 2, bw - j, ch - j);
+        const grd = g.createLinearGradient(0, y, 0, y + ch); grd.addColorStop(0, 'rgba(255,230,200,0.10)'); grd.addColorStop(1, 'rgba(40,10,0,0.16)');
+        g.fillStyle = grd; g.fillRect(xx + j / 2, y + j / 2, bw - j, ch - j);
+      }
+    }
+    for (let i = 0; i < 26000; i++) { g.fillStyle = `rgba(${R() < 0.45 ? '255,215,180' : '50,18,8'},${0.08 + R() * 0.12})`; g.fillRect(R() * S, R() * S, 1 + R() * 2, 1 + R() * 2); }
+    for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(230,225,210,0.10)'; g.beginPath(); g.ellipse(R() * S, R() * S, 20 + R() * 60, 10 + R() * 30, 0, 0, 7); g.fill(); } // (a little efflorescence)
+  });
+  const bump = canvasTex(S, S, (g) => {
+    g.fillStyle = '#202020'; g.fillRect(0, 0, S, S);
+    for (const [x, y, a] of bricks) for (const xx of [x, x - S]) { const v = 190 + Math.floor(a * 40); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(xx + j / 2, y + j / 2, bw - j, ch - j); }
+    for (let i = 0; i < 20000; i++) { const v = 120 + Math.floor(R() * 120); g.fillStyle = `rgba(${v},${v},${v},0.35)`; g.fillRect(R() * S, R() * S, 2, 2); }
+  }, false);
+  BRICK = new THREE.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: 2.2, color: 0xffffff, roughness: 0.93, metalness: 0 });
+  return BRICK;
+}
+let STONES = null;
+function stoneMats() {
+  if (STONES) return STONES;
+  rnd = 53;
+  const map = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#d8ccb4'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(${R() < 0.5 ? '255,250,235' : '90,75,55'},${0.05 + R() * 0.1})`; g.fillRect(R() * w, R() * h, 1 + R() * 3, 1 + R() * 3); }
+    for (let i = 0; i < 12; i++) { g.fillStyle = 'rgba(120,100,70,0.07)'; g.beginPath(); g.ellipse(R() * w, R() * h, 10 + R() * 40, 6 + R() * 20, R() * 3, 0, 7); g.fill(); }
+  });
+  STONES = [0xe6dcc6, 0xd9cbb0, 0xcdbfa3].map((c) => new THREE.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 0.6, color: c, roughness: 0.88, metalness: 0 }));
+  return STONES;
+}
+// Stone blocks up each corner (quoins), seen only: from the plinth to under the coping, about 4 courses each,
+// alternately long on one face and short on the other, standing 2.5 cm proud, with fine joints between.
+function quoins(kit, hx, hz, y0, y1) {
+  const st = stoneMats(), n = Math.max(1, Math.round((y1 - y0) / 0.3077)), bh = (y1 - y0) / n, gap = 0.012, out = 0.025, L = 0.5, Sh = 0.28;
+  for (const cx of [-1, 1]) for (const cz of [-1, 1]) for (let k = 0; k < n; k++) {
+    const lx = (k + (cx * cz > 0 ? 0 : 1)) % 2 ? Sh : L, lz = lx === L ? Sh : L, y = y0 + k * bh;
+    const xa = cx * (hx + out), xb = cx * (hx - lx), za = cz * (hz + out), zb = cz * (hz - lz);
+    kit.box(st[(k * 7 + (cx + 1) * 3 + (cz + 1)) % 3], Math.min(xa, xb), y + gap / 2, Math.min(za, zb), Math.max(xa, xb), y + bh - gap / 2, Math.max(za, zb), true);
+  }
+}
+
 // ---- boxes, collected by material and merged ----
 // A box's UVs from where its faces are (2 m a repeat, so a texture runs on across boxes of any size).
 function boxGeo(x0, y0, z0, x1, y1, z1, tile = 2) {
@@ -250,7 +305,7 @@ function holedSlab(kit, mat, x0, z0, x1, z1, y, t, holes) {
 // One building, in its own space (its middle on the ground at 0): returns { group, loot }.
 function building(b) {
   const M = materials(), kit = new Kit(), W = mm(b.w), D = mm(b.d), hx = W / 2, hz = D / 2, T = WALL;
-  const wall = wallMat(b.color), loot = [], openings = []; // (openings: the windows and doors, for the sun coming in: fx/shafts.js)
+  const wall = b.brick ? brickMat() : wallMat(b.color), loot = [], openings = []; // (openings: the windows and doors, for the sun coming in: fx/shafts.js)
   const top = b.h - PARAPET; // the roof's top (the parapet round it up to b.h)
   const levels = b.levels ?? [0], nf = levels.length;
   // The stairs: alternate between two columns along the stair wall, each flight running the other way, so each
@@ -337,6 +392,7 @@ function building(b) {
     kit.box(M.trim, -hx - o, b.h, -hz - o, hx + o, b.h + 0.12, -hz + T + o, true); kit.box(M.trim, -hx - o, b.h, hz - T - o, hx + o, b.h + 0.12, hz + o, true);
     kit.box(M.trim, -hx - o, b.h, -hz, -hx + T + o, b.h + 0.12, hz, true); kit.box(M.trim, hx - T - o, b.h, -hz, hx + o, b.h + 0.12, hz, true);
   }
+  if (b.brick && b.kind !== 'canopy') quoins(kit, hx, hz, 0.15, b.h);
   // Greenery and rainwater pipes (world/greenery.js).
   const plants = b.dress && b.kind !== 'canopy' ? dressBuilding(kit, M, b, { hx, hz, top, h: b.h, T, sx, windows: winByFace }) : null;
   // The garage's roller door, half up (its slats over the top of the bay).
