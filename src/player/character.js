@@ -36,6 +36,8 @@ import { meleeTimes, meleeCurve } from './melee.js';
 import { makeRig } from './rigExtras.js';
 import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from './action.js';
 import { runStyle, newRunStyleState } from './runStyle.js';
+import { GRIP, marksNow, reloadAt, limitWrist, pushOut, clearBody } from './gunGrip.js';
+import { breathe, recoilArm, setupHands, fingerLife, hitPart, partSprings, kickPart, hitLimbs } from './rigLife.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
 
@@ -142,10 +144,11 @@ const _flashP = new THREE.Vector3();
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _q4 = new THREE.Quaternion();
 const _t1 = new THREE.Vector3(), _t2 = new THREE.Vector3(), _t3 = new THREE.Vector3(), _t4 = new THREE.Vector3();
 const _lg = { axis: new THREE.Vector3(), k: new THREE.Vector3(), t: new THREE.Vector3(), w: new THREE.Vector3() };
-const TWIST_SHARE = 0.6; // how much of the hand's twist the forearm takes (a real forearm takes most of it)
+const TWIST_SHARE = 0.8; // how much of the hand's twist the forearm takes (a real forearm takes most of it)
+const TWIST_WRIST = 0.45; // the most twist (rad) left at the wrist itself: past it the forearm takes the rest
 // Joint limits for the arm IK: the arm never reaches out quite straight (a locked elbow snaps), and the
 // elbow never folds tighter than this (the forearm would go into the upper arm).
-const REACH = 0.985, ELBOW_MIN = 32 * DEG;
+const REACH = 0.96, ELBOW_MIN = 32 * DEG; // (an arm never locked quite straight: a locked arm reads as stretched)
 // Empty hands hanging at rest (_hangArms): how far the hand reaches (of the arm's length: a little bent at the
 // elbow), out from the shoulder (of the arm's length, plus `hips` of the hip joints' width) and forward.
 // Standing still with empty hands (_hangArms), and crouched still the same: the arms up in an L, a loose guard. Each upper arm down by the
@@ -988,12 +991,13 @@ export class Character {
     this.model.rotation.z = damp(this.model.rotation.z, this.leanTarget, 6, dt);
     this._rollBody();
 
-    // Breathing: chest rises and falls a little.
+    // Breathing (rigLife.js breathe): the whole chain from the belly to the chest rising and falling, the in-breath
+    // quicker than the out, the head kept level against it; deeper standing still and out of breath.
     this._breath += dt * this.breathRate * Math.PI * 2;
     if (!lite && !this.deadProne && !/^death/.test(this.currentName ?? '')) {
-      const b = Math.sin(this._breath) * (0.012 + 0.02 * Math.min(1, (this.breathRate - 0.28) * 2));
-      if (this.bones.Spine1) this.bones.Spine1.rotateX(-b * 0.5);
-      if (this.bones.Spine2) this.bones.Spine2.rotateX(-b);
+      const still = Math.hypot(this._mo.v.x, this._mo.v.z) < 0.3 ? 1 : 0;
+      this._breathStill = damp(this._breathStill ?? 0, still, 2, dt);
+      breathe(this.bones, this._breath, THREE.MathUtils.clamp((this.breathRate - 0.28) * 2, 0, 1), this._breathStill);
     }
 
     // The combat stance, the tactical walk, the lean into speed, the push-off and the skid (action.js): before the
@@ -1063,8 +1067,10 @@ export class Character {
     if (!lite) gunSway(this, this._act, dt, this.trigger ? 1 : 0); // (the gun lagging a turn, bouncing with the steps: before the left hand's grip)
     this._applyRecoil(dt);
     this._holdPistol(dt);
+    if (!lite && this._parts && hitLimbs(this._parts, this.bones, this.root, dt)) { this.model.updateMatrixWorld(true); this.rifle.updateMatrixWorld(true); }
     const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)) * (1 - (this._slimeW ?? 0)); // (an inspect or a draw: the left hand lets go; the slime gun's clips hold it themselves)
     if (ik > 0.01 && this.rifleHand === 'right') this._leftHandIK(ik);
+    if (!lite) this._reloadHand(dt, ik);
     if (!lite) this._gripHands(dt, ik);
     this._updateInject(dt);
     this._updateSway(dt);
@@ -1080,6 +1086,7 @@ export class Character {
     this._landTick(dt);
     this._updateLand();
     if (!lite) { this._landPose(w.yaw ?? 0); this._airCarry(); this._wallPose(dt, w.yaw ?? 0); }
+    if (!lite) this._fingerLife(dt, ik);
     if (!lite) this._spreadTwist();
     this._skyLate();
     if (this.rig && !lite) this.rig.update(dt, { breath: this._breath, pant: THREE.MathUtils.clamp((this.breathRate - 0.28) * 2, 0, 1), dead: /^death/.test(this.currentName ?? '') });
@@ -1582,6 +1589,23 @@ export class Character {
     this.model.updateMatrixWorld(true);
   }
   // Nothing in the hands (no gun, or it's away on the back): the arms are free for balance and to land on.
+  // The fingers of a hand holding nothing (rigLife.js fingerLife): a relaxed cascade, a little spread, rippling now
+  // and then; splayed open bracing on a wall or landing hard.
+  _fingerLife(dt, ik) {
+    if (Character.fingerLife === false) return;
+    if (!this._handRig()) return;
+    const busy = this._band || this.climbPose || this.rollPose || this._meleeNow || /^death/.test(this.currentName ?? '') ? 1 : 0;
+    const empty = this._handsFree(), gripR = this._grips?.Right?.w ?? 0;
+    const free = {
+      Left: busy ? 0 : empty ? 1 : this.rifleHand === 'right' ? 1 - Math.min(1, ik + (this._hold ?? 0)) : 0,
+      Right: busy ? 0 : empty ? 1 : 1 - gripR,
+    };
+    const wall = this._wsW ?? 0, lp = this._lp, land = lp ? (this._lpE ?? 0) * (lp.hard ? 1 : 0.5 * Math.min(1, lp.k ?? 0)) : 0, brace = Math.max(wall, land);
+    const gunHand = empty ? null : this.rifleHand === 'left' ? 'Left' : 'Right';
+    const splay = { Left: gunHand === 'Left' || (gunHand && ik > 0.5) ? 0 : brace, Right: gunHand === 'Right' ? 0 : brace };
+    this._fT = (this._fT ?? Math.random() * 10) + dt;
+    fingerLife(this._hands, free, splay, this._fT, dt);
+  }
   _handsFree() { return !this.armed || !!(this.rifleGone || this.holstered || this._rifleHidden); }
   // How far into the landing (LAND_POSE): 0 to 1 going down, held, back to 0 coming up.
   _landTick(dt) {
@@ -1915,8 +1939,14 @@ export class Character {
   // Hit (hitKick): the body gives the way the shot pushes it, on a quick spring (HIT_KICK): the chest pushed back
   // from a shot in front, forwards from behind, turned away at the side the shot came in, tipped away from it,
   // the head snapping a little more. Over the clip's own flinch.
-  hitKick(from, strength = 1) {
+  // at: where on the body it hit (a world point) or the part ('head', 'armL', ...): that part also reacts on its own
+  // (rigLife.js hitLimbs): the head snaps, an arm is thrown back, a leg gives at the knee.
+  hitKick(from, strength = 1, at = null) {
     if (!from) return;
+    if (at && !this.lite) {
+      const part = typeof at === 'string' ? at : (this.model.updateMatrixWorld(true), hitPart(this.bones, at));
+      if (part !== 'torso') kickPart(this._parts ??= partSprings(), part, _t3.set(this.root.position.x - from.x, 0, this.root.position.z - from.z), strength);
+    }
     const ry = this.root.rotation.y, dx = from.x - this.root.position.x, dz = from.z - this.root.position.z, d = Math.hypot(dx, dz);
     if (d < 1e-3) return;
     const f = (dx * Math.sin(ry) + dz * Math.cos(ry)) / d, l = (dx * Math.cos(ry) - dz * Math.sin(ry)) / d; // (ahead +, the 'left' vector +)
@@ -2062,8 +2092,10 @@ export class Character {
     const dp = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)) - Math.asin(THREE.MathUtils.clamp(f.y, -1, 1)), -0.5, 0.5) * wHead * 0.6;
     rotateWorld(this.bones.Neck, _q1.setFromAxisAngle(this._turnAxis(this.bones.Neck), dy * 0.4));
     rotateWorld(h, _q1.setFromAxisAngle(this._turnAxis(h), dy * 0.6));
+    // the nod shared too: the neck bends some of it, the head the rest (a look down isn't a broken neck)
     const axis = _v4.set(f.x, 0, f.z).normalize().cross(UP).normalize();
-    rotateWorld(h, _q1.setFromAxisAngle(axis, dp));
+    rotateWorld(this.bones.Neck, _q1.setFromAxisAngle(axis, dp * 0.35));
+    rotateWorld(h, _q1.setFromAxisAngle(axis, dp * 0.65));
   }
 
   // Kick the rifle back and up after a shot, springing back quickly.
@@ -2125,11 +2157,37 @@ export class Character {
   _applyRecoil(dt) {
     if (!this._rifleHome || this.rifleHand !== 'right') return;
     this.recoil *= Math.exp(-GUN_KICK.settle * dt);
-    const r = this.recoil * this.recoilScale, K = GUN_KICK;
-    const s = this.rifle.scale.x;
+    const r = this.recoil * this.recoilScale;
     const home = this._homeNow(), gp = this.gunPose;
+    // The kick taken up by the arm (rigLife.js recoilArm): the gun placed first without it (where it would sit),
+    // then with it; the hand then goes most of the way with the gun, the elbow giving, so the grip holds.
+    const armKick = r > 0.003 && !this.lite && Character.rigRecoil !== false && this.rifle.parent === this.bones.RightHand;
+    if (armKick) { this._placeGun(home, gp, 0, 0); (this.rifle.userData._homeW ??= new THREE.Matrix4()).copy(this.rifle.matrixWorld); }
+    this._placeGun(home, gp, r, this.vibrate ?? 0);
+    if (armKick) recoilArm(this.bones, this.rifle, r, (A, B, C, t, pole, w) => this._armIK(A, B, C, t, pole, w));
+    if (!this.lite && Character.gunClear !== false && this.rifle.parent === this.bones.RightHand) this._clearGun();
+  }
+  // The gun kept out of the right palm and out of the chest (gunGrip.js pushOut, clearBody): slid in the hand.
+  _clearGun() {
+    const B = this.bones, rifle = this.rifle, H = this._handRig()?.Right;
+    const wp = rifle.getWorldPosition(new THREE.Vector3());
+    let moved = false;
+    if (H) {
+      const hq = B.RightHand.getWorldQuaternion(_q4), n = _b4.copy(H.palmN).applyQuaternion(hq).normalize();
+      const push = Math.min(0.03 * this._bodyK(), pushOut(rifle, B.RightHand.localToWorld(_v5.copy(H.palmAt)), n, this._bodyK()));
+      if (push > 1e-4) { wp.addScaledVector(n, push); moved = true; }
+    }
+    if (B.Spine2 && B.LeftArm && B.RightArm) {
+      const r = B.LeftArm.getWorldPosition(_v4).distanceTo(B.RightArm.getWorldPosition(_v5)) * GRIP.chest;
+      const c = B.Spine2.getWorldPosition(new THREE.Vector3());
+      const d = clearBody(rifle, c, r);
+      if (d > 1e-4) { wp.addScaledVector(_b4.set(0, 0, 1).transformDirection(rifle.matrixWorld), d); moved = true; }
+    }
+    if (moved) { rifle.position.copy(rifle.parent.worldToLocal(wp)); rifle.updateMatrixWorld(true); }
+  }
+  _placeGun(home, gp, r, vib) {
+    const K = GUN_KICK, s = this.rifle.scale.x;
     _v1.set(0, K.up * r, -K.back * r);
-    const vib = this.vibrate ?? 0;
     if (vib > 0) { const t = performance.now() * 0.001; _v1.x += Math.sin(t * 97) * K.buzz * vib; _v1.y += Math.sin(t * 131 + 1) * K.buzz * vib; _v1.z += Math.sin(t * 83 + 2) * K.buzz * 0.6 * vib; }
     if (gp) _v1.add(gp.pos);
     const mp = this._meleePush ?? 0; // (a rifle-butt strike: thrust out, the stock leading: _meleePose)
@@ -2145,48 +2203,98 @@ export class Character {
 
   // Two-bone IK: put the left palm on the rifle's front grip.
   _leftHandIK(weight, hold = this._leftGrip) {
-    const { LeftArm: A, LeftForeArm: B, LeftHand: C } = this.bones;
-    if (!A || !B || !C || !hold) return;
-    // Where the hand should be, and how it should be turned (fixed relative to the rifle).
-    const rq = this.rifle.getWorldQuaternion(new THREE.Quaternion());
-    const wantQ = rq.multiply(hold.rel);
-    const grip = this.rifle.localToWorld(_v1.copy(hold.point));
-    const palm = _v2.copy(hold.palm).applyQuaternion(wantQ);
-    const curC = C.getWorldPosition(new THREE.Vector3());
-    grip.sub(palm);
+    const C = this.bones.LeftHand;
+    if (!C || !hold) return;
+    const { wrist, q } = this._leftOnGun(hold, this.rifle.localToWorld(_v1.copy(hold.point)));
+    this._leftArmTo(wrist, q, weight, hold);
+  }
+  // Where the wrist goes, and the hand's turn, for the palm at a point on the gun (world).
+  _leftOnGun(hold, at) {
+    const wantQ = this.rifle.getWorldQuaternion(new THREE.Quaternion()).multiply(hold.rel);
+    const wrist = at.clone().sub(_v2.copy(hold.palm).applyQuaternion(wantQ));
     const gL = this._grips?.Left;
-    if (gL?.sol?.seat && gL.gun === this.rifle) grip.sub(_gs.copy(gL.sol.seat).applyQuaternion(wantQ).multiplyScalar(C.getWorldScale(_gs2).x)); // (seated: handGrip.js)
-    const target = grip.lerp(curC, 1 - weight);
-
-    const a = A.getWorldPosition(new THREE.Vector3());
-    const bp = B.getWorldPosition(new THREE.Vector3());
-    const c = curC;
-    const lab = a.distanceTo(bp), lcb = bp.distanceTo(c);
-    // Never quite straight, never folded tighter than ELBOW_MIN (law of cosines for the shortest reach).
-    const minReach = Math.sqrt(lab * lab + lcb * lcb - 2 * lab * lcb * Math.cos(ELBOW_MIN));
-    const lat = THREE.MathUtils.clamp(a.distanceTo(target), minReach, (lab + lcb) * REACH);
-    const ac = _v3.subVectors(c, a).normalize();
-    const ab = _v4.subVectors(bp, a).normalize();
-    const ba = new THREE.Vector3().subVectors(a, bp).normalize();
-    const bc = new THREE.Vector3().subVectors(c, bp).normalize();
-    const acab0 = Math.acos(THREE.MathUtils.clamp(ac.dot(ab), -1, 1));
-    const babc0 = Math.acos(THREE.MathUtils.clamp(ba.dot(bc), -1, 1));
-    const acab1 = Math.acos(THREE.MathUtils.clamp((lcb * lcb - lab * lab - lat * lat) / (-2 * lab * lat), -1, 1));
-    const babc1 = Math.acos(THREE.MathUtils.clamp((lat * lat - lab * lab - lcb * lcb) / (-2 * lab * lcb), -1, 1));
-    const axis0 = new THREE.Vector3().crossVectors(ac, ab);
-    if (axis0.lengthSq() < 1e-8) return;
-    axis0.normalize();
+    if (gL?.sol?.seat && gL.gun === this.rifle) wrist.sub(_gs.copy(gL.sol.seat).applyQuaternion(wantQ).multiplyScalar(this.bones.LeftHand.getWorldScale(_gs2).x)); // (seated: handGrip.js)
+    return { wrist, q: wantQ };
+  }
+  // The left arm to a wrist target, the hand turned to q (by w), done as a body does it (gunGrip.js):
+  //  - the elbow out and down (a fixed pole, so it never flips round through an aim or a kick);
+  //  - never locked straight: past GRIP.reach of the arm the shoulder (clavicle) comes forward instead;
+  //  - the wrist within a wrist's bend and twist (past it the hand is turned back and the arm moved to keep the
+  //    palm where it was);
+  //  - the palm not inside the gun (moved out along its normal).
+  _leftArmTo(target, q, w, hold = this._leftGrip) {
+    const B = this.bones, A = B.LeftArm, F = B.LeftForeArm, C = B.LeftHand, S = B.LeftShoulder;
+    if (!A || !F || !C) return;
     const handQ = C.getWorldQuaternion(new THREE.Quaternion());
-    rotateWorld(A, _q1.setFromAxisAngle(axis0, acab1 - acab0));
-    rotateWorld(B, _q1.setFromAxisAngle(axis0, babc1 - babc0));
-    // Swing the whole arm so the wrist lands on the target.
-    A.getWorldPosition(a);
-    C.getWorldPosition(c);
-    const from = _v3.subVectors(c, a).normalize();
-    const to = _v4.subVectors(target, a).normalize();
-    rotateWorld(A, _q1.setFromUnitVectors(from, to));
-    // Hand: turned to grip the rifle (blended with the animation's own turn).
-    setWorldQuat(C, handQ.slerp(wantQ, weight));
+    const tgt = target.clone().lerp(C.getWorldPosition(_v3), 1 - w);
+    const sp = B.Spine2;
+    sp.updateMatrixWorld(true);
+    const left = _b1.set(1, 0, 0).transformDirection(sp.matrixWorld), up = _b2.set(0, 1, 0).transformDirection(sp.matrixWorld);
+    const pole = _b3.copy(left).multiplyScalar(GRIP.pole.out).addScaledVector(up, -GRIP.pole.down).normalize();
+    const a = A.getWorldPosition(new THREE.Vector3()), L = a.distanceTo(F.getWorldPosition(_v4)) + F.getWorldPosition(_v4).distanceTo(C.getWorldPosition(_v5));
+    const far = a.distanceTo(tgt) - L * GRIP.reach;
+    if (S && far > 0) {
+      const s0 = S.getWorldPosition(_v4), clav = s0.distanceTo(a);
+      const ax = _v5.subVectors(a, s0).cross(_b4.subVectors(tgt, s0));
+      if (ax.lengthSq() > 1e-10 && clav > 1e-4) rotateWorld(S, _q1.setFromAxisAngle(ax.normalize(), Math.min(GRIP.shoulder, far / clav) * w));
+    }
+    const place = (wq) => {
+      this._armIK(A, F, C, tgt, pole, 1, GRIP.reach);
+      setWorldQuat(C, wq);
+    };
+    const wantQ = handQ.clone().slerp(q, w);
+    place(wantQ);
+    // the wrist within its reach: turned back, and the wrist moved so the palm stays where it was
+    const tw = this._twist.find((t) => t.h === C);
+    if (tw && limitWrist(C, tw.rest, tw.axis)) {
+      C.updateMatrixWorld(true);
+      const nq = C.getWorldQuaternion(new THREE.Quaternion()), palm = hold?.palm;
+      if (palm) tgt.add(_v4.copy(palm).applyQuaternion(wantQ)).sub(_v5.copy(palm).applyQuaternion(nq));
+      place(nq);
+    }
+    // out of the gun
+    const H = this._handRig()?.Left;
+    if (H && this.rifle?.visible) {
+      C.updateMatrixWorld(true);
+      const cq = C.getWorldQuaternion(_q4), k = C.getWorldScale(_v4).x / (this._handScale0 ??= C.getWorldScale(new THREE.Vector3()).x || 1);
+      const palmW = C.localToWorld(_v5.copy(H.palmAt)), n = _b4.copy(H.palmN).applyQuaternion(cq).normalize();
+      const push = Math.min(0.04 * k, pushOut(this.rifle, palmW, n, this._bodyK()));
+      if (push > 1e-4) { tgt.addScaledVector(n, -push); place(cq.clone()); }
+    }
+  }
+  _bodyK() { return this._bodyK0 ??= (() => { const L = this._legs[0]; if (!L) return 1; this.model.updateMatrixWorld(true); return L.up.getWorldPosition(new THREE.Vector3()).distanceTo(L.foot.getWorldPosition(new THREE.Vector3())) / 0.9; })(); }
+  // The finger rig (rigLife.js setupHands), made the first time it's needed.
+  _handRig() {
+    if (this._hands === undefined) {
+      let sk = null;
+      this.model.traverse((o) => { if (!sk && o.isSkinnedMesh && o.skeleton.bones.includes(this.bones.RightHand)) sk = o.skeleton; });
+      this._hands = sk ? setupHands(this.bones, fingerChains, (js) => restTurns(sk, js)) : null;
+    }
+    return this._hands;
+  }
+  // Reloading (the gun's own reload: gunAnim.js gunPose.reload): the left hand follows the reload's path on the
+  // gun (gunGrip.js reloadKeys): the magazine well, the belt pouch, back to the well, the charging handle, the grip.
+  _reloadHand(dt, ik) {
+    const R = this.gunPose?.reload, on = !!R && this.rifleHand === 'right' && !this._hol && !this.lite;
+    this._rlW = damp(this._rlW ?? 0, on ? 1 : 0, on ? 14 : 5, dt);
+    if (on) this._rlLast = { ...reloadAt(R.keys, R.p), kind: R.kind };
+    else if (this._rlLast) this._rlLast = { a: 'grip', b: 'grip', k: 1, kind: this._rlLast.kind }; // (stopped part way: back onto the grip)
+    const w = this._rlW * (1 - ik), hold = this._leftGrip;
+    if (w < 0.01 || !hold || !this._rlLast) return;
+    const at = this._rlLast, B = this.bones, M = marksNow(this.rifle, at.kind, this._rlMarks ??= {});
+    const clipQ = B.LeftHand.getWorldQuaternion(new THREE.Quaternion());
+    const where = (t) => {
+      if (t === 'pouch') { // (on the belt: in front of the left hip)
+        const hp = B.Hips.getWorldPosition(new THREE.Vector3()), ry = this.root.rotation.y, k = this._bodyK();
+        const wr = hp.addScaledVector(_v4.set(Math.cos(ry), 0, -Math.sin(ry)), 0.15 * k).addScaledVector(_v5.set(Math.sin(ry), 0, Math.cos(ry)), 0.1 * k);
+        return { wrist: wr, q: clipQ };
+      }
+      const pt = t === 'grip' ? hold.point : t === 'well' ? M.well : M.charge;
+      return this._leftOnGun(hold, this.rifle.localToWorld(pt.clone()));
+    };
+    const a = where(at.a), b = at.a === at.b ? a : where(at.b);
+    this._leftArmTo(a.wrist.lerp(b.wrist, at.k), a.q.clone().slerp(b.q, at.k), w, hold);
+    this.model.updateMatrixWorld(true);
   }
 
   // The pistol in both hands: the right arm (IK) pushes the hand out in front of the face, keeping the
@@ -2224,8 +2332,12 @@ export class Character {
     if (ik > 0.01 && this.rifleHand === 'right') {
       const g = this._gripOf('Left');
       if (g && calm && ik > 0.98) this._gripFind(g, 'Left');
-      if (g?.sol && g.gun === this.rifle) this._gripApply(g, ik, 1, 0);
-      else this._curlLeft(ik);
+      if (g?.sol && g.gun === this.rifle) {
+        this._gripApply(g, ik, 1, 0);
+        // a pistol in both hands: the left thumb laid forward along the frame, under the right one (not wrapped
+        // round into the slide)
+        if (this.rifle.userData.gun === 'pistol') { for (const c of g.chains) if (c.f === 'Thumb') for (const j of c.js) j.quaternion.slerp(g.rest.get(j), 0.7 * ik); g.hand.updateMatrixWorld(true); }
+      } else this._curlLeft(ik);
     }
     const g = this._gripOf('Right');
     if (!g) return;
@@ -3574,7 +3686,10 @@ export class Character {
       const p = d.x * a.x + d.y * a.y + d.z * a.z;
       if (Math.hypot(p, d.w) < 1e-4) continue;
       const half = Math.atan2(p, d.w); // half the twist angle
-      _q3.setFromAxisAngle(t.axis, half * TWIST_SHARE * 2);
+      const total = half * 2;
+      let fore = total * TWIST_SHARE;
+      if (Math.abs(total - fore) > TWIST_WRIST) fore = total - Math.sign(total) * TWIST_WRIST;
+      _q3.setFromAxisAngle(t.axis, fore);
       t.f.quaternion.multiply(_q3);
       t.h.quaternion.premultiply(_q3.invert());
     }

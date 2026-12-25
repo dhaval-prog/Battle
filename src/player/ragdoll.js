@@ -25,7 +25,10 @@ export const RAGDOLL = {
   rBig: 0.11, // the hips, chest and head
   spine: [0.88, 1.03], // hips to chest: how much shorter/longer than standing
   neck: [0.85, 1.02], // chest to the head's top
-  fold: 0.32, // a knee or an elbow folds until its ends are this share of the limb's length apart
+  fold: 0.32, // a knee folds until its ends are this share of the leg's length apart
+  foldArm: 0.2, // an elbow folds further (the hand to the shoulder)
+  side: [0.86, 1.05], // a shoulder to the hip below it: how far the spine bends sideways
+  twist: [0.9, 1.06], // a shoulder to the other hip: how far the spine twists
   sleep: { still: 0.003, after: 0.6 }, // m a step, s: asleep
   most: 4, // ragdolls awake at once (the oldest falls asleep first)
   life: 12, // s: asleep anyway
@@ -115,8 +118,13 @@ export class Ragdoll {
     range('chest', 'head', ...RAGDOLL.neck);
     range('lSh', 'head', 0.8, 1.15); range('rSh', 'head', 0.8, 1.15); // (the head's roll)
     // a limb folds only so far and opens only to straight
-    const limb = (a, m, e) => { const L = d(a, m) + d(m, e); this.c.push([I[a], I[e], L * RAGDOLL.fold, L * 0.999]); };
-    limb('lSh', 'lEl', 'lHa'); limb('rSh', 'rEl', 'rHa'); limb('lHp', 'lKn', 'lAn'); limb('rHp', 'rKn', 'rAn');
+    const limb = (a, m, e, f) => { const L = d(a, m) + d(m, e); this.c.push([I[a], I[e], L * f, L * 0.999]); };
+    limb('lSh', 'lEl', 'lHa', RAGDOLL.foldArm); limb('rSh', 'rEl', 'rHa', RAGDOLL.foldArm); limb('lHp', 'lKn', 'lAn', RAGDOLL.fold); limb('rHp', 'rKn', 'rAn', RAGDOLL.fold);
+    // the spine's own limits: bending sideways (a shoulder to the hip under it) and twisting (to the other hip)
+    range('lSh', 'lHp', ...RAGDOLL.side); range('rSh', 'rHp', ...RAGDOLL.side);
+    range('lSh', 'rHp', ...RAGDOLL.twist); range('rSh', 'lHp', ...RAGDOLL.twist);
+    // an elbow bends only one way: the way it was bent at the moment of death (its bend's side kept, _elbows)
+    this.elbow = [[I.lSh, I.lEl, I.lHa], [I.rSh, I.rEl, I.rHa]].map(([s, e, h]) => ({ s, e, h, n: this._bendSide(s, e, h) }));
     // the legs not through the body, the arms not through the chest
     const apart = (a, b, m) => this.c.push([I[a], I[b], m * k, Infinity]);
     apart('lKn', 'chest', 0.3); apart('rKn', 'chest', 0.3); apart('lKn', 'rKn', 0.08); apart('lAn', 'rAn', 0.08);
@@ -179,6 +187,7 @@ export class Ragdoll {
         pa.x += dx * f; pa.y += dy * f; pa.z += dz * f; pb.x -= dx * f; pb.y -= dy * f; pb.z -= dz * f;
       }
       this._knees();
+      this._elbows();
       this._floor();
     }
     this._floor(true);
@@ -196,6 +205,33 @@ export class Ragdoll {
     for (const [h, kn, an] of [[I.lHp, I.lKn, I.lAn], [I.rHp, I.rKn, I.rAn]]) {
       const mid = _d.addVectors(p[h], p[an]).multiplyScalar(0.5), off = _a.subVectors(p[kn], mid).dot(fwd);
       if (off < 0.01 * this.k) { const f = 0.01 * this.k - off; p[kn].addScaledVector(fwd, f * 0.67); p[h].addScaledVector(fwd, -f * 0.165); p[an].addScaledVector(fwd, -f * 0.165); }
+    }
+  }
+
+  // An elbow's bend, in the chest's own frame (left, up, forward): which side of the shoulder-to-wrist line the
+  // elbow sits on (null if the arm is straight: either way then).
+  _chestFrame() {
+    const p = this.p, l = _a.subVectors(p[I.lSh], p[I.rSh]).normalize(), u = _b.subVectors(p[I.neck], p[I.hips]);
+    u.addScaledVector(l, -u.dot(l)).normalize();
+    return [l.clone(), u.clone(), _c.crossVectors(l, u).clone()];
+  }
+  _bendSide(s, e, h) {
+    const p = this.p, mid = _d.addVectors(p[s], p[h]).multiplyScalar(0.5), off = new THREE.Vector3().subVectors(p[e], mid);
+    if (off.length() < 0.02 * this.k) return null;
+    const [l, u, f] = this._chestFrame();
+    off.normalize();
+    return new THREE.Vector3(off.dot(l), off.dot(u), off.dot(f));
+  }
+  // Kept on that side: an elbow pushed through to the other (bending backwards) is put back on the line.
+  _elbows() {
+    const p = this.p;
+    let F = null;
+    for (const E of this.elbow) {
+      if (!E.n) continue;
+      F ??= this._chestFrame();
+      const n = _d.set(0, 0, 0).addScaledVector(F[0], E.n.x).addScaledVector(F[1], E.n.y).addScaledVector(F[2], E.n.z);
+      const mid = _a.addVectors(p[E.s], p[E.h]).multiplyScalar(0.5), off = _b.subVectors(p[E.e], mid).dot(n);
+      if (off < 0) { p[E.e].addScaledVector(n, -off * 0.67); p[E.s].addScaledVector(n, off * 0.165); p[E.h].addScaledVector(n, off * 0.165); }
     }
   }
 
