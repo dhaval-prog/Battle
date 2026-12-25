@@ -76,7 +76,11 @@ export const CONTAINERS = [
 export const OPEN_CONTAINERS = 6;
 // The pad: concrete under the buildings, its south band and its east strip left to the forest (plan mm).
 export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 546], [0, 546]];
-const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 1.4, LANDING = 1.2;
+// FLIGHT_W: each flight's width (and so the hatch over it, m); LANDING: the floor at its foot and its top, to turn on.
+const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 2.2, LANDING = 1.8;
+// The rail round each stair opening: open (posts at most `post` m apart, a handrail `h` m up and a middle rail), not
+// a solid wall: seen through and shot through; the body can't go over it (an invisible grille as tall: SEE_HIDDEN).
+const STAIR_RAIL = { h: 0.9, post: 1.1, postW: 0.06, rail: 0.05, mid: 0.45 };
 
 // Where the forest must not grow: each building, the courtyard, the tank, the bridge and the deck with its
 // stairs, grown by 2 m ([x0, z0, x1, z1] game m; the bridge as a strip [ax, az, bx, bz, half width]).
@@ -118,6 +122,7 @@ let rnd = 1;
 const R = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
 let MATS = null;
 const HIDDEN = new THREE.MeshBasicMaterial({ visible: false }); // (what collides but isn't drawn)
+const SEE_HIDDEN = new THREE.MeshBasicMaterial({ visible: false }); // (the same, but bullets and the view go through: a grille)
 function materials() {
   if (MATS) return MATS;
   rnd = 11;
@@ -197,9 +202,21 @@ class Kit {
       const m = new THREE.Mesh(merged, mat);
       m.name = name; m.castShadow = m.receiveShadow = true;
       if (ghost) m.userData.ghost = true;
+      if (mat === SEE_HIDDEN) m.userData.see = true;
       group.add(m);
     }
   }
+}
+
+// An open rail (STAIR_RAIL) along `axis` ('z': at x = c from a0 to a1; 'x': at z = c), standing on y: posts, a
+// handrail and a middle rail, seen only; an invisible grille as tall for the body (shots and the view go through).
+function stairRail(kit, M, axis, c, a0, a1, y) {
+  const R = STAIR_RAIL, t = 0.05, put = (mat, u0, u1, y0, y1, w, ghost) => (axis === 'z' ? kit.box(mat, c - w, y0, u0, c + w, y1, u1, ghost) : kit.box(mat, u0, y0, c - w, u1, y1, c + w, ghost));
+  put(SEE_HIDDEN, a0, a1, y, y + R.h, t, false);
+  const n = Math.max(1, Math.ceil((a1 - a0) / R.post));
+  for (let i = 0; i <= n; i++) { const u = a0 + (a1 - a0) * i / n; put(M.rail, u - R.postW / 2, u + R.postW / 2, y, y + R.h, R.postW / 2, true); }
+  put(M.rail, a0, a1, y + R.h - R.rail, y + R.h, R.rail / 2 + 0.01, true);
+  put(M.rail, a0, a1, y + R.mid - R.rail / 2, y + R.mid + R.rail / 2, R.rail / 2, true);
 }
 
 // A wall from (u0..u1) along its face, (y0..y1) up, with rectangular holes [u0, u1, v0, v1]: the solid parts as
@@ -265,14 +282,13 @@ function building(b) {
       holedSlab(kit, M.roof, -hx + T, -hz + T, xr, hz - T, top, 0.4, roofHoles.filter((h) => h[0] < xr));
       holedSlab(kit, wallMat(0x8d9294, true), xr, -hz + T, hx - T, hz - T, top, 0.4, roofHoles.filter((h) => h[0] >= xr));
     } else holedSlab(kit, M.roof, -hx + T, -hz + T, hx - T, hz - T, top, 0.4, roofHoles);
-    // A rail round each opening (1 m, solid): along its open long sides and across the end the flight doesn't
+    // An open rail round each opening (STAIR_RAIL): along its open long sides and across the end the flight doesn't
     // come up at (the wall side of the column by the wall has the wall).
     for (const { hole: [x0, z0, x1, z1], col, arrive, y } of flights) {
-      const wallSide = sx < 0 ? x0 : x1, inner = sx < 0 ? x1 : x0, rh = 1.0, t2 = 0.06;
-      kit.box(M.rail, inner - t2, y, z0, inner + t2, y + rh, z1);
-      if (col === 1) kit.box(M.rail, wallSide - t2, y, z0, wallSide + t2, y + rh, z1);
-      const ze = arrive ? z0 : z1; // (the far end from where it arrives)
-      kit.box(M.rail, x0, y, ze - t2, x1, y + rh, ze + t2);
+      const wallSide = sx < 0 ? x0 : x1, inner = sx < 0 ? x1 : x0, ze = arrive ? z0 : z1; // (ze: the far end from where it arrives)
+      stairRail(kit, M, 'z', inner, z0, z1, y);
+      if (col === 1) stairRail(kit, M, 'z', wallSide, z0, z1, y);
+      stairRail(kit, M, 'x', ze, x0, x1, y);
     }
   }
   // The walls, floor by floor: windows on every floor (1.4 m square, 1 m off the floor, about every 3.5 m),
@@ -422,7 +438,7 @@ export function buildTown({ scene, solids }) {
       wall(Math.min(x, x - sx * t), Math.min(z, z - sz * C.arm[1]), Math.max(x, x - sx * t), Math.max(z, z - sz * C.arm[1]));
     }
     k.build(g, 'town_courtyard'); root.add(g);
-    g.children.forEach((o) => { if (o.isMesh && o.material === HIDDEN) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
+    g.children.forEach((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
     boxes.push(new THREE.Box3(new THREE.Vector3(cx - hx, 0, cz - hz), new THREE.Vector3(cx + hx, C.h, cz + hz)));
     loot.push([cx, cz, 0.06, 0]);
   }
@@ -482,6 +498,6 @@ export function buildTown({ scene, solids }) {
     if (open) opened++;
     boxes.push((open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
   }
-  root.traverse((o) => { if (o.isMesh && o.material === HIDDEN) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
+  root.traverse((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
   return { root, boxes, loot, stairs, houses, panels, openings, keepOut: keepOut() };
 }
