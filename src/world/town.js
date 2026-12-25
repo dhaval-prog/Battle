@@ -79,7 +79,7 @@ export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 546], [0, 54
 // FLIGHT_W: each flight's width (and so the hatch over it, m); LANDING: the floor at its foot and its top, to turn on.
 // STEP_TREAD: each step's depth at most (m; less where the building's too short for it): the flight (and its hatch)
 // as long as that makes it, a gentler climb (0.34 before: a shorter, steeper flight).
-const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 2.2, LANDING = 1.8, STEP_TREAD = 0.45;
+const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 2.2, LANDING = 1.8, STEP_TREAD = 0.6;
 // The rail round each stair opening: open (posts at most `post` m apart, a handrail `h` m up and a middle rail), not
 // a solid wall: seen through and shot through; the body can't go over it (an invisible grille as tall: SEE_HIDDEN).
 const STAIR_RAIL = { h: 0.9, post: 1.1, postW: 0.06, rail: 0.05, mid: 0.45 };
