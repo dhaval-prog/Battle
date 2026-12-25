@@ -66,9 +66,9 @@ export function leafTexture() {
 // rim: the sunlit edge; map: the leaf picture (null: vertex colours only); flowers: some grass tufts
 // show their flower heads (per-instance attribute iFlower); nearFade: metres from the camera inside which
 // the plant dissolves (so a branch between the camera and the player doesn't fill the screen).
-export function foliageMaterial({ wind = 0.05, wrap = 0.55, rim = 0.3, map = leafTexture(), alphaTest = 0.5, side = THREE.DoubleSide, flowers = false, nearFade = 0 } = {}) {
+export function foliageMaterial({ wind = 0.05, wrap = 0.55, rim = 0.3, map = leafTexture(), alphaTest = 0.5, side = THREE.DoubleSide, flowers = false, nearFade = 0, trans = 0, flutter = 0 } = {}) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, map, alphaTest: map ? alphaTest : 0, side, roughness: 0.9, metalness: 0 });
-  return foliagePatch(m, { wind, wrap, rim, flowers, nearFade, key: !!map });
+  return foliagePatch(m, { wind, wrap, rim, flowers, nearFade, trans, flutter, key: !!map });
 }
 
 // Gives any standard material (a model's own) the foliage look: wind, wrap light, tinted shade, rim,
@@ -80,7 +80,9 @@ export function foliageMaterial({ wind = 0.05, wrap = 0.55, rim = 0.3, map = lea
 // green parts are thinned out in clumps (the lower branches first), down to a bare, dry tree at 0.
 // nearDark: trees close to the camera are this much darker and deeper (0..1), fading out by 45 m, so the
 // near ones stand out clear and dark against the hazy ones behind.
-export function foliagePatch(m, { wind = 0.05, wrap = 0.55, rim = 0.3, flowers = false, nearFade = 0, tips = 0, thin = false, nearDark = 0, key = m.uuid } = {}) {
+// trans: light through the leaves when the sun is behind them (0..1, how much). flutter: each leaf trembling on its own
+// (m: how far), and each part of the plant on its own beat (not the whole mesh as one).
+export function foliagePatch(m, { wind = 0.05, wrap = 0.55, rim = 0.3, flowers = false, nearFade = 0, tips = 0, thin = false, nearDark = 0, trans = 0, flutter = 0, key = m.uuid } = {}) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.fTime = foliageTime;
     sh.uniforms.fWind = { value: wind };
@@ -107,10 +109,11 @@ ${thin ? 'vFLeaf = iLeaf;' : ''}
   #endif
   fBase = (modelMatrix * vec4(fBase, 1.0)).xyz;
   // Each plant on its own beat, and gusts rolling across the map.
-  float ph = fTime * 1.6 + dot(fBase.xz, vec2(0.23, 0.17));
+  float ph = fTime * 1.6 + dot(fBase.xz, vec2(0.23, 0.17))${flutter ? ' + dot(position.xz, vec2(2.3, 1.9))' : ''};
   float gust = 0.5 + 0.5 * sin(fTime * 0.5 - fBase.x * 0.06 - fBase.z * 0.035);
   vec3 w = vec3(sin(ph) * 0.75 + sin(ph * 2.7 + 1.3) * 0.25, 0.0, sin(ph * 0.8 + 0.7) * 0.45) * (fWind * sway * (0.35 + 0.65 * gust));
   transformed += transpose(fRot) * w / max(dot(fRot[0], fRot[0]), 1e-6); // world metres into the plant's own space
+  ${flutter ? `transformed += normal * sin(fTime * 9.0 + dot(position, vec3(41.0, 37.0, 29.0))) * ${flutter.toFixed(4)} * (0.3 + sway) * (0.5 + 0.5 * gust);` : ''}
   ${flowers ? 'if (flower > 0.5 && iFlower < 0.5) transformed = vec3(0.0); // no flower on this tuft' : ''}
 }`);
     sh.fragmentShader = sh.fragmentShader
@@ -141,6 +144,9 @@ diffuseColor.rgb = fDry(diffuseColor.rgb, vFLeaf);` : '#include <map_fragment>')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= vec3(0.8, 0.97, 1.2);')
       // A warm rim where the plant's edge turns away from the eye.
       .replace('#include <opaque_fragment>', `outgoingLight += diffuseColor.rgb * vec3(1.0, 0.93, 0.55) * fRim * pow(1.0 - saturate(abs(dot(normal, geometryViewDir))), 3.0);
+${trans ? `#if NUM_DIR_LIGHTS > 0
+outgoingLight += diffuseColor.rgb * vec3(1.05, 1.1, 0.6) * directionalLights[0].color * ${trans.toFixed(2)} * pow(saturate(dot(-geometryViewDir, directionalLights[0].direction)), 3.0) * (0.35 + 0.65 * saturate(-dot(normal, directionalLights[0].direction)));
+#endif` : ''}
 ${nearDark ? `{
   // Near trees: clear, darker and a little deeper in colour; far ones are left to the haze.
   float fN = 1.0 - smoothstep(6.0, 45.0, length(vViewPosition));
@@ -149,7 +155,7 @@ ${nearDark ? `{
 }` : ''}
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => `foliage-${wrap}-${flowers}-${key}-${nearFade}-${tips}-${thin}-${nearDark}`;
+  m.customProgramCacheKey = () => `foliage-${wrap}-${flowers}-${key}-${nearFade}-${tips}-${thin}-${nearDark}-${trans}-${flutter}`;
   return m;
 }
 
