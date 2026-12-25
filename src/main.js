@@ -173,7 +173,7 @@ let BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
 // Cyborg Boy, Crimson Cruzeiro and Sentinel it cut their shins at the knee and hung a mirrored one in the
 // wrong place. They keep their own arms and legs.)
 // (REAL: bodies shown as they came, the model's own materials with no cartoon outline: Vera, at the owner's wish)
-const REAL = new Set(['vera', 'clerk']);
+const REAL = new Set(['vera', 'clerk', 'chacha', 'chachi', 'lady']);
 const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: REAL.has(b) ? 'real' : 'outline', outfit, limbs: b === 'cyborg' });
 // Your look as you made it, less anything not unlocked yet (stars: awardStars).
 const myLook = () => allowLook(settings.look, settings.stars | 0);
