@@ -17,6 +17,7 @@ import { MIRRORED } from './player/coverAnim.js';
 import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { buildTown } from './world/town.js';
+import { updateGreenery } from './world/greenery.js';
 import { createForestBreak } from './world/forestBreak.js';
 import { townBreakables, townKinds } from './world/townBreak.js';
 import { findWallHole, cutMeshes, restoreMeshes } from './world/wallHole.js';
@@ -1319,6 +1320,7 @@ function loadWorld() {
       roomFurniture.push(...town.boxes);
       for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures(), ...stoneStairTextures(), ...insideTextures()]) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
+      scene.add(town.greenery); // (the planters' bushes and the ivy: world/greenery.js, keeping their own foliage look)
     }
     // The sun coming in through the windows and doors on the town's sunny sides, with dust in it (fx/shafts.js; not on Very Low).
     if (!VLOW) shafts = buildShafts(scene, town.openings, { dust: FULL });
@@ -5826,6 +5828,7 @@ function tick(dt, render = true) {
     footprints.update(dt);
     gearDrops?.spin(dt, camera); // (the guns on the ground turning and glowing)
     decor?.update(dt, camera, renderer);
+    updateGreenery(dt); // (the town's ivy and planter bushes in the wind)
     if (scenery) { camera.updateMatrixWorld(); scenery.update(camera); } // (before it's drawn: which copies, near or far)
     if (roomForest) {
       roomForest.update(dt);

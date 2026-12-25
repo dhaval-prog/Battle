@@ -17,6 +17,8 @@
 // east, +z to the south, the room's front): TOWN below. buildTown({ scene, solids }) -> { root, boxes (Box3s on
 // the floor, for roomFree), loot ([x, z, y, yaw] spots inside), keepOut (for the forest) }.
 import * as THREE from 'three';
+import { dressBuilding } from './greenery.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildContainer, buildOpenContainer, CONTAINER } from './container.js';
 import { houseInside } from './houseInside.js';
@@ -37,12 +39,13 @@ const H = TERRACE + 1.0;
 // (m above the ground: just the ground floor), its colour, the doors on the ground floor (side: n s e w, where along it from the
 // building's middle, m) and which inside wall the stairs run along. `house`: a house model stands there instead,
 // fitted to the footprint, its door where the first door was (world/houses.js; the plain building if it doesn't load).
+// `brick`: warm red-orange brick walls with stone blocks up the corners (brickMat, quoins). `dress`: planters with bushes, ivy over the parapet, gutters and downpipes (world/greenery.js).
 export const BUILDINGS = [
   { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: H, levels: [0], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5] },
   { name: 'Gas station', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, kind: 'canopy', color: 0xe2c880, house: 'fuelstop', grow: 1.3 },
   { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, house: 'subwayhouse2', doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e' },
   { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: H, levels: [0], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2] },
-  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w' },
+  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w', dress: true, brick: true },
   { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, house: 'stonehouse4', doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
   { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, house: 'house1', doors: [['n', -2], ['w', 1]], stairs: 'e', ribbed: 0.4 },
 ];
@@ -172,6 +175,92 @@ const wallMat = (color, ribbed = false) => {
   return M.walls.get(key);
 };
 
+// Brick: warm red-orange bricks in running bond (a 2 m repeat: 26 courses of 9 bricks, about 21 x 6.5 cm with 1 cm
+// joints), each brick its own shade (a few darker, burnt ones), speckled, in pale mortar; a bump map sinks the
+// joints. Stone: pale sandstone for the corner blocks, in three tints.
+let BRICK = null;
+function brickMat() {
+  if (BRICK) return BRICK;
+  rnd = 29;
+  const S = 1024, rows = 26, per = 9, ch = S / rows, bw = S / per, j = 3.2;
+  const bricks = [];
+  for (let r = 0; r < rows; r++) for (let k = -1; k < per; k++) bricks.push([(k + (r % 2) * 0.5) * bw, r * ch, R(), R(), R()]);
+  const map = canvasTex(S, S, (g) => {
+    g.fillStyle = '#b8ab98'; g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 4000; i++) { g.fillStyle = `rgba(${R() < 0.5 ? '255,255,255' : '70,60,50'},0.12)`; g.fillRect(R() * S, R() * S, 2, 2); }
+    for (const [x, y, a, b2, c] of bricks) {
+      const burnt = c < 0.1, h = 10 + (a - 0.5) * 9, l = burnt ? 26 + b2 * 6 : 38 + (b2 - 0.5) * 12, sat = burnt ? 38 : 58 + (c - 0.5) * 16;
+      for (const xx of [x, x - S]) {
+        g.fillStyle = `hsl(${h},${sat}%,${l}%)`; g.fillRect(xx + j / 2, y + j / 2, bw - j, ch - j);
+        const grd = g.createLinearGradient(0, y, 0, y + ch); grd.addColorStop(0, 'rgba(255,230,200,0.10)'); grd.addColorStop(1, 'rgba(40,10,0,0.16)');
+        g.fillStyle = grd; g.fillRect(xx + j / 2, y + j / 2, bw - j, ch - j);
+      }
+    }
+    for (let i = 0; i < 26000; i++) { g.fillStyle = `rgba(${R() < 0.45 ? '255,215,180' : '50,18,8'},${0.08 + R() * 0.12})`; g.fillRect(R() * S, R() * S, 1 + R() * 2, 1 + R() * 2); }
+    for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(230,225,210,0.10)'; g.beginPath(); g.ellipse(R() * S, R() * S, 20 + R() * 60, 10 + R() * 30, 0, 0, 7); g.fill(); } // (a little efflorescence)
+  });
+  const bump = canvasTex(S, S, (g) => {
+    g.fillStyle = '#202020'; g.fillRect(0, 0, S, S);
+    // (each brick bevelled: lower at its edges, so the joints read as sunk and the arrises rounded)
+    for (const [x, y, a] of bricks) for (const xx of [x, x - S]) for (const [k, v] of [[0, 120], [1.5, 165], [3, 195 + Math.floor(a * 35)]]) { g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(xx + j / 2 + k, y + j / 2 + k * 0.7, bw - j - 2 * k, ch - j - 1.4 * k); }
+    for (let i = 0; i < 30000; i++) { const v = 110 + Math.floor(R() * 140); g.fillStyle = `rgba(${v},${v},${v},0.3)`; g.fillRect(R() * S, R() * S, 1 + R() * 2, 1 + R() * 2); } // (rough, pitted faces)
+  }, false);
+  BRICK = new THREE.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: 3.4, color: 0xffffff, roughness: 0.93, metalness: 0 });
+  // No visible repeat, and weathering (kept through the toon look: look.js keepShader): each brick re-tinted by its
+  // own place on the wall (so the 2 m texture doesn't repeat brick for brick), a broad blotchy shade across the wall,
+  // damp darkening the bottom 40-80 cm, and pale salt bloom in patches, mostly low down.
+  BRICK.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvBW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vBW;
+float bH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float bN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(bH(i), bH(i + vec2(1.0, 0.0)), f.x), mix(bH(i + vec2(0.0, 1.0)), bH(i + vec2(1.0, 1.0)), f.x), f.y); }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+{
+  float row = floor(vMapUv.y * 26.0), col = floor(vMapUv.x * 9.0 - 0.5 * mod(row, 2.0));
+  float h = bH(vec2(col, row) + 17.0), h2 = bH(vec2(row, col) + 3.0);
+  float brick = smoothstep(0.02, 0.09, diffuseColor.r - diffuseColor.g);
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.84 + 0.3 * h, 0.86 + 0.26 * h2, 0.9 + 0.2 * h), brick);
+  vec2 q = vec2(vBW.x + vBW.z, vBW.y);
+  diffuseColor.rgb *= 0.88 + 0.22 * (bN(q * 0.35) * 0.6 + bN(q * 1.3) * 0.4);
+  float damp = 1.0 - smoothstep(0.1, 0.5 + 0.3 * bN(q * 2.0), vBW.y);
+  diffuseColor.rgb *= 1.0 - 0.34 * damp;
+  float salt = smoothstep(0.7, 0.9, bN(q * 1.7 + 3.0)) * (1.0 - smoothstep(0.5, 1.6, vBW.y)) + 0.5 * smoothstep(0.84, 0.96, bN(q * 0.9 + 9.0));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.84, 0.78), 0.38 * salt * brick);
+}`);
+  };
+  BRICK.customProgramCacheKey = () => 'brick';
+  BRICK.userData.keepShader = true;
+  return BRICK;
+}
+let STONES = null;
+function stoneMats() {
+  if (STONES) return STONES;
+  rnd = 53;
+  const map = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#d8ccb4'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(${R() < 0.5 ? '255,250,235' : '90,75,55'},${0.05 + R() * 0.1})`; g.fillRect(R() * w, R() * h, 1 + R() * 3, 1 + R() * 3); }
+    for (let i = 0; i < 12; i++) { g.fillStyle = 'rgba(120,100,70,0.07)'; g.beginPath(); g.ellipse(R() * w, R() * h, 10 + R() * 40, 6 + R() * 20, R() * 3, 0, 7); g.fill(); }
+  });
+  STONES = [0xe6dcc6, 0xd9cbb0, 0xcdbfa3].map((c) => new THREE.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 0.6, color: c, roughness: 0.88, metalness: 0 }));
+  return STONES;
+}
+// Stone blocks up each corner (quoins), seen only: from the plinth to under the coping, about 4 courses each,
+// alternately long on one face and short on the other, standing 2.5 cm proud, with fine joints between.
+function quoins(kit, hx, hz, y0, y1) {
+  const st = stoneMats(), n = Math.max(1, Math.round((y1 - y0) / 0.3077)), bh = (y1 - y0) / n, gap = 0.012, L = 0.5, Sh = 0.28;
+  rnd = 71;
+  for (const cx of [-1, 1]) for (const cz of [-1, 1]) for (let k = 0; k < n; k++) {
+    // (each block its own size and how far it stands proud, its edges rounded)
+    const long = (k + (cx * cz > 0 ? 0 : 1)) % 2 === 0, lx = (long ? L : Sh) + (R() - 0.5) * 0.07, lz = (long ? Sh : L) + (R() - 0.5) * 0.07, out = 0.018 + R() * 0.018, y = y0 + k * bh;
+    const xa = cx * (hx + out), xb = cx * (hx - lx), za = cz * (hz + out), zb = cz * (hz - lz);
+    const w = Math.abs(xa - xb), d = Math.abs(za - zb), hh = bh - gap, g = new RoundedBoxGeometry(w, hh, d, 2, 0.018);
+    g.translate((xa + xb) / 2, y + gap / 2 + hh / 2, (za + zb) / 2);
+    kit.geo(st[(k * 7 + (cx + 1) * 3 + (cz + 1)) % 3], g, true);
+  }
+}
+
 // ---- boxes, collected by material and merged ----
 // A box's UVs from where its faces are (2 m a repeat, so a texture runs on across boxes of any size).
 function boxGeo(x0, y0, z0, x1, y1, z1, tile = 2) {
@@ -248,7 +337,7 @@ function holedSlab(kit, mat, x0, z0, x1, z1, y, t, holes) {
 // One building, in its own space (its middle on the ground at 0): returns { group, loot }.
 function building(b) {
   const M = materials(), kit = new Kit(), W = mm(b.w), D = mm(b.d), hx = W / 2, hz = D / 2, T = WALL;
-  const wall = wallMat(b.color), loot = [], openings = []; // (openings: the windows and doors, for the sun coming in: fx/shafts.js)
+  const wall = b.brick ? brickMat() : wallMat(b.color), loot = [], openings = []; // (openings: the windows and doors, for the sun coming in: fx/shafts.js)
   const top = b.h - PARAPET; // the roof's top (the parapet round it up to b.h)
   const levels = b.levels ?? [0], nf = levels.length;
   // The stairs: alternate between two columns along the stair wall, each flight running the other way, so each
@@ -298,7 +387,7 @@ function building(b) {
   // south faces run the whole width, the east and west between them.
   const faces = { n: { len: W, at: (u0, u1, y0, y1) => [u0, y0, -hz, u1, y1, -hz + T] }, s: { len: W, at: (u0, u1, y0, y1) => [u0, y0, hz - T, u1, y1, hz] },
     w: { len: D - 2 * T, at: (u0, u1, y0, y1) => [-hx, y0, u0, -hx + T, y1, u1] }, e: { len: D - 2 * T, at: (u0, u1, y0, y1) => [hx - T, y0, u0, hx, y1, u1] } };
-  const mat = b.name === 'Garage' ? wallMat(b.color, true) : wall;
+  const mat = b.name === 'Garage' ? wallMat(b.color, true) : wall, winByFace = {}; // (winByFace: each face's windows and doors, for world/greenery.js)
   if (b.kind !== 'canopy') for (const [f, F] of Object.entries(faces)) {
     const hl = F.len / 2, holes = [];
     const doorAt = (u, y, w = 1.6, h = 2.6) => holes.push([u - w / 2, u + w / 2, y + 0.15, y + h]);
@@ -318,6 +407,14 @@ function building(b) {
         holes.push([w0, w1, y + 1, y + 2.4]);
       }
     }
+    winByFace[f] = holes.filter((h) => h[2] < top - 0.02);
+    // Brick outside, plaster inside: a thin skin of plaster over the wall's inner face, the windows and doors cut out (seen only).
+    if (b.brick) {
+      const L = 0.012, ui = f === 'n' || f === 's' ? hx - T : hl, y1 = top - 0.4, plasterIn = wallMat(0xe9e2d4);
+      const inner = { n: (u0, u1, y0, ya) => [u0, y0, -hz + T, u1, ya, -hz + T + L], s: (u0, u1, y0, ya) => [u0, y0, hz - T - L, u1, ya, hz - T],
+        w: (u0, u1, y0, ya) => [-hx + T, y0, u0, -hx + T + L, ya, u1], e: (u0, u1, y0, ya) => [hx - T - L, y0, u0, hx - T, ya, u1] }[f];
+      holedWall(-ui, ui, 0.15, y1, holes.filter((h) => h[2] < y1), (u0, u1, y0, ya) => kit.box(plasterIn, ...inner(u0, u1, y0, ya), true));
+    }
     holedWall(-hl, hl, 0, b.h, holes, (u0, u1, y0, y1) => kit.box(y0 >= top - 0.01 ? wall : mat, ...F.at(u0, u1, y0, y1)));
     // Each window and door: its outside face (x or z fixed), its floor (the level it's on).
     for (const h of holes) {
@@ -326,7 +423,16 @@ function building(b) {
       openings.push({ face: f, u0: h[0], u1: h[1], y0: h[2], y1: h[3], floor: fl + (fl === 0 ? 0.15 : 0), out });
     }
     // Sills under the windows and a dark band at each floor's level (the slab's edge), seen only.
-    for (const h of holes) if (h[2] > 0.5 && h[3] - h[2] < 2) { const [x0, , z0, x1, , z1] = F.at(h[0] - 0.1, h[1] + 0.1, 0, 0); const o = 0.12; kit.box(M.trim, x0 - (f === 'w' ? o : 0), h[2] - 0.12, z0 - (f === 'n' ? o : 0), x1 + (f === 'e' ? o : 0), h[2], z1 + (f === 's' ? o : 0), true); }
+    // (on brick: a stone sill under each window and a stone lintel over each window and door, like the corner stones)
+    const proud = (u0, u1, y0, y1, o) => { const [x0, , z0, x1, , z1] = F.at(u0, u1, 0, 0); return [x0 - (f === 'w' ? o : 0), y0, z0 - (f === 'n' ? o : 0), x1 + (f === 'e' ? o : 0), y1, z1 + (f === 's' ? o : 0)]; };
+    if (b.brick) {
+      const st = stoneMats();
+      holes.forEach((h, i) => {
+        if (h[2] >= top - 0.02) return;
+        if (h[2] > 0.5) kit.box(st[i % 3], ...proud(h[0] - 0.1, h[1] + 0.1, h[2] - 0.1, h[2], 0.06), true);
+        kit.box(st[(i + 1) % 3], ...proud(h[0] - 0.15, h[1] + 0.15, h[3], h[3] + 0.22, 0.015), true);
+      });
+    } else for (const h of holes) if (h[2] > 0.5 && h[3] - h[2] < 2) kit.box(M.trim, ...proud(h[0] - 0.1, h[1] + 0.1, h[2] - 0.12, h[2], 0.12), true);
   }
   // The parapet's coping, and a band at each upper floor (seen only).
   if (b.kind !== 'canopy') {
@@ -334,6 +440,9 @@ function building(b) {
     kit.box(M.trim, -hx - o, b.h, -hz - o, hx + o, b.h + 0.12, -hz + T + o, true); kit.box(M.trim, -hx - o, b.h, hz - T - o, hx + o, b.h + 0.12, hz + o, true);
     kit.box(M.trim, -hx - o, b.h, -hz, -hx + T + o, b.h + 0.12, hz, true); kit.box(M.trim, hx - T - o, b.h, -hz, hx + o, b.h + 0.12, hz, true);
   }
+  if (b.brick && b.kind !== 'canopy') quoins(kit, hx, hz, 0.15, b.h);
+  // Greenery and rainwater pipes (world/greenery.js).
+  const plants = b.dress && b.kind !== 'canopy' ? dressBuilding(kit, M, b, { hx, hz, top, h: b.h, T, sx, windows: winByFace, hidden: HIDDEN }) : null;
   // The garage's roller door, half up (its slats over the top of the bay).
   if (b.bay) { const [, u, w, h] = b.bay; kit.box(M.steel, u - w / 2, h - 1.2, hz - 0.2, u + w / 2, h, hz - 0.05, true); }
   // The gas station: the canopy on four posts, two pump islands, the kiosk at the back (a room with a door).
@@ -359,7 +468,7 @@ function building(b) {
   group.name = 'town_' + b.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   kit.build(group, group.name);
   for (const f of stone) { const m = stoneFlight(f); if (m) group.add(m); }
-  return { group, loot, flights, openings };
+  return { group, loot, flights, openings, plants };
 }
 
 // The bridge: a deck with rails each side, on two beams; between a and b (game m, x z), at y.
@@ -396,7 +505,8 @@ function flight(kit, M, [x0, z0, x1, z1], y, down, group) {
 }
 
 export function buildTown({ scene, solids }) {
-  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [];
+  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [], greenery = new THREE.Group();
+  greenery.name = 'town_greenery'; // (only seen, not solid: added to the scene by main.js, after the town's toon look)
   root.name = 'town';
   // The pad: a thin slab of concrete (its top 6 cm up: stepped onto).
   {
@@ -414,7 +524,8 @@ export function buildTown({ scene, solids }) {
       h.name = b.house; root.add(h.group); loot.push(...(inside.loot.length ? inside.loot : h.loot)); boxes.push(h.box); houses.push(h);
       continue;
     }
-    const { group, loot: l, flights, openings: op } = building(b), [x, z] = at(b.x, b.z);
+    const { group, loot: l, flights, openings: op, plants } = building(b), [x, z] = at(b.x, b.z);
+    if (plants) { plants.position.set(x, 0.06, z); greenery.add(plants); }
     for (const o of op) openings.push({ ...o, x, z, y: 0.06 });
     for (const f of flights) stairs.push({ name: b.name, x: x + f.walk[0], z0: z + f.walk[1], z1: z + f.walk[2], y0: f.from + 0.06, y1: f.y + 0.06 });
     group.position.set(x, 0.06, z);
@@ -501,5 +612,5 @@ export function buildTown({ scene, solids }) {
     boxes.push((open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
   }
   root.traverse((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
-  return { root, boxes, loot, stairs, houses, panels, openings, keepOut: keepOut() };
+  return { root, boxes, loot, stairs, houses, panels, openings, greenery, keepOut: keepOut() };
 }

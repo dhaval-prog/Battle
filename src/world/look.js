@@ -91,6 +91,7 @@ export function toonMaterial(m, vc = 1) {
   const L = lum(_c) * (m.vertexColors ? vc : 1);
   if (L < LOOK.floor) t.color.multiplyScalar(Math.min(30, LOOK.floor / Math.max(L, 1e-3)));
   t.userData = { ...m.userData };
+  if (m.userData.keepShader) { t.onBeforeCompile = m.onBeforeCompile; t.customProgramCacheKey = m.customProgramCacheKey; } // (a material's own shader touches, e.g. town.js's brick)
   return t;
 }
 
