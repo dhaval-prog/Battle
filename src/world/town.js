@@ -17,6 +17,7 @@
 // east, +z to the south, the room's front): TOWN below. buildTown({ scene, solids }) -> { root, boxes (Box3s on
 // the floor, for roomFree), loot ([x, z, y, yaw] spots inside), keepOut (for the forest) }.
 import * as THREE from 'three';
+import { dressBuilding } from './greenery.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildContainer, buildOpenContainer, CONTAINER } from './container.js';
 import { houseInside } from './houseInside.js';
@@ -37,12 +38,13 @@ const H = TERRACE + 1.0;
 // (m above the ground: just the ground floor), its colour, the doors on the ground floor (side: n s e w, where along it from the
 // building's middle, m) and which inside wall the stairs run along. `house`: a house model stands there instead,
 // fitted to the footprint, its door where the first door was (world/houses.js; the plain building if it doesn't load).
+// `dress`: planters with bushes, ivy over the parapet, gutters and downpipes (world/greenery.js).
 export const BUILDINGS = [
   { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: H, levels: [0], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5] },
   { name: 'Gas station', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, kind: 'canopy', color: 0xe2c880, house: 'fuelstop', grow: 1.3 },
   { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, house: 'subwayhouse2', doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e' },
   { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: H, levels: [0], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2] },
-  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w' },
+  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w', dress: true },
   { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, house: 'stonehouse4', doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
   { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, house: 'house1', doors: [['n', -2], ['w', 1]], stairs: 'e', ribbed: 0.4 },
 ];
@@ -298,7 +300,7 @@ function building(b) {
   // south faces run the whole width, the east and west between them.
   const faces = { n: { len: W, at: (u0, u1, y0, y1) => [u0, y0, -hz, u1, y1, -hz + T] }, s: { len: W, at: (u0, u1, y0, y1) => [u0, y0, hz - T, u1, y1, hz] },
     w: { len: D - 2 * T, at: (u0, u1, y0, y1) => [-hx, y0, u0, -hx + T, y1, u1] }, e: { len: D - 2 * T, at: (u0, u1, y0, y1) => [hx - T, y0, u0, hx, y1, u1] } };
-  const mat = b.name === 'Garage' ? wallMat(b.color, true) : wall;
+  const mat = b.name === 'Garage' ? wallMat(b.color, true) : wall, winByFace = {}; // (winByFace: each face's windows and doors, for world/greenery.js)
   if (b.kind !== 'canopy') for (const [f, F] of Object.entries(faces)) {
     const hl = F.len / 2, holes = [];
     const doorAt = (u, y, w = 1.6, h = 2.6) => holes.push([u - w / 2, u + w / 2, y + 0.15, y + h]);
@@ -318,6 +320,7 @@ function building(b) {
         holes.push([w0, w1, y + 1, y + 2.4]);
       }
     }
+    winByFace[f] = holes.filter((h) => h[2] < top - 0.02);
     holedWall(-hl, hl, 0, b.h, holes, (u0, u1, y0, y1) => kit.box(y0 >= top - 0.01 ? wall : mat, ...F.at(u0, u1, y0, y1)));
     // Each window and door: its outside face (x or z fixed), its floor (the level it's on).
     for (const h of holes) {
@@ -334,6 +337,8 @@ function building(b) {
     kit.box(M.trim, -hx - o, b.h, -hz - o, hx + o, b.h + 0.12, -hz + T + o, true); kit.box(M.trim, -hx - o, b.h, hz - T - o, hx + o, b.h + 0.12, hz + o, true);
     kit.box(M.trim, -hx - o, b.h, -hz, -hx + T + o, b.h + 0.12, hz, true); kit.box(M.trim, hx - T - o, b.h, -hz, hx + o, b.h + 0.12, hz, true);
   }
+  // Greenery and rainwater pipes (world/greenery.js).
+  const plants = b.dress && b.kind !== 'canopy' ? dressBuilding(kit, M, b, { hx, hz, top, h: b.h, T, sx, windows: winByFace }) : null;
   // The garage's roller door, half up (its slats over the top of the bay).
   if (b.bay) { const [, u, w, h] = b.bay; kit.box(M.steel, u - w / 2, h - 1.2, hz - 0.2, u + w / 2, h, hz - 0.05, true); }
   // The gas station: the canopy on four posts, two pump islands, the kiosk at the back (a room with a door).
@@ -359,7 +364,7 @@ function building(b) {
   group.name = 'town_' + b.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   kit.build(group, group.name);
   for (const f of stone) { const m = stoneFlight(f); if (m) group.add(m); }
-  return { group, loot, flights, openings };
+  return { group, loot, flights, openings, plants };
 }
 
 // The bridge: a deck with rails each side, on two beams; between a and b (game m, x z), at y.
@@ -396,7 +401,8 @@ function flight(kit, M, [x0, z0, x1, z1], y, down, group) {
 }
 
 export function buildTown({ scene, solids }) {
-  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [];
+  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [], greenery = new THREE.Group();
+  greenery.name = 'town_greenery'; // (only seen, not solid: added to the scene by main.js, after the town's toon look)
   root.name = 'town';
   // The pad: a thin slab of concrete (its top 6 cm up: stepped onto).
   {
@@ -414,7 +420,8 @@ export function buildTown({ scene, solids }) {
       h.name = b.house; root.add(h.group); loot.push(...(inside.loot.length ? inside.loot : h.loot)); boxes.push(h.box); houses.push(h);
       continue;
     }
-    const { group, loot: l, flights, openings: op } = building(b), [x, z] = at(b.x, b.z);
+    const { group, loot: l, flights, openings: op, plants } = building(b), [x, z] = at(b.x, b.z);
+    if (plants) { plants.position.set(x, 0.06, z); greenery.add(plants); }
     for (const o of op) openings.push({ ...o, x, z, y: 0.06 });
     for (const f of flights) stairs.push({ name: b.name, x: x + f.walk[0], z0: z + f.walk[1], z1: z + f.walk[2], y0: f.from + 0.06, y1: f.y + 0.06 });
     group.position.set(x, 0.06, z);
@@ -501,5 +508,5 @@ export function buildTown({ scene, solids }) {
     boxes.push((open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
   }
   root.traverse((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
-  return { root, boxes, loot, stairs, houses, panels, openings, keepOut: keepOut() };
+  return { root, boxes, loot, stairs, houses, panels, openings, greenery, keepOut: keepOut() };
 }
