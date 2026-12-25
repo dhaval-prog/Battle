@@ -389,7 +389,6 @@ export class Character {
       o.receiveShadow = true;
       o.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
       for (const m of [].concat(o.material)) m.color?.setRGB(1, 1, 1);
-      if (o.userData.wear) return; // (the Rookie's hair and clothes: player/wear.js, shown and hidden by its look)
       if (/hair/i.test(o.name)) this._setupHair(o);
       if (head.test(o.name)) (this._headMeshes ??= []).push(o);
     });
@@ -1944,7 +1943,7 @@ export class Character {
   // (rigLife.js hitLimbs): the head snaps, an arm is thrown back, a leg gives at the knee.
   hitKick(from, strength = 1, at = null) {
     if (!from) return;
-    this.rig?.hurt?.(strength); // (a wince: the Rookie's face)
+    this.rig?.hurt?.(strength); // (a wince, on a face rigged for it)
     if (at && !this.lite) {
       const part = typeof at === 'string' ? at : (this.model.updateMatrixWorld(true), hitPart(this.bones, at));
       if (part !== 'torso') kickPart(this._parts ??= partSprings(), part, _t3.set(this.root.position.x - from.x, 0, this.root.position.z - from.z), strength);

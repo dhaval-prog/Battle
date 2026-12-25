@@ -1,6 +1,5 @@
-// Customize character (on the home screen, ui/home.js): the cyborg's robot parts, or the Rookie's outfit (hair,
-// upper and lower wear, shoes). Tabs: My looks (three saved looks of your own, Randomize) and the character's own
-// (Robot or Outfit: body(key) shows that one's), with its rows of choices (player/lookData.js FIELDS):
+// Customize character (on the home screen, ui/home.js): the cyborg's robot parts. Tabs: My looks (three saved looks of your own, Randomize) and the character's own
+// (Robot: body(key) shows that one's), with its rows of choices (player/lookData.js FIELDS):
 // named options as chips (a colour field would show swatches with a full colour picker after them). Choices earned with stars show a lock and how many it takes. Every change calls
 // onLook(look) (the game dresses the player at once and saves it).
 //
@@ -53,7 +52,7 @@ export function customize(el, { look, stars = 0, slots = [null, null, null], onL
     $$('input[data-k]').forEach((inp) => { inp.value = look[inp.dataset.k]; inp.parentElement.classList.toggle('on', !FIELDS.find((f) => f.key === inp.dataset.k).options.includes(look[inp.dataset.k])); inp.parentElement.style.background = look[inp.dataset.k]; });
     $$('[data-slot]').forEach((s) => {
       const l = slots[+s.dataset.slot];
-      const keys = body === 'bald' ? ['hair', 'top'] : body === 'cyborg' ? ['robot', 'finish'] : []; // (the Explorer and the Islander: as they come)
+      const keys = body === 'cyborg' ? ['robot', 'finish'] : []; // (the others: as they come)
       s.querySelector('small').textContent = l ? (keys.map((k) => option(k, l[k]).name).join(' · ') || 'Saved') : 'Empty';
       s.querySelector('[data-load]').disabled = !l;
     });
