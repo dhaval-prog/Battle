@@ -1,5 +1,6 @@
 # Fits clothes, hair and shoes to a character, in Blender (run with Blender's Python: pip install bpy):
-#   python tools/pack-wear.py raw/bald/bald-packed.glb raw/bald raw/bald/wear [item ...]
+#   python tools/pack-wear.py raw/bald/bald-rigged.glb raw/bald raw/bald/wear [item ...] [--reskin]
+# (--reskin: the items already fitted, in the out folder, skinned again: after the body's rig has changed)
 # body: the character as tools/pack-character.mjs wrote it (before its textures go KTX2: Blender can't read those);
 # src: the folder with the wearables (ITEMS below); out: where each <item>.glb and <item>.json go. Then
 # node tools/pack-wear.mjs makes the game's files from them (public/models/wear/).
@@ -14,6 +15,10 @@
 #  4. skinned: each point takes the bones' weights of the nearest bit of body (hair: the head alone), at most 4;
 #  5. the body's points it covers listed (<item>.json: the game hides the body's triangles under it, so a bent knee
 #     doesn't poke out through the trousers). Hair hides nothing (you'd see into the head through a gap in it).
+# With the Rookie's deeper rig (tools/rig-rookie.py, then apply-rig.mjs: raw/bald/bald-rigged.glb), the twist bones
+# come with the body's weights; the hair is shared out over the head's four tuft bones, a top's hem over the hem
+# bones and each trouser cuff over its cuff bone (spring bones the game swings), and the body's corrective and muscle
+# shapes are copied onto each wearable over them (<item>.json shapes: pack-wear.mjs makes them morph targets).
 # The weights travel as attributes _J0.._J3 / _W0.._W3 (the bone's place in the list in the object's `bones`
 # property, and its weight): the game binds the wearable to the character's own skeleton (player/wear.js).
 import bpy, bmesh, sys, json, math, os, re
@@ -39,6 +44,8 @@ FIT = {
 }
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
+RESKIN = '--reskin' in argv
+argv = [a for a in argv if a != '--reskin']
 body_path, src_dir, out_dir = argv[:3]
 only = argv[3:] or list(ITEMS)
 os.makedirs(out_dir, exist_ok=True)
@@ -51,7 +58,7 @@ def objs_of(fn):
 bpy.ops.wm.read_factory_settings(use_empty=True)
 new = objs_of(lambda: bpy.ops.import_scene.gltf(filepath=body_path))
 arm = next(o for o in new if o.type == 'ARMATURE')
-bodies = [o for o in new if o.type == 'MESH' and o.vertex_groups]
+bodies = [o for o in new if o.type == 'MESH' and o.vertex_groups and not o.name.startswith('FaceLids')]
 body = next(o for o in bodies if o.name.startswith('Body'))
 for o in bodies: o.hide_render = False
 dg = bpy.context.evaluated_depsgraph_get()
@@ -78,6 +85,26 @@ bvs, bns, btris, bgroups = B[body.name]
 gname = [g.name for g in body.vertex_groups]
 def bone_of(i): return gname[bgroups[i]].replace('mixamorig1', '') if bgroups[i] >= 0 else ''
 bone_head = {b.name.replace('mixamorig1', ''): arm.matrix_world @ b.head_local for b in arm.data.bones}
+# the body's shapes (the deeper rig's corrective and muscle shapes), as world offsets at each of its points
+from mathutils.kdtree import KDTree
+SHAPES = {}
+shape_pts = []
+for o in bodies:
+  ks = o.data.shape_keys
+  if not ks: continue
+  M = o.matrix_world; R = M.to_3x3()
+  basis = ks.reference_key
+  for kb in ks.key_blocks:
+    if kb == basis or not re.match(r'^(elbow|knee|armUp|hip|bicep|forearm|pec|calf)_[LR]$', kb.name): continue
+    d = SHAPES.setdefault(kb.name, {})
+    for i, (a, b) in enumerate(zip(basis.data, kb.data)):
+      v = R @ (b.co - a.co)
+      if v.length > 1e-6: d[(o.name, i)] = v
+  shape_pts += [(M @ v.co, (o.name, i)) for i, v in enumerate(o.data.vertices)]
+shape_kd = KDTree(len(shape_pts))
+for j, (p, _) in enumerate(shape_pts): shape_kd.insert(p, j)
+shape_kd.balance()
+print('body shapes', {k: len(v) for k, v in SHAPES.items()})
 print('body', len(bvs), 'points; neck', [round(x, 3) for x in bone_head['Neck']])
 
 def box(pts):
@@ -435,14 +462,42 @@ def cut_webs(g):
   print('  webs cut', len(cut), 'faces')
 
 OK_BONES = {
-  'top': r'^(Hips|Spine\d?|Neck|Left|Right)(Shoulder|Arm)?$|^(Left|Right)(Shoulder|Arm)$',
-  'bottom': r'^(Hips|Spine|(Left|Right)(UpLeg|Leg|Foot))$',
+  'top': r'^(Hips|Spine\d?|Neck|Left|Right)(Shoulder|Arm)?$|^(Left|Right)(Shoulder|Arm(Twist\d)?)$',
+  'bottom': r'^(Hips|Spine|(Left|Right)(UpLeg(Twist\d)?|Leg|Foot))$',
   'shoes': r'^(Left|Right)(Foot|ToeBase|Leg)$',
 }
+def sm(e0, e1, x): t = min(1, max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t)
+# Spring bones' shares of a point (world m): what they take of its weight, by name.
+def spring_share(kind, p):
+  bh = bone_head
+  if kind == 'hair' and 'HairFront' in bh:
+    head, crown = bh['Head'], (bh['HairFront'] + bh['HairBack']) / 2
+    r = p - crown; r.z *= 0.6; d = r.length
+    k = sm(0.05, 0.12, d) * sm(-0.02, 0.03, p.z - head.z - 0.06)
+    if k <= 0: return {}
+    dirs = {}
+    for n in ('HairFront', 'HairBack', 'HairLeft', 'HairRight'):
+      o = bh[n] - crown; o.z = 0; o.normalize(); rr = Vector((r.x, r.y, 0)); rr.normalize()
+      dirs[n] = max(0.0, rr.dot(o)) ** 2 + (0.25 if p.z > crown.z + 0.02 else 0)
+    t = sum(dirs.values()) or 1
+    return {n: 0.85 * k * v / t for n, v in dirs.items() if v > 0}
+  if kind == 'top' and 'HemFront' in bh:
+    hz = bh['HemFront'].z; mid = (bh['HemFront'].y + bh['HemBack'].y) / 2
+    k = sm(hz + 0.1, hz - 0.03, p.z)
+    if k <= 0: return {}
+    f = sm(mid + 0.04, mid - 0.04, p.y)  # (front: -y)
+    return {'HemFront': 0.6 * k * f, 'HemBack': 0.6 * k * (1 - f)}
+  if kind == 'bottom' and 'LeftCuff' in bh:
+    n = 'LeftCuff' if p.x > 0 else 'RightCuff'
+    k = sm(bh[n].z + 0.1, bh[n].z - 0.03, p.z)
+    return {n: 0.6 * k} if k > 0 else {}
+  return {}
+
 def skin(g, kind):
   bpy.context.view_layer.objects.active = g
   bpy.ops.object.select_all(action='DESELECT'); g.select_set(True)
   g.vertex_groups.clear()
+  for a in [a.name for a in g.data.attributes if re.match(r'^_[JW]\d$', a.name)]: g.data.attributes.remove(g.data.attributes[a])
   if kind == 'hair':
     vg = g.vertex_groups.new(name='mixamorig1Head'); vg.add(range(len(g.data.vertices)), 1.0, 'REPLACE')
   else:
@@ -454,6 +509,7 @@ def skin(g, kind):
     bpy.ops.object.vertex_group_normalize_all(lock_active=False)
     if kind == 'bottom': cut_webs(g)
   names = [vg.name for vg in g.vertex_groups]
+  if kind == 'hair': names = ['mixamorig1Head']
   # Only the bones the kind of thing moves with: a top's hem near the crotch mustn't follow the thighs (it would
   # stretch between the legs in a crouch), trousers mustn't follow the arms. What's left, renormalized; a point
   # left with none goes on the hips (or its foot).
@@ -463,13 +519,24 @@ def skin(g, kind):
     n = 'mixamorig1LeftFoot' if (g.matrix_world @ v.co).x > 0 else 'mixamorig1RightFoot'
     return names.index(n) if n in names else 0
   J = [[0.0] * len(g.data.vertices) for _ in range(4)]; W = [[0.0] * len(g.data.vertices) for _ in range(4)]
+  springs = 0
   for v in g.data.vertices:
     gs = [x for x in v.groups if x.weight > 1e-4 and (ok is None or ok.search(names[x.group].replace('mixamorig1', '')))]
-    gs = sorted(gs, key=lambda x: -x.weight)[:4]
-    if not gs:
-      J[0][v.index] = float(fallback(v)); W[0][v.index] = 1.0; continue
-    t = sum(x.weight for x in gs) or 1
-    for k, x in enumerate(gs): J[k][v.index] = float(x.group); W[k][v.index] = x.weight / t
+    ws = {x.group: x.weight for x in gs} or {fallback(v): 1.0}
+    t = sum(ws.values()) or 1
+    ws = {k: x / t for k, x in ws.items()}
+    share = spring_share(kind, g.matrix_world @ v.co)
+    if share:  # (the spring bones take their part of what the point follows)
+      springs += 1
+      tot = min(0.95, sum(share.values()))
+      ws = {k: x * (1 - tot) for k, x in ws.items()}
+      for n, x in share.items():
+        n = 'mixamorig1' + n
+        if n not in names: names.append(n)
+        ws[names.index(n)] = ws.get(names.index(n), 0) + x * (tot / (sum(share.values()) or 1))
+    top = sorted(ws.items(), key=lambda q: -q[1])[:4]; t = sum(x for _, x in top) or 1
+    for k, (gi, x) in enumerate(top): J[k][v.index] = float(gi); W[k][v.index] = x / t
+  if springs: print('  spring bones on', springs, 'points')
   for k in range(4):
     for nm, arr in ((f'_J{k}', J[k]), (f'_W{k}', W[k])):
       a = g.data.attributes.new(nm, 'FLOAT', 'POINT'); a.data.foreach_set('value', arr)
@@ -502,6 +569,22 @@ def covered(g, reach):
     out.append([round(p.x, 2), round(p.z, 2), round(-p.y, 2)])
   return out
 
+# The body's shapes on the wearable: each point takes the offsets of the nearest bit of skin, less the further out it is.
+def copy_shapes(g):
+  out = {}
+  for v in g.data.vertices:
+    p = g.matrix_world @ v.co
+    q, j, dist = shape_kd.find(p)
+    f = sm(0.05, 0.01, dist)
+    if f <= 0: continue
+    src = shape_pts[j][1]
+    for name, d in SHAPES.items():
+      if src in d:
+        dv = d[src] * f
+        if dv.length > 2e-5: out.setdefault(name, []).append([[round(p.x, 5), round(p.z, 5), round(-p.y, 5)], [round(dv.x, 5), round(dv.z, 5), round(-dv.y, 5)]])
+  print('  shapes', {k: len(v) for k, v in out.items()})
+  return out
+
 def export(g, item, extra):
   bpy.ops.object.select_all(action='DESELECT'); g.select_set(True); bpy.context.view_layer.objects.active = g
   for mat in g.data.materials:
@@ -514,9 +597,27 @@ def export(g, item, extra):
                             export_apply=True, export_yup=True)
   with open(os.path.join(out_dir, item + '.json'), 'w') as f: json.dump(extra, f)
 
+def reload(item):  # (fitted before: its out folder's glb)
+  new = objs_of(lambda: bpy.ops.import_scene.gltf(filepath=os.path.join(out_dir, item + '.glb')))
+  g = next(o for o in new if o.type == 'MESH')
+  bpy.ops.object.select_all(action='DESELECT'); g.select_set(True); bpy.context.view_layer.objects.active = g
+  bpy.ops.object.parent_clear(type='CLEAR_KEEP_TRANSFORM')
+  bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+  for o in new:
+    if o != g and o.name in bpy.data.objects: bpy.data.objects.remove(o)
+  g.name = item
+  return g
+
 for item in only:
   it = ITEMS[item]
   print(item)
+  if RESKIN:
+    g = reload(item)
+    skin(g, it['kind'])
+    old = json.load(open(os.path.join(out_dir, item + '.json')))
+    export(g, item, dict(kind=it['kind'], hide=old.get('hide', []), bones=json.loads(g['bones']), shapes=copy_shapes(g)))
+    bpy.data.objects.remove(g)
+    continue
   g = load(item)
   dummy = drop_dummy(g) if it.get('dummy') else None
   if not it.get('remesh'): thin(g, it['tris'])
@@ -531,6 +632,6 @@ for item in only:
   skin(g, it['kind'])
   hide = covered(g, it['cover']) if it.get('cover') else []
   print('  hides', len(hide), 'body points')
-  export(g, item, dict(kind=it['kind'], hide=hide, bones=json.loads(g['bones'])))
+  export(g, item, dict(kind=it['kind'], hide=hide, bones=json.loads(g['bones']), shapes=copy_shapes(g)))
   bpy.data.objects.remove(g)
 print('done')

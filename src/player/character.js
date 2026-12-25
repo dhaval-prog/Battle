@@ -1090,7 +1090,7 @@ export class Character {
     if (!lite) this._fingerLife(dt, ik);
     if (!lite) this._spreadTwist();
     this._skyLate();
-    if (this.rig && !lite) this.rig.update(dt, { breath: this._breath, pant: THREE.MathUtils.clamp((this.breathRate - 0.28) * 2, 0, 1), dead: /^death/.test(this.currentName ?? '') });
+    if (this.rig && !lite) this.rig.update(dt, { breath: this._breath, pant: THREE.MathUtils.clamp((this.breathRate - 0.28) * 2, 0, 1), dead: /^death/.test(this.currentName ?? ''), aim: this.trigger ? 1 : 0, air: this.fallT > 0.15 ? 1 : 0 });
     // The spring bones last, on the body as it ends up (full detail only: far off they rest).
     if (!lite && this._springs.length) {
       // (where the body stands this frame: the root may have been moved since its matrices were last made)
@@ -1944,6 +1944,7 @@ export class Character {
   // (rigLife.js hitLimbs): the head snaps, an arm is thrown back, a leg gives at the knee.
   hitKick(from, strength = 1, at = null) {
     if (!from) return;
+    this.rig?.hurt?.(strength); // (a wince: the Rookie's face)
     if (at && !this.lite) {
       const part = typeof at === 'string' ? at : (this.model.updateMatrixWorld(true), hitPart(this.bones, at));
       if (part !== 'torso') kickPart(this._parts ??= partSprings(), part, _t3.set(this.root.position.x - from.x, 0, this.root.position.z - from.z), strength);
