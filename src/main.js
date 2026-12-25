@@ -17,7 +17,7 @@ import { MIRRORED } from './player/coverAnim.js';
 import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { buildTown } from './world/town.js';
-import { buildWatercolourBldg2 } from './world/wcBuilding.js';
+import { buildWatercolourTown } from './world/wcBuilding.js';
 import { updateGreenery } from './world/greenery.js';
 import { createForestBreak } from './world/forestBreak.js';
 import { townBreakables, townKinds } from './world/townBreak.js';
@@ -1325,7 +1325,7 @@ function loadWorld() {
       for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures(), ...stoneStairTextures(), ...insideTextures()]) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
       scene.add(town.greenery); // (the planters' bushes and the ivy: world/greenery.js, keeping their own foliage look)
-      buildWatercolourBldg2({ scene, town }); // (BLDG 2 in a watercolour anime street style, seen only: world/wcBuilding.js)
+      buildWatercolourTown({ scene, town }); // (BLDG 2 and BLDG 4 in a watercolour anime street style, seen only: world/wcBuilding.js)
     }
     // The sun coming in through the windows and doors on the town's sunny sides, with dust in it (fx/shafts.js; not on Very Low).
     if (!VLOW) shafts = buildShafts(scene, town.openings, { dust: FULL });
