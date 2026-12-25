@@ -250,7 +250,7 @@ export class Enemy {
   }
 
   // Took damage (from: where it came from). Returns true if that killed it.
-  damage(amount, from = null, by = null) {
+  damage(amount, from = null, by = null, at = null) {
     if (this.dead) return false;
     this.hp -= amount;
     this.hitT = 0;
@@ -263,7 +263,7 @@ export class Enemy {
     }
     if (this.hp > 0) {
       if (!this.ctl.reloading && !this.ctl.busy) this.c.playUpper('hit_reaction', { timeScale: 1.4, fade: 0.15 });
-      this.c.hitKick?.(from, amount / 25); // (the body gives the way the shot pushes it: character.js)
+      this.c.hitKick?.(from, amount / 25, at); // (the body gives the way the shot pushes it, the part hit on its own: character.js)
       return false;
     }
     let behind = false;

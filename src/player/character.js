@@ -35,6 +35,7 @@ import { TURN_CLIPS, stripTurnYaw } from './turnStep.js';
 import { meleeTimes, meleeCurve } from './melee.js';
 import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from './action.js';
 import { runStyle, newRunStyleState } from './runStyle.js';
+import { breathe, recoilArm, setupHands, fingerLife, hitPart, partSprings, kickPart, hitLimbs } from './rigLife.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
 
@@ -984,12 +985,13 @@ export class Character {
     this.model.rotation.z = damp(this.model.rotation.z, this.leanTarget, 6, dt);
     this._rollBody();
 
-    // Breathing: chest rises and falls a little.
+    // Breathing (rigLife.js breathe): the whole chain from the belly to the chest rising and falling, the in-breath
+    // quicker than the out, the head kept level against it; deeper standing still and out of breath.
     this._breath += dt * this.breathRate * Math.PI * 2;
     if (!lite && !this.deadProne && !/^death/.test(this.currentName ?? '')) {
-      const b = Math.sin(this._breath) * (0.012 + 0.02 * Math.min(1, (this.breathRate - 0.28) * 2));
-      if (this.bones.Spine1) this.bones.Spine1.rotateX(-b * 0.5);
-      if (this.bones.Spine2) this.bones.Spine2.rotateX(-b);
+      const still = Math.hypot(this._mo.v.x, this._mo.v.z) < 0.3 ? 1 : 0;
+      this._breathStill = damp(this._breathStill ?? 0, still, 2, dt);
+      breathe(this.bones, this._breath, THREE.MathUtils.clamp((this.breathRate - 0.28) * 2, 0, 1), this._breathStill);
     }
 
     // The combat stance, the tactical walk, the lean into speed, the push-off and the skid (action.js): before the
@@ -1059,6 +1061,7 @@ export class Character {
     if (!lite) gunSway(this, this._act, dt, this.trigger ? 1 : 0); // (the gun lagging a turn, bouncing with the steps: before the left hand's grip)
     this._applyRecoil(dt);
     this._holdPistol(dt);
+    if (!lite && this._parts && hitLimbs(this._parts, this.bones, this.root, dt)) { this.model.updateMatrixWorld(true); this.rifle.updateMatrixWorld(true); }
     const ik = w.ik * (1 - (this.gunPose?.ikOff ?? 0)) * (1 - (this._slimeW ?? 0)); // (an inspect or a draw: the left hand lets go; the slime gun's clips hold it themselves)
     if (ik > 0.01 && this.rifleHand === 'right') this._leftHandIK(ik);
     if (!lite) this._gripHands(dt, ik);
@@ -1076,6 +1079,7 @@ export class Character {
     this._landTick(dt);
     this._updateLand();
     if (!lite) { this._landPose(w.yaw ?? 0); this._airCarry(); this._wallPose(dt, w.yaw ?? 0); }
+    if (!lite) this._fingerLife(dt, ik);
     if (!lite) this._spreadTwist();
     this._skyLate();
     // The spring bones last, on the body as it ends up (full detail only: far off they rest).
@@ -1577,6 +1581,28 @@ export class Character {
     this.model.updateMatrixWorld(true);
   }
   // Nothing in the hands (no gun, or it's away on the back): the arms are free for balance and to land on.
+  // The fingers of a hand holding nothing (rigLife.js fingerLife): a relaxed cascade, a little spread, rippling now
+  // and then; splayed open bracing on a wall or landing hard.
+  _fingerLife(dt, ik) {
+    if (Character.fingerLife === false) return;
+    if (this._hands === undefined) {
+      let sk = null;
+      this.model.traverse((o) => { if (!sk && o.isSkinnedMesh && o.skeleton.bones.includes(this.bones.RightHand)) sk = o.skeleton; });
+      this._hands = sk ? setupHands(this.bones, fingerChains, (js) => restTurns(sk, js)) : null;
+    }
+    if (!this._hands) return;
+    const busy = this._band || this.climbPose || this.rollPose || this._meleeNow || /^death/.test(this.currentName ?? '') ? 1 : 0;
+    const empty = this._handsFree(), gripR = this._grips?.Right?.w ?? 0;
+    const free = {
+      Left: busy ? 0 : empty ? 1 : this.rifleHand === 'right' ? 1 - Math.min(1, ik + (this._hold ?? 0)) : 0,
+      Right: busy ? 0 : empty ? 1 : 1 - gripR,
+    };
+    const wall = this._wsW ?? 0, lp = this._lp, land = lp ? (this._lpE ?? 0) * (lp.hard ? 1 : 0.5 * Math.min(1, lp.k ?? 0)) : 0, brace = Math.max(wall, land);
+    const gunHand = empty ? null : this.rifleHand === 'left' ? 'Left' : 'Right';
+    const splay = { Left: gunHand === 'Left' || (gunHand && ik > 0.5) ? 0 : brace, Right: gunHand === 'Right' ? 0 : brace };
+    this._fT = (this._fT ?? Math.random() * 10) + dt;
+    fingerLife(this._hands, free, splay, this._fT, dt);
+  }
   _handsFree() { return !this.armed || !!(this.rifleGone || this.holstered || this._rifleHidden); }
   // How far into the landing (LAND_POSE): 0 to 1 going down, held, back to 0 coming up.
   _landTick(dt) {
@@ -1910,8 +1936,14 @@ export class Character {
   // Hit (hitKick): the body gives the way the shot pushes it, on a quick spring (HIT_KICK): the chest pushed back
   // from a shot in front, forwards from behind, turned away at the side the shot came in, tipped away from it,
   // the head snapping a little more. Over the clip's own flinch.
-  hitKick(from, strength = 1) {
+  // at: where on the body it hit (a world point) or the part ('head', 'armL', ...): that part also reacts on its own
+  // (rigLife.js hitLimbs): the head snaps, an arm is thrown back, a leg gives at the knee.
+  hitKick(from, strength = 1, at = null) {
     if (!from) return;
+    if (at && !this.lite) {
+      const part = typeof at === 'string' ? at : (this.model.updateMatrixWorld(true), hitPart(this.bones, at));
+      if (part !== 'torso') kickPart(this._parts ??= partSprings(), part, _t3.set(this.root.position.x - from.x, 0, this.root.position.z - from.z), strength);
+    }
     const ry = this.root.rotation.y, dx = from.x - this.root.position.x, dz = from.z - this.root.position.z, d = Math.hypot(dx, dz);
     if (d < 1e-3) return;
     const f = (dx * Math.sin(ry) + dz * Math.cos(ry)) / d, l = (dx * Math.cos(ry) - dz * Math.sin(ry)) / d; // (ahead +, the 'left' vector +)
@@ -2057,8 +2089,10 @@ export class Character {
     const dp = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)) - Math.asin(THREE.MathUtils.clamp(f.y, -1, 1)), -0.5, 0.5) * wHead * 0.6;
     rotateWorld(this.bones.Neck, _q1.setFromAxisAngle(this._turnAxis(this.bones.Neck), dy * 0.4));
     rotateWorld(h, _q1.setFromAxisAngle(this._turnAxis(h), dy * 0.6));
+    // the nod shared too: the neck bends some of it, the head the rest (a look down isn't a broken neck)
     const axis = _v4.set(f.x, 0, f.z).normalize().cross(UP).normalize();
-    rotateWorld(h, _q1.setFromAxisAngle(axis, dp));
+    rotateWorld(this.bones.Neck, _q1.setFromAxisAngle(axis, dp * 0.35));
+    rotateWorld(h, _q1.setFromAxisAngle(axis, dp * 0.65));
   }
 
   // Kick the rifle back and up after a shot, springing back quickly.
@@ -2120,11 +2154,18 @@ export class Character {
   _applyRecoil(dt) {
     if (!this._rifleHome || this.rifleHand !== 'right') return;
     this.recoil *= Math.exp(-GUN_KICK.settle * dt);
-    const r = this.recoil * this.recoilScale, K = GUN_KICK;
-    const s = this.rifle.scale.x;
+    const r = this.recoil * this.recoilScale;
     const home = this._homeNow(), gp = this.gunPose;
+    // The kick taken up by the arm (rigLife.js recoilArm): the gun placed first without it (where it would sit),
+    // then with it; the hand then goes most of the way with the gun, the elbow giving, so the grip holds.
+    const armKick = r > 0.003 && !this.lite && Character.rigRecoil !== false && this.rifle.parent === this.bones.RightHand;
+    if (armKick) { this._placeGun(home, gp, 0, 0); (this.rifle.userData._homeW ??= new THREE.Matrix4()).copy(this.rifle.matrixWorld); }
+    this._placeGun(home, gp, r, this.vibrate ?? 0);
+    if (armKick) recoilArm(this.bones, this.rifle, r, (A, B, C, t, pole, w) => this._armIK(A, B, C, t, pole, w));
+  }
+  _placeGun(home, gp, r, vib) {
+    const K = GUN_KICK, s = this.rifle.scale.x;
     _v1.set(0, K.up * r, -K.back * r);
-    const vib = this.vibrate ?? 0;
     if (vib > 0) { const t = performance.now() * 0.001; _v1.x += Math.sin(t * 97) * K.buzz * vib; _v1.y += Math.sin(t * 131 + 1) * K.buzz * vib; _v1.z += Math.sin(t * 83 + 2) * K.buzz * 0.6 * vib; }
     if (gp) _v1.add(gp.pos);
     const mp = this._meleePush ?? 0; // (a rifle-butt strike: thrust out, the stock leading: _meleePose)
