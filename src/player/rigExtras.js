@@ -16,7 +16,7 @@
 //  - the jaw: a little open with hard breathing, more in death;
 //  - sockets (no skin; rig.socket(name)): a grip in each hand, the back, a holster on the right hip, the top of the
 //    head, and a heel and a ball point under each foot (the feet are planted on the floor under those: foot IK).
-// The Rookie's (tools/rig-rookie.py) also has:
+// A rig may also have (the Rookie's had, a character since removed):
 //  - muscle shapes: the biceps swell as the elbow bends, the forearms as the hand grips, the chest as an arm comes
 //    across it (aiming), the calves as the toes point (MUSCLE);
 //  - a face: eyelids that blink now and then (and at once when hit), shut most of the way in death; brows that

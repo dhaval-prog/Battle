@@ -1,5 +1,4 @@
-// Writes the deeper rig worked out in Blender (tools/rig-character.py -> raw/char/cyborg-rig.json, or the Rookie's
-// tools/rig-rookie.py -> raw/bald/bald-rig.json) into a game
+// Writes the deeper rig worked out in Blender (tools/rig-character.py -> raw/char/cyborg-rig.json) into a game
 // model, keeping everything it has (textures, bones, their rest poses: every clip plays as before):
 //   node tools/apply-rig.mjs raw/char/cyborg-base.glb raw/char/cyborg-rig.json public/models/cyborg.glb
 //   node tools/apply-rig.mjs raw/char/cyborg-lite-base.glb raw/char/cyborg-rig.json public/models/cyborg-lite.glb
@@ -85,7 +84,7 @@ for (const mesh of root.listMeshes()) {
   mesh.setWeights(names.map(() => 0)).setExtras({ ...mesh.getExtras(), targetNames: names });
 }
 
-// Eyelids (the Rookie's: tools/rig-rookie.py), a mesh of their own on the face's node's place, skinned to the head:
+// Eyelids (if the rig has them), a mesh of their own on the face's node's place, skinned to the head:
 // folded flat at rest (nothing to draw), closed by a shape per eye.
 if (rig.lids) {
   const L = rig.lids, n = L.pos.length, faceNode = root.listNodes().find((x) => x.getName() === 'Face') ?? root.listNodes().find((x) => x.getSkin() === skin);

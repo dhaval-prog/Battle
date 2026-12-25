@@ -2,15 +2,13 @@
 // random). What can be chosen is in player/lookData.js; here it's put on a character:
 //
 //   dressUp(root, look, { model, limbs }) -> api: api.set(look) changes it all at once; api.setTeam(hex | null) puts the
-//   team's armband on (or takes it off); api.setHidden(on) hides the Rookie's hair (the camera over the sight);
+//   team's armband on (or takes it off); api.setHidden(on) marks the camera as over the sight;
 //   api.update() does nothing.
 //
 // The cyborg's own hair, face, skin and clothes are always as they are; on top of them:
 //  - robot or human limbs (player/lookLimbs.js): a geometry per mix, shared;
 //  - painted on the body in its shader (player/lookPaint.js): the metal's finish and the team's armband;
-//  - the Rookie's hair, clothes and shoes (player/wear.js: on the body already, hidden; shown as picked).
-import { fixLook, option, ROBOT_PARTS, wearOf } from './lookData.js';
-import { wearLook } from './wear.js';
+import { fixLook, option, ROBOT_PARTS } from './lookData.js';
 import { lookUniforms, patchLook } from './lookPaint.js';
 import { limbGeometry } from './lookLimbs.js';
 
@@ -33,11 +31,6 @@ export function dressUp(root, look, { model = root, limbs = true } = {}) {
     for (const m of [].concat(o.material)) if (!done.has(m)) { done.add(m); patchLook(m, U); }
   });
   let robotKey = '', teamHex = null;
-  let wears = false; root.traverse((o) => { if (o.userData.wear) wears = true; });
-  const showWear = () => {
-    wearLook(model, wearOf(api.look));
-    if (api.hidden) model.traverse((o) => { if (o.userData.wear?.startsWith('hair')) o.visible = false; });
-  };
 
   const api = {
     look: null,
@@ -56,7 +49,6 @@ export function dressUp(root, look, { model = root, limbs = true } = {}) {
           model.userData.detail?.swap?.(old, next);
         }
       }
-      if (wears) showWear();
       const fin = option('finish', l.finish);
       U.lkFinishOn.value = fin.color ? 1 : 0; if (fin.color) U.lkFinish.value.set(fin.color); U.lkFinishRough.value = FINISH_ROUGH[l.finish] ?? 1;
     },
@@ -66,7 +58,7 @@ export function dressUp(root, look, { model = root, limbs = true } = {}) {
       if (teamHex != null) U.lkTeam.value.setHex(teamHex);
     },
     get team() { return teamHex; },
-    setHidden(on) { api.hidden = on; if (wears) showWear(); }, // (the camera over the sight: the Rookie's hair goes with the face)
+    setHidden(on) { api.hidden = on; },
     update() {},
   };
   api.set(look);
