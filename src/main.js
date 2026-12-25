@@ -1326,7 +1326,7 @@ function loadWorld() {
       for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures(), ...stoneStairTextures(), ...insideTextures()]) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
       scene.add(town.greenery); // (the planters' bushes and the ivy: world/greenery.js, keeping their own foliage look)
-      buildWatercolourTown({ scene, town }); // (BLDG 2 and BLDG 4 in a watercolour anime street style, seen only: world/wcBuilding.js)
+      buildWatercolourTown({ scene, town }); // (BLDG 1, BLDG 2, BLDG 4 and the corner block in a watercolour anime street style, seen only: world/wcBuilding.js)
       buildWatercolourBridge({ scene, town }); // (the bridge as a concrete and steel overpass in the same colours, round its old collision: world/wcBridge.js)
     }
     // The sun coming in through the windows and doors on the town's sunny sides, with dust in it (fx/shafts.js; not on Very Low).
