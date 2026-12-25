@@ -1,4 +1,4 @@
-// The playable character (the cyborg: its name, look and colours; dressed on the home screen, player/look.js) and the online match types, for the home screen
+// The playable characters (the cyborg and the Rookie: their names, looks and colours; dressed on the home screen, player/look.js) and the online match types, for the home screen
 // (ui/home.js), the deploy card and the game (main.js).
 // The home screen's character cards (a card may have styles: { key, name, look, heavy }, each its own body; none
 // has now: the Cyborg's Detailed style is gone, only the classic one left).
@@ -7,6 +7,10 @@ export const CHARACTERS = [
     desc: 'Half machine, all nerve: a robot arm and a robot leg. They carry the same rifle and sights as any soldier — with a lot more attitude.',
     th: { bg: 'linear-gradient(115deg,#5a86ea 0%,#5a49d8 42%,#4a2cb4 100%)', ink: '#1a1442', btn: '#2a1f7a', panel: 'rgba(28,18,104,.6)', bar: '#4fd6ff',
       on: 'linear-gradient(165deg,#ff7a9a 0%,#c4398e 100%)', off: '#2c2480', lock: 'rgba(22,14,70,.55)' } },
+  { key: 'bald', name: 'Rookie', role: 'Runner', look: 'Dress them your way',
+    desc: 'Fresh off the street: pick their hair, a tank top, track pants and shoes in Customize character — or go bald and barefoot.',
+    th: { bg: 'linear-gradient(115deg,#f0a05a 0%,#d8603a 42%,#a8342c 100%)', ink: '#3a120c', btn: '#7a2416', panel: 'rgba(96,26,16,.6)', bar: '#ffd36a',
+      on: 'linear-gradient(165deg,#3fd6a8 0%,#1f8a76 100%)', off: '#7a2a1c', lock: 'rgba(70,18,10,.55)' } },
 ];
 // The card a body belongs to (a style's key gives its card), and the style itself (null: a card without styles).
 export const familyOf = (k) => CHARACTERS.find((c) => c.key === k || c.styles?.some((s) => s.key === k)) ?? CHARACTERS[0];

@@ -1,20 +1,35 @@
 // What a look can be: every choice on the home screen's Customize character panel (ui/home.js), each with its
 // options, what a new player starts with, and what is earned by winning (stars). The cyborg is otherwise always
-// its original self: only which limbs are metal and the metal's finish change.
+// its original self: only which limbs are metal and the metal's finish change. The Rookie (a bald body in briefs)
+// is dressed: hair, a top, trousers and shoes, each one of two or none (player/wear.js puts them on).
+// One look holds every character's choices; each field says whose it is (body).
 // No three.js here: the server's tests and the UI read it too.
 //
 // look: { field key: option key, or a colour '#rrggbb' } for every field in FIELDS (fixLook fills in the rest).
 
-// A field: { key, name, tab, kind: 'pick' | 'color', options (pick: [{ key, name, color?, stars? }]; color: the
-// swatches), def }. stars: how many stars it takes to unlock (lookStars); without, it's free. (Nothing of the cyborg's is locked now: every option is free.)
+// A field: { key, name, tab, body, kind: 'pick' | 'color', options (pick: [{ key, name, color?, stars?, wear? }];
+// color: the swatches), def }. wear: the wearable it puts on (public/models/wear/<wear>.glb). stars: how many stars it takes to unlock (lookStars); without, it's free. (Nothing of the cyborg's is locked now: every option is free.)
 const C = (key, name, color, stars) => ({ key, name, color, stars });
+const W = (key, name, wear, color) => ({ key, name, wear, color });
 export const FIELDS = [
-  { key: 'robot', name: 'Robot parts', tab: 'robot', kind: 'pick', def: 'leg', options: [
+  { key: 'robot', name: 'Robot parts', tab: 'robot', body: 'cyborg', kind: 'pick', def: 'leg', options: [
     C('none', 'None'), C('armL', 'Left arm'), C('armR', 'Right arm'), C('leg', 'Left leg'), C('classic', 'Arm and leg'), C('full', 'Full cyborg')] },
-  { key: 'finish', name: 'Metal finish', tab: 'robot', kind: 'pick', def: 'steel', options: [
+  { key: 'finish', name: 'Metal finish', tab: 'robot', body: 'cyborg', kind: 'pick', def: 'steel', options: [
     C('steel', 'Steel'), C('gunmetal', 'Gunmetal', '#4a4f57'), C('chrome', 'Chrome', '#e6eaef'), C('black', 'Black', '#18191c'), C('gold', 'Gold', '#e0b040')] },
+  // (added after the cyborg's: an older look string, without them, reads as the default outfit)
+  { key: 'hair', name: 'Hair', tab: 'outfit', body: 'bald', kind: 'pick', def: 'brown', options: [
+    W('none', 'Bald'), W('brown', 'Brown', 'hair_brown', '#4a3020'), W('silver', 'Silver', 'hair_silver', '#d8dade')] },
+  { key: 'top', name: 'Upper wear', tab: 'outfit', body: 'bald', kind: 'pick', def: 'white', options: [
+    W('none', 'None'), W('white', 'White tank top', 'top_white', '#f2f2f0'), W('green', 'Green tank top', 'top_green', '#1f7a4a')] },
+  { key: 'bottom', name: 'Lower wear', tab: 'outfit', body: 'bald', kind: 'pick', def: 'black', options: [
+    W('none', 'Shorts'), W('black', 'Black track pants', 'bottom_black', '#1c1c1e'), W('white', 'White track pants', 'bottom_white', '#eeeeec')] },
+  { key: 'shoes', name: 'Shoes', tab: 'outfit', body: 'bald', kind: 'pick', def: 'low', options: [
+    W('none', 'Barefoot'), W('low', 'Sneakers', 'shoes_1', '#8a8d92'), W('high', 'High-tops', 'shoes_2', '#2f7f86')] },
 ];
-export const TABS = [{ key: 'robot', name: 'Robot' }];
+export const TABS = [{ key: 'robot', name: 'Robot', body: 'cyborg' }, { key: 'outfit', name: 'Outfit', body: 'bald' }];
+// The wearables a look puts on (the Rookie's): their file names, one per field that has one.
+export const WEAR = FIELDS.flatMap((f) => f.options.filter((o) => o.wear).map((o) => o.wear));
+export const wearOf = (l) => FIELDS.map((f) => f.options.find((o) => o.key === l?.[f.key])?.wear).filter(Boolean);
 const BY = Object.fromEntries(FIELDS.map((f) => [f.key, f]));
 export const field = (k) => BY[k];
 export const option = (k, v) => BY[k]?.options.find?.((o) => o.key === v) ?? null;
@@ -63,6 +78,9 @@ export function randomLook(rnd = Math.random, stars = Infinity) {
     return f.kind === 'color' ? o : o.key;
   };
   const l = { robot: pick('robot', 0.6), finish: pick('finish', 0.4) };
+  // (the Rookie: anything, though mostly dressed: a bare top or bare feet now and then)
+  const dressed = (k) => { const f = BY[k], o = f.options.filter((x) => x.wear); return rnd() < 0.15 ? 'none' : o[Math.floor(rnd() * o.length)].key; };
+  for (const k of ['hair', 'top', 'bottom', 'shoes']) l[k] = dressed(k);
   return fixLook(l);
 }
 
