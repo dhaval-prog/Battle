@@ -33,6 +33,7 @@ import { PRONE_TOSS } from './prone.js';
 import { WALL_CLIMB, wallClimbPath, wallClimbAt } from './climbclip.js';
 import { TURN_CLIPS, stripTurnYaw } from './turnStep.js';
 import { meleeTimes, meleeCurve } from './melee.js';
+import { makeRig } from './rigExtras.js';
 import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from './action.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
@@ -438,6 +439,7 @@ export class Character {
     this.bones = {};
     for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftHandMiddle1', 'LeftHandThumb1', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'RightHandMiddle1', 'RightHandThumb1', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) this.bones[n] = bone(n);
     this._restHead = this._restWorldQuat('Head');
+    this.rig = makeRig(this.model, this.bones); // the deeper rig, where the model has one (player/rigExtras.js)
     // Legs: hip, knee, ankle, toe per side, and the knee's rest turn (for lying down).
     this._legs = ['Left', 'Right'].map((s) => {
       const up = bone(s + 'UpLeg'), knee = bone(s + 'Leg'), foot = bone(s + 'Foot'), toe = bone(s + 'ToeBase');
@@ -446,7 +448,7 @@ export class Character {
     this._land = 0; this._landV = 0; // landing dip (a spring)
     this._yawLag = 0; this._lastYaw = null; // the head leads a quick turn a little
     // Forearm twist: each hand's rest turn, and the forearm's long axis (in the forearm's frame).
-    this._twist = ['Left', 'Right'].map((s) => {
+    this._twist = this.rig?.twists.length ? [] : ['Left', 'Right'].map((s) => { // (its own twist bones, if it has them)
       const f = this.bones[s + 'ForeArm'], h = this.bones[s + 'Hand'];
       return f && h ? { f, h, rest: h.quaternion.clone(), axis: h.position.clone().normalize() } : null;
     }).filter(Boolean);
@@ -525,7 +527,8 @@ export class Character {
     });
     this._springs = []; // spring bones (player/springBones.js): the hair's, and worn gear's
     this._gearSprings = new Map(); // worn mesh -> its Spring
-    this._makeHairSprings();
+    if (this.rig?.springs.length) this._springs.push(...this.rig.springs); // (its own hair bones)
+    else this._makeHairSprings();
   }
 
   // The hair's spring bones: two, under the head (the models' hair is part of the head's mesh, with no bones of its
@@ -955,6 +958,7 @@ export class Character {
     // springs.
     if (this._rag) {
       this._rag.update(dt);
+      if (this.rig && !lite) this.rig.update(dt, { dead: true });
       this.model.updateMatrixWorld(true);
       if (!lite && this._springs.length) { this.root.updateWorldMatrix(true, false); this.model.updateMatrixWorld(true); for (const sp of this._springs) sp.update(dt); }
       return;
@@ -1074,6 +1078,7 @@ export class Character {
     this._updateLand();
     if (!lite) this._spreadTwist();
     this._skyLate();
+    if (this.rig && !lite) this.rig.update(dt, { breath: this._breath, pant: THREE.MathUtils.clamp((this.breathRate - 0.28) * 2, 0, 1), dead: /^death/.test(this.currentName ?? '') });
     // The spring bones last, on the body as it ends up (full detail only: far off they rest).
     if (!lite && this._springs.length) {
       // (where the body stands this frame: the root may have been moved since its matrices were last made)
