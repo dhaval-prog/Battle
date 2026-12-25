@@ -87,6 +87,13 @@ function cartoonLeaves(t) {
   return n;
 }
 
+// The two paints (made once, shared by every building and the bridge: world/wcBridge.js).
+let paintCache = null;
+export function paints() {
+  if (!paintCache) { seed = 7; paintCache = { wallTex: wash('#f3e6d3', ['rgba(242,180,170,A)', 'rgba(170,200,230,A)', 'rgba(250,215,160,A)', 'rgba(200,180,220,A)'], true), trimTex: wash('#e9eef2', ['rgba(150,180,210,A)', 'rgba(220,200,230,A)'], false) }; }
+  return paintCache;
+}
+
 export function buildWatercolourTown({ scene, town }) {
   return WC_BUILDINGS.map((spec) => buildWatercolour({ scene, town, spec })).filter(Boolean);
 }
@@ -108,8 +115,7 @@ export function buildWatercolour({ scene, town, spec }) {
   const FX = (x) => wp.x + fit1(x - WC.centre[0], 8, hx), FZ = (z) => wp.z + fit1(z - WC.centre[1], 7, hz);
 
   // ---- the walls, trim and roof repainted ----
-  const wallTex = wash('#f3e6d3', ['rgba(242,180,170,A)', 'rgba(170,200,230,A)', 'rgba(250,215,160,A)', 'rgba(200,180,220,A)'], true);
-  const trimTex = wash('#e9eef2', ['rgba(150,180,210,A)', 'rgba(220,200,230,A)'], false);
+  const { wallTex, trimTex } = paints();
   const WALL = new THREE.MeshToonMaterial({ map: wallTex, color: 0xf2e2cc, emissive: 0xffe6c8, emissiveMap: wallTex, emissiveIntensity: WC.glow.wall });
   const isBrick = (m) => m && (m.customProgramCacheKey?.() === 'brick' || m.userData?.keepShader);
   const done = new Map(), box = new THREE.Box3();
@@ -408,7 +414,7 @@ export function buildWatercolour({ scene, town, spec }) {
 }
 
 // Every plain mesh under root baked into one mesh per material (multi-material meshes left as they are).
-function mergeByMaterial(root) {
+export function mergeByMaterial(root) {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), groups = new Map(), old = [];
   root.traverse((o) => {
