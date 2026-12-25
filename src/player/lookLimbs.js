@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { deinterleaveGeometry } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-const LIMB = /^(mixamorig\d*)(Left|Right)(Shoulder|Arm|ForeArm|Hand.*|Leg)$/;
+const LIMB = /^(mixamorig\d*)(Left|Right)(Shoulder|Arm|ArmTwist\d|ForeArm|ForeArmTwist\d|Hand.*|Leg)$/; // (the twist bones a deeper rig has: player/rigExtras.js)
 const variants = new WeakMap(); // base geometry -> Map(key -> geometry)
 
 // The geometry with robot parts [left arm, right arm, left shin, right shin] (1 = robot), for this mesh's model.
@@ -69,6 +69,20 @@ function build(base, skeleton, [aL, aR, sL, sR]) {
     if (name === 'position' || name === 'normal' || name === 'outlineNormal' || name === 'tangent') for (let j = 0; j < m; j++) arr[(n + j) * k] *= -1;
     if (name === 'skinIndex') for (let j = 0; j < m * 4; j++) arr[n * 4 + j] = twin[arr[n * 4 + j]];
     out.setAttribute(name, new THREE.BufferAttribute(arr, k, A.normalized));
+  }
+  // The corrective shapes (player/rigExtras.js): a copied limb takes its twin's shape (elbow_L for elbow_R),
+  // mirrored, so the side it's now on drives it.
+  const mp = g.morphAttributes.position;
+  if (mp?.length) {
+    const byName = new Map(mp.map((A, i) => [A.name, i]));
+    out.morphAttributes.position = mp.map((A) => {
+      const arr = new Float32Array((n + m) * 3), src = A.array;
+      for (let i = 0; i < n; i++) for (let q = 0; q < 3; q++) arr[i * 3 + q] = A.getComponent(i, q);
+      const twinShape = mp[byName.get(A.name.replace(/_(L|R)$/, (x, s) => (s === 'L' ? '_R' : '_L'))) ?? byName.get(A.name)];
+      for (let j = 0; j < m; j++) for (let q = 0; q < 3; q++) arr[(n + j) * 3 + q] = twinShape.getComponent(order[j], q) * (q === 0 ? -1 : 1);
+      const B = new THREE.BufferAttribute(arr, 3); B.name = A.name; return B;
+    });
+    out.morphTargetsRelative = g.morphTargetsRelative;
   }
   const all = keep.concat(add.map((v) => map.get(v)));
   out.setIndex(new THREE.BufferAttribute(n + m > 65535 ? new Uint32Array(all) : new Uint16Array(all), 1));
