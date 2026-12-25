@@ -77,7 +77,9 @@ export const OPEN_CONTAINERS = 6;
 // The pad: concrete under the buildings, its south band and its east strip left to the forest (plan mm).
 export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 546], [0, 546]];
 // FLIGHT_W: each flight's width (and so the hatch over it, m); LANDING: the floor at its foot and its top, to turn on.
-const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 2.2, LANDING = 1.8;
+// STEP_TREAD: each step's depth at most (m; less where the building's too short for it): the flight (and its hatch)
+// as long as that makes it, a gentler climb (0.34 before: a shorter, steeper flight).
+const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 2.2, LANDING = 1.8, STEP_TREAD = 0.45;
 // The rail round each stair opening: open (posts at most `post` m apart, a handrail `h` m up and a middle rail), not
 // a solid wall: seen through and shot through; the body can't go over it (an invisible grille as tall: SEE_HIDDEN).
 const STAIR_RAIL = { h: 0.9, post: 1.1, postW: 0.06, rail: 0.05, mid: 0.45 };
@@ -258,7 +260,7 @@ function building(b) {
   const ups = b.kind === 'canopy' ? [] : [...levels.slice(1), top]; // (up to each floor, and the terrace)
   let from = 0;
   ups.forEach((to, i) => {
-    const rise = to - from, copies = stoneCopies(rise, STEP_RISE), n = STONE_RISERS * copies, r = rise / n, tread = Math.min(0.34, (zB - zA) / n), run = tread * n;
+    const rise = to - from, copies = stoneCopies(rise, STEP_RISE), n = STONE_RISERS * copies, r = rise / n, tread = Math.min(STEP_TREAD, (zB - zA) / n), run = tread * n;
     const [x0, x1] = colX(i % 2), north = i % 2 === 0; // (the first flight goes south, the next north, ...)
     const s0 = north ? zA : zB - 0; // where it starts (at the bottom)
     for (let k = 0; k < n; k++) {
