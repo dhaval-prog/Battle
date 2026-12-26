@@ -9,11 +9,16 @@ import { assembleKit } from '../src/world/kit/assemble.js';
 import { chamferBox, holedRects, triCount } from '../src/world/kit/geo.js';
 
 // The town buildings' entries these layouts are for (world/town.js BUILDINGS: sizes in plan mm, a plan mm 0.1 m).
-const TOWN = { 'BLDG 2': { name: 'BLDG 2', w: 160, d: 140, h: 5.5, levels: [0], doors: [['n', 2], ['s', -2]], stairs: 'w' } };
+const TOWN = {
+  'BLDG 2': { name: 'BLDG 2', w: 160, d: 140, h: 5.5, levels: [0], doors: [['n', 2], ['s', -2]], stairs: 'w' },
+  'BLDG 4': { name: 'BLDG 4', w: 180, d: 120, h: 5.5, levels: [0], doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5] },
+  'Middle-left wing': { name: 'Middle-left wing', w: 90, d: 130, h: 5.5, levels: [0], doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2] },
+};
 const build = (L) => {
   const b = TOWN[L.name], W = b.w / 10, D = b.d / 10, top = b.h - 1.0;
   // (the stairs' hatch, as world/town.js cuts it for a 4.5 m climb along the west wall)
-  return assembleKit(L, { faces: faceHoles(b, W, D, L.wall, top), hatches: [[-7.7, -4.9, -5.5, 4.9]], top, h: b.h });
+  const inX = L.hx - L.wall, inZ = L.hz - L.wall; // (the stairs' hatch along the west wall, as world/town.js cuts it: a 2.2 m flight between 1.8 m landings)
+  return assembleKit(L, { faces: faceHoles(b, W, D, L.wall, top), hatches: [[-inX, -inZ + 1.8, -inX + 2.2, inZ - 1.8]], top, h: b.h });
 };
 
 test('chamfered box: closed, 44 triangles, every face facing out', () => {
@@ -43,6 +48,15 @@ for (const [name, L] of Object.entries(KIT_LAYOUTS)) {
     assert.ok(far.calls <= B.farCalls, `far: ${far.calls} draw calls`);
     assert.ok(k.stats.ms < 4000, `built in ${k.stats.ms} ms`);
     console.log(`  ${name}: ${k.stats.tris} triangles (shell ${far.tris}), ${k.stats.calls} draw calls, ${k.stats.bakeVerts} vertices baked, ${Math.round(k.stats.ms)} ms`);
+  });
+
+  test(`${name}: the ground floor's loot spot clear of solid props`, () => {
+    // (world/town.js puts it 1.2 m in from the corner away from the stairs: the south-east one)
+    const lx = L.hx - L.wall - 1.2, lz = L.hz - L.wall - 1.2;
+    for (const p of L.props.filter((q) => q.solid !== false)) {
+      const [x0, z0, x1, z1] = propBox(p);
+      assert.ok(!(x0 - 0.5 < lx && x1 + 0.5 > lx && z0 - 0.5 < lz && z1 + 0.5 > lz), `${p.kind} at ${p.at} on the loot spot`);
+    }
   });
 
   test(`${name}: collision inside the walls, doorways open, light baked`, () => {

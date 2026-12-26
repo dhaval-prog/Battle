@@ -31,7 +31,7 @@ export const WC = {
 // nothing goes in ([x0, y0, z0, x1, y1, z1] from its middle).
 export const WC_BUILDINGS = [
   { name: 'town_bldg_2', kit: true, hx: 8, hz: 7, ductWest: -6.69, ivy: 'greenery', street: { x: [-12.2, 13.8], kerb: 8.45, side: -1, grates: [1.6, -3.8] }, keepOut: [] },
-  { name: 'town_bldg_4', hx: 9, hz: 6, ductWest: -3.3, ivy: 'curtains', street: { x: [-16.0, -0.7], kerb: -11.8, side: 1, grates: [-9.0, -4.2] },
+  { name: 'town_bldg_4', kit: true, hx: 9, hz: 6, ductWest: -3.3, ivy: 'curtains', street: { x: [-16.0, -0.7], kerb: -11.8, side: 1, grates: [-9.0, -4.2] },
     keepOut: [[-9.5, 0.2, 5.6, -3.5, 9, 18]] }, // (the bridge: off its south face, 6.5 m west of its middle, and the stone arch under it)
   // House models (world/houses.js): found by their model, their walls and roof by rays; `lip` the parapet over the
   // roof, `wallTop` how high the wall pieces go (the corner block: its shop floor only), `skip` parts that don't suit.

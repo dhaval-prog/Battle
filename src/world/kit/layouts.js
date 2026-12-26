@@ -56,4 +56,62 @@ export const BLDG2 = {
   outside: { awning: ['n', 2], pilasterEvery: 4, plinth: 0.55, band: [2.95, 3.1], cornice: 4.35 },
 };
 
-export const KIT_LAYOUTS = { 'BLDG 2': BLDG2 };
+// BLDG 4: a corner shop. Aisles of shelving down the shop floor (high cover), drinks coolers on the north wall,
+// the till by the south door; a back office in the north-east corner (its door off the shop floor, the east door
+// opening just south of it). The stairs run up the west wall to the terrace (and the bridge to the wing).
+export const BLDG4 = {
+  name: 'BLDG 4', hx: 9, hz: 6, wall: 0.3, floor: 0.15, roof: 4.5, slab: 0.4, parapet: 5.5,
+  doors: [['s', 3, 1.6, 2.45], ['e', 0, 1.6, 2.45]],
+  stairStrip: [-8.7, -5.7, -5.5, 5.7],
+  walls: [
+    { a: [4.0, -5.7], b: [4.0, -1.5], doors: [[-3.6, -2.2]] }, // the office's west wall and its door
+    { a: [4.0, -1.5], b: [8.7, -1.5] }, // the office's south wall
+  ],
+  rooms: [{ name: 'office', box: [4.0, -5.7, 8.7, -1.5], floor: 'wood', lower: 'panel' }],
+  rest: { name: 'shop', floor: 'tile', lower: 'panel' },
+  menuX: -4.6,
+  props: [
+    // the shop floor: three aisles of shelving, the coolers, the till, a stack of crates (low cover), boxes
+    { kind: 'shelf', at: [-3.4, -1.4], size: [0.6, 3.2], h: 1.9, cover: 'high' },
+    { kind: 'shelf', at: [-0.6, -1.4], size: [0.6, 3.2], h: 1.9, cover: 'high' },
+    { kind: 'shelf', at: [2.0, -2.2], size: [0.6, 2.4], h: 1.9, cover: 'high' },
+    { kind: 'fridge', at: [0.0, -5.3], size: [0.8, 0.7], h: 1.95, cover: 'high' },
+    { kind: 'fridge', at: [0.85, -5.3], size: [0.8, 0.7], h: 1.95, cover: 'high' },
+    { kind: 'counter', at: [5.0, 3.4], size: [0.6, 1.8], h: 1.05, cover: 'low' },
+    { kind: 'crates', at: [-2.0, 3.2], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+    { kind: 'boxes', at: [1.2, 1.6], size: [0.9, 0.7], h: 0.8, solid: false },
+    // the office: a desk and chair, a shelf of files (high cover)
+    { kind: 'table', at: [6.4, -4.5], size: [1.4, 0.7], h: 0.75 },
+    { kind: 'chair', at: [6.4, -3.75], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 },
+    { kind: 'shelf', at: [5.0, -5.4], size: [1.6, 0.45], h: 1.9, cover: 'high' },
+  ],
+  lamps: [[-4.8, -2.0], [-2.0, -1.4], [0.7, -1.4], [-2.0, 2.8], [2.0, 2.4], [5.6, 2.6], [6.4, -3.6]],
+  outside: { awning: ['s', 3], pilasterEvery: 4.5, plinth: 0.55, band: [2.95, 3.1], cornice: 4.35 },
+};
+
+// The middle-left wing: a bike repair shop. The shop at the front (south door), a counter and a rack of parts;
+// the workshop behind a partition (its own door from the yard on the east), a workbench, a steel stand (low
+// cover), shelving. The stairs run up the west wall to the terrace (the bridge to BLDG 4, the deck to the east).
+export const WING = {
+  name: 'Middle-left wing', hx: 4.5, hz: 6.5, wall: 0.3, floor: 0.15, roof: 4.5, slab: 0.4, parapet: 5.5,
+  doors: [['e', -3, 1.6, 2.45], ['s', 1, 1.6, 2.45]],
+  stairStrip: [-4.2, -6.2, -1.0, 6.2],
+  walls: [{ a: [-1.0, -0.6], b: [4.2, -0.6], doors: [[1.4, 2.8]] }], // between the workshop and the shop, and its doorway
+  rooms: [{ name: 'workshop', box: [-1.0, -6.2, 4.2, -0.6], floor: 'concrete', lower: 'tile' }],
+  rest: { name: 'shop', floor: 'wood', lower: 'panel' },
+  props: [
+    // the shop
+    { kind: 'counter', at: [3.4, 1.8], size: [0.6, 1.8], h: 1.05, cover: 'low' },
+    { kind: 'crates', at: [0.4, 2.6], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+    { kind: 'shelf', at: [3.95, 4.9], size: [0.45, 2.0], h: 1.9, cover: 'high' },
+    // the workshop
+    { kind: 'table', at: [0.6, -5.6], size: [1.8, 0.7], h: 0.9 },
+    { kind: 'island', at: [1.6, -3.0], size: [1.6, 0.8], h: 0.95, cover: 'low' },
+    { kind: 'shelf', at: [3.95, -5.3], size: [0.45, 1.6], h: 1.9, cover: 'high' },
+    { kind: 'boxes', at: [-0.3, -2.0], size: [0.9, 0.7], h: 0.8, solid: false },
+  ],
+  lamps: [[1.6, -3.4], [0.6, -5.2], [1.2, 1.6], [1.6, 4.4]],
+  outside: { awning: ['s', 1], pilasterEvery: 4, plinth: 0.55, band: [2.95, 3.1], cornice: 4.35 },
+};
+
+export const KIT_LAYOUTS = { 'BLDG 2': BLDG2, 'BLDG 4': BLDG4, 'Middle-left wing': WING };

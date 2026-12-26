@@ -79,7 +79,7 @@ Every model is within budget. The four that were over were brought in like this:
 
 ## Kit buildings (made in code)
 
-Buildings you play in are made from a kit of parts in code (`src/world/kit/`), not modelled. BLDG 2 is the first. How to make one:
+Buildings you play in are made from a kit of parts in code (`src/world/kit/`), not modelled. BLDG 2, BLDG 4 and the middle-left wing are made this way. How to make one:
 
 1. **Write its layout** in `src/world/kit/layouts.js`. A layout gives:
    - the size, storey heights and wall thickness;
@@ -97,7 +97,7 @@ Buildings you play in are made from a kit of parts in code (`src/world/kit/`), n
    - storeys 2.8–4.6 m;
    - 1 m kept clear in front of every doorway and along the stairs.
 
-   The same test builds the building and checks that it stays within `BUDGET.building` (see `docs/PERF_BUDGET.md`), that its collision stays inside its walls, that its doorways are open, and that its light is baked.
+   Also put the building's `BUILDINGS` entry (size, doors, parapet gaps) in the test's `TOWN` table. The same test builds the building, checks that its ground-floor loot spot is clear of solid props, and checks that it stays within `BUDGET.building` (see `docs/PERF_BUDGET.md`), that its collision stays inside its walls, that its doorways are open, and that its light is baked.
 3. **Collision.** The outside walls, floors, roof and stairs still collide from `town.js`. They are hidden there and the kit draws them. Partitions and solid props add hidden boxes too. Rerun `node tools/export-map.cjs` so the server has them.
 4. **What the kit draws** (`src/world/kit/assemble.js`):
    - walls with real window and door reveals;

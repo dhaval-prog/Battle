@@ -251,7 +251,7 @@ function faceYaw(f) { return { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2
 // the dining room, stains by the kitchen door and the tables, scuffs at the doorways.
 function defaultInsideDecals(L, faces, rnd) {
   const out = [], F = L.floor, inZ = L.hz - L.wall, inX = L.hx - L.wall;
-  out.push({ o: [-0.6, 1.75, -inZ + 0.01], a: [1, 0, 0], b: [0, 1, 0], w: 1.2, h: 0.9, n: [0, 0, 1], cell: 'menu' });
+  out.push({ o: [(L.menuX ?? 0) - 0.6, 1.75, -inZ + 0.01], a: [1, 0, 0], b: [0, 1, 0], w: 1.2, h: 0.9, n: [0, 0, 1], cell: 'menu' });
   out.push({ o: [-0.15, 1.35, inZ - 0.01], a: [-1, 0, 0], b: [0, 1, 0], w: 0.6, h: 0.85, n: [0, 0, -1], cell: 'poster' });
   for (const p of L.props ?? []) if (p.kind === 'table' || p.kind === 'island') out.push({ o: [p.at[0] - 0.6, F + 0.002, p.at[1] - 0.6], a: [1, 0, 0], b: [0, 0, 1], w: 1.2, h: 1.2, n: [0, 1, 0], cell: rnd() < 0.5 ? 'stain' : 'ring' });
   for (const w of L.walls ?? []) for (const [u0, u1] of w.doors ?? []) {

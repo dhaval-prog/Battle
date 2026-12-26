@@ -29,7 +29,7 @@ Kit buildings have their own budget, `BUDGET.building` in `src/world/kit/metrics
 | Triangles | 60k | 14k |
 | Draw calls | 24 | 6 |
 
-BLDG 2 measures about 28k triangles and 13 draw calls near, and about 3k triangles and 3 draw calls far. It is built and baked at load in about 0.4 s on a desktop.
+Measured near: BLDG 2 about 28k triangles and 13 draw calls, BLDG 4 about 24k and 12, the middle-left wing about 14k and 13. Far, each is about 2–3k triangles and 3 draw calls. It is built and baked at load in about 0.4 s on a desktop.
 
 ## Measured so far (no real phone yet)
 
