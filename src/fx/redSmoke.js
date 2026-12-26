@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { Particles } from './particles.js';
 import { smokeHiss } from './audio.js';
+import { FX_LOOK } from './fxLook.js';
 
 export const RED_SMOKE = {
   burn: 18, // s it pours out
@@ -14,8 +15,8 @@ export const RED_SMOKE = {
   life: [11, 16], // s each puff lasts
   size: [3.6, 6.4], // m: a puff's size when fully grown
   spread: [0.5, 3.2], // m/s: how fast a puff rolls out from the can (slowed by the air: drag)
-  color: [1.05, 1.05, 1.06], // dense: white
-  color1: [0.78, 0.8, 0.83], // thinned out: pale grey
+  color: FX_LOOK.smoke.dense.map((v) => v * 1.08), // dense: white (a touch over, it's lit from inside the cloud), in the shared warm light (fx/fxLook.js)
+  color1: FX_LOOK.smoke.thin, // thinned out: pale grey
   alpha: 0.8,
 };
 

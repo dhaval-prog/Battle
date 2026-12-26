@@ -4,6 +4,7 @@
 // smoke puffs (fx/particles.js, the game's `effects.smoke`), low and short-lived.
 // kickDust(smoke, at, kind, { n, power, dir, out, up }).
 import * as THREE from 'three';
+import { grade } from './fxLook.js';
 
 // kind: the footsteps' surfaces (tile, wood, fabric, grass, needles) and the bullets' (wall, floor, metal, stone,
 // dirt). c, c1: its colour starting and fading; a: how thick; k: how many.
@@ -20,6 +21,8 @@ export const DUST_OF = {
   grass: { c: [0.5, 0.49, 0.37], c1: [0.62, 0.6, 0.5], a: 0.45, k: 0.6 },
   sand: { c: [0.7, 0.6, 0.44], c1: [0.8, 0.72, 0.58], a: 1, k: 1.2 },
 };
+// (seen in the same warm light as every other effect: fx/fxLook.js)
+for (const d of Object.values(DUST_OF)) { d.c = grade(d.c); d.c1 = grade(d.c1); }
 const rand = (a, b) => a + Math.random() * (b - a);
 
 // at: where (world); n: puffs before the surface's share; power 0..1: how hard (faster, bigger, thicker);

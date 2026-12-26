@@ -4,6 +4,8 @@
 // Surfaces (IMPACT): 'fabric' (the sofas: no flash, dark fibres, a soft puff), 'wood' (the TV unit), 'floor'
 // (the tiles), 'metal', 'stone' (rocks), 'dirt' and 'grass' (the forest floor) and 'wall' (anything else).
 import * as THREE from 'three';
+import { FX_LOOK, grade, mix } from './fxLook.js';
+import { DUST_OF } from './moveDust.js';
 
 export const IMPACT = {
   fabric: { flash: 0, dust: [0.2, 0.2, 0.22], bits: [0.03, 0.03, 0.035], n: 3, puff: 0.12, speed: 1.6, hole: 0.07, holeDark: 0.85 },
@@ -20,6 +22,14 @@ export const IMPACT = {
   // Grass: blades and soil, a little dust.
   grass: { flash: 0, dust: [0.5, 0.45, 0.32], bits: [0.22, 0.38, 0.12], n: 13, puff: 0.16, speed: 3.1, hole: 0.06, holeDark: 0.8 },
 };
+// A bullet's puff is the same dust a foot kicks off that surface (fx/moveDust.js DUST_OF, already in the warm grade
+// of fx/fxLook.js), a little lighter as it bursts; its bits in the same grade.
+for (const [k, I] of Object.entries(IMPACT)) {
+  const D = DUST_OF[k];
+  if (D) I.dust = mix(D.c, D.c1, FX_LOOK.impactLift);
+  else I.dust = grade(I.dust);
+  I.bits = grade(I.bits);
+}
 // The furniture's own bigger reaction on top (in metres, the furniture being giant): the TV unit throws wood
 // splinters (long thin sticks) and chunks with a puff of sawdust; a sofa throws scraps of its navy fabric and
 // crumbs of yellow foam with a little fluff. Each: [how many, size [min, max] as [x, y, z], colours, speed].

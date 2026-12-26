@@ -152,6 +152,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
   choice('aimview', 'aimView');
   choice('dot', 'dotColor');
   choice('motion', 'motion');
+  choice('tod', 'timeOfDay');
   choice('assist', 'aimAssist', () => settings.aimAssist ?? (touchDevice ? 'low' : 'off'));
   choice('cvd', 'colorBlind');
   sheet.querySelectorAll('[data-cvd]').forEach((o) => o.addEventListener('click', () => applyPalette(settings.colorBlind)));

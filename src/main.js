@@ -1,5 +1,6 @@
 // The soldier on an empty field: browse every animation in the viewer, or
 // tap "Walk around" to control them (keyboard + mouse, or touch on phones).
+import { timeNow } from './world/timeInit.js'; // (first: the time of day into the look before anything reads it)
 import { fixLoops } from './player/gaitFit.js';
 import './assetv.js'; // (first: every file's URL gets its fingerprint, before anything loads)
 import * as THREE from 'three';

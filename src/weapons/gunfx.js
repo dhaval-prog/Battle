@@ -10,6 +10,7 @@ import { Pops, TILE } from '../fx/pop.js';
 import { Impacts } from '../fx/impacts.js';
 import { GUN_STYLE, HIT_STYLE } from '../fx/style.js';
 import { MuzzleBeams } from '../fx/muzzleBeam.js';
+import { FX_LOOK } from '../fx/fxLook.js';
 
 const MAX_CASINGS = 60;
 const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
@@ -413,11 +414,11 @@ export class GunFx {
           const a = (this._curlT += 0.55), r = 0.12 + 0.08 * Math.sin(a * 0.37);
           this.smoke.spawn({
             pos: mp.clone(), vel: new THREE.Vector3(Math.cos(a) * r, rand(0.3, 0.45), Math.sin(a) * r), drag: 0.6,
-            size: rand(0.07, 0.1) * (0.8 + this.curl * 0.4), life: rand(1.8, 2.4), tile: Math.floor(rand(0, 4)), spin: rand(-0.8, 0.8), color: [0.93, 0.93, 0.96], alpha: 0.42 + this.curl * 0.15, grow: 4.5,
+            size: rand(0.07, 0.1) * (0.8 + this.curl * 0.4), life: rand(1.8, 2.4), tile: Math.floor(rand(0, 4)), spin: rand(-0.8, 0.8), color: FX_LOOK.smoke.barrel, alpha: 0.42 + this.curl * 0.15, grow: 4.5,
           });
         } else this.smoke.spawn({
           pos: mp.clone(), vel: new THREE.Vector3(rand(-0.06, 0.06), rand(0.35, 0.6), rand(-0.06, 0.06)), drag: 0.8,
-          size: rand(0.06, 0.09), life: rand(1.2, 1.7), tile: Math.floor(rand(0, 4)), spin: rand(-0.6, 0.6), color: [0.95, 0.95, 0.97], alpha: 0.4, grow: 4,
+          size: rand(0.06, 0.09), life: rand(1.2, 1.7), tile: Math.floor(rand(0, 4)), spin: rand(-0.6, 0.6), color: FX_LOOK.smoke.barrel, alpha: 0.4, grow: 4,
         });
       }
     }
