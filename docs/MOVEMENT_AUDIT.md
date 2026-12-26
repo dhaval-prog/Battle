@@ -42,7 +42,8 @@ All clips in the soldier's set were classified A–E (see appendix §3). These w
 ### Still missing (not done here)
 - **A `stairs_down` clip.** Still none (no source mocap). Done since: going down, each planted foot is put on a tread's middle (`_onTread`, `STAIR_FEET`: feet across a step edge 46% → 0% walking, 33% → 0% running on BLDG 2's flight) and the body sits back, knees giving, head down (`BODY_DYN.stairs`).
 - **Ledges above 0.7 m:** done since. The catch, hang, shimmy and climb-up were rebuilt slow and weighted from the old hang clips (`HANG`, `LEDGE` in `controller.js`): about 2.9 s from catch to standing, the arms giving under a falling catch, the legs swinging in, a pull slow off the hang. The fast wall-climb clip and the roll over the top stay out. `window_vault` stays unused at the owner's request; `rope_swing` is still unused.
-- **A single centralised state machine object.** The controller is still a priority chain (see below).
+- **A single centralised state machine object: stage one done.** `src/player/bodyState.js` works out one state for the body from the controller's fields (`stateOf`, in a fixed order), plus what holds it up (`supportOf`: ground, air, lying), and holds the one table of where each busy move may start (`ENTER`: dash, roll, slide, knockdown, stumble, prone, jump push). The start functions ask it (`can`) instead of keeping their own flag lists. `BodyState` follows it frame to frame (time in state, the one before, a hook on each change; `Character.bodyState`). `tests/bodyState.test.mjs` runs every consistent mix of the fields through the old checks and the table: they agree, bar three mixes `update()` never reaches. Still to do: moving the moves' own entry and exit code into it; cover, climbs and prone keep their logic.
+- **Grapple / rope:** the grappling rope was removed at the owner's request (PR #259), so there's no swing to join to the body layers. The ascender now hands its speed to the body: let go riding, the body keeps the cable's speed and the swing's and falls into the normal landing (roll, stumble, knockdown); off at the top with the stick held it walks on, the knees taking the step; the swing meets the wall in front, bouncing off it with a jolt (`ASC_OUT`, `tests/ascend.test.mjs`). No cables are on any map now (`ASCENDERS` in `main.js` is empty), so this is ready for when one is placed. `rope_swing` stays unused: it is a 4.6 m swing-across with its own travel, which only fits a rope swing.
 
 ### Physics added
 | Constant (`src/player/controller.js`) | Values |
@@ -73,7 +74,7 @@ New states fit into that chain without reordering anything:
 - `_wind` (the jump push);
 - `_landClip` (the standing landing).
 
-A rewrite into one state-machine object was not done: it would touch every working mechanic (cover, rope, vault, prone, online clip replay) for no visible gain, and the rules forbid breaking working mechanics.
+A rewrite into one state-machine object in one go was not done: it would touch every working mechanic (cover, rope, vault, prone, online clip replay). It is being done in stages instead: stage one (`bodyState.js`, above) names the state and owns the transition table, with the old behaviour checked by test.
 
 ### Armed and unarmed
 Unarmed:
