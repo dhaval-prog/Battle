@@ -844,7 +844,22 @@ body.sky #actions .act:not(.eye), body.sky #inv, body.sky #crosshair, body.sky #
 #killFeed div { display: flex; align-items: center; gap: 7px; padding: 2px 14px 2px 10px; border-radius: 0; color: #fff; text-shadow: 0 1px 2px #000;
   background: linear-gradient(270deg, rgba(12,14,20,0), rgba(12,14,20,.55) 18%); clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
 #killFeed div.mine { background: linear-gradient(270deg, rgba(255,201,74,0), rgba(255,201,74,.35) 18%); }
-#killFeed .how svg { width: 26px; height: 11px; fill: #eef2f6; display: block; }
+#killFeed .how { display: flex; align-items: center; gap: 4px; color: #eef2f6; }
+#killFeed .how svg { height: 11px; width: auto; fill: currentColor; display: block; }
+#killFeed .how.sniper svg { height: 10px; } #killFeed .how.pistol svg, #killFeed .how.grenade svg, #killFeed .how.melee svg, #killFeed .how.zone svg { height: 12px; }
+#killFeed .how .hs { display: block; width: 12px; height: 12px; color: #ffd60a; font-style: normal; }
+#killFeed .how .hs svg { height: 12px; }
+#killFeed .how small { font: italic 700 11px/1 var(--hud-font); color: #cfd8e3; letter-spacing: .02em; }
+#killFeed em { font: italic 900 12px/1 var(--hud-font); color: #1a1205; background: #ffc94a; padding: 2px 5px 1px; margin-left: 2px; transform: skewX(-12deg); }
+#killFeed div.me { background: linear-gradient(270deg, rgba(255,59,48,0), rgba(255,59,48,.38) 18%); }
+/* A new row: slides in from the left, a light passing over it; yours with a gold flash. */
+#killFeed div { animation: feedIn .32s cubic-bezier(.2,.9,.25,1.15) both; position: relative; overflow: hidden; }
+#killFeed div::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.38) 50%, transparent 70%); transform: translateX(-110%); animation: feedShine .7s .12s ease-out both; pointer-events: none; }
+#killFeed div.mine::after { background: linear-gradient(100deg, transparent 25%, rgba(255,214,100,.7) 50%, transparent 75%); }
+#killFeed div.gone { animation: feedOut .5s ease-in forwards; }
+@keyframes feedIn { from { transform: translateX(-28px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes feedShine { to { transform: translateX(110%); } }
+@keyframes feedOut { to { transform: translateX(-16px); opacity: 0; } }
 /* The damage numbers: white (gold for a head shot, red for the kill) with a dark edge, in the game's type. */
 .dmgNum { font: italic 900 22px/1 var(--hud-font); letter-spacing: .01em; color: #fff; -webkit-text-stroke: 4px #1a1a1a; paint-order: stroke fill; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
 .dmgNum.head { color: #ffd60a; -webkit-text-stroke-color: #2a1c00; font-size: 28px; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
@@ -853,6 +868,7 @@ body.sky #actions .act:not(.eye), body.sky #inv, body.sky #crosshair, body.sky #
 #elimBanner { position: fixed; left: 50%; top: 64%; transform: translateX(-50%); z-index: 12; pointer-events: none; opacity: 0;
   font: italic 900 26px/1 var(--hud-font); letter-spacing: .04em; color: #fff; -webkit-text-stroke: 1.5px #1a1a1a; paint-order: stroke fill; white-space: nowrap; }
 #elimBanner span { color: #ff3b30; }
+#elimBanner small { display: block; margin-top: 5px; text-align: center; font: italic 900 15px/1 var(--hud-font); color: #ffc94a; -webkit-text-stroke: 1px #1a1205; letter-spacing: .08em; }
 #elimBanner.show { animation: elimIn 1.6s ease-out forwards; }
 @keyframes elimIn { 0% { opacity: 0; transform: translateX(-50%) scale(1.35); } 10% { opacity: 1; transform: translateX(-50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) translateY(-6px); } }
 
@@ -972,3 +988,31 @@ html:not([data-cvd="off"]) #sense .dmg .arc { fill: var(--c-dmg) !important; fil
 html:not([data-cvd="off"]) #hitMark.toon.head i { background: var(--c-head); }
 html:not([data-cvd="off"]) #hitMark.toon.kill i { box-shadow: 0 0 0 2px var(--c-kill), 0 0 10px 2px var(--c-kill); }
 html:not([data-cvd="off"]) .dmgNum.head { color: var(--c-head); }
+
+/* ---- Movement in the menus and the HUD (cut short with Settings › Motion › Reduced: body.calm, or the system's own
+   reduced-motion setting). `translate` is animated rather than `transform`, so each element keeps its own transform. */
+/* The home menu: its buttons rise in one after another each time it shows; Deploy breathes, a light passes over it. */
+#home:not(.hm-out) .hm-btns > * { animation: menuRise .42s cubic-bezier(.2,.85,.3,1.1) both; }
+#home:not(.hm-out) .hm-btns > :nth-child(2) { animation-delay: .05s; } #home:not(.hm-out) .hm-btns > :nth-child(3) { animation-delay: .1s; }
+#home:not(.hm-out) .hm-btns > :nth-child(4) { animation-delay: .15s; } #home:not(.hm-out) .hm-btns > :nth-child(5) { animation-delay: .2s; }
+#home:not(.hm-out) .hm-btns > :nth-child(n+6) { animation-delay: .25s; }
+#home .hm-b { transition: background .15s, scale .12s; }
+#home .hm-b:active, .hm-joinbox .hm-b:active { scale: .97; }
+#home .hm-deploy { position: relative; overflow: hidden; animation: deployBreath 2.6s ease-in-out infinite; }
+#home .hm-deploy::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 35%, rgba(255,255,255,.35) 50%, transparent 65%); translate: -120% 0; animation: deployShine 3.2s 1s ease-in-out infinite; pointer-events: none; }
+@keyframes menuRise { from { opacity: 0; translate: 0 12px; } to { opacity: 1; translate: 0 0; } }
+@keyframes deployBreath { 0%, 100% { box-shadow: 0 0 0 0 rgba(201,84,46,0); } 50% { box-shadow: 0 0 0 5px rgba(201,84,46,.28); } }
+@keyframes deployShine { 0%, 55% { translate: -120% 0; } 85%, 100% { translate: 120% 0; } }
+/* The HUD comes in from its edges at the start of a match. */
+body.playing .hp-map { animation: hudFrom .5s .1s cubic-bezier(.2,.85,.3,1.1) both; --hx: 30px; --hy: -10px; }
+body.playing .hp-me { animation: hudFrom .5s .18s cubic-bezier(.2,.85,.3,1.1) both; --hx: -30px; --hy: 10px; }
+body.playing #hudPro .br { animation: hudFrom .5s .24s cubic-bezier(.2,.85,.3,1.1) both; --hx: 30px; --hy: 10px; }
+body.playing #hudPro .top { animation: hudFrom .5s .3s cubic-bezier(.2,.85,.3,1.1) both; --hx: 0px; --hy: -18px; }
+@keyframes hudFrom { from { opacity: 0; translate: var(--hx) var(--hy); } to { opacity: 1; translate: 0 0; } }
+/* The results: the card drops in, the table's rows one after another. */
+#results .rs-card { animation: menuRise .4s cubic-bezier(.2,.85,.3,1.1) both; }
+#results tbody tr { animation: menuRise .35s cubic-bezier(.2,.85,.3,1.1) both; }
+#results tbody tr:nth-child(2) { animation-delay: .06s; } #results tbody tr:nth-child(3) { animation-delay: .12s; } #results tbody tr:nth-child(4) { animation-delay: .18s; }
+#results tbody tr:nth-child(5) { animation-delay: .24s; } #results tbody tr:nth-child(n+6) { animation-delay: .3s; }
+body.calm *, body.calm *::after, body.calm *::before { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+@media (prefers-reduced-motion: reduce) { #home *, #home *::after, #results *, #killFeed *, #killFeed *::after, body.playing #hudPro *, .hp-map, .hp-me { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; } }

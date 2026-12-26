@@ -38,6 +38,7 @@ import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from '.
 import { newBodyDyn, dashKick, stumbleKick, windKick, landCarryKick, dynHips, dynUpper, dynArms } from './bodyDyn.js';
 import { runStyle, newRunStyleState } from './runStyle.js';
 import { GRIP, marksNow, reloadAt, limitWrist, pushOut, clearBody } from './gunGrip.js';
+import { sampleLegs, bestStart, legsNow } from './poseMatch.js';
 const PUSH_EVERY = 3; // (the palms kept out of the gun: worked out every this many frames: _clearGun, _leftArmTo)
 import { breathe, recoilArm, setupHands, fingerLife, hitPart, partSprings, kickPart, hitLimbs } from './rigLife.js';
 
@@ -850,6 +851,11 @@ export class Character {
       else if (/^idle/.test(name) && !once && !GAIT.test(this.currentName ?? '')) next.time = Math.random() * next.getClip().duration; // (standing: each character at its own point of the idle, not all in step)
       else if (from && !once && GAIT.test(name) && GAIT.test(this.currentName ?? '') && from.loop === THREE.LoopRepeat) {
         next.time = (from.time / from.getClip().duration) * next.getClip().duration; // same point of the step
+      } else if (from && !once && GAIT.test(name) && !this.lite) {
+        // (into a gait from anything else: at the point of its cycle whose legs are nearest to where they are: poseMatch.js)
+        const clip = next.getClip(), legs = clip.userData.legs === undefined ? (clip.userData.legs = sampleLegs(clip)) : clip.userData.legs;
+        const now = legs && legsNow(this.bones);
+        if (now) next.time = bestStart(legs, now).t;
       }
     }
     next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);

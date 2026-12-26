@@ -672,6 +672,7 @@ const tel = createTelemetry({
   }),
 });
 applyPalette(settings.colorBlind ?? 'off'); // (Settings › Colour-blind mode: ui/palette.js)
+document.body.classList.toggle('calm', settings.motion === 'reduced'); // (Settings › Motion › Reduced: the menus' and HUD's movement cut short too, styles.css .calm)
 let grenades = null;
 let heldGrenade = null;
 
@@ -2033,7 +2034,8 @@ function slotKey(i) {
 // The gun turned in the hand to show it off (not while firing, aiming, reloading or busy).
 function inspectGun() {
   if (!gunAnim || !ctl || ctl.dead || mode !== 'play' || busyHands() || ctl.input.fire || ads > 0.3 || !hero.armed || hero.holstered || hero.rifleGone) return false;
-  return gunAnim.inspect();
+  // (rounds missing from it: the magazine checked; full, or a gun without one: shown off)
+  return (vitals && vitals.mag < vitals.magSize && gunAnim.magCheck()) || gunAnim.inspect();
 }
 // A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
 const gunCard = document.getElementById('gunCard');
@@ -3732,8 +3734,27 @@ function endTeamScreens() {
 }
 // A kill, for the feed and the table (a teammate killed doesn't count).
 // In a match on your own, only the kills you're in show (you as YOU, gold; the others red).
-const FEED_GUN = '<svg viewBox="0 0 26 11"><path d="M0 3h17l2-2h5v3h2v3h-7l-2 4h-4l1-4H5L3 8H0z"/></svg>';
-function killed(by, who, how) {
+// Each way of killing its own mark in the feed (simple silhouettes, drawn for this game), then a head-shot mark and,
+// for a long shot, how far it was. Your kills close together are called out: DOUBLE, TRIPLE, MULTI (FEED.streak s
+// apart at most), on the row and under ELIMINATED. Rows slide in (styles.css #killFeed), the newest on top.
+const FEED = { rows: 5, show: 5, streak: 4.5, far: 30 }; // rows kept; s on screen; s between kills of a streak; m: a long shot
+const FEED_ICON = {
+  tommy: '<svg viewBox="0 0 26 11"><path d="M0 3h17l2-2h5v3h2v3h-7l-2 4h-4l1-4H5L3 8H0z"/></svg>',
+  smg: '<svg viewBox="0 0 24 11"><path d="M0 3h15l1-2h5v3h3v2h-7l-1 2h-2v3h-3V8H5L3 6H0z"/></svg>',
+  pistol: '<svg viewBox="0 0 16 11"><path d="M0 1h15v4H8l-1 1 1 5H4L3 6H0z"/></svg>',
+  sniper: '<svg viewBox="0 0 34 11"><path d="M0 4h8l2-1h3V1h7v2h4v1h10v2H23l-2 1h-5l-2 4h-3l1-4H6L4 8H0z"/></svg>',
+  shotgun: '<svg viewBox="0 0 30 11"><path d="M0 4h7l2-1h21v2H18v2h7v1h-9l-3 3H9l2-3H6L4 8H0z"/></svg>',
+  slime: '<svg viewBox="0 0 24 11"><path d="M0 4h4V2h9v2h6l3-2h2v6h-2l-3-2h-6v3h-3l-1 2H6V8H4V6H0z"/></svg>',
+  grenade: '<svg viewBox="0 0 12 13"><path d="M5 0h3v2h1l2 2-1 1a5 5 0 1 1-8 2 5 5 0 0 1 4-4V2h-1z"/></svg>',
+  melee: '<svg viewBox="0 0 13 12"><path d="M2 3a2 2 0 0 1 4-1 2 2 0 0 1 4 0 2 2 0 0 1 3 2v3a5 5 0 0 1-5 5H5a4 4 0 0 1-4-4V5a1 1 0 0 1 1-2z"/></svg>',
+  zone: '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/></svg>',
+};
+const FEED_HEAD = '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 0v4M6 8v4M0 6h4M8 6h4" stroke="currentColor" stroke-width="1.6"/></svg>';
+const STREAK = ['', '', 'DOUBLE KILL', 'TRIPLE KILL'];
+let streakN = 0, streakAt = -1e9;
+function streakName(n) { return n < 2 ? '' : STREAK[n] ?? `MULTI KILL ×${n}`; }
+// how: the gun ('tommy', 'sniper', ...), 'grenade', 'melee' or 'zone'. o: { head, dist } (m), when known.
+function killed(by, who, how, o = {}) {
   const team = teamOn();
   if (!by || !who || (!team && by !== meCb && who !== meCb)) return;
   if (team && by !== who && by.team !== who.team) teamKills.set(by, (teamKills.get(by) ?? 0) + 1);
@@ -3742,24 +3763,35 @@ function killed(by, who, how) {
   const name = (c) => (c === meCb ? 'YOU' : c.name);
   const col = (c) => (c === ZONE_CB ? '#6fc3ff' : team && TEAMS[c.team] ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : team ? '#e4e4e4' : '#ff6b5a');
   a.textContent = name(by); a.style.color = col(by);
-  if (how === 'grenade') m.textContent = '✸'; else if (how === 'melee') m.textContent = '✊'; else m.innerHTML = FEED_GUN;
-  m.className = 'how';
+  m.innerHTML = FEED_ICON[how] ?? FEED_ICON.tommy;
+  m.className = 'how ' + (FEED_ICON[how] ? how : 'tommy');
+  if (o.head) { const h = document.createElement('i'); h.className = 'hs'; h.innerHTML = FEED_HEAD; h.title = 'head shot'; m.append(h); }
+  if (o.dist >= FEED.far) { const d = document.createElement('small'); d.textContent = Math.round(o.dist) + 'm'; m.append(d); }
   b.textContent = name(who); b.style.color = col(who);
-  row.append(a, m, b);
-  if (by === meCb && who !== meCb) { row.classList.add('mine'); eliminated(who.name); }
+  if (by === ZONE_CB) row.append(m, b); else row.append(a, m, b);
+  if (by === meCb && who !== meCb) {
+    row.classList.add('mine');
+    const now = performance.now() / 1000;
+    streakN = now - streakAt <= FEED.streak ? streakN + 1 : 1; streakAt = now;
+    const sn = streakName(streakN);
+    if (sn) { const t = document.createElement('em'); t.textContent = '×' + streakN; row.append(t); }
+    eliminated(who.name, sn, o.head);
+  }
+  if (who === meCb) row.classList.add('me');
   feedEl.prepend(row);
-  while (feedEl.children.length > 4) feedEl.lastChild.remove();
-  setTimeout(() => row.classList.add('gone'), 5000);
-  setTimeout(() => row.remove(), 5600);
+  while (feedEl.children.length > FEED.rows) feedEl.lastChild.remove();
+  setTimeout(() => row.classList.add('gone'), FEED.show * 1000);
+  setTimeout(() => row.remove(), FEED.show * 1000 + 600);
 }
 // Your kill: ELIMINATED and their name under the crosshair for a moment.
 const elimEl = document.createElement('div');
 elimEl.id = 'elimBanner';
 document.body.appendChild(elimEl);
 let elimT = 0;
-function eliminated(name) {
-  elimEl.innerHTML = 'ELIMINATED <span></span>';
+function eliminated(name, streak = '', head = false) {
+  elimEl.innerHTML = 'ELIMINATED <span></span>' + (streak || head ? '<small></small>' : '');
   elimEl.querySelector('span').textContent = String(name ?? '').toUpperCase();
+  if (streak || head) elimEl.querySelector('small').textContent = [streak, head ? 'HEAD SHOT' : ''].filter(Boolean).join(' · ');
   elimEl.classList.remove('show'); void elimEl.offsetWidth; elimEl.classList.add('show');
   clearTimeout(elimT); elimT = setTimeout(() => elimEl.classList.remove('show'), 1600);
 }
@@ -5336,7 +5368,7 @@ function shootRound(G, spread, k, n) {
     const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
     if (who.ctl) who.ctl._shotK = KILL_MOMENT.push[gunInHands ?? 'tommy'] ?? 1; // (a kill throws the body along the shot: harder from the heavy guns)
     const kill = who.damage(amount, shotFrom.clone(), meCb, head ? 'head' : hit.clone()); // (where it hit: that part flinches)
-    if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
+    if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy', { head, dist: t });
     const at = hit.clone(), dir = shotDir.clone();
     onLand = () => { hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera }); if (kill) killMoment(head); };
     out = { head, kill, limb: !!eh.limb };
@@ -6021,7 +6053,7 @@ function tick(dt, render = true) {
     }
     if (gunAnim) {
       if (ctl.input.fire || ctl.reloading || ctl.busy || ads > 0.3 || ctl.dead) gunAnim.stopInspect(); // (an inspect stops for anything else)
-      gunAnim.update(dt, mode === 'play' ? reloadProgress() : null);
+      gunAnim.update(dt, mode === 'play' ? reloadProgress() : null, ctl.reloadKind === 'tactical');
     }
     updateAfterShot(dt);
     hero.lookDir = mode === 'play' && ctl && !ctl.dead ? aimRay : null; // (not aiming, the head looks where you look)

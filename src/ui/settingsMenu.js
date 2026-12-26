@@ -152,6 +152,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
   choice('aimview', 'aimView');
   choice('dot', 'dotColor');
   choice('motion', 'motion');
+  sheet.querySelectorAll('[data-motion]').forEach((o) => o.addEventListener('click', () => document.body.classList.toggle('calm', settings.motion === 'reduced')));
   choice('tod', 'timeOfDay');
   choice('assist', 'aimAssist', () => settings.aimAssist ?? (touchDevice ? 'low' : 'off'));
   choice('cvd', 'colorBlind');

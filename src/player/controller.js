@@ -18,6 +18,7 @@ const _gpA = new THREE.Vector3(), _gpD = new THREE.Vector3(), _gpO = new THREE.V
 import { COVER_ANIM, COVER_PLAY, sided } from './coverAnim.js';
 import { TURN, pickTurn, turnAt } from './turnStep.js';
 import { meleeTimes } from './melee.js';
+import { TACTICAL } from '../weapons/gunAnim.js';
 
 
 // Moving forward at an angle (up to 45° either side), the legs and hips turn into the way you go
@@ -1651,12 +1652,15 @@ export class PlayerController {
       // Reloading plays on the upper body only, so you can keep walking
       // (or crouch-walking) while you reload.
       if (!this.busy && !this.reloading && !this.healing && this.c.armed !== false && (!this.vitals || this.vitals.canReload())) {
+        // With rounds left in it, a tactical reload (weapons/gunAnim.js reloadSteps): nothing to chamber, quicker.
+        this.reloadKind = this.vitals && this.vitals.mag > 0 ? 'tactical' : 'empty';
+        const quick = this.reloadKind === 'tactical' ? TACTICAL.rate : 1;
         if (this.prone) {
           // Lying down the whole body reloads (the clip rolls onto its side).
-          if (!this.busy && c.play('prone_reloading', { fade: 0.25, once: true, timeScale: 2, restart: true, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = 'prone_reloading';
+          if (!this.busy && c.play('prone_reloading', { fade: 0.25, once: true, timeScale: 2 * quick, restart: true, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = 'prone_reloading';
         } else {
           const name = this.crouched && c.has('crouch_reload') ? 'crouch_reload' : 'reloading';
-          if (c.playUpper(name, { timeScale: name === 'crouch_reload' ? 2.4 : 1.15, fade: 0.25, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = name;
+          if (c.playUpper(name, { timeScale: (name === 'crouch_reload' ? 2.4 : 1.15) * quick, fade: 0.25, onDone: () => { this.reloading = null; this.vitals?.finishReload(); this.onReloaded?.(); } })) this.reloading = name;
         }
       }
     }

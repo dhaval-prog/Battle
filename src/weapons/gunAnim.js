@@ -42,6 +42,23 @@ export const RELOAD_STEPS = {
     { p: 0.84, s: 'rackFwd', v: 0.95, rate: 0.8, jolt: 0.8 },
   ],
 };
+// A reload with rounds still in the gun (a tactical reload) leaves out what only an empty gun needs: the bolt,
+// slide or pump worked to chamber a round (one is already in), and the old magazine is kept, not dropped (into
+// the pouch: a soft sound where the drop was). An empty gun gets the full reload. The clip plays faster for a
+// tactical one (TACTICAL.rate: player/controller.js), so the steps left still land on its hand moves.
+export const TACTICAL = { rate: 1.2 };
+const CHAMBER = /^(rack|bolt)/;
+const _steps = new Map();
+export function reloadSteps(kind, tactical = false) {
+  const all = RELOAD_STEPS[kind] ?? [];
+  if (!tactical) return all;
+  if (!_steps.has(kind)) _steps.set(kind, all.filter((s) => !CHAMBER.test(s.s ?? '')).map((s) => (s.drop ? { p: s.p, s: 'gear', v: 0.3, rate: 1.4 } : s)));
+  return _steps.get(kind);
+}
+// The magazine check (MAG_CHECK, from inspect with rounds missing: main.js inspectGun): the left hand to the
+// magazine well, the magazine let down a little and the gun tipped to see it, held a moment, pushed back home.
+export const MAG_CHECK = { dur: 1.5, out: 0.3, back: 0.72 }; // s; when (0..1) it's out and back in
+const MAG_KEYS = [[0, 'grip'], [0.06, 'grip'], [0.22, 'well'], [0.8, 'well'], [0.96, 'grip'], [1, 'grip']];
 // The shotgun's pump through its reload: racked back and forward at the end. After a shot: back and forward again.
 const SHOTGUN_PUMP = (p) => seg(p, 0.7, 0.78) * (1 - seg(p, 0.81, 0.88));
 const PUMP_SHOT = { start: 0.12, back: 0.1, fwd: 0.12 }; // s: after the shot, how long back, how long forward
@@ -64,33 +81,56 @@ export class GunAnim {
     this.cycle = 0; // s since the last shot's bolt cycle (CYCLE: done)
     this.inspectT = -1;
     this.drawT = -1;
+    this.checkT = -1; // the magazine check (MAG_CHECK), s in
     this.falling = []; // dropped mags and cells: { obj, v, spin, t, landed }
     this.jolt = 0;
   }
 
-  get busy() { return this.inspectT >= 0 || this.drawT >= 0; }
-  fired() { this.cycle = 0; this.inspectT = -1; this._shotN = (this._shotN ?? 0) + 1; }
-  inspect() { if (this.reload || this.drawT >= 0) return false; this.inspectT = 0; this.o.play('gear', { volume: 0.35, rate: 1.25 }); return true; }
-  stopInspect() { this.inspectT = -1; }
-  draw() { this.drawT = 0; this.inspectT = -1; this.o.play('draw', { volume: 0.55 }); }
+  get busy() { return this.inspectT >= 0 || this.drawT >= 0 || this.checkT >= 0; }
+  fired() { this.cycle = 0; this.inspectT = this.checkT = -1; this._shotN = (this._shotN ?? 0) + 1; }
+  inspect() { if (this.reload || this.drawT >= 0 || this.checkT >= 0) return false; this.inspectT = 0; this.o.play('gear', { volume: 0.35, rate: 1.25 }); return true; }
+  // The magazine check (a gun with a magazine: not the shotgun's tube, nor the slime gun).
+  magCheck() {
+    const kind = this.hero.rifle?.userData.gun;
+    if (this.reload || this.drawT >= 0 || this.inspectT >= 0 || this.checkT >= 0 || !RELOAD_STEPS[kind] || kind === 'shotgun') return false;
+    this.checkT = 0; this._chk = 0; return true;
+  }
+  stopInspect() { this.inspectT = -1; this.checkT = -1; }
+  draw() { this.drawT = 0; this.inspectT = this.checkT = -1; this.o.play('draw', { volume: 0.55 }); }
 
   // Each frame (after the body's pose is set, before the body applies the gun pose).
-  // reloadP: how far through the reload clip (null: not reloading).
-  update(dt, reloadP) {
+  // reloadP: how far through the reload clip (null: not reloading); tactical: rounds were left in it (reloadSteps).
+  update(dt, reloadP, tactical = false) {
     const rifle = this.hero.rifle, kind = rifle?.userData.gun;
     const parts = kind ? splitGun(rifle, kind) : null;
     const P = this.pose;
     P.pos.set(0, 0, 0); P.rot.identity(); P.ikOff = 0; P.reload = null;
     // Reload.
     if (reloadP !== null && reloadP !== undefined && kind) {
-      if (!this.reload || this.reload.kind !== kind || reloadP < this.reload.p - 0.2) this.reload = { kind, p: 0, next: 0 };
-      const R = this.reload, steps = RELOAD_STEPS[kind] ?? [];
+      if (!this.reload || this.reload.kind !== kind || reloadP < this.reload.p - 0.2 || this.reload.tactical !== !!tactical) this.reload = { kind, p: 0, next: 0, tactical: !!tactical };
+      const R = this.reload, steps = reloadSteps(kind, R.tactical);
+      this.checkT = -1;
       R.p = reloadP;
       while (R.next < steps.length && steps[R.next].p <= reloadP) this._step(steps[R.next++], rifle, parts, kind);
       // the left hand's path through it (gunGrip.js: the well, the pouch, the charging handle; character.js follows it)
       R.keys ??= steps.length ? reloadKeys(steps) : null;
       if (R.keys) P.reload = { p: reloadP, keys: R.keys, kind };
     } else if (this.reload) { this.reload = null; this._home(parts, kind); }
+    // The magazine check: the hand's path (as a reload's: character.js follows P.reload), its sounds.
+    let chk = -1;
+    if (this.checkT >= 0) {
+      chk = (this.checkT += dt) / MAG_CHECK.dur;
+      if (chk >= 1 || !kind) { this.checkT = -1; chk = -1; this._home(parts, kind); }
+      else {
+        P.reload = { p: chk, keys: MAG_KEYS, kind };
+        if (this._chk === 0 && chk >= MAG_CHECK.out - 0.08) { this._chk = 1; this.o.play('magOut', { volume: 0.3, rate: 1.3 }); }
+        if (this._chk === 1 && chk >= MAG_CHECK.back) { this._chk = 2; this.o.play('magIn', { volume: 0.45, rate: 1.25 }); this.jolt = Math.max(this.jolt, 0.35); }
+        // (tipped over to look at the magazine, raised a little towards the eyes)
+        const k = bump(chk, 0.1, 0.35, 0.92);
+        P.pos.y += 0.03 * k; P.rot.multiply(_q.setFromEuler(_e.set(0.2 * k, 0.25 * k, -0.75 * k)));
+      }
+    }
+    this._chkP = chk;
     this._parts(parts, kind, rifle);
     if (kind === 'shotgun') {
       const c = this.cycle - PUMP_SHOT.start, k = c < 0 ? 0 : c < PUMP_SHOT.back ? ease(c / PUMP_SHOT.back) : 1 - ease(Math.min(1, (c - PUMP_SHOT.back) / PUMP_SHOT.fwd));
@@ -196,7 +236,7 @@ export class GunAnim {
           if (p < 0.24) down = seg(p, 0.1, 0.24) * 0.2;
           else if (p < 0.4) show = false;
           else down = (1 - seg(p, 0.4, 0.56)) * 0.24;
-        }
+        } else if (this._chkP >= 0) down = this._checkDown(0.05);
         mag.obj.visible = show;
         this._move(mag, rifle, 0, -down, -down * 0.2);
         mag.rx ??= mag.obj.rotation.x;
@@ -204,13 +244,13 @@ export class GunAnim {
         mag.obj.rotateX(-1.6 * down); // (tipped as it comes out and goes in)
       }
       if (bolt) {
-        const back = (p >= 0 ? bump(p, 0.66, 0.72, 0.78) : 0) * 0.075 + cyc * 0.04;
+        const back = (p >= 0 && !R.tactical ? bump(p, 0.66, 0.72, 0.78) : 0) * 0.075 + cyc * 0.04;
         this._move(bolt, rifle, 0, 0, -back);
       }
     } else if (kind === 'pistol') {
       const { slide, cell } = parts;
       if (slide) {
-        const locked = p >= 0 ? seg(p, 0.08, 0.14) * (1 - seg(p, 0.71, 0.75)) : 0;
+        const locked = p >= 0 && !R.tactical ? seg(p, 0.08, 0.14) * (1 - seg(p, 0.71, 0.75)) : 0; // (empty: the slide held back until let go)
         this._move(slide, rifle, 0, 0, -(Math.max(locked, cyc) * 0.035));
       }
       if (cell) {
@@ -219,12 +259,14 @@ export class GunAnim {
           if (p < 0.26) down = seg(p, 0.16, 0.26) * 0.07;
           else if (p < 0.42) show = false;
           else down = (1 - seg(p, 0.42, 0.56)) * 0.09;
-        }
+        } else if (this._chkP >= 0) down = this._checkDown(0.025);
         cell.obj.visible = show;
         this._move(cell, rifle, 0, -down * 1.6, 0);
       }
     }
   }
 
-  clear() { for (const f of this.falling) f.obj.removeFromParent(); this.falling.length = 0; this.reload = null; this.inspectT = this.drawT = -1; }
+  // How far the magazine is let down in the check (m, up to `most`).
+  _checkDown(most) { const c = this._chkP; return most * seg(c, MAG_CHECK.out - 0.08, MAG_CHECK.out) * (1 - seg(c, MAG_CHECK.back - 0.06, MAG_CHECK.back)); }
+  clear() { for (const f of this.falling) f.obj.removeFromParent(); this.falling.length = 0; this.reload = null; this.inspectT = this.drawT = this.checkT = -1; }
 }
