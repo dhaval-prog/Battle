@@ -64,6 +64,10 @@ const _mpF = new THREE.Vector3(), _mpR = new THREE.Vector3(), _mpU = new THREE.V
 // down by at most `drop` m (to the lower foot); a foot tilted to the floor's slope by at most `tilt` rad; a foot this
 // far (m) above its rest height counts as lifted (a step), and is lifted with the floor but not tilted.
 export const FOOT_IK = { up: 0.35, down: 0.3, drop: 0.28, tilt: 0.45, lifted: 0.14, ease: 14, gap: 0.1, reach: 0.06, toe: 0.7 };
+// Far soldiers' feet (Character.lite: _footLite): the floor under each foot looked up only every `every` updates
+// (their updates are already every 2nd to 4th frame), each foot reaching it with a two-bone leg solve, the hips
+// lowered to the lower foot. No foot locking, stride fitting or toe tilt: a slope or a step reads right from afar.
+export const FOOT_LITE = { every: 3, ease: 10 };
 // Standing still: the weight shifts from foot to foot over `period` s, the hips `side` m over, the pelvis tipped by
 // `tip` rad a metre of it.
 export const IDLE_SHIFT = { period: 9, side: 0.018, tip: 1.6 };
@@ -121,6 +125,11 @@ export const STRIDE_EVEN = { from: 1, full: 1.5, avg: 0.6, most: 0.15 };
 // `edge` m; moved at most `most` m), so no heel or toe hangs over an edge; and the foot is set at the floor's height
 // where it's held, not where the clip's foot would be.
 export const STAIR_FEET = { scan: 0.03, look: 0.36, edge: 0.04, most: 0.22 };
+// Turning on the spot (aiming, or standing): a planted foot keeps pointing the way it was put down while the body
+// turns over it (up to `twist` rad), and when the turn pulls it too far it steps (lifted `lift` m over `time` s)
+// to where the clip has it, rather than sliding over the floor; one foot at a time (the other waits, up to `wait`
+// times its slip), so the feet shuffle round. Only below `speed` m/s.
+export const TURN_FEET = { twist: 0.6, lift: 0.07, time: 0.22, wait: 1.8, speed: 0.6 };
 export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12,
   // On the move too (Character.lockAll): each foot held where it touched down for as long as it's down, at any pace
   // up to `fast` m/s, so it never slides under the body however the clip's stride and the body's speed differ: put
@@ -1074,6 +1083,7 @@ export class Character {
     this.model.updateMatrixWorld(true);
     if (!lite) dynHips(this, this._dyn, dt); // (a dash's gather, a stumble's give: bodyDyn.js)
     if (!lite) this._footIK(dt);
+    else if (Character.liteFeet !== false) this._footLite(dt);
     // The head kept steady over the step's rock, and the shoulders following the arms, the breath and the kick
     // (headShoulders.js): before the aim and the left hand's IK, which then work on them.
     if (!lite) {
@@ -1827,11 +1837,30 @@ export class Character {
       const lift = moving ? L2.liftFast : L2.lift;
       const down = moving ? o.plant > L2.plantFast && (braking || fsp < L2.still * F.speed + L2.stillAdd) : o.plant > L2.plant;
       if (o.plant < lift) o.lifted = true;
-      if (o.locked && (o.plant < lift || F.speed > most || slip > slipMax || F.w < 0.5)) o.locked = false;
+      // (turning on the spot: one foot steps at a time; the other holds a little longer, TURN_FEET)
+      const T = TURN_FEET, turning = F.speed < T.speed && fit, other = feet[feet.indexOf(o) ^ 1];
+      const waitK = turning && other.step !== undefined && other.step < 1 ? T.wait : 1;
+      if (o.locked && (o.plant < lift || F.speed > most || slip > slipMax * waitK || F.w < 0.5)) {
+        o.locked = false;
+        if (turning && slip > slipMax * waitK && o.plant >= lift) o.step = 0; // (pulled off by the turn: a step, not a slide)
+      }
       // (a new step down: held from where it lands, even while the last hold is still letting go)
       else if (!o.locked && down && F.speed < most && F.w > 0.5 && (o.lw < 0.05 || (moving && o.lifted) || (all && o.plant > 0.95 && fsp < 0.3))) { o.locked = true; o.lifted = false; o.lock.copy(o.tg); if (this.stairOn && Character.stairFeet !== false) this._onTread(o, root.y); } // (or flat down and still in the clip: held again at once)
       o.lw = damp(o.lw, o.locked ? 1 : 0, o.locked ? (moving ? L2.onFast : L2.on) : L2.off, dt);
       if (!o.locked && o.lw > 0.001) o.lock.lerp(o.tg, 1 - Math.exp(-L2.off * dt)); // (letting go: drifting back to the clip's foot)
+      // (a turn's step: the foot lifted on its way back to the clip's place)
+      if (o.step !== undefined) {
+        o.step += dt / TURN_FEET.time;
+        if (o.step >= 1 || F.speed > TURN_FEET.speed * 2) o.step = undefined;
+        else { o.tg.y += Math.sin(Math.PI * o.step) * TURN_FEET.lift * F.w; o.lw = Math.min(o.lw, 1 - o.step); locks = true; }
+      }
+      // (planted while the body turns: the foot keeps its own heading, TURN_FEET.twist at most)
+      if (o.locked && o.lockYaw === undefined) o.lockYaw = ry;
+      if (o.lockYaw !== undefined && o.lw > 0.01) { // (eased out with the hold as it lets go)
+        o.yaw = THREE.MathUtils.clamp(Math.atan2(Math.sin(o.lockYaw - ry), Math.cos(o.lockYaw - ry)), -TURN_FEET.twist, TURN_FEET.twist) * o.lw * F.w;
+        if (Math.abs(o.yaw) > 1e-3) locks = true;
+      }
+      if (!o.locked && o.lw <= 0.01) o.lockYaw = undefined;
       if (o.lw > 0.01 && Math.hypot(o.tg.x - o.lock.x, o.tg.z - o.lock.z) > 0.002) locks = true;
       if (o.lw > 0.001) {
         const k = o.lw * F.w, gx = o.tg.x, gz = o.tg.z;
@@ -1894,6 +1923,40 @@ export class Character {
       if (o.yaw) _q3.multiply(_q4.setFromAxisAngle(UP, o.yaw));
       setWorldQuat(L.foot, _q1.copy(_q3).multiply(o.q));
       if (fit) this._toesUp(L, root.y);
+    }
+    this.model.updateMatrixWorld(true);
+  }
+  // A far soldier's feet on the floor under them (FOOT_LITE): cheap enough for a dozen soldiers far off.
+  _footLite(dt) {
+    const G = Character.groundAt, B = this.bones, root = this.root.position;
+    if (!G || !B.Hips || this._legs.length < 2 || dt <= 0) return;
+    const F = (this._fl ??= { off: [0, 0], want: [0, 0], n: FOOT_LITE.every, w: 0 }), n = this.currentName ?? '';
+    const free = !this.prone && !this.rollPose && !this.climbPose && !(this.skyPose >= 1) && !/^(death|hang|climb|jump|run_jump|skydive|rope|wall)/.test(n);
+    F.w = damp(F.w, free ? 1 : 0, free ? 6 : 14, dt);
+    if (F.w < 0.01) { F.off[0] = F.off[1] = 0; return; }
+    const top = root.y + FOOT_IK.up;
+    if (++F.n >= FOOT_LITE.every) { // (the floor under each foot, now and then)
+      F.n = 0;
+      for (let i = 0; i < 2; i++) { const f = this._legs[i].foot.getWorldPosition(_v1); F.want[i] = THREE.MathUtils.clamp(G(f.x, f.z, top) - root.y, -FOOT_IK.down, FOOT_IK.up); }
+    }
+    for (let i = 0; i < 2; i++) F.off[i] = damp(F.off[i], F.want[i], FOOT_LITE.ease, dt);
+    const drop = Math.max(Math.min(F.off[0], F.off[1], 0), -FOOT_IK.drop) * F.w;
+    if (Math.abs(F.off[0]) < 3e-3 && Math.abs(F.off[1]) < 3e-3) return; // (flat: as the clip has it)
+    const tg = [this._legs[0].foot.getWorldPosition(new THREE.Vector3()), this._legs[1].foot.getWorldPosition(new THREE.Vector3())];
+    tg[0].y += F.off[0] * F.w; tg[1].y += F.off[1] * F.w;
+    const hips = B.Hips;
+    this._fik.hipsSave ??= hips.position.clone(); // (put back at the start of the next update, as the full one's)
+    const hp = hips.getWorldPosition(_v3); hp.y += drop;
+    hips.position.copy(hips.parent.worldToLocal(hp));
+    this.model.updateMatrixWorld(true);
+    const ry = this.root.rotation.y;
+    for (let i = 0; i < 2; i++) {
+      const L = this._legs[i], h = L.up.getWorldPosition(_v1), k = L.knee.getWorldPosition(_v2), a = L.foot.getWorldPosition(_v4);
+      const pole = k.sub(h.add(a).multiplyScalar(0.5));
+      if (pole.lengthSq() < 1e-6) pole.set(Math.sin(ry), 0, Math.cos(ry));
+      const q = L.foot.getWorldQuaternion(_q2);
+      this._armIK(L.up, L.knee, L.foot, tg[i], pole.clone(), 1, 0.999, 8 * DEG);
+      setWorldQuat(L.foot, q); // (the foot kept as the clip turned it)
     }
     this.model.updateMatrixWorld(true);
   }
