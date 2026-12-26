@@ -75,7 +75,32 @@ export const GUN = {
   // 26 m.
   shotgun: { damage: 11, interval: 0.55, pellets: 9, range: 26 },
   smg: { damage: 15, interval: 0.07 }, // the SMG: a quick spray of light rounds, less a hit than the Thompson's
+  // The Toastanator: a toaster made a submachine gun, popping slices of toast fast. Its damage is the cold toast's;
+  // a hot gun's toast hits harder (TOAST: toastFire), and it reaches 55 m.
+  toaster: { damage: 15, interval: 0.075, range: 55 },
 };
+// The Toastanator's heat (the same here and on the server, so both agree what each slice does). Each shot heats it
+// `shot` (0..1); `wait` s after the last shot it cools `cool` a second. The slice fired is cold (golden), hot
+// (buttery: over `hot`) or burnt (over `burnt`): damage[stage] a hit, and a burnt slice burns `burn` more. The shot
+// that takes it to 1 overheats it: jammed `jam` s (no shots), then it's at `after` again.
+export const TOAST = { shot: 0.04, wait: 0.3, cool: 0.5, hot: 0.35, burnt: 0.7, jam: 1.8, after: 0.4, damage: [15, 18, 21], burn: 4 };
+// Its heat now (s: seconds, any clock), from st = { h, t, jam } (a new gun: {}): 1 while jammed.
+export function toastHeat(st, now) {
+  if (now < (st.jam ?? -Infinity)) return 1;
+  const idle = now - (st.t ?? now) - (st.cooling ? 0 : TOAST.wait);
+  return Math.max(0, (st.h ?? 0) - Math.max(0, idle) * TOAST.cool);
+}
+// Fires it: the slice's stage (0 cold, 1 hot, 2 burnt), or -1 jammed (nothing fired). `jam` shortens the jam
+// (the server's slack for the network: shots still on their way when the player's game let go of it).
+export function toastFire(st, now, jam = TOAST.jam) {
+  if (now < (st.jam ?? -Infinity)) return -1;
+  const h0 = toastHeat(st, now), stage = h0 >= TOAST.burnt ? 2 : h0 >= TOAST.hot ? 1 : 0, h = h0 + TOAST.shot;
+  st.t = now;
+  if (h >= 1 - 1e-9) { st.jam = now + jam; st.h = TOAST.after + TOAST.cool * jam; st.cooling = true; st.over = true; } // (cooling through the jam, down to `after` as it ends)
+  else { st.h = h; st.cooling = false; st.over = false; }
+  return stage;
+}
+export const toastDamage = (stage) => TOAST.damage[Math.max(0, Math.min(2, stage))];
 // Postures.
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };
 // The body for shots: an upright cylinder (prone: wider and low).

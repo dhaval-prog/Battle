@@ -18,7 +18,7 @@
 //    a jump, a climb or a fall can (climbs aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { findHole, BLAST } from '../../src/world/blastHole.js';
-import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, TOAST, toastFire, toastDamage, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
 import { blastDamage, blastCover } from '../../src/player/vitals.js';
 import { MELEE, isBehind, meleeDamage } from '../../src/player/melee.js';
 import { FOREST_RULES, shotDamage } from '../../src/world/forestRules.js';
@@ -277,6 +277,10 @@ export class Room {
     const per = gun.pellets ?? 1; // (a gun with pellets: each a message; none now)
     if (p.shots.length >= Math.ceil(per / gun.interval * 1.15) + per) return;
     p.shots.push(now);
+    // The Toastanator: the server keeps its heat too (net/protocol.js TOAST): jammed, nothing is fired; the slice's
+    // stage (cold, hot, burnt) sets its damage. (The jam a little shorter here: shots still on their way.)
+    let toast = -1;
+    if ((m.g ?? m.gun) === 'toaster') { toast = toastFire(p.toast ??= {}, now / 1000, TOAST.jam - 0.35); if (toast < 0) return; }
     // How far it goes: with the map, to the first wall or the ground (nowhere, if the gun is through a wall
     // from its shooter); without, as far as the shooter's game says.
     let wall, reach, stopId = -1;
@@ -290,6 +294,7 @@ export class Room {
     }
     if (gun.range) { wall = Math.min(wall, gun.range); reach = Math.min(reach, gun.range + SLACK); }
     const sent = { t: 'shot', id: p.id, from: m.from.map(r2), dir: dir.map((v) => Math.round(v * 1e4) / 1e4), end: r2(wall), gun: m.g ?? m.gun };
+    if (toast >= 0) sent.h = toast; // (which slice it was: everyone sees that toast)
     out.all.push(sent);
     if (reach < 0 || !(gun.damage > 0)) return;
     // Into a tree, a stump, the log or a rock (the shooter's game says which; the server's map must stop it there too).
@@ -306,7 +311,8 @@ export class Room {
     const hit = bodyHit(at.pos, at.k, m.from, dir, reach, 0.2) || bodyHit(q.pos, q.k, m.from, dir, reach, 0.2);
     if (!hit) return;
     const head = !!m.head && hit.head !== false && at.k !== POSTURE.prone;
-    this._damage(q, gun.damage * (head ? HEAD_MULT : 1), p, { head, from: m.from }, out);
+    const dmg = toast >= 0 ? toastDamage(toast) * (head ? HEAD_MULT : 1) + (toast === 2 ? TOAST.burn : 0) : gun.damage * (head ? HEAD_MULT : 1);
+    this._damage(q, dmg, p, { head, from: m.from }, out);
   }
 
   // A Red Smoke grenade went off: nobody is hurt, everyone else sees the smoke. (At most one every 2 s each.)

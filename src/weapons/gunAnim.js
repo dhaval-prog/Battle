@@ -29,6 +29,12 @@ export const RELOAD_STEPS = {
     { p: 0.14, s: 'magOut', v: 0.65, rate: 1.15 }, { p: 0.52, s: 'magIn', v: 0.8, rate: 1.15, jolt: 0.8 },
     { p: 0.68, s: 'rackBack', v: 0.7, rate: 1.2 }, { p: 0.77, s: 'rackFwd', v: 0.75, rate: 1.2, jolt: 0.5 },
   ],
+  // The Toastanator: a loaf's worth of slices slid into the top slot, the lever pressed down, the core humming up.
+  toaster: [
+  // (s: what the step is, as the other guns' - slices in like shells, the lever like a pump; snd: its own sound)
+    { p: 0.2, s: 'shellIn', snd: 'toastIn', v: 0.75 }, { p: 0.42, s: 'shellIn', snd: 'toastIn', v: 0.75, rate: 1.06, jolt: 0.3 },
+    { p: 0.66, s: 'rackLever', snd: 'leverDown', v: 0.85, jolt: 0.7 }, { p: 0.78, s: 'rackHum', snd: 'toastHum', v: 0.6 },
+  ],
   // The sniper rifle: the bolt up and back, the magazine out and in, the bolt home.
   sniper: [
     { p: 0.1, s: 'boltUp', v: 0.8 }, { p: 0.26, s: 'magOut', v: 0.6, rate: 1.2 }, { p: 0.52, s: 'magIn', v: 0.8, rate: 1.15, jolt: 0.7 },
@@ -178,7 +184,7 @@ export class GunAnim {
   }
 
   _step(st, rifle, parts, kind) {
-    if (st.s) this.o.play(st.s, { volume: st.v ?? 0.7, rate: (st.rate ?? 1) * (0.97 + Math.random() * 0.06) });
+    if (st.s) this.o.play(st.snd ?? st.s, { volume: st.v ?? 0.7, rate: (st.rate ?? 1) * (0.97 + Math.random() * 0.06) });
     if (st.jolt) this.jolt = Math.max(this.jolt, st.jolt);
     if (st.drop && parts?.[st.drop]) this._drop(parts[st.drop], rifle);
   }
