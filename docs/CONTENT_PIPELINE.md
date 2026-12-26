@@ -75,7 +75,7 @@ Known over budget at the time of writing:
    They simplify the mesh, cap the textures at 1024–2048 px and weld vertices. `tools/meshopt-glb.mjs` and `tools/ktx2.mjs` compress further.
 3. Run the check. A building must stand 2–40 m tall as placed. If it reads in centimetres, scale it in the packer, not in the game.
 4. Place it on the map (`src/world/*`) and add collision. The server needs it too: rerun `node tools/export-map.cjs` to rewrite `server/map/collision.bin`.
-5. Apply the art style. Buildings and props use the shared watercolour treatment (`src/world/artStyle.js`), so they match the rest of the town.
+5. Apply the art style. The town's house models take the full watercolour (`watercolourModel` in `src/world/wcBuilding.js`; add the model's name to `ART.houses` in `src/world/artStyle.js`). Props, cover and anything else placed on the map take the lighter pass, `paperWash(root, ART.wash.props)`, which keeps their own colours under the shared pigment wash and paper grain. Run it after `toonify` and the outline.
 
 ## Credits
 

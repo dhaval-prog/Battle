@@ -1,6 +1,8 @@
 // The soldier on an empty field: browse every animation in the viewer, or
 // tap "Walk around" to control them (keyboard + mouse, or touch on phones).
 import { timeNow } from './world/timeInit.js'; // (first: the time of day into the look before anything reads it)
+import { paperWash, watercolourHouses, ART } from './world/artStyle.js';
+import './ui/artStyle.css'; // (the menus in the same watercolour: after styles.css and home.css)
 import { fixLoops } from './player/gaitFit.js';
 import './assetv.js'; // (first: every file's URL gets its fingerprint, before anything loads)
 import * as THREE from 'three';
@@ -18,7 +20,7 @@ import { MIRRORED } from './player/coverAnim.js';
 import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { buildTown } from './world/town.js';
-import { buildWatercolourTown } from './world/wcBuilding.js';
+import { buildWatercolourTown, paints } from './world/wcBuilding.js';
 import { buildWatercolourBridge } from './world/wcBridge.js';
 import { updateGreenery } from './world/greenery.js';
 import { createForestBreak } from './world/forestBreak.js';
@@ -1284,6 +1286,7 @@ function loadWorld() {
     const outlined = [];
     m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !NO_OUTLINE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
     for (const o of outlined) outlineShell(o);
+    if (!VLOW) paperWash(m, ART.wash.room, { skip: (o) => o === collideMesh }); // (the town's watercolour carried into the room: world/artStyle.js)
     const boxes = new Map();
     m.traverse((o) => {
       const k = o.isMesh && !o.userData.outline && o.name.match(FURNITURE)?.[1];
@@ -1307,7 +1310,7 @@ function loadWorld() {
     const before = scene.children.length;
     for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
     for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
-    for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+    for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); if (!VLOW) paperWash(c, ART.wash.props); }
     for (const d of ASCENDERS) {
       const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
       const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
@@ -1321,7 +1324,7 @@ function loadWorld() {
     if (ctl) ctl.ascenders = ascenders;
     // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
     // The TV unit's stairs and compartments dressed (world/tvUnitDecor.js: nosings, handrails, rugs, lamps, prints).
-    { const tvd = buildTvUnitDecor({ scene, K: ROOM.scale }); toonify(tvd, { skip: (o) => o.material?.emissiveIntensity > 0 }); }
+    { const tvd = buildTvUnitDecor({ scene, K: ROOM.scale }); toonify(tvd, { skip: (o) => o.material?.emissiveIntensity > 0 }); if (!VLOW) paperWash(tvd, ART.wash.props, { skip: (o) => o.material?.emissiveIntensity > 0 }); }
     decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale, ext: ROOM_EXT, rug: false });
     for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
     // The floor's tiles, the play mat's panels and hinges and the curtains' rings: each kind one mesh (a draw
@@ -1332,7 +1335,7 @@ function loadWorld() {
     // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
     const nb = scene.children.length;
     for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
-    for (const c of scene.children.slice(nb)) toonify(c);
+    for (const c of scene.children.slice(nb)) { toonify(c); if (!VLOW) paperWash(c, ART.wash.props); }
     // The town in the middle of the room (world/town.js): its buildings, bridge, stairs, courtyard, tank, lamps and
     // containers, all solid and kept clear of (and the forest grows round it).
     await breathe(); step(0.8);
@@ -1346,6 +1349,13 @@ function loadWorld() {
       scene.add(town.greenery); // (the planters' bushes and the ivy: world/greenery.js, keeping their own foliage look)
       buildWatercolourTown({ scene, town }); // (BLDG 1, BLDG 2, BLDG 4, the garage and the corner block in a watercolour anime street style, seen only: world/wcBuilding.js)
       buildWatercolourBridge({ scene, town }); // (the bridge as a concrete and steel overpass in the same colours, round its old collision: world/wcBridge.js)
+      // (and the rest of the town in the same style: BLDG 3 and the water tower in full, the pad, courtyard, tank and
+      // lamps washed lightly; not what is already watercolour: world/artStyle.js)
+      if (!VLOW) {
+        watercolourHouses(town);
+        const P = paints(), isWc = (m) => m && (m.customProgramCacheKey?.() === 'wc-model' || m.map === P.wallTex || m.map === P.trimTex);
+        paperWash(town.root, ART.wash.props, { skip: (o) => (Array.isArray(o.material) ? o.material.some(isWc) : isWc(o.material)) });
+      }
     }
     // The sun coming in through the windows and doors on the town's sunny sides, with dust in it (fx/shafts.js; not on Very Low).
     if (!VLOW) shafts = buildShafts(scene, town.openings, { dust: FULL });
@@ -1357,7 +1367,7 @@ function loadWorld() {
       cover = buildCoverProps(scene, solids, { K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2) });
       roomFurniture.push(...cover.boxes);
       for (const t of coverPropTextures()) renderer.initTexture(t);
-      for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+      for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); if (!VLOW) paperWash(c, ART.wash.props); }
     }
     // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
     // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
@@ -1365,6 +1375,7 @@ function loadWorld() {
     try {
       roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
       roomFurniture.push(...roomForest.boxes);
+      if (!VLOW) paperWash(roomForest.root, ART.wash.forest); // (its own greens kept; the wash and paper over them: world/artStyle.js)
       // (the TV unit's boards break with the forest's pieces, and online the server keeps their health with them)
       roomForest.breakables.push(...buildTvPlanks({ scene, solids, K: ROOM.scale, wood: tvUnitWood(scene) }).items);
       // (and the town's walls, barriers and buildings: world/townBreak.js)
