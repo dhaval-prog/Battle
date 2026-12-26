@@ -1622,6 +1622,7 @@ export class PlayerController {
     }
     c.paceK = animMoving && this.grounded ? pace : 1;
     const st = this._stairs(dt, animMoving && this.grounded ? SPEED[animGait] * (this._stairK ?? 1) : 0);
+    c.stairOn = this.grounded ? st.on : null; c.stairWay = this.facing; // (on a flight: the feet put down on its steps, the body going down them, character.js STAIR_FEET, bodyDyn.js)
     let { clip, timeScale: scale, arms } = locomotionClip({
       stairs: st.on, climb: st.climb,
       grounded: this.grounded, vy: this.vy, current: c.currentName, moving: animMoving, gait: animGait, dir: dirName, crouched: this.crouched, sideJump: this._sideJump, pistol: c.rifle?.userData.gun === 'pistol' && !(c.rifleGone || c.holstered || c._rifleHidden),

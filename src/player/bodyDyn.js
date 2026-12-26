@@ -35,6 +35,9 @@ export const BODY_DYN = {
   carry: { pitch: 0.3, roll: 0.22, most: 8, knee: 0.05, down: 12 },
   // Empty hands on the rifle's clips (walking, strafing, backing up: made hunched over a gun): the chest brought up
   // this much (rad), eased in and out at `ease` /s: a person with nothing to aim walks upright.
+  // Going down stairs (the controller's c.stairOn 'down'): the knees bent more (m), the body back over the heels
+  // (rad), the head down to the steps (rad), the empty arms a little out (rad), eased at `ease` /s.
+  stairs: { knee: 0.035, back: 0.07, look: 0.16, arms: 0.1, ease: 5 },
   unarmed: { upright: 0.26, ease: 5, clips: /^(walk_(?!crouch)|run_(left|right|backward)|strafe_aim)/ },
   // the lean (rad/s into the spring), the knees' give (m/s down), the arms out (rad), by tier
   kick: { step: [2.4, 0.5, 0.35], stumble: [4.6, 0.9, 0.8], knock: [6.2, 1.2, 1.1], fall: [0, 0, 0.6] },
@@ -115,6 +118,10 @@ export function dynHips(c, D, dt) {
   const U = BODY_DYN.unarmed, up = (c.holstered || c.rifleGone) && !c.prone && U.clips.test(c.currentName ?? '') ? 1 : 0;
   D.up = (D.up ?? 0) + (up - (D.up ?? 0)) * (1 - Math.exp(-U.ease * dt));
   tp -= U.upright * D.up;
+  // (going down stairs: weight back, knees bent)
+  const SD = BODY_DYN.stairs, down = c.stairOn === 'down' && Y && Y.grounded && !c.prone ? 1 : 0;
+  D.sd = (D.sd ?? 0) + (down - (D.sd ?? 0)) * (1 - Math.exp(-SD.ease * dt));
+  tp -= SD.back * D.sd; td += SD.knee * D.sd;
   // the lean and the knees: damped springs towards what the dash asks (0 otherwise)
   D.vp += ((tp - D.pitch) * S.k - D.vp * S.c) * dt; D.pitch = THREE.MathUtils.clamp(D.pitch + D.vp * dt, -S.max, S.max);
   D.vr += ((tr - D.roll) * S.k - D.vr * S.c) * dt; D.roll = THREE.MathUtils.clamp(D.roll + D.vr * dt, -S.max, S.max);
@@ -147,15 +154,17 @@ export function dynUpper(c, D) {
     for (const [n, s] of SPINE) { turn(B[n], side, D.pitch * s); turn(B[n], fwd, D.roll * s); }
     turn(B.Head, side, -D.pitch * BODY_DYN.head); turn(B.Head, fwd, -D.roll * BODY_DYN.head);
   }
+  if ((D.sd ?? 0) > 0.01) turn(B.Head, side, BODY_DYN.stairs.look * D.sd); // (down the stairs: looking at the steps)
   c.model.updateMatrixWorld(true);
 }
 
 // With nothing in the hands, the arms out from the sides for balance (after the arms' own passes, which would put
 // them back; a gun in the hands keeps them on it).
 export function dynArms(c, D) {
-  if (D.arms < 0.01 || !(c.holstered || c.rifleGone) || c.prone || c.rollPose || c.climbPose) return;
+  const arms = Math.max(D.arms, (D.sd ?? 0) * BODY_DYN.stairs.arms);
+  if (arms < 0.01 || !(c.holstered || c.rifleGone) || c.prone || c.rollPose || c.climbPose) return;
   const B = c.bones, ry = c.root.rotation.y, fwd = _ax2.set(Math.sin(ry), 0, Math.cos(ry));
-  turn(B.LeftArm, fwd, D.arms); turn(B.RightArm, fwd, -D.arms);
-  turn(B.LeftForeArm, fwd, D.arms * 0.3); turn(B.RightForeArm, fwd, -D.arms * 0.3);
+  turn(B.LeftArm, fwd, arms); turn(B.RightArm, fwd, -arms);
+  turn(B.LeftForeArm, fwd, arms * 0.3); turn(B.RightForeArm, fwd, -arms * 0.3);
   c.model.updateMatrixWorld(true);
 }

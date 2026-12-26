@@ -116,6 +116,11 @@ export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
 // way (over `avg` s) is twisted back out, at most `most` rad, eased in and out at `ease` /s.
 export const STRAIGHT = { clips: /^(idle|walk_|run_)/, avg: 0.8, most: 0.7, ease: 5 };
 export const STRIDE_EVEN = { from: 1, full: 1.5, avg: 0.6, most: 0.15 };
+// On a flight of stairs (the controller's c.stairOn): each foot put down on a step is moved along the flight to the
+// middle of that step (the floor looked at every `scan` m, up to `look` m each way, for where it changes by more than
+// `edge` m; moved at most `most` m), so no heel or toe hangs over an edge; and the foot is set at the floor's height
+// where it's held, not where the clip's foot would be.
+export const STAIR_FEET = { scan: 0.03, look: 0.36, edge: 0.04, most: 0.22 };
 export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12,
   // On the move too (Character.lockAll): each foot held where it touched down for as long as it's down, at any pace
   // up to `fast` m/s, so it never slides under the body however the clip's stride and the body's speed differ: put
@@ -1781,11 +1786,20 @@ export class Character {
       if (o.plant < lift) o.lifted = true;
       if (o.locked && (o.plant < lift || F.speed > most || slip > slipMax || F.w < 0.5)) o.locked = false;
       // (a new step down: held from where it lands, even while the last hold is still letting go)
-      else if (!o.locked && down && F.speed < most && F.w > 0.5 && (o.lw < 0.05 || (moving && o.lifted) || (all && o.plant > 0.95 && fsp < 0.3))) { o.locked = true; o.lifted = false; o.lock.copy(o.tg); } // (or flat down and still in the clip: held again at once)
+      else if (!o.locked && down && F.speed < most && F.w > 0.5 && (o.lw < 0.05 || (moving && o.lifted) || (all && o.plant > 0.95 && fsp < 0.3))) { o.locked = true; o.lifted = false; o.lock.copy(o.tg); if (this.stairOn && Character.stairFeet !== false) this._onTread(o, root.y); } // (or flat down and still in the clip: held again at once)
       o.lw = damp(o.lw, o.locked ? 1 : 0, o.locked ? (moving ? L2.onFast : L2.on) : L2.off, dt);
       if (!o.locked && o.lw > 0.001) o.lock.lerp(o.tg, 1 - Math.exp(-L2.off * dt)); // (letting go: drifting back to the clip's foot)
       if (o.lw > 0.01 && Math.hypot(o.tg.x - o.lock.x, o.tg.z - o.lock.z) > 0.002) locks = true;
-      if (o.lw > 0.001) { const k = o.lw * F.w; o.tg.x += (o.lock.x - o.tg.x) * k; o.tg.z += (o.lock.z - o.tg.z) * k; } // (held where it was put down)
+      if (o.lw > 0.001) {
+        const k = o.lw * F.w, gx = o.tg.x, gz = o.tg.z;
+        o.tg.x += (o.lock.x - o.tg.x) * k; o.tg.z += (o.lock.z - o.tg.z) * k; // (held where it was put down)
+        // (on stairs, held on another step than the clip's foot is over: at that step's height)
+        if (this.stairOn || o.onTread) {
+          const top = root.y + FOOT_IK.up, dy = G(o.tg.x, o.tg.z, top) - G(gx, gz, top);
+          if (Math.abs(dy) > 0.005 && Math.abs(dy) < FOOT_IK.up) o.tg.y += dy;
+        }
+      }
+      if (!o.locked && o.lw < 0.05) o.onTread = false;
     }
     // - standing still: the weight shifts slowly from foot to foot (the hips over one, then the other, as a
     //   person standing does)
@@ -1839,6 +1853,18 @@ export class Character {
       if (fit) this._toesUp(L, root.y);
     }
     this.model.updateMatrixWorld(true);
+  }
+  // A foot put down on a stair (STAIR_FEET): its held place moved along the flight to the middle of the step under
+  // the middle of the foot (between the ankle and the toes).
+  _onTread(o, y0) {
+    const G = Character.groundAt, S = STAIR_FEET, a = this.stairWay ?? this.root.rotation.y, ux = Math.sin(a), uz = Math.cos(a);
+    const mx = (o.lock.x + o.t.x) / 2, mz = (o.lock.z + o.t.z) / 2, top = y0 + FOOT_IK.up, g0 = G(mx, mz, top);
+    let fwd = S.look, back = S.look;
+    for (let d = S.scan; d <= S.look; d += S.scan) if (Math.abs(G(mx + ux * d, mz + uz * d, top) - g0) > S.edge) { fwd = d - S.scan / 2; break; }
+    for (let d = S.scan; d <= S.look; d += S.scan) if (Math.abs(G(mx - ux * d, mz - uz * d, top) - g0) > S.edge) { back = d - S.scan / 2; break; }
+    if (fwd >= S.look && back >= S.look) return; // (no step edge near: a landing)
+    const m = THREE.MathUtils.clamp((fwd - back) / 2, -S.most, S.most);
+    o.lock.x += ux * m; o.lock.z += uz * m; o.onTread = true; o.treadM = m;
   }
   // The toes kept out of the floor: the foot tipped up on its heel if the ball of the foot is under it, then the
   // toes bent up if their tips are (a crouch's toes, a foot on a slope).
