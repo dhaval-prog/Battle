@@ -37,6 +37,7 @@ export const WC_BUILDINGS = [
   // roof, `wallTop` how high the wall pieces go (the corner block: its shop floor only), `skip` parts that don't suit.
   { name: 'BLDG 1', house: 'house1', lip: 0.75, ivy: 'curtains', skip: ['duct'],
     keepOut: [[-5.0, 5.6, 0.9, -0.7, 14, 7]] }, // (its tower, at the south-west corner: no roof gear in it)
+  { name: 'Garage', house: 'subwayhouse2', lip: 0.4, lift: 0.3, ivy: 'curtains', skip: ['duct'], keepOut: [] },
   { name: 'Corner block', house: 'cornerblock', lip: 0.27, wallTop: 3.4, ivy: 'curtains', skip: ['duct', 'ladder', 'wallAC', 'cables', 'sideDuct'], keepOut: [] },
 ];
 
@@ -80,16 +81,16 @@ function wash(base, tints, tiles) {
 // cream) with a little of its own colour kept (wood stays warm); its light parts washed with the walls' cream wash,
 // laid on by world position (one tile per 2 m: the blotches run on across the walls, whatever the model's atlas);
 // and a soft glow of its own colour, like the painted walls.
-export function watercolourModel(m) {
+export function watercolourModel(m, lift = 0) {
   const n = m.clone(), wash = paints().wallTex;
   n.normalMap = null; n.bumpMap = null; n.color = new THREE.Color(0xffffff);
   if ('emissive' in n) { n.emissive = new THREE.Color(0x000000); n.emissiveMap = null; }
   n.onBeforeCompile = (sh) => {
-    sh.uniforms.wcWash = { value: wash }; sh.uniforms.wcGlow = { value: WC.glow.wall * 0.75 };
+    sh.uniforms.wcWash = { value: wash }; sh.uniforms.wcGlow = { value: WC.glow.wall * 0.75 }; sh.uniforms.wcLift = { value: lift };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWcPos;\nvarying vec3 vWcN;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvWcPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWcN = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-uniform sampler2D wcWash; uniform float wcGlow; varying vec3 vWcPos; varying vec3 vWcN;
+uniform sampler2D wcWash; uniform float wcGlow; uniform float wcLift; varying vec3 vWcPos; varying vec3 vWcN;
 vec3 wcLin(vec3 c) { return pow(c / 255.0, vec3(2.2)); }
 vec3 wcPal(float l) {
   vec3 a = wcLin(vec3(70.0, 62.0, 92.0)), b = wcLin(vec3(128.0, 112.0, 132.0)), c = wcLin(vec3(214.0, 186.0, 170.0)), d = wcLin(vec3(240.0, 224.0, 204.0)), e = wcLin(vec3(248.0, 238.0, 222.0));
@@ -101,11 +102,12 @@ vec3 wcPal(float l) {
 {
   vec3 c0 = diffuseColor.rgb, s0 = sqrt(max(c0, 0.0));
   float l = dot(s0, vec3(0.3, 0.55, 0.15)), mx = max(s0.r, max(s0.g, s0.b)), mn = min(s0.r, min(s0.g, s0.b)), sat = mx > 0.0 ? (mx - mn) / mx : 0.0;
-  vec3 q = wcPal(clamp(l * 0.98, 0.0, 1.0));
-  vec3 col = mix(q, c0, 0.32 + sat * 0.4);
+  float lq = clamp(l * (0.98 + wcLift) + wcLift * 0.35, 0.0, 1.0); // (lift: a darker model brought up to the same cream)
+  vec3 q = wcPal(lq);
+  vec3 col = mix(q, c0 * (1.0 + wcLift * 1.5), max(0.0, 0.32 + sat * 0.4 - wcLift * 0.6));
   col *= mix(0.72, 1.0, smoothstep(0.2, 0.55, l)); // (its darks kept dark: glass, gaps, shade)
   vec3 an = abs(vWcN); vec2 wuv = an.y > 0.6 ? vWcPos.xz * 0.5 : vec2((an.x > an.z ? vWcPos.z : vWcPos.x) * 0.5, vWcPos.y * 0.5);
-  float light = clamp((l - 0.5) / 0.5, 0.0, 1.0);
+  float light = clamp((lq - 0.5) / 0.5, 0.0, 1.0);
   col = mix(col, texture2D(wcWash, wuv).rgb, light * 0.45);
   diffuseColor.rgb = col;
 }`).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * wcGlow;');
@@ -206,7 +208,7 @@ export function buildWatercolour({ scene, town, spec }) {
   };
   const walls = [], c = new THREE.Vector3(), sz = new THREE.Vector3();
   if (house) for (const o of seen) {
-    const one = (m) => { if (!m?.map) return m; if (!done.has(m.uuid)) done.set(m.uuid, watercolourModel(m)); return done.get(m.uuid); };
+    const one = (m) => { if (!m?.map) return m; if (!done.has(m.uuid)) done.set(m.uuid, watercolourModel(m, spec.lift ?? 0)); return done.get(m.uuid); };
     o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); walls.push(o);
   }
   else town.root.traverse((o) => {
