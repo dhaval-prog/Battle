@@ -40,8 +40,8 @@ All clips in the soldier's set were classified A–E (see appendix §3). These w
 - `crouch_to_prone` (sped up) for the knockdown fall, and `prone_up` to get up.
 
 ### Still missing (not done here)
-- **A `stairs_down` clip.** The code expects one; stairs down still use the normal gait clips. No new clips were made: the rules allow no placeholder animations, and new mocap needs a source clip.
-- **Ledge hang and mantle above 0.7 m,** and use of `window_vault` and `rope_swing`. The grapple, rope and climb systems were left as they are.
+- **A `stairs_down` clip.** Still none (no source mocap). Done since: going down, each planted foot is put on a tread's middle (`_onTread`, `STAIR_FEET`: feet across a step edge 46% → 0% walking, 33% → 0% running on BLDG 2's flight) and the body sits back, knees giving, head down (`BODY_DYN.stairs`).
+- **Ledges above 0.7 m:** done since. The catch, hang, shimmy and climb-up were rebuilt slow and weighted from the old hang clips (`HANG`, `LEDGE` in `controller.js`): about 2.9 s from catch to standing, the arms giving under a falling catch, the legs swinging in, a pull slow off the hang. The fast wall-climb clip and the roll over the top stay out. `window_vault` stays unused at the owner's request; `rope_swing` is still unused.
 - **A single centralised state machine object.** The controller is still a priority chain (see below).
 
 ### Physics added
