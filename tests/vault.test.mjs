@@ -90,10 +90,10 @@ test('a low ledge to climb: a hop up onto it at the run pace, landing on the top
   assert.equal(c.root.position.y, 0.6);
 });
 
-test('no mantling: a top HOP_UP or more above the feet is not climbed (a jump); lower, a hop up onto it', async () => {
+test('ledges: on the ground a top HOP_UP or more is a jump (lower, a hop up); in the air the hands catch it in reach; the climb is slow', async () => {
   const THREE = await import('three');
-  const { PlayerController, HOP_UP } = await import('../src/player/controller.js');
-  const ledgeFor = (H) => {
+  const { PlayerController, HOP_UP, HANG } = await import('../src/player/controller.js');
+  const make = (H, extra = {}) => {
     // a block from z 0.6 to 3 m, H m high; nothing over it
     const inBlock = (z) => z >= 0.6 && z <= 3;
     const solids = {
@@ -102,12 +102,18 @@ test('no mantling: a top HOP_UP or more above the feet is not climbed (a jump); 
       ceilingAt: () => 99,
     };
     const ctl = Object.create(PlayerController.prototype);
-    Object.assign(ctl, { c: { root: new THREE.Object3D() }, solids, grounded: true, facing: 0 });
-    return ctl.ledge();
+    Object.assign(ctl, { c: { root: new THREE.Object3D(), hangReach: 2.05 }, solids, grounded: true, facing: 0, input: { moveX: 0, moveY: 1 }, ...extra });
+    return ctl;
   };
-  assert.equal(ledgeFor(HOP_UP - 0.1)?.kind, 'climb');
-  assert.equal(ledgeFor(1.3), null);
-  assert.equal(ledgeFor(1.7), null);
-  assert.equal(typeof PlayerController.prototype._startHang, 'undefined');
-  assert.equal(typeof PlayerController.prototype._airLedge, 'undefined');
+  assert.equal(make(HOP_UP - 0.1).ledge()?.kind, 'climb');
+  assert.equal(make(1.3).ledge(), null);
+  assert.equal(make(1.7).ledge(), null);
+  // (off the ground in a jump, going at it: the edge caught while the hands reach it)
+  const air = (H) => make(H, { grounded: false, _jumped: true, _grabbed: false })._airLedge();
+  assert.ok(Math.abs(air(1.3)?.top - 1.3) < 1e-6);
+  assert.ok(Math.abs(air(1.9)?.top - 1.9) < 1e-6);
+  assert.equal(air(2.6), null); // (out of reach)
+  // weighted: from catching to standing takes its time (it was taken out once for looking fast)
+  const T = HANG.catch + HANG.hold + HANG.pull + HANG.press + HANG.knee + HANG.stand;
+  assert.ok(T > 2.5, `the climb takes ${T.toFixed(2)} s`);
 });
