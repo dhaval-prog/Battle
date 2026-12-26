@@ -176,7 +176,9 @@ let BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
 // wrong place. They keep their own arms and legs.)
 // (REAL: bodies shown as they came, the model's own materials with no cartoon outline: Vera, at the owner's wish)
 const REAL = new Set(['vera', 'clerk', 'chacha', 'chachi', 'lady', 'hiker']);
-const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: REAL.has(b) ? 'real' : 'outline', outfit, limbs: b === 'cyborg' });
+// (GUN_FIT: a body whose hands dwarf the guns, drawn bigger and in its palm: Character's gunFit. Theo's cartoon hands.)
+const GUN_FIT = { hiker: { scale: 1.3, palm: [0, 0.1, 0.035] } };
+const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: REAL.has(b) ? 'real' : 'outline', outfit, limbs: b === 'cyborg', gunFit: GUN_FIT[b] ?? null });
 // Your look as you made it, less anything not unlocked yet (stars: awardStars).
 const myLook = () => allowLook(settings.look, settings.stars | 0);
 // Stars: a round won is 1, a match won 3 (a team match, a battle royale, first place online); they open the

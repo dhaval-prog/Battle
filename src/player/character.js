@@ -376,8 +376,13 @@ export class Character {
   // opts.sheen: velvet shine of the clothes on high graphics (0 = the model's own materials);
   // opts.style: 'cartoon' (player/cartoon.js), 'outline' (the model's own look with the thin outline) or 'real';
   // opts.sharedFlash: the muzzle flash lights the room with one of the lights shared by all (fx/flashlights.js), not its own.
-  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, outfit = null, limbs = true, sharedFlash = false } = {}) {
+  constructor(gltf, { gun = null, quality = 'high', scope = null, scope4x = null, pistol = null, head = /face|eye|hair|lash/i, sheen = 0.6, style = 'cartoon', pants = null, outfit = null, limbs = true, sharedFlash = false, gunFit = null } = {}) {
     this.sharedFlash = sharedFlash;
+    // gunFit: { scale, palm } for a body whose hands dwarf the guns (Theo's cartoon hands, with no finger bones):
+    // every gun this body holds or carries drawn `scale` times bigger, gripped at `palm` (the right hand's own frame,
+    // metres) instead of between the wrist and the fingers. Only how it looks: shots, damage and range are the same.
+    this.gunFit = gunFit;
+    this.gunScale = gunFit?.scale ?? 1;
     this.root = new THREE.Group(); // moved/turned by the controller
     // A soft contact shadow on the floor under the feet (fx/bakedAO.js), fading and spreading going up (_blobTick).
     this._blob = contactShadow(BAKED.blob.size * 0.5); this.root.add(this._blob); this._blobT = Math.random() * 3 | 0; this._blobY = 0;
@@ -2453,7 +2458,7 @@ export class Character {
       this.handR.add(this.rifle);
       this.rifle.position.copy(this._rifleHome.pos);
       this.rifle.quaternion.copy(this._rifleHome.quat);
-      this.rifle.scale.setScalar(1 / this.handR.getWorldScale(new THREE.Vector3()).x);
+      this.rifle.scale.setScalar(this.gunScale / this.handR.getWorldScale(new THREE.Vector3()).x);
     }
   }
 
@@ -3060,7 +3065,7 @@ export class Character {
     const y = _b3.set(0, 0, -1).addScaledVector(z, z.z).normalize(); // top of the rifle faces away from the back
     const x = _b5.crossVectors(y, z);
     const pos = (BACK_SLOT[name] ?? BAND.slingPos).clone();
-    return { pos: pos.divideScalar(sc), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)), scale: new THREE.Vector3().setScalar(1 / sc) };
+    return { pos: pos.divideScalar(sc), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)), scale: new THREE.Vector3().setScalar(this.gunScale / sc) };
   }
   // ---- the second gun, and putting the gun of the hands away --------------------------------
   // The second gun (the pistol) is carried put away (hidden). null takes it away.
@@ -3338,7 +3343,7 @@ export class Character {
   _rifleInHandPose() {
     const spine = this.bones.Spine2;
     const home = this._rifleHome;
-    const s = 1 / this.handR.getWorldScale(_b2).x;
+    const s = this.gunScale / this.handR.getWorldScale(_b2).x;
     const m = new THREE.Matrix4().compose(home.pos, home.quat, _b3.setScalar(s));
     m.premultiply(this.handR.matrixWorld).premultiply(new THREE.Matrix4().copy(spine.matrixWorld).invert());
     const out = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), scale: new THREE.Vector3() };
@@ -3729,13 +3734,15 @@ export class Character {
     model.updateMatrixWorld(true);
     const pR = handR.getWorldPosition(new THREE.Vector3());
     const pL = handL.getWorldPosition(new THREE.Vector3());
-    const grip = fingersR ? pR.clone().lerp(fingersR.getWorldPosition(new THREE.Vector3()), 0.5) : pR.clone();
+    const hs0 = handR.getWorldScale(new THREE.Vector3()).x;
+    const grip = this.gunFit?.palm ? handR.localToWorld(new THREE.Vector3(...this.gunFit.palm).divideScalar(hs0)) // (in the palm: gunFit)
+      : fingersR ? pR.clone().lerp(fingersR.getWorldPosition(new THREE.Vector3()), 0.5) : pR.clone();
 
     const fwd = new THREE.Vector3(Math.sin(RIFLE_YAW), 0, Math.cos(RIFLE_YAW));
     const side = new THREE.Vector3().crossVectors(UP, fwd);
     const qWorld = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, UP, fwd));
 
-    rifle.scale.setScalar(1 / handR.getWorldScale(new THREE.Vector3()).x);
+    rifle.scale.setScalar(this.gunScale / hs0);
     rifle.quaternion.copy(handR.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(qWorld));
     rifle.position.copy(handR.worldToLocal(grip.clone().addScaledVector(UP, -0.03)));
     handR.add(rifle);
