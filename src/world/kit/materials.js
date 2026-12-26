@@ -140,6 +140,122 @@ totalEmissiveRadiance = diffuseColor.rgb * kGlow * vKB.y;`);
   return m;
 }
 
+// The fake rooms behind the windows (kit/assemble.js fakeRoomQuad), seen while the real inside isn't drawn: the view
+// is followed in through the window into a box the size of the room behind it (interior mapping), and wherever it
+// meets the floor, a wall or the ceiling that is painted in code: the room's floorboards, tiles or concrete, plaster
+// over its panelling or tiles, a skirting, the ceiling with its lamp (lit or not), furniture and a doorway against
+// the back wall now and then, daylight falling off into the depth, darker corners, a blind half down in some
+// windows, and the sky's reflection in the glass at a glancing look. One draw for all of a building's windows.
+export const FAKE_ROOM = {
+  dim: 0.74, // the room's light as a whole (its colours times this)
+  fall: 0.42, // how dark the back of the room is (times the front's)
+  sky: [0.8, 0.86, 0.9], refl: [0.05, 0.38], // the glass's reflection: colour, straight on and glancing
+};
+function fakeRoomMaterial() {
+  const m = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.fDim = { value: FAKE_ROOM.dim }; sh.uniforms.fFall = { value: FAKE_ROOM.fall };
+    sh.uniforms.fSky = { value: new THREE.Color(...FAKE_ROOM.sky) }; sh.uniforms.fRefl = { value: new THREE.Vector2(...FAKE_ROOM.refl) };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+attribute vec3 ktan; attribute vec4 kroomA; attribute vec4 kroomB; attribute vec4 kroomC;
+varying vec4 vA; varying vec4 vB; varying vec4 vC; varying vec3 vTan; varying vec3 vNo; varying vec3 vWP;`)
+      .replace('#include <fog_vertex>', `#include <fog_vertex>
+vA = kroomA; vB = kroomB; vC = kroomC; vTan = normalize(mat3(modelMatrix) * ktan); vNo = normalize(mat3(modelMatrix) * normal);
+vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+uniform float fDim; uniform float fFall; uniform vec3 fSky; uniform vec2 fRefl;
+varying vec4 vA; varying vec4 vB; varying vec4 vC; varying vec3 vTan; varying vec3 vNo; varying vec3 vWP;
+float fh(float n) { return fract(sin(n * 91.7 + 13.1) * 43758.5453); }
+vec3 floorCol(float kind, vec2 q) {
+  if (kind < 0.5) { // floorboards along u
+    float row = floor(q.y / 0.16), off = fh(row) * 2.0, seam = step(0.92, fract(q.y / 0.16)) + step(0.985, fract((q.x + off) / 1.2));
+    return mix(vec3(0.66, 0.45, 0.29) * (0.88 + 0.2 * fh(row + floor((q.x + off) / 1.2))), vec3(0.36, 0.23, 0.15), min(1.0, seam));
+  }
+  if (kind < 1.5) { vec2 c = floor(q / 0.4), g = fract(q / 0.4); float grout = step(0.94, max(g.x, g.y)); // tiles
+    return mix(mix(vec3(0.9, 0.91, 0.9), vec3(0.8, 0.84, 0.86), mod(c.x + c.y, 2.0)), vec3(0.55, 0.56, 0.56), grout); }
+  return vec3(0.68, 0.66, 0.62) * (0.9 + 0.12 * fh(floor(q.x * 2.0) + floor(q.y * 2.0) * 7.0)); // concrete
+}`).replace('#include <color_fragment>', `#include <color_fragment>
+{
+  vec3 V = normalize(vWP - cameraPosition), inw = -normalize(vNo), up = vec3(0.0, 1.0, 0.0);
+  vec3 tn = normalize(vTan);
+  vec3 d = vec3(dot(V, tn), dot(V, up), max(dot(V, inw), 0.02));
+  // (the seed rounded: interpolated, it wobbles in its last bits, and the hash would turn that into speckle)
+  vec2 o = vA.xy; float uMin = vA.z, uMax = vA.w, vMin = vB.x, vMax = vB.y, depth = vB.z, seed = floor(vB.w * 997.0 + 0.5) / 997.0;
+  float W = vC.z, H = vC.w;
+  float tu = abs(d.x) < 1e-4 ? 1e4 : ((d.x > 0.0 ? uMax : uMin) - o.x) / d.x;
+  float tv = abs(d.y) < 1e-4 ? 1e4 : ((d.y > 0.0 ? vMax : vMin) - o.y) / d.y;
+  float tz = depth / d.z, t = min(tu, min(tv, tz));
+  vec3 p = vec3(o, 0.0) + d * t; // (across, up from the window's foot, in)
+  float hf = p.y - vMin, lowerH = vC.y < 0.5 ? 0.0 : (vC.y < 1.5 ? 1.05 : 1.5);
+  vec3 plaster = vec3(0.95, 0.87, 0.74), lower = vC.y < 1.5 ? vec3(0.62, 0.37, 0.2) : vec3(0.84, 0.9, 0.9);
+  bool lampOn = fh(seed * 17.0) > 0.35;
+  vec3 col; float ao = 1.0;
+  if (t == tv && d.y < 0.0) { col = floorCol(vC.x, p.xz); ao = smoothstep(0.0, 0.7, min(min(p.x - uMin, uMax - p.x), depth - p.z)) * 0.4 + 0.6; }
+  else if (t == tv) { // the ceiling, its lamp in the middle of the room
+    col = plaster * 1.02; vec2 lc = vec2((uMin + uMax) * 0.5, depth * 0.5), e = abs(p.xz - lc);
+    if (max(e.x, e.y) < 0.2) col = lampOn ? vec3(1.6, 1.45, 1.15) : vec3(0.85, 0.82, 0.75);
+    ao = smoothstep(0.0, 0.6, min(min(p.x - uMin, uMax - p.x), depth - p.z)) * 0.35 + 0.65;
+  } else {
+    // a wall: plaster over the lower finish, a skirting
+    col = hf < lowerH ? lower : plaster;
+    if (hf < 0.12) col = vec3(0.36, 0.26, 0.2);
+    if (t == tz) {
+      // the back wall: a doorway, a piece of furniture, a picture
+      float dc = mix(uMin + 0.8, uMax - 0.8, fh(seed * 13.0));
+      if (fh(seed * 5.0) > 0.55 && abs(p.x - dc) < 0.45 && hf < 2.1) col = vec3(0.2, 0.17, 0.16) * (0.8 + 0.4 * hf / 2.1);
+      else {
+        float fc = mix(uMin + 0.9, uMax - 0.9, fh(seed * 7.0)), fw = 0.5 + fh(seed * 3.0) * 0.9, fhh = fh(seed * 11.0) > 0.5 ? 0.9 : 1.9;
+        if (fh(seed * 2.0) > 0.3 && abs(p.x - fc) < fw && hf < fhh) {
+          vec3 fcol = fh(seed * 19.0) > 0.5 ? vec3(0.45, 0.3, 0.2) : (fh(seed * 23.0) > 0.5 ? vec3(0.25, 0.48, 0.47) : vec3(0.5, 0.52, 0.55));
+          col = fcol * (hf > fhh - 0.05 ? 1.25 : 0.9 + 0.1 * step(0.5, fract(hf / 0.45)));
+        } else if (abs(p.x - (fc + 1.4)) < 0.3 && abs(hf - 1.6) < 0.22 && fh(seed * 29.0) > 0.4) col = vec3(0.35, 0.45, 0.6) * 1.1;
+      }
+    }
+    ao = smoothstep(0.0, 0.5, min(min(hf, vMax - p.y), min(t == tz ? min(p.x - uMin, uMax - p.x) : depth - p.z, 9.0))) * 0.4 + 0.6;
+    if (t != tz) ao *= 0.86; // (the side walls face across the light from the window)
+  }
+  // daylight falling off into the room; the lamp's warmth
+  float light = mix(1.0, fFall, clamp(p.z / depth, 0.0, 1.0)) * ao;
+  col *= light * fDim;
+  // lamp on: warm, and lit towards the back too; off: cooler and dimmer
+  if (lampOn) col = col * vec3(1.14, 1.0, 0.8) + vec3(0.1, 0.07, 0.03) * (0.6 + 0.4 * clamp(p.z / depth, 0.0, 1.0));
+  else col *= vec3(0.86, 0.9, 1.0) * 0.82;
+  // a blind half down in some windows
+  float bl = fh(seed * 31.0) < 0.4 ? 0.25 + fh(seed * 37.0) * 0.5 : 0.0;
+  if (o.y > H * (1.0 - bl)) { // (its slats blurred out further off, where they'd only shimmer)
+    float sl = step(0.25, fract(o.y / 0.06)), aa = clamp(fwidth(o.y / 0.06) * 1.5, 0.0, 1.0);
+    col = vec3(0.9, 0.84, 0.72) * (0.8 + 0.2 * mix(sl, 0.75, aa)) * fDim * (lampOn ? 1.1 : 0.9);
+  }
+  // the sky in the glass
+  float fres = pow(1.0 - clamp(d.z, 0.0, 1.0), 3.0);
+  col = mix(col, fSky, fRefl.x + (fRefl.y - fRefl.x) * fres);
+  diffuseColor.rgb = col * col; // (worked out in sRGB-ish: to linear)
+}`);
+  };
+  m.customProgramCacheKey = () => 'kit-fake-room';
+  m.userData.kit = true;
+  return m;
+}
+
+// The glass in the windows (kit/glass.js): thin, a little blue, more there at a glancing look, broken panes gone.
+function glassMaterial() {
+  const m = new THREE.MeshBasicMaterial({ color: 0xcfe2ea, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float kbroken;\nvarying float vBroken;\nvarying vec3 vGN;\nvarying vec3 vGP;')
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvBroken = kbroken; vGN = normalize(mat3(modelMatrix) * normal); vGP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vBroken;\nvarying vec3 vGN;\nvarying vec3 vGP;')
+      .replace('#include <alphatest_fragment>', `if (vBroken > 0.5) discard;
+{ float c = abs(dot(normalize(vGP - cameraPosition), normalize(vGN))); diffuseColor.a = mix(0.4, diffuseColor.a, smoothstep(0.0, 0.6, c));
+  // a soft streak of sheen across it (so a pane reads as there, and a broken one as gone)
+  float st = 1.0 - smoothstep(0.0, 0.07, abs(fract((vGP.x + vGP.z) * 0.55 + vGP.y * 0.4) - 0.5) - 0.32);
+  diffuseColor.rgb += 0.35 * st; diffuseColor.a += 0.1 * st; }
+#include <alphatest_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'kit-glass';
+  m.userData.kit = true;
+  return m;
+}
+
 let cache = null;
 // lite: phones with little memory (half-size textures).
 export function kitMaterials({ lite = false } = {}) {
@@ -165,6 +281,7 @@ export function kitMaterials({ lite = false } = {}) {
     plaster: inside(T.plaster), panel: inside(T.panel), tile: inside(T.tile), wood: inside(T.wood), concrete: inside(T.concrete),
     roof: kitShade(toon({ map: T.roof, color: 0xffffff }), { glow: KIT_LOOK.glow.trim, washTex: wallTex }),
     lamp: new THREE.MeshBasicMaterial({ color: 0xfff0c8 }),
+    room: fakeRoomMaterial(), glass: glassMaterial(),
     decal: new THREE.MeshBasicMaterial({ map: T.decal, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, opacity: 0.9 }),
     textures: [wallTex, trimTex, ...Object.values(T)],
   };

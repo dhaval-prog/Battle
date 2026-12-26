@@ -51,14 +51,15 @@ for (const [name, L] of Object.entries(KIT_LAYOUTS)) {
   test(`${name}: keeps the play measurements`, () => assert.deepEqual(checkLayout(L), []));
 
   test(`${name}: within its budget, built in good time`, () => {
-    const k = build(L), B = BUDGET.building;
-    const far = k.stats.per.shell;
-    assert.ok(k.stats.tris <= B.nearTris, `near: ${k.stats.tris} triangles`);
+    const k = build(L), B = BUDGET.building, P = k.stats.per, fr = P.far ?? { tris: 0, calls: 0 };
+    // near: the shell, details and inside (the fake rooms hidden); far: the shell and the fake rooms
+    const near = { tris: k.stats.tris - fr.tris, calls: k.stats.calls - fr.calls }, far = { tris: P.shell.tris + fr.tris, calls: P.shell.calls + fr.calls };
+    assert.ok(near.tris <= B.nearTris, `near: ${near.tris} triangles`);
     assert.ok(far.tris <= B.farTris, `far: ${far.tris} triangles`);
-    assert.ok(k.stats.calls <= B.nearCalls, `near: ${k.stats.calls} draw calls`);
+    assert.ok(near.calls <= B.nearCalls, `near: ${near.calls} draw calls`);
     assert.ok(far.calls <= B.farCalls, `far: ${far.calls} draw calls`);
     assert.ok(k.stats.ms < 4000, `built in ${k.stats.ms} ms`);
-    console.log(`  ${name}: ${k.stats.tris} triangles (shell ${far.tris}), ${k.stats.calls} draw calls, ${k.stats.bakeVerts} vertices baked, ${Math.round(k.stats.ms)} ms`);
+    console.log(`  ${name}: ${near.tris} triangles near (far ${far.tris}), ${near.calls} draw calls near (far ${far.calls}), ${k.panes.length} panes, ${k.stats.bakeVerts} vertices baked, ${Math.round(k.stats.ms)} ms`);
   });
 
   test(`${name}: each storey's loot spot clear of solid props`, () => {
@@ -112,5 +113,41 @@ test('a storey with no stairs hole cut where the stairs come up is caught: the c
   for (let i = 0; i < p.count; i++) if (Math.abs(p.getY(i) - F) < 1e-6) {
     const x = p.getX(i), z = p.getZ(i);
     assert.ok(!(x > x0 + 1e-3 && x < x1 - 1e-3 && z > z0 + 1e-3 && z < z1 - 1e-3), `floor at ${x},${z} over the stairs`);
+  }
+});
+
+test('every window has a fake room behind it, facing out, and four panes of glass in its frame', () => {
+  for (const [name, L] of Object.entries(KIT_LAYOUTS)) {
+    const k = build(L), g = k.parts.far.room, p = g.attributes.position, n = g.attributes.normal, B = g.attributes.kroomB, C = g.attributes.kroomC, A = g.attributes.kroomA;
+    const windows = p.count / 6;
+    assert.ok(windows >= 4, `${name}: ${windows} windows`);
+    assert.equal(k.panes.length, windows * 4, name);
+    for (let t = 0; t < p.count; t += 3) {
+      // the triangle faces the way its normal says (out of the building)
+      const e1 = [p.getX(t + 1) - p.getX(t), p.getY(t + 1) - p.getY(t), p.getZ(t + 1) - p.getZ(t)], e2 = [p.getX(t + 2) - p.getX(t), p.getY(t + 2) - p.getY(t), p.getZ(t + 2) - p.getZ(t)];
+      const c = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      assert.ok(c[0] * n.getX(t) + c[1] * n.getY(t) + c[2] * n.getZ(t) > 0, `${name}: a fake room faces in`);
+    }
+    for (let i = 0; i < p.count; i++) {
+      // the room round the window: its walls either side of it, its floor below, ceiling above, some depth
+      assert.ok(A.getZ(i) < 0 && A.getW(i) > C.getZ(i), `${name}: the room is narrower than its window`);
+      assert.ok(B.getX(i) < 0 && B.getY(i) > C.getW(i), `${name}: the floor or ceiling cuts the window`);
+      assert.ok(B.getZ(i) >= 2.2 && B.getZ(i) <= 7, `${name}: room ${B.getZ(i)} m deep`);
+    }
+    for (const q of k.panes) assert.ok(q.w > 0.2 && q.w < 1 && q.h > 0.2 && q.h < 1.2, `${name}: a pane ${q.w} x ${q.h}`);
+  }
+});
+
+test('light probes: a grid each storey, dimmer than outside on the whole, varying with the windows and lamps', () => {
+  for (const [name, L] of Object.entries(KIT_LAYOUTS)) {
+    const { probes: P } = build(L);
+    assert.equal(P.floors.length, (L.levels ?? [0]).length, name);
+    assert.equal(P.data.length, P.floors.length * P.nx * P.nz * 18);
+    let lo = Infinity, hi = 0;
+    for (const v of P.data) { assert.ok(v > 0 && v <= 1.2, `${name}: probe ${v}`); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    assert.ok(hi - lo > 0.2, `${name}: probes all alike (${lo}..${hi})`);
+    // on the whole dimmer than standing outside (1), and nowhere pitch black
+    const mean = P.data.reduce((a, v) => a + v, 0) / P.data.length;
+    assert.ok(mean < 0.9 && mean > 0.3, `${name}: probes average ${mean}`);
   }
 });

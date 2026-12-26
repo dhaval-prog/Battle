@@ -46,6 +46,8 @@ import { createTouchControls } from './ui/touch.js';
 import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
+import { KitGlass } from './world/kit/glass.js';
+import { setProbeField, probeLit, tickProbes, sampleProbe } from './world/kit/probes.js';
 import { Character } from './player/character.js';
 import { PlayerController, deathClip, LEDGE } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
@@ -943,12 +945,14 @@ function heroOrder() { hero.root.traverse((o) => { if (o.isMesh && o.name !== 's
 // The player's soft warm rim light (world/look.js rimLight), so they stand out against the bright room: with
 // the order, again now and then (what's picked up later).
 // (a REAL body keeps its own look: the warm rim over her many strands of hair turned it all gold)
-function heroRim() { rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || REAL.has(BODY) && o.isSkinnedMesh || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
+function heroRim() { probeLit(hero.root, { skip: (o) => o.name === 'silhouette' }); rimLight(hero.root, { skip: (o) => o.name === 'silhouette' || REAL.has(BODY) && o.isSkinnedMesh || o.userData.noRim || !o.visible && !o.isSkinnedMesh || o.material?.blending === THREE.AdditiveBlending }); }
 let heroOrderT = 0;
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
 let town = null; // the town in the room's middle (world/town.js)
 let townK = null; // (the town's pieces breaking: world/townBreak.js)
 let forestBreak = null; // its trees, stumps, log and rocks breaking (world/forestBreak.js; online, as the server says)
+let probeSweepT = 0; // (when next to light new meshes by the probes)
+let kitGlass = null; // the kit buildings' window glass, breaking (world/kit/glass.js)
 let kitBuildings = []; // the buildings made from the modular kit (world/kit/): their meshes, what's drawn of them from where
 let scenery = null; // the static scenery's impostors and its culling, copy by copy on the GPU (world/scenery.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
@@ -1390,6 +1394,12 @@ function loadWorld() {
         scene.add(k.group); k.outline.forEach(outlineShell); kitBuildings.push(k);
         for (const t of k.materials.textures) renderer.initTexture(t);
       }
+      // (their glass breaks; what moves about inside them is lit by their light probes: world/kit/glass.js, probes.js)
+      kitGlass = new KitGlass(kitBuildings, { onBreak: (box, at, dir, { shards: n, quiet } = {}) => {
+        shards.burst(box, at, dir, n ?? 26);
+        if (!quiet) play('glass', { volume: 0.85, rate: rand(0.94, 1.08), pos: at, camera, wet: 0.3, echo: 0.25 });
+      } });
+      setProbeField(kitBuildings);
     }
     // The sun coming in through the windows and doors on the town's sunny sides, with dust in it (fx/shafts.js; not on Very Low).
     if (!VLOW) shafts = buildShafts(scene, town.openings, { dust: FULL });
@@ -1716,6 +1726,7 @@ function loadGame() {
     if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
     if (!online) forestBreak?.blast(at); // (trees, stumps and rocks near it; online the server says: netMessage 'tree')
+    kitGlass?.blast(at); // (the kit buildings' windows near it: everyone's own)
     blastHurt(at, by, 'grenade');
   };
 
@@ -3054,6 +3065,7 @@ function meleeLand(M) {
   _mlD.set(Math.sin(ctl.facing), 0, Math.cos(ctl.facing));
   const reach = MELEE_FEEL.wall, t = solids.ray(_mlA, _mlD, reach, 'shot');
   for (const g of solids.panesHit) if (g.t <= reach) { solids.breakPane(g.pane, _glassAt.copy(_mlA).addScaledVector(_mlD, g.t), _mlD); }
+  kitGlass?.shot(_mlA, _mlD, Math.min(t, reach));
   if (t < reach) {
     const at = _mlB.copy(_mlA).addScaledVector(_mlD, t), s = gunFx.surfaceAt(at, _mlD);
     const kind = s?.kind ?? 'wall';
@@ -3480,6 +3492,7 @@ function enemyShot(e, from, dir) {
   const rayId = solids.lastId, rayT = t;
   const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
+  kitGlass?.shot(from, _eDir, t); // (and the kit buildings' windows it went through)
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
@@ -3964,6 +3977,7 @@ function botShot(e, from, dir) {
   const rayId = solids.lastId, rayT = t;
   const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
+  kitGlass?.shot(from, _eDir, t); // (and the kit buildings' windows it went through)
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
@@ -4192,6 +4206,7 @@ function emptyHanded() {
   replay.reset(); streakN = 0;
   blastMarks.clear(); // (the furniture as new for the next match)
   forestBreak?.reset(); // (and the forest: every tree standing again)
+  kitGlass?.reset(); // (and every window's glass)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
   hud.reset();
@@ -5392,6 +5407,7 @@ function shootRound(G, spread, k, n) {
   const rayId = solids.lastId, rayT = t; // (what it hit: a tree's trunk breaks: forestBreak)
   const furnT = t < range && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1; // (into the furniture: it wears, and breaks out)
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(shotFrom).addScaledVector(shotDir, g.t), shotDir); // through the glass
+  kitGlass?.shot(shotFrom, shotDir, t); // (and the kit buildings' windows)
   if (shotDir.y < -1e-3) t = Math.min(t, -shotFrom.y / shotDir.y);
   t = Math.min(t, range);
   const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
@@ -6043,6 +6059,17 @@ function tick(dt, render = true) {
     decor?.update(dt, camera, renderer);
     updateGreenery(dt); // (the town's ivy and planter bushes in the wind)
     for (const k of kitBuildings) k.update(camera); // (their insides and details by distance: world/kit/building.js)
+    if (kitGlass) { // (a soldier climbing through a window breaks its glass)
+      if (hero && ctl && !ctl.dead) kitGlass.touch(hero.root.position);
+      for (const e of enemies) if (!e.dead) kitGlass.touch(e.root.position);
+    }
+    if (kitBuildings.length && (probeSweepT -= dt) < 0) { // (the soldiers' new guns and gear lit by them too)
+      probeSweepT = 2;
+      for (const e of enemies) probeLit(e.root);
+      for (const r of remotes.values()) probeLit(r.c.root);
+      if (lootBoxes) for (const b of lootBoxes.boxes ?? []) if (b.group) probeLit(b.group);
+    }
+    tickProbes(dt); // (what moves about inside a kit building lit by its light probes: world/kit/probes.js)
     if (scenery) { camera.updateMatrixWorld(); scenery.update(camera); } // (before it's drawn: which copies, near or far)
     if (roomForest) {
       roomForest.update(dt);
@@ -6158,4 +6185,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, get kits() { return kitBuildings; }, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };

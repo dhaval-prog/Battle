@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { chamferBox, box, rectX, rectY, rectZ, holedRects, slabRects, worldUV, triCount } from './geo.js';
 import { propBox } from './metrics.js';
-import { bakeInside } from './bake.js';
+import { bakeInside, bakeProbes } from './bake.js';
 
 // The trim sheet: STRIP_N strips stacked up the texture, each tiling along u (2 m a repeat).
 export const STRIPS = { stone: 0, plinth: 1, coping: 2, wood: 3, metal: 4, door: 5, fabric: 6, laminate: 7, cardboard: 8, steel: 9, awning: 10, ctile: 11, shade: 12, brass: 13, chalk: 14, dark: 15 };
@@ -43,6 +43,13 @@ const cellUV = (cell, o, a, b, la, lb) => (p) => {
   return [(cx + 0.02 + u * 0.96) / 4, 1 - (cy + 0.98 - v * 0.96) / 4];
 };
 
+// The fake rooms behind the windows: the quad's place in the frame (m in from the outer face), the glass's, how deep
+// a room may seem; the floor and lower-wall finishes as numbers for the shader (kit/materials.js FAKE_ROOM).
+export const FAKE = { inset: 0.2, glass: 0.135, minDepth: 2.2, maxDepth: 7 };
+const FLOOR_ID = { wood: 0, tile: 1, concrete: 2 }, LOWER_ID = { panel: 1, tile: 2 };
+// The room of a storey a point is in (its rooms, else the rest of the floor).
+const roomOf = (S, x, z) => (S.rooms ?? []).find((r) => x >= r.box[0] - 1e-6 && x <= r.box[2] + 1e-6 && z >= r.box[1] - 1e-6 && z <= r.box[3] + 1e-6) ?? S.rest ?? {};
+
 // Seeded random numbers (the same building every match, for everyone).
 function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
 
@@ -50,7 +57,7 @@ function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) 
 // last one through the roof); a one-storey building can give `hatches` (the roof's holes) instead.
 export function assembleKit(L, { faces, hatches = [], flights = null, top = L.roof, h = L.parapet } = {}) {
   const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
-  const parts = { shell: {}, detail: {}, inside: {} }, collide = [], lamps = [], occ = [], block = [], openings = [], rnd = rng(1301);
+  const parts = { shell: {}, detail: {}, inside: {}, far: {} }, collide = [], lamps = [], occ = [], block = [], openings = [], windows = [], rnd = rng(1301);
   const add = (part, slot, g) => (parts[part][slot] ??= []).push(g);
   const { hx, hz, wall: T } = L, inX = hx - T, inZ = hz - T, O = L.outside ?? {};
   const levels = L.levels ?? [0], SLAB = L.midSlab ?? 0.3, storeys = L.storeys ?? [L];
@@ -104,6 +111,7 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
       const fr = (a0, a1, b0, b1, s = door && !bay ? 'wood' : 'metal') => add('detail', 'trim', trim(s, ...onFace(f, a0, a1, b0, b1, -0.1, 0.17), 0.01));
       fr(u0, u0 + 0.06, y0, y1); fr(u1 - 0.06, u1, y0, y1); fr(u0, u1, y1 - 0.06, y1);
       if (!door) { fr(u0, u1, y0, y0 + 0.06); fr((u0 + u1) / 2 - 0.02, (u0 + u1) / 2 + 0.02, y0, y1); fr(u0, u1, y0 + (y1 - y0) * 0.62 - 0.02, y0 + (y1 - y0) * 0.62 + 0.02); }
+      if (!door) windows.push({ f, u0, u1, y0, y1 });
       // sill and lintel
       if (!door) add('detail', 'trim', trim('stone', ...onFace(f, u0 - 0.1, u1 + 0.1, y0 - 0.07, y0 + 0.005, 0.07, 0.16), 0.02));
       add('shell', 'trim', trim('stone', ...onFace(f, u0 - 0.15, u1 + 0.15, y1, y1 + 0.2, 0.035, 0.02), 0.02));
@@ -227,6 +235,35 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
     for (const d of S.decals ?? defaultInsideDecals({ ...L, ...S, floor: F, doors: si === 0 ? L.doors : [], boards: S.boards ?? si === 0 }, faces, rnd)) iDecal(V3(...d.o), V3(...d.a), V3(...d.b), d.w, d.h, V3(...d.n), DECALS[d.cell]);
   }
 
+  // ---- fake rooms behind the windows (seen only from far off, when the real inside isn't drawn) and the glass ----
+  const panes = [];
+  for (const win of windows) {
+    const { f, u0, u1, y0, y1 } = win, F2 = FACE[f];
+    let si = 0; for (let i = 0; i < levels.length; i++) if (levels[i] <= y0) si = i;
+    const S = storeys[si] ?? {}, F = levels[si] + (si === 0 ? L.floor : 0), last = si + 1 === levels.length;
+    const ceil = last ? top - L.slab : levels[si + 1] - SLAB;
+    const um = (u0 + u1) / 2, inn = F2.c - F2.out * (T + 0.5); // (a point half a metre in from the window)
+    const [px, pz] = F2.ns ? [um, inn] : [inn, um];
+    const room = roomOf(S, px, pz), bx = room.box ?? [-inX, -inZ, inX, inZ];
+    const b = [Math.max(-inX, bx[0]), Math.max(-inZ, bx[1]), Math.min(inX, bx[2]), Math.min(inZ, bx[3])];
+    // the room along the face (from the window's left edge, its u0) and how deep it goes in
+    const uMin = (F2.ns ? b[0] : b[1]) - u0, uMax = (F2.ns ? b[2] : b[3]) - u0;
+    const depth = Math.min(FAKE.maxDepth, Math.max(FAKE.minDepth, f === 'n' ? b[3] + inZ : f === 's' ? inZ - b[1] : f === 'w' ? b[2] + inX : inX - b[0]));
+    const P = (u, y, d) => (F2.ns ? V3(u, y, F2.c - F2.out * d) : V3(F2.c - F2.out * d, y, u)); // (d: in from the outer plane)
+    const along = F2.ns ? V3(1, 0, 0) : V3(0, 0, 1), outN = F2.ns ? V3(0, 0, F2.out) : V3(F2.out, 0, 0);
+    // (u runs the way the face is seen from outside: the room shader needs it so; flip along on faces seen backwards)
+    const seenFlip = (F2.ns ? F2.out < 0 : F2.out > 0);
+    add('far', 'room', fakeRoomQuad({ P, along, outN, u0, u1, y0, y1, d: FAKE.inset, seenFlip,
+      room: [Math.min(-0.15, uMin), Math.max(u1 - u0 + 0.15, uMax), F - y0, ceil - y0, depth, rnd()],
+      kinds: [FLOOR_ID[room.floor ?? 'wood'] ?? 0, LOWER_ID[room.lower] ?? 0] }));
+    // the glass: four panes between the frame's bars, set in the middle of the frame
+    const uc = um, yt = y0 + (y1 - y0) * 0.62, e = 0.06, m = 0.02;
+    for (const [a0, a1, b0, b1] of [[u0 + e, uc - m, y0 + e, yt - m], [uc + m, u1 - e, y0 + e, yt - m], [u0 + e, uc - m, yt + m, y1 - e], [uc + m, u1 - e, yt + m, y1 - e]]) {
+      panes.push({ o: P(a0, b0, FAKE.glass).toArray(), a: along.toArray(), w: a1 - a0, h: b1 - b0, n: outN.toArray() });
+    }
+  }
+  const probes = bakeProbes({ L, levels, storeys, top, SLAB, occ, block, openings, lamps });
+
   // ---- bake the light inside; merge ----
   const insideGeos = Object.entries(parts.inside).filter(([s]) => s !== 'lamp' && s !== 'decal').flatMap(([, gs]) => gs);
   const bakeVerts = bakeInside(insideGeos, { occ, block, openings, lamps: lamps.map((l) => V3(...l)) });
@@ -239,7 +276,30 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
     }
   }
   const ms = (typeof performance !== 'undefined' ? performance : Date).now() - t0;
-  return { parts, collide, lamps, openings, stats: { tris, calls, per, bakeVerts, ms } };
+  for (const k of Object.keys(parts)) if (!Object.keys(parts[k]).length) delete parts[k];
+  return { parts, collide, lamps, openings, panes, probes, stats: { tris, calls, per, bakeVerts, ms } };
+}
+
+// A window's fake room: a quad in the window, facing out, its corners carrying where they are in the window (lu, lv
+// from its bottom left as seen from outside), the room round it (u from its left wall to its right, v from the floor
+// to the ceiling, both from the window's bottom left; how deep; a seed), the window's size, the floor and lower-wall
+// finishes, and the window's across axis (as seen from outside) for the shader to turn the view into the room.
+function fakeRoomQuad({ P, along, outN, u0, u1, y0, y1, d, seenFlip, room, kinds }) {
+  // ax: right as seen from outside (up x out); with it and up the quad's triangles below face out
+  const w = u1 - u0, h = y1 - y0, ax = seenFlip ? along.clone().negate() : along;
+  // (seen flipped, the room's left and right swap: its u bounds measured from the other edge)
+  const [uMin, uMax, vMin, vMax, depth, seed] = room, R = seenFlip ? [w - uMax, w - uMin] : [uMin, uMax];
+  const corners = [[0, 0], [1, 0], [1, 1], [0, 1]], pos = [], nor = [], A = [], B = [], C = [], tan = [];
+  for (const i of [0, 1, 2, 0, 2, 3]) {
+    const [cu, cv] = corners[i], lu = cu * w, p = P(seenFlip ? u1 - lu : u0 + lu, y0 + cv * h, d);
+    pos.push(p.x, p.y, p.z); nor.push(outN.x, outN.y, outN.z); tan.push(ax.x, ax.y, ax.z);
+    A.push(lu, cv * h, R[0], R[1]); B.push(vMin, vMax, depth, seed); C.push(kinds[0], kinds[1], w, h);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('ktan', new THREE.Float32BufferAttribute(tan, 3));
+  g.setAttribute('kroomA', new THREE.Float32BufferAttribute(A, 4)); g.setAttribute('kroomB', new THREE.Float32BufferAttribute(B, 4)); g.setAttribute('kroomC', new THREE.Float32BufferAttribute(C, 4));
+  return g;
 }
 
 // A rectangle (corner o, sides a la and b lb, facing n) with its own uv function (p -> [u, v]).

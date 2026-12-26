@@ -4,9 +4,12 @@
 //  - detail (frames, sills, door leaves, the awning, outside decals): within KIT_LOD.detail m;
 //  - inside (rooms, props, lamps): when the camera is inside the building, or within KIT_LOD.inside m of it
 //    (close enough to see in through its windows and doors); never casts shadows (the roof shades it anyway).
+//  - far (the fake rooms behind the windows: kit/materials.js FAKE_ROOM): whenever the inside isn't drawn;
+//  - the glass (kit/glass.js): always.
 // All seen only (ghost: nothing collides with them; the building's collision is world/town.js's hidden boxes).
 import * as THREE from 'three';
 import { kitMaterials } from './materials.js';
+import { buildGlass } from './glass.js';
 
 export const KIT_LOD = { detail: 55, inside: 26, pad: 0.6 };
 
@@ -22,7 +25,7 @@ export function buildKitMeshes(entry, { lite = false } = {}) {
       const m = new THREE.Mesh(geo, mat);
       m.name = `${group.name}_${part}_${slot}`; m.userData.ghost = true;
       m.castShadow = part === 'shell' && slot !== 'roof' || part === 'detail' && slot === 'trim';
-      m.receiveShadow = slot !== 'lamp' && slot !== 'decal';
+      m.receiveShadow = slot !== 'lamp' && slot !== 'decal' && part !== 'far';
       if (slot === 'decal') m.renderOrder = 2;
       if (part === 'shell' && (slot === 'wall' || slot === 'trim')) outline.push(m);
       g.add(m);
@@ -38,6 +41,9 @@ export function buildKitMeshes(entry, { lite = false } = {}) {
     const p = camera.position, d = dist(p);
     if (parts.detail) parts.detail.visible = d < KIT_LOD.detail;
     if (parts.inside) parts.inside.visible = contains(p) || d < KIT_LOD.inside;
+    if (parts.far) parts.far.visible = !parts.inside?.visible;
   };
-  return { group, parts, outline, contains, update, box, materials: M };
+  const k = { group, parts, outline, contains, update, box, materials: M, out: entry.out };
+  k.glass = buildGlass(k, entry);
+  return k;
 }

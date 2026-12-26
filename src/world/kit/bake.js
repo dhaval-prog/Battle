@@ -35,7 +35,23 @@ const HEMI = (() => { const out = [], n = BAKE.rays; for (let i = 0; i < n; i++)
 // tall props); openings: [{ c: Vector3 (its middle, on the wall's inner face), n: inward unit, u, v: unit axes
 // along it, w, h }]; lamps: [Vector3].
 export function bakeInside(geos, { occ, block, openings, lamps }) {
-  const cache = new Map(), p = new THREE.Vector3(), n = new THREE.Vector3(), t = new THREE.Vector3(), b2 = new THREE.Vector3(), d = new THREE.Vector3(), o = new THREE.Vector3(), s = new THREE.Vector3();
+  const cache = new Map(), { p, n, one } = lightAt({ occ, block, openings, lamps });
+  for (const g of geos) {
+    const P = g.attributes.position, N = g.attributes.normal, K = g.attributes.kbake;
+    for (let i = 0; i < P.count; i++) {
+      p.fromBufferAttribute(P, i); n.fromBufferAttribute(N, i);
+      const key = `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)},${n.x.toFixed(1)},${n.y.toFixed(1)},${n.z.toFixed(1)}`;
+      let v = cache.get(key); if (!v) { v = one(); cache.set(key, v); }
+      K.setXY(i, v[0], v[1]);
+    }
+    K.needsUpdate = true;
+  }
+  return cache.size;
+}
+
+// The light at a point p facing n (set p and n, then call one(): [occlusion, light, the lamps' part of it]).
+function lightAt({ occ, block, openings, lamps }) {
+  const p = new THREE.Vector3(), n = new THREE.Vector3(), t = new THREE.Vector3(), b2 = new THREE.Vector3(), d = new THREE.Vector3(), o = new THREE.Vector3(), s = new THREE.Vector3();
   const blocked = (from, dir, far) => { for (const bx of block) if (hitBox(from, dir, bx, far) < far) return true; return false; };
   const one = () => {
     // occlusion
@@ -71,18 +87,39 @@ export function bakeInside(geos, { occ, block, openings, lamps }) {
       if (blocked(o, d, dist - 0.1)) continue;
       lamp += (0.35 + 0.65 * ndl) / (1 + (dist / BAKE.lampR) ** 2);
     }
-    const light = Math.min(BAKE.max, BAKE.ambient * ao + win * BAKE.win + lamp * BAKE.lamp * (0.6 + 0.4 * ao));
-    return [ao, light];
+    const lampPart = lamp * BAKE.lamp * (0.6 + 0.4 * ao);
+    const light = Math.min(BAKE.max, BAKE.ambient * ao + win * BAKE.win + lampPart);
+    return [ao, light, lampPart];
   };
-  for (const g of geos) {
-    const P = g.attributes.position, N = g.attributes.normal, K = g.attributes.kbake;
-    for (let i = 0; i < P.count; i++) {
-      p.fromBufferAttribute(P, i); n.fromBufferAttribute(N, i);
-      const key = `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)},${n.x.toFixed(1)},${n.y.toFixed(1)},${n.z.toFixed(1)}`;
-      let v = cache.get(key); if (!v) { v = one(); cache.set(key, v); }
-      K.setXY(i, v[0], v[1]);
+  return { p, n, one };
+}
+
+// Light probes: a grid over each storey's floor (PROBE.step m apart, PROBE.y m up), each an ambient cube: the light
+// coming from each of the six directions (+x, -x, +y, -y, +z, -z), from the same bake as the rooms (the sky through
+// the windows and doors, the lamps, the occlusion), as a colour relative to standing outside (1 1 1): the soldiers
+// and loot boxes inside take their ambient light from it (kit/probes.js), dimmer in the middle of a deep room, warmer
+// under the lamps, darker on the side facing a wall.
+//   -> { step, inX, inZ (the inside's half sizes), x0, z0, sx, sz, nx, nz, floors: [F], tops: [ceiling],
+//        data: Float32Array(storeys * nz * nx * 18) }
+export const PROBE = { step: 1.5, y: 1.1, ref: 1.25, min: 0.22, day: [0.94, 0.98, 1.04], lamp: [1.08, 0.94, 0.78] };
+const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+export function bakeProbes({ L, levels, top, SLAB, occ, block, openings, lamps }) {
+  const inX = L.hx - L.wall, inZ = L.hz - L.wall, step = PROBE.step;
+  const nx = Math.max(2, Math.round((2 * inX - 0.6) / step) + 1), nz = Math.max(2, Math.round((2 * inZ - 0.6) / step) + 1);
+  const x0 = -inX + 0.3, z0 = -inZ + 0.3, sx = (2 * inX - 0.6) / (nx - 1), sz = (2 * inZ - 0.6) / (nz - 1);
+  const { p, n, one } = lightAt({ occ, block, openings, lamps: lamps.map((l) => new THREE.Vector3(...l)) });
+  const data = new Float32Array(levels.length * nz * nx * 18), floors = [], tops = [];
+  let k = 0;
+  for (let si = 0; si < levels.length; si++) {
+    const F = levels[si] + (si === 0 ? L.floor : 0), last = si + 1 === levels.length;
+    floors.push(F); tops.push(last ? top - L.slab : levels[si + 1] - SLAB);
+    for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+      for (const dir of DIRS) {
+        p.set(x0 + ix * sx, F + PROBE.y, z0 + iz * sz); n.set(...dir);
+        const [, light, lampPart] = one(), b = Math.min(1, Math.max(PROBE.min, light / PROBE.ref)), w = light > 1e-4 ? Math.min(1, lampPart / light) : 0;
+        for (let c = 0; c < 3; c++) data[k++] = b * (PROBE.day[c] + (PROBE.lamp[c] - PROBE.day[c]) * w);
+      }
     }
-    K.needsUpdate = true;
   }
-  return cache.size;
+  return { step, inX, inZ, x0, z0, sx, sz, nx, nz, floors, tops, data };
 }

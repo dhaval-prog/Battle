@@ -29,7 +29,7 @@ Kit buildings have their own budget, `BUDGET.building` in `src/world/kit/metrics
 | Triangles | 60k | 14k |
 | Draw calls | 24 | 6 |
 
-Measured near: the corner block (two storeys) about 30k triangles and 11 draw calls, BLDG 2 about 28k and 13, BLDG 4 about 24k and 12, BLDG 1 about 21k and 12, BLDG 3 about 20k and 12, the garage about 17k and 13, the middle-left wing about 14k and 13. Far, each is about 2–3k triangles and 3 draw calls. It is built and baked at load in about 0.4 s on a desktop.
+Measured near: the corner block (two storeys) about 30k triangles and 11 draw calls, BLDG 2 about 28k and 13, BLDG 4 about 24k and 12, BLDG 1 about 21k and 12, BLDG 3 about 20k and 12, the garage about 17k and 13, the middle-left wing about 14k and 13. Add one draw call each for the window glass (always drawn). Far, each is about 2–3k triangles and 5 draw calls: the shell's three, the fake rooms behind the windows (one, drawn only while the real rooms aren't) and the glass. It is built and baked at load in about 0.4 s on a desktop, light probes included. The probes cost a grid lookup per lit object a frame and copies of the soldiers' materials (one set each, so each has its own light).
 
 ## Measured so far (no real phone yet)
 
