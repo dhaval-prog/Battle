@@ -44,6 +44,11 @@ export const CHARACTERS = [
     desc: 'Loud colours and quick feet: a bright flower jacket over a flag top, denim shorts, locs in a headband and chunky high-tops.',
     th: { bg: 'linear-gradient(115deg,#4ab08a 0%,#1e6a4a 42%,#0c2a1e 100%)', ink: '#08180f', btn: '#18402c', panel: 'rgba(10,36,24,.6)', bar: '#ffd84a',
       on: 'linear-gradient(165deg,#f0c030 0%,#a07a10 100%)', off: '#18402c', lock: 'rgba(8,24,16,.55)' } },
+  // (Theo: the project owner's own model, rigged; shown real like the others since Vera)
+  { key: 'hiker', name: 'Theo', role: 'Backpacker', look: 'Blue tee, baggy jeans, backpack, high-tops',
+    desc: 'All elbows and enthusiasm: a blue tee over a white one, baggy ripped jeans, a stuffed backpack and blue high-tops.',
+    th: { bg: 'linear-gradient(115deg,#5a9ae0 0%,#24508a 42%,#0c1a30 100%)', ink: '#08101e', btn: '#1a3458', panel: 'rgba(12,24,44,.6)', bar: '#9ad0ff',
+      on: 'linear-gradient(165deg,#4a90e8 0%,#1e5aa8 100%)', off: '#1a3458', lock: 'rgba(8,16,30,.55)' } },
 ];
 // The card a body belongs to (a style's key gives its card), and the style itself (null: a card without styles).
 export const familyOf = (k) => CHARACTERS.find((c) => c.key === k || c.styles?.some((s) => s.key === k)) ?? CHARACTERS[0];

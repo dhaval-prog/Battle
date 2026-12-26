@@ -6,7 +6,7 @@ import { soundHook } from '../fx/audio.js';
 
 // Which sounds get a caption, and what it says. (Prefix matches end in '_'.)
 export const CAPTIONS = {
-  gun: 'Gunfire', pistol: 'Gunfire', smg: 'Gunfire', sniper: 'Sniper shot', shotgun: 'Shotgun',
+  gun: 'Gunfire', pistol: 'Gunfire', smg: 'Gunfire', toaster: 'Toast popping', sniper: 'Sniper shot', shotgun: 'Shotgun',
   boom: 'Explosion', boomNear: 'Explosion', boomFar: 'Distant explosion',
   beep: 'Grenade beeping', pinPull: 'Grenade pin pulled', nadeBounce: 'Grenade bouncing', stickSlap: 'Sticky grenade',
   whiz: 'Bullet passing', crack: 'Bullet passing',

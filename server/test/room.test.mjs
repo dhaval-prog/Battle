@@ -384,3 +384,19 @@ test('a shot rewinds the target to the time the shooter saw (vt), within what it
   assert.equal(r._rewind(a, 'x', r.now()), 110);
   assert.equal(r._rewind(a, r.now() - 150, r.now()), 150);
 });
+
+test('the Toastanator: hot toast hits harder, burnt burns too, an overheated gun fires nothing for a while', async () => {
+  const { TOAST, toastDamage } = await import('../../src/net/protocol.js');
+  const r = room(), a = r.join().player, b = r.join().player;
+  put(r, a.id, 0, 0); put(r, b.id, 0, -5);
+  const shot = () => { b.hp = 1e6; b.alive = true; return r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], g: 'toaster', wall: 300, hit: b.id, head: false }); };
+  const hits = [], n = Math.ceil(1 / TOAST.shot - 1e-9);
+  for (let i = 0; i <= n; i++) { const out = shot(); const h = out.reply.find((m) => m.t === 'hit'); hits.push(h ? h.dmg : null); if (i < n) r.tick(75); }
+  assert.equal(hits[0], toastDamage(0)); // the first slices: cold
+  assert.ok(hits.includes(toastDamage(1))); // then hot
+  assert.ok(hits.includes(toastDamage(2) + TOAST.burn)); // then burnt, with its burn
+  assert.ok(hits[n - 1] !== null && hits[n] === null); // overheated by the slice that took it to the top: jammed
+  r.tick((TOAST.jam - 0.35) * 1000); // (the server's jam: a little shorter than the game's)
+  const out = shot(); assert.ok(out.reply.find((m) => m.t === 'hit')); // fires again once it's cleared
+  assert.equal(out.all.find((m) => m.t === 'shot').h, 1); // (at `after` heat: a hot slice, seen by everyone)
+});

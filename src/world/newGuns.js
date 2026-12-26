@@ -7,7 +7,7 @@
 // The shotgun (a pump-action 12 gauge) is built in code too (GUN.shotgun); its pump slides (pumpShotgun).
 import * as THREE from 'three';
 
-export const NEW_GUNS = ['sniper', 'shotgun', 'smg'];
+export const NEW_GUNS = ['sniper', 'shotgun', 'smg', 'toaster'];
 export const shotgunReady = Promise.resolve(); // (built in code now: ready at once)
 // ---- the guns from model files (public/models/guns-new/, packed by tools/pack-scans.mjs) ----------------
 // The pistol (in the slime gun's place: still 'pistol' in the code) and the SMG. Each file has the gun on its
@@ -18,6 +18,12 @@ const FILE_GUNS = {
     marks: { muzzle: [0, 0.091, 0.283], gripL: [0.02, -0.035, 0.01], eye: [0, 0.146, -0.06] } },
   smg: { url: '/models/guns-new/smg.glb', k: 0.3, grip: [0.49, 0.05, 0],
     marks: { muzzle: [0, 0.1, 0.43], gripL: [0, -0.03, 0.23], eye: [0, 0.17, -0.31], rail: [0, 0.135, 0.15] } },
+  // The Toastanator (tools/: the edited model, decimated and packed by pack-scans): already in metres and the held
+  // frame's scale, its pistol grip at the origin. Marks: the front slot the toast pops out of (muzzle), the left hand
+  // under the front of the body, the eye over its top; the top slot (where a slice is dropped in, steam and smoke
+  // rise), the power core's rings and its end.
+  toaster: { url: '/models/guns-new/toaster.glb', k: 1, grip: [0, 0, 0],
+    marks: { muzzle: [0, 0.16, 0.235], gripL: [0.008, 0.034, 0.16], eye: [0, 0.29, -0.2], topSlot: [0, 0.276, 0.1], core: [0.006, 0.2, -0.118], coreEnd: [0.006, 0.199, -0.274] } },
 };
 const fileModel = {};
 let fileLoad = null;
@@ -155,7 +161,7 @@ GUN.shotgun = () => { const M = mats(), G = new THREE.Group();
 export function pumpShotgun(g, t) { const p = g?.getObjectByName('pump'); if (p) p.position.z = -0.08 * Math.max(0, Math.min(1, t)); }
 // Marks for the hands and the eye, per gun (the muzzles are marked in the makers).
 const MARKS = {
-  smg: FILE_GUNS.smg.marks, pistol: FILE_GUNS.pistol.marks,
+  smg: FILE_GUNS.smg.marks, pistol: FILE_GUNS.pistol.marks, toaster: FILE_GUNS.toaster.marks,
   shotgun: { gripL: [0, 0.01, 0.33], eye: [0, 0.081, -0.3] }, // (the left hand under the pump; the eye down the rib to the bead, just over the receiver)
   sniper: { gripL: [0, 0.0, 0.3], eye: [0, 0.118, -0.02] }, // (the eye at the scope itself: with 4x and the rifle hidden, nothing of the hands in the view)
 };

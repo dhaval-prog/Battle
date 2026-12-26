@@ -27,7 +27,8 @@ export const GUN_ITEMS = { tommy: { id: 'tommy', kind: 'gun', name: 'Thompson', 
   // (built in code: world/newGuns.js)
   sniper: { id: 'sniper', kind: 'gun', name: 'Sniper Rifle', size: 1.2 },
   shotgun: { id: 'shotgun', kind: 'gun', name: 'Pump Shotgun', size: 0.95 },
-  smg: { id: 'smg', kind: 'gun', name: 'SMG', size: 0.62 } }; // (built in code: world/newGuns.js)
+  smg: { id: 'smg', kind: 'gun', name: 'SMG', size: 0.62 },
+  toaster: { id: 'toaster', kind: 'gun', name: 'Toastanator', size: 0.55 } }; // (built in code: world/newGuns.js)
 // Supplies on the ground at the start of a match (grenades, bandages): picked up, they're added to the
 // player's (give: which, n: how many) and gone. model: the game's own model of it (public/models/).
 export const SUPPLY = {
@@ -118,7 +119,7 @@ export function createWearer(character, charId) {
 // A gun on the ground glows in its rarity colour (a soft pool of light on the floor under it and a faint column
 // over it, pulsing) and, lying loose, turns slowly round, bobbing a little (spin(dt) each frame).
 const _up = new THREE.Vector3(0, 1, 0);
-export const GUN_RARITY = { tommy: 0xa855f7, pistol: 0x3b9bff, sniper: 0xf5b70a, shotgun: 0xa855f7, smg: 0x3b9bff };
+export const GUN_RARITY = { tommy: 0xa855f7, pistol: 0x3b9bff, sniper: 0xf5b70a, shotgun: 0xa855f7, smg: 0x3b9bff, toaster: 0xf5b70a };
 let glowTex = null;
 function glowTexture() {
   if (glowTex) return glowTex;

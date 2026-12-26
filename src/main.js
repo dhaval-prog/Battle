@@ -84,7 +84,7 @@ import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
-import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL } from './net/protocol.js';
+import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL, TOAST, toastFire, toastHeat, toastDamage } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { Replay } from './fx/replay.js';
@@ -198,8 +198,10 @@ let BODY = BODIES.includes(settings.character) ? settings.character : BODIES[0];
 // Cyborg Boy, Crimson Cruzeiro and Sentinel it cut their shins at the knee and hung a mirrored one in the
 // wrong place. They keep their own arms and legs.)
 // (REAL: bodies shown as they came, the model's own materials with no cartoon outline: Vera, at the owner's wish)
-const REAL = new Set(['vera', 'clerk', 'chacha', 'chachi', 'lady']);
-const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: REAL.has(b) ? 'real' : 'outline', outfit, limbs: b === 'cyborg' });
+const REAL = new Set(['vera', 'clerk', 'chacha', 'chachi', 'lady', 'hiker']);
+// (GUN_FIT: a body whose hands dwarf the guns, drawn bigger and in its palm: Character's gunFit. Theo's cartoon hands.)
+const GUN_FIT = { hiker: { scale: 1.3, palm: [0, 0.1, 0.035] } };
+const bodyLook = (b, outfit = randomLook()) => ({ sheen: 0, style: REAL.has(b) ? 'real' : 'outline', outfit, limbs: b === 'cyborg', gunFit: GUN_FIT[b] ?? null });
 // Your look as you made it, less anything not unlocked yet (stars: awardStars).
 const myLook = () => allowLook(settings.look, settings.stars | 0);
 // Stars: a round won is 1, a match won 3 (a team match, a battle royale, first place online); they open the
@@ -2092,7 +2094,7 @@ function inspectGun() {
 }
 // A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
 const gunCard = document.getElementById('gunCard');
-const RARITY = { tommy: 'epic', pistol: 'rare', sniper: 'legendary', shotgun: 'epic', smg: 'rare' };
+const RARITY = { tommy: 'epic', pistol: 'rare', sniper: 'legendary', shotgun: 'epic', smg: 'rare', toaster: 'legendary' };
 function equipFeel(g, card = true) {
   if (hero.rifle?.userData.gun === g && hero.armed) gunAnim?.draw();
   if (!card || !gunCard) return;
@@ -3390,7 +3392,7 @@ let nav = null, navBuild = null, navSeeds = null;
 const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
 // The baked shade at the foot of walls and props, and the props' contact shadows (fx/bakedAO.js): once, when the map's in.
 // (everything at the top of the scene but the guns and the effects' pools, and nothing with a body in it)
-const BAKE_SKIP = /^(tommy|pistol|smg|sniper|scope|shotgun|sticky|smoke|injector|ao composite|footprints|town_break_chunks|contact shadow)/;
+const BAKE_SKIP = /^(tommy|pistol|smg|toaster|sniper|scope|shotgun|sticky|smoke|injector|ao composite|footprints|town_break_chunks|contact shadow)/;
 let baked = false;
 function bakeWorld() {
   if (baked) return; baked = true;
@@ -3798,6 +3800,7 @@ const FEED = { rows: 5, show: 5, streak: 4.5, far: 30 }; // rows kept; s on scre
 const FEED_ICON = {
   tommy: '<svg viewBox="0 0 26 11"><path d="M0 3h17l2-2h5v3h2v3h-7l-2 4h-4l1-4H5L3 8H0z"/></svg>',
   smg: '<svg viewBox="0 0 24 11"><path d="M0 3h15l1-2h5v3h3v2h-7l-1 2h-2v3h-3V8H5L3 6H0z"/></svg>',
+  toaster: '<svg viewBox="0 0 20 13"><path d="M2 2h15l2 2v5H11l-1 4H6l1-4H2l-2-2V4zM9 0h2v2H9z"/></svg>',
   pistol: '<svg viewBox="0 0 16 11"><path d="M0 1h15v4H8l-1 1 1 5H4L3 6H0z"/></svg>',
   sniper: '<svg viewBox="0 0 34 11"><path d="M0 4h8l2-1h3V1h7v2h4v1h10v2H23l-2 1h-5l-2 4h-3l1-4H6L4 8H0z"/></svg>',
   shotgun: '<svg viewBox="0 0 30 11"><path d="M0 4h7l2-1h21v2H18v2h7v1h-9l-3 3H9l2-3H6L4 8H0z"/></svg>',
@@ -4179,7 +4182,7 @@ let stepKick = 0;
 // A kill you made (KILL_MOMENT): the game all but stops for an instant (longer for a head shot) as the body is
 // thrown along the shot (push: how hard, by gun); winning a round or the match, its last kill in slow motion
 // (offline only: online the game can't slow down).
-const KILL_MOMENT = { stop: 0.07, stopHead: 0.12, stopK: 0.06, slow: 0.9, slowK: 0.3, push: { tommy: 1.3, pistol: 1.1, sniper: 2.3, shotgun: 2.4, smg: 1.1 } };
+const KILL_MOMENT = { stop: 0.07, stopHead: 0.12, stopK: 0.06, slow: 0.9, slowK: 0.3, push: { tommy: 1.3, pistol: 1.1, sniper: 2.3, shotgun: 2.4, smg: 1.1, toaster: 1.2 } };
 let killStop = 0, slowMo = 0;
 function killMoment(head) { killStop = Math.max(killStop, head ? KILL_MOMENT.stopHead : KILL_MOMENT.stop); buzz(head ? 70 : 50); }
 const camShake = (k) => { effects.shake = Math.max(effects.shake, k); };
@@ -4412,7 +4415,7 @@ let sniperZoom = 'snipe4';
 const lastOptic = { m: 0, g: null }; // (placeCamera: the scope on the gun in the hands last frame)
 // The sight in use: the Thompson's red dot or 4x (the sight button), the sniper's 4x or 8x (the same button),
 // or the other guns' own sights.
-const GUN_SIGHT = { pistol: 'bead', shotgun: 'bead', tommy: 'bead', smg: 'bead' }; // (no sight view on these, only a little zoom over the shoulder: SIGHTS.bead)
+const GUN_SIGHT = { pistol: 'bead', shotgun: 'bead', tommy: 'bead', smg: 'bead', toaster: 'bead' }; // (no sight view on these, only a little zoom over the shoulder: SIGHTS.bead)
 const OPTIC_SIGHT = {}; // (no gun but the sniper takes a scope now)
 const viewSight = () => {
   const g = hero?.rifle.userData.gun, mag = hero?.rifle.userData.opticMag ?? 0;
@@ -5296,6 +5299,10 @@ const GUNS = {
   pistol: { interval: GUN.pistol.interval, ads: [0.13, 0.09], climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, shake: 0.012, punch: 1.3, buzz: 14 },
   // The SMG: full auto and quick, light rounds, a higher snappier report than the Thompson's, little climb.
   smg: { interval: GUN.smg.interval, ads: [0.15, 0.1], climb: 0.9, kick: 0.8, sound: 'gun', rate: 1.28, volume: 0.7, low: 8, damage: GUN.smg.damage, shake: 0.007, punch: 0.6, buzz: 6 },
+  // The Toastanator: a toaster made an SMG, popping slices of toast as fast as the SMG fires. Its heat (TOAST, the
+  // same on the server) makes each slice cold, hot or burnt (more damage, and a burnt one burns); at the top it
+  // overheats and jams a moment (toastTick). Its slices fly slower than rounds (weapons/toastFx.js); 55 m.
+  toaster: { interval: GUN.toaster.interval, ads: [0.16, 0.1], climb: 0.7, kick: 0.7, sound: 'toaster', rate: 1, volume: 0.75, low: 8, damage: GUN.toaster.damage, range: GUN.toaster.range, shake: 0.006, punch: 0.5, buzz: 5, toast: true },
   // Bolt-action sniper rifle: one heavy round, a long white streak, the bolt worked between shots; dead accurate
   // through its 4x scope, wild from the hip.
   sniper: { interval: GUN.sniper.interval, ads: [0.32, 0.18], climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
@@ -5303,7 +5310,27 @@ const GUNS = {
   // smoke at the muzzle, the pump racked after each shot, five shells in its tube.
   shotgun: { interval: GUN.shotgun.interval, ads: [0.22, 0.14], climb: 3.2, kick: 2.2, sound: 'shotgun', rate: 1, volume: 1, low: 1, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.05, range: GUN.shotgun.range, shake: 0.03, punch: 3, buzz: 40 },
 };
-const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', sniper: 'Sniper Rifle', shotgun: 'Pump Shotgun', smg: 'SMG' };
+const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', sniper: 'Sniper Rifle', shotgun: 'Pump Shotgun', smg: 'SMG', toaster: 'Toastanator' };
+// The Toastanator's heat (net/protocol.js TOAST): its state (toastFire), the stage of the slice being fired, whether
+// it's jammed (the controller won't fire: ctl.jammed). Each frame (toastTick): the jam starting and clearing (its
+// sounds, a shake, the lever's ding), the gun's glow, smoke, sparks and steam (weapons/toastFx.js heat).
+const toastSt = {};
+let toastStage = 0, toastWasJam = false;
+let toastClock = 0; // (game time: a paused game doesn't cool it)
+const toastNow = () => toastClock;
+function toastTick(dt) {
+  toastClock += dt;
+  const now = toastNow(), held = gunInHands === 'toaster' && !!hero.rifle, jam = now < (toastSt.jam ?? -Infinity);
+  ctl.jammed = held && jam;
+  if (jam && !toastWasJam) { // (overheated: the buzz, sparks and steam, a jolt in the hands)
+    play('toastJam', { volume: 0.8, pos: muzzlePos, camera, wet: 0.2, echo: 0.2 });
+    effects.shake = Math.max(effects.shake, 0.012); buzz(60);
+    if (held) toast('Overheated!', 1200);
+  }
+  if (!jam && toastWasJam) play('toastDing', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.1 }); // (cool again: ding)
+  toastWasJam = jam;
+  if (held) gunFx.toast.heat(hero.rifle, toastHeat(toastSt, now), jam, dt);
+}
 // Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
 const afterShot = [];
 const after = (sec, fn) => afterShot.push([sec, fn]);
@@ -5365,6 +5392,10 @@ function fire(inp) {
     _aimDir.copy(aimAt).sub(shotFrom).normalize();
     spread = spread * COVER_BLIND.k + COVER_BLIND.add;
   }
+  if (G.toast) { // (the Toastanator: which slice this is; jammed, nothing - the controller shouldn't have fired)
+    toastStage = toastFire(toastSt, toastNow());
+    if (toastStage < 0) return;
+  }
   {
     const n = G.pellets ?? 1;
     let hits = 0, heads = 0, kills = 0, limbs = 0;
@@ -5378,7 +5409,7 @@ function fire(inp) {
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
   if (G.buzz) buzz(G.buzz);
-  play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate, pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
+  play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate * (G.toast ? 1 - toastStage * 0.06 : 1), pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
   // The bolt: the spent case comes out a moment after the shot.
   const gun = hero.rifle;
   if (gunInHands === 'sniper') {
@@ -5445,7 +5476,7 @@ function shootRound(G, spread, k, n) {
   // Offline the hit counts now; its reaction (flash, flinch, bar...) waits for the bullet to get there.
   let onLand = null, out = null;
   if (!online && eh) {
-    const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
+    const base = G.toast ? toastDamage(toastStage) : G.damage, who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = (head ? base * HEAD_MULT : base) + (G.toast && toastStage === 2 ? TOAST.burn : 0); // (the Toastanator: by its slice; a burnt one burns too)
     if (who.ctl) who.ctl._shotK = KILL_MOMENT.push[gunInHands ?? 'tommy'] ?? 1; // (a kill throws the body along the shot: harder from the heavy guns)
     const kill = who.damage(amount, shotFrom.clone(), meCb, head ? 'head' : hit.clone()); // (where it hit: that part flinches)
     if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy', { head, dist: t });
@@ -5454,7 +5485,7 @@ function shootRound(G, spread, k, n) {
     out = { head, kill, limb: !!eh.limb };
   }
   const first = k === 0;
-  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma && !pellet && !G.heavy && first, smoke: first, pellet, plasma: !!G.plasma, body: !!eh, onLand, own: true, gun: gunInHands ?? 'tommy' });
+  gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma && !pellet && !G.heavy && first, smoke: first, pellet, plasma: !!G.plasma, body: !!eh, onLand, own: true, gun: gunInHands ?? 'tommy', toast: toastStage });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
     // (into a tree, a stump, the log or a rock: which one, for the server to hurt it: netMessage 'tree')
@@ -5703,7 +5734,7 @@ function netMessage(m) {
       // (a gun with pellets sends each as a shot: the first of a shot, over 0.1 s after the last, makes the sound)
       const firstPellet = !G.pellets || performance.now() - (r.pelletAt ?? -1e9) > 100;
       if (G.pellets) r.pelletAt = performance.now();
-      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma && !G.heavy && !G.pellets, smoke: !!G.pellets && firstPellet, pellet: !!G.pellets, plasma: !!G.plasma, gun: m.gun });
+      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma && !G.heavy && !G.pellets, smoke: !!G.pellets && firstPellet, pellet: !!G.pellets, plasma: !!G.plasma, gun: m.gun, toast: m.h ?? 0 });
       if (firstPellet) play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
@@ -6078,6 +6109,7 @@ function tick(dt, render = true) {
     effects.update(dt, camera);
     shards.update(dt);
     gunFx.ads = ads;
+    toastTick(dt);
     gunFx.update(dt, camera, hero.muzzle);
     footprints.update(dt);
     gearDrops?.spin(dt, camera); // (the guns on the ground turning and glowing)

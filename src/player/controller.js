@@ -859,7 +859,7 @@ export class PlayerController {
     if (!aim && L.shoot <= 0 && c.rifleHand === 'right' && !c._hol) { c.holster(true); this._drawAfter = true; }
     // Shooting one-handed (main.js fire reads shotFired; wilder hanging: LEDGE.spread).
     this.fireTimer -= dt;
-    if (inp.fire && aim && L.shoot > 0.8 && c.rifleHand === 'right' && !c._hol && this.vitals?.mag > 0 && this.fireTimer <= 0) {
+    if (inp.fire && aim && L.shoot > 0.8 && c.rifleHand === 'right' && !c._hol && this.vitals?.mag > 0 && this.fireTimer <= 0 && !this.jammed) {
       this.fireTimer = this.fireInterval ?? FIRE_INTERVAL;
       this._lastShot = 0;
       this.vitals.mag--;
@@ -1937,7 +1937,7 @@ export class PlayerController {
     this._prevFire = inp.fire;
     if (inp.fire && empty && armed && !this.reloading && !this.busy && !this.healing && this.vitals.canReload()) inp.reload = true;
     const shooting = inp.fire && armed && !empty && !this.busy && !this.melee && !this.reloading && !this.healing && gait !== 'sprint' && !(this.prone && moving) && !(this.cover && !this.cover.run && this.cover.popClear === false);
-    if (shooting && this.fireTimer <= 0) {
+    if (shooting && this.fireTimer <= 0 && !this.jammed) { // (jammed: the Toastanator overheated, main.js toastTick)
       this.fireTimer = this.fireInterval ?? FIRE_INTERVAL;
       this._lastShot = 0;
       if (this.vitals) this.vitals.mag--;

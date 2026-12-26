@@ -11,6 +11,7 @@ import { Impacts } from '../fx/impacts.js';
 import { GUN_STYLE, HIT_STYLE } from '../fx/style.js';
 import { MuzzleBeams } from '../fx/muzzleBeam.js';
 import { FX_LOOK } from '../fx/fxLook.js';
+import { ToastFx, TOAST_FX } from './toastFx.js';
 
 const MAX_CASINGS = 60;
 const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
@@ -150,6 +151,7 @@ export class GunFx {
     // Real hits on things (fx/impacts.js, GUN_STYLE.realHits): surfaceAt(p, dir) -> { normal, kind } tells what
     // was hit (main.js sets it); floorAt(x, z, y) where the bits land.
     this.impacts = new Impacts(scene, this.smoke);
+    this.toast = new ToastFx(scene, this.pops, this.smoke); // (the Toastanator's slices of toast, flames and heat: weapons/toastFx.js)
     this.beams = new MuzzleBeams(scene); // (the flash's light in the smoke and dust in front of the gun: fx/muzzleBeam.js)
     this.surfaceAt = null;
     this.floorAt = null;
@@ -170,8 +172,18 @@ export class GunFx {
   // plasma: the slime gun's shot, a thick green blob and no casing. body: it lands on someone ('me': on you).
   // onLand(): called when the bullet gets there (the hit's reaction: fx/hits.js).
   // gun: whose round it is ('tommy', 'pistol', ...; by default from plasma), for its own mark where it lands.
-  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, body = false, onLand = null, gun = null, own = false } = {}) {
+  shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, body = false, onLand = null, gun = null, own = false, toast = 0 } = {}) {
     gun ??= plasma ? 'slime' : 'tommy';
+    // The Toastanator: a slice of toast (its stage: toast) instead of a round, weapons/toastFx.js; an unseen round
+    // at the slice's speed still brings the hit's reaction as it lands (onLand).
+    if (gun === 'toaster') {
+      const start = muzzle.getWorldPosition(new THREE.Vector3()), dist = hit ? hit.distanceTo(start) : 300;
+      if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
+      this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: null, onLand, seen: false, speed: TOAST_FX.speed, gun });
+      this.toast.shot(start, dir, hit, toast, { body: !!body, aiming: own && this.ads > 0.5 });
+      if (own) { this.sinceShot = 0; this.burst++; }
+      return;
+    }
     // (the barrel smoke after a burst is the player's own gun's: only their own shots count towards it, not
     // the soldiers' or other players' - those used to set the player's barrel smoking when they hadn't fired)
     if (own) {
@@ -384,6 +396,7 @@ export class GunFx {
   update(dt, camera, muzzle) {
     this.clock = (this.clock ?? 0) + dt;
     this.beams.update(dt);
+    this.toast.update(dt, camera);
     this.heat = Math.max(0, this.heat - BARREL_HEAT.cool * dt);
     // Acid sizzling where the slime gun hit someone: green vapour bubbling up, a drop now and then.
     for (let i = this.sizzles.length - 1; i >= 0; i--) {
@@ -499,7 +512,7 @@ export class GunFx {
     let n = 0;
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
-      t.traveled += (t.pellet ? PELLET_SPEED : TRACER_SPEED) * dt;
+      t.traveled += (t.speed ?? (t.pellet ? PELLET_SPEED : TRACER_SPEED)) * dt;
       if (!t.landed && t.traveled >= t.dist) {
         t.landed = true;
         t.onLand?.();
