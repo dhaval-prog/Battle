@@ -9,9 +9,10 @@
 //        f facing (radians), pi aim pitch, c the legs' clip, u the upper body's clip (or null),
 //        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | 'shotgun' | null), rtt your ping in ms,
 //        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet,
-//   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head, tree? }   you fired: where from,
+//   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head, tree?, vt? }   you fired: where from,
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone);
-//        tree: the forest piece it went into instead (world/forestBreak.js items, server/map/forest.json)
+//        tree: the forest piece it went into instead (world/forestBreak.js items, server/map/forest.json);
+//        vt: the server time your screen showed others at (Online.viewTime), for the server to rewind them to it
 //   { t: 'boom', at: [x, y, z] }                   your grenade went off there
 //   { t: 'melee', kind: 'butt' | 'punch', fin, hit: id | null }   you struck (player/melee.js): who it landed on, if
 //        anyone; the server checks the reach, the wall between, the time since the last and if it was from behind

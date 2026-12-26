@@ -2959,7 +2959,7 @@ function meleeLand(M) {
     const low = w.ctl ? (w.ctl.prone ? 2 : w.ctl.crouched ? 1 : 0) : w.state?.k ?? 0;
     landed = d <= MELEE.reach + 0.35 && Math.abs(pos.y - p.y) < 1.4 && meleeClear(_mlA, chestOf(pos, low, _mlB));
   }
-  if (online) online.send({ t: 'melee', kind: M.kind, fin: M.fin, hit: landed && !w.ctl ? w.id : null });
+  if (online) online.send({ t: 'melee', kind: M.kind, fin: M.fin, hit: landed && !w.ctl ? w.id : null, vt: Math.round(online.viewTime()) });
   if (landed) return meleeStrikeBody(M, w);
   meleeCombo = 0;
   // Into something: the wall, a crate, the glass ahead (within reach).
@@ -5239,7 +5239,7 @@ function shootRound(G, spread, k, n) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
     // (into a tree, a stump, the log or a rock: which one, for the server to hurt it: netMessage 'tree')
     const tree = !eh && hit && t === rayT && mode === 'play' ? forestBreak?.itemOf(rayId) ?? -1 : -1;
-    online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head, ...(tree >= 0 ? { tree } : {}) });
+    online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head, vt: Math.round(online.viewTime()), ...(tree >= 0 ? { tree } : {}) });
   }
   return out;
 }
