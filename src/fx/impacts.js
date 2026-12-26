@@ -270,7 +270,9 @@ export class Impacts {
       b.vel.multiplyScalar(1 - (b.flutter ? 2.5 : 1.2) * dt);
       b.pos.addScaledVector(b.vel, dt);
       b.q.multiply(_q.setFromEuler(new THREE.Euler(b.spin.x * dt, b.spin.y * dt, b.spin.z * dt))).normalize();
-      const fl = floorAt ? floorAt(b.pos.x, b.pos.z, b.pos.y + 0.2) : b.floor;
+      // (the floor under it, worked out again only once it has moved: a query per bit per frame added up)
+      if (floorAt && (b.fx === undefined || Math.abs(b.pos.x - b.fx) + Math.abs(b.pos.z - b.fz) > 0.15)) { const f = floorAt(b.pos.x, b.pos.z, b.pos.y + 0.2); b.fl = Number.isFinite(f) ? f : b.floor; b.fx = b.pos.x; b.fz = b.pos.z; }
+      const fl = floorAt ? b.fl : b.floor;
       if (b.pos.y < fl) { b.pos.y = fl; if (b.vel.y < -1.2) { b.vel.y *= -0.3; b.vel.x *= 0.5; b.vel.z *= 0.5; b.spin.multiplyScalar(0.5); } else b.rest = true; }
     }
     for (let i = 0; i < B.length; i++) {
@@ -283,13 +285,17 @@ export class Impacts {
     if (this.bitMesh.instanceColor) this.bitMesh.instanceColor.needsUpdate = true;
     // Holes.
     const H = this.holes;
-    for (let i = H.length - 1; i >= 0; i--) if ((H[i].age += dt) > HOLE_LIFE) H.splice(i, 1);
-    for (let i = 0; i < H.length; i++) {
-      this.holeMesh.setMatrixAt(i, H[i].m);
-      this.holeMesh.setColorAt(i, _c.setScalar(1 - THREE.MathUtils.smoothstep(H[i].age, HOLE_LIFE - HOLE_FADE, HOLE_LIFE)));
+    // (rewritten only when the list changes; the colours only of those fading out: hundreds of holes, every frame, added up)
+    let gone = false;
+    for (let i = H.length - 1; i >= 0; i--) if ((H[i].age += dt) > HOLE_LIFE) { H.splice(i, 1); gone = true; }
+    if (gone || H.length !== this._holeN || H[H.length - 1] !== this._holeLast) {
+      for (let i = 0; i < H.length; i++) { this.holeMesh.setMatrixAt(i, H[i].m); this.holeMesh.setColorAt(i, _c.setScalar(1)); }
+      this.holeMesh.count = H.length; this._holeN = H.length; this._holeLast = H[H.length - 1];
+      this.holeMesh.instanceMatrix.needsUpdate = true;
+      var colDirty = true;
     }
-    this.holeMesh.count = H.length;
-    this.holeMesh.instanceMatrix.needsUpdate = true;
-    if (this.holeMesh.instanceColor) this.holeMesh.instanceColor.needsUpdate = true;
+    let fading = !!colDirty;
+    for (let i = 0; i < H.length && H[i].age > HOLE_LIFE - HOLE_FADE; i++) { this.holeMesh.setColorAt(i, _c.setScalar(1 - THREE.MathUtils.smoothstep(H[i].age, HOLE_LIFE - HOLE_FADE, HOLE_LIFE))); fading = true; }
+    if (this.holeMesh.instanceColor && fading) this.holeMesh.instanceColor.needsUpdate = true;
   }
 }

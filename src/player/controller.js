@@ -2483,7 +2483,7 @@ export class PlayerController {
     // Where the body is: against the wall, stepped out along it (pushed off anything in the way).
     const t2 = tangentOf(C.n), ox = t2.x * C.side * C.off, oz = t2.z * C.side * C.off;
     p.x = C.anchor.x + ox; p.z = C.anchor.z + oz;
-    this.solids.push(p, this.crouched, true);
+    this.solids.push(p, this.crouched, true, this.coarse); // (coarse: a far soldier's cheaper push, set by ai/enemy.js)
     const g = this.solids.ground(p.x, p.z, C.anchor.y + 0.5);
     p.y = Math.abs(g - C.anchor.y) < 0.4 ? g : C.anchor.y;
     // Crouched behind a low wall (standing up over it to aim).
