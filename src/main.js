@@ -105,6 +105,7 @@ import { GunAnim } from './weapons/gunAnim.js';
 import { NEW_GUNS, scopeFits, loadFileGuns, makePistol } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
 import { createCaptions } from './ui/captions.js';
+import { createTelemetry } from './net/telemetry.js';
 import { applyPalette } from './ui/palette.js';
 import { assistTarget, assistTurn } from './player/aimAssist.js';
 import { HitFx } from './fx/hits.js';
@@ -645,6 +646,17 @@ function wallHole(at) {
 const hitFx = new HitFx(gunFx.pops, document.body, gunFx.smoke); // (how someone shows a hit: fx/hits.js)
 const sense = createSense(camera); // (hits on you, gunfire and footsteps round you: ui/sense.js)
 const captions = createCaptions(document.body, () => !!settings.captions); // (Settings › Sound captions)
+// Anonymous stats and crash reports (net/telemetry.js; Settings › Share anonymous stats): to the multiplayer server.
+let matchSecs = 0;
+const tel = createTelemetry({
+  server: new URLSearchParams(location.search).get('server') || MP_SERVER || '',
+  enabled: () => settings.stats !== false && !navigator.webdriver,
+  context: () => ({
+    dev: { gfx: settings.graphics },
+    perf: { dpr: Math.round(renderer.getPixelRatio() * 100) / 100, q: settings.graphics },
+    match: mode === 'play' && ctl ? { mode: online ? 'online' : settings.mode, secs: Math.round(matchSecs), alive: !ctl.dead, place: royale?.place || null } : null,
+  }),
+});
 applyPalette(settings.colorBlind ?? 'off'); // (Settings › Colour-blind mode: ui/palette.js)
 let grenades = null;
 let heldGrenade = null;
@@ -1765,7 +1777,7 @@ function setMode(m) {
   queueMicrotask(markPlaying);
   if (!hero) return;
   if (m === 'play' && worldProgress < 1) { loadWorld().then(() => { if (mode !== 'play') setMode('play'); }); return; } // (the map first)
-  if (m === 'play' && mode !== 'play') { soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
+  if (m === 'play' && mode !== 'play') { matchSecs = 0; soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
   if (m !== 'play') { showScores(false); controlsCard(false); clearMark(); }
   mode = m;
   hero.pose(m === 'play' ? null : showcase ? 'show' : null);
@@ -3647,6 +3659,7 @@ function updateZone(dt, all) {
 // You're out, or the last one standing: where you finished, and the table.
 function endRoyale(all) {
   teamOver = true;
+  tel.matchEnd({ mode: 'royale' });
   document.body.classList.remove('outzone');
   const won = royale.place === 1;
   if (won) { earnStars(STARS.match); hero.pose('cheer'); slowMo = KILL_MOMENT.slow; }
@@ -3808,6 +3821,7 @@ function updateTeams(dt) {
 // The match is decided (winner: 'blue' | 'red' | 'draw'): the round score and everyone's kills over the match.
 function endTeamMatch(winner, all) {
   teamOver = true;
+  tel.matchEnd({ mode: settings.mode });
   if (winner === 'blue') { earnStars(STARS.match); hero.pose('cheer'); }
   roundBreak = false;
   const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, team: c.team, out: false }))
@@ -5208,6 +5222,7 @@ function fire(inp) {
       if (r) { hits++; if (r.head) heads++; if (r.kill) kills++; if (r.limb) limbs++; }
     }
     if (hits) hitMark(hits, { head: heads > 0, kill: kills > 0, heavy: !!G.heavy, limb: limbs === hits });
+    tel.shot(gunInHands ?? 'tommy', heads ? 2 : hits ? 1 : 0, kills > 0); // (one trigger pull, whatever the pellets did; online the server's confirm adds the hit)
   }
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
@@ -5492,6 +5507,7 @@ function netMessage(m) {
     case 'leave': { const r = remotes.get(m.id); if (r) { r.dispose(scene); remotes.delete(m.id); } break; }
     case 'hit':
       if (m.by === me && m.target !== me) {
+        if (m.why !== 'melee' && m.why !== 'grenade') tel.hit(gunInHands ?? 'tommy', !!m.head, m.hp === 0);
         hitMark(1, { head: !!m.head, kill: m.hp === 0, limb: !m.head && shotZone.get(m.target) === 'limb' && m.why !== 'melee' });
         const r = remotes.get(m.target);
         if (m.hp === 0) eliminated(r?.name ?? '');
@@ -5735,6 +5751,8 @@ function frame() {
   if (grey !== document.body.classList.contains('home-grey')) document.body.classList.toggle('home-grey', grey);
   if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
+  tel.frame(raw * 1000, !paused && mode === 'play');
+  if (mode === 'play' && !paused) matchSecs += raw;
   if (bench?.running) benchFrame(raw * 1000);
   overlay?.update();
   requestAnimationFrame(frame);

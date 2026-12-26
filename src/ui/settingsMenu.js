@@ -156,6 +156,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
   choice('cvd', 'colorBlind');
   sheet.querySelectorAll('[data-cvd]').forEach((o) => o.addEventListener('click', () => applyPalette(settings.colorBlind)));
   toggle('captions', 'captions');
+  toggle('stats', 'stats');
   const sens = sheet.querySelector('#aimSens'), sensVal = sheet.querySelector('#aimSensVal');
   const showSens = () => { sens.value = Math.round(settings.aimSens * 100); sensVal.textContent = `${sens.value}%`; };
   showSens();
