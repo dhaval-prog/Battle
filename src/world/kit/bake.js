@@ -50,7 +50,7 @@ export function bakeInside(geos, { occ, block, openings, lamps }) {
 }
 
 // The light at a point p facing n (set p and n, then call one(): [occlusion, light, the lamps' part of it]).
-function lightAt({ occ, block, openings, lamps }) {
+export function lightAt({ occ, block, openings, lamps }) {
   const p = new THREE.Vector3(), n = new THREE.Vector3(), t = new THREE.Vector3(), b2 = new THREE.Vector3(), d = new THREE.Vector3(), o = new THREE.Vector3(), s = new THREE.Vector3();
   const blocked = (from, dir, far) => { for (const bx of block) if (hitBox(from, dir, bx, far) < far) return true; return false; };
   const one = () => {

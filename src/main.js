@@ -11,7 +11,8 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { ktx2Loader } from './textures.js';
 import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
-import { buildContainer, CONTAINER, containerTextures, loadContainerModels } from './world/container.js';
+import { buildContainers, containerTextures } from './world/container.js';
+import { buildStreet } from './world/street/index.js';
 import { buildCoverProps, coverPropTextures, loadBarrierModels } from './world/coverProps.js';
 import { loadHouseModels, houseTextures, loadWallModel, wallTextures } from './world/houses.js';
 import { insideTextures } from './world/houseInside.js';
@@ -47,7 +48,7 @@ import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { KitGlass } from './world/kit/glass.js';
-import { setProbeField, probeLit, tickProbes, sampleProbe } from './world/kit/probes.js';
+import { addProbeFields, setProbeField, probeLit, tickProbes, sampleProbe } from './world/kit/probes.js';
 import { Character } from './player/character.js';
 import { PlayerController, deathClip, LEDGE } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
@@ -953,6 +954,9 @@ let townK = null; // (the town's pieces breaking: world/townBreak.js)
 let forestBreak = null; // its trees, stumps, log and rocks breaking (world/forestBreak.js; online, as the server says)
 let probeSweepT = 0; // (when next to light new meshes by the probes)
 let kitGlass = null; // the kit buildings' window glass, breaking (world/kit/glass.js)
+let forestYard = null; // the forest's three containers (world/container.js)
+let street = null; // the town's street: its ground, props, light and what of it breaks (world/street/)
+let sunLight = null; // (the key light: the puddles' glint follows it)
 let kitBuildings = []; // the buildings made from the modular kit (world/kit/): their meshes, what's drawn of them from where
 let scenery = null; // the static scenery's impostors and its culling, copy by copy on the GPU (world/scenery.js)
 let decor = null; // the room's detail and air (world/decor.js): its dust drifts, its haze only in the room
@@ -1338,11 +1342,12 @@ function loadWorld() {
     // scenery's culling: its horizon test read a container's own top off the heightmap and hid it from a camera
     // lower than that, jumping up its side; a few boxes, the view's own culling does.)
     scenery = new Scenery(isTouch && MEDIUM ? 'phone' : GFX); // (Balanced on a phone: a smaller impostor atlas, world/impostor.js)
-    await loadContainerModels(loader); // (the four container models: world/container.js)
     const before = scene.children.length;
-    for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
+    forestYard = buildContainers(scene, solids, FOREST_CONTAINERS.map(([cx, cz, yaw]) => ({ x: cx * ROOM.scale, z: cz * ROOM.scale, yaw })), { name: 'forest_containers', seed: 3 });
+    roomFurniture.push(...forestYard.boxes);
     for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
-    for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); if (!VLOW) paperWash(c, ART.wash.props); }
+    for (const c of scene.children.slice(before)) { toonify(c, { skip: (o) => o.userData.kit }); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.kit && ms.push(o)); ms.forEach(outlineShell); if (!VLOW) paperWash(c, ART.wash.props); }
+    forestYard.outline.forEach(outlineShell); // (the containers bring their own look: world/street/containers.js)
     for (const d of ASCENDERS) {
       const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
       const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
@@ -1377,7 +1382,8 @@ function loadWorld() {
       town = buildTown({ scene, solids });
       roomFurniture.push(...town.boxes);
       for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures(), ...stoneStairTextures(), ...insideTextures()]) renderer.initTexture(t);
-      for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
+      for (const c of scene.children.slice(before)) { toonify(c, { skip: (o) => o.userData.kit }); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
+      town.yard.outline.forEach(outlineShell); // (the containers: their own look, world/street/containers.js)
       scene.add(town.greenery); // (the planters' bushes and the ivy: world/greenery.js, keeping their own foliage look)
       buildWatercolourTown({ scene, town }); // (BLDG 1, BLDG 2, BLDG 4, the garage and the corner block in a watercolour anime street style, seen only: world/wcBuilding.js)
       buildWatercolourBridge({ scene, town }); // (the bridge as a concrete and steel overpass in the same colours, round its old collision: world/wcBridge.js)
@@ -1400,6 +1406,7 @@ function loadWorld() {
         if (!quiet) play('glass', { volume: 0.85, rate: rand(0.94, 1.08), pos: at, camera, wet: 0.3, echo: 0.25 });
       } });
       setProbeField(kitBuildings);
+      addProbeFields(town.yard.probes); // (and inside the open containers: world/street/containers.js)
     }
     // The sun coming in through the windows and doors on the town's sunny sides, with dust in it (fx/shafts.js; not on Very Low).
     if (!VLOW) shafts = buildShafts(scene, town.openings, { dust: FULL });
@@ -1413,6 +1420,18 @@ function loadWorld() {
       for (const t of coverPropTextures()) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); if (!VLOW) paperWash(c, ART.wash.props); }
     }
+    // The town's street (after the barriers: it keeps clear of them)
+    // (the street: kerbs, pavements, markings, puddles, grime, poles and wires, signs, AC units, shutters, scooters,
+    // crates; light spilling from the shops, probes outdoors; shutters, signs and container doors that break
+    street = buildStreet({ scene, solids, town, lite: VLOW, obstacles: cover.boxes, on: {
+      metal: (at, dir) => { gunFx.impacts.hit(at, dir.clone().negate(), 'metal', dir, true); play('hit_metal', { volume: 0.8, rate: rand(0.9, 1.1), pos: at, camera, wet: 0.2 }); },
+      glass: (box, at, dir, n) => { if (n) shards.burst(box, at, dir, n); play('glass', { volume: n ? 0.45 : 0.8, rate: rand(1.05, 1.25), pos: at, camera, wet: 0.25 }); },
+      clang: (at) => play('hit_metal', { volume: 1, rate: rand(0.45, 0.55), pos: at, camera, wet: 0.3, echo: 0.3 }),
+      fall: (at) => play('knockWood', { volume: 0.7, rate: 0.7, pos: at, camera }),
+    } });
+    street.outline.forEach(outlineShell);
+    addProbeFields(street.probes); // (last: the open street, after the buildings and containers)
+    scene.traverse((o) => { if (o.isDirectionalLight && (!sunLight || o.castShadow)) sunLight = o; });
     // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
     // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
     await breathe(); step(0.84);
@@ -1727,6 +1746,7 @@ function loadGame() {
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
     if (!online) forestBreak?.blast(at); // (trees, stumps and rocks near it; online the server says: netMessage 'tree')
     kitGlass?.blast(at); // (the kit buildings' windows near it: everyone's own)
+    street?.blast(at); // (and the street's signs, shutters and container doors)
     blastHurt(at, by, 'grenade');
   };
 
@@ -3066,6 +3086,7 @@ function meleeLand(M) {
   const reach = MELEE_FEEL.wall, t = solids.ray(_mlA, _mlD, reach, 'shot');
   for (const g of solids.panesHit) if (g.t <= reach) { solids.breakPane(g.pane, _glassAt.copy(_mlA).addScaledVector(_mlD, g.t), _mlD); }
   kitGlass?.shot(_mlA, _mlD, Math.min(t, reach));
+  street?.shot(_mlA, _mlD, Math.min(t, reach));
   if (t < reach) {
     const at = _mlB.copy(_mlA).addScaledVector(_mlD, t), s = gunFx.surfaceAt(at, _mlD);
     const kind = s?.kind ?? 'wall';
@@ -3493,6 +3514,7 @@ function enemyShot(e, from, dir) {
   const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   kitGlass?.shot(from, _eDir, t); // (and the kit buildings' windows it went through)
+  street?.shot(from, _eDir, t); // (and what of the street it hit)
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
@@ -3978,6 +4000,7 @@ function botShot(e, from, dir) {
   const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   kitGlass?.shot(from, _eDir, t); // (and the kit buildings' windows it went through)
+  street?.shot(from, _eDir, t); // (and what of the street it hit)
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
   if (at && !hit && t === furnT) shotBreak(at, _eDir, 1); // (a miss into the furniture)
@@ -4207,6 +4230,7 @@ function emptyHanded() {
   blastMarks.clear(); // (the furniture as new for the next match)
   forestBreak?.reset(); // (and the forest: every tree standing again)
   kitGlass?.reset(); // (and every window's glass)
+  street?.reset(); // (and the street: signs back up, shutters smooth, container doors on)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
   hud.reset();
@@ -5408,6 +5432,7 @@ function shootRound(G, spread, k, n) {
   const furnT = t < range && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1; // (into the furniture: it wears, and breaks out)
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(shotFrom).addScaledVector(shotDir, g.t), shotDir); // through the glass
   kitGlass?.shot(shotFrom, shotDir, t); // (and the kit buildings' windows)
+  street?.shot(shotFrom, shotDir, t); // (and the street's signs, shutters and container doors)
   if (shotDir.y < -1e-3) t = Math.min(t, -shotFrom.y / shotDir.y);
   t = Math.min(t, range);
   const wall = t; // (how far the shot goes before a wall or the ground: the server checks hits within it)
@@ -6059,6 +6084,7 @@ function tick(dt, render = true) {
     decor?.update(dt, camera, renderer);
     updateGreenery(dt); // (the town's ivy and planter bushes in the wind)
     for (const k of kitBuildings) k.update(camera); // (their insides and details by distance: world/kit/building.js)
+    street?.update(camera, dt, sunLight);
     if (kitGlass) { // (a soldier climbing through a window breaks its glass)
       if (hero && ctl && !ctl.dead) kitGlass.touch(hero.root.position);
       for (const e of enemies) if (!e.dead) kitGlass.touch(e.root.position);
@@ -6185,4 +6211,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };

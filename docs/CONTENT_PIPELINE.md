@@ -111,6 +111,16 @@ Buildings you play in are made from a kit of parts in code (`src/world/kit/`), n
 5. **Light** (`src/world/kit/bake.js`). At load, each vertex inside gets ambient occlusion and light from the sky through the windows and doors, plus the lamps. Partitions and tall props block that light. There are no lightmap textures.
 6. **Drawing by distance** (`src/world/kit/building.js`). The shell is always drawn. The detail part shows within 55 m. The inside shows only within 26 m or when the camera is inside. The kit is added after the toon and wash passes and brings its own watercolour materials (`src/world/kit/materials.js`).
 
+## The street and the containers (made in code)
+
+The street (`src/world/street/`) and the shipping containers (`src/world/street/containers.js`) are built in code too, like the kit buildings, and need no files. To change them:
+
+1. **Where things go** comes from the buildings' boxes and the containers (`streetLayout` in `layout.js`). Move a building or a container in `src/world/town.js` and the pavements, kerbs, roads, poles, signs and grime follow. Anything new on the pad that the street should keep clear of goes in its `obstacles` (the road barriers are passed in from `src/main.js`).
+2. **Sizes and amounts** are the constants at the top of each file: `STREET`, `SURFACE`, `CONTACT`, `PROPS`, `STREET_LIGHT`, `BREAK`, `CONTAINER_KIT`. Placement is seeded, so the same build always gives the same street.
+3. **Names on signs and containers** are made up: `SHOPS` in `props.js` and `LOGOS` in `containers.js`. Keep them original: no real shops, brands or shipping lines.
+4. **Collision.** The raised pavements, the poles, the crate stacks over half a metre, the containers (closed: one box; open: walls, roof, floor, pallet) are solid. They are the same on every graphics setting. After a change to any of them, rerun `node tools/export-map.cjs` and deploy the server again.
+5. **Cost.** Each part is one mesh, so the street is about ten draw calls and the containers three, however many there are. `node --test tests/street.test.mjs` checks the layout, the yard and the breakables.
+
 ## Credits
 
 Every outside asset needs its source and licence listed in the README's credits section in the same commit that adds it.

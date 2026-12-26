@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { dressBuilding } from './greenery.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { buildContainer, buildOpenContainer, buildWalkInContainer, CONTAINER } from './container.js';
+import { buildContainers, CONTAINER } from './container.js';
 import { houseInside } from './houseInside.js';
 import { buildHouse, hasHouse, wallFor, wallPieces, bridgeModel } from './houses.js';
 import { stoneFlight, stoneCopies, STONE_RISERS, hasStoneStairs } from './stoneStairs.js';
@@ -80,6 +80,9 @@ export const CONTAINERS = [
 // How many of the containers stand open, their doors swung back: an empty steel box to walk into
 // (world/container.js buildOpenContainer; the town picks those with room in front of their doors).
 export const OPEN_CONTAINERS = 6;
+// The stacks: every `every`-th closed 20-foot container (n of them) carries another, set off `shift` m along and
+// turned `turn` rad, in one of `colors`.
+export const STACKED = { n: 3, every: 3, shift: 0.45, turn: 0.07, colors: [0xb04030, 0x345c96, 0x8a8f92] };
 // The pad: concrete under the buildings, its south band and its east strip left to the forest (plan mm).
 export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 546], [0, 546]];
 // FLIGHT_W: each flight's width (and so the hatch over it, m); LANDING: the floor at its foot and its top, to turn on.
@@ -598,14 +601,23 @@ export function buildTown({ scene, solids }) {
     for (let d = 0.5; d <= 4; d += 0.5) for (const s of [-1, 0, 1]) { const px = c.x + fx * (c.l / 2 + d) + ax * s, pz = c.z + fz * (c.l / 2 + d) + az * s;
       if (!onPad(px, pz) || near(i, px, pz) || boxes.some((b) => px > b.min.x - 0.3 && px < b.max.x + 0.3 && pz > b.min.z - 0.3 && pz < b.max.z + 0.3)) return false; }
     return true; };
+  // Then a few of the closed 20-foot ones carry a second on top (STACKED: set off along and turned a little, as a
+  // crane leaves them): one yard (world/street/containers.js), a few draw calls for them all.
   let opened = 0;
+  const specs = [];
   for (const [i, [, , , , color]] of CONTAINERS.entries()) {
     const { x, z, yaw, l, len } = place[i], open = len < 100 && opened < OPEN_CONTAINERS && doorsClear(i);
     if (open) opened++;
-    // (The red ones that stand open are the teal site cabin, the green one the insulated container: models to walk into.)
-    const model = !open ? null : color === 0xb04030 || color === 0x783440 ? 'cabin' : color === 0x427c48 ? 'coldbox' : null;
-    boxes.push(model ? buildWalkInContainer(scene, solids, { ...CONTAINER, l, x, z, yaw }, model) : (open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
+    specs.push({ w: CONTAINER.w, l, x, z, y: 0.06, yaw, color, open, logo: i }); // (on the pad)
   }
+  const closedShort = specs.map((s, i) => [s, i]).filter(([s]) => !s.open && s.l < CONTAINER.l * 1.5);
+  for (const [k, [s, i]] of closedShort.entries()) {
+    if (k % STACKED.every !== 0 || k / STACKED.every >= STACKED.n) continue;
+    const off = STACKED.shift * (k % 2 ? -1 : 1), turn = STACKED.turn * (k % 2 ? 1 : -1), c = Math.cos(s.yaw), sn = Math.sin(s.yaw);
+    specs.push({ ...s, open: false, y: 0.06 + CONTAINER.h, x: s.x + sn * off, z: s.z + c * off, yaw: s.yaw + turn, color: STACKED.colors[k / STACKED.every % STACKED.colors.length], logo: i + 3 });
+  }
+  const yard = buildContainers(scene, solids, specs, { name: 'town_containers', seed: 11 });
+  boxes.push(...yard.boxes.slice(0, CONTAINERS.length));
   root.traverse((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
-  return { root, boxes, loot, stairs, houses, panels, openings, greenery, kits, keepOut: keepOut() };
+  return { root, boxes, loot, stairs, houses, panels, openings, greenery, kits, yard, keepOut: keepOut() };
 }

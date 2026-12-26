@@ -30,8 +30,8 @@ export const WC = {
 // its street edge ([x0, x1] along x, the kerb's z, which side of it the drain grates lie (+-1 in z) and their x; world m) and the boxes
 // nothing goes in ([x0, y0, z0, x1, y1, z1] from its middle).
 export const WC_BUILDINGS = [
-  { name: 'town_bldg_2', kit: true, hx: 8, hz: 7, ductWest: -6.69, ivy: 'greenery', street: { x: [-12.2, 13.8], kerb: 8.45, side: -1, grates: [1.6, -3.8] }, keepOut: [] },
-  { name: 'town_bldg_4', kit: true, hx: 9, hz: 6, ductWest: -3.3, ivy: 'curtains', street: { x: [-16.0, -0.7], kerb: -11.8, side: 1, grates: [-9.0, -4.2] },
+  { name: 'town_bldg_2', kit: true, hx: 8, hz: 7, ductWest: -6.69, ivy: 'greenery', street: null, keepOut: [] },
+  { name: 'town_bldg_4', kit: true, hx: 9, hz: 6, ductWest: -3.3, ivy: 'curtains', street: null,
     keepOut: [[-9.5, 0.2, 5.6, -3.5, 9, 18]] }, // (the bridge: off its south face, 6.5 m west of its middle, and the stone arch under it)
   // House models (world/houses.js): found by their model, their walls and roof by rays; `lip` the parapet over the
   // roof, `wallTop` how high the wall pieces go (the corner block: its shop floor only), `skip` parts that don't suit.
@@ -471,7 +471,8 @@ export function buildWatercolour({ scene, town, spec }) {
   wallDecal(2.2, 1.1, squiggle, WC.east + 0.02, 0.85, -5.6, Math.PI / 2);
   wallDecal(1.6, 0.8, tag, WC.east + 0.02, 1.0, 1.0, Math.PI / 2);
 
-  // ---- the street edge: a kerb and drain grates (just above the town's pad; no road) ----
+  // ---- the street edge: a kerb and drain grates (just above the town's pad; no road). None now: the town's own street
+  // has them (world/street/surface.js) ----
   if (spec.street) { const R = spec.street, len = R.x[1] - R.x[0], mx = (R.x[0] + R.x[1]) / 2, y = WC.pad;
     put(new THREE.BoxGeometry(len, 0.16, 0.3), TM(0xcfcac0, 0.3), mx, y + 0.08, R.kerb, 0, 0, 0, true, direct);
     const GRATE = new THREE.MeshToonMaterial({ map: draw(128, 64, (x, w, h) => { x.fillStyle = '#3a3d44'; x.fillRect(0, 0, w, h); x.fillStyle = '#101216'; for (let i = 10; i < w - 6; i += 12) x.fillRect(i, 8, 6, h - 16); x.strokeStyle = '#6b707a'; x.lineWidth = 6; x.strokeRect(3, 3, w - 6, h - 6); }) });

@@ -56,6 +56,8 @@ These figures are from a headless Chromium with software rendering, in a phone-s
 
 What's left is three.js work on the soldiers' skeletons (`updateMatrixWorld`, world rotations for aiming and foot placement), about a third of the logic.
 
+**The street and code-built containers** (`src/world/street/`) add about 12 draw calls to the town: the street's kerbs, pavements, decals, debris, contact shadows, props, sign faces, shutters, puddles and light pools, plus three meshes for all the containers. That replaced one or more draw calls per scanned container model. The geometry is about 175k vertices for the containers, 37k for the props and under 10k for the kerbs and shutters. Building it all, outdoor probes included, takes about 0.4–0.5 s while the map loads (on Very Low the outdoor probes are skipped). Measured in the same headless setup; not yet on a phone.
+
 The next step is a real phone: open the game with `?bench` on a low-end Android (see `docs/DEVICE-TESTING.md`), so these estimates are replaced by numbers from the device.
 
 These two numbers are not what a phone would do:

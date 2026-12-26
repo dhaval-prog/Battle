@@ -20,13 +20,19 @@ let field = [];
 export function setProbeField(kits) {
   field = (kits ?? []).filter((k) => k.out?.probes).map((k) => ({ k, P: k.out.probes, at: k.group.position }));
 }
+// More grids to read (after the buildings'): { P (as bakeProbes makes), at (Vector3), yaw (its turn about y), soft
+// (no walls round it: full weight over all its grid, easing out only past its edge) }: the open containers' insides,
+// the street outside (street/light.js).
+export function addProbeFields(list) { field.push(...list); }
 
 const tmp = new Float32Array(18);
 // The probe at a point (world): fills out (18 numbers: six colours) and returns how far inside it is (0 outside .. 1).
 export function sampleProbe(p, out = tmp) {
-  for (const { P, at } of field) {
-    const lx = p.x - at.x, lz = p.z - at.z, ly = p.y - at.y;
-    const e = Math.min(P.inX - Math.abs(lx), P.inZ - Math.abs(lz));
+  for (const { P, at, yaw, soft } of field) {
+    let lx = p.x - at.x, lz = p.z - at.z;
+    const ly = p.y - at.y;
+    if (yaw) { const c = Math.cos(yaw), s = Math.sin(yaw), x = lx; lx = x * c - lz * s; lz = x * s + lz * c; } // (into its own space)
+    const e = Math.min(P.inX - Math.abs(lx), P.inZ - Math.abs(lz)) + (soft ? PROBES.edge : 0);
     if (e < 0 || ly < P.floors[0] - 0.6 || ly > P.tops[P.tops.length - 1] + 0.2) continue;
     let s = 0; for (let i = 0; i < P.floors.length; i++) if (ly >= P.floors[i] - 0.4) s = i;
     const fx = Math.min(P.nx - 1, Math.max(0, (lx - P.x0) / P.sx)), fz = Math.min(P.nz - 1, Math.max(0, (lz - P.z0) / P.sz));
