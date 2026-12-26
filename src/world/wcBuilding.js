@@ -33,6 +33,11 @@ export const WC_BUILDINGS = [
   { name: 'town_bldg_2', hx: 8, hz: 7, ductWest: -6.69, ivy: 'greenery', street: { x: [-12.2, 13.8], kerb: 8.45, side: -1, grates: [1.6, -3.8] }, keepOut: [] },
   { name: 'town_bldg_4', hx: 9, hz: 6, ductWest: -3.3, ivy: 'curtains', street: { x: [-16.0, -0.7], kerb: -11.8, side: 1, grates: [-9.0, -4.2] },
     keepOut: [[-9.5, 0.2, 5.6, -3.5, 9, 18]] }, // (the bridge: off its south face, 6.5 m west of its middle, and the stone arch under it)
+  // House models (world/houses.js): found by their model, their walls and roof by rays; `lip` the parapet over the
+  // roof, `wallTop` how high the wall pieces go (the corner block: its shop floor only), `skip` parts that don't suit.
+  { name: 'BLDG 1', house: 'house1', lip: 0.75, ivy: 'curtains', skip: ['duct'],
+    keepOut: [[-5.0, 5.6, 0.9, -0.7, 14, 7]] }, // (its tower, at the south-west corner: no roof gear in it)
+  { name: 'Corner block', house: 'cornerblock', lip: 0.27, wallTop: 3.4, ivy: 'curtains', skip: ['duct', 'ladder', 'wallAC', 'cables', 'sideDuct'], keepOut: [] },
 ];
 
 let seed = 7;
@@ -70,6 +75,46 @@ function wash(base, tints, tiles) {
 }
 
 // A leaf texture as a cartoon: three flat greens by brightness, a dark ink rim round every leaf.
+// A house model's material in the walls' watercolour palette, in its shader (its textures are compressed, so they
+// can't be repainted on a canvas): each texel's lightness put to the palette (soft ink violet, lilac grey, peach,
+// cream) with a little of its own colour kept (wood stays warm); its light parts washed with the walls' cream wash,
+// laid on by world position (one tile per 2 m: the blotches run on across the walls, whatever the model's atlas);
+// and a soft glow of its own colour, like the painted walls.
+export function watercolourModel(m) {
+  const n = m.clone(), wash = paints().wallTex;
+  n.normalMap = null; n.bumpMap = null; n.color = new THREE.Color(0xffffff);
+  if ('emissive' in n) { n.emissive = new THREE.Color(0x000000); n.emissiveMap = null; }
+  n.onBeforeCompile = (sh) => {
+    sh.uniforms.wcWash = { value: wash }; sh.uniforms.wcGlow = { value: WC.glow.wall * 0.75 };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWcPos;\nvarying vec3 vWcN;')
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvWcPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWcN = normalize(mat3(modelMatrix) * objectNormal);');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+uniform sampler2D wcWash; uniform float wcGlow; varying vec3 vWcPos; varying vec3 vWcN;
+vec3 wcLin(vec3 c) { return pow(c / 255.0, vec3(2.2)); }
+vec3 wcPal(float l) {
+  vec3 a = wcLin(vec3(70.0, 62.0, 92.0)), b = wcLin(vec3(128.0, 112.0, 132.0)), c = wcLin(vec3(214.0, 186.0, 170.0)), d = wcLin(vec3(240.0, 224.0, 204.0)), e = wcLin(vec3(248.0, 238.0, 222.0));
+  if (l < 0.28) return mix(a, b, smoothstep(0.0, 0.28, l));
+  if (l < 0.5) return mix(b, c, smoothstep(0.28, 0.5, l));
+  if (l < 0.7) return mix(c, d, smoothstep(0.5, 0.7, l));
+  return mix(d, e, smoothstep(0.7, 1.0, l));
+}`).replace('#include <map_fragment>', `#include <map_fragment>
+{
+  vec3 c0 = diffuseColor.rgb, s0 = sqrt(max(c0, 0.0));
+  float l = dot(s0, vec3(0.3, 0.55, 0.15)), mx = max(s0.r, max(s0.g, s0.b)), mn = min(s0.r, min(s0.g, s0.b)), sat = mx > 0.0 ? (mx - mn) / mx : 0.0;
+  vec3 q = wcPal(clamp(l * 0.98, 0.0, 1.0));
+  vec3 col = mix(q, c0, 0.32 + sat * 0.4);
+  col *= mix(0.72, 1.0, smoothstep(0.2, 0.55, l)); // (its darks kept dark: glass, gaps, shade)
+  vec3 an = abs(vWcN); vec2 wuv = an.y > 0.6 ? vWcPos.xz * 0.5 : vec2((an.x > an.z ? vWcPos.z : vWcPos.x) * 0.5, vWcPos.y * 0.5);
+  float light = clamp((l - 0.5) / 0.5, 0.0, 1.0);
+  col = mix(col, texture2D(wcWash, wuv).rgb, light * 0.45);
+  diffuseColor.rgb = col;
+}`).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * wcGlow;');
+  };
+  n.customProgramCacheKey = () => 'wc-model';
+  n.needsUpdate = true;
+  return n;
+}
+
 function cartoonLeaves(t) {
   const im = t.image; if (!im || !im.width) return null;
   const w = Math.min(512, im.width), h = Math.round((im.height * w) / im.width), c = canvas(w, h), x = c.getContext('2d');
@@ -100,19 +145,46 @@ export function buildWatercolourTown({ scene, town }) {
 export const buildWatercolourBldg2 = ({ scene, town }) => buildWatercolour({ scene, town, spec: WC_BUILDINGS[0] });
 
 export function buildWatercolour({ scene, town, spec }) {
-  const bldg = town?.root?.getObjectByName(spec.name);
+  const house = spec.house ? town?.houses?.find((h) => h.name === spec.house) : null;
+  const bldg = spec.house ? house?.group : town?.root?.getObjectByName(spec.name);
   if (!bldg) return null;
   seed = 7;
-  // (its centre: the openings world/town.js lists carry their building's centre; the one nearest the mesh's middle)
-  const mid = new THREE.Box3().setFromObject(bldg).getCenter(new THREE.Vector3());
-  const near = (town.openings ?? []).reduce((b, o) => (!b || Math.hypot(o.x - mid.x, o.z - mid.z) < Math.hypot(b.x - mid.x, b.z - mid.z) ? o : b), null);
-  const wp = near ? new THREE.Vector3(near.x, 0, near.z) : mid;
-  const { hx, hz } = spec;
+  const ray = new THREE.Raycaster();
+  let wp, hx = spec.hx, hz = spec.hz, roofY = WC.roof, parapetY = WC.parapet, wallTop = WC.roof - 0.4, seen = [];
+  if (house) {
+    // A house model (world/houses.js): its seen meshes; its south and east walls found by rays (the median depth in
+    // from its box at head height: past eaves, beams and sills), its roof by rays down (the commonest height).
+    bldg.updateMatrixWorld(true);
+    bldg.traverse((o) => { if (o.isMesh && o.visible && o.name !== 'house_solid' && !o.name.startsWith('house_inside')) seen.push(o); });
+    const bb = new THREE.Box3(); seen.forEach((o) => bb.expandByObject(o));
+    wp = bb.getCenter(new THREE.Vector3()); wp.y = 0;
+    const depth = (ns) => { const d = [], half = ns ? (bb.max.x - bb.min.x) / 2 : (bb.max.z - bb.min.z) / 2;
+      for (let u = -half + 0.6; u < half - 0.6; u += 0.5) for (const y of [0.9, 1.5, 2.1]) {
+        ray.set(ns ? new THREE.Vector3(wp.x + u, y, bb.max.z + 1) : new THREE.Vector3(bb.max.x + 1, y, wp.z + u), new THREE.Vector3(ns ? 0 : -1, 0, ns ? -1 : 0)); ray.far = 6;
+        const h = ray.intersectObjects(seen, false)[0]; if (h) d.push(h.distance - 1); }
+      d.sort((a, b) => a - b); return d.length ? d[Math.floor(d.length / 2)] : 0; };
+    hz = bb.max.z - wp.z - depth(true); hx = bb.max.x - wp.x - depth(false);
+    const tops = {};
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      ray.set(new THREE.Vector3(wp.x + (i * hx) / 3, bb.max.y + 1, wp.z + (j * hz) / 3), new THREE.Vector3(0, -1, 0)); ray.far = bb.max.y + 2;
+      const h = ray.intersectObjects(seen, false)[0]; if (h && h.point.y > 2) { const k = Math.round(h.point.y * 4) / 4; tops[k] = (tops[k] || 0) + 1; } }
+    roofY = +(Object.entries(tops).sort((a, b) => b[1] - a[1])[0]?.[0] ?? bb.max.y);
+    parapetY = roofY + (spec.lip ?? 0.5); wallTop = spec.wallTop ?? roofY - 0.4;
+  } else {
+    // (its centre: the openings world/town.js lists carry their building's centre; the one nearest the mesh's middle)
+    const mid = new THREE.Box3().setFromObject(bldg).getCenter(new THREE.Vector3());
+    const near = (town.openings ?? []).reduce((b, o) => (!b || Math.hypot(o.x - mid.x, o.z - mid.z) < Math.hypot(b.x - mid.x, b.z - mid.z) ? o : b), null);
+    wp = near ? new THREE.Vector3(near.x, 0, near.z) : mid;
+  }
+  const skip = new Set(spec.skip ?? []);
   const root = new THREE.Group(); root.name = 'wc_' + spec.name; root.userData.ghost = true;
+  root.userData.fit = { x: wp.x, z: wp.z, hx, hz, roof: roofY, wallTop }; // (what it was fitted to)
   scene.add(root);
-  // The layout (drawn for BLDG 2) to this building: along a face scaled to its length, out from a face as it is.
+  // The layout (drawn for BLDG 2) to this building: along a face scaled to its length, out from a face as it is;
+  // up: the ground floor as it is, the wall above it into this building's wall (to wallTop), the roof onto its roof.
   const fit1 = (l, h2, h) => (Math.abs(l) <= h2 ? (l * h) / h2 : Math.sign(l) * (h + Math.abs(l) - h2));
   const FX = (x) => wp.x + fit1(x - WC.centre[0], 8, hx), FZ = (z) => wp.z + fit1(z - WC.centre[1], 7, hz);
+  const R0 = WC.roof - 0.4, FY = (y) => (y <= 2.4 ? y : y < R0 ? 2.4 + ((y - 2.4) * (wallTop - 2.4)) / (R0 - 2.4) : y - WC.roof + roofY);
 
   // ---- the walls, trim and roof repainted ----
   const { wallTex, trimTex } = paints();
@@ -133,7 +205,11 @@ export function buildWatercolour({ scene, town, spec }) {
     n.needsUpdate = true; done.set(key, n); return n;
   };
   const walls = [], c = new THREE.Vector3(), sz = new THREE.Vector3();
-  town.root.traverse((o) => {
+  if (house) for (const o of seen) {
+    const one = (m) => { if (!m?.map) return m; if (!done.has(m.uuid)) done.set(m.uuid, watercolourModel(m)); return done.get(m.uuid); };
+    o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); walls.push(o);
+  }
+  else town.root.traverse((o) => {
     if (!o.isMesh || o.userData.outline) return;
     box.setFromObject(o); box.getCenter(c); box.getSize(sz);
     if (Math.abs(c.x - wp.x) > hx + 0.4 || Math.abs(c.z - wp.z) > hz + 0.4 || box.max.y > WC.parapet + 1 || sz.x > 2 * hx + 1 || sz.z > 2 * hz + 1) return; // (BLDG 2's own pieces only)
@@ -160,17 +236,21 @@ export function buildWatercolour({ scene, town, spec }) {
   const direct = new THREE.Group(); root.add(direct); // (placed straight at this building, not fitted)
   const fitted = (parent) => parent === root || parent === ground;
   const put = (geo, m, x, y, z, rx = 0, ry = 0, rz = 0, ink = false, parent = root) => {
+    let sy = 1;
     if (fitted(parent)) {
-      if (x === 0 && y === 0 && z === 0) { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) p.setXYZ(i, FX(p.getX(i)), p.getY(i), FZ(p.getZ(i))); geo.computeBoundingSphere(); } // (a run drawn in world m: bent to fit)
-      else { x = FX(x); z = FZ(z); }
+      if (x === 0 && y === 0 && z === 0) { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) p.setXYZ(i, FX(p.getX(i)), FY(p.getY(i)), FZ(p.getZ(i))); geo.computeBoundingSphere(); } // (a run drawn in world m: bent to fit)
+      else {
+        x = FX(x); z = FZ(z);
+        const hh = geo.parameters?.height; // (an upright box or post over 1.2 m: its ends mapped, so it reaches as far)
+        if (hh > 1.2 && !rx && !rz && geo.type === 'BoxGeometry') { const a = FY(y - hh / 2), b = FY(y + hh / 2); sy = (b - a) / hh; y = (a + b) / 2; } else y = FY(y);
+      }
     }
-    const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); parent.add(o);
-    if (ink) { const s = new THREE.Mesh(geo, INK); s.position.copy(o.position); s.rotation.copy(o.rotation); s.scale.setScalar(ink === true ? 1.05 : ink); parent.add(s); }
+    const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.scale.y = sy; parent.add(o);
+    if (ink) { const s = new THREE.Mesh(geo, INK); s.position.copy(o.position); s.rotation.copy(o.rotation); s.scale.setScalar(ink === true ? 1.05 : ink); s.scale.y *= sy; parent.add(s); }
     return o;
   };
 
   // ---- dark metal window frames: round the openings world/town.js cut (each face's u flipped if a ray says so) ----
-  const ray = new THREE.Raycaster();
   const blocked = (x, y, z, dx, dz) => { ray.set(new THREE.Vector3(x + dx, y, z + dz), new THREE.Vector3(-dx, 0, -dz).normalize()); ray.far = 1.3; return ray.intersectObjects(walls, false).length > 0; };
   const ops = (town.openings ?? []).filter((o) => Math.abs(o.x - wp.x) < 0.01 && Math.abs(o.z - wp.z) < 0.01);
   const flip = {};
@@ -193,20 +273,29 @@ export function buildWatercolour({ scene, town, spec }) {
   // half width along the face, its bottom and top; back the x z to put it at (unfitted: put fits it again).
   const rects = ops.map((o) => { const sg = flip[o.face]; const a = sg * o.u0, b = sg * o.u1; return { face: o.face, u0: Math.min(a, b) - 0.15, u1: Math.max(a, b) + 0.15, y0: o.y0 + o.y - 0.15, y1: o.y1 + o.y + 0.15 }; });
   const clear = (x, z, half, y0, y1) => {
+    y0 = FY(y0); y1 = FY(y1);
     const fx = FX(x), fz = FZ(z), face = Math.abs(fz - (wp.z + hz)) < 0.8 ? 's' : Math.abs(fx - (wp.x + hx)) < 0.8 ? 'e' : null;
     if (!face) return [x, z];
     const ns = face === 's', u = ns ? fx - wp.x : fz - wp.z, lim = (ns ? hx : hz) - half - 0.2;
-    const hit = (uu) => rects.some((r) => r.face === face && uu + half > r.u0 && uu - half < r.u1 && y1 > r.y0 && y0 < r.y1);
+    const flat = (uu) => { // (a house model: plain wall under the piece, nothing sunk in or standing out over 15 cm)
+      for (const du of [-half, 0, half]) for (const yy of [y0, (y0 + y1) / 2, y1]) {
+        const o = ns ? new THREE.Vector3(wp.x + uu + du, yy, wp.z + hz + 1.5) : new THREE.Vector3(wp.x + hx + 1.5, yy, wp.z + uu + du);
+        ray.set(o, new THREE.Vector3(ns ? 0 : -1, 0, ns ? -1 : 0)); ray.far = 3;
+        const h = ray.intersectObjects(seen, false)[0]; if (!h || Math.abs(h.distance - 1.5) > 0.15) return false; }
+      return true; };
+    const hit = house ? (uu) => !flat(uu) : (uu) => rects.some((r) => r.face === face && uu + half > r.u0 && uu - half < r.u1 && y1 > r.y0 && y0 < r.y1);
     for (const d of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.2, -1.2, 1.5, -1.5, 1.8, -1.8, 2.1, -2.1, 2.4, -2.4]) {
       const uu = u + d; if (Math.abs(uu) > lim || hit(uu)) continue;
       const back = (v, c, h2, h) => { const l = v - c; return WC.centre[ns ? 0 : 1] + (Math.abs(l) <= h ? (l * h2) / h : Math.sign(l) * (h2 + Math.abs(l) - h)); };
       return ns ? [back(wp.x + uu, wp.x, 8, hx), z] : [x, back(wp.z + uu, wp.z, 7, hz)];
     }
-    return [x, z];
+    return house ? null : [x, z];
   };
 
+  const clearM = (x, z, ...a) => (house ? clear(x, z, ...a) : [x, z]); // (pieces BLDG 2 and 4 keep where they were)
+
   // ---- a metal fire-escape ladder with a safety cage, east face, north end ----
-  { const lz = -4.4, lx = WC.east + 0.32, top = WC.parapet + 1.0;
+  if (!skip.has('ladder')) { const lz = -4.4, lx = WC.east + 0.32, top = WC.parapet + 1.0;
     for (const dz of [-0.24, 0.24]) put(new THREE.BoxGeometry(0.05, top - 0.5, 0.05), STEEL, lx, (top + 0.5) / 2, lz + dz, 0, 0, 0, true);
     for (let y = 0.7; y < top; y += 0.3) put(new THREE.CylinderGeometry(0.014, 0.014, 0.48, 6), STEEL, lx, y, lz, Math.PI / 2);
     for (let y = 2.3; y < top; y += 0.55) put(new THREE.TorusGeometry(0.36, 0.016, 5, 16, Math.PI), STEEL, lx, y, lz, Math.PI / 2, 0, -Math.PI / 2);
@@ -226,27 +315,27 @@ export function buildWatercolour({ scene, town, spec }) {
     const geo = new THREE.BoxGeometry(len, sy, sx), uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * len / 1.6);
     return put(geo, DUCT, x, y, z, 0, ry, rz, true, parent);
   };
-  { const dy = WC.parapet - 0.75, face = wp.z + hz, dzS = face + 0.42, xw = wp.x + spec.ductWest, xe = wp.x + hx - 1.84, L = xe - xw;
+  if (!skip.has('duct')) { const dy = WC.parapet - 0.75, face = wp.z + hz, dzS = face + 0.42, xw = wp.x + spec.ductWest, xe = wp.x + hx - 1.84, L = xe - xw;
     ductRun(L, (xw + xe) / 2, dy, dzS, 0, 0, 0.5, 0.4, direct); ductRun(dy - 0.9, xe, (dy + 0.9) / 2, dzS, 0, Math.PI / 2, 0.5, 0.4, direct);
     put(new THREE.BoxGeometry(0.9, 0.8, 0.7), TM(0xb8c0c8), xe, WC.pad + 0.49, dzS - 0.05, 0, 0, 0, true, direct);
     ductRun(1.6, xw, dy + 0.65, dzS, 0, Math.PI / 2, 0.5, 0.4, direct); ductRun(1.4, xw, WC.parapet + 0.55, face - 0.62, Math.PI / 2, 0, 0.5, 0.4, direct);
     for (let x = xw + 0.5; x < xe; x += 1.5) put(new THREE.BoxGeometry(0.05, 0.05, 0.45), STEEL, x, dy - 0.24, face + 0.22, 0, 0, 0, false, direct); }
-  { const P = WC.parapet, rd = new THREE.CatmullRomCurve3([[8.4, P + 0.4, 1.8], [9.2, P + 0.3, 1.8], [9.25, P - 0.6, 1.9], [9.25, 2.2, 2.0], [9.3, 1.6, 2.6], [9.3, 0.6, 2.7]].map((p) => new THREE.Vector3(...p)));
+  if (!skip.has('sideDuct')) { const P = WC.parapet, rd = new THREE.CatmullRomCurve3([[8.4, P + 0.4, 1.8], [9.2, P + 0.3, 1.8], [9.25, P - 0.6, 1.9], [9.25, 2.2, 2.0], [9.3, 1.6, 2.6], [9.3, 0.6, 2.7]].map((p) => new THREE.Vector3(...p)));
     const geo = new THREE.TubeGeometry(rd, 60, 0.2, 14), uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 6, uv.getY(i));
     put(geo, DUCT, 0, 0, 0, 0, 0, 0, true); }
 
   // ---- vent grilles and an exhaust fan with its hood ----
   const louvre = draw(128, 128, (x, w, h) => { x.fillStyle = '#9aa2ab'; x.fillRect(0, 0, w, h); for (let y = 10; y < h; y += 14) { x.fillStyle = '#2c3138'; x.fillRect(8, y, w - 16, 7); x.fillStyle = '#d7dce1'; x.fillRect(8, y + 7, w - 16, 3); } x.strokeStyle = '#2c3138'; x.lineWidth = 6; x.strokeRect(3, 3, w - 6, h - 6); });
   const LOUV = TX(louvre, 0.25);
-  for (const [x, y, z, ry] of [[WC.east + 0.03, 0.8, -1.4, Math.PI / 2], [WC.east + 0.03, 0.8, -7.0, Math.PI / 2], [-3.2, 3.4, WC.south + 0.03, 0], [4.3, 0.75, WC.south + 0.03, 0]]) put(new THREE.BoxGeometry(0.55, 0.42, 0.04), LOUV, x, y, z, 0, ry);
-  put(new THREE.BoxGeometry(0.6, 0.6, 0.3), LOUV, WC.east + 0.15, 3.1, -2.0, 0, Math.PI / 2, 0, true);
-  put(new THREE.BoxGeometry(0.75, 0.1, 0.5), STEEL, WC.east + 0.28, 3.47, -2.0, 0, 0, -0.35, true);
+  for (const [x, y, z, ry] of [[WC.east + 0.03, 0.8, -1.4, Math.PI / 2], [WC.east + 0.03, 0.8, -7.0, Math.PI / 2], [-3.2, 3.4, WC.south + 0.03, 0], [4.3, 0.75, WC.south + 0.03, 0]]) { const cl = clearM(x, z, 0.3, y - 0.21, y + 0.21); if (cl) put(new THREE.BoxGeometry(0.55, 0.42, 0.04), LOUV, cl[0], y, cl[1], 0, ry); }
+  { const cl = clearM(WC.east + 0.15, -2.0, 0.4, 2.8, 3.5); if (cl) { put(new THREE.BoxGeometry(0.6, 0.6, 0.3), LOUV, cl[0], 3.1, cl[1], 0, Math.PI / 2, 0, true);
+    put(new THREE.BoxGeometry(0.75, 0.1, 0.5), STEEL, cl[0] + 0.13, 3.47, cl[1], 0, 0, -0.35, true); } }
 
   // ---- cables, conduits, junction boxes ----
-  const jbox = (x, y, z, ry, w = 0.28, h = 0.34) => put(new THREE.BoxGeometry(w, h, 0.1), BOXM, x, y, z, 0, ry, 0, true);
+  const jbox = (x, y, z, ry, w = 0.28, h = 0.34) => !skip.has('cables') && put(new THREE.BoxGeometry(w, h, 0.1), BOXM, x, y, z, 0, ry, 0, true);
   jbox(3.9, 2.3, WC.south + 0.06, 0); jbox(4.3, 2.3, WC.south + 0.06, 0, 0.2, 0.26); jbox(-2.2, 2.6, WC.south + 0.06, 0, 0.5, 0.6);
   jbox(WC.east + 0.06, 2.4, 3.0, Math.PI / 2); jbox(WC.east + 0.06, 2.4, 3.45, Math.PI / 2, 0.36, 0.5);
-  const wire = (pts, r = 0.012) => put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), 40, r, 5), CAB, 0, 0, 0);
+  const wire = (pts, r = 0.012) => !skip.has('cables') && put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), 40, r, 5), CAB, 0, 0, 0);
   { const P = WC.parapet;
     wire([[3.9, 2.5, 4.65], [3.9, P + 0.2, 4.7], [3.9, P + 0.5, 4.3]], 0.02);
     wire([[4.3, 2.15, 4.65], [3.6, 1.95, 4.72], [2.9, 2.6, 4.75], [2.8, 2.72, 4.72]]);
@@ -276,8 +365,8 @@ export function buildWatercolour({ scene, town, spec }) {
   const streakTex = draw(32, 256, (x) => { const g = x.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, 'rgba(110,90,80,0.35)'); g.addColorStop(1, 'rgba(110,90,80,0)'); x.fillStyle = g; x.fillRect(6, 0, 20, 256); });
   const STREAK = new THREE.MeshBasicMaterial({ map: streakTex, transparent: true, depthWrite: false });
   const acUnit = (x, y, z, ry, drop) => {
-    [x, z] = clear(x, z, 0.5, y - drop, y + 0.35);
-    const u = new THREE.Group(); u.position.set(FX(x), y, FZ(z)); u.rotation.y = ry; root.add(u);
+    const cl = clear(x, z, 0.5, y - drop, y + 0.35); if (!cl || skip.has('wallAC')) return; [x, z] = cl;
+    const u = new THREE.Group(); u.position.set(FX(x), FY(y), FZ(z)); u.rotation.y = ry; root.add(u);
     const W = 0.78, H = 0.56, D = 0.28, r = 0.035;
     put(new THREE.BoxGeometry(W, H, D - 2 * r), CASE, 0, 0, 0, 0, 0, 0, 1.04, u);
     put(new THREE.BoxGeometry(W - 2 * r, H - 2 * r + 0.001, D), CASE, 0, 0, 0, 0, 0, 0, false, u);
@@ -340,14 +429,16 @@ export function buildWatercolour({ scene, town, spec }) {
     x.strokeStyle = 'rgba(60,50,70,0.55)'; x.lineWidth = 6; x.strokeRect(4, 4, w - 8, h - 8);
   });
   const EDGE = new THREE.MeshBasicMaterial({ color: 0xd8d8d8 });
-  const blade = (x, y, z, ry, bg, txt) => { [x, z] = clear(x, z, 0.35, y - 0.9, y + 0.9); const sm = new THREE.MeshBasicMaterial({ map: signTex(bg, '#fffaf0', 256, 840, txt) }); put(new THREE.BoxGeometry(0.08, 1.8, 0.55), [sm, sm, EDGE, EDGE, EDGE, EDGE], x, y, z, 0, ry); };
+  const blade = (x, y, z, ry, bg, txt) => { const cl = clear(x, z, 0.35, y - 0.9, y + 0.9); if (!cl) return; [x, z] = cl; const sm = new THREE.MeshBasicMaterial({ map: signTex(bg, '#fffaf0', 256, 840, txt) }); put(new THREE.BoxGeometry(0.08, 1.8, 0.55), [sm, sm, EDGE, EDGE, EDGE, EDGE], x, y, z, 0, ry); };
   blade(9.15, 3.0, -6.5, 0, '#e2726a', '분식'); blade(9.15, 2.8, 0.5, 0, '#5c8fc4', '세탁소');
   blade(-4.5, 2.9, 4.95, Math.PI / 2, '#f0b54e', '약국'); blade(5.5, 2.8, 4.95, Math.PI / 2, '#7cb38a', '식당');
-  put(new THREE.BoxGeometry(3.2, 0.06, 0.9), TM(0x6f9fd0, 0.3), -0.6, 2.45, 5.0, 0.18);
-  put(new THREE.PlaneGeometry(3.0, 0.55), new THREE.MeshBasicMaterial({ map: signTex('#fff3df', '#d0584f', 900, 165, '맛집 · 식당') }), -0.6, 2.9, 4.6);
-  put(new THREE.PlaneGeometry(2.0, 0.55), new THREE.MeshBasicMaterial({ map: signTex('#c8352c', '#fff4dc', 900, 250, '케밥 KEBAB') }), WC.east + 0.06, 2.35, -1.4, 0, Math.PI / 2);
-  const LANTERN = new THREE.MeshBasicMaterial({ color: 0xe8483a });
-  for (const z of [-2.6, -0.2]) { put(new THREE.CylinderGeometry(0.004, 0.004, 0.3, 4), CAB, 9.15, 2.2, z); const g = new THREE.SphereGeometry(0.16, 12, 10); g.scale(1, 1.25, 1); put(g, LANTERN, 9.15, 1.95, z); }
+  { const cl = clearM(-0.6, WC.south + 0.03, 1.6, 2.4, 3.2); if (cl) { const dx = cl[0] + 0.6;
+    put(new THREE.BoxGeometry(3.2, 0.06, 0.9), TM(0x6f9fd0, 0.3), -0.6 + dx, 2.45, 5.0, 0.18);
+    put(new THREE.PlaneGeometry(3.0, 0.55), new THREE.MeshBasicMaterial({ map: signTex('#fff3df', '#d0584f', 900, 165, '맛집 · 식당') }), -0.6 + dx, 2.9, 4.6); } }
+  { const cl = clearM(WC.east + 0.06, -1.4, 1.5, 1.7, 2.65); if (cl) { const dz = cl[1] + 1.4;
+    put(new THREE.PlaneGeometry(2.0, 0.55), new THREE.MeshBasicMaterial({ map: signTex('#c8352c', '#fff4dc', 900, 250, '케밥 KEBAB') }), WC.east + 0.06, 2.35, -1.4 + dz, 0, Math.PI / 2);
+    const LANTERN = new THREE.MeshBasicMaterial({ color: 0xe8483a });
+    for (const z of [-2.6, -0.2]) { put(new THREE.CylinderGeometry(0.004, 0.004, 0.3, 4), CAB, 9.15, 2.2, z + dz); const g = new THREE.SphereGeometry(0.16, 12, 10); g.scale(1, 1.25, 1); put(g, LANTERN, 9.15, 1.95, z + dz); } } }
   const kebabFace = draw(400, 600, (x, w, h) => {
     x.fillStyle = '#fff4dc'; x.fillRect(0, 0, w, h); x.fillStyle = '#c8352c'; x.fillRect(0, 0, w, 150); x.fillStyle = '#fff4dc'; x.textAlign = 'center'; x.textBaseline = 'middle';
     x.font = `bold 110px ${WC.font}`; x.fillText('케밥', w / 2, 80);
@@ -370,14 +461,14 @@ export function buildWatercolour({ scene, town, spec }) {
     x.fillStyle = '#ffe27a'; x.beginPath(); x.moveTo(440, 40); x.lineTo(470, 90); x.lineTo(420, 70); x.fill(); });
   const scrawl = decal(512, 256, (x) => { x.fillStyle = '#d23a32'; x.font = `bold 70px ${WC.font}`; x.fillText('주차금지', 20, 90); x.font = 'bold 40px sans-serif'; x.fillStyle = '#2a2a33'; x.fillText('NO PARKING →', 24, 160); x.strokeStyle = '#2a2a33'; x.lineWidth = 5; for (let i = 0; i < 5; i++) { x.beginPath(); x.moveTo(360 + i * 18, 200); x.lineTo(360 + i * 18, 245); x.stroke(); } x.beginPath(); x.moveTo(350, 240); x.lineTo(450, 205); x.stroke(); });
   const squiggle = decal(512, 256, (x) => { x.lineCap = 'round'; x.lineWidth = 14; x.strokeStyle = '#3fae6a'; x.beginPath(); for (let i = 0; i < 7; i++) { x.moveTo(40 + i * 62, 200); x.bezierCurveTo(60 + i * 62, 40, 90 + i * 62, 60, 80 + i * 62, 210); } x.stroke(); x.lineWidth = 5; x.strokeStyle = '#1d2030'; x.stroke(); x.fillStyle = '#1d2030'; x.font = 'italic 34px sans-serif'; x.fillText('sk8 or die  2026', 140, 240); });
-  const wallDecal = (w, hh, m, x, y, z, ry = 0) => { [x, z] = clear(x, z, w / 2, y - hh / 2, y + hh / 2); put(new THREE.PlaneGeometry(w, hh), m, x, y, z, 0, ry); };
+  const wallDecal = (w, hh, m, x, y, z, ry = 0) => { const cl = clear(x, z, w / 2, y - hh / 2, y + hh / 2); if (!cl) return; [x, z] = cl; put(new THREE.PlaneGeometry(w, hh), m, x, y, z, 0, ry); };
   wallDecal(2.0, 1.0, tag, 3.2, 0.85, WC.south + 0.02);
   wallDecal(1.8, 0.9, scrawl, -4.0, 1.0, WC.south + 0.02);
   wallDecal(2.2, 1.1, squiggle, WC.east + 0.02, 0.85, -5.6, Math.PI / 2);
   wallDecal(1.6, 0.8, tag, WC.east + 0.02, 1.0, 1.0, Math.PI / 2);
 
   // ---- the street edge: a kerb and drain grates (just above the town's pad; no road) ----
-  { const R = spec.street, len = R.x[1] - R.x[0], mx = (R.x[0] + R.x[1]) / 2, y = WC.pad;
+  if (spec.street) { const R = spec.street, len = R.x[1] - R.x[0], mx = (R.x[0] + R.x[1]) / 2, y = WC.pad;
     put(new THREE.BoxGeometry(len, 0.16, 0.3), TM(0xcfcac0, 0.3), mx, y + 0.08, R.kerb, 0, 0, 0, true, direct);
     const GRATE = new THREE.MeshToonMaterial({ map: draw(128, 64, (x, w, h) => { x.fillStyle = '#3a3d44'; x.fillRect(0, 0, w, h); x.fillStyle = '#101216'; for (let i = 10; i < w - 6; i += 12) x.fillRect(i, 8, 6, h - 16); x.strokeStyle = '#6b707a'; x.lineWidth = 6; x.strokeRect(3, 3, w - 6, h - 6); }) });
     const gz = R.kerb + R.side * 0.38;
@@ -395,7 +486,7 @@ export function buildWatercolour({ scene, town, spec }) {
       for (let i = 0; i < 40; i++) leaf(rnd() * 256, rnd() * 50, 12 + rnd() * 6, tones[i % 3]);
     });
     const IVY = new THREE.MeshToonMaterial({ map: vine, alphaTest: 0.5, side: THREE.DoubleSide, emissive: 0x1e3a22, emissiveIntensity: 0.5 });
-    const top = WC.parapet - 0.06;
+    const top = (house ? roofY + Math.min(0.4, parapetY - roofY) : WC.parapet) - 0.06;
     for (const [u, w] of [[-1.5, 1.6], [3.5, 2.0], [7.2, 1.3]]) put(new THREE.PlaneGeometry(w, w * 2), IVY, wp.x + u, top - w, wp.z + hz + 0.07, 0, 0, 0, false, direct);
     for (const [u, w] of [[-4.0, 1.5], [0.5, 1.8], [4.2, 1.4]]) put(new THREE.PlaneGeometry(w, w * 2), IVY, wp.x + hx + 0.07, top - w, wp.z + u, 0, Math.PI / 2, 0, false, direct);
   }
