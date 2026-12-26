@@ -844,7 +844,22 @@ body.sky #actions .act:not(.eye), body.sky #inv, body.sky #crosshair, body.sky #
 #killFeed div { display: flex; align-items: center; gap: 7px; padding: 2px 14px 2px 10px; border-radius: 0; color: #fff; text-shadow: 0 1px 2px #000;
   background: linear-gradient(270deg, rgba(12,14,20,0), rgba(12,14,20,.55) 18%); clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
 #killFeed div.mine { background: linear-gradient(270deg, rgba(255,201,74,0), rgba(255,201,74,.35) 18%); }
-#killFeed .how svg { width: 26px; height: 11px; fill: #eef2f6; display: block; }
+#killFeed .how { display: flex; align-items: center; gap: 4px; color: #eef2f6; }
+#killFeed .how svg { height: 11px; width: auto; fill: currentColor; display: block; }
+#killFeed .how.sniper svg { height: 10px; } #killFeed .how.pistol svg, #killFeed .how.grenade svg, #killFeed .how.melee svg, #killFeed .how.zone svg { height: 12px; }
+#killFeed .how .hs { display: block; width: 12px; height: 12px; color: #ffd60a; font-style: normal; }
+#killFeed .how .hs svg { height: 12px; }
+#killFeed .how small { font: italic 700 11px/1 var(--hud-font); color: #cfd8e3; letter-spacing: .02em; }
+#killFeed em { font: italic 900 12px/1 var(--hud-font); color: #1a1205; background: #ffc94a; padding: 2px 5px 1px; margin-left: 2px; transform: skewX(-12deg); }
+#killFeed div.me { background: linear-gradient(270deg, rgba(255,59,48,0), rgba(255,59,48,.38) 18%); }
+/* A new row: slides in from the left, a light passing over it; yours with a gold flash. */
+#killFeed div { animation: feedIn .32s cubic-bezier(.2,.9,.25,1.15) both; position: relative; overflow: hidden; }
+#killFeed div::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.38) 50%, transparent 70%); transform: translateX(-110%); animation: feedShine .7s .12s ease-out both; pointer-events: none; }
+#killFeed div.mine::after { background: linear-gradient(100deg, transparent 25%, rgba(255,214,100,.7) 50%, transparent 75%); }
+#killFeed div.gone { animation: feedOut .5s ease-in forwards; }
+@keyframes feedIn { from { transform: translateX(-28px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes feedShine { to { transform: translateX(110%); } }
+@keyframes feedOut { to { transform: translateX(-16px); opacity: 0; } }
 /* The damage numbers: white (gold for a head shot, red for the kill) with a dark edge, in the game's type. */
 .dmgNum { font: italic 900 22px/1 var(--hud-font); letter-spacing: .01em; color: #fff; -webkit-text-stroke: 4px #1a1a1a; paint-order: stroke fill; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
 .dmgNum.head { color: #ffd60a; -webkit-text-stroke-color: #2a1c00; font-size: 28px; text-shadow: 0 2px 0 rgba(0,0,0,.45); }
@@ -853,6 +868,7 @@ body.sky #actions .act:not(.eye), body.sky #inv, body.sky #crosshair, body.sky #
 #elimBanner { position: fixed; left: 50%; top: 64%; transform: translateX(-50%); z-index: 12; pointer-events: none; opacity: 0;
   font: italic 900 26px/1 var(--hud-font); letter-spacing: .04em; color: #fff; -webkit-text-stroke: 1.5px #1a1a1a; paint-order: stroke fill; white-space: nowrap; }
 #elimBanner span { color: #ff3b30; }
+#elimBanner small { display: block; margin-top: 5px; text-align: center; font: italic 900 15px/1 var(--hud-font); color: #ffc94a; -webkit-text-stroke: 1px #1a1205; letter-spacing: .08em; }
 #elimBanner.show { animation: elimIn 1.6s ease-out forwards; }
 @keyframes elimIn { 0% { opacity: 0; transform: translateX(-50%) scale(1.35); } 10% { opacity: 1; transform: translateX(-50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) translateY(-6px); } }
 
@@ -952,3 +968,62 @@ body.flanked #coverEdge { --ce: rgba(255,77,77,.42); animation: flankPulse .5s e
 body.in-cover #coverBadge { display: flex; }
 body.flanked #coverBadge { color: #ff4d4d; animation: flankPulse .5s ease-in-out infinite alternate; }
 body.flanked #coverBadge path { fill: #ff4d4d; }
+
+/* ==== Hit feedback: the default marker says head and kill in colour too; a hit from behind pulses ==== */
+#hitMark:not(.toon).head i { background: var(--c-head, #ffd23a); box-shadow: 0 0 2px rgba(0,0,0,.85), 0 0 6px rgba(255,190,40,.7); }
+#hitMark:not(.toon).kill i { background: var(--c-kill, #ff3b30); width: 3px; height: 10px; top: 0; box-shadow: 0 0 2px rgba(0,0,0,.85), 0 0 8px rgba(255,50,40,.9); transform-origin: 1.5px 15px; }
+#hitMark:not(.toon).kill::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--c-kill, #ff4637); box-shadow: 0 0 10px rgba(255,50,40,.7); }
+#hitMark:not(.toon).kill.show { animation: hitKillPlain .5s cubic-bezier(.2,.8,.3,1); }
+@keyframes hitKillPlain { 0% { opacity: 1; transform: scale(1.35); } 35% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.05); } }
+#sense .dmg.behind .turn, #sense .dmg.behind > g { animation: senseBehind .32s ease-in-out infinite alternate; }
+@keyframes senseBehind { from { opacity: 1; } to { opacity: .55; } }
+
+/* ==== Sound captions (Settings › Sound captions) ==== */
+#captions { position: fixed; left: 50%; bottom: 17%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; z-index: 30; }
+#captions .cap { font: 600 15px/1.25 var(--hud-font, system-ui); letter-spacing: .02em; color: #fff; background: rgba(8,10,14,.62); padding: 3px 10px; border-radius: 4px; transition: opacity .5s; }
+#captions .cap.fade { opacity: 0; }
+
+/* Colour-blind modes (ui/palette.js): the damage crescent and the head / kill colours follow the palette */
+html:not([data-cvd="off"]) #sense .dmg .arc { fill: var(--c-dmg) !important; filter: drop-shadow(0 0 5px var(--c-dmg)); }
+html:not([data-cvd="off"]) #hitMark.toon.head i { background: var(--c-head); }
+html:not([data-cvd="off"]) #hitMark.toon.kill i { box-shadow: 0 0 0 2px var(--c-kill), 0 0 10px 2px var(--c-kill); }
+html:not([data-cvd="off"]) .dmgNum.head { color: var(--c-head); }
+
+/* ---- Movement in the menus and the HUD (cut short with Settings › Motion › Reduced: body.calm, or the system's own
+   reduced-motion setting). `translate` is animated rather than `transform`, so each element keeps its own transform. */
+/* The home menu: its buttons rise in one after another each time it shows; Deploy breathes, a light passes over it. */
+#home:not(.hm-out) .hm-btns > * { animation: menuRise .42s cubic-bezier(.2,.85,.3,1.1) both; }
+#home:not(.hm-out) .hm-btns > :nth-child(2) { animation-delay: .05s; } #home:not(.hm-out) .hm-btns > :nth-child(3) { animation-delay: .1s; }
+#home:not(.hm-out) .hm-btns > :nth-child(4) { animation-delay: .15s; } #home:not(.hm-out) .hm-btns > :nth-child(5) { animation-delay: .2s; }
+#home:not(.hm-out) .hm-btns > :nth-child(n+6) { animation-delay: .25s; }
+#home .hm-b { transition: background .15s, scale .12s; }
+#home .hm-b:active, .hm-joinbox .hm-b:active { scale: .97; }
+#home .hm-deploy { position: relative; overflow: hidden; animation: deployBreath 2.6s ease-in-out infinite; }
+#home .hm-deploy::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 35%, rgba(255,255,255,.35) 50%, transparent 65%); translate: -120% 0; animation: deployShine 3.2s 1s ease-in-out infinite; pointer-events: none; }
+@keyframes menuRise { from { opacity: 0; translate: 0 12px; } to { opacity: 1; translate: 0 0; } }
+@keyframes deployBreath { 0%, 100% { box-shadow: 0 0 0 0 rgba(201,84,46,0); } 50% { box-shadow: 0 0 0 5px rgba(201,84,46,.28); } }
+@keyframes deployShine { 0%, 55% { translate: -120% 0; } 85%, 100% { translate: 120% 0; } }
+/* The HUD comes in from its edges at the start of a match. */
+body.playing .hp-map { animation: hudFrom .5s .1s cubic-bezier(.2,.85,.3,1.1) both; --hx: 30px; --hy: -10px; }
+body.playing .hp-me { animation: hudFrom .5s .18s cubic-bezier(.2,.85,.3,1.1) both; --hx: -30px; --hy: 10px; }
+body.playing #hudPro .br { animation: hudFrom .5s .24s cubic-bezier(.2,.85,.3,1.1) both; --hx: 30px; --hy: 10px; }
+body.playing #hudPro .top { animation: hudFrom .5s .3s cubic-bezier(.2,.85,.3,1.1) both; --hx: 0px; --hy: -18px; }
+@keyframes hudFrom { from { opacity: 0; translate: var(--hx) var(--hy); } to { opacity: 1; translate: 0 0; } }
+/* The results: the card drops in, the table's rows one after another. */
+#results .rs-card { animation: menuRise .4s cubic-bezier(.2,.85,.3,1.1) both; }
+#results tbody tr { animation: menuRise .35s cubic-bezier(.2,.85,.3,1.1) both; }
+#results tbody tr:nth-child(2) { animation-delay: .06s; } #results tbody tr:nth-child(3) { animation-delay: .12s; } #results tbody tr:nth-child(4) { animation-delay: .18s; }
+#results tbody tr:nth-child(5) { animation-delay: .24s; } #results tbody tr:nth-child(n+6) { animation-delay: .3s; }
+body.calm *, body.calm *::after, body.calm *::before { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+@media (prefers-reduced-motion: reduce) { #home *, #home *::after, #results *, #killFeed *, #killFeed *::after, body.playing #hudPro *, .hp-map, .hp-me { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; } }
+/* The highlight replay (fx/replay.js): the results and the HUD out of the way, letterbox bars, REPLAY and what it was. */
+#replayBar { display: none; }
+body.replaying #replayBar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 160; align-items: center; gap: 14px; padding: 12px calc(18px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
+  background: #000; color: #fff; font: italic 800 15px/1 var(--hud-font, system-ui); letter-spacing: .05em; }
+body.replaying::before { content: ''; position: fixed; left: 0; right: 0; top: 0; height: 9vh; background: #000; z-index: 160; pointer-events: none; animation: hudFrom .4s both; --hx: 0; --hy: -9vh; }
+#replayBar b { background: #ff3b30; padding: 4px 8px 3px; transform: skewX(-12deg); animation: lowPulse 1.2s ease-in-out infinite; }
+#replayBar .rp-label { flex: 1; color: #ffc94a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#replayBar button { font: 700 14px system-ui, sans-serif; color: #fff; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.3); border-radius: 8px; padding: 8px 12px; pointer-events: auto; }
+body.replaying > *:not(#game):not(#replayBar):not(script) { visibility: hidden !important; }
+body.replaying > * * { visibility: inherit; }
+#results .rs-watch { font: 800 16px system-ui, sans-serif; padding: 12px; border-radius: 12px; background: #ff3b30; color: #fff; border: 0; }

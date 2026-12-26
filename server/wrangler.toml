@@ -18,7 +18,21 @@ ALLOWED_ORIGINS = "https://dbattle-ground.vercel.app"
 name = "ROOMS"
 class_name = "RoomObject"
 
+# The error dashboard's store (src/errors.js): one object, the crash reports added up. Its page needs a key:
+# npx wrangler secret put DASH_TOKEN (without it the dashboard is off).
+[[durable_objects.bindings]]
+name = "ERRORS"
+class_name = "ErrorLogObject"
+
 # SQLite-backed Durable Objects work on the Workers Free plan. (No storage is used: a room lives in memory.)
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RoomObject"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["ErrorLogObject"]
+
+# Logs (POST /t's anonymous statistics are written here, one JSON line each): Workers Logs in the dashboard.
+[observability]
+enabled = true

@@ -13,6 +13,8 @@ export const DETAIL = {
   low: 7, // beyond: the light body, face and gun
   mid: 13, // beyond: animated every 2nd frame, without the fine touches (Character lite)
   far: 22, // beyond: every 3rd frame (out of view: every 4th)
+  hidden: 7, // out of view and too far to cast a shadow: animated only every this many + 1 frames (nothing of it is drawn;
+  // in view again, it is animated the next frame)
   outline: 12, // beyond (or out of view): no cartoon outline
   shadow: 16, // only soldiers this near cast a shadow...
   shadows: 3, // ...and only the nearest this many

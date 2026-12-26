@@ -14,6 +14,10 @@ const _tri = new THREE.Triangle();
 const key = (x, z) => (x + 32768) * 65536 + (z + 32768);
 const AXES = ['x', 'y', 'z'];
 const BODY_LOW = BODY.slice(0, 2);
+// A far soldier's body (push(..., coarse)): one sphere, one pass. A wall runs the body's whole height, so one sphere
+// finds it; a waist-high barrier is still met at its middle. Nobody sees a few centimetres at that range.
+const BODY_FAR = [0.75], BODY_FAR_LOW = [0.45];
+const _ids = []; // (the wall faces round a body, gathered once per push)
 const SWEEP = 0.12, TELEPORT = 4; // m (push)
 
 export class Solids {
@@ -166,7 +170,7 @@ export class Solids {
   // long frame on a slow phone) can't carry the body past a wall's face in one go: once past it, the face would
   // push it further in, into the furniture. (A jump of more than TELEPORT m is a respawn: not swept.)
   // (sweep: only for a body that moves (the player); probes don't.)
-  push(pos, crouched = false, sweep = false) {
+  push(pos, crouched = false, sweep = false, coarse = false) {
     let hit = false;
     const last = sweep ? this._last.get(pos) : null, now = performance.now();
     if (last) {
@@ -174,37 +178,47 @@ export class Solids {
       if (d > SWEEP && d < TELEPORT && now - last.t < 300) { // (not after a while without pushes: a ride, a climb)
         const n = Math.ceil(d / SWEEP);
         pos.x = last.x; pos.z = last.z;
-        for (let i = 0; i < n; i++) { pos.x += dx / n; pos.z += dz / n; if (this.pushWalls(pos, crouched)) hit = true; }
+        for (let i = 0; i < n; i++) { pos.x += dx / n; pos.z += dz / n; if (this.pushWalls(pos, crouched, coarse)) hit = true; }
       }
     } else if (sweep) this._last.set(pos, pos.clone());
 
     for (const b of this.blockers) if (b.push(pos, RADIUS)) hit = true;
-    if (this.pushWalls(pos, crouched)) hit = true;
+    if (this.pushWalls(pos, crouched, coarse)) hit = true;
     if (sweep) { const l = this._last.get(pos); l.set(pos.x, pos.y, pos.z); l.t = now; }
     return hit;
   }
 
-  pushWalls(pos, crouched = false) {
+  // (The faces round the body are gathered once, a body's width wider than it reaches, then each pass runs over that
+  // short list: a push moves the body less than that within one call. It used to walk the grid again for every
+  // sphere of every pass. coarse: a far soldier: BODY_FAR, one pass.)
+  pushWalls(pos, crouched = false, coarse = false) {
     if (!this.kind.length || pos.x < this.box.min.x - 1 || pos.x > this.box.max.x + 1 || pos.z < this.box.min.z - 1 || pos.z > this.box.max.z + 1) return false;
+    let n = 0;
+    const floorY = pos.y + STEP;
+    this._near(pos.x, pos.z, RADIUS * 2, (id) => {
+      if (this.kind[id] || this.top[id] < floorY || this._gone(id)) return; // floors, what is stepped onto, broken glass
+      _ids[n++] = id;
+    });
+    if (!n) return false;
+    const heights = coarse ? (crouched ? BODY_FAR_LOW : BODY_FAR) : crouched ? BODY_LOW : BODY;
     let touched = false;
-    for (let it = 0; it < 3; it++) {
+    for (let it = 0, passes = coarse ? 1 : 3; it < passes; it++) {
       let moved = false;
-      for (const h of crouched ? BODY_LOW : BODY) {
+      for (const h of heights) {
         _s.set(pos.x, pos.y + h, pos.z);
-        this._near(pos.x, pos.z, RADIUS, (id) => {
-          if (this.kind[id] || this.top[id] < pos.y + STEP || this._gone(id)) return; // floors, what is stepped onto, broken glass
-          this._load(id, _a, _b, _c);
+        for (let i = 0; i < n; i++) {
+          this._load(_ids[i], _a, _b, _c);
           _tri.set(_a, _b, _c).closestPointToPoint(_s, _q);
           const dx = _s.x - _q.x, dz = _s.z - _q.z, dy = _s.y - _q.y;
           const d2 = dx * dx + dy * dy + dz * dz;
-          if (d2 >= RADIUS * RADIUS) return;
+          if (d2 >= RADIUS * RADIUS) continue;
           const flat = Math.hypot(dx, dz);
-          if (flat < 1e-5) return;
+          if (flat < 1e-5) continue;
           const k = (Math.sqrt(RADIUS * RADIUS - dy * dy) - flat) / flat;
-          if (k <= 0) return;
+          if (k <= 0) continue;
           pos.x += dx * k; pos.z += dz * k; _s.x = pos.x; _s.z = pos.z;
           moved = touched = true;
-        });
+        }
       }
       if (!moved) break;
     }

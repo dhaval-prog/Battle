@@ -24,6 +24,7 @@ import { MELEE, isBehind, meleeDamage } from '../../src/player/melee.js';
 import { FOREST_RULES, shotDamage } from '../../src/world/forestRules.js';
 const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js GEAR)
 
+const VT_SLACK_MS = 80; // how much further back than its ping says a client's view may claim to be
 const HISTORY_MS = 1000; // positions kept for looking back
 const GRENADES = 4; // a life
 const CLIPS = /^[a-z_]{1,40}$/; // clip names (shown to others; nothing else is done with them)
@@ -236,6 +237,18 @@ export class Room {
   }
 
   // Where q was at time t (from its history, eased between the two nearest), or now.
+  // How far back to look for a shot or a strike: the server time the shooter's screen showed when it fired (vt, sent
+  // by the client: its clock offset to the server's minus the INTERP_MS it shows others behind), when that is
+  // believable: in the past, no further than MAX_REWIND_MS, and not much further than its ping says it can be (a
+  // client claiming an old view to land shots from behind cover). Otherwise the estimate from its ping.
+  _rewind(p, vt, now) {
+    const guess = Math.min(MAX_REWIND_MS, p.rtt / 2 + INTERP_MS);
+    if (typeof vt !== 'number' || !Number.isFinite(vt)) return guess;
+    const back = now - vt;
+    if (back < 0 || back > MAX_REWIND_MS || back > guess + VT_SLACK_MS) return guess;
+    return back;
+  }
+
   posAt(q, t) {
     const h = q.history;
     if (!h.length || t >= h[h.length - 1].t) return { pos: q.pos, k: q.k };
@@ -287,9 +300,9 @@ export class Room {
     if (m.hit === null || m.hit === undefined) return;
     const q = this.players.get(m.hit);
     if (!q || !q.alive || q === p || q.sky === 1) return; // (nobody can be shot in the plane)
-    // Where the target was on the shooter's screen: its ping and the delay others are shown behind.
-    const back = Math.min(MAX_REWIND_MS, p.rtt / 2 + INTERP_MS);
-    const at = this.posAt(q, now - back);
+    // Where the target was on the shooter's screen: the server time the shooter's view showed (vt), else its ping
+    // and the delay others are shown behind.
+    const at = this.posAt(q, now - this._rewind(p, m.vt, now));
     const hit = bodyHit(at.pos, at.k, m.from, dir, reach, 0.2) || bodyHit(q.pos, q.k, m.from, dir, reach, 0.2);
     if (!hit) return;
     const head = !!m.head && hit.head !== false && at.k !== POSTURE.prone;
@@ -318,7 +331,7 @@ export class Room {
     if (m.hit === null || m.hit === undefined) return;
     const q = this.players.get(m.hit);
     if (!q || !q.alive || q === p || q.sky === 1 || q.sky === 2) return;
-    const at = this.posAt(q, now - Math.min(MAX_REWIND_MS, p.rtt / 2 + INTERP_MS));
+    const at = this.posAt(q, now - this._rewind(p, m.vt, now));
     const near = (pos) => Math.hypot(pos[0] - p.pos[0], pos[2] - p.pos[2]) <= MELEE.reach + MELEE.slack && Math.abs(pos[1] - p.pos[1]) < 1.6;
     if (!near(at.pos) && !near(q.pos)) return;
     if (this.map) {

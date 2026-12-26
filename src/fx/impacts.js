@@ -4,6 +4,8 @@
 // Surfaces (IMPACT): 'fabric' (the sofas: no flash, dark fibres, a soft puff), 'wood' (the TV unit), 'floor'
 // (the tiles), 'metal', 'stone' (rocks), 'dirt' and 'grass' (the forest floor) and 'wall' (anything else).
 import * as THREE from 'three';
+import { FX_LOOK, grade, mix } from './fxLook.js';
+import { DUST_OF } from './moveDust.js';
 
 export const IMPACT = {
   fabric: { flash: 0, dust: [0.2, 0.2, 0.22], bits: [0.03, 0.03, 0.035], n: 3, puff: 0.12, speed: 1.6, hole: 0.07, holeDark: 0.85 },
@@ -20,6 +22,14 @@ export const IMPACT = {
   // Grass: blades and soil, a little dust.
   grass: { flash: 0, dust: [0.5, 0.45, 0.32], bits: [0.22, 0.38, 0.12], n: 13, puff: 0.16, speed: 3.1, hole: 0.06, holeDark: 0.8 },
 };
+// A bullet's puff is the same dust a foot kicks off that surface (fx/moveDust.js DUST_OF, already in the warm grade
+// of fx/fxLook.js), a little lighter as it bursts; its bits in the same grade.
+for (const [k, I] of Object.entries(IMPACT)) {
+  const D = DUST_OF[k];
+  if (D) I.dust = mix(D.c, D.c1, FX_LOOK.impactLift);
+  else I.dust = grade(I.dust);
+  I.bits = grade(I.bits);
+}
 // The furniture's own bigger reaction on top (in metres, the furniture being giant): the TV unit throws wood
 // splinters (long thin sticks) and chunks with a puff of sawdust; a sofa throws scraps of its navy fabric and
 // crumbs of yellow foam with a little fluff. Each: [how many, size [min, max] as [x, y, z], colours, speed].
@@ -260,7 +270,9 @@ export class Impacts {
       b.vel.multiplyScalar(1 - (b.flutter ? 2.5 : 1.2) * dt);
       b.pos.addScaledVector(b.vel, dt);
       b.q.multiply(_q.setFromEuler(new THREE.Euler(b.spin.x * dt, b.spin.y * dt, b.spin.z * dt))).normalize();
-      const fl = floorAt ? floorAt(b.pos.x, b.pos.z, b.pos.y + 0.2) : b.floor;
+      // (the floor under it, worked out again only once it has moved: a query per bit per frame added up)
+      if (floorAt && (b.fx === undefined || Math.abs(b.pos.x - b.fx) + Math.abs(b.pos.z - b.fz) > 0.15)) { const f = floorAt(b.pos.x, b.pos.z, b.pos.y + 0.2); b.fl = Number.isFinite(f) ? f : b.floor; b.fx = b.pos.x; b.fz = b.pos.z; }
+      const fl = floorAt ? b.fl : b.floor;
       if (b.pos.y < fl) { b.pos.y = fl; if (b.vel.y < -1.2) { b.vel.y *= -0.3; b.vel.x *= 0.5; b.vel.z *= 0.5; b.spin.multiplyScalar(0.5); } else b.rest = true; }
     }
     for (let i = 0; i < B.length; i++) {
@@ -273,13 +285,17 @@ export class Impacts {
     if (this.bitMesh.instanceColor) this.bitMesh.instanceColor.needsUpdate = true;
     // Holes.
     const H = this.holes;
-    for (let i = H.length - 1; i >= 0; i--) if ((H[i].age += dt) > HOLE_LIFE) H.splice(i, 1);
-    for (let i = 0; i < H.length; i++) {
-      this.holeMesh.setMatrixAt(i, H[i].m);
-      this.holeMesh.setColorAt(i, _c.setScalar(1 - THREE.MathUtils.smoothstep(H[i].age, HOLE_LIFE - HOLE_FADE, HOLE_LIFE)));
+    // (rewritten only when the list changes; the colours only of those fading out: hundreds of holes, every frame, added up)
+    let gone = false;
+    for (let i = H.length - 1; i >= 0; i--) if ((H[i].age += dt) > HOLE_LIFE) { H.splice(i, 1); gone = true; }
+    if (gone || H.length !== this._holeN || H[H.length - 1] !== this._holeLast) {
+      for (let i = 0; i < H.length; i++) { this.holeMesh.setMatrixAt(i, H[i].m); this.holeMesh.setColorAt(i, _c.setScalar(1)); }
+      this.holeMesh.count = H.length; this._holeN = H.length; this._holeLast = H[H.length - 1];
+      this.holeMesh.instanceMatrix.needsUpdate = true;
+      var colDirty = true;
     }
-    this.holeMesh.count = H.length;
-    this.holeMesh.instanceMatrix.needsUpdate = true;
-    if (this.holeMesh.instanceColor) this.holeMesh.instanceColor.needsUpdate = true;
+    let fading = !!colDirty;
+    for (let i = 0; i < H.length && H[i].age > HOLE_LIFE - HOLE_FADE; i++) { this.holeMesh.setColorAt(i, _c.setScalar(1 - THREE.MathUtils.smoothstep(H[i].age, HOLE_LIFE - HOLE_FADE, HOLE_LIFE))); fading = true; }
+    if (this.holeMesh.instanceColor && fading) this.holeMesh.instanceColor.needsUpdate = true;
   }
 }

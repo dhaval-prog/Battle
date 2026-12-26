@@ -5,3 +5,4 @@ raw
 build/
 .cache/
 .android-keystore/
+.visual/

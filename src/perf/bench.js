@@ -11,6 +11,8 @@
 // where the resolution and quality ended up, draw calls and triangles. "Copy report" puts it on the
 // clipboard, to paste into a message. Nothing is sent anywhere.
 //
+import { checkBudget, budgetLine } from './budget.js';
+
 // Everything about the run that isn't measuring is in the pure functions below, tested in tests/bench.test.mjs.
 
 // The route: points ahead of where you start (BENCH_ROUTE in main.js), then a look round, then back.
@@ -99,5 +101,6 @@ export function benchReport({ device, profile, bots, load, stats, perf, peak, he
     `Changes: ${perf.log.length ? perf.log.join(', ') : 'none'}`,
     `Busiest frame: ${peak.calls} draw calls, ${f(peak.tris / 1000, 0)}k triangles`,
     heap ? `JavaScript memory: ${f(heap / 1048576, 0)} MB` : '',
+    budgetLine(checkBudget({ stats, peak, heap, load })), // (perf/budget.js)
   ].filter(Boolean).join('\n');
 }

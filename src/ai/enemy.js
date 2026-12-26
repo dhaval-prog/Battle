@@ -35,7 +35,8 @@
 // The game (main.js) gives it what it needs: see options below.
 import * as THREE from 'three';
 import { Character } from '../player/character.js';
-import { PlayerController } from '../player/controller.js';
+import { PlayerController, deathClip } from '../player/controller.js';
+const _deathV = new THREE.Vector3();
 import { GUN_AMMO } from '../player/vitals.js';
 import { TACTICS, flankPoint, lobVelocity } from './tactics.js';
 
@@ -246,7 +247,7 @@ export class Enemy {
     } else if (from.y < y0 || from.y > y1) return null;
     if (t0 > t1 || t1 < 0 || t0 > max) return null;
     const t = Math.max(0, t0), y = from.y + dir.y * t;
-    return { t, head: !this.ctl.prone && y > y0 + h * 0.86 };
+    return { t, head: !this.ctl.prone && y > y0 + h * 0.86, limb: !this.ctl.prone && y < y0 + h * 0.48 }; // (limb: the legs, for the hit's sound)
   }
 
   // Took damage (from: where it came from). Returns true if that killed it.
@@ -266,10 +267,10 @@ export class Enemy {
       this.c.hitKick?.(from, amount / 25, at); // (the body gives the way the shot pushes it, the part hit on its own: character.js)
       return false;
     }
-    let behind = false;
-    if (from) behind = Math.abs(wrap(Math.atan2(from.x - this.c.root.position.x, from.z - this.c.root.position.z) - this.ctl.facing)) > Math.PI / 2;
     this.ctl.input.fire = false;
-    this.ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front', from, amount >= 60 ? 2 : 1); // (a big hit, a blast: thrown harder)
+    // (the fall away from the hit: ahead, behind, either side, a head hit its own: controller deathClip)
+    const neck = this.c.bones?.Neck, head = !!(at && at.isVector3 && neck && at.y > neck.getWorldPosition(_deathV).y - 0.02);
+    this.ctl.die(deathClip(this.ctl, from, head), from, amount >= 60 ? 2 : 1); // (a big hit, a blast: thrown harder)
     this.deadT = 0;
     this.o.onDeath?.(this);
     return true;
@@ -329,6 +330,7 @@ export class Enemy {
         this.o.onMeleeStart?.(this);
       }
     }
+    ctl.coarse = this.lod >= 2; // (far from the camera: the cheaper push out of the walls, world/solids.js)
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {
       ctl.shotFired = false;

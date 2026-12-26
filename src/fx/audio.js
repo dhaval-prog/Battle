@@ -101,6 +101,9 @@ function buildGraph() {
   buffers.hitBody = [0, 1, 2].map((i) => make(0.18, (d, sr) => bodyThud(d, sr, i)));
   buffers.hitHead = [0, 1].map((i) => make(0.45, (d, sr) => headPing(d, sr, i)));
   buffers.killHit = [0, 1].map((i) => make(0.6, (d, sr) => killCrunch(d, sr, i)));
+  buffers.hitLimb = [0, 1, 2].map((i) => make(0.14, (d, sr) => limbSlap(d, sr, i)));
+  buffers.killConfirm = make(0.42, killChime);
+  buffers.hurt = [0, 1].map((i) => make(0.3, (d, sr) => hurtThump(d, sr, i)));
   buffers.hit_metal = [0, 1, 2].map((i) => make(0.5, (d, sr) => metalPing(d, sr, i)));
   // A bullet going past close by: its supersonic crack and the whiz of it (near misses).
   buffers.whiz = [0, 1, 2].map((i) => make(0.35, (d, sr) => whiz(d, sr, i)));
@@ -177,10 +180,13 @@ function buildGraph() {
 // ---- playback ------------------------------------------------------------------------------
 // opts: volume, rate, pos (world) + camera for pan/distance, wet (reverb), echo
 export const soundLog = { on: false, names: [] }; // (for tests: which sounds were asked for)
+// Anyone listening for what sounds play (ui/captions.js: Settings › Sound captions): fn(name, pos, camera, volume).
+export const soundHook = { fn: null };
 // muffle: a cutoff (Hz) for the sound's high end (in a hollow in the furniture: dull).
 // raw: straight out, past the deafened muffle (the ringing in your own ears). delay: s before it starts.
 export function play(name, { volume = 1, rate = 1, pos = null, camera = null, wet = 0.35, echo = 0.3, muffle = 0, raw = false, delay = 0 } = {}) {
   if (soundLog.on) soundLog.names.push(name);
+  if (soundHook.fn) soundHook.fn(name, pos, camera, volume); // (before the audio checks: captions work muted too)
   if (!ctx || ctx.state !== 'running') return;
   let buf = buffers[name];
   if (Array.isArray(buf)) buf = buf[Math.floor(Math.random() * buf.length)];
@@ -972,6 +978,39 @@ function bodyThud(d, sr, v) {
     const t = i / sr;
     lp += (noise() - lp) * 0.25;
     d[i] = Math.sin(2 * Math.PI * f * t * (1 - t * 2)) * Math.exp(-t / 0.045) * 0.9 + lp * Math.exp(-t / 0.02) * 1.6 + noise() * Math.exp(-t / 0.002) * 0.3;
+  }
+}
+// An arm or a leg: lighter and drier than the body's thud: a cloth slap over a short, higher knock.
+function limbSlap(d, sr, v) {
+  let lp = 0;
+  const f = 150 + v * 22;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.45;
+    d[i] = Math.sin(2 * Math.PI * f * t * (1 - t * 3)) * Math.exp(-t / 0.025) * 0.55 + lp * Math.exp(-t / 0.012) * 1.3 + noise() * Math.exp(-t / 0.0015) * 0.35;
+  }
+}
+// A kill confirmed: two quick rising notes (a fifth apart), clean and short, after the crunch.
+function killChime(d, sr) {
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    let x = 0;
+    for (const [at, f] of [[0, 880], [0.085, 1320]]) {
+      if (t < at) continue;
+      const u = t - at;
+      x += (Math.sin(2 * Math.PI * f * u) + 0.3 * Math.sin(2 * Math.PI * f * 2 * u)) * Math.min(1, u / 0.004) * Math.exp(-u / 0.09);
+    }
+    d[i] = x * 0.4;
+  }
+}
+// You were hit: a muffled thump in your own body, low and close, with a dull knock (no voice).
+function hurtThump(d, sr, v) {
+  let lp = 0;
+  const f = 58 + v * 9;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr;
+    lp += (noise() - lp) * 0.08;
+    d[i] = Math.sin(2 * Math.PI * f * t * (1 - t)) * Math.exp(-t / 0.09) * 1.1 + lp * Math.exp(-t / 0.03) * 2.2;
   }
 }
 // A head shot: a bright metallic ping with a ring, over a small crack.

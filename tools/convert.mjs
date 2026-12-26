@@ -122,6 +122,18 @@ if (mode === 'gun') {
   const buf = Buffer.from(b64, 'base64');
   writeFileSync('public/models/jump.glb', buf);
   console.log('wrote public/models/jump.glb', (buf.length / 1e6).toFixed(2), 'MB');
+} else if (mode === 'hang') {
+  // Catching a ledge: a "Hang and Push with Foot" (bones mixamorig<Bone>, in metres; put at raw/hang/hang_push.fbx),
+  // its hips' moves kept (scaled to the soldier): public/models/hang.glb.
+  // Hanging on from the ledge (LEDGE), still: the project owner's "Grab Wall Midair Idle" (raw/hang/grab_wall.glb, a
+  // model with its clip; bones mixamorig<Bone>, in metres), looping: `hang_idle`.
+  const b64 = await page.evaluate((a) => window.convertAnimPack(a), { packs: [
+    { url: '/raw/hang/hang_push.fbx', pick: { Hang_and_Push_with_Foot: 'hang_push' }, hips: 102.55, center: true, rest: true },
+    { url: '/raw/hang/grab_wall.glb', pick: { Grab_Wall_Midair_Idle: 'hang_idle' }, hips: 102.55, center: true },
+  ] });
+  const buf = Buffer.from(b64, 'base64');
+  writeFileSync('public/models/hang.glb', buf);
+  console.log('wrote public/models/hang.glb', (buf.length / 1e6).toFixed(2), 'MB');
 } else if (mode === 'zip') {
   // Riding the ascender (the zip line) up and down: a Mixamo "Rope Hang Idle" (bones mixamorig<Bone>, in metres;
   // put at raw/zip/rope_hang.fbx), hanging off both hands, its hips at the soldier's height at rest; and swinging

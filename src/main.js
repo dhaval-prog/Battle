@@ -1,5 +1,8 @@
 // The soldier on an empty field: browse every animation in the viewer, or
 // tap "Walk around" to control them (keyboard + mouse, or touch on phones).
+import { timeNow } from './world/timeInit.js'; // (first: the time of day into the look before anything reads it)
+import { paperWash, watercolourHouses, ART } from './world/artStyle.js';
+import './ui/artStyle.css'; // (the menus in the same watercolour: after styles.css and home.css)
 import { fixLoops } from './player/gaitFit.js';
 import './assetv.js'; // (first: every file's URL gets its fingerprint, before anything loads)
 import * as THREE from 'three';
@@ -17,7 +20,7 @@ import { MIRRORED } from './player/coverAnim.js';
 import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { buildTown } from './world/town.js';
-import { buildWatercolourTown } from './world/wcBuilding.js';
+import { buildWatercolourTown, paints } from './world/wcBuilding.js';
 import { buildWatercolourBridge } from './world/wcBridge.js';
 import { updateGreenery } from './world/greenery.js';
 import { createForestBreak } from './world/forestBreak.js';
@@ -43,7 +46,7 @@ import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
-import { PlayerController } from './player/controller.js';
+import { PlayerController, deathClip, LEDGE } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
@@ -80,6 +83,7 @@ import { RemotePlayer } from './net/remote.js';
 import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
+import { Replay } from './fx/replay.js';
 import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
 import { showHome } from './ui/home.js';
 import { charName, familyOf } from './ui/characters.js';
@@ -104,6 +108,10 @@ import { BARREL_HEAT, GunFx, HIT_GLOW } from './weapons/gunfx.js';
 import { GunAnim } from './weapons/gunAnim.js';
 import { NEW_GUNS, scopeFits, loadFileGuns, makePistol } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
+import { createCaptions } from './ui/captions.js';
+import { createTelemetry } from './net/telemetry.js';
+import { applyPalette } from './ui/palette.js';
+import { assistTarget, assistTurn } from './player/aimAssist.js';
 import { HitFx } from './fx/hits.js';
 import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
 
@@ -152,6 +160,17 @@ localStorage.setItem(LOAD_KEY, String(Date.now()));
 // Very Low (VLOW): Low's models and textures, and then less, for phones with little memory (iPhone 11 class): no
 // shadows, plain (Lambert) shading on the room and the scenery, textures at most 512 pixels a side, a lower
 // resolution, the soldiers in their light versions without outlines, fewer small things on the ground and in the air.
+// A soldier's casings only where they can be seen: a centimetre of brass past this is nothing on screen, and each one
+// is a fall, a bounce and a floor query every frame.
+const CASING_NEAR = 25;
+const nearCam = (p) => camera.position.distanceToSquared(p) < CASING_NEAR * CASING_NEAR;
+// The window's size, kept here and changed only on a resize: reading window.innerWidth / innerHeight can make the
+// browser lay the page out again on the spot, and they were read several times a frame (the crosshair, the dot, the
+// ammo arc, the markers). These shadow the window's own in this file. (Registered before any other resize handler.)
+let innerWidth = window.innerWidth, innerHeight = window.innerHeight;
+const _readView = () => { innerWidth = window.innerWidth; innerHeight = window.innerHeight; };
+addEventListener('resize', _readView); addEventListener('orientationchange', _readView);
+window.visualViewport?.addEventListener('resize', _readView);
 const VLOW = settings.graphics === 'verylow';
 const GFX = settings.graphics === 'low' || VLOW ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
@@ -239,6 +258,19 @@ const joinVertices = (root) => root?.traverse((o) => {
   o.geometry = mergeVertices(o.geometry);
 });
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !VLOW && (FULL || !isTouch), powerPreference: VLOW ? 'low-power' : 'default' });
+// compileAsync, as three.js has it, but safe when a material is thrown away before its shader is ready (a fallen
+// soldier's, a loot box's): three's own waits on a program that's gone and throws from its timer. Same steps: compile
+// gathers and starts the shaders, then the materials are checked every 10 ms until each is ready (or gone).
+renderer.compileAsync = function (scene, cam, target = null) {
+  const mats = this.compile(scene, cam, target), props = this.properties;
+  return new Promise((resolve) => {
+    const check = () => {
+      for (const m of mats) { const p = props.get(m).currentProgram; if (!p || p.isReady()) mats.delete(m); }
+      if (!mats.size) resolve(scene); else setTimeout(check, 10);
+    };
+    if (this.extensions.get('KHR_parallel_shader_compile') !== null) check(); else setTimeout(check, 10);
+  });
+};
 // The view's size: its own box on the page (styles.css #game), not the window's, which an iPad can report short.
 const viewSize = () => [canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight];
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75 (1.5 on a phone), Low 1.
@@ -643,6 +675,20 @@ function wallHole(at) {
 }
 const hitFx = new HitFx(gunFx.pops, document.body, gunFx.smoke); // (how someone shows a hit: fx/hits.js)
 const sense = createSense(camera); // (hits on you, gunfire and footsteps round you: ui/sense.js)
+const captions = createCaptions(document.body, () => !!settings.captions); // (Settings › Sound captions)
+// Anonymous stats and crash reports (net/telemetry.js; Settings › Share anonymous stats): to the multiplayer server.
+let matchSecs = 0;
+const tel = createTelemetry({
+  server: new URLSearchParams(location.search).get('server') || MP_SERVER || '',
+  enabled: () => settings.stats !== false && !navigator.webdriver,
+  context: () => ({
+    dev: { gfx: settings.graphics },
+    perf: { dpr: Math.round(renderer.getPixelRatio() * 100) / 100, q: settings.graphics },
+    match: mode === 'play' && ctl ? { mode: online ? 'online' : settings.mode, secs: Math.round(matchSecs), alive: !ctl.dead, place: royale?.place || null } : null,
+  }),
+});
+applyPalette(settings.colorBlind ?? 'off'); // (Settings › Colour-blind mode: ui/palette.js)
+document.body.classList.toggle('calm', settings.motion === 'reduced'); // (Settings › Motion › Reduced: the menus' and HUD's movement cut short too, styles.css .calm)
 let grenades = null;
 let heldGrenade = null;
 
@@ -1268,6 +1314,7 @@ function loadWorld() {
     const outlined = [];
     m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !NO_OUTLINE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
     for (const o of outlined) outlineShell(o);
+    if (!VLOW) paperWash(m, ART.wash.room, { skip: (o) => o === collideMesh }); // (the town's watercolour carried into the room: world/artStyle.js)
     const boxes = new Map();
     m.traverse((o) => {
       const k = o.isMesh && !o.userData.outline && o.name.match(FURNITURE)?.[1];
@@ -1291,7 +1338,7 @@ function loadWorld() {
     const before = scene.children.length;
     for (const [cx, cz, yaw] of FOREST_CONTAINERS) roomFurniture.push(buildContainer(scene, solids, { ...CONTAINER, x: cx * ROOM.scale, z: cz * ROOM.scale, yaw }));
     for (const t of containerTextures()) renderer.initTexture(t); // (their one shared set sent now, while loading: not mid-match)
-    for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+    for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); if (!VLOW) paperWash(c, ART.wash.props); }
     for (const d of ASCENDERS) {
       const k = ROOM.scale, dir = new THREE.Vector3(d.dir[0], 0, d.dir[1]), deck = d.deck * k;
       const foot = new THREE.Vector3(d.foot[0] * k, 0, d.foot[1] * k);
@@ -1305,7 +1352,7 @@ function loadWorld() {
     if (ctl) ctl.ascenders = ascenders;
     // Wear and dirt, the skirting, the mat's edge, things on the walls, sunbeams, dust and haze (world/decor.js).
     // The TV unit's stairs and compartments dressed (world/tvUnitDecor.js: nosings, handrails, rugs, lamps, prints).
-    { const tvd = buildTvUnitDecor({ scene, K: ROOM.scale }); toonify(tvd, { skip: (o) => o.material?.emissiveIntensity > 0 }); }
+    { const tvd = buildTvUnitDecor({ scene, K: ROOM.scale }); toonify(tvd, { skip: (o) => o.material?.emissiveIntensity > 0 }); if (!VLOW) paperWash(tvd, ART.wash.props, { skip: (o) => o.material?.emissiveIntensity > 0 }); }
     decor = decorateRoom({ room: m, scene, half: ROOM.half * ROOM.scale, ext: ROOM_EXT, rug: false });
     for (const o of decor.props) scenery.addObject(o, { name: 'wall prop' });
     // The floor's tiles, the play mat's panels and hinges and the curtains' rings: each kind one mesh (a draw
@@ -1316,7 +1363,7 @@ function loadWorld() {
     // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
     const nb = scene.children.length;
     for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
-    for (const c of scene.children.slice(nb)) toonify(c);
+    for (const c of scene.children.slice(nb)) { toonify(c); if (!VLOW) paperWash(c, ART.wash.props); }
     // The town in the middle of the room (world/town.js): its buildings, bridge, stairs, courtyard, tank, lamps and
     // containers, all solid and kept clear of (and the forest grows round it).
     await breathe(); step(0.8);
@@ -1328,8 +1375,15 @@ function loadWorld() {
       for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures(), ...stoneStairTextures(), ...insideTextures()]) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
       scene.add(town.greenery); // (the planters' bushes and the ivy: world/greenery.js, keeping their own foliage look)
-      buildWatercolourTown({ scene, town }); // (BLDG 2 and BLDG 4 in a watercolour anime street style, seen only: world/wcBuilding.js)
+      buildWatercolourTown({ scene, town }); // (BLDG 1, BLDG 2, BLDG 4, the garage and the corner block in a watercolour anime street style, seen only: world/wcBuilding.js)
       buildWatercolourBridge({ scene, town }); // (the bridge as a concrete and steel overpass in the same colours, round its old collision: world/wcBridge.js)
+      // (and the rest of the town in the same style: BLDG 3 and the water tower in full, the pad, courtyard, tank and
+      // lamps washed lightly; not what is already watercolour: world/artStyle.js)
+      if (!VLOW) {
+        watercolourHouses(town);
+        const P = paints(), isWc = (m) => m && (m.customProgramCacheKey?.() === 'wc-model' || m.map === P.wallTex || m.map === P.trimTex);
+        paperWash(town.root, ART.wash.props, { skip: (o) => (Array.isArray(o.material) ? o.material.some(isWc) : isWc(o.material)) });
+      }
     }
     // The sun coming in through the windows and doors on the town's sunny sides, with dust in it (fx/shafts.js; not on Very Low).
     if (!VLOW) shafts = buildShafts(scene, town.openings, { dust: FULL });
@@ -1341,7 +1395,7 @@ function loadWorld() {
       cover = buildCoverProps(scene, solids, { K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2) });
       roomFurniture.push(...cover.boxes);
       for (const t of coverPropTextures()) renderer.initTexture(t);
-      for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); }
+      for (const c of scene.children.slice(before)) { toonify(c); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && ms.push(o)); ms.forEach(outlineShell); if (!VLOW) paperWash(c, ART.wash.props); }
     }
     // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
     // rocks, stumps and fallen log are solid (and kept clear of, like the furniture).
@@ -1349,6 +1403,7 @@ function loadWorld() {
     try {
       roomForest = await buildRoomForest({ scene, solids, loader, K: ROOM.scale, floorAt: (x, z) => solids.ground(x, z, 2), quality: GFX, scenery });
       roomFurniture.push(...roomForest.boxes);
+      if (!VLOW) paperWash(roomForest.root, ART.wash.forest); // (its own greens kept; the wash and paper over them: world/artStyle.js)
       // (the TV unit's boards break with the forest's pieces, and online the server keeps their health with them)
       roomForest.breakables.push(...buildTvPlanks({ scene, solids, K: ROOM.scale, wood: tvUnitWood(scene) }).items);
       // (and the town's walls, barriers and buildings: world/townBreak.js)
@@ -1443,6 +1498,7 @@ function loadGame() {
   // The running jump: a jump on the sprint, take-off to landing (tools/convert.mjs jump).
   loader.loadAsync('/models/jump.glb').then((g) => g.animations).catch(() => []),
   // Catching a ledge: hanging and pushing up with a foot (tools/convert.mjs hang).
+  loader.loadAsync('/models/hang.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/zip.glb').then((g) => g.animations).catch(() => []),
   loader.loadAsync('/models/stairs.glb').then((g) => g.animations).catch(() => []),
   // Taking cover and moving, looking and shooting from behind it (tools/convert.mjs cover; player/coverAnim.js).
@@ -1454,12 +1510,12 @@ function loadGame() {
   ];
   let settled = 0;
   for (const q of parts) q.then(() => {}, () => {}).finally(() => { heroProgress = Math.max(heroProgress, 0.9 * ++settled / parts.length); });
-  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, zipClips, stairClips, coverClips, slimeAnims, moveClips]) => {
+  return (gameP = Promise.all(parts).then(async ([gltf, gun, grenadeModel, scope, scope4x, bandage, pistol, proneClips, body, rifle2, skyClips, unarmedClips, rollClips, jumpClips, hangClips, zipClips, stairClips, coverClips, slimeAnims, moveClips]) => {
   joinVertices(body.scene);
   gltf.animations.push(...prepareProneClips(proneClips));
   // The 60 fps rifle clips (public/models/rifle2.glb): smoother versions of the soldier's own, which they
   // replace by name, and the shouldered strafes for walking sideways while aiming.
-  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...zipClips, ...stairClips, ...coverClips);
+  gltf.animations.push(...skyClips, ...unarmedClips, ...rollClips, ...jumpClips, ...hangClips, ...zipClips, ...stairClips, ...coverClips);
   // (the cover clips made looking one way along the wall: their mirror images, for the other side)
   for (const c of coverClips) if (MIRRORED.includes(c.name)) gltf.animations.push(mirrorClip(c));
   const mirrored = moveClips.filter((c) => /_left$/.test(c.name) && !moveClips.some((q) => q.name === c.name.replace(/_left$/, '_right'))).map((c) => mirrorClip(c, c.name.replace(/_left$/, '_right')));
@@ -1468,6 +1524,8 @@ function loadGame() {
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
   }
   // Loops made to end where they start (no hitch each lap: player/gaitFit.js).
+  // (falling to the left, shot from the left: the fall to the right's mirror image)
+  { const dr = gltf.animations.find((a) => a.name === 'death_from_right'); if (dr && !gltf.animations.some((a) => a.name === 'death_from_left')) gltf.animations.push(mirrorClip(dr, 'death_from_left')); }
   window.__loopsFixed = fixLoops(gltf.animations, THREE);
   // The other bodies (the CPU soldiers, other players online): copies of a character taken before the player's
   // gear goes on (one kept aside per character, each copy with its own materials). The player's is here
@@ -1570,6 +1628,7 @@ function loadGame() {
     const at = hero.root.position;
     if (what === 'grab' || what === 'down') { play('clamp', { volume: 0.8, pos: at, camera }); play('winch', { volume: 0.7, rate: what === 'down' ? 0.85 : 1, pos: at, camera, wet: 0.2 }); }
     else if (what === 'top') play('clamp', { volume: 0.6, rate: 0.9, pos: at, camera });
+    else if (what === 'let') play('clamp', { volume: 0.45, rate: 1.25, pos: at, camera }); // (the hands off the clamp, riding: ASC_OUT)
   };
   // A roll meeting the ground (the hands, the shoulder, the feet: player/roll.js rollContacts; k: how hard): a
   // puff of dust there, the thump and the gear rattling (a breath pushed out on the hardest), the camera dips.
@@ -1758,7 +1817,7 @@ function setMode(m) {
   queueMicrotask(markPlaying);
   if (!hero) return;
   if (m === 'play' && worldProgress < 1) { loadWorld().then(() => { if (mode !== 'play') setMode('play'); }); return; } // (the map first)
-  if (m === 'play' && mode !== 'play') { soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
+  if (m === 'play' && mode !== 'play') { matchSecs = 0; soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
   if (m !== 'play') { showScores(false); controlsCard(false); clearMark(); }
   mode = m;
   hero.pose(m === 'play' ? null : showcase ? 'show' : null);
@@ -1910,9 +1969,33 @@ const look = (dx, dy, k) => {
     freePitch = THREE.MathUtils.clamp(freePitch + dy * k, -0.6 - pitch, 1.2 - pitch);
     return;
   }
+  // (Settings › Aim assist: slower over a target, and a turn bent a little towards it: player/aimAssist.js)
+  const A = assistHit ? assistTurn(assistLevel(), assistHit, -dx * k) : null;
+  if (A) k *= A.scale;
   yaw -= dx * k;
+  if (A) yaw += A.bend;
   pitch = THREE.MathUtils.clamp(pitch + dy * k, -0.6, 0.9);
 };
+// Aim assist: off / low / high; until chosen, low on a touch screen and off with a mouse.
+let assistHit = null;
+const assistLevel = () => settings.aimAssist ?? (isTouch ? 'low' : 'off');
+const _asDir = new THREE.Vector3(), _asTargets = [], _asPool = [];
+function updateAimAssist() {
+  assistHit = null;
+  const L = assistLevel();
+  if (L === 'off' || !ctl || ctl.dead || freeLook || mode !== 'play' || !(ctl.input.aim || ctl.input.fire)) return;
+  _asTargets.length = 0;
+  const add = (p, h) => { const t = _asPool[_asTargets.length] ??= new THREE.Vector3(); t.set(p.x, p.y + h, p.z); _asTargets.push(t); };
+  for (const e of enemies) if (!e.dead && e.c.root.visible && hurtsMate(e) && !isMate(e)) add(e.c.root.position, e.ctl.prone ? 0.3 : e.ctl.crouched ? 0.8 : 1.2);
+  for (const r of remotes.values()) if (r.alive && r.c?.root) add(r.c.root.position, (r.state?.k ?? 0) === 2 ? 0.3 : (r.state?.k ?? 0) === 1 ? 0.8 : 1.2);
+  if (!_asTargets.length) return;
+  camera.getWorldDirection(_asDir);
+  assistHit = assistTarget(L, { position: camera.position, dir: _asDir }, _asTargets, (t) => {
+    const d = camera.position.distanceTo(t);
+    return solids.ray(camera.position, _rayTo.copy(t).sub(camera.position).normalize(), d, 'shot') >= d - 0.4;
+  });
+}
+const _rayTo = new THREE.Vector3();
 function setFreeLook(on) {
   if (freeLook === on) return;
   freeLook = on;
@@ -1967,7 +2050,8 @@ function slotKey(i) {
 // The gun turned in the hand to show it off (not while firing, aiming, reloading or busy).
 function inspectGun() {
   if (!gunAnim || !ctl || ctl.dead || mode !== 'play' || busyHands() || ctl.input.fire || ads > 0.3 || !hero.armed || hero.holstered || hero.rifleGone) return false;
-  return gunAnim.inspect();
+  // (rounds missing from it: the magazine checked; full, or a gun without one: shown off)
+  return (vitals && vitals.mag < vitals.magSize && gunAnim.magCheck()) || gunAnim.inspect();
 }
 // A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
 const gunCard = document.getElementById('gunCard');
@@ -2005,6 +2089,9 @@ function keyAction(act) {
   if (act === 'heal') toggleHeal();
   if (act === 'nadeSwitch') nadeSwitch(); // frag <-> Red Smoke
   if (act === 'roll') ctl.input.dodge = 'roll'; // roll the way you're moving
+  if (act === 'dash') ctl.input.dash = true; // a burst the way you're moving
+  // Sprint tapped twice quickly: the dash.
+  if (act === 'sprint') { const now = performance.now() / 1000; if (now - (tapAt.sprint ?? -9) < TAP_ROLL) { ctl.input.dash = true; tapAt.sprint = -9; } else tapAt.sprint = now; }
   if (act === 'sight') swapSight();
   if (act === 'shoulder') switchShoulder();
   if (act === 'freeLook') setFreeLook(true); // hold to look around
@@ -2139,7 +2226,7 @@ function controlsCard(on, secs = 0) {
   const one = (id) => `<kbd>${keyLabel(id)}</kbd>`;
   const items = [
     [`${one('forward')}${one('left')}${one('back')}${one('right')}`, 'Move'], [one('sprint'), 'Sprint (hold)'], [one('walk'), 'Walk (hold)'], [one('jump'), 'Jump / fly'],
-    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'], [one('cover'), 'Cover'], [one('melee'), 'Melee (twice: finisher)'],
+    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'], [k('dash'), 'Dash (or double-tap Sprint)'], [one('cover'), 'Cover'], [one('melee'), 'Melee (twice: finisher)'],
     ['<kbd>LMB</kbd>', 'Fire'], ['<kbd>RMB</kbd>', 'Aim'], [one('reload'), 'Reload'],
     [`${one('slot1')}${one('slot2')}<kbd>Wheel</kbd>`, 'Guns'], [one('grenade'), 'Grenade (hold)'], [one('quickNade'), 'Quick grenade'],
     [one('pickup'), 'Pick up'], [one('heal'), 'Med inject'], [`${one('peekL')}${one('peekR')}`, 'Peek'],
@@ -2273,8 +2360,8 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     // A tap: roll the way the stick points (or straight ahead). Lying down: flick the finger left or right on it to
     // roll that way (a tap does nothing: no rolling forward or back lying down).
     else if (act === 'dodge') {
-      if (ctl.prone) flick = { x: t.clientX, done: false };
-      else ctl.input.dodge = 'roll';
+      // Standing: a tap rolls (as the finger lifts); flicked, a dash that way (with the stick: the stick's way).
+      flick = { x: t.clientX, y: t.clientY, done: false, stand: !ctl.prone };
     }
     // Grenade: press and hold: the pin comes out and, after a moment, the red arc shows. Drag the
     // same finger to aim, let go to throw; let go on the X (or after only a short tap) to put it away.
@@ -2304,6 +2391,10 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       // Lying down, held on Roll and flicked: left or right.
       if (act === 'dodge' && flick && !flick.done && ctl.prone && Math.abs(t.clientX - flick.x) > ROLL_FLICK.dist) {
         flick.done = true; ctl.input.dodge = Math.sign(t.clientX - flick.x); buzz(18);
+      }
+      if (act === 'dodge' && flick && !flick.done && flick.stand && Math.hypot(t.clientX - flick.x, t.clientY - flick.y) > ROLL_FLICK.dist) {
+        const dx = t.clientX - flick.x, dy = t.clientY - flick.y, d = Math.hypot(dx, dy);
+        flick.done = true; ctl.input.dash = { x: dx / d, y: -dy / d }; buzz(22);
       }
       // Jump and Roll merged: flicked, a roll that way (lying down, left or right only).
       if (act === 'jump' && jr && !jr.done) {
@@ -2339,7 +2430,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     if (act === 'fireL') scopeFireUp(btn);
     if (act === 'jump') { jumpTouch = false; if (jr && !jr.done && e.type !== 'touchcancel') ctl.input.jump = true; jr = null; } // (a tap: a jump)
     if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
-    if (act === 'dodge') flick = null;
+    if (act === 'dodge') { if (flick?.stand && !flick.done && e.type !== 'touchcancel') ctl.input.dodge = 'roll'; flick = null; } // (a tap: the roll)
     if (act === 'peek') { if (pk && !pk.done && e.type !== 'touchcancel') peek = 0; pk = null; } // (a tap: upright again)
     if ((act === 'aim' || act === 'sight') && pickRelease(act, btn, e.type === 'touchcancel')) return;
     if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
@@ -2950,7 +3041,7 @@ function meleeLand(M) {
     const low = w.ctl ? (w.ctl.prone ? 2 : w.ctl.crouched ? 1 : 0) : w.state?.k ?? 0;
     landed = d <= MELEE.reach + 0.35 && Math.abs(pos.y - p.y) < 1.4 && meleeClear(_mlA, chestOf(pos, low, _mlB));
   }
-  if (online) online.send({ t: 'melee', kind: M.kind, fin: M.fin, hit: landed && !w.ctl ? w.id : null });
+  if (online) online.send({ t: 'melee', kind: M.kind, fin: M.fin, hit: landed && !w.ctl ? w.id : null, vt: Math.round(online.viewTime()) });
   if (landed) return meleeStrikeBody(M, w);
   meleeCombo = 0;
   // Into something: the wall, a crate, the glass ahead (within reach).
@@ -3128,6 +3219,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   const lost = vitals.damage(amount, { pierce, head });
   if (lost <= 0 && vitals.alive) return;
   hud.damaged(before);
+  play('hurt', { volume: Math.min(1, 0.45 + lost / 40), rate: rand(0.94, 1.06), wet: 0, echo: 0 }); // (the hit in your own body)
   let ang = null;
   if (from) {
     _hitV.subVectors(from, hero.root.position).setY(0);
@@ -3136,15 +3228,14 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
       const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
       ang = Math.atan2(_hitV.x * -fz + _hitV.z * fx, _hitV.x * fx + _hitV.z * fz);
       hud.hitFrom(ang);
-      sense.damage(from);
+      sense.damage(from, lost);
       ctl.threatAt(from); // (shot at: the cover that shields from there, controller COVER_AUTO)
     }
   }
   if (!vitals.alive) {
     buzz([60, 40, 160]);
     // Fall the way the blast pushes you.
-    const behind = ang !== null && Math.abs(ang) > Math.PI / 2;
-    ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front', from, why === 'grenade' ? 2 : 1);
+    ctl.die(deathClip(ctl, from, head), from, why === 'grenade' ? 2 : 1); // (the fall away from it: controller deathClip)
     resetInput();
     document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
     if (teamOn()) setTimeout(() => { if (ctl.dead && mode === 'play' && !teamOver) spectate(1); }, 1600); // (a team match: no coming back; watch a teammate)
@@ -3256,7 +3347,7 @@ function setEnemyCount(n) {
 }
 // Where the soldiers can walk (ai/navgrid.js): worked out once the map is in place, a little each frame
 // (NAV_BUDGET ms) so nothing stalls; until it's ready they run straight at you, as before.
-let nav = null, navBuild = null;
+let nav = null, navBuild = null, navSeeds = null;
 const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
 // The baked shade at the foot of walls and props, and the props' contact shadows (fx/bakedAO.js): once, when the map's in.
 // (everything at the top of the scene but the guns and the effects' pools, and nothing with a body in it)
@@ -3281,8 +3372,24 @@ function startNav() {
   nav = new NavGrid({ x0, z0, nx: Math.ceil((b.max.x - x0 + 1) / cell), nz: Math.ceil((b.max.z - z0 + 1) / cell), cell });
   // (Spread from where you and the soldiers start: everywhere a soldier can walk to from there.)
   const seeds = [SPAWN, ...ENEMY_HOMES].map(({ x, z }) => [x, z, solids.groundAt(x, z, 50)]);
-  navBuild = nav.build(solidsSampler(solids), { seeds, chunk: 10 });
   for (const e of enemyPool) e.o.nav = nav;
+  navSeeds = seeds; // (for the tests: __game.navSeeds)
+  // Off the main thread (ai/navWorker.js); the old way, a little each frame, if the worker can't be made or fails.
+  const slow = () => { if (!nav.ready && !navBuild) navBuild = nav.build(solidsSampler(solids), { seeds, chunk: 10 }); };
+  try {
+    const live = liveIds(solids), n = live.length, pos = new Float32Array(n * 9), see = new Uint8Array(n), furn = new Uint8Array(n);
+    for (let k = 0; k < n; k++) { const id = live[k]; for (let j = 0; j < 9; j++) pos[k * 9 + j] = solids.pos[id * 9 + j]; see[k] = solids.see[id] >= 2 ? 2 : solids.see[id]; furn[k] = solids.furn[id]; }
+    const w = new Worker(new URL('./ai/navWorker.js', import.meta.url), { type: 'module' }), mine = nav;
+    w.onmessage = ({ data }) => {
+      w.terminate();
+      if (nav !== mine) return; // (a newer map since)
+      if (!data.ok) { console.warn('nav worker', data.error); slow(); return; }
+      mine.h.set(data.h); mine.state.set(data.state); mine.near.set(data.near); mine.region.set(data.region);
+      mine.ready = true; loadMarks.nav = performance.now() / 1000; loadMarks.navWorkerMs = Math.round(data.ms);
+    };
+    w.onerror = (e) => { e.preventDefault?.(); w.terminate(); console.warn('nav worker', e.message); slow(); };
+    w.postMessage({ pos, see, furn, grid: { x0, z0, nx: nav.nx, nz: nav.nz, cell }, seeds }, [pos.buffer, see.buffer, furn.buffer]);
+  } catch (e) { console.warn('nav worker', e); slow(); }
   warmSoon();
 }
 // Everything that only shows during a match (the plane, the soldiers hidden in it, a gun dropped for one, the
@@ -3379,7 +3486,7 @@ function enemyShot(e, from, dir) {
     // (No dust where it hit you: the screen's hit marks say it; the point on your chest, on the side it came from.)
     at = _eHit.copy(hero.root.position).add(_eSide.set(rand(-0.12, 0.12), rand(1.1, 1.4), rand(-0.12, 0.12))).addScaledVector(_eDir, -0.2);
   }
-  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onMe ? 'me' : false });
+  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: nearCam(from), smoke: false, body: onMe ? 'me' : false });
   play('gun', { volume: 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
 }
 
@@ -3609,6 +3716,7 @@ function updateZone(dt, all) {
 // You're out, or the last one standing: where you finished, and the table.
 function endRoyale(all) {
   teamOver = true;
+  tel.matchEnd({ mode: 'royale' });
   document.body.classList.remove('outzone');
   const won = royale.place === 1;
   if (won) { earnStars(STARS.match); hero.pose('cheer'); slowMo = KILL_MOMENT.slow; }
@@ -3619,7 +3727,7 @@ function endRoyale(all) {
     if (!teamOver || mode !== 'play') return;
     resetInput();
     document.exitPointerLock?.();
-    showResults({ title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+    showResults({ highlight: replay.has ? (done) => watchHighlight(done) : null, title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
   }, won ? 1800 : 2200);
 }
 // The mode changed in Settings while playing.
@@ -3642,8 +3750,42 @@ function endTeamScreens() {
 }
 // A kill, for the feed and the table (a teammate killed doesn't count).
 // In a match on your own, only the kills you're in show (you as YOU, gold; the others red).
-const FEED_GUN = '<svg viewBox="0 0 26 11"><path d="M0 3h17l2-2h5v3h2v3h-7l-2 4h-4l1-4H5L3 8H0z"/></svg>';
-function killed(by, who, how) {
+// Each way of killing its own mark in the feed (simple silhouettes, drawn for this game), then a head-shot mark and,
+// for a long shot, how far it was. Your kills close together are called out: DOUBLE, TRIPLE, MULTI (FEED.streak s
+// apart at most), on the row and under ELIMINATED. Rows slide in (styles.css #killFeed), the newest on top.
+const FEED = { rows: 5, show: 5, streak: 4.5, far: 30 }; // rows kept; s on screen; s between kills of a streak; m: a long shot
+const FEED_ICON = {
+  tommy: '<svg viewBox="0 0 26 11"><path d="M0 3h17l2-2h5v3h2v3h-7l-2 4h-4l1-4H5L3 8H0z"/></svg>',
+  smg: '<svg viewBox="0 0 24 11"><path d="M0 3h15l1-2h5v3h3v2h-7l-1 2h-2v3h-3V8H5L3 6H0z"/></svg>',
+  pistol: '<svg viewBox="0 0 16 11"><path d="M0 1h15v4H8l-1 1 1 5H4L3 6H0z"/></svg>',
+  sniper: '<svg viewBox="0 0 34 11"><path d="M0 4h8l2-1h3V1h7v2h4v1h10v2H23l-2 1h-5l-2 4h-3l1-4H6L4 8H0z"/></svg>',
+  shotgun: '<svg viewBox="0 0 30 11"><path d="M0 4h7l2-1h21v2H18v2h7v1h-9l-3 3H9l2-3H6L4 8H0z"/></svg>',
+  slime: '<svg viewBox="0 0 24 11"><path d="M0 4h4V2h9v2h6l3-2h2v6h-2l-3-2h-6v3h-3l-1 2H6V8H4V6H0z"/></svg>',
+  grenade: '<svg viewBox="0 0 12 13"><path d="M5 0h3v2h1l2 2-1 1a5 5 0 1 1-8 2 5 5 0 0 1 4-4V2h-1z"/></svg>',
+  melee: '<svg viewBox="0 0 13 12"><path d="M2 3a2 2 0 0 1 4-1 2 2 0 0 1 4 0 2 2 0 0 1 3 2v3a5 5 0 0 1-5 5H5a4 4 0 0 1-4-4V5a1 1 0 0 1 1-2z"/></svg>',
+  zone: '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/></svg>',
+};
+const FEED_HEAD = '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 0v4M6 8v4M0 6h4M8 6h4" stroke="currentColor" stroke-width="1.6"/></svg>';
+const STREAK = ['', '', 'DOUBLE KILL', 'TRIPLE KILL'];
+let streakN = 0, streakAt = -1e9;
+// The highlight replay (fx/replay.js): every soldier's last seconds kept; your best kill cut out and kept, to watch
+// from the results (Watch highlight).
+const replay = new Replay(() => (hero ? [hero, ...enemies.map((e) => e.c)] : []));
+function watchHighlight(after) {
+  if (!replay.has || replay.playing) return false;
+  hero?.hideBody?.(false);
+  document.body.classList.add('replaying');
+  replayEl.querySelector('.rp-label').textContent = replay.best.label;
+  return replay.play(camera, () => { document.body.classList.remove('replaying'); after?.(); });
+}
+const replayEl = document.createElement('div');
+replayEl.id = 'replayBar';
+replayEl.innerHTML = '<b>REPLAY</b><span class="rp-label"></span><button type="button">Skip ▸▸</button>';
+replayEl.querySelector('button').addEventListener('click', () => replay.stop());
+document.body.append(replayEl);
+function streakName(n) { return n < 2 ? '' : STREAK[n] ?? `MULTI KILL ×${n}`; }
+// how: the gun ('tommy', 'sniper', ...), 'grenade', 'melee' or 'zone'. o: { head, dist } (m), when known.
+function killed(by, who, how, o = {}) {
   const team = teamOn();
   if (!by || !who || (!team && by !== meCb && who !== meCb)) return;
   if (team && by !== who && by.team !== who.team) teamKills.set(by, (teamKills.get(by) ?? 0) + 1);
@@ -3652,24 +3794,36 @@ function killed(by, who, how) {
   const name = (c) => (c === meCb ? 'YOU' : c.name);
   const col = (c) => (c === ZONE_CB ? '#6fc3ff' : team && TEAMS[c.team] ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : team ? '#e4e4e4' : '#ff6b5a');
   a.textContent = name(by); a.style.color = col(by);
-  if (how === 'grenade') m.textContent = '✸'; else if (how === 'melee') m.textContent = '✊'; else m.innerHTML = FEED_GUN;
-  m.className = 'how';
+  m.innerHTML = FEED_ICON[how] ?? FEED_ICON.tommy;
+  m.className = 'how ' + (FEED_ICON[how] ? how : 'tommy');
+  if (o.head) { const h = document.createElement('i'); h.className = 'hs'; h.innerHTML = FEED_HEAD; h.title = 'head shot'; m.append(h); }
+  if (o.dist >= FEED.far) { const d = document.createElement('small'); d.textContent = Math.round(o.dist) + 'm'; m.append(d); }
   b.textContent = name(who); b.style.color = col(who);
-  row.append(a, m, b);
-  if (by === meCb && who !== meCb) { row.classList.add('mine'); eliminated(who.name); }
+  if (by === ZONE_CB) row.append(m, b); else row.append(a, m, b);
+  if (by === meCb && who !== meCb) {
+    row.classList.add('mine');
+    const now = performance.now() / 1000;
+    streakN = now - streakAt <= FEED.streak ? streakN + 1 : 1; streakAt = now;
+    const sn = streakName(streakN);
+    if (sn) { const t = document.createElement('em'); t.textContent = '×' + streakN; row.append(t); }
+    if (!online) replay.kill({ victim: who.bot?.c, killer: hero, streak: streakN, head: o.head, dist: o.dist, label: [sn, o.head ? 'HEAD SHOT' : '', o.dist >= FEED.far ? Math.round(o.dist) + ' m' : '', String(who.name ?? '').toUpperCase()].filter(Boolean).join(' · ') });
+    eliminated(who.name, sn, o.head);
+  }
+  if (who === meCb) row.classList.add('me');
   feedEl.prepend(row);
-  while (feedEl.children.length > 4) feedEl.lastChild.remove();
-  setTimeout(() => row.classList.add('gone'), 5000);
-  setTimeout(() => row.remove(), 5600);
+  while (feedEl.children.length > FEED.rows) feedEl.lastChild.remove();
+  setTimeout(() => row.classList.add('gone'), FEED.show * 1000);
+  setTimeout(() => row.remove(), FEED.show * 1000 + 600);
 }
 // Your kill: ELIMINATED and their name under the crosshair for a moment.
 const elimEl = document.createElement('div');
 elimEl.id = 'elimBanner';
 document.body.appendChild(elimEl);
 let elimT = 0;
-function eliminated(name) {
-  elimEl.innerHTML = 'ELIMINATED <span></span>';
+function eliminated(name, streak = '', head = false) {
+  elimEl.innerHTML = 'ELIMINATED <span></span>' + (streak || head ? '<small></small>' : '');
   elimEl.querySelector('span').textContent = String(name ?? '').toUpperCase();
+  if (streak || head) elimEl.querySelector('small').textContent = [streak, head ? 'HEAD SHOT' : ''].filter(Boolean).join(' · ');
   elimEl.classList.remove('show'); void elimEl.offsetWidth; elimEl.classList.add('show');
   clearTimeout(elimT); elimT = setTimeout(() => elimEl.classList.remove('show'), 1600);
 }
@@ -3703,16 +3857,17 @@ function spectateCamera(dt) {
 // Each side's squad plan (ai/tactics.js), a few times a second: the enemy it goes for, each soldier's part, the
 // stance. sides: [[its CPU soldiers, its foes, everyone on it], ...].
 const squadState = new Map(); // side name -> planSquad's state
-let squadT = 0;
+// (Each squad on its own clock, started at a random point of it, so the plans are spread over the frames rather than
+// all made in one: a battle royale has 19 squads. foes may be a function, called only when that squad plans.)
 function planSquads(dt, sides) {
-  squadT -= dt;
-  if (squadT > 0) return;
-  squadT = TACTICS.every;
   for (const [name, squad, foes, mates, urgent = false] of sides) {
-    if (!squadState.has(name)) squadState.set(name, {});
+    if (!squadState.has(name)) squadState.set(name, { t: Math.random() * TACTICS.every });
     const st = squadState.get(name);
+    if ((st.t -= dt) > 0) continue;
+    st.t += TACTICS.every;
+    if (st.t < 0) st.t = Math.random() * TACTICS.every; // (back after a pause: spread out again)
     st.urgent = urgent;
-    planSquad(squad, foes, mates, solids, st, TACTICS.every);
+    planSquad(squad, typeof foes === 'function' ? foes() : foes, mates, solids, st, TACTICS.every);
   }
 }
 // (a battle royale: whoever's nearest of the others is all a soldier weighs, n of them, alive)
@@ -3726,7 +3881,7 @@ function updateTeams(dt) {
   const all = [meCb, ...enemies.map((e) => e.cb)];
   if (play && br) {
     // Each one a squad of its own, weighing the few nearest (and the zone: ai/enemy.js).
-    planSquads(dt, enemies.filter((e) => !e.dead).map((e) => [e.team, [e], nearestFoes(e.cb, all, 4), [e.cb]]));
+    planSquads(dt, enemies.filter((e) => !e.dead).map((e) => [e.team, [e], () => nearestFoes(e.cb, all, 4), [e.cb]]));
   } else if (play) {
     const blue = enemies.filter((e) => e.team === 'blue'), red = enemies.filter((e) => e.team === 'red');
     const blueAll = all.filter((c) => c.team === 'blue'), redAll = all.filter((c) => c.team === 'red');
@@ -3770,6 +3925,7 @@ function updateTeams(dt) {
 // The match is decided (winner: 'blue' | 'red' | 'draw'): the round score and everyone's kills over the match.
 function endTeamMatch(winner, all) {
   teamOver = true;
+  tel.matchEnd({ mode: settings.mode });
   if (winner === 'blue') { earnStars(STARS.match); hero.pose('cheer'); }
   roundBreak = false;
   const rows = all.map((c) => ({ name: c.name, kills: teamKills.get(c) ?? 0, me: !!c.me, team: c.team, out: false }))
@@ -3782,7 +3938,7 @@ function endTeamMatch(winner, all) {
     document.exitPointerLock?.();
     teamHudEl.classList.add('hidden');
     specEl.classList.add('hidden');
-    showResults({ title, note, rows, teams: TEAMS, portrait: portraitUrl, reward: rewardCard(winner === 'blue'), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+    showResults({ highlight: replay.has ? (done) => watchHighlight(done) : null, title, note, rows, teams: TEAMS, portrait: portraitUrl, reward: rewardCard(winner === 'blue'), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
   }, 1800);
 }
 // A CPU soldier's shot at another (a team match): rolled for a hit as at you; a hit takes 9-13 hp off it.
@@ -3812,7 +3968,7 @@ function botShot(e, from, dir) {
     at = foe.chest(_eHit);
     if (foe.damage(rand(9, 13), from.clone(), e.cb)) killed(e.cb, foe.cb, 'tommy');
   }
-  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onIt });
+  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: nearCam(e.c.root.position), smoke: false, body: onIt });
   play('gun', { volume: 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
 }
 
@@ -3933,6 +4089,14 @@ let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 const vaulting = () => ctl?.move?.kind === 'vault' && !!ctl.move.style;
 let vaultWas = null;
 const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05, in: 3, out: 2, side: 0.12 };
+// How the camera feels (one place to tune it):
+//  shake: amp radians at full shake, freq Hz, roll (share of it as a roll, for big shakes only);
+//  sprintKick: degrees the view widens for a moment as a sprint starts (on top of SPRINT_CAM.fov), and how fast it
+//    springs back (a burst of speed, then it settles into the sprint's wider view);
+//  motion: Settings › Motion › Reduced scales shake, FOV kicks and the speed blur by this (and turns the blur off).
+const CAM_FEEL = { shake: { amp: 0.06, freq: 22, roll: 0.35 }, sprintKick: { fov: 3.5, back: 5 }, motion: { reduced: 0.35 } };
+const motionK = () => (settings.motion === 'reduced' ? CAM_FEEL.motion.reduced : 1);
+let sprintKick = 0, sprintWas = 0;
 // Running, the camera trails the body a little (its pace x `lag` s, at most `max` m; eased at `ease` /s), so
 // it pulls ahead on a start and the camera catches up on a stop.
 const RUN_CAM = { lag: 0.035, max: 0.22, ease: 4 };
@@ -3964,6 +4128,7 @@ function wallSlideFx(dt) {
   }
   camShake(WALL_FX.shake * k);
 }
+let hangCam = 0; // 0..1: hanging from a ledge and climbing up: the camera straight behind, further back (HANG_CAM)
 // Each footfall on the run and the sprint: the camera dips a touch with the weight coming down (STEP_KICK; off
 // with the Camera shake setting).
 const STEP_KICK = { run: 0.35, sprint: 1, dip: 0.035, decay: 14 };
@@ -4018,6 +4183,7 @@ function emptyHanded() {
   redSmoke.clear();
   footprints.clear();
   gunAnim?.clear();
+  replay.reset(); streakN = 0;
   blastMarks.clear(); // (the furniture as new for the next match)
   forestBreak?.reset(); // (and the forest: every tree standing again)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
@@ -4350,8 +4516,8 @@ function rayTarget(out, from, dir) {
 // A short X on the aim point when a shot hits someone (a bigger X for more hits at once). Cartoon
 // (HIT_STYLE.marker): bolder, yellow with a ring for a head shot, red and bigger for a kill.
 // heavy: the sniper's, bigger and slower to fade (a slow-motion feel), with a deeper tick.
-function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands === 'sniper' } = {}) {
-  hitSounds(pellets, head, kill, heavy);
+function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands === 'sniper', limb = false } = {}) {
+  hitSounds(pellets, head, kill, heavy, limb);
   if (!HIT_STYLE.marker) return; // (off: the hit shows on the target itself, fx/hits.js)
   hitMarkEl.classList.toggle('toon', !!HIT_STYLE.toonMarker);
   hitMarkEl.classList.toggle('heavy', heavy);
@@ -4368,15 +4534,21 @@ function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands =
   sightFlash(kill);
   buzz(kill ? 60 : heavy ? 40 : 15);
 }
-// What a hit sounds like (HIT_SOUND): the marker's tick, a body thud (louder for more pellets), a head shot's
-// ping, a kill's crunch and bass thump. Close to you, not in the room's reverb.
-const HIT_SOUND = { tick: 0.45, body: 0.7, head: 0.75, kill: 1 };
-function hitSounds(pellets, head, kill, heavy) {
+// What a hit sounds like (HIT_SOUND), by where it landed: the marker's tick, then the body's thud (louder for more
+// pellets), an arm or a leg's lighter, drier slap, or a head shot's ping; a kill adds its crunch and bass thump and,
+// just after, a two-note chime that says it's confirmed. Close to you, not in the room's reverb.
+HIT_STYLE.numbers = !!settings.damageNumbers; // (Settings › Damage numbers)
+const HIT_SOUND = { tick: 0.45, body: 0.7, limb: 0.6, head: 0.75, kill: 1, confirm: 0.5, confirmAfter: 0.09 };
+function hitSounds(pellets, head, kill, heavy, limb = false) {
   const dry = { wet: 0, echo: 0 };
   play('mark', { ...dry, volume: HIT_SOUND.tick * (heavy ? 1.4 : 1), rate: heavy ? 0.7 : 1 });
-  play('hitBody', { ...dry, volume: HIT_SOUND.body * Math.min(1.4, 0.8 + pellets * 0.1), rate: rand(0.92, 1.08) * (heavy ? 0.85 : 1) });
+  if (limb && !head) play('hitLimb', { ...dry, volume: HIT_SOUND.limb * Math.min(1.3, 0.85 + pellets * 0.08), rate: rand(0.94, 1.08) });
+  else play('hitBody', { ...dry, volume: HIT_SOUND.body * Math.min(1.4, 0.8 + pellets * 0.1), rate: rand(0.92, 1.08) * (heavy ? 0.85 : 1) });
   if (head) play('hitHead', { ...dry, volume: HIT_SOUND.head, rate: rand(0.98, 1.03) });
-  if (kill) play('killHit', { ...dry, volume: HIT_SOUND.kill, rate: rand(0.95, 1.02) });
+  if (kill) {
+    play('killHit', { ...dry, volume: HIT_SOUND.kill, rate: rand(0.95, 1.02) });
+    play('killConfirm', { ...dry, volume: HIT_SOUND.confirm, delay: HIT_SOUND.confirmAfter, rate: head ? 1.06 : 1 });
+  }
 }
 
 // The crosshair (or the sight's reticle) flashes white on a hit, red on a kill, alongside the hit marker.
@@ -4398,7 +4570,8 @@ function crossTick(dt) {
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
   const r = Math.tan(aimSpread(inp, moving) + sKick.v * 0.004) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * innerHeight / 2;
   crossR += (THREE.MathUtils.clamp(r, CROSS.min, CROSS.max) - crossR) * (1 - Math.exp(-CROSS.ease * dt));
-  crossEl.style.setProperty('--cr', `${(crossR * 2).toFixed(1)}px`);
+  const cr = (crossR * 2).toFixed(1);
+  if (cr !== crossEl._cr) { crossEl._cr = cr; crossEl.style.setProperty('--cr', cr + 'px'); } // (only when it changes: a style write each frame costs)
 }
 function reticleTick(dt, S) {
   crossTick(dt);
@@ -4593,14 +4766,17 @@ function placeCamera() {
     camera.rotateZ(-hero.peek * PEEK_CAM.tilt * ads); // peeking tilts the view too
   }
   hero.hideBody(touching);
-  camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads)
+  camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads) * motionK()
     - (aimSettle < AIM_CAM.settleT ? AIM_CAM.settle * Math.sin(Math.PI * aimSettle / AIM_CAM.settleT) : 0);
   camera.near = ads > 0.01 && !S.third ? 0.02 : 0.1;
   camera.updateProjectionMatrix();
   if (effects.shake > 0.01 && settings.shake !== false) { // (Settings: Camera shake)
-    const k = effects.shake * 0.06;
-    camera.rotation.x += (Math.random() - 0.5) * k;
-    camera.rotation.y += (Math.random() - 0.5) * k;
+    // Smooth shake (CAM_FEEL.shake): a few sines at odd ratios rather than a fresh random each frame (which
+    // buzzes); faster and with a little roll the bigger it is; scaled down by Settings › Motion: reduced.
+    const k = effects.shake * CAM_FEEL.shake.amp * motionK(), t = performance.now() / 1000, f = CAM_FEEL.shake.freq * (0.8 + 0.4 * Math.min(1, effects.shake));
+    camera.rotation.x += (Math.sin(t * f) * 0.6 + Math.sin(t * f * 2.31 + 1.7) * 0.4) * k * 0.5;
+    camera.rotation.y += (Math.sin(t * f * 1.13 + 0.6) * 0.6 + Math.sin(t * f * 2.77 + 2.9) * 0.4) * k * 0.5;
+    camera.rotation.z += Math.sin(t * f * 0.71 + 4.1) * k * CAM_FEEL.shake.roll * Math.min(1, effects.shake * 3);
   }
   camera.updateMatrixWorld();
 
@@ -4831,7 +5007,7 @@ function updatePlay(dt) {
   syncGun();
   showCoords();
   const inp = ctl.input;
-  if (hero.holstered || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground
+  if ((hero.holstered && !ctl.move?.ledge?.on) || hero.rifleGone) inp.aim = false; // nothing to aim with the rifle on the back or on the ground (hanging from a ledge, aiming brings it out: controller LEDGE)
   // Keyboard or joystick -> camera-relative move input.
   let mx = 0, my = 0;
   if (held(keys, 'forward')) my += 1;
@@ -4868,6 +5044,7 @@ function updatePlay(dt) {
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
   kick *= Math.exp(-14 * dt);
   fovPunch *= Math.exp(-12 * dt);
+  sprintKick *= Math.exp(-CAM_FEEL.sprintKick.back * dt);
   // Recoil recovery: once the trigger is released, the aim settles back down part of the way.
   if (!inp.fire && recoilDebt > 0) {
     const r = recoilDebt * (1 - Math.exp(-7 * dt));
@@ -4883,7 +5060,7 @@ function updatePlay(dt) {
   wasAim = inp.aim;
   const sightView = settings.aimView !== 'shoulder';
   const adsWanted = sightView && inp.aim && !freeLook && !ctl.sky && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
-  adsT = adsWanted ? Math.min(1, adsT + dt / 0.18) : Math.max(0, adsT - dt / 0.12);
+  { const [tin, tout] = gunNow().ads ?? ADS_TIME; adsT = adsWanted ? Math.min(1, adsT + dt / tin) : Math.max(0, adsT - dt / tout); } // (each gun's own: GUNS[].ads)
   ads = adsT * adsT * (3 - 2 * adsT);
   adsEye = SIGHTS[viewSight()].third ? 0 : ads;
   scopeFireTick(dt);
@@ -4912,6 +5089,8 @@ function updatePlay(dt) {
   }
   if (!vaulting()) { const on = (ctl.sliding || (ctl._gaitNow === 'sprint' && moving && !ctl.crouched)) && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.prone ? 1 : 0;
     sprintCam += (on - sprintCam) * (1 - Math.exp(-(on ? SPRINT_CAM.in : SPRINT_CAM.out) * dt));
+    if (on && !sprintWas) sprintKick = 1; // (the sprint's first push: CAM_FEEL.sprintKick)
+    sprintWas = on;
     const turn = dt > 0 ? THREE.MathUtils.euclideanModulo(yaw - lastYaw + Math.PI, Math.PI * 2) - Math.PI : 0; lastYaw = yaw;
     const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
     sprintLean += (leanWant - sprintLean) * (1 - Math.exp(-5 * dt)); } else lastYaw = yaw; // (vaulting: the sprint's view held)
@@ -4920,13 +5099,13 @@ function updatePlay(dt) {
   adsWas = adsT; aimSettle += dt;
   shotPush *= Math.exp(-AIM_CAM.shotBack * dt);
   const aimBlur = adsWanted && adsT < 1 ? AIM_CAM.blur * 4 * adsT * (1 - adsT) : 0;
-  speedBlur?.set(settings.shake !== false ? Math.max(sprintCam, aimBlur) : 0);
+  speedBlur?.set(settings.shake !== false && settings.motion !== 'reduced' ? Math.max(sprintCam, aimBlur) : 0);
   wallSlideFx(dt);
   slideDust(dt);
   { const f = !ctl.grounded && !ctl.move && !ctl.sky && !ctl.dead ? THREE.MathUtils.clamp((-ctl.vy - FALL_CAM.from) / (FALL_CAM.full - FALL_CAM.from), 0, 1) : 0;
     fallCam += (f - fallCam) * (1 - Math.exp(-(f > fallCam ? FALL_CAM.in : FALL_CAM.out) * dt));
     camHeight.big = settings.shake !== false; }
-  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + sprintCam * SPRINT_CAM.fov + fallCam * FALL_CAM.fov - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
+  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + (sprintCam * SPRINT_CAM.fov + sprintKick * (1 - sprintKick) * 4 * CAM_FEEL.sprintKick.fov + fallCam * FALL_CAM.fov) * motionK() - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
@@ -4936,7 +5115,8 @@ function updatePlay(dt) {
   skyCam += ((sp === 'plane' ? 7 : sp === 'fall' ? 3.4 - diveK * 0.9 : sp === 'roll' ? 2.2 : 0) - skyCam) * (1 - Math.exp(-(sp === 'plane' || !sp ? 20 : 3) * dt));
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back - AIM_CAM.in * ads * aimClose + shotPush; // lying down: a little further back, to see over the body
+  { const hk = (ctl.move?.kind === 'hang' && !(ctl.move.ledge?.on && ctl.input.aim)); hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back - AIM_CAM.in * ads * aimClose + shotPush; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -4960,7 +5140,7 @@ function updatePlay(dt) {
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += ((CAM.side + aim * (0.3 + AIM_CAM.side * aimClose) + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * (0.3 + AIM_CAM.side * aimClose) + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
@@ -5062,19 +5242,21 @@ let burstShots = 0;
 // The two guns. interval: seconds between shots; climb: how hard the aim kicks up; kick: how far the
 // gun jumps back in the hands; low: rounds left at which the count shows under the sight; damage per
 // hit (twice that to the head). The pistol is semi-automatic (a shot per pull of the trigger).
+// Aiming in and out, s (GUNS[].ads: [in, out]): light guns come up fast, the scoped rifle slowly.
+const ADS_TIME = [0.18, 0.12];
 const GUNS = {
   // .45 submachine gun: fast, heavy rounds, a deep thud.
-  tommy: { interval: GUN.tommy.interval, climb: 1.15, kick: 1.1, sound: 'gun', rate: 1, volume: 0.85, low: 12, damage: GUN.tommy.damage, shake: 0.009, punch: 0.8, buzz: 8 },
+  tommy: { interval: GUN.tommy.interval, ads: [0.2, 0.13], climb: 1.15, kick: 1.1, sound: 'gun', rate: 1, volume: 0.85, low: 12, damage: GUN.tommy.damage, shake: 0.009, punch: 0.8, buzz: 8 },
   // The pistol: a sharp crack, a hard kick in the hands, real rounds (no plasma), brass thrown out.
-  pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, shake: 0.012, punch: 1.3, buzz: 14 },
+  pistol: { interval: GUN.pistol.interval, ads: [0.13, 0.09], climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, shake: 0.012, punch: 1.3, buzz: 14 },
   // The SMG: full auto and quick, light rounds, a higher snappier report than the Thompson's, little climb.
-  smg: { interval: GUN.smg.interval, climb: 0.9, kick: 0.8, sound: 'gun', rate: 1.28, volume: 0.7, low: 8, damage: GUN.smg.damage, shake: 0.007, punch: 0.6, buzz: 6 },
+  smg: { interval: GUN.smg.interval, ads: [0.15, 0.1], climb: 0.9, kick: 0.8, sound: 'gun', rate: 1.28, volume: 0.7, low: 8, damage: GUN.smg.damage, shake: 0.007, punch: 0.6, buzz: 6 },
   // Bolt-action sniper rifle: one heavy round, a long white streak, the bolt worked between shots; dead accurate
   // through its 4x scope, wild from the hip.
-  sniper: { interval: GUN.sniper.interval, climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
+  sniper: { interval: GUN.sniper.interval, ads: [0.32, 0.18], climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
   // The pump shotgun: a 12 gauge, nine 00-buckshot pellets in a wide cone that only carries 26 m; a big flash and
   // smoke at the muzzle, the pump racked after each shot, five shells in its tube.
-  shotgun: { interval: GUN.shotgun.interval, climb: 3.2, kick: 2.2, sound: 'shotgun', rate: 1, volume: 1, low: 1, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.05, range: GUN.shotgun.range, shake: 0.03, punch: 3, buzz: 40 },
+  shotgun: { interval: GUN.shotgun.interval, ads: [0.22, 0.14], climb: 3.2, kick: 2.2, sound: 'shotgun', rate: 1, volume: 1, low: 1, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.05, range: GUN.shotgun.range, shake: 0.03, punch: 3, buzz: 40 },
 };
 const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', sniper: 'Sniper Rifle', shotgun: 'Pump Shotgun', smg: 'SMG' };
 // Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
@@ -5131,6 +5313,8 @@ function fire(inp) {
   }
   // Shooting blind from behind cover (player/cover.js, controller _coverMove): out over its top or round its edge,
   // wherever the crosshair is, and much wilder (COVER_BLIND).
+  // Hanging from a ledge, one-handed: wilder (controller LEDGE.spread).
+  if (ctl.move?.ledge?.on) spread = spread * LEDGE.spread.k + LEDGE.spread.add;
   if (ctl.cover?.blind) {
     shotFrom.copy(ctl.cover.shot);
     _aimDir.copy(aimAt).sub(shotFrom).normalize();
@@ -5138,12 +5322,13 @@ function fire(inp) {
   }
   {
     const n = G.pellets ?? 1;
-    let hits = 0, heads = 0, kills = 0;
+    let hits = 0, heads = 0, kills = 0, limbs = 0;
     for (let k = 0; k < n; k++) {
       const r = shootRound(G, spread + (G.cone ?? 0), k, n);
-      if (r) { hits++; if (r.head) heads++; if (r.kill) kills++; }
+      if (r) { hits++; if (r.head) heads++; if (r.kill) kills++; if (r.limb) limbs++; }
     }
-    if (hits) hitMark(hits, { head: heads > 0, kill: kills > 0, heavy: !!G.heavy });
+    if (hits) hitMark(hits, { head: heads > 0, kill: kills > 0, heavy: !!G.heavy, limb: limbs === hits });
+    tel.shot(gunInHands ?? 'tommy', heads ? 2 : hits ? 1 : 0, kills > 0); // (one trigger pull, whatever the pellets did; online the server's confirm adds the hit)
   }
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
@@ -5216,10 +5401,10 @@ function shootRound(G, spread, k, n) {
     const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
     if (who.ctl) who.ctl._shotK = KILL_MOMENT.push[gunInHands ?? 'tommy'] ?? 1; // (a kill throws the body along the shot: harder from the heavy guns)
     const kill = who.damage(amount, shotFrom.clone(), meCb, head ? 'head' : hit.clone()); // (where it hit: that part flinches)
-    if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
+    if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy', { head, dist: t });
     const at = hit.clone(), dir = shotDir.clone();
     onLand = () => { hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera }); if (kill) killMoment(head); };
-    out = { head, kill };
+    out = { head, kill, limb: !!eh.limb };
   }
   const first = k === 0;
   gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma && !pellet && !G.heavy && first, smoke: first, pellet, plasma: !!G.plasma, body: !!eh, onLand, own: true, gun: gunInHands ?? 'tommy' });
@@ -5227,11 +5412,13 @@ function shootRound(G, spread, k, n) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
     // (into a tree, a stump, the log or a rock: which one, for the server to hurt it: netMessage 'tree')
     const tree = !eh && hit && t === rayT && mode === 'play' ? forestBreak?.itemOf(rayId) ?? -1 : -1;
-    online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head, ...(tree >= 0 ? { tree } : {}) });
+    if (eh) shotZone.set(hitEnemy.id, eh.head ? 'head' : eh.limb ? 'limb' : 'body');
+    online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head, vt: Math.round(online.viewTime()), ...(tree >= 0 ? { tree } : {}) });
   }
   return out;
 }
 const v3 = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
+const shotZone = new Map(); // online: where your last shot at each player met them (its hit sound, when the server confirms it)
 
 // ---- online play (net/: a room on the multiplayer server, server/) ------------------------------------------
 // ?room=CODE in the address joins that room once the game has loaded; Play online makes a new one. Both wait in the
@@ -5366,7 +5553,7 @@ function endMatch({ title, note = '', rows }) {
   document.getElementById('panel').classList.add('hidden');
   const won = !!rows[0]?.me && rows[0].kills > 0 && !(rows[1]?.kills === rows[0].kills);
   if (won) earnStars(STARS.match);
-  showResults({ title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: goHome });
+  showResults({ highlight: replay.has ? (done) => watchHighlight(done) : null, title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: goHome });
 }
 const winnerNote = (rows) => (rows[0]?.kills > 0 ? `${rows[0].name} wins with ${rows[0].kills} kill${rows[0].kills > 1 ? 's' : ''}` : 'Nobody scored a kill');
 // Leave (Settings, in a match): the table as it stands, then Home.
@@ -5426,7 +5613,8 @@ function netMessage(m) {
     case 'leave': { const r = remotes.get(m.id); if (r) { r.dispose(scene); remotes.delete(m.id); } break; }
     case 'hit':
       if (m.by === me && m.target !== me) {
-        hitMark(1, { head: !!m.head, kill: m.hp === 0 });
+        if (m.why !== 'melee' && m.why !== 'grenade') tel.hit(gunInHands ?? 'tommy', !!m.head, m.hp === 0);
+        hitMark(1, { head: !!m.head, kill: m.hp === 0, limb: !m.head && shotZone.get(m.target) === 'limb' && m.why !== 'melee' });
         const r = remotes.get(m.target);
         if (m.hp === 0) eliminated(r?.name ?? '');
         if (r?.c && typeof m.hp === 'number') {
@@ -5565,6 +5753,9 @@ async function startBench() {
 // The device test's run: 60 m straight ahead from where you start, and back.
 const BENCH_ROUTE = Array.from({ length: 7 }, (_, i) => [SPAWN.x, SPAWN.z - i * 10]);
 const ASC_CAM = { turn: 5, up: -0.12, down: 0.3, zip: 0.12 }; // (on an ascender: how fast it turns; the pitch going up, coming down)
+// Catching a ledge: the camera swings round straight behind the body (how fast), looking a little down at it
+// (pitch), and stands further back (m) and centred (no over-the-shoulder offset), so the whole back is seen.
+const HANG_CAM = { turn: 6, pitch: 0.12, back: 1.1 };
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function driveBench(dt, inp) {
   const o = benchStep(BENCH_ROUTE, bench.s, hero.root.position, dt);
@@ -5664,8 +5855,11 @@ function frame() {
   // (The home panel covers nothing: the game is drawn under it.)
   const grey = homeGrey();
   if (grey !== document.body.classList.contains('home-grey')) document.body.classList.toggle('home-grey', grey);
-  if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
+  if (replay.playing) { replay.update(dt); if (composer) composer.render(); else renderer.render(scene, camera); } // (the highlight: the game stopped, its soldiers posed from what was kept)
+  else if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
+  tel.frame(raw * 1000, !paused && mode === 'play');
+  if (mode === 'play' && !paused) matchSecs += raw;
   if (bench?.running) benchFrame(raw * 1000);
   overlay?.update();
   requestAnimationFrame(frame);
@@ -5794,7 +5988,9 @@ function soldierDetail() {
     const p = e.root.position;
     _sph.center.set(p.x, p.y + 0.9, p.z); _sph.radius = 1.3;
     const seen = e.root.visible && _frus.intersectsSphere(_sph), d = cam.distanceTo(_sph.center), full = spec === e;
-    e.lod = full ? 0 : !seen ? 3 : d > L.far ? 2 : d > L.mid ? 1 : 0;
+    e.lod = full ? 0 : !seen ? (d < L.shadow ? 3 : L.hidden) : d > L.far ? 2 : d > L.mid ? 1 : 0;
+    if (e.lod < e._lod0 && e._animN > e.lod) e._animN = e.lod; // (just come into view: animated this very frame)
+    e._lod0 = e.lod;
     e.c.lite = !full && e.lod > 0;
     (e.detail ??= detail(e.c.model)).set(!full && d > L.low);
     const line = full || (seen && d < L.outline);
@@ -5822,6 +6018,8 @@ function tick(dt, render = true) {
     sense.update(dt, senseSrc, hero.root.position);
   }
   updateSuppress(dt);
+  updateAimAssist();
+  captions.update(dt);
   updateNadeWarn();
   updateMelee(dt);
   if (hitFx.stop > 0) dt *= 0.05;
@@ -5864,6 +6062,14 @@ function tick(dt, render = true) {
       yaw += wrapAngle(ctl.facing - Math.PI - yaw) * e;
       pitch += ((am.kind === 'zip' ? ASC_CAM.zip : am.phase === 'down' ? ASC_CAM.down : ASC_CAM.up) - pitch) * e * 0.6;
     }
+    // (hanging from a ledge, controller LEDGE: the camera free to look round and aim; turned to the wall only
+    // once it climbs)
+    const hm = (ctl?.move?.kind === 'hang' && !ctl.move.ledge?.on) ? ctl.move : null;
+    if (hm) {
+      const e = 1 - Math.exp(-HANG_CAM.turn * dt);
+      yaw += wrapAngle(hm.dir ? Math.atan2(hm.dir.x, hm.dir.z) - Math.PI - yaw : 0) * e;
+      pitch += (HANG_CAM.pitch - pitch) * e * 0.6;
+    }
     skyDrop.update(dt, effects);
     // The room's ceiling (not in the menu's view from above).
     const ceil = mode === 'play';
@@ -5881,7 +6087,7 @@ function tick(dt, render = true) {
     }
     if (gunAnim) {
       if (ctl.input.fire || ctl.reloading || ctl.busy || ads > 0.3 || ctl.dead) gunAnim.stopInspect(); // (an inspect stops for anything else)
-      gunAnim.update(dt, mode === 'play' ? reloadProgress() : null);
+      gunAnim.update(dt, mode === 'play' ? reloadProgress() : null, ctl.reloadKind === 'tactical');
     }
     updateAfterShot(dt);
     hero.lookDir = mode === 'play' && ctl && !ctl.dead ? aimRay : null; // (not aiming, the head looks where you look)
@@ -5909,6 +6115,7 @@ function tick(dt, render = true) {
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
   flashLights.update(dt, camera.position); // (the CPU soldiers' muzzle flashes share a few lights)
   if (render && mode === 'play' && hero) placeAmmoArc();
+  if (mode === 'play' && hero && !online) replay.record(dt);
   if (!render) return;
   shafts?.update(dt, renderer);
   ambient.update(dt, camera, renderer);
@@ -5944,4 +6151,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };

@@ -1,6 +1,7 @@
 // Where things are happening round you, on a ring about the crosshair (straight up = straight ahead, the
 // right = to your right; each mark turns with the camera, so it keeps pointing at the place):
-//  - damage(from): you were shot from there: a solid red crescent with a burst in the middle.
+//  - damage(from, amount): you were shot from there: a solid red crescent with a burst in the middle; thicker and
+//    wider the harder the hit (hits from the same place add up), and pulsing when it came from behind you.
 //  - gunfire(from, key): someone else's shot you can hear: a red arc that crackles like a live current,
 //    with the burst in the middle.
 //  - update(): anyone moving close by (sources: { key, pos, dead }): white footprints on a faint,
@@ -82,8 +83,11 @@ export function createSense(camera, layer = document.body) {
       const w = Math.sin((SPAN[k] * Math.PI) / 180) * (R + 6), gr = svg.querySelector('#' + id);
       gr.setAttribute('x1', -w); gr.setAttribute('x2', w);
     }
-    for (const m of marks.values()) if (m.kind !== 'gun') m.arc.setAttribute('d', shapes[m.kind]);
+    for (const m of marks.values()) if (m.kind !== 'gun') m.arc.setAttribute('d', m.kind === 'dmg' ? dmgShape(m.hard) : shapes[m.kind]);
   };
+  // A hit's crescent: how hard it was (0 a scratch .. 1 a third of your health or more) makes it thicker and wider.
+  const dmgShape = (hard = 0) => crescent(R, SPAN.dmg * (1 + 0.35 * hard), 4.5 * (1 + 0.9 * hard));
+  const hardOf = (amount) => Math.min(1, Math.max(0, (amount ?? 10) - 6) / 30);
   const marks = new Map(); // key -> mark
   const last = new Map(); // footsteps: key -> { pos, t } (to measure speed)
   let n = 0;
@@ -111,9 +115,14 @@ export function createSense(camera, layer = document.body) {
 
   return {
     // You were shot from `from`.
-    damage(from) {
-      for (const [k, m] of marks) if (m.kind === 'dmg' && m.pos.distanceToSquared(from) < 9) { m.life = m.max = DMG_LIFE; m.born = 0; return; }
-      const m = mark('dmg', 'dmg' + n++, from);
+    damage(from, amount) {
+      let m = null;
+      for (const o of marks.values()) if (o.kind === 'dmg' && o.pos.distanceToSquared(from) < 9) m = o;
+      // (more hits from the same place add up: the crescent grows, then eases back as it fades)
+      const hard = Math.min(1, (m?.life > 0 ? m.hard * Math.min(1, m.life / DMG_LIFE) : 0) + hardOf(amount));
+      if (!m) m = mark('dmg', 'dmg' + n++, from);
+      m.hard = hard;
+      m.arc.setAttribute('d', dmgShape(hard));
       m.life = m.max = DMG_LIFE; m.born = 0;
     },
     // A shot you can hear (not yours), fired from `from` by `key`.
@@ -165,6 +174,7 @@ export function createSense(camera, layer = document.body) {
         }
         m.turn.style.display = onScreen ? 'none' : '';
         const deg = (ang * 180) / Math.PI;
+        if (m.kind === 'dmg') m.g.classList.toggle('behind', Math.abs(deg) > 110); // (out of sight: it pulses)
         m.turn.setAttribute('transform', `translate(${cx} ${cy}) rotate(${deg.toFixed(2)})`);
         // A hit lands with a punch: the crescent swells out and settles.
         const pop = m.kind === 'dmg' ? 1 + 0.12 * Math.max(0, 1 - m.born / 0.18) : 1;

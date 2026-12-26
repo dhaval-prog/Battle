@@ -102,7 +102,7 @@ const ACT = /reload|toss_grenade|throw_grenade/;
 
 export function newPostureState() { return { tilt: null, wag: null, act: null, actName: null }; }
 
-// o: { dt, root, B, free, aim, sprint (0..1: the sprint clips' share now), clip (the clip's name), moving }
+// o: { dt, root, B, free, aim, sprint (0..1: the sprint clips' share now), clip (the clip's name), moving, strafe (0..1) }
 export function posture(P, o) {
   const { dt, root, B } = o;
   if (dt <= 0 || !B.Spine || !B.Neck || !B.Hips || !B.LeftArm || !B.RightArm) return;
@@ -116,7 +116,9 @@ export function posture(P, o) {
   const d = nk.sub(hp), tilt = Math.atan2(d.dot(right), d.y);
   const k = (r) => 1 - Math.exp(-r * dt);
   P.tilt = P.tilt === null ? tilt : P.tilt + (tilt - P.tilt) * k(POSTURE.tilt.slow);
-  const tc = THREE.MathUtils.clamp(-P.tilt * (1 - POSTURE.tilt.keep), -POSTURE.tilt.max, POSTURE.tilt.max) * w;
+  // (going sideways (o.strafe 0..1): the lean into the way it goes is kept, not taken out as a clip's slouch)
+  const keep = POSTURE.tilt.keep + (1 - POSTURE.tilt.keep) * Math.min(1, o.strafe ?? 0) * 0.7;
+  const tc = THREE.MathUtils.clamp(-P.tilt * (1 - keep), -POSTURE.tilt.max, POSTURE.tilt.max) * w;
   if (Math.abs(tc) > 1e-4) share((b, s) => rotateWorld(b, _q1.setFromAxisAngle(fwd, -tc * s))); // (against the tilt)
   // the chest's turn (the shoulders' line against the way the body faces): its quick part taken out, moving
   const l = B.LeftArm.getWorldPosition(new THREE.Vector3()), r = B.RightArm.getWorldPosition(new THREE.Vector3());

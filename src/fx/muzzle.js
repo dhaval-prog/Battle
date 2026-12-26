@@ -4,6 +4,7 @@
 // (paintSide and the side planes are kept for REAL_FLASH.streaks: off.)
 import * as THREE from 'three';
 import { GUN_STYLE } from './style.js';
+import { flashStops } from './fxLook.js';
 
 const N = 4; // variants per atlas
 const S = 128; // pixels per variant
@@ -50,8 +51,7 @@ const FLAME = [[0, 'rgba(255,255,230,1)'], [0.25, 'rgba(255,222,80,1)'], [0.65, 
 function paintFront(g, x0, i) {
   const cx = x0 + S / 2 + rnd(-2, 2), cy = S / 2 + rnd(-2, 2), r = S * (0.44 + 0.04 * (i % 2));
   const glow = g.createRadialGradient(cx, cy, 0, cx, cy, r);
-  glow.addColorStop(0, 'rgba(255,255,245,1)'); glow.addColorStop(0.12, 'rgba(255,246,210,0.95)');
-  glow.addColorStop(0.35, 'rgba(255,214,130,0.45)'); glow.addColorStop(0.7, 'rgba(255,170,70,0.12)'); glow.addColorStop(1, 'rgba(255,150,50,0)');
+  for (const [o, c] of flashStops()) glow.addColorStop(o, c); // (the shared hot ramp: fx/fxLook.js)
   g.fillStyle = glow; g.fillRect(x0, 0, S, S);
 }
 

@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { Particles, Decals } from './particles.js';
 import { play } from './audio.js';
 import { BlastExtras } from './blastExtras.js';
+import { FX_LOOK } from './fxLook.js';
 
 export { unlockAudio } from './audio.js';
 
@@ -90,8 +91,8 @@ export class Effects {
     // The blast lights live in the scene for good, switched off / hidden when unused:
     // adding a light changes every material's shader, and the first use of a new material
     // compiles it, both of which froze the frame of each explosion.
-    this.flash = new THREE.PointLight(0xffd7a0, 0, 30, 1.6);
-    this.glow = new THREE.PointLight(0xff7a30, 0, 18, 1.6);
+    this.flash = new THREE.PointLight(FX_LOOK.flash.light, 0, 30, 1.6); // (the shared flash colours: fx/fxLook.js)
+    this.glow = new THREE.PointLight(FX_LOOK.flash.glow, 0, 18, 1.6);
     scene.add(this.flash, this.glow);
   }
 

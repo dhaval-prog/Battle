@@ -1,0 +1,33 @@
+/* One art direction (world/artStyle.js) in the menus too: the town's watercolour on ink-violet paper.
+   The panels are the palette's darkest wash (its ink violet, 70 62 92) with soft pigment blooms of its peach, sky
+   and lilac and the paper's grain over them; the accents are its peach and sky, not the old gold and brick. Only
+   the menus (home, settings, pause, results); the in-match HUD keeps its own plain look, for reading at a glance. */
+:root {
+  --wc-ink: #2b2636; --wc-ink2: #3a3347; --wc-peach: #f2b4aa; --wc-coral: #dd7a64; --wc-coral2: #e88b74;
+  --wc-sky: #aac8e6; --wc-lilac: #c8b4dc; --wc-cream: #f3e6d3; --wc-line: rgba(243, 230, 211, .22);
+  --wc-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 .95 0 0 0 0 .9 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  --wc-paper: var(--wc-grain),
+    radial-gradient(120% 70% at 8% 0%, rgba(242, 180, 170, .16), transparent 60%),
+    radial-gradient(90% 60% at 100% 30%, rgba(170, 200, 230, .13), transparent 65%),
+    radial-gradient(100% 80% at 30% 110%, rgba(200, 180, 220, .14), transparent 60%),
+    linear-gradient(var(--wc-ink2), var(--wc-ink));
+}
+#home, #settings .sheet, #pause .pause-box, #results .rs-card, .hm-joinbox {
+  background: var(--wc-paper) !important; color: var(--wc-cream);
+  border: 1px solid var(--wc-line); box-shadow: 0 10px 34px rgba(20, 14, 30, .45), inset 0 0 0 1px rgba(255, 255, 255, .03);
+}
+#pause .pause-box { padding: 18px; border-radius: 14px; }
+#settings .sheet-head, #pause .pause-title, #results h2 { color: var(--wc-peach); }
+#settings .label { color: var(--wc-sky); letter-spacing: .06em; }
+#settings .note { color: rgba(243, 230, 211, .7); }
+#settings .seg button, #home .hm-b, .hm-joinbox .hm-b, #pause button { background: rgba(243, 230, 211, .06); border-color: var(--wc-line); color: var(--wc-cream); }
+#settings .seg button:hover, #home .hm-b:hover, .hm-joinbox .hm-b:hover, #pause button:hover { background: rgba(243, 230, 211, .13); }
+#settings .seg button.active { background: linear-gradient(rgba(170, 200, 230, .26), rgba(170, 200, 230, .14)); border-color: var(--wc-sky); box-shadow: inset 0 0 0 1px rgba(170, 200, 230, .35); }
+#settings .seg button small { color: rgba(243, 230, 211, .68); }
+#home .hm-deploy, .hm-joinbox .hm-deploy, #pause #exitBtn.confirm {
+  background: var(--wc-grain), radial-gradient(120% 140% at 20% 10%, var(--wc-coral2), var(--wc-coral) 60%, #c4634f) !important;
+  border-color: rgba(255, 220, 200, .45) !important; color: #fff8f0; text-shadow: 0 1px 2px rgba(80, 30, 20, .35);
+}
+#home .hm-deploy:hover, .hm-joinbox .hm-deploy:hover { filter: brightness(1.06); }
+#settingsBtn { background: var(--wc-paper) !important; border: 1px solid var(--wc-line); color: var(--wc-cream); }
+#settings { z-index: 31; } /* (above the home panel, which shares its layer) */
