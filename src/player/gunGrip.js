@@ -85,6 +85,8 @@ const _m = new THREE.Matrix4();
 export function marksNow(rifle, kind, out = {}) {
   const M = gunMarks(rifle), parts = rifle.userData.parts;
   out.well = (kind === 'tommy' && parts?.mag?.obj.visible) ? center(parts.mag.obj, rifle) : (kind === 'pistol' && parts?.cell?.obj.visible) ? center(parts.cell.obj, rifle) : M.well.clone();
+  const top = kind === 'toaster' && rifle.getObjectByName('topSlot'); // (the Toastanator: slices go in its top slot, the lever beside it)
+  if (top) { out.well = top.position.clone().add(_c.set(0, 0.03, 0)); out.charge = top.position.clone().add(_c.set(-0.05, -0.02, -0.03)); return out; }
   if (kind === 'pistol' && parts?.slide) out.charge = center(parts.slide.obj, rifle).add(_c.set(0, 0, -0.04));
   else if (kind === 'tommy' && parts?.bolt) out.charge = center(parts.bolt.obj, rifle);
   else out.charge = M.charge.clone();

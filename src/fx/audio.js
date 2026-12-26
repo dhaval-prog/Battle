@@ -132,6 +132,17 @@ function buildGraph() {
   buffers.shellPop = make(0.3, (d, sr) => { metal(d, sr, [[0, 0.5, 3200]], 60); zap(d, sr, 0, 0.12, 900, 2200, 0.25); });
   buffers.shellIn = make(0.2, (d, sr) => metal(d, sr, [[0, 0.3, 0, 0.05], [0.05, 0.9, 2100]], 120));
   buffers.snapShut = make(0.3, (d, sr) => metal(d, sr, [[0, 1, 1500], [0.012, 0.8, 2800]], 160));
+  // The Toastanator (main.js GUNS.toaster): each shot a spring's chunk, a hollow pop and the slice whooshing out
+  // over a crackle of flame; the lever's ding back up after a burst; its overheat (an angry electric buzz, sparks
+  // crackling, a whistle of steam); a slice landing (a crunchy thwack); and its reload: a slice slid into the top
+  // slot, the lever pressed down, the core humming up.
+  buffers.toaster = [0, 1, 2].map((i) => make(0.5, (d, sr) => toasterShot(d, sr, i)));
+  buffers.toastDing = make(0.9, (d, sr) => { metal(d, sr, [[0, 0.25, 0, 0.03]]); bell(d, sr, 0.02, 2650, 0.8, 0.7); });
+  buffers.toastJam = make(1.8, (d, sr) => toastJam(d, sr));
+  buffers.toastHit = [0, 1, 2].map((i) => make(0.3, (d, sr) => toastHit(d, sr, i)));
+  buffers.toastIn = make(0.35, (d, sr) => { hiss(d, sr, 0, 0.16, 0.5, 1800); metal(d, sr, [[0.17, 0.6, 1300]], 110, 0.02); });
+  buffers.leverDown = make(0.45, (d, sr) => { metal(d, sr, [[0, 0.3, 0, 0.08], [0.09, 1, 1700], [0.1, 0.7, 900]], 120, 0.05); });
+  buffers.toastHum = make(0.8, (d, sr) => { zap(d, sr, 0, 0.75, 90, 220, 0.7); hiss(d, sr, 0.2, 0.5, 0.15, 3000); });
   // The sticky grenade: its LED's sharp electronic beep, and the wet slap of it sticking.
   buffers.beep = make(0.09, (d, sr) => { for (let i = 0; i < d.length; i++) { const t = i / sr, e = Math.min(1, t / 0.003) * Math.min(1, (0.09 - t) / 0.01); d[i] = (Math.sign(Math.sin(2 * Math.PI * 2900 * t)) * 0.25 + Math.sin(2 * Math.PI * 2900 * t) * 0.35) * e; } });
   buffers.stickSlap = make(0.22, (d, sr) => { let lp = 0; for (let i = 0; i < d.length; i++) { const t = i / sr; lp += (noise() - lp) * 0.18; d[i] = lp * Math.exp(-t / 0.03) * 2.2 + Math.sin(2 * Math.PI * 140 * t) * Math.exp(-t / 0.04) * 0.6; } });
@@ -441,6 +452,46 @@ function zap(d, sr, at, len, f0, f1, a) {
   }
 }
 const softClip = (x, k) => Math.tanh(x * k) / Math.tanh(k);
+
+// A bell (added to d): a struck tone at f Hz with its inharmonic partials, ringing `ring` s.
+function bell(d, sr, at, f, a, ring) {
+  for (let i = Math.floor(at * sr); i < d.length; i++) {
+    const u = i / sr - at, e = Math.exp(-u / (ring * 0.35));
+    d[i] += (Math.sin(2 * Math.PI * f * u) + 0.5 * Math.sin(2 * Math.PI * f * 2.76 * u) * Math.exp(-u / 0.08) + 0.3 * Math.sin(2 * Math.PI * f * 5.4 * u) * Math.exp(-u / 0.03)) * e * a * 0.5;
+  }
+}
+// The Toastanator's shot: the spring letting go (a bright chunk), a deep hollow pop as the slice leaves, a whoosh
+// of air and a short crackle of flame behind it.
+function toasterShot(d, sr, v) {
+  metal(d, sr, [[0, 0.7, 1500 + v * 160], [0.006, 0.45, 3300]], 0, 0.018);
+  let ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, u = t - 0.012;
+    if (u > 0 && u < 0.12) { const f = 210 - 900 * u + v * 12; ph += f / sr; d[i] += Math.sin(ph * 2 * Math.PI) * Math.exp(-u / 0.035) * 1.4; }
+  }
+  hiss(d, sr, 0.015, 0.2, 0.55, 2600);
+  for (let k = 0; k < 9; k++) { const at = 0.03 + Math.random() * 0.25, n = Math.floor(at * sr); for (let j = 0; j < 90 && n + j < d.length; j++) d[n + j] += noise() * 0.35 * Math.exp(-j / 18) * (1 - at * 2.5); }
+}
+// Overheated: a harsh buzz dropping in pitch, sparks crackling, then a long whistle of steam.
+function toastJam(d, sr) {
+  let ph = 0;
+  for (let i = 0; i < d.length; i++) {
+    const u = i / sr; if (u > 0.9) break;
+    ph += (140 - 50 * u) / sr;
+    d[i] += (((ph % 1) < 0.5 ? 1 : -1) * 0.35 + Math.sin(ph * 6 * Math.PI) * 0.2) * Math.min(1, u / 0.02) * (1 - u / 0.9);
+  }
+  for (let k = 0; k < 30; k++) { const at = Math.random() * 0.7, n = Math.floor(at * sr); for (let j = 0; j < 60 && n + j < d.length; j++) d[n + j] += noise() * 0.6 * Math.exp(-j / 10); }
+  hiss(d, sr, 0.25, 1.5, 0.55, 9000);
+  for (let i = Math.floor(0.3 * sr); i < d.length; i++) { const u = i / sr - 0.3; d[i] += Math.sin(2 * Math.PI * (2300 + 200 * Math.sin(u * 7)) * u) * 0.08 * Math.min(1, u / 0.2) * Math.max(0, 1 - u / 1.5); }
+}
+// A slice of toast landing: a crunchy thwack (crust breaking, crumbs) with a soft thump under it.
+function toastHit(d, sr, v) {
+  for (let i = 0; i < d.length; i++) {
+    const u = i / sr;
+    d[i] += Math.sin(2 * Math.PI * (160 - 300 * u) * u) * Math.exp(-u / 0.03) * 0.9;
+  }
+  for (let k = 0; k < 14 + v * 3; k++) { const at = Math.random() * 0.09, n = Math.floor(at * sr); for (let j = 0; j < 120 && n + j < d.length; j++) d[n + j] += noise() * 0.7 * Math.exp(-j / 25) * (1 - at * 8); }
+}
 
 // The Tommy gun's .45: a heavy round going slower than sound, so no supersonic crack. A hard pressure pop, a deep,
 // round thump and a bark of muzzle blast that closes fast, then the open bolt slamming back and forward
