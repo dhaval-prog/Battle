@@ -26,11 +26,12 @@ export const START_STOP = { startDip: 0.5, startLean: 1.2, stopFrom: 3, stopShar
 export const GUN_SWAY = { turn: 0.045, max: 0.12, stiff: 110, damp: 12, step: 0.012, aim: 0.25 };
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
+const _q2i = new THREE.Quaternion();
 const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function rotateWorld(bone, q) {
   bone.parent.getWorldQuaternion(_q2);
-  const inv = _q2.clone().invert();
+  const inv = _q2i.copy(_q2).invert(); // (no new object each call)
   bone.quaternion.premultiply(inv.multiply(q).multiply(_q2));
   bone.updateMatrixWorld(true);
 }

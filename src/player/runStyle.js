@@ -31,13 +31,14 @@ export const RUN_STYLE = {
 const _up = new THREE.Vector3(0, 1, 0), _F = new THREE.Vector3(), _R = new THREE.Vector3();
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Vector3();
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
+const _q2i = new THREE.Quaternion();
 const _hip = new THREE.Vector3(), _ax = new THREE.Vector3();
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 function rotateWorld(bone, axis, angle) {
   if (!bone || Math.abs(angle) < 1e-5) return;
   bone.parent.getWorldQuaternion(_q2);
   _q.setFromAxisAngle(axis, angle);
-  bone.quaternion.premultiply(_q2.clone().invert().multiply(_q).multiply(_q2));
+  bone.quaternion.premultiply(_q2i.copy(_q2).invert().multiply(_q).multiply(_q2));
   bone.updateMatrixWorld(true);
 }
 const pos = (bone, v) => bone.getWorldPosition(v);
