@@ -36,10 +36,10 @@ It also flags:
 
 A model whose bounds read over 1 km is in its source units (centimetres or millimetres) and is scaled when the game loads it. The script notes these and doesn't fail them. Check their size in the game instead.
 
-Known over budget at the time of writing:
-- `room.glb`: a 2240 px texture, which isn't a power of two.
-- `vera.glb` and `vera-lite.glb`: 70 000 triangles.
-- `forest-lite.glb`: 60 690 triangles, the same as the full forest.
+Every model is within budget. The four that were over were brought in like this:
+- `room.glb`: the play mat's print went from 1360 × 2240 to 1024 × 2048 (a power of two, within the 2048 limit), re-encoded as UASTC KTX2 with mipmaps. The geometry's meshopt compression is kept.
+- `vera.glb` (70 000 → 58 944 triangles) and `vera-lite.glb` (70 000 → 38 438): `node tools/simplify-char.mjs <in> <out> Body=40000 Face=19000 unlock:Body,Face`, with per-mesh targets. The skin, UVs and textures are kept. `unlock:` lets the simplifier move UV-seam edges, which a body with many seams needs to get under about 41 000 triangles; the error stays at 0.2%.
+- `forest-lite.glb` (60 690 → 38 502): `node tools/thin-leaves.mjs <in> <out> leaves 0.6` keeps 60% of the leaf cards, spread evenly. Flat cards can't be simplified edge by edge, so whole cards are dropped, the usual way to thin foliage for a lower detail level. The game doesn't load this file (the forest is built from the separate tree models), but it stays within budget anyway.
 
 ## Characters
 
