@@ -35,10 +35,11 @@ export const WC_BUILDINGS = [
     keepOut: [[-9.5, 0.2, 5.6, -3.5, 9, 18]] }, // (the bridge: off its south face, 6.5 m west of its middle, and the stone arch under it)
   // House models (world/houses.js): found by their model, their walls and roof by rays; `lip` the parapet over the
   // roof, `wallTop` how high the wall pieces go (the corner block: its shop floor only), `skip` parts that don't suit.
-  { name: 'BLDG 1', house: 'house1', lip: 0.75, ivy: 'curtains', skip: ['duct'],
-    keepOut: [[-5.0, 5.6, 0.9, -0.7, 14, 7]] }, // (its tower, at the south-west corner: no roof gear in it)
-  { name: 'Garage', house: 'subwayhouse2', lip: 0.4, lift: 0.3, ivy: 'curtains', skip: ['duct'], keepOut: [] },
-  { name: 'Corner block', house: 'cornerblock', lip: 0.27, wallTop: 3.4, ivy: 'curtains', skip: ['duct', 'ladder', 'wallAC', 'cables', 'sideDuct'], keepOut: [] },
+  // (BLDG 1, the garage and the corner block: kit buildings now, world/kit/, dressed like BLDG 2 and 4; `clear`: each
+  // wall piece slid clear of the windows and doors as on a house model; the corner block's roof its own height)
+  { name: 'town_bldg_1', kit: true, clear: true, hx: 7.5, hz: 6, ductWest: -6.2, ivy: 'curtains', skip: ['duct'], keepOut: [] },
+  { name: 'town_garage', kit: true, clear: true, hx: 7.5, hz: 5.5, ductWest: -6.2, ivy: 'curtains', skip: ['duct'], keepOut: [] },
+  { name: 'town_corner_block', kit: true, clear: true, hx: 7, hz: 6, ductWest: -6.2, roof: 7.56, wallTop: 3.4, ivy: 'curtains', skip: ['duct', 'ladder', 'wallAC', 'cables', 'sideDuct'], keepOut: [] },
 ];
 
 let seed = 7;
@@ -152,7 +153,7 @@ export function buildWatercolour({ scene, town, spec }) {
   if (!bldg) return null;
   seed = 7;
   const ray = new THREE.Raycaster();
-  let wp, hx = spec.hx, hz = spec.hz, roofY = WC.roof, parapetY = WC.parapet, wallTop = WC.roof - 0.4, seen = [];
+  let wp, hx = spec.hx, hz = spec.hz, roofY = spec.roof ?? WC.roof, parapetY = roofY + WC.parapet - WC.roof, wallTop = spec.wallTop ?? roofY - 0.4, seen = [];
   if (house) {
     // A house model (world/houses.js): its seen meshes; its south and east walls found by rays (the median depth in
     // from its box at head height: past eaves, beams and sills), its roof by rays down (the commonest height).
@@ -214,7 +215,7 @@ export function buildWatercolour({ scene, town, spec }) {
   else town.root.traverse((o) => {
     if (!o.isMesh || o.userData.outline) return;
     box.setFromObject(o); box.getCenter(c); box.getSize(sz);
-    if (Math.abs(c.x - wp.x) > hx + 0.4 || Math.abs(c.z - wp.z) > hz + 0.4 || box.max.y > WC.parapet + 1 || sz.x > 2 * hx + 1 || sz.z > 2 * hz + 1) return; // (BLDG 2's own pieces only)
+    if (Math.abs(c.x - wp.x) > hx + 0.4 || Math.abs(c.z - wp.z) > hz + 0.4 || box.max.y > parapetY + 1 || sz.x > 2 * hx + 1 || sz.z > 2 * hz + 1) return; // (BLDG 2's own pieces only)
     o.material = Array.isArray(o.material) ? o.material.map((m) => repaint(m, o)) : repaint(o.material, o);
     walls.push(o);
   });
@@ -273,7 +274,8 @@ export function buildWatercolour({ scene, town, spec }) {
 
   // Wall pieces slid along their face (up to 2.4 m) clear of its windows and doors: x z (fitted, world), the piece's
   // half width along the face, its bottom and top; back the x z to put it at (unfitted: put fits it again).
-  const rects = ops.map((o) => { const sg = flip[o.face]; const a = sg * o.u0, b = sg * o.u1; return { face: o.face, u0: Math.min(a, b) - 0.15, u1: Math.max(a, b) + 0.15, y0: o.y0 + o.y - 0.15, y1: o.y1 + o.y + 0.15 }; });
+  const own = (town.openings ?? []).filter((o) => Math.abs(o.x - wp.x) < 0.01 && Math.abs(o.z - wp.z) < 0.01); // (all of them, framed here or not)
+  const rects = own.map((o) => { const sg = flip[o.face] ?? 1; const a = sg * o.u0, b = sg * o.u1; return { face: o.face, u0: Math.min(a, b) - 0.15, u1: Math.max(a, b) + 0.15, y0: o.y0 + o.y - 0.15, y1: o.y1 + o.y + 0.15 }; });
   const clear = (x, z, half, y0, y1) => {
     y0 = FY(y0); y1 = FY(y1);
     const fx = FX(x), fz = FZ(z), face = Math.abs(fz - (wp.z + hz)) < 0.8 ? 's' : Math.abs(fx - (wp.x + hx)) < 0.8 ? 'e' : null;
@@ -294,7 +296,7 @@ export function buildWatercolour({ scene, town, spec }) {
     return house ? null : [x, z];
   };
 
-  const clearM = (x, z, ...a) => (house ? clear(x, z, ...a) : [x, z]); // (pieces BLDG 2 and 4 keep where they were)
+  const clearM = (x, z, ...a) => (house || spec.clear ? clear(x, z, ...a) : [x, z]); // (pieces BLDG 2 and 4 keep where they were)
 
   // ---- a metal fire-escape ladder with a safety cage, east face, north end ----
   if (!skip.has('ladder')) { const lz = -4.4, lx = WC.east + 0.32, top = WC.parapet + 1.0;

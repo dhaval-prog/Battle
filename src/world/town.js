@@ -45,12 +45,12 @@ const H = TERRACE + 1.0;
 // `brick`: warm red-orange brick walls with stone blocks up the corners (brickMat, quoins). `dress`: planters with bushes, ivy over the parapet, gutters and downpipes (world/greenery.js).
 export const BUILDINGS = [
   { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: H, levels: [0], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5], kit: true },
-  { name: 'Corner block', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, color: 0xe2c880, house: 'cornerblock' }, // (was the gas station)
-  { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, house: 'subwayhouse2', doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e' },
+  { name: 'Corner block', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, levels: [0, 4.25], color: 0xe2c880, doors: [['n', -2.5], ['w', 2]], stairs: 'e', kit: true }, // (was the gas station, then a house model: a café below, flats above)
+  { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e', kit: true },
   { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: H, levels: [0], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2], kit: true },
   { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w', dress: true, brick: true, kit: true },
-  { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, house: 'stonehouse4', doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
-  { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, house: 'house1', doors: [['n', -2], ['w', 1]], stairs: 'e', ribbed: 0.4 },
+  { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, doors: [['w', 1.5], ['s', 2]], stairs: 'e', kit: true },
+  { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, doors: [['n', -2], ['w', 1]], stairs: 'e', kit: true },
 ];
 // The courtyard (low walls, 3 m, open in the middle of each side), the propane tank (Ø 3.5 m, 11.5 m tall).
 export const COURTYARD = { x: 590.9, z: 393.4, w: 140, d: 110, h: 3, t: 0.5, arm: [4.5, 3.5] };
@@ -370,10 +370,10 @@ function building(b) {
   // Floors: the ground floor's (a step up), each level's slab and the roof's.
   if (b.kind !== 'canopy') {
     kit.box(L ? HIDDEN : M.floor, -hx, 0, -hz, hx, 0.15, hz);
-    levels.forEach((y, i) => { if (i > 0) holedSlab(kit, M.floor, -hx + T, -hz + T, hx - T, hz - T, y, SLAB, holes.get(i) ?? []); });
+    levels.forEach((y, i) => { if (i > 0) holedSlab(kit, L ? HIDDEN : M.floor, -hx + T, -hz + T, hx - T, hz - T, y, SLAB, holes.get(i) ?? []); });
     // The roof: concrete, its east part ribbed steel on BLDG 1 (the annex), the hatch over the last flight.
     const roofHoles = holes.get(nf) ?? [];
-    if (b.ribbed) {
+    if (b.ribbed && !L) {
       const xr = hx - W * b.ribbed;
       holedSlab(kit, M.roof, -hx + T, -hz + T, xr, hz - T, top, 0.4, roofHoles.filter((h) => h[0] < xr));
       holedSlab(kit, wallMat(0x8d9294, true), xr, -hz + T, hx - T, hz - T, top, 0.4, roofHoles.filter((h) => h[0] >= xr));
@@ -392,7 +392,7 @@ function building(b) {
   // south faces run the whole width, the east and west between them.
   const faces = { n: { len: W, at: (u0, u1, y0, y1) => [u0, y0, -hz, u1, y1, -hz + T] }, s: { len: W, at: (u0, u1, y0, y1) => [u0, y0, hz - T, u1, y1, hz] },
     w: { len: D - 2 * T, at: (u0, u1, y0, y1) => [-hx, y0, u0, -hx + T, y1, u1] }, e: { len: D - 2 * T, at: (u0, u1, y0, y1) => [hx - T, y0, u0, hx, y1, u1] } };
-  const mat = b.name === 'Garage' ? wallMat(b.color, true) : wall, winByFace = {}; // (winByFace: each face's windows and doors, for world/greenery.js)
+  const mat = b.name === 'Garage' && !L ? wallMat(b.color, true) : wall, winByFace = {}; // (winByFace: each face's windows and doors, for world/greenery.js)
   const fh = faceHoles(b, W, D, T, top, { bridge: BRIDGE_GAP, deck: 2.0 });
   if (b.kind !== 'canopy') for (const [f, F] of Object.entries(faces)) {
     const hl = F.len / 2, holes = fh[f].holes;
@@ -454,7 +454,7 @@ function building(b) {
     loot.push([0, 0, top, 0]);
   }
   // The kit's rooms: their partitions and props collide (hidden boxes); all it draws is made by main.js from `kitOut`.
-  const kitOut = L ? assembleKit(L, { faces: fh, hatches: flights.map((f) => f.hole), top, h: b.h }) : null;
+  const kitOut = L ? assembleKit(L, { faces: fh, flights: flights.map((f) => ({ i: f.i, hole: f.hole })), top, h: b.h }) : null;
   if (kitOut) for (const c of kitOut.collide) kit.box(HIDDEN, ...c);
   const group = new THREE.Group();
   group.name = 'town_' + b.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');

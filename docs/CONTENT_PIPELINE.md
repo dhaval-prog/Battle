@@ -79,7 +79,7 @@ Every model is within budget. The four that were over were brought in like this:
 
 ## Kit buildings (made in code)
 
-Buildings you play in are made from a kit of parts in code (`src/world/kit/`), not modelled. BLDG 2, BLDG 4 and the middle-left wing are made this way. How to make one:
+Buildings you play in are made from a kit of parts in code (`src/world/kit/`), not modelled. Every town building with rooms is made this way: BLDG 1–4, the middle-left wing, the garage and the corner block. For more than one storey, give `levels` (each floor's height) and `storeys` (one layout per storey: walls, rooms, rest, props, lamps, stairStrip). The stairs (`stairs: 'e'` or `'w'` on the `BUILDINGS` entry) climb one flight per storey, alternating between the column against the wall and the one beside it, so keep both columns clear on upper storeys. How to make one:
 
 1. **Write its layout** in `src/world/kit/layouts.js`. A layout gives:
    - the size, storey heights and wall thickness;

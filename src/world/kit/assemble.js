@@ -46,12 +46,15 @@ const cellUV = (cell, o, a, b, la, lb) => (p) => {
 // Seeded random numbers (the same building every match, for everyone).
 function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
 
-export function assembleKit(L, { faces, hatches = [], top = L.roof, h = L.parapet } = {}) {
+// flights: the stairs as world/town.js makes them ([{ i, hole }]: flight i comes up through the slab at level i, the
+// last one through the roof); a one-storey building can give `hatches` (the roof's holes) instead.
+export function assembleKit(L, { faces, hatches = [], flights = null, top = L.roof, h = L.parapet } = {}) {
   const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
   const parts = { shell: {}, detail: {}, inside: {} }, collide = [], lamps = [], occ = [], block = [], openings = [], rnd = rng(1301);
   const add = (part, slot, g) => (parts[part][slot] ??= []).push(g);
-  const { hx, hz, wall: T, floor: F } = L, ceil = top - L.slab, inX = hx - T, inZ = hz - T, O = L.outside ?? {};
-  const roomAt = (x, z) => (L.rooms ?? []).find((r) => x >= r.box[0] - 1e-6 && x <= r.box[2] + 1e-6 && z >= r.box[1] - 1e-6 && z <= r.box[3] + 1e-6) ?? L.rest;
+  const { hx, hz, wall: T } = L, inX = hx - T, inZ = hz - T, O = L.outside ?? {};
+  const levels = L.levels ?? [0], SLAB = L.midSlab ?? 0.3, storeys = L.storeys ?? [L];
+  const holesAt = (i) => (flights ? flights.filter((f) => f.i === i).map((f) => f.hole) : i === levels.length ? hatches : []);
   const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
   // Each face: its plane, which way is out, and how its u runs (n/s: x; w/e: z).
   const FACE = {
@@ -96,9 +99,9 @@ export function assembleKit(L, { faces, hatches = [], top = L.roof, h = L.parape
     const P = (u, y, d = 0) => (F2.ns ? V3(u, y, F2.c + F2.out * d) : V3(F2.c + F2.out * d, y, u)); // (d: out from the outer plane)
     for (const [u0, u1, y0, y1] of holes) {
       if (y0 >= top - 0.02) continue; // (parapet gaps)
-      const door = y0 < 0.3, w = u1 - u0;
+      const door = y0 < 0.3, w = u1 - u0, bay = door && w > 2.5; // (bay: a garage's roller door, half up, made by world/town.js)
       // the frame, set 0.12 m back in the reveal; the mullions
-      const fr = (a0, a1, b0, b1, s = door ? 'wood' : 'metal') => add('detail', 'trim', trim(s, ...onFace(f, a0, a1, b0, b1, -0.1, 0.17), 0.01));
+      const fr = (a0, a1, b0, b1, s = door && !bay ? 'wood' : 'metal') => add('detail', 'trim', trim(s, ...onFace(f, a0, a1, b0, b1, -0.1, 0.17), 0.01));
       fr(u0, u0 + 0.06, y0, y1); fr(u1 - 0.06, u1, y0, y1); fr(u0, u1, y1 - 0.06, y1);
       if (!door) { fr(u0, u1, y0, y0 + 0.06); fr((u0 + u1) / 2 - 0.02, (u0 + u1) / 2 + 0.02, y0, y1); fr(u0, u1, y0 + (y1 - y0) * 0.62 - 0.02, y0 + (y1 - y0) * 0.62 + 0.02); }
       // sill and lintel
@@ -106,7 +109,8 @@ export function assembleKit(L, { faces, hatches = [], top = L.roof, h = L.parape
       add('shell', 'trim', trim('stone', ...onFace(f, u0 - 0.15, u1 + 0.15, y1, y1 + 0.2, 0.035, 0.02), 0.02));
       // the opening lets light in (for the bake): on the wall's inner face, facing in
       openings.push({ c: P((u0 + u1) / 2, (y0 + y1) / 2, -T), n: outN.clone().negate(), u: along.clone(), v: up.clone(), w, h: y1 - y0 });
-      if (door) {
+      if (bay) decal('detail', P(u0 - 0.2, y1 + 0.02, 0.0), along, up, w + 0.4, 0.55, outN, DECALS.soot);
+      else if (door) {
         // two leaves, swung in 100° on hinges at the jambs (seen only)
         for (const sgn of [-1, 1]) {
           const hu = sgn < 0 ? u0 + 0.06 : u1 - 0.06, lw = w / 2 - 0.08, g = trim('door', 0, y0 + 0.01, -0.025, lw, y1 - 0.08, 0.025, 0.008);
@@ -138,83 +142,90 @@ export function assembleKit(L, { faces, hatches = [], top = L.roof, h = L.parape
   }
 
   // ---- the roof terrace ----
-  for (const [x0, z0, x1, z1] of slabRects(-inX, -inZ, inX, inZ, hatches)) add('shell', 'roof', rectY(top, x0, z0, x1, z1, 1, 2, worldUV(1.5)));
+  for (const [x0, z0, x1, z1] of slabRects(-inX, -inZ, inX, inZ, holesAt(levels.length))) add('shell', 'roof', rectY(top, x0, z0, x1, z1, 1, 2, worldUV(1.5)));
 
-  // ---- inside: floors, ceiling, the outside walls' inner faces, partitions, finishes ----
-  const others = (L.rooms ?? []).map((r) => r.box);
-  const floorSlot = (r) => r.floor ?? 'wood';
-  for (const r of L.rooms ?? []) add('inside', floorSlot(r), rectY(F, Math.max(-inX, r.box[0]), Math.max(-inZ, r.box[1]), Math.min(inX, r.box[2]), Math.min(inZ, r.box[3]), 1, 0.5, worldUV(floorSlot(r) === 'tile' ? 0.8 : 2)));
-  for (const [x0, z0, x1, z1] of slabRects(-inX, -inZ, inX, inZ, others)) add('inside', floorSlot(L.rest), rectY(F, x0, z0, x1, z1, 1, 0.5, worldUV(2)));
-  for (const [x0, z0, x1, z1] of slabRects(-inX, -inZ, inX, inZ, hatches)) add('inside', 'plaster', rectY(ceil, x0, z0, x1, z1, -1, 0.5, worldUV(2)));
-  occ.push([-hx, -0.2, -hz, hx, F, hz]);
-  for (const [x0, z0, x1, z1] of slabRects(-inX, -inZ, inX, inZ, hatches)) occ.push([x0, ceil, z0, x1, top, z1]);
+  // ---- inside, storey by storey ----
+  for (let si = 0; si < levels.length; si++) {
+    const S = storeys[si] ?? {}, F = levels[si] + (si === 0 ? L.floor : 0), last = si + 1 === levels.length;
+    const ceil = last ? top - L.slab : levels[si + 1] - SLAB, ceilTop = last ? top : levels[si + 1];
+    const fHoles = holesAt(si), cHoles = holesAt(si + 1);
+    const roomAt = (x, z) => (S.rooms ?? []).find((r) => x >= r.box[0] - 1e-6 && x <= r.box[2] + 1e-6 && z >= r.box[1] - 1e-6 && z <= r.box[3] + 1e-6) ?? S.rest ?? {};
+    // ---- inside: floors, ceiling, the outside walls' inner faces, partitions, finishes ----
+    const others = (S.rooms ?? []).map((r) => r.box);
+    const floorSlot = (r) => r.floor ?? 'wood';
+    for (const r of S.rooms ?? []) for (const [x0, z0, x1, z1] of slabRects(Math.max(-inX, r.box[0]), Math.max(-inZ, r.box[1]), Math.min(inX, r.box[2]), Math.min(inZ, r.box[3]), fHoles)) add('inside', floorSlot(r), rectY(F, x0, z0, x1, z1, 1, 0.5, worldUV(floorSlot(r) === 'tile' ? 0.8 : 2)));
+    for (const [x0, z0, x1, z1] of slabRects(-inX, -inZ, inX, inZ, [...others, ...fHoles])) add('inside', floorSlot(S.rest), rectY(F, x0, z0, x1, z1, 1, 0.5, worldUV(2)));
+    for (const [x0, z0, x1, z1] of slabRects(-inX, -inZ, inX, inZ, cHoles)) add('inside', 'plaster', rectY(ceil, x0, z0, x1, z1, -1, 0.5, worldUV(2)));
+    if (si === 0) occ.push([-hx, -0.2, -hz, hx, F, hz]);
+    for (const [x0, z0, x1, z1] of slabRects(-inX, -inZ, inX, inZ, cHoles)) { const b = [x0, ceil, z0, x1, ceilTop, z1]; occ.push(b); if (si + 1 < levels.length) block.push(b); }
 
-  // A wall surface inside (plane `axis` = c, facing s; u0..u1 along, y0..y1 up): plaster, with the room's lower
-  // finish, skirting, a dado rail over panelling, a cornice at the ceiling in the dining room.
-  const PL = (axis, c, s, u0, u1, y0, y1, slot) => (axis === 'z' ? rectZ(c, u0, y0, u1, y1, s, 0.5, worldUV(slot === 'tile' ? 0.8 : 2)) : rectX(c, u0, y0, u1, y1, s, 0.5, worldUV(slot === 'tile' ? 0.8 : 2)));
-  const TB = (axis, c, s, u0, u1, y0, y1, out) => { const a = c, b2 = c + s * out, lo = Math.min(a, b2), hi = Math.max(a, b2); return axis === 'z' ? [u0, y0, lo, u1, y1, hi] : [lo, y0, u0, hi, y1, u1]; };
-  const surface = (axis, c, s, rects, cuts) => {
-    for (const [ra, rb, y0, y1] of rects) {
-      const us = [ra, ...cuts.filter((u) => u > ra + 1e-3 && u < rb - 1e-3), rb];
-      for (let i = 0; i < us.length - 1; i++) {
-        const u0 = us[i], u1 = us[i + 1], um = (u0 + u1) / 2, room = axis === 'z' ? roomAt(um, c + s * 0.3) : roomAt(c + s * 0.3, um);
-        const yl = room.lower === 'panel' ? 1.05 : room.lower === 'tile' ? 1.5 : 0, slot = room.lower;
-        if (yl > y0 + 1e-3 && slot) add('inside', slot, PL(axis, c, s, u0, u1, y0, Math.min(y1, yl), slot));
-        if (y1 > Math.max(y0, yl) + 1e-3) add('inside', 'plaster', PL(axis, c, s, u0, u1, Math.max(y0, yl), y1, 'plaster'));
-        if (slot === 'panel' && y1 > yl && y0 < yl) add('inside', 'trim', trim('wood', ...TB(axis, c, s, u0, u1, yl - 0.035, yl + 0.025, 0.028), 0.008));
-        if (y0 <= F + 1e-3) add('inside', 'trim', trim('wood', ...TB(axis, c, s, u0, u1, F, F + 0.12, 0.022), 0.006));
-        if (room === L.rest && y1 >= ceil - 1e-3) add('inside', 'trim', trim('coping', ...TB(axis, c, s, u0, u1, ceil - 0.11, ceil, 0.07), 0.02));
+    // A wall surface inside (plane `axis` = c, facing s; u0..u1 along, y0..y1 up): plaster, with the room's lower
+    // finish, skirting, a dado rail over panelling, a cornice at the ceiling in the dining room.
+    const PL = (axis, c, s, u0, u1, y0, y1, slot) => (axis === 'z' ? rectZ(c, u0, y0, u1, y1, s, 0.5, worldUV(slot === 'tile' ? 0.8 : 2)) : rectX(c, u0, y0, u1, y1, s, 0.5, worldUV(slot === 'tile' ? 0.8 : 2)));
+    const TB = (axis, c, s, u0, u1, y0, y1, out) => { const a = c, b2 = c + s * out, lo = Math.min(a, b2), hi = Math.max(a, b2); return axis === 'z' ? [u0, y0, lo, u1, y1, hi] : [lo, y0, u0, hi, y1, u1]; };
+    const surface = (axis, c, s, rects, cuts) => {
+      for (const [ra, rb, y0, y1] of rects) {
+        const us = [ra, ...cuts.filter((u) => u > ra + 1e-3 && u < rb - 1e-3), rb];
+        for (let i = 0; i < us.length - 1; i++) {
+          const u0 = us[i], u1 = us[i + 1], um = (u0 + u1) / 2, room = axis === 'z' ? roomAt(um, c + s * 0.3) : roomAt(c + s * 0.3, um);
+          const yl = room.lower === 'panel' ? 1.05 : room.lower === 'tile' ? 1.5 : 0, slot = room.lower;
+          if (yl > y0 + 1e-3 && slot) add('inside', slot, PL(axis, c, s, u0, u1, y0, Math.min(y1, yl), slot));
+          if (y1 > Math.max(y0, yl) + 1e-3) add('inside', 'plaster', PL(axis, c, s, u0, u1, Math.max(y0, yl), y1, 'plaster'));
+          if (slot === 'panel' && y1 > yl && y0 < yl) add('inside', 'trim', trim('wood', ...TB(axis, c, s, u0, u1, yl - 0.035, yl + 0.025, 0.028), 0.008));
+          if (y0 <= F + 1e-3) add('inside', 'trim', trim('wood', ...TB(axis, c, s, u0, u1, F, F + 0.12, 0.022), 0.006));
+          if (room === S.rest && y1 >= ceil - 1e-3) add('inside', 'trim', trim('coping', ...TB(axis, c, s, u0, u1, ceil - 0.11, ceil, 0.07), 0.02));
+        }
       }
+    };
+    const partCuts = { x: [], z: [] }; // (where partitions meet the outside walls: x along n/s faces, z along w/e)
+    for (const w of S.walls ?? []) { if (w.a[0] === w.b[0]) partCuts.x.push(w.a[0]); else partCuts.z.push(w.a[1]); }
+    const allCuts = { x: [...partCuts.x, ...(S.walls ?? []).filter((w) => w.a[1] === w.b[1]).flatMap((w) => [w.a[0], w.b[0]])], z: [...partCuts.z, ...(S.walls ?? []).filter((w) => w.a[0] === w.b[0]).flatMap((w) => [w.a[1], w.b[1]])] };
+    for (const [f, { holes }] of Object.entries(faces)) {
+      const F2 = FACE[f], c = F2.c - F2.out * (T + 0.004), s = -F2.out, ua = F2.ns ? -inX : -inZ, ub = -ua;
+      const inner = holes.filter((q) => q[2] < ceil && q[3] > F).map((q) => [q[0], q[1], Math.max(q[2], F), Math.min(q[3], ceil)]);
+      surface(F2.ns ? 'z' : 'x', c, s, holedRects(ua, ub, F, ceil, inner), F2.ns ? allCuts.x : allCuts.z);
+      // the outside wall as an occluder (its inner part; once)
+      if (si === 0) for (const [u0, u1, y0, y1] of holedRects(F2.ns ? -hx : -hz, F2.ns ? hx : hz, 0, top, holes)) occ.push(F2.ns ? [u0, y0, Math.min(F2.c, F2.c - F2.out * T), u1, y1, Math.max(F2.c, F2.c - F2.out * T)] : [Math.min(F2.c, F2.c - F2.out * T), y0, u0, Math.max(F2.c, F2.c - F2.out * T), y1, u1]);
     }
-  };
-  const partCuts = { x: [], z: [] }; // (where partitions meet the outside walls: x along n/s faces, z along w/e)
-  for (const w of L.walls ?? []) { if (w.a[0] === w.b[0]) partCuts.x.push(w.a[0]); else partCuts.z.push(w.a[1]); }
-  const allCuts = { x: [...partCuts.x, ...(L.walls ?? []).filter((w) => w.a[1] === w.b[1]).flatMap((w) => [w.a[0], w.b[0]])], z: [...partCuts.z, ...(L.walls ?? []).filter((w) => w.a[0] === w.b[0]).flatMap((w) => [w.a[1], w.b[1]])] };
-  for (const [f, { holes }] of Object.entries(faces)) {
-    const F2 = FACE[f], c = F2.c - F2.out * (T + 0.004), s = -F2.out, ua = F2.ns ? -inX : -inZ, ub = -ua;
-    const inner = holes.filter((q) => q[2] < ceil).map((q) => [q[0], q[1], q[2], Math.min(q[3], ceil)]);
-    surface(F2.ns ? 'z' : 'x', c, s, holedRects(ua, ub, F, ceil, inner), F2.ns ? allCuts.x : allCuts.z);
-    // the outside wall as an occluder (its inner part)
-    for (const [u0, u1, y0, y1] of holedRects(F2.ns ? -hx : -hz, F2.ns ? hx : hz, 0, top, holes)) occ.push(F2.ns ? [u0, y0, Math.min(F2.c, F2.c - F2.out * T), u1, y1, Math.max(F2.c, F2.c - F2.out * T)] : [Math.min(F2.c, F2.c - F2.out * T), y0, u0, Math.max(F2.c, F2.c - F2.out * T), y1, u1]);
-  }
-  // partitions: solid; plaster both sides with each side's room's finishes; their doorways cased in wood; the hatch
-  // with a shelf; the kitchen door's leaf half open
-  for (const w of L.walls ?? []) {
-    const alongZ = w.a[0] === w.b[0], c = alongZ ? w.a[0] : w.a[1], ua = Math.min(alongZ ? w.a[1] : w.a[0], alongZ ? w.b[1] : w.b[0]), ub = Math.max(alongZ ? w.a[1] : w.a[0], alongZ ? w.b[1] : w.b[0]);
-    const t = 0.075, axis = alongZ ? 'x' : 'z', holes = [...(w.doors ?? []).map(([u0, u1, hh = 2.3]) => [u0, u1, F, F + hh]), ...(w.hatches ?? [])];
-    const rects = holedRects(ua, ub, F, ceil, holes);
-    for (const [u0, u1, y0, y1] of rects) {
-      const b = alongZ ? [c - t, y0, u0, c + t, y1, u1] : [u0, y0, c - t, u1, y1, c + t];
-      collide.push(b); occ.push(b); block.push(b);
-      add('inside', 'plaster', box(...b, worldUV(2), alongZ ? 'nxpx' : 'nzpz')); // (its ends and the edges of its openings)
+    // partitions: solid; plaster both sides with each side's room's finishes; their doorways cased in wood; the hatch
+    // with a shelf; the kitchen door's leaf half open
+    for (const w of S.walls ?? []) {
+      const alongZ = w.a[0] === w.b[0], c = alongZ ? w.a[0] : w.a[1], ua = Math.min(alongZ ? w.a[1] : w.a[0], alongZ ? w.b[1] : w.b[0]), ub = Math.max(alongZ ? w.a[1] : w.a[0], alongZ ? w.b[1] : w.b[0]);
+      const t = 0.075, axis = alongZ ? 'x' : 'z', holes = [...(w.doors ?? []).map(([u0, u1, hh = 2.3]) => [u0, u1, F, F + hh]), ...(w.hatches ?? [])];
+      const rects = holedRects(ua, ub, F, ceil, holes);
+      for (const [u0, u1, y0, y1] of rects) {
+        const b = alongZ ? [c - t, y0, u0, c + t, y1, u1] : [u0, y0, c - t, u1, y1, c + t];
+        collide.push(b); occ.push(b); block.push(b);
+        add('inside', 'plaster', box(...b, worldUV(2), alongZ ? 'nxpx' : 'nzpz')); // (its ends and the edges of its openings)
+      }
+      const cuts = allCuts[alongZ ? 'z' : 'x'].filter((u) => u > ua && u < ub);
+      for (const s of [-1, 1]) surface(axis, c + s * (t + 0.002), s, rects, cuts);
+      for (const [u0, u1, hh = 2.3] of w.doors ?? []) for (const s of [-1, 1]) {
+        const cas = (a0, a1, b0, b1) => add('inside', 'trim', trim('wood', ...TB(axis, c + s * t, s, a0, a1, b0, b1, 0.02), 0.006));
+        cas(u0 - 0.08, u0, F, F + hh + 0.08); cas(u1, u1 + 0.08, F, F + hh + 0.08); cas(u0 - 0.08, u1 + 0.08, F + hh, F + hh + 0.08);
+      }
+      for (const [u0, u1, y0] of w.hatches ?? []) add('inside', 'trim', trim('laminate', ...(alongZ ? [c - 0.3, y0 - 0.04, u0 - 0.05, c + 0.3, y0, u1 + 0.05] : [u0 - 0.05, y0 - 0.04, c - 0.3, u1 + 0.05, y0, c + 0.3]), 0.01));
     }
-    const cuts = allCuts[alongZ ? 'z' : 'x'].filter((u) => u > ua && u < ub);
-    for (const s of [-1, 1]) surface(axis, c + s * (t + 0.002), s, rects, cuts);
-    for (const [u0, u1, hh = 2.3] of w.doors ?? []) for (const s of [-1, 1]) {
-      const cas = (a0, a1, b0, b1) => add('inside', 'trim', trim('wood', ...TB(axis, c + s * t, s, a0, a1, b0, b1, 0.02), 0.006));
-      cas(u0 - 0.08, u0, F, F + hh + 0.08); cas(u1, u1 + 0.08, F, F + hh + 0.08); cas(u0 - 0.08, u1 + 0.08, F + hh, F + hh + 0.08);
-    }
-    for (const [u0, u1, y0] of w.hatches ?? []) add('inside', 'trim', trim('laminate', ...(alongZ ? [c - 0.3, y0 - 0.04, u0 - 0.05, c + 0.3, y0, u1 + 0.05] : [u0 - 0.05, y0 - 0.04, c - 0.3, u1 + 0.05, y0, c + 0.3]), 0.01));
-  }
 
-  // ---- props ----
-  for (const p of L.props ?? []) {
-    const [x0, z0, x1, z1] = propBox(p), y0 = F, y1 = F + (p.h ?? 1);
-    if (p.solid !== false) { const b = [x0, y0, z0, x1, y1, z1]; collide.push(b); occ.push(b); if ((p.h ?? 1) > 1.2) block.push(b); }
-    else if (p.kind !== 'chair') occ.push([x0, y0, z0, x1, y1, z1]);
-    for (const [slot, g] of propGeo(p, [x0, y0, z0, x1, y1, z1], rnd)) add('inside', slot, g);
+    // ---- props ----
+    for (const p of S.props ?? []) {
+      const [x0, z0, x1, z1] = propBox(p), y0 = F, y1 = F + (p.h ?? 1);
+      if (p.solid !== false) { const b = [x0, y0, z0, x1, y1, z1]; collide.push(b); occ.push(b); if ((p.h ?? 1) > 1.2) block.push(b); }
+      else if (p.kind !== 'chair') occ.push([x0, y0, z0, x1, y1, z1]);
+      for (const [slot, g] of propGeo(p, [x0, y0, z0, x1, y1, z1], rnd)) add('inside', slot, g);
+    }
+    // ---- lamps: a cord, a shade, its lit underside ----
+    for (const [x, z] of S.lamps ?? []) {
+      const y = ceil - 0.65;
+      add('inside', 'trim', trim('dark', x - 0.008, y + 0.2, z - 0.008, x + 0.008, ceil, z + 0.008, 0.002));
+      add('inside', 'trim', trim('shade', x - 0.2, y, z - 0.2, x + 0.2, y + 0.22, z + 0.2, 0.06));
+      add('inside', 'lamp', rectY(y - 0.002, x - 0.15, z - 0.15, x + 0.15, z + 0.15, -1, 1));
+      lamps.push([x, y - 0.1, z]);
+    }
+    // ---- inside decals: a menu board by the hatch, a poster, stains and scuffs, grime in the corners ----
+    const iDecal = (o, a, b, la, lb, n, cell) => decal('inside', o, a, b, la, lb, n, cell);
+    for (const d of S.decals ?? defaultInsideDecals({ ...L, ...S, floor: F, doors: si === 0 ? L.doors : [], boards: S.boards ?? si === 0 }, faces, rnd)) iDecal(V3(...d.o), V3(...d.a), V3(...d.b), d.w, d.h, V3(...d.n), DECALS[d.cell]);
   }
-  // ---- lamps: a cord, a shade, its lit underside ----
-  for (const [x, z] of L.lamps ?? []) {
-    const y = ceil - 0.65;
-    add('inside', 'trim', trim('dark', x - 0.008, y + 0.2, z - 0.008, x + 0.008, ceil, z + 0.008, 0.002));
-    add('inside', 'trim', trim('shade', x - 0.2, y, z - 0.2, x + 0.2, y + 0.22, z + 0.2, 0.06));
-    add('inside', 'lamp', rectY(y - 0.002, x - 0.15, z - 0.15, x + 0.15, z + 0.15, -1, 1));
-    lamps.push([x, y - 0.1, z]);
-  }
-  // ---- inside decals: a menu board by the hatch, a poster, stains and scuffs, grime in the corners ----
-  const iDecal = (o, a, b, la, lb, n, cell) => decal('inside', o, a, b, la, lb, n, cell);
-  for (const d of L.decals ?? defaultInsideDecals(L, faces, rnd)) iDecal(V3(...d.o), V3(...d.a), V3(...d.b), d.w, d.h, V3(...d.n), DECALS[d.cell]);
 
   // ---- bake the light inside; merge ----
   const insideGeos = Object.entries(parts.inside).filter(([s]) => s !== 'lamp' && s !== 'decal').flatMap(([, gs]) => gs);
@@ -251,8 +262,8 @@ function faceYaw(f) { return { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2
 // the dining room, stains by the kitchen door and the tables, scuffs at the doorways.
 function defaultInsideDecals(L, faces, rnd) {
   const out = [], F = L.floor, inZ = L.hz - L.wall, inX = L.hx - L.wall;
-  out.push({ o: [(L.menuX ?? 0) - 0.6, 1.75, -inZ + 0.01], a: [1, 0, 0], b: [0, 1, 0], w: 1.2, h: 0.9, n: [0, 0, 1], cell: 'menu' });
-  out.push({ o: [-0.15, 1.35, inZ - 0.01], a: [-1, 0, 0], b: [0, 1, 0], w: 0.6, h: 0.85, n: [0, 0, -1], cell: 'poster' });
+  if (L.boards !== false) out.push({ o: [(L.menuX ?? 0) - 0.6, F + 1.6, -inZ + 0.01], a: [1, 0, 0], b: [0, 1, 0], w: 1.2, h: 0.9, n: [0, 0, 1], cell: 'menu' });
+  if (L.boards !== false) out.push({ o: [L.posterX ?? -0.15, F + 1.2, inZ - 0.01], a: [-1, 0, 0], b: [0, 1, 0], w: 0.6, h: 0.85, n: [0, 0, -1], cell: 'poster' });
   for (const p of L.props ?? []) if (p.kind === 'table' || p.kind === 'island') out.push({ o: [p.at[0] - 0.6, F + 0.002, p.at[1] - 0.6], a: [1, 0, 0], b: [0, 0, 1], w: 1.2, h: 1.2, n: [0, 1, 0], cell: rnd() < 0.5 ? 'stain' : 'ring' });
   for (const w of L.walls ?? []) for (const [u0, u1] of w.doors ?? []) {
     const alongZ = w.a[0] === w.b[0], c = alongZ ? w.a[0] : w.a[1];
@@ -347,6 +358,16 @@ function propGeo(p, b, rnd) {
           if (wide) T('cardboard', x0 + u, y + 0.025, z0 + 0.04, x0 + u + bw, y + 0.025 + bh, z1 - 0.06, 0.01); else T('cardboard', x0 + 0.04, y + 0.025, z0 + u, x1 - 0.06, y + 0.025 + bh, z0 + u + bw, 0.01);
         }
       }
+      break;
+    }
+    case 'bed': {
+      // a wood frame on legs, the mattress, a pillow at the head (its -z end... or its +z end, whichever is nearer
+      // the wall: always the +z end here), a headboard
+      T('wood', x0, y0 + 0.12, z0, x1, y0 + 0.3, z1, 0.02);
+      for (const [lx, lz] of [[x0, z0], [x1 - 0.06, z0], [x0, z1 - 0.06], [x1 - 0.06, z1 - 0.06]]) T('wood', lx, y0, lz, lx + 0.06, y0 + 0.12, lz + 0.06, 0.005);
+      T('fabric', x0 + 0.04, y0 + 0.3, z0 + 0.04, x1 - 0.04, y1, z1 - 0.04, 0.06);
+      T('laminate', x0 + 0.15, y1, z1 - 0.5, x1 - 0.15, y1 + 0.12, z1 - 0.12, 0.05);
+      T('wood', x0, y0, z1 - 0.06, x1, y0 + 1.0, z1, 0.02);
       break;
     }
     case 'boxes': {

@@ -108,8 +108,10 @@ test('town: walls, barriers and buildings break; a wall piece comes down with th
   const table = JSON.parse(readFileSync(new URL('../map/forest.json', import.meta.url), 'utf8'));
   const map = new MapCollision(bytes), forest = new Forest(table, map);
   const kinds = (k) => forest.items.map((it, i) => [it, i]).filter(([it]) => it.kind === k);
-  for (const k of ['wall', 'barrier', 'house']) assert.ok(kinds(k).length, k);
-  for (const [it] of [...kinds('wall'), ...kinds('barrier'), ...kinds('house')]) assert.ok(it.tris.length && it.foot && it.hp === FOREST_RULES.town[it.kind]);
+  // (The town's buildings with rooms are kit buildings now and stand; the water tower still comes down.)
+  for (const k of ['wall', 'barrier', 'tower']) assert.ok(kinds(k).length, k);
+  assert.equal(kinds('house').length, 0);
+  for (const [it] of [...kinds('wall'), ...kinds('barrier'), ...kinds('tower')]) assert.ok(it.tris.length && it.foot && it.hp === FOREST_RULES.town[it.kind]);
   // A bullet does a part of its damage to them (the room scales it: shotDamage).
   const [bar, bi] = kinds('barrier')[0];
   assert.deepEqual(forest.damage(bi, shotDamage(bar, GUN.tommy.damage)), [bi, Math.round((bar.max - shotDamage(bar, GUN.tommy.damage)) * 10) / 10]);
@@ -117,7 +119,7 @@ test('town: walls, barriers and buildings break; a wall piece comes down with th
   const [top, ti] = forest.items.map((it, i) => [it, i]).find(([it]) => it.on >= 0);
   const d = forest.damage(top.on, 1e4);
   assert.ok(Array.isArray(d[0]) && d.some(([j, hp]) => j === ti && hp === 0));
-  // (No fuel stop any more: the corner block where the gas station was falls like a house.)
+  // (No fuel stop any more: the corner block stands where the gas station was.)
   assert.equal(kinds('station').length, 0);
 });
 

@@ -10,6 +10,9 @@
 //  props: kind, at [x, z] (its middle), size [w, d] (before turning), h, rot (0 / 90), cover ('low' / 'high': checked).
 //  passages: the clear space of each corridor [x0, z0, x1, z1] (checked against METRICS.corridor).
 //  stairStrip: where the stairs and their landings run (kept clear of props).
+//  menuX, posterX: where along the north and south walls the menu board and the poster go; boards: false for neither.
+//  levels, midSlab, storeys: a building of more than one storey (each storey its own walls, rooms, rest, props,
+//    lamps, stairStrip, passages; the outside doors with the ground floor).
 export const BLDG2 = {
   name: 'BLDG 2', hx: 8, hz: 7, wall: 0.3, floor: 0.15, roof: 4.5, slab: 0.4, parapet: 5.5,
   doors: [['n', 2, 1.6, 2.45], ['s', -2, 1.6, 2.45]],
@@ -114,4 +117,151 @@ export const WING = {
   outside: { awning: ['s', 1], pilasterEvery: 4, plinth: 0.55, band: [2.95, 3.1], cornice: 4.35 },
 };
 
-export const KIT_LAYOUTS = { 'BLDG 2': BLDG2, 'BLDG 4': BLDG4, 'Middle-left wing': WING };
+// The four buildings below were house models (world/houses.js) until they were made from the kit. Their stairs run
+// up the east wall (world/town.js: the first flight in the column against it, a second one beside it); the ground
+// floor's loot lies in the south-west corner, the one upstairs (the corner block) in the north-west.
+
+// BLDG 1: a pharmacy. The counter across the front by the north door, shelves of stock on the north wall, a waiting
+// corner with a low table by the west door, a consulting room (exam table, desk, cabinet) in the middle of the south side.
+export const BLDG1 = {
+  name: 'BLDG 1', hx: 7.5, hz: 6, wall: 0.3, floor: 0.15, roof: 4.5, slab: 0.4, parapet: 5.5,
+  doors: [['n', -2, 1.6, 2.45], ['w', 1, 1.6, 2.45]],
+  stairStrip: [4.0, -5.7, 7.2, 5.7],
+  walls: [
+    { a: [-2.0, 1.6], b: [3.2, 1.6], doors: [[0.4, 1.8]] }, // the consulting room's north wall and door
+    { a: [-2.0, 1.6], b: [-2.0, 5.7] },
+    { a: [3.2, 1.6], b: [3.2, 5.7] },
+  ],
+  rooms: [{ name: 'consulting', box: [-2.0, 1.6, 3.2, 5.7], floor: 'tile', lower: 'tile' }],
+  rest: { name: 'pharmacy', floor: 'wood', lower: 'panel' },
+  menuX: 3.55, posterX: -2.4,
+  props: [
+    { kind: 'counter', at: [-2.0, -1.2], size: [2.4, 0.6], h: 1.05, cover: 'low' },
+    { kind: 'shelf', at: [-3.6, -5.45], size: [0.9, 0.45], h: 1.9, cover: 'high' },
+    { kind: 'shelf', at: [1.8, -5.45], size: [2.0, 0.45], h: 1.9, cover: 'high' },
+    { kind: 'table', at: [-5.0, -2.6], size: [0.8, 0.8], h: 0.45 },
+    { kind: 'chair', at: [-5.0, -3.4], size: [0.45, 0.45], h: 0.9, solid: false, rot: 0 },
+    { kind: 'chair', at: [-5.0, -1.8], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 },
+    { kind: 'chair', at: [-5.8, -2.6], size: [0.45, 0.45], h: 0.9, solid: false, rot: 90 },
+    { kind: 'crates', at: [-5.2, 3.0], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+    { kind: 'boxes', at: [-0.6, -3.4], size: [0.9, 0.7], h: 0.8, solid: false },
+    // the consulting room
+    { kind: 'island', at: [0.6, 3.0], size: [1.8, 0.7], h: 0.95, cover: 'low' },
+    { kind: 'table', at: [1.6, 4.9], size: [1.4, 0.7], h: 0.75 },
+    { kind: 'chair', at: [1.6, 4.2], size: [0.45, 0.45], h: 0.9, solid: false, rot: 0 },
+    { kind: 'shelf', at: [-1.6, 3.8], size: [0.45, 1.4], h: 1.9, cover: 'high' },
+  ],
+  lamps: [[-4.8, -2.6], [-1.6, -2.4], [1.8, -3.2], [-4.6, 2.6], [0.6, 3.8], [5.2, 0]],
+  outside: { awning: ['n', -2], pilasterEvery: 4, plinth: 0.55, band: [2.95, 3.1], cornice: 4.35 },
+};
+
+// BLDG 3: a bar. The bar counter across the room with the bottles' shelf and a drinks fridge behind it, tables,
+// a stack of kegs and crates by the south door (low cover), a store room in the north-west corner.
+export const BLDG3 = {
+  name: 'BLDG 3', hx: 7.5, hz: 5, wall: 0.3, floor: 0.15, roof: 4.5, slab: 0.4, parapet: 5.5,
+  doors: [['w', 1.5, 1.6, 2.45], ['s', 2, 1.6, 2.45]],
+  stairStrip: [4.0, -4.7, 7.2, 4.7],
+  walls: [
+    { a: [-3.6, -4.7], b: [-3.6, -1.2] }, // the store room's east wall
+    { a: [-7.2, -1.2], b: [-3.6, -1.2], doors: [[-6.0, -4.6]] }, // its south wall and door
+  ],
+  rooms: [{ name: 'store', box: [-7.2, -4.7, -3.6, -1.2], floor: 'concrete' }],
+  rest: { name: 'bar', floor: 'wood', lower: 'panel' },
+  menuX: 2.9, posterX: -1.2,
+  props: [
+    { kind: 'counter', at: [-1.0, -3.2], size: [4.0, 0.6], h: 1.05, cover: 'low' },
+    { kind: 'shelf', at: [-2.0, -4.45], size: [1.8, 0.45], h: 1.9, cover: 'high' },
+    { kind: 'fridge', at: [1.6, -4.35], size: [0.8, 0.7], h: 1.95, cover: 'high' },
+    { kind: 'table', at: [-4.6, 1.4], size: [1.2, 0.8], h: 0.75 },
+    { kind: 'table', at: [-1.6, 1.0], size: [1.2, 0.8], h: 0.75 },
+    { kind: 'table', at: [1.4, 0.4], size: [1.2, 0.8], h: 0.75 },
+    ...[[-4.6, 1.4], [-1.6, 1.0], [1.4, 0.4]].flatMap(([x, z]) => [{ kind: 'chair', at: [x - 0.35, z - 0.7], size: [0.45, 0.45], h: 0.9, solid: false, rot: 0 }, { kind: 'chair', at: [x + 0.35, z + 0.7], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 }]),
+    { kind: 'crates', at: [-2.6, 3.6], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+    // the store room
+    { kind: 'shelf', at: [-3.9, -3.0], size: [0.45, 2.4], h: 1.9, cover: 'high' },
+    { kind: 'boxes', at: [-6.3, -3.6], size: [0.9, 0.7], h: 0.8, solid: false },
+  ],
+  lamps: [[-1.0, -2.6], [-4.6, 1.4], [-1.6, 1.0], [1.4, 0.4], [-5.4, -3.0], [2.4, 3.2]],
+  outside: { awning: ['s', 2], pilasterEvery: 4, plinth: 0.55, band: [2.95, 3.1], cornice: 4.35 },
+};
+
+// The garage: a car workshop. A tool bench along the north wall, a steel stand and a pile of tyres in crates
+// (low cover), racking; an office in the north-west corner. The roller door (world/town.js) fills the south side.
+export const GARAGE = {
+  name: 'Garage', hx: 7.5, hz: 5.5, wall: 0.3, floor: 0.15, roof: 4.5, slab: 0.4, parapet: 5.5,
+  doors: [['w', 2, 1.6, 2.45]],
+  stairStrip: [4.0, -5.2, 7.2, 5.2],
+  walls: [
+    { a: [-3.4, -5.2], b: [-3.4, -1.6], doors: [[-4.4, -3.0]] }, // the office's east wall and door
+    { a: [-7.2, -1.6], b: [-3.4, -1.6] },
+  ],
+  rooms: [{ name: 'office', box: [-7.2, -5.2, -3.4, -1.6], floor: 'wood', lower: 'panel' }],
+  rest: { name: 'workshop', floor: 'concrete', lower: 'tile' },
+  boards: false, // (no menu board or poster: the bay and the bench fill the walls)
+  props: [
+    { kind: 'kcounter', at: [0.0, -4.85], size: [3.2, 0.7], h: 0.9 },
+    { kind: 'island', at: [2.2, -1.0], size: [1.6, 0.8], h: 0.95, cover: 'low' },
+    { kind: 'crates', at: [-1.6, 0.6], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+    { kind: 'shelf', at: [3.0, -4.95], size: [1.6, 0.45], h: 1.9, cover: 'high' },
+    { kind: 'boxes', at: [-2.4, 3.2], size: [0.9, 0.7], h: 0.8, solid: false },
+    // the office
+    { kind: 'table', at: [-5.4, -4.5], size: [1.4, 0.7], h: 0.75 },
+    { kind: 'chair', at: [-5.4, -3.75], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 },
+    { kind: 'shelf', at: [-5.6, -1.9], size: [1.6, 0.45], h: 1.9, cover: 'high' },
+  ],
+  lamps: [[-1.6, -2.4], [1.6, -2.4], [-1.6, 2.2], [1.6, 2.2], [-5.3, -3.4], [5.4, 0]],
+  outside: { pilasterEvery: 4, plinth: 0.55, band: [2.95, 3.1], cornice: 4.35 },
+};
+
+// The corner block: two storeys. A café on the ground floor (counter, a cake fridge, tables, booths along the
+// south wall), and a flat upstairs (a living room with a sofa, a kitchenette and dining table, a bedroom). The
+// first flight runs up the east wall, the second beside it, up through the roof.
+export const CORNER = {
+  name: 'Corner block', hx: 7, hz: 6, wall: 0.3, floor: 0.15, roof: 7.5, slab: 0.4, parapet: 8.5,
+  levels: [0, 4.25], midSlab: 0.3,
+  doors: [['n', -2.5, 1.6, 2.45], ['w', 2, 1.6, 2.45]],
+  storeys: [
+    {
+      stairStrip: [3.5, -5.7, 6.7, 5.7],
+      rest: { name: 'café', floor: 'wood', lower: 'panel' },
+      menuX: 1.6, posterX: -1.2,
+      props: [
+        { kind: 'counter', at: [1.0, -1.0], size: [0.6, 2.4], h: 1.05, cover: 'low' },
+        { kind: 'fridge', at: [2.6, -5.3], size: [0.8, 0.7], h: 1.95, cover: 'high' },
+        { kind: 'table', at: [-4.8, -1.8], size: [1.2, 0.8], h: 0.75 },
+        { kind: 'table', at: [-1.8, -1.2], size: [1.2, 0.8], h: 0.75 },
+        { kind: 'table', at: [-4.6, 1.6], size: [1.2, 0.8], h: 0.75 },
+        ...[[-4.8, -1.8], [-1.8, -1.2], [-4.6, 1.6]].flatMap(([x, z]) => [{ kind: 'chair', at: [x - 0.35, z - 0.7], size: [0.45, 0.45], h: 0.9, solid: false, rot: 0 }, { kind: 'chair', at: [x + 0.35, z + 0.7], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 }]),
+        { kind: 'booth', at: [-1.6, 5.4], size: [1.8, 0.6], h: 1.0, cover: 'low' },
+        { kind: 'table', at: [-1.6, 4.55], size: [1.4, 0.7], h: 0.75 },
+        { kind: 'crates', at: [1.6, 3.0], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+      ],
+      lamps: [[-4.8, -1.8], [-1.8, -1.2], [-4.6, 1.6], [-1.6, 4.4], [1.0, -1.0], [1.6, 3.0]],
+    },
+    {
+      stairStrip: [1.3, -5.7, 6.7, 5.7],
+      walls: [
+        { a: [-6.7, 1.0], b: [-1.6, 1.0], doors: [[-4.6, -3.2]] }, // the bedroom's north wall and door
+        { a: [-1.6, 1.0], b: [-1.6, 5.7] },
+      ],
+      rooms: [{ name: 'bedroom', box: [-6.7, 1.0, -1.6, 5.7], floor: 'wood' }],
+      rest: { name: 'living', floor: 'wood', lower: 'panel' },
+      props: [
+        { kind: 'booth', at: [-5.4, 0.62], size: [1.6, 0.6], h: 1.0, cover: 'low' }, // (the sofa, against the bedroom wall)
+        { kind: 'table', at: [-5.4, -0.4], size: [1.0, 0.6], h: 0.45 },
+        { kind: 'kcounter', at: [-2.3, -5.35], size: [2.6, 0.7], h: 0.9 },
+        { kind: 'table', at: [-1.0, -2.6], size: [1.2, 0.8], h: 0.75 },
+        { kind: 'chair', at: [-1.35, -3.3], size: [0.45, 0.45], h: 0.9, solid: false, rot: 0 },
+        { kind: 'chair', at: [-0.65, -1.9], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 },
+        { kind: 'crates', at: [0.2, -0.4], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+        // the bedroom
+        { kind: 'bed', at: [-4.0, 4.6], size: [1.6, 2.0], h: 0.55 },
+        { kind: 'shelf', at: [-2.1, 2.2], size: [0.45, 1.6], h: 1.9, cover: 'high' },
+      ],
+      lamps: [[-5.0, -1.6], [-1.0, -2.6], [-2.3, -4.6], [-4.0, 3.4], [0.2, 0.6]],
+    },
+  ],
+  outside: { awning: ['n', -2.5], pilasterEvery: 4.5, plinth: 0.55, band: [4.0, 4.2], cornice: 7.35 },
+};
+
+export const KIT_LAYOUTS = { 'BLDG 2': BLDG2, 'BLDG 4': BLDG4, 'Middle-left wing': WING, 'BLDG 1': BLDG1, 'BLDG 3': BLDG3, Garage: GARAGE, 'Corner block': CORNER };
