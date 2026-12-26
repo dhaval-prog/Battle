@@ -104,6 +104,9 @@ import { BARREL_HEAT, GunFx, HIT_GLOW } from './weapons/gunfx.js';
 import { GunAnim } from './weapons/gunAnim.js';
 import { NEW_GUNS, scopeFits, loadFileGuns, makePistol } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
+import { createCaptions } from './ui/captions.js';
+import { applyPalette } from './ui/palette.js';
+import { assistTarget, assistTurn } from './player/aimAssist.js';
 import { HitFx } from './fx/hits.js';
 import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
 
@@ -641,6 +644,8 @@ function wallHole(at) {
 }
 const hitFx = new HitFx(gunFx.pops, document.body, gunFx.smoke); // (how someone shows a hit: fx/hits.js)
 const sense = createSense(camera); // (hits on you, gunfire and footsteps round you: ui/sense.js)
+const captions = createCaptions(document.body, () => !!settings.captions); // (Settings › Sound captions)
+applyPalette(settings.colorBlind ?? 'off'); // (Settings › Colour-blind mode: ui/palette.js)
 let grenades = null;
 let heldGrenade = null;
 
@@ -1912,9 +1917,33 @@ const look = (dx, dy, k) => {
     freePitch = THREE.MathUtils.clamp(freePitch + dy * k, -0.6 - pitch, 1.2 - pitch);
     return;
   }
+  // (Settings › Aim assist: slower over a target, and a turn bent a little towards it: player/aimAssist.js)
+  const A = assistHit ? assistTurn(assistLevel(), assistHit, -dx * k) : null;
+  if (A) k *= A.scale;
   yaw -= dx * k;
+  if (A) yaw += A.bend;
   pitch = THREE.MathUtils.clamp(pitch + dy * k, -0.6, 0.9);
 };
+// Aim assist: off / low / high; until chosen, low on a touch screen and off with a mouse.
+let assistHit = null;
+const assistLevel = () => settings.aimAssist ?? (isTouch ? 'low' : 'off');
+const _asDir = new THREE.Vector3(), _asTargets = [], _asPool = [];
+function updateAimAssist() {
+  assistHit = null;
+  const L = assistLevel();
+  if (L === 'off' || !ctl || ctl.dead || freeLook || mode !== 'play' || !(ctl.input.aim || ctl.input.fire)) return;
+  _asTargets.length = 0;
+  const add = (p, h) => { const t = _asPool[_asTargets.length] ??= new THREE.Vector3(); t.set(p.x, p.y + h, p.z); _asTargets.push(t); };
+  for (const e of enemies) if (!e.dead && e.c.root.visible && hurtsMate(e) && !isMate(e)) add(e.c.root.position, e.ctl.prone ? 0.3 : e.ctl.crouched ? 0.8 : 1.2);
+  for (const r of remotes.values()) if (r.alive && r.c?.root) add(r.c.root.position, (r.state?.k ?? 0) === 2 ? 0.3 : (r.state?.k ?? 0) === 1 ? 0.8 : 1.2);
+  if (!_asTargets.length) return;
+  camera.getWorldDirection(_asDir);
+  assistHit = assistTarget(L, { position: camera.position, dir: _asDir }, _asTargets, (t) => {
+    const d = camera.position.distanceTo(t);
+    return solids.ray(camera.position, _rayTo.copy(t).sub(camera.position).normalize(), d, 'shot') >= d - 0.4;
+  });
+}
+const _rayTo = new THREE.Vector3();
 function setFreeLook(on) {
   if (freeLook === on) return;
   freeLook = on;
@@ -5862,6 +5891,8 @@ function tick(dt, render = true) {
     sense.update(dt, senseSrc, hero.root.position);
   }
   updateSuppress(dt);
+  updateAimAssist();
+  captions.update(dt);
   updateNadeWarn();
   updateMelee(dt);
   if (hitFx.stop > 0) dt *= 0.05;

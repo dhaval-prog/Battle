@@ -180,10 +180,13 @@ function buildGraph() {
 // ---- playback ------------------------------------------------------------------------------
 // opts: volume, rate, pos (world) + camera for pan/distance, wet (reverb), echo
 export const soundLog = { on: false, names: [] }; // (for tests: which sounds were asked for)
+// Anyone listening for what sounds play (ui/captions.js: Settings › Sound captions): fn(name, pos, camera, volume).
+export const soundHook = { fn: null };
 // muffle: a cutoff (Hz) for the sound's high end (in a hollow in the furniture: dull).
 // raw: straight out, past the deafened muffle (the ringing in your own ears). delay: s before it starts.
 export function play(name, { volume = 1, rate = 1, pos = null, camera = null, wet = 0.35, echo = 0.3, muffle = 0, raw = false, delay = 0 } = {}) {
   if (soundLog.on) soundLog.names.push(name);
+  if (soundHook.fn) soundHook.fn(name, pos, camera, volume); // (before the audio checks: captions work muted too)
   if (!ctx || ctx.state !== 'running') return;
   let buf = buffers[name];
   if (Array.isArray(buf)) buf = buf[Math.floor(Math.random() * buf.length)];

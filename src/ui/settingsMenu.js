@@ -1,3 +1,4 @@
+import { applyPalette } from './palette.js';
 import { HIT_STYLE } from '../fx/style.js';
 // Gear button (top right) + settings sheet. Changing graphics reloads the
 // page so the right model and renderer setup are used from the start.
@@ -151,6 +152,10 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
   choice('aimview', 'aimView');
   choice('dot', 'dotColor');
   choice('motion', 'motion');
+  choice('assist', 'aimAssist', () => settings.aimAssist ?? (touchDevice ? 'low' : 'off'));
+  choice('cvd', 'colorBlind');
+  sheet.querySelectorAll('[data-cvd]').forEach((o) => o.addEventListener('click', () => applyPalette(settings.colorBlind)));
+  toggle('captions', 'captions');
   const sens = sheet.querySelector('#aimSens'), sensVal = sheet.querySelector('#aimSensVal');
   const showSens = () => { sens.value = Math.round(settings.aimSens * 100); sensVal.textContent = `${sens.value}%`; };
   showSens();
