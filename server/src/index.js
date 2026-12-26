@@ -1,6 +1,7 @@
 // The multiplayer server: a Cloudflare Worker with one Durable Object per room (a match of up to 20).
 //   wss://<worker>/room/<CODE>   joins the room named CODE (letters and digits), made the first time it's asked for
 //   https://<worker>/health      answers "ok"
+//   POST https://<worker>/t      the game's anonymous statistics (telemetry.js): written to the logs
 // The game's rules for a room are in room.js; this file is only the connection to it: each player's
 // WebSocket, its messages in, the replies out, and a snapshot of everyone to everyone SNAP_HZ times a second
 // while anyone is in the room. A room keeps nothing once it's empty (no storage is used).
@@ -10,6 +11,7 @@ import { Forest } from './forest.js';
 import MAP_FILE from '../map/collision.bin'; // (the map's collision: tools/export-map.cjs)
 import FOREST from '../map/forest.json'; // (the forest's pieces in it, that break: tools/export-map.cjs)
 import { SNAP_HZ } from '../../src/net/protocol.js';
+import { telemetry } from './telemetry.js';
 
 const ROOM = /^\/room\/([A-Za-z0-9]{3,16})$/;
 const MAX_MSG = 2048; // bytes: anything longer isn't one of ours
@@ -19,6 +21,11 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname === '/health') return new Response('ok');
+    if (url.pathname === '/t') { // (the same pages as may play; a beacon has no preflight)
+      const o = req.headers.get('Origin'), ok = (env.ALLOWED_ORIGINS || '').split(',').map((x) => x.trim()).filter(Boolean);
+      if (o && ok.length && !ok.includes(o) && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o)) return new Response('forbidden', { status: 403 });
+      return telemetry(req);
+    }
     const m = url.pathname.match(ROOM);
     if (!m) return new Response('not found', { status: 404 });
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected a WebSocket', { status: 426 });

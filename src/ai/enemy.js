@@ -247,7 +247,7 @@ export class Enemy {
     } else if (from.y < y0 || from.y > y1) return null;
     if (t0 > t1 || t1 < 0 || t0 > max) return null;
     const t = Math.max(0, t0), y = from.y + dir.y * t;
-    return { t, head: !this.ctl.prone && y > y0 + h * 0.86 };
+    return { t, head: !this.ctl.prone && y > y0 + h * 0.86, limb: !this.ctl.prone && y < y0 + h * 0.48 }; // (limb: the legs, for the hit's sound)
   }
 
   // Took damage (from: where it came from). Returns true if that killed it.

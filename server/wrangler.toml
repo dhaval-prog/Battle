@@ -22,3 +22,7 @@ class_name = "RoomObject"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RoomObject"]
+
+# Logs (POST /t's anonymous statistics are written here, one JSON line each): Workers Logs in the dashboard.
+[observability]
+enabled = true

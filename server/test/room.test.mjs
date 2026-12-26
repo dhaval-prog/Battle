@@ -361,3 +361,26 @@ test('room: melee lands within reach, not through a wall, not too often; from be
   assert.equal(out.all.find((m) => m.t === 'hit').fin, 2);
   assert.ok(out.all.find((m) => m.t === 'kill' && m.why === 'melee'));
 });
+
+test('a shot rewinds the target to the time the shooter saw (vt), within what its ping allows', () => {
+  const r = room(), a = r.join().player, b = r.join().player;
+  put(r, a.id, 0, 0); put(r, b.id, 0, -20);
+  r.receive(a.id, st([0, 0, 0], { rtt: 200 })); // its ping allows looking back 200/2 + 100 (+80 slack)
+  for (let i = 1; i <= 12; i++) { r.tick(50); r.receive(b.id, st([0.4 * i, 0, -20])); }
+  // The shooter's screen showed b 240 ms back: further than the 200 ms its ping guesses, within the slack.
+  const vt = r.now() - 240, was = r.posAt(b, vt).pos, guess = r.posAt(b, r.now() - 200).pos;
+  assert.ok(Math.abs(was[0] - guess[0]) > 0.3); // far enough apart that only the vt one hits
+  r.receive(a.id, { t: 'shot', from: [0, 1.2, 0], dir: [was[0] / 20, 0, -1], g: 'tommy', wall: 300, hit: b.id, vt });
+  assert.equal(b.hp, 100 - GUN.tommy.damage);
+  // A view claimed further back than the ping allows (shooting at where someone used to be) falls back to the guess.
+  for (let i = 13; i <= 20; i++) { r.tick(50); r.receive(b.id, st([0.4 * i, 0, -20])); }
+  const old = r.now() - 245, there = r.posAt(b, old).pos;
+  assert.ok(Math.abs(there[0] - r.posAt(b, r.now() - 110).pos[0]) > 0.8 && Math.abs(there[0] - b.pos[0]) > 0.8);
+  r.receive(a.id, st([0, 0, 0], { rtt: 20 })); // now its ping allows 20/2 + 100 + 80 = 190
+  r.receive(a.id, { t: 'shot', from: [0, 1.2, 0], dir: [there[0] / 20, 0, -1], g: 'tommy', wall: 300, hit: b.id, vt: old });
+  assert.equal(b.hp, 100 - GUN.tommy.damage);
+  // A view from the future or not a number: the guess.
+  assert.equal(r._rewind(a, r.now() + 50, r.now()), Math.min(250, 20 / 2 + 100));
+  assert.equal(r._rewind(a, 'x', r.now()), 110);
+  assert.equal(r._rewind(a, r.now() - 150, r.now()), 150);
+});

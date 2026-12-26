@@ -11,6 +11,7 @@ import './hudPro.css';
 const ICON = { tommy: '/hud/tommy.png', pistol: '/hud/pistol.png', sniper: '/hud/sniper.png', shotgun: '/hud/shotgun.png', smg: '/hud/smg.png', heal: '/hud/heal.png', grenade: '/hud/grenade.png', smoke: '/icons/smoke.svg', shield: '/hud/shield.svg' };
 const RARITY = { tommy: '#a855f7', pistol: '#3b9bff' }; // guns on the minimap
 const BLUE = '#5fd3ff', RED = '#ff5a4a';
+const cvar = (k) => document.documentElement.style.getPropertyValue(k); // (ui/palette.js colour-blind colours, set inline)
 const TEAM_SIZE = { team3: 3, team5: 5 }; // boxes a side in the top bar
 const SPAN = 44; // m across the minimap
 const SHOW_MAP = false; // (the round minimap is taken out of the game: not drawn, not shown)
@@ -130,8 +131,8 @@ export function createHudPro(g) {
     for (const b of g.lootBoxes()?.boxes ?? []) if (!b.opened) put(b.pos.x, b.pos.z, 'box', '#ffd23a');
     for (const it of g.gearDrops()?.items ?? []) if (it.ground && it.def.kind === 'gun') put(it.ground.position.x, it.ground.position.z, 'gun', RARITY[it.def.id] ?? '#fff');
     const team = teamMode();
-    for (const e of g.enemies()) if (!e.dead && e.root.visible !== false) { const mate = team && e.team === 'blue'; put(e.root.position.x, e.root.position.z, mate ? 'mate' : 'enemy', mate ? BLUE : '#ff4a3d'); }
-    for (const o of g.others()) if (o.alive) put(o.x, o.z, 'enemy', '#ff4a3d');
+    for (const e of g.enemies()) if (!e.dead && e.root.visible !== false) { const mate = team && e.team === 'blue'; put(e.root.position.x, e.root.position.z, mate ? 'mate' : 'enemy', mate ? (cvar('--c-ally') || BLUE) : (cvar('--c-enemy') || '#ff4a3d')); }
+    for (const o of g.others()) if (o.alive) put(o.x, o.z, 'enemy', cvar('--c-enemy') || '#ff4a3d');
     const [nr, na] = view(p.x, p.z - 1), a = Math.atan2(nr, na), R = map.offsetWidth / 2;
     out.n.style.transform = `translate(${(Math.sin(a) * R).toFixed(1)}px, ${(-Math.cos(a) * R).toFixed(1)}px)`;
   };

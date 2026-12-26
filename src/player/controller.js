@@ -140,6 +140,10 @@ const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22,
 // comes down: FALL_LAND, STUMBLE); swung off onto the platform with the stick held, it goes on at `carry` m/s, the
 // knees taking the step down (`step`, m/s). The swing meets the wall in front (a ray `ray` m up the body): stopped
 // `gap` m off it, bounced back with `bounce` of its speed, and a jolt through the body from `jolt` m/s.
+// Out of cover or up off a ledge into a run (the stick held): the speed it leaves with (cover: `carry` x the step
+// away's own; the ledge: `ledge` m/s along the way it climbed), and the run's clip faded in over `fade` s (longer
+// than the usual 0.2, so the stand or step flows into the stride instead of cutting to it).
+export const EXIT_BLEND = { carry: 0.9, ledge: 1.6, fade: 0.32 };
 export const ASC_OUT = { keep: 0.85, carry: 2.4, step: 1.4, ray: 1.0, gap: 0.2, bounce: 0.35, jolt: 0.35 };
 // (pull: going up, the hands come this much nearer the feet at full speed, the elbows bent: the body pulled up
 // to the clamp, not hanging off straight arms.)
@@ -988,9 +992,11 @@ export class PlayerController {
     if (!m.planted && over >= 0.5) { m.planted = true; this.onHang?.('plant', m.knee); }
     this.moveSpeed = 0;
     if (t < t5) return true;
-    // Up: on the floor at the top, and (the stick held) straight on into the run.
+    // Up: on the floor at the top, and (the stick held) straight on into the run: a first step's speed along the
+    // way it climbed, the run eased in over the stand (EXIT_BLEND).
     p.y = this.solids ? this.solids.groundAt(p.x, p.z, p.y + STEP_UP) : m.top;
     c.climbPose = null;
+    if (Math.hypot(this.input.moveX ?? 0, this.input.moveY ?? 0) > 0.3) { this.vel.x = m.dir.x * EXIT_BLEND.ledge; this.vel.z = m.dir.z * EXIT_BLEND.ledge; this._exitFade = EXIT_BLEND.fade; }
     this._jumped = false;
     this._endMove();
     return false;
@@ -2032,7 +2038,7 @@ export class PlayerController {
     c.stillCrouch = !cc && this.grounded && this.crouched && !this.prone && !animMoving; // (crouched still, turning on the spot too: character.js keeps the guard)
     if (cc && (clip !== c.currentName || cc.restart)) c.play(clip, { fade: cc.fade, timeScale: scale, once: !!cc.once, restart: !!cc.restart });
     else if (cc?.pace) c.actions[clip].timeScale = scale; // (a sneak: kept at the body's pace)
-    else if (clip !== c.currentName) c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : clip.startsWith('stairs') ? 0.15 : 0.2, timeScale: scale });
+    else if (clip !== c.currentName) { c.play(clip, { fade: clip.startsWith('jump') ? 0.1 : this._exitFade ?? (clip.startsWith('stairs') ? 0.15 : 0.2), timeScale: scale }); this._exitFade = null; }
     else if (clip.startsWith('stairs')) c.actions[clip].timeScale = scale;
     this.state = this.reloading ? this.reloading : clip;
   }
@@ -2267,6 +2273,8 @@ export class PlayerController {
       const k = f * 4, i = Math.min(3, Math.floor(k)), y = S.yaw[i] + (S.yaw[i + 1] - S.yaw[i]) * (k - i);
       this.facing = wrap(S.F + (y * S.m * Math.PI) / 180);
       this._covSeq = null;
+      // (off into a run, the stick held: the step's own speed carried on, and the run eased in over it: EXIT_BLEND)
+      if (amount > 0.3) { const v = Math.hypot(S.dx, S.dz) / Math.max(0.1, S.dur) * EXIT_BLEND.carry; this.vel.x = S.dx / Math.max(1e-3, Math.hypot(S.dx, S.dz)) * v; this.vel.z = S.dz / Math.max(1e-3, Math.hypot(S.dx, S.dz)) * v; this._exitFade = EXIT_BLEND.fade; }
       return null;
     }
     this.facing = S.F;
