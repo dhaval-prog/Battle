@@ -8,7 +8,8 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 // portrait: your character's face (a picture's URL), by your name and at the top; reward: { stars, won, unlocks }
 // (stars in all, whether you won, and the Customize choices this match opened).
-export function showResults({ title, note = '', rows, onHome, teams = null, again = null, portrait = null, reward = null }) {
+// highlight(done): plays your best kill again (fx/replay.js); done once it's over.
+export function showResults({ title, note = '', rows, onHome, teams = null, again = null, portrait = null, reward = null, highlight = null }) {
   document.getElementById('results')?.remove();
   const el = document.createElement('div');
   el.id = 'results';
@@ -26,10 +27,12 @@ export function showResults({ title, note = '', rows, onHome, teams = null, agai
     <table><thead><tr><th>#</th><th>Player</th><th>Kills</th></tr></thead><tbody>${rows.map((r, i) =>
       `<tr class="${r.me ? 'me' : ''}${top !== null && r.kills === top ? ' win' : ''}"><td>${i + 1}</td><td>${nameCell(r)}</td><td>${r.kills}</td></tr>`).join('')}</tbody></table>
     ${gift}
+    ${highlight ? '<button type="button" class="rs-watch">▶ Watch highlight</button>' : ''}
     ${again ? '<button type="button" class="rs-again">Play again</button>' : ''}
     <button type="button" class="rs-home" aria-label="Home">${HOME}<span>Home</span></button></div>`;
   el.querySelector('.rs-home').addEventListener('click', () => onHome?.());
   el.querySelector('.rs-again')?.addEventListener('click', () => { el.remove(); again(); });
+  el.querySelector('.rs-watch')?.addEventListener('click', () => highlight(() => {}));
   document.body.appendChild(el);
   return el;
 }

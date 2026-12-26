@@ -83,6 +83,7 @@ import { RemotePlayer } from './net/remote.js';
 import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
+import { Replay } from './fx/replay.js';
 import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
 import { showHome } from './ui/home.js';
 import { charName, familyOf } from './ui/characters.js';
@@ -255,6 +256,19 @@ const joinVertices = (root) => root?.traverse((o) => {
   o.geometry = mergeVertices(o.geometry);
 });
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !VLOW && (FULL || !isTouch), powerPreference: VLOW ? 'low-power' : 'default' });
+// compileAsync, as three.js has it, but safe when a material is thrown away before its shader is ready (a fallen
+// soldier's, a loot box's): three's own waits on a program that's gone and throws from its timer. Same steps: compile
+// gathers and starts the shaders, then the materials are checked every 10 ms until each is ready (or gone).
+renderer.compileAsync = function (scene, cam, target = null) {
+  const mats = this.compile(scene, cam, target), props = this.properties;
+  return new Promise((resolve) => {
+    const check = () => {
+      for (const m of mats) { const p = props.get(m).currentProgram; if (!p || p.isReady()) mats.delete(m); }
+      if (!mats.size) resolve(scene); else setTimeout(check, 10);
+    };
+    if (this.extensions.get('KHR_parallel_shader_compile') !== null) check(); else setTimeout(check, 10);
+  });
+};
 // The view's size: its own box on the page (styles.css #game), not the window's, which an iPad can report short.
 const viewSize = () => [canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight];
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75 (1.5 on a phone), Low 1.
@@ -3711,7 +3725,7 @@ function endRoyale(all) {
     if (!teamOver || mode !== 'play') return;
     resetInput();
     document.exitPointerLock?.();
-    showResults({ title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+    showResults({ highlight: replay.has ? (done) => watchHighlight(done) : null, title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
   }, won ? 1800 : 2200);
 }
 // The mode changed in Settings while playing.
@@ -3752,6 +3766,21 @@ const FEED_ICON = {
 const FEED_HEAD = '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 0v4M6 8v4M0 6h4M8 6h4" stroke="currentColor" stroke-width="1.6"/></svg>';
 const STREAK = ['', '', 'DOUBLE KILL', 'TRIPLE KILL'];
 let streakN = 0, streakAt = -1e9;
+// The highlight replay (fx/replay.js): every soldier's last seconds kept; your best kill cut out and kept, to watch
+// from the results (Watch highlight).
+const replay = new Replay(() => (hero ? [hero, ...enemies.map((e) => e.c)] : []));
+function watchHighlight(after) {
+  if (!replay.has || replay.playing) return false;
+  hero?.hideBody?.(false);
+  document.body.classList.add('replaying');
+  replayEl.querySelector('.rp-label').textContent = replay.best.label;
+  return replay.play(camera, () => { document.body.classList.remove('replaying'); after?.(); });
+}
+const replayEl = document.createElement('div');
+replayEl.id = 'replayBar';
+replayEl.innerHTML = '<b>REPLAY</b><span class="rp-label"></span><button type="button">Skip ▸▸</button>';
+replayEl.querySelector('button').addEventListener('click', () => replay.stop());
+document.body.append(replayEl);
 function streakName(n) { return n < 2 ? '' : STREAK[n] ?? `MULTI KILL ×${n}`; }
 // how: the gun ('tommy', 'sniper', ...), 'grenade', 'melee' or 'zone'. o: { head, dist } (m), when known.
 function killed(by, who, how, o = {}) {
@@ -3775,6 +3804,7 @@ function killed(by, who, how, o = {}) {
     streakN = now - streakAt <= FEED.streak ? streakN + 1 : 1; streakAt = now;
     const sn = streakName(streakN);
     if (sn) { const t = document.createElement('em'); t.textContent = '×' + streakN; row.append(t); }
+    if (!online) replay.kill({ victim: who.bot?.c, killer: hero, streak: streakN, head: o.head, dist: o.dist, label: [sn, o.head ? 'HEAD SHOT' : '', o.dist >= FEED.far ? Math.round(o.dist) + ' m' : '', String(who.name ?? '').toUpperCase()].filter(Boolean).join(' · ') });
     eliminated(who.name, sn, o.head);
   }
   if (who === meCb) row.classList.add('me');
@@ -3906,7 +3936,7 @@ function endTeamMatch(winner, all) {
     document.exitPointerLock?.();
     teamHudEl.classList.add('hidden');
     specEl.classList.add('hidden');
-    showResults({ title, note, rows, teams: TEAMS, portrait: portraitUrl, reward: rewardCard(winner === 'blue'), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+    showResults({ highlight: replay.has ? (done) => watchHighlight(done) : null, title, note, rows, teams: TEAMS, portrait: portraitUrl, reward: rewardCard(winner === 'blue'), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
   }, 1800);
 }
 // A CPU soldier's shot at another (a team match): rolled for a hit as at you; a hit takes 9-13 hp off it.
@@ -4151,6 +4181,7 @@ function emptyHanded() {
   redSmoke.clear();
   footprints.clear();
   gunAnim?.clear();
+  replay.reset(); streakN = 0;
   blastMarks.clear(); // (the furniture as new for the next match)
   forestBreak?.reset(); // (and the forest: every tree standing again)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
@@ -5520,7 +5551,7 @@ function endMatch({ title, note = '', rows }) {
   document.getElementById('panel').classList.add('hidden');
   const won = !!rows[0]?.me && rows[0].kills > 0 && !(rows[1]?.kills === rows[0].kills);
   if (won) earnStars(STARS.match);
-  showResults({ title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: goHome });
+  showResults({ highlight: replay.has ? (done) => watchHighlight(done) : null, title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: goHome });
 }
 const winnerNote = (rows) => (rows[0]?.kills > 0 ? `${rows[0].name} wins with ${rows[0].kills} kill${rows[0].kills > 1 ? 's' : ''}` : 'Nobody scored a kill');
 // Leave (Settings, in a match): the table as it stands, then Home.
@@ -5822,7 +5853,8 @@ function frame() {
   // (The home panel covers nothing: the game is drawn under it.)
   const grey = homeGrey();
   if (grey !== document.body.classList.contains('home-grey')) document.body.classList.toggle('home-grey', grey);
-  if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
+  if (replay.playing) { replay.update(dt); if (composer) composer.render(); else renderer.render(scene, camera); } // (the highlight: the game stopped, its soldiers posed from what was kept)
+  else if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
   tel.frame(raw * 1000, !paused && mode === 'play');
   if (mode === 'play' && !paused) matchSecs += raw;
@@ -6081,6 +6113,7 @@ function tick(dt, render = true) {
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
   flashLights.update(dt, camera.position); // (the CPU soldiers' muzzle flashes share a few lights)
   if (render && mode === 'play' && hero) placeAmmoArc();
+  if (mode === 'play' && hero && !online) replay.record(dt);
   if (!render) return;
   shafts?.update(dt, renderer);
   ambient.update(dt, camera, renderer);
@@ -6116,4 +6149,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };

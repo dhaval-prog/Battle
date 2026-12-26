@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Battle · error dashboard</title>
+<style>
+  :root { --surface: #ffffff; --plane: #f9f9f9; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2; --bar: #257de0; --ring: rgba(11,11,11,.10); }
+  @media (prefers-color-scheme: dark) { :root { --surface: #191919; --plane: #0b0b0b; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747; --bar: #338ced; --ring: rgba(255,255,255,.10); } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--plane); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } .sub { color: var(--ink2); margin: 0 0 16px; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 16px; }
+  label { display: flex; flex-direction: column; gap: 3px; color: var(--ink2); font-size: 12px; }
+  input { font: inherit; padding: 7px 9px; border: 1px solid var(--ring); border-radius: 6px; background: var(--surface); color: var(--ink); min-width: 240px; }
+  button { font: inherit; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--bar); color: #fff; cursor: pointer; }
+  .card { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .tiles { display: flex; gap: 28px; flex-wrap: wrap; } .tile b { display: block; font-size: 28px; font-weight: 700; } .tile span { color: var(--ink2); font-size: 12px; }
+  .chart { position: relative; height: 120px; display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--axis); margin-top: 12px; }
+  .chart .b { flex: 1; position: relative; height: 100%; display: flex; align-items: flex-end; cursor: default; }
+  .chart .b i { display: block; width: 100%; background: var(--bar); border-radius: 4px 4px 0 0; min-height: 0; }
+  .chart .b:hover i { filter: brightness(1.15); }
+  .axis { display: flex; justify-content: space-between; color: var(--ink2); font-size: 11px; margin-top: 4px; }
+  .tip { position: fixed; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--ring); border-radius: 6px; padding: 5px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; }
+  table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: 7px 8px; border-top: 1px solid var(--grid); vertical-align: top; }
+  th { color: var(--ink2); font-weight: 600; font-size: 12px; border-top: 0; } td.n { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  code { font-size: 12px; color: var(--ink2); } .msg { font-weight: 600; word-break: break-word; }
+  .spark { display: flex; align-items: flex-end; gap: 1px; height: 22px; width: 120px; } .spark i { flex: 1; background: var(--bar); border-radius: 1px 1px 0 0; min-height: 0; }
+  .muted { color: var(--ink2); } .err { color: #c0392b; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Error dashboard</h1>
+  <p class="sub">The game's crash reports, added up by kind (server/src/errors.js). Anonymous: a message, where in the game's code, touch or not, the graphics preset.</p>
+  <form id="f">
+    <label>Server <input id="url" placeholder="https://battle-server.<account>.workers.dev" required></label>
+    <label>Dashboard key <input id="key" type="password" autocomplete="off" required></label>
+    <button>Load</button> <span id="state" class="muted"></span>
+  </form>
+  <div id="out"></div>
+</main>
+<div class="tip" id="tip"></div>
+<script type="module">
+// The key stays in this tab only (sessionStorage); the server's address is remembered.
+const $ = (id) => document.getElementById(id), esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+$('url').value = localStorage.getItem('errDash.url') || '';
+$('key').value = sessionStorage.getItem('errDash.key') || '';
+const ago = (ms) => { const s = (Date.now() - ms) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
+const tip = $('tip');
+function bars(hourly, now) {
+  const max = Math.max(1, ...hourly), H = 3600e3;
+  return `<div class="chart">${hourly.map((n, i) => {
+    const t = new Date(Math.floor(now / H) * H - (hourly.length - 1 - i) * H);
+    return `<div class="b" data-tip="${esc(t.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))} · ${n} error${n === 1 ? '' : 's'}"><i style="height:${(n / max) * 100}%"></i></div>`;
+  }).join('')}</div><div class="axis"><span>${hourly.length} h ago</span><span>max ${max} an hour</span><span>now</span></div>`;
+}
+const spark = (h) => { const m = Math.max(1, ...h); return `<div class="spark" title="the last ${h.length} hours">${h.map((n) => `<i style="height:${(n / m) * 100}%"></i>`).join('')}</div>`; };
+function render(d) {
+  const last24 = d.hourly.slice(-24).reduce((a, b) => a + b, 0);
+  $('out').innerHTML = `
+    <div class="card"><div class="tiles">
+      <div class="tile"><b>${d.total}</b><span>errors kept in all</span></div>
+      <div class="tile"><b>${last24}</b><span>in the last 24 hours</span></div>
+      <div class="tile"><b>${d.kinds}</b><span>different errors</span></div></div>
+      ${bars(d.hourly, d.now)}</div>
+    <div class="card"><table><thead><tr><th>Count</th><th>Error</th><th>Last ${d.hourly.length} h</th><th>Devices</th><th>Seen</th></tr></thead><tbody>
+      ${d.items.map((e) => `<tr><td class="n">${e.n}</td><td><div class="msg">${esc(e.msg)}</div><code>${esc(e.at || '(no place)')}</code></td><td>${spark(e.hours)}</td>
+        <td class="muted">${Math.round((e.touch / e.n) * 100)}% touch<br>${esc(Object.entries(e.gfx).sort((a, b) => b[1] - a[1]).map(([g, n]) => g + ' ' + n).join(', ') || '—')}</td>
+        <td class="muted">last ${ago(e.last)}<br>first ${ago(e.first)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No errors reported.</td></tr>'}
+    </tbody></table></div>`;
+  for (const b of $('out').querySelectorAll('[data-tip]')) {
+    b.addEventListener('pointermove', (ev) => { tip.textContent = b.dataset.tip; tip.style.display = 'block'; tip.style.left = ev.clientX + 12 + 'px'; tip.style.top = ev.clientY - 30 + 'px'; });
+    b.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+  }
+}
+async function load() {
+  const url = $('url').value.trim().replace(/\/+$/, '').replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'), key = $('key').value;
+  localStorage.setItem('errDash.url', url); sessionStorage.setItem('errDash.key', key);
+  $('state').textContent = 'Loading…'; $('state').className = 'muted';
+  try {
+    const r = await fetch(url + '/errors', { headers: { Authorization: 'Bearer ' + key }, cache: 'no-store' });
+    if (r.status === 401) throw new Error('wrong key');
+    if (r.status === 404) throw new Error('the dashboard is off on this server (no DASH_TOKEN set), or an old server');
+    if (!r.ok) throw new Error('the server answered ' + r.status);
+    render(await r.json());
+    $('state').textContent = 'Updated ' + new Date().toLocaleTimeString();
+  } catch (e) { $('state').textContent = 'Could not load: ' + e.message; $('state').className = 'err'; }
+}
+$('f').addEventListener('submit', (e) => { e.preventDefault(); load(); });
+if ($('url').value && $('key').value) load();
+</script>
+</body>
+</html>
