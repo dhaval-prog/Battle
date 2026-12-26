@@ -10,7 +10,7 @@
 //   buildHouse(b, [x, z])  (world/town.js) -> { group (seen and solid), box (THREE.Box3 on the floor), loot, doors (HOUSE_DOORS) }
 import * as THREE from 'three';
 
-export const HOUSES = ['house1', 'subwayhouse2', 'stonehouse4', 'cornerblock', 'watertower', 'stonebridge']; // (stonebridge: the bridge between two of them, bridgeModel)
+export const HOUSES = ['watertower', 'stonebridge']; // (BLDG 1, BLDG 3, the garage and the corner block were house models here: now kit buildings, world/kit/) // (stonebridge: the bridge between two of them, bridgeModel)
 export const HOUSE_FIT = 0.95; // (of the footprint: a little room round it)
 // The model's own ways in, on its front (+z), measured off each model once: u its middle across the model's width
 // (0 its left edge, 1 its right, seen from in front), w its width and h its height (of the model's width and height).

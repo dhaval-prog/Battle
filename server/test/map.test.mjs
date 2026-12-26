@@ -67,8 +67,8 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   assert.equal(M.nearPath([-3.59, 8.89, 6.9]), false);
   // The low cover on the open floor (src/world/coverProps.js): a road barrier stops a shot at waist height, and
   // one over its top (0.9 to 1.15 m) goes on.
-  near(M.shotRange([39.28, 0.8, -25.46], [0, 0, -1]).t, 3.3, 0.35); // (the barrier by the TV unit's end)
-  assert.ok(M.shotRange([39.28, 1.5, -25.46], [0, 0, -1]).t > 5, 'over the barrier');
+  near(M.shotRange([38.7, 0.8, -25.46], [0, 0, -1]).t, 3.3, 0.35); // (the barrier by the TV unit's end; from beside the utility pole on the pavement there, src/world/street/props.js)
+  assert.ok(M.shotRange([38.7, 1.5, -25.46], [0, 0, -1]).t > 5, 'over the barrier');
   // No cables on the map now (the TV unit's ascender taken off too): no climb paths anywhere.
   assert.equal(M.nearPath([46.0, 5.3, -23.3]), false);
   assert.equal(M.nearPath([50.9, 13.6, -23.3]), false);
@@ -112,7 +112,7 @@ test('map + room: a grenade blows a hole in the furniture you can go into; the n
   r.join();
   Object.assign(a, { pos: [-1, 0.06, -23.6], placed: true });
   // Level at knee height towards the back sofa, its front about 28.4 m back.
-  const depth = () => M.shotRange([-1, 1.0, -24.68], [0, 0, -1]).t;
+  const depth = () => M.shotRange([-1.5, 1.0, -24.68], [0, 0, -1]).t; // (beside the utility pole at x -1 on the pavement: src/world/street/props.js)
   const before = depth();
   assert.ok(Math.abs(before - 3.7) < 0.1, `${before}`);
   const out = r.receive(a.id, { t: 'boom', at: [-1, 0.67, -27.25] });

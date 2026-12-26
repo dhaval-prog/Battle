@@ -61,12 +61,46 @@ export function stoneFlight({ x0, x1, a0, a1, y0, y1, axis = 'z', copies = 1 }) 
       I[o] = idx[t] + b; I[o + 1] = idx[t + (flip ? 2 : 1)] + b; I[o + 2] = idx[t + (flip ? 1 : 2)] + b;
     }
   }
+  // Its top end: the model is open where it meets the landing, so from under the landing you looked into it (only
+  // its inner edges showed, as thin strips). Closed with a stone panel from the floor to its top step.
+  const cap = capEnd({ x0, x1, a1, y0, y1, axis, sign: Math.sign(a1 - a0) || 1 });
+  const P2 = new Float32Array(P.length + 12); P2.set(P); P2.set(cap.pos, P.length);
+  const U2 = new Float32Array(U.length + 8); U2.set(U); U2.set(cap.uv, U.length);
+  const I2 = new Uint32Array(I.length + 6); I2.set(I); I2.set(cap.idx.map((k) => k + n * K), I.length);
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(P, 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(U, 2));
-  g.setIndex(new THREE.BufferAttribute(I, 1));
+  g.setAttribute('position', new THREE.BufferAttribute(P2, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(U2, 2));
+  g.setIndex(new THREE.BufferAttribute(I2, 1));
   g.computeVertexNormals();
   const m = new THREE.Mesh(g, FL.mat);
   m.name = 'stone_stairs'; m.castShadow = m.receiveShadow = true; m.userData.ghost = true;
   return m;
+}
+
+// A quad across the flight's top end (a1), floor to top, facing on along the flight; textured with a small patch
+// of the model's side wall, so it reads as the same stone.
+function capEnd({ x0, x1, a1, y0, y1, axis, sign }) {
+  const at = (across, y) => (axis === 'z' ? [across, y, a1] : [a1, y, across]);
+  const pos = [...at(x0, y0), ...at(x1, y0), ...at(x1, y1), ...at(x0, y1)];
+  // Which way the two triangles face: out of the flight's end (+sign along the axis).
+  const out = axis === 'z' ? [0, 0, sign] : [sign, 0, 0];
+  const e1 = [pos[3] - pos[0], pos[4] - pos[1], pos[5] - pos[2]], e2 = [pos[6] - pos[0], pos[7] - pos[1], pos[8] - pos[2]];
+  const nrm = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+  const idx = nrm[0] * out[0] + nrm[1] * out[1] + nrm[2] * out[2] >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+  const [u, v] = sidePatch(), d = 0.04;
+  return { pos, uv: [u, v, u + d, v, u + d, v + d, u, v + d], idx };
+}
+// The uv of the model's side wall, halfway up and along (found once).
+let SIDE = null;
+function sidePatch() {
+  if (SIDE) return SIDE;
+  const { pos, uv, min, size } = FL;
+  let best = Infinity;
+  SIDE = [0.5, 0.5];
+  for (let i = 0; i < pos.length / 3; i++) {
+    const s = (pos[i * 3] - min.x) / size.x, h = (pos[i * 3 + 1] - min.y) / size.y, u = (pos[i * 3 + 2] - min.z) / size.z;
+    const dd = s * s + (h - 0.3) ** 2 + (u - 0.5) ** 2;
+    if (dd < best) { best = dd; SIDE = [uv[i * 2], uv[i * 2 + 1]]; }
+  }
+  return SIDE;
 }

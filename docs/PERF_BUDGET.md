@@ -20,6 +20,17 @@ For a mid-range Android phone (for example a Galaxy A5x or a Pixel 6a) on the pr
 
 These numbers are in the code, in `src/perf/budget.js` (`PERF_BUDGET`). The device test (`?bench`, `docs/DEVICE-TESTING.md`) checks its report against them and ends with a line such as `Budget: all 8 within` or `Budget: over on 1% low fps 22 (≥ 30)`.
 
+### Each kit building
+
+Kit buildings have their own budget, `BUDGET.building` in `src/world/kit/metrics.js`. `tests/kitBuildings.test.mjs` checks it.
+
+| What | Near (inside drawn) | Far (shell only) |
+|---|---|---|
+| Triangles | 60k | 14k |
+| Draw calls | 24 | 6 |
+
+Measured near: the corner block (two storeys) about 30k triangles and 11 draw calls, BLDG 2 about 28k and 13, BLDG 4 about 24k and 12, BLDG 1 about 21k and 12, BLDG 3 about 20k and 12, the garage about 17k and 13, the middle-left wing about 14k and 13. Add one draw call each for the window glass (always drawn). Far, each is about 2–3k triangles and 5 draw calls: the shell's three, the fake rooms behind the windows (one, drawn only while the real rooms aren't) and the glass. It is built and baked at load in about 0.4 s on a desktop, light probes included. The probes cost a grid lookup per lit object a frame and copies of the soldiers' materials (one set each, so each has its own light).
+
 ## Measured so far (no real phone yet)
 
 These figures are from a headless Chromium with software rendering, in a phone-sized landscape view (800 × 360) on Balanced, in a battle royale with 19 CPU soldiers alive. Rendering was in software, so the frame times show how heavy the frame is, not what a phone's GPU would do. The 4× CPU slowdown roughly stands in for a mid-range phone's CPU.
@@ -44,6 +55,8 @@ These figures are from a headless Chromium with software rendering, in a phone-s
 - With every soldier treated as in view (the worst case), logic is 3.5 ms (18–23 ms at 4×).
 
 What's left is three.js work on the soldiers' skeletons (`updateMatrixWorld`, world rotations for aiming and foot placement), about a third of the logic.
+
+**The street and code-built containers** (`src/world/street/`) add about 12 draw calls to the town: the street's kerbs, pavements, decals, debris, contact shadows, props, sign faces, shutters, puddles and light pools, plus three meshes for all the containers. That replaced one or more draw calls per scanned container model. The geometry is about 175k vertices for the containers, 37k for the props and under 10k for the kerbs and shutters. Building it all, outdoor probes included, takes about 0.4–0.5 s while the map loads (on Very Low the outdoor probes are skipped). Measured in the same headless setup; not yet on a phone.
 
 The next step is a real phone: open the game with `?bench` on a low-end Android (see `docs/DEVICE-TESTING.md`), so these estimates are replaced by numbers from the device.
 

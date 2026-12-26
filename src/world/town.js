@@ -20,10 +20,13 @@ import * as THREE from 'three';
 import { dressBuilding } from './greenery.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { buildContainer, buildOpenContainer, buildWalkInContainer, CONTAINER } from './container.js';
+import { buildContainers, CONTAINER } from './container.js';
 import { houseInside } from './houseInside.js';
 import { buildHouse, hasHouse, wallFor, wallPieces, bridgeModel } from './houses.js';
 import { stoneFlight, stoneCopies, STONE_RISERS, hasStoneStairs } from './stoneStairs.js';
+import { faceHoles } from './kit/faces.js';
+import { KIT_LAYOUTS } from './kit/layouts.js';
+import { assembleKit } from './kit/assemble.js';
 
 // The pad's north-west corner in the room (game m): its west edge just clear of the left sofa, its north edge in
 // front of the back sofa; 79.1 x 67.6 m. A plan mm is 0.1 m.
@@ -41,13 +44,13 @@ const H = TERRACE + 1.0;
 // fitted to the footprint, its door where the first door was (world/houses.js; the plain building if it doesn't load).
 // `brick`: warm red-orange brick walls with stone blocks up the corners (brickMat, quoins). `dress`: planters with bushes, ivy over the parapet, gutters and downpipes (world/greenery.js).
 export const BUILDINGS = [
-  { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: H, levels: [0], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5] },
-  { name: 'Corner block', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, color: 0xe2c880, house: 'cornerblock' }, // (was the gas station)
-  { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, house: 'subwayhouse2', doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e' },
-  { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: H, levels: [0], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2] },
-  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w', dress: true, brick: true },
-  { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, house: 'stonehouse4', doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
-  { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, house: 'house1', doors: [['n', -2], ['w', 1]], stairs: 'e', ribbed: 0.4 },
+  { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: H, levels: [0], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5], kit: true },
+  { name: 'Corner block', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, levels: [0, 4.25], color: 0xe2c880, doors: [['n', -2.5], ['w', 2]], stairs: 'e', kit: true }, // (was the gas station, then a house model: a café below, flats above)
+  { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e', kit: true },
+  { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: H, levels: [0], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2], kit: true },
+  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w', dress: true, brick: true, kit: true },
+  { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, doors: [['w', 1.5], ['s', 2]], stairs: 'e', kit: true },
+  { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, doors: [['n', -2], ['w', 1]], stairs: 'e', kit: true },
 ];
 // The courtyard (low walls, 3 m, open in the middle of each side), the propane tank (Ø 3.5 m, 11.5 m tall).
 export const COURTYARD = { x: 590.9, z: 393.4, w: 140, d: 110, h: 3, t: 0.5, arm: [4.5, 3.5] };
@@ -77,6 +80,9 @@ export const CONTAINERS = [
 // How many of the containers stand open, their doors swung back: an empty steel box to walk into
 // (world/container.js buildOpenContainer; the town picks those with room in front of their doors).
 export const OPEN_CONTAINERS = 6;
+// The stacks: every `every`-th closed 20-foot container (n of them) carries another, set off `shift` m along and
+// turned `turn` rad, in one of `colors`.
+export const STACKED = { n: 3, every: 3, shift: 0.45, turn: 0.07, colors: [0xb04030, 0x345c96, 0x8a8f92] };
 // The pad: concrete under the buildings, its south band and its east strip left to the forest (plan mm).
 export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 546], [0, 546]];
 // FLIGHT_W: each flight's width (and so the hatch over it, m); LANDING: the floor at its foot and its top, to turn on.
@@ -337,7 +343,9 @@ function holedSlab(kit, mat, x0, z0, x1, z1, y, t, holes) {
 // One building, in its own space (its middle on the ground at 0): returns { group, loot }.
 function building(b) {
   const M = materials(), kit = new Kit(), W = mm(b.w), D = mm(b.d), hx = W / 2, hz = D / 2, T = WALL;
-  const wall = b.brick ? brickMat() : wallMat(b.color), loot = [], openings = []; // (openings: the windows and doors, for the sun coming in: fx/shafts.js)
+  // A kit building (world/kit/): its walls, floor and roof made here only to collide (hidden); the kit draws it.
+  const L = b.kit ? KIT_LAYOUTS[b.name] : null;
+  const wall = L ? HIDDEN : b.brick ? brickMat() : wallMat(b.color), loot = [], openings = []; // (openings: the windows and doors, for the sun coming in: fx/shafts.js)
   const top = b.h - PARAPET; // the roof's top (the parapet round it up to b.h)
   const levels = b.levels ?? [0], nf = levels.length;
   // The stairs: alternate between two columns along the stair wall, each flight running the other way, so each
@@ -364,15 +372,15 @@ function building(b) {
   for (const f of flights) (holes.get(f.i) ?? holes.set(f.i, []).get(f.i)).push(f.hole);
   // Floors: the ground floor's (a step up), each level's slab and the roof's.
   if (b.kind !== 'canopy') {
-    kit.box(M.floor, -hx, 0, -hz, hx, 0.15, hz);
-    levels.forEach((y, i) => { if (i > 0) holedSlab(kit, M.floor, -hx + T, -hz + T, hx - T, hz - T, y, SLAB, holes.get(i) ?? []); });
+    kit.box(L ? HIDDEN : M.floor, -hx, 0, -hz, hx, 0.15, hz);
+    levels.forEach((y, i) => { if (i > 0) holedSlab(kit, L ? HIDDEN : M.floor, -hx + T, -hz + T, hx - T, hz - T, y, SLAB, holes.get(i) ?? []); });
     // The roof: concrete, its east part ribbed steel on BLDG 1 (the annex), the hatch over the last flight.
     const roofHoles = holes.get(nf) ?? [];
-    if (b.ribbed) {
+    if (b.ribbed && !L) {
       const xr = hx - W * b.ribbed;
       holedSlab(kit, M.roof, -hx + T, -hz + T, xr, hz - T, top, 0.4, roofHoles.filter((h) => h[0] < xr));
       holedSlab(kit, wallMat(0x8d9294, true), xr, -hz + T, hx - T, hz - T, top, 0.4, roofHoles.filter((h) => h[0] >= xr));
-    } else holedSlab(kit, M.roof, -hx + T, -hz + T, hx - T, hz - T, top, 0.4, roofHoles);
+    } else holedSlab(kit, L ? HIDDEN : M.roof, -hx + T, -hz + T, hx - T, hz - T, top, 0.4, roofHoles);
     // An open rail round each opening (STAIR_RAIL): along its open long sides and across the end the flight doesn't
     // come up at (the wall side of the column by the wall has the wall).
     for (const { hole: [x0, z0, x1, z1], col, arrive, y } of flights) {
@@ -387,29 +395,13 @@ function building(b) {
   // south faces run the whole width, the east and west between them.
   const faces = { n: { len: W, at: (u0, u1, y0, y1) => [u0, y0, -hz, u1, y1, -hz + T] }, s: { len: W, at: (u0, u1, y0, y1) => [u0, y0, hz - T, u1, y1, hz] },
     w: { len: D - 2 * T, at: (u0, u1, y0, y1) => [-hx, y0, u0, -hx + T, y1, u1] }, e: { len: D - 2 * T, at: (u0, u1, y0, y1) => [hx - T, y0, u0, hx, y1, u1] } };
-  const mat = b.name === 'Garage' ? wallMat(b.color, true) : wall, winByFace = {}; // (winByFace: each face's windows and doors, for world/greenery.js)
+  const mat = b.name === 'Garage' && !L ? wallMat(b.color, true) : wall, winByFace = {}; // (winByFace: each face's windows and doors, for world/greenery.js)
+  const fh = faceHoles(b, W, D, T, top, { bridge: BRIDGE_GAP, deck: 2.0 });
   if (b.kind !== 'canopy') for (const [f, F] of Object.entries(faces)) {
-    const hl = F.len / 2, holes = [];
-    const doorAt = (u, y, w = 1.6, h = 2.6) => holes.push([u - w / 2, u + w / 2, y + 0.15, y + h]);
-    for (const [s, u] of b.doors ?? []) if (s === f) doorAt(u, 0);
-    const gap = (u, w) => holes.push([u - w / 2, u + w / 2, top - 0.01, b.h + 1]);
-    if (b.bridgeDoor?.[0] === f) gap(b.bridgeDoor[1], BRIDGE_GAP); // (as wide as the bridge where it meets the face: its side walls meet the parapet)
-    if (b.deckDoor?.[0] === f) gap(b.deckDoor[1], 2.0);
-    if (b.bay?.[0] === f) holes.push([b.bay[1] - b.bay[2] / 2, b.bay[1] + b.bay[2] / 2, 0.15, b.bay[3]]);
-    const nwin = Math.max(1, Math.floor((F.len - 2) / 3.5));
-    for (let i = 0; i < levels.length; i++) {
-      const y = levels[i] + (i === 0 ? 0.15 : 0), y1 = i + 1 < levels.length ? levels[i + 1] : top;
-      if (y1 - y < 3) continue;
-      for (let k = 0; k < nwin; k++) {
-        const u = -hl + (k + 0.5) * (F.len / nwin), w0 = u - 0.7, w1 = u + 0.7;
-        if (holes.some((h) => h[0] < w1 + 0.4 && h[1] > w0 - 0.4 && h[2] < y + 2.4 && h[3] > y + 1)) continue; // (not into a door)
-        if (b.name === 'Garage' && i === 0) { holes.push([w0, w1, y1 - 2, y1 - 0.8]); continue; } // (high windows in the garage)
-        holes.push([w0, w1, y + 1, y + 2.4]);
-      }
-    }
+    const hl = F.len / 2, holes = fh[f].holes;
     winByFace[f] = holes.filter((h) => h[2] < top - 0.02);
     // Brick outside, plaster inside: a thin skin of plaster over the wall's inner face, the windows and doors cut out (seen only).
-    if (b.brick) {
+    if (b.brick && !L) {
       const L = 0.012, ui = f === 'n' || f === 's' ? hx - T : hl, y1 = top - 0.4, plasterIn = wallMat(0xe9e2d4);
       const inner = { n: (u0, u1, y0, ya) => [u0, y0, -hz + T, u1, ya, -hz + T + L], s: (u0, u1, y0, ya) => [u0, y0, hz - T - L, u1, ya, hz - T],
         w: (u0, u1, y0, ya) => [-hx + T, y0, u0, -hx + T + L, ya, u1], e: (u0, u1, y0, ya) => [hx - T - L, y0, u0, hx - T, ya, u1] }[f];
@@ -425,7 +417,7 @@ function building(b) {
     // Sills under the windows and a dark band at each floor's level (the slab's edge), seen only.
     // (on brick: a stone sill under each window and a stone lintel over each window and door, like the corner stones)
     const proud = (u0, u1, y0, y1, o) => { const [x0, , z0, x1, , z1] = F.at(u0, u1, 0, 0); return [x0 - (f === 'w' ? o : 0), y0, z0 - (f === 'n' ? o : 0), x1 + (f === 'e' ? o : 0), y1, z1 + (f === 's' ? o : 0)]; };
-    if (b.brick) {
+    if (L) { /* (the kit's own sills, lintels and frames) */ } else if (b.brick) {
       const st = stoneMats();
       holes.forEach((h, i) => {
         if (h[2] >= top - 0.02) return;
@@ -435,12 +427,12 @@ function building(b) {
     } else for (const h of holes) if (h[2] > 0.5 && h[3] - h[2] < 2) kit.box(M.trim, ...proud(h[0] - 0.1, h[1] + 0.1, h[2] - 0.12, h[2], 0.12), true);
   }
   // The parapet's coping, and a band at each upper floor (seen only).
-  if (b.kind !== 'canopy') {
+  if (b.kind !== 'canopy' && !L) {
     const o = 0.08;
     kit.box(M.trim, -hx - o, b.h, -hz - o, hx + o, b.h + 0.12, -hz + T + o, true); kit.box(M.trim, -hx - o, b.h, hz - T - o, hx + o, b.h + 0.12, hz + o, true);
     kit.box(M.trim, -hx - o, b.h, -hz, -hx + T + o, b.h + 0.12, hz, true); kit.box(M.trim, hx - T - o, b.h, -hz, hx + o, b.h + 0.12, hz, true);
   }
-  if (b.brick && b.kind !== 'canopy') quoins(kit, hx, hz, 0.15, b.h);
+  if (b.brick && b.kind !== 'canopy' && !L) quoins(kit, hx, hz, 0.15, b.h);
   // Greenery and rainwater pipes (world/greenery.js).
   const plants = b.dress && b.kind !== 'canopy' ? dressBuilding(kit, M, b, { hx, hz, top, h: b.h, T, sx, windows: winByFace, hidden: HIDDEN }) : null;
   // The garage's roller door, half up (its slats over the top of the bay).
@@ -464,11 +456,14 @@ function building(b) {
     levels.forEach((y, i) => loot.push([-sx * (hx - T - 1.2), (i % 2 ? -1 : 1) * (hz - T - 1.2), y + (i === 0 ? 0.15 : 0), 0]));
     loot.push([0, 0, top, 0]);
   }
+  // The kit's rooms: their partitions and props collide (hidden boxes); all it draws is made by main.js from `kitOut`.
+  const kitOut = L ? assembleKit(L, { faces: fh, flights: flights.map((f) => ({ i: f.i, hole: f.hole })), top, h: b.h }) : null;
+  if (kitOut) for (const c of kitOut.collide) kit.box(HIDDEN, ...c);
   const group = new THREE.Group();
   group.name = 'town_' + b.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   kit.build(group, group.name);
   for (const f of stone) { const m = stoneFlight(f); if (m) group.add(m); }
-  return { group, loot, flights, openings, plants };
+  return { group, loot, flights, openings, plants, kitOut };
 }
 
 // The bridge: a deck with rails each side, on two beams; between a and b (game m, x z), at y.
@@ -505,7 +500,7 @@ function flight(kit, M, [x0, z0, x1, z1], y, down, group) {
 }
 
 export function buildTown({ scene, solids }) {
-  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [], greenery = new THREE.Group();
+  const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [], greenery = new THREE.Group(), kits = [];
   greenery.name = 'town_greenery'; // (only seen, not solid: added to the scene by main.js, after the town's toon look)
   root.name = 'town';
   // The pad: a thin slab of concrete (its top 6 cm up: stepped onto).
@@ -524,7 +519,8 @@ export function buildTown({ scene, solids }) {
       h.name = b.house; root.add(h.group); loot.push(...(inside.loot.length ? inside.loot : h.loot)); boxes.push(h.box); houses.push(h);
       continue;
     }
-    const { group, loot: l, flights, openings: op, plants } = building(b), [x, z] = at(b.x, b.z);
+    const { group, loot: l, flights, openings: op, plants, kitOut } = building(b), [x, z] = at(b.x, b.z);
+    if (kitOut) kits.push({ name: b.name, x, z, y: 0.06, out: kitOut });
     if (plants) { plants.position.set(x, 0.06, z); greenery.add(plants); }
     for (const o of op) openings.push({ ...o, x, z, y: 0.06 });
     for (const f of flights) stairs.push({ name: b.name, x: x + f.walk[0], z0: z + f.walk[1], z1: z + f.walk[2], y0: f.from + 0.06, y1: f.y + 0.06 });
@@ -605,14 +601,23 @@ export function buildTown({ scene, solids }) {
     for (let d = 0.5; d <= 4; d += 0.5) for (const s of [-1, 0, 1]) { const px = c.x + fx * (c.l / 2 + d) + ax * s, pz = c.z + fz * (c.l / 2 + d) + az * s;
       if (!onPad(px, pz) || near(i, px, pz) || boxes.some((b) => px > b.min.x - 0.3 && px < b.max.x + 0.3 && pz > b.min.z - 0.3 && pz < b.max.z + 0.3)) return false; }
     return true; };
+  // Then a few of the closed 20-foot ones carry a second on top (STACKED: set off along and turned a little, as a
+  // crane leaves them): one yard (world/street/containers.js), a few draw calls for them all.
   let opened = 0;
+  const specs = [];
   for (const [i, [, , , , color]] of CONTAINERS.entries()) {
     const { x, z, yaw, l, len } = place[i], open = len < 100 && opened < OPEN_CONTAINERS && doorsClear(i);
     if (open) opened++;
-    // (The red ones that stand open are the teal site cabin, the green one the insulated container: models to walk into.)
-    const model = !open ? null : color === 0xb04030 || color === 0x783440 ? 'cabin' : color === 0x427c48 ? 'coldbox' : null;
-    boxes.push(model ? buildWalkInContainer(scene, solids, { ...CONTAINER, l, x, z, yaw }, model) : (open ? buildOpenContainer : buildContainer)(scene, solids, { ...CONTAINER, l, x, z, yaw, color }));
+    specs.push({ w: CONTAINER.w, l, x, z, y: 0.06, yaw, color, open, logo: i }); // (on the pad)
   }
+  const closedShort = specs.map((s, i) => [s, i]).filter(([s]) => !s.open && s.l < CONTAINER.l * 1.5);
+  for (const [k, [s, i]] of closedShort.entries()) {
+    if (k % STACKED.every !== 0 || k / STACKED.every >= STACKED.n) continue;
+    const off = STACKED.shift * (k % 2 ? -1 : 1), turn = STACKED.turn * (k % 2 ? 1 : -1), c = Math.cos(s.yaw), sn = Math.sin(s.yaw);
+    specs.push({ ...s, open: false, y: 0.06 + CONTAINER.h, x: s.x + sn * off, z: s.z + c * off, yaw: s.yaw + turn, color: STACKED.colors[k / STACKED.every % STACKED.colors.length], logo: i + 3 });
+  }
+  const yard = buildContainers(scene, solids, specs, { name: 'town_containers', seed: 11 });
+  boxes.push(...yard.boxes.slice(0, CONTAINERS.length));
   root.traverse((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
-  return { root, boxes, loot, stairs, houses, panels, openings, greenery, keepOut: keepOut() };
+  return { root, boxes, loot, stairs, houses, panels, openings, greenery, kits, yard, keepOut: keepOut() };
 }

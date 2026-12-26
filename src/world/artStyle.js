@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { paints, watercolourModel } from './wcBuilding.js';
 
 export const ART = {
-  houses: ['stonehouse4', 'watertower'], // house models given the full watercolour (as BLDG 1, the garage, the corner block)
+  houses: ['watertower'], // house models given the full watercolour (the town's buildings are kit buildings now: world/kit/)
   wash: { props: 0.55, forest: 0.35, room: 0.4 }, // how much of the wash each gets (0 none, 1 the walls' own)
   pale: 0.22, // how far the shade is lifted towards the paper (times the wash)
 };

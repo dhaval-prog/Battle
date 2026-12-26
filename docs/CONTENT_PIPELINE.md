@@ -77,6 +77,50 @@ Every model is within budget. The four that were over were brought in like this:
 4. Place it on the map (`src/world/*`) and add collision. The server needs it too: rerun `node tools/export-map.cjs` to rewrite `server/map/collision.bin`.
 5. Apply the art style. The town's house models take the full watercolour (`watercolourModel` in `src/world/wcBuilding.js`; add the model's name to `ART.houses` in `src/world/artStyle.js`). Props, cover and anything else placed on the map take the lighter pass, `paperWash(root, ART.wash.props)`, which keeps their own colours under the shared pigment wash and paper grain. Run it after `toonify` and the outline.
 
+## Kit buildings (made in code)
+
+Buildings you play in are made from a kit of parts in code (`src/world/kit/`), not modelled. Every town building with rooms is made this way: BLDG 1–4, the middle-left wing, the garage and the corner block. For more than one storey, give `levels` (each floor's height) and `storeys` (one layout per storey: walls, rooms, rest, props, lamps, stairStrip). The stairs (`stairs: 'e'` or `'w'` on the `BUILDINGS` entry) climb one flight per storey, alternating between the column against the wall and the one beside it, so keep both columns clear on upper storeys. Each window gets a fake room behind it for far views, four panes of breakable glass, and the building gets light probes; all of it comes from the layout, with nothing more to give. How to make one:
+
+1. **Write its layout** in `src/world/kit/layouts.js`. A layout gives:
+   - the size, storey heights and wall thickness;
+   - the outside doors;
+   - the partitions, with their doorways and hatches;
+   - the rooms, each with a floor finish and a lower-wall finish (`panel` wainscot or `tile`);
+   - the props, with kind, place, size, height, cover and solid;
+   - the lamps and the outside trims (plinth, band, cornice, pilasters, awning).
+
+   Work on a 5 cm grid. Name the building in `KIT_LAYOUTS` and set `kit: true` on its `BUILDINGS` entry in `src/world/town.js`.
+2. **Check the measurements.** Run `npm test`. `tests/kitBuildings.test.mjs` runs `checkLayout`, which tests the layout against `METRICS` (`src/world/kit/metrics.js`):
+   - doorways 1.2–1.8 m wide and at least 2.2 m high;
+   - corridors at least 2.5 m wide;
+   - low cover 0.9–1.15 m and high cover 1.5–2.1 m;
+   - storeys 2.8–4.6 m;
+   - 1 m kept clear in front of every doorway and along the stairs.
+
+   Also put the building's `BUILDINGS` entry (size, doors, parapet gaps) in the test's `TOWN` table. The same test builds the building, checks that its ground-floor loot spot is clear of solid props, and checks that it stays within `BUDGET.building` (see `docs/PERF_BUDGET.md`), that its collision stays inside its walls, that its doorways are open, and that its light is baked.
+3. **Collision.** The outside walls, floors, roof and stairs still collide from `town.js`. They are hidden there and the kit draws them. Partitions and solid props add hidden boxes too. Rerun `node tools/export-map.cjs` so the server has them.
+4. **What the kit draws** (`src/world/kit/assemble.js`):
+   - walls with real window and door reveals;
+   - chamfered trims (plinth, band, two-step cornice, coping, pilasters, sills and lintels);
+   - metal window frames set back, with a cross of mullions;
+   - door casings and open leaves, and an awning;
+   - inside, each room's floor and wall finishes, skirting, a dado rail, a crown cornice, the ceiling with its hatch hole, lamps and props;
+   - decals: rain streaks, cracks, damp, soot, posters, a menu board, stains and scuffs.
+
+   All the trims and props use one trim sheet (`STRIPS`: 16 strips in one texture), so they cost one draw call for each part.
+5. **Light** (`src/world/kit/bake.js`). At load, each vertex inside gets ambient occlusion and light from the sky through the windows and doors, plus the lamps. Partitions and tall props block that light. There are no lightmap textures.
+6. **Drawing by distance** (`src/world/kit/building.js`). The shell is always drawn. The detail part shows within 55 m. The inside shows only within 26 m or when the camera is inside. The kit is added after the toon and wash passes and brings its own watercolour materials (`src/world/kit/materials.js`).
+
+## The street and the containers (made in code)
+
+The street (`src/world/street/`) and the shipping containers (`src/world/street/containers.js`) are built in code too, like the kit buildings, and need no files. To change them:
+
+1. **Where things go** comes from the buildings' boxes and the containers (`streetLayout` in `layout.js`). Move a building or a container in `src/world/town.js` and the pavements, kerbs, roads, poles, signs and grime follow. Anything new on the pad that the street should keep clear of goes in its `obstacles` (the road barriers are passed in from `src/main.js`).
+2. **Sizes and amounts** are the constants at the top of each file: `STREET`, `SURFACE`, `CONTACT`, `PROPS`, `STREET_LIGHT`, `BREAK`, `CONTAINER_KIT`. Placement is seeded, so the same build always gives the same street.
+3. **Names on signs and containers** are made up: `SHOPS` in `props.js` and `LOGOS` in `containers.js`. Keep them original: no real shops, brands or shipping lines.
+4. **Collision.** The raised pavements, the poles, the crate stacks over half a metre, the containers (closed: one box; open: walls, roof, floor, pallet) are solid. They are the same on every graphics setting. After a change to any of them, rerun `node tools/export-map.cjs` and deploy the server again.
+5. **Cost.** Each part is one mesh, so the street is about ten draw calls and the containers three, however many there are. `node --test tests/street.test.mjs` checks the layout, the yard and the breakables.
+
 ## Credits
 
 Every outside asset needs its source and licence listed in the README's credits section in the same commit that adds it.
