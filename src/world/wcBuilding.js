@@ -30,7 +30,7 @@ export const WC = {
 // its street edge ([x0, x1] along x, the kerb's z, which side of it the drain grates lie (+-1 in z) and their x; world m) and the boxes
 // nothing goes in ([x0, y0, z0, x1, y1, z1] from its middle).
 export const WC_BUILDINGS = [
-  { name: 'town_bldg_2', hx: 8, hz: 7, ductWest: -6.69, ivy: 'greenery', street: { x: [-12.2, 13.8], kerb: 8.45, side: -1, grates: [1.6, -3.8] }, keepOut: [] },
+  { name: 'town_bldg_2', kit: true, hx: 8, hz: 7, ductWest: -6.69, ivy: 'greenery', street: { x: [-12.2, 13.8], kerb: 8.45, side: -1, grates: [1.6, -3.8] }, keepOut: [] },
   { name: 'town_bldg_4', hx: 9, hz: 6, ductWest: -3.3, ivy: 'curtains', street: { x: [-16.0, -0.7], kerb: -11.8, side: 1, grates: [-9.0, -4.2] },
     keepOut: [[-9.5, 0.2, 5.6, -3.5, 9, 18]] }, // (the bridge: off its south face, 6.5 m west of its middle, and the stone arch under it)
   // House models (world/houses.js): found by their model, their walls and roof by rays; `lip` the parapet over the
@@ -254,7 +254,7 @@ export function buildWatercolour({ scene, town, spec }) {
 
   // ---- dark metal window frames: round the openings world/town.js cut (each face's u flipped if a ray says so) ----
   const blocked = (x, y, z, dx, dz) => { ray.set(new THREE.Vector3(x + dx, y, z + dz), new THREE.Vector3(-dx, 0, -dz).normalize()); ray.far = 1.3; return ray.intersectObjects(walls, false).length > 0; };
-  const ops = (town.openings ?? []).filter((o) => Math.abs(o.x - wp.x) < 0.01 && Math.abs(o.z - wp.z) < 0.01);
+  const ops = spec.kit ? [] : (town.openings ?? []).filter((o) => Math.abs(o.x - wp.x) < 0.01 && Math.abs(o.z - wp.z) < 0.01); // (a kit building frames its own: world/kit/)
   const flip = {};
   for (const o of ops) {
     if (flip[o.face] !== undefined) continue;

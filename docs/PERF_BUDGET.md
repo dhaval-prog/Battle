@@ -20,6 +20,17 @@ For a mid-range Android phone (for example a Galaxy A5x or a Pixel 6a) on the pr
 
 These numbers are in the code, in `src/perf/budget.js` (`PERF_BUDGET`). The device test (`?bench`, `docs/DEVICE-TESTING.md`) checks its report against them and ends with a line such as `Budget: all 8 within` or `Budget: over on 1% low fps 22 (≥ 30)`.
 
+### Each kit building
+
+Kit buildings have their own budget, `BUDGET.building` in `src/world/kit/metrics.js`. `tests/kitBuildings.test.mjs` checks it.
+
+| What | Near (inside drawn) | Far (shell only) |
+|---|---|---|
+| Triangles | 60k | 14k |
+| Draw calls | 24 | 6 |
+
+BLDG 2 measures about 28k triangles and 13 draw calls near, and about 3k triangles and 3 draw calls far. It is built and baked at load in about 0.4 s on a desktop.
+
 ## Measured so far (no real phone yet)
 
 These figures are from a headless Chromium with software rendering, in a phone-sized landscape view (800 × 360) on Balanced, in a battle royale with 19 CPU soldiers alive. Rendering was in software, so the frame times show how heavy the frame is, not what a phone's GPU would do. The 4× CPU slowdown roughly stands in for a mid-range phone's CPU.
