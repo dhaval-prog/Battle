@@ -330,6 +330,7 @@ export class Enemy {
         this.o.onMeleeStart?.(this);
       }
     }
+    ctl.coarse = this.lod >= 2; // (far from the camera: the cheaper push out of the walls, world/solids.js)
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {
       ctl.shotFired = false;

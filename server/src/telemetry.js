@@ -27,12 +27,15 @@ export function readReports(text) {
   return { sid: b.sid, dev, reports: out };
 }
 
-export async function telemetry(req, log = console.log) {
+// errors(reports, dev): the crash reports, if any, for the error dashboard (errors.js).
+export async function telemetry(req, log = console.log, errors = null) {
   if (req.method !== 'POST') return new Response('POST only', { status: 405 });
   const len = +(req.headers.get('Content-Length') || 0);
   if (len > MAX_BODY) return new Response('too big', { status: 413 });
   const r = readReports(await req.text());
   if (!r) return new Response('bad', { status: 400 });
   for (const rep of r.reports) log(JSON.stringify({ tel: rep.k, sid: r.sid, dev: r.dev, ...rep }));
+  const errs = r.reports.filter((x) => x.k === 'err').map(({ msg, at }) => ({ msg, at }));
+  if (errs.length) errors?.(errs, { touch: r.dev.touch, gfx: r.dev.gfx });
   return new Response(null, { status: 204 });
 }

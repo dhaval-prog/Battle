@@ -83,6 +83,7 @@ import { RemotePlayer } from './net/remote.js';
 import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
+import { Replay } from './fx/replay.js';
 import { MP_SERVER, IN_APP, WEB_URL } from './net/config.js';
 import { showHome } from './ui/home.js';
 import { charName, familyOf } from './ui/characters.js';
@@ -159,6 +160,17 @@ localStorage.setItem(LOAD_KEY, String(Date.now()));
 // Very Low (VLOW): Low's models and textures, and then less, for phones with little memory (iPhone 11 class): no
 // shadows, plain (Lambert) shading on the room and the scenery, textures at most 512 pixels a side, a lower
 // resolution, the soldiers in their light versions without outlines, fewer small things on the ground and in the air.
+// A soldier's casings only where they can be seen: a centimetre of brass past this is nothing on screen, and each one
+// is a fall, a bounce and a floor query every frame.
+const CASING_NEAR = 25;
+const nearCam = (p) => camera.position.distanceToSquared(p) < CASING_NEAR * CASING_NEAR;
+// The window's size, kept here and changed only on a resize: reading window.innerWidth / innerHeight can make the
+// browser lay the page out again on the spot, and they were read several times a frame (the crosshair, the dot, the
+// ammo arc, the markers). These shadow the window's own in this file. (Registered before any other resize handler.)
+let innerWidth = window.innerWidth, innerHeight = window.innerHeight;
+const _readView = () => { innerWidth = window.innerWidth; innerHeight = window.innerHeight; };
+addEventListener('resize', _readView); addEventListener('orientationchange', _readView);
+window.visualViewport?.addEventListener('resize', _readView);
 const VLOW = settings.graphics === 'verylow';
 const GFX = settings.graphics === 'low' || VLOW ? 'low' : settings.graphics === 'medium' ? 'medium' : 'high';
 const HIGH = GFX === 'high', MEDIUM = GFX === 'medium';
@@ -244,6 +256,19 @@ const joinVertices = (root) => root?.traverse((o) => {
   o.geometry = mergeVertices(o.geometry);
 });
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !VLOW && (FULL || !isTouch), powerPreference: VLOW ? 'low-power' : 'default' });
+// compileAsync, as three.js has it, but safe when a material is thrown away before its shader is ready (a fallen
+// soldier's, a loot box's): three's own waits on a program that's gone and throws from its timer. Same steps: compile
+// gathers and starts the shaders, then the materials are checked every 10 ms until each is ready (or gone).
+renderer.compileAsync = function (scene, cam, target = null) {
+  const mats = this.compile(scene, cam, target), props = this.properties;
+  return new Promise((resolve) => {
+    const check = () => {
+      for (const m of mats) { const p = props.get(m).currentProgram; if (!p || p.isReady()) mats.delete(m); }
+      if (!mats.size) resolve(scene); else setTimeout(check, 10);
+    };
+    if (this.extensions.get('KHR_parallel_shader_compile') !== null) check(); else setTimeout(check, 10);
+  });
+};
 // The view's size: its own box on the page (styles.css #game), not the window's, which an iPad can report short.
 const viewSize = () => [canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight];
 // Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75 (1.5 on a phone), Low 1.
@@ -661,6 +686,7 @@ const tel = createTelemetry({
   }),
 });
 applyPalette(settings.colorBlind ?? 'off'); // (Settings › Colour-blind mode: ui/palette.js)
+document.body.classList.toggle('calm', settings.motion === 'reduced'); // (Settings › Motion › Reduced: the menus' and HUD's movement cut short too, styles.css .calm)
 let grenades = null;
 let heldGrenade = null;
 
@@ -2022,7 +2048,8 @@ function slotKey(i) {
 // The gun turned in the hand to show it off (not while firing, aiming, reloading or busy).
 function inspectGun() {
   if (!gunAnim || !ctl || ctl.dead || mode !== 'play' || busyHands() || ctl.input.fire || ads > 0.3 || !hero.armed || hero.holstered || hero.rifleGone) return false;
-  return gunAnim.inspect();
+  // (rounds missing from it: the magazine checked; full, or a gun without one: shown off)
+  return (vitals && vitals.mag < vitals.magSize && gunAnim.magCheck()) || gunAnim.inspect();
 }
 // A gun picked up (or changed to): swung up into the hands, and its name card ("THOMPSON · 50 rds").
 const gunCard = document.getElementById('gunCard');
@@ -3318,7 +3345,7 @@ function setEnemyCount(n) {
 }
 // Where the soldiers can walk (ai/navgrid.js): worked out once the map is in place, a little each frame
 // (NAV_BUDGET ms) so nothing stalls; until it's ready they run straight at you, as before.
-let nav = null, navBuild = null;
+let nav = null, navBuild = null, navSeeds = null;
 const NAV_BUDGET = { play: 2, menu: 6 }; // (more while you're not playing yet)
 // The baked shade at the foot of walls and props, and the props' contact shadows (fx/bakedAO.js): once, when the map's in.
 // (everything at the top of the scene but the guns and the effects' pools, and nothing with a body in it)
@@ -3343,8 +3370,24 @@ function startNav() {
   nav = new NavGrid({ x0, z0, nx: Math.ceil((b.max.x - x0 + 1) / cell), nz: Math.ceil((b.max.z - z0 + 1) / cell), cell });
   // (Spread from where you and the soldiers start: everywhere a soldier can walk to from there.)
   const seeds = [SPAWN, ...ENEMY_HOMES].map(({ x, z }) => [x, z, solids.groundAt(x, z, 50)]);
-  navBuild = nav.build(solidsSampler(solids), { seeds, chunk: 10 });
   for (const e of enemyPool) e.o.nav = nav;
+  navSeeds = seeds; // (for the tests: __game.navSeeds)
+  // Off the main thread (ai/navWorker.js); the old way, a little each frame, if the worker can't be made or fails.
+  const slow = () => { if (!nav.ready && !navBuild) navBuild = nav.build(solidsSampler(solids), { seeds, chunk: 10 }); };
+  try {
+    const live = liveIds(solids), n = live.length, pos = new Float32Array(n * 9), see = new Uint8Array(n), furn = new Uint8Array(n);
+    for (let k = 0; k < n; k++) { const id = live[k]; for (let j = 0; j < 9; j++) pos[k * 9 + j] = solids.pos[id * 9 + j]; see[k] = solids.see[id] >= 2 ? 2 : solids.see[id]; furn[k] = solids.furn[id]; }
+    const w = new Worker(new URL('./ai/navWorker.js', import.meta.url), { type: 'module' }), mine = nav;
+    w.onmessage = ({ data }) => {
+      w.terminate();
+      if (nav !== mine) return; // (a newer map since)
+      if (!data.ok) { console.warn('nav worker', data.error); slow(); return; }
+      mine.h.set(data.h); mine.state.set(data.state); mine.near.set(data.near); mine.region.set(data.region);
+      mine.ready = true; loadMarks.nav = performance.now() / 1000; loadMarks.navWorkerMs = Math.round(data.ms);
+    };
+    w.onerror = (e) => { e.preventDefault?.(); w.terminate(); console.warn('nav worker', e.message); slow(); };
+    w.postMessage({ pos, see, furn, grid: { x0, z0, nx: nav.nx, nz: nav.nz, cell }, seeds }, [pos.buffer, see.buffer, furn.buffer]);
+  } catch (e) { console.warn('nav worker', e); slow(); }
   warmSoon();
 }
 // Everything that only shows during a match (the plane, the soldiers hidden in it, a gun dropped for one, the
@@ -3441,7 +3484,7 @@ function enemyShot(e, from, dir) {
     // (No dust where it hit you: the screen's hit marks say it; the point on your chest, on the side it came from.)
     at = _eHit.copy(hero.root.position).add(_eSide.set(rand(-0.12, 0.12), rand(1.1, 1.4), rand(-0.12, 0.12))).addScaledVector(_eDir, -0.2);
   }
-  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onMe ? 'me' : false });
+  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: nearCam(from), smoke: false, body: onMe ? 'me' : false });
   play('gun', { volume: 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
 }
 
@@ -3682,7 +3725,7 @@ function endRoyale(all) {
     if (!teamOver || mode !== 'play') return;
     resetInput();
     document.exitPointerLock?.();
-    showResults({ title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+    showResults({ highlight: replay.has ? (done) => watchHighlight(done) : null, title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
   }, won ? 1800 : 2200);
 }
 // The mode changed in Settings while playing.
@@ -3705,8 +3748,42 @@ function endTeamScreens() {
 }
 // A kill, for the feed and the table (a teammate killed doesn't count).
 // In a match on your own, only the kills you're in show (you as YOU, gold; the others red).
-const FEED_GUN = '<svg viewBox="0 0 26 11"><path d="M0 3h17l2-2h5v3h2v3h-7l-2 4h-4l1-4H5L3 8H0z"/></svg>';
-function killed(by, who, how) {
+// Each way of killing its own mark in the feed (simple silhouettes, drawn for this game), then a head-shot mark and,
+// for a long shot, how far it was. Your kills close together are called out: DOUBLE, TRIPLE, MULTI (FEED.streak s
+// apart at most), on the row and under ELIMINATED. Rows slide in (styles.css #killFeed), the newest on top.
+const FEED = { rows: 5, show: 5, streak: 4.5, far: 30 }; // rows kept; s on screen; s between kills of a streak; m: a long shot
+const FEED_ICON = {
+  tommy: '<svg viewBox="0 0 26 11"><path d="M0 3h17l2-2h5v3h2v3h-7l-2 4h-4l1-4H5L3 8H0z"/></svg>',
+  smg: '<svg viewBox="0 0 24 11"><path d="M0 3h15l1-2h5v3h3v2h-7l-1 2h-2v3h-3V8H5L3 6H0z"/></svg>',
+  pistol: '<svg viewBox="0 0 16 11"><path d="M0 1h15v4H8l-1 1 1 5H4L3 6H0z"/></svg>',
+  sniper: '<svg viewBox="0 0 34 11"><path d="M0 4h8l2-1h3V1h7v2h4v1h10v2H23l-2 1h-5l-2 4h-3l1-4H6L4 8H0z"/></svg>',
+  shotgun: '<svg viewBox="0 0 30 11"><path d="M0 4h7l2-1h21v2H18v2h7v1h-9l-3 3H9l2-3H6L4 8H0z"/></svg>',
+  slime: '<svg viewBox="0 0 24 11"><path d="M0 4h4V2h9v2h6l3-2h2v6h-2l-3-2h-6v3h-3l-1 2H6V8H4V6H0z"/></svg>',
+  grenade: '<svg viewBox="0 0 12 13"><path d="M5 0h3v2h1l2 2-1 1a5 5 0 1 1-8 2 5 5 0 0 1 4-4V2h-1z"/></svg>',
+  melee: '<svg viewBox="0 0 13 12"><path d="M2 3a2 2 0 0 1 4-1 2 2 0 0 1 4 0 2 2 0 0 1 3 2v3a5 5 0 0 1-5 5H5a4 4 0 0 1-4-4V5a1 1 0 0 1 1-2z"/></svg>',
+  zone: '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/></svg>',
+};
+const FEED_HEAD = '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 0v4M6 8v4M0 6h4M8 6h4" stroke="currentColor" stroke-width="1.6"/></svg>';
+const STREAK = ['', '', 'DOUBLE KILL', 'TRIPLE KILL'];
+let streakN = 0, streakAt = -1e9;
+// The highlight replay (fx/replay.js): every soldier's last seconds kept; your best kill cut out and kept, to watch
+// from the results (Watch highlight).
+const replay = new Replay(() => (hero ? [hero, ...enemies.map((e) => e.c)] : []));
+function watchHighlight(after) {
+  if (!replay.has || replay.playing) return false;
+  hero?.hideBody?.(false);
+  document.body.classList.add('replaying');
+  replayEl.querySelector('.rp-label').textContent = replay.best.label;
+  return replay.play(camera, () => { document.body.classList.remove('replaying'); after?.(); });
+}
+const replayEl = document.createElement('div');
+replayEl.id = 'replayBar';
+replayEl.innerHTML = '<b>REPLAY</b><span class="rp-label"></span><button type="button">Skip ▸▸</button>';
+replayEl.querySelector('button').addEventListener('click', () => replay.stop());
+document.body.append(replayEl);
+function streakName(n) { return n < 2 ? '' : STREAK[n] ?? `MULTI KILL ×${n}`; }
+// how: the gun ('tommy', 'sniper', ...), 'grenade', 'melee' or 'zone'. o: { head, dist } (m), when known.
+function killed(by, who, how, o = {}) {
   const team = teamOn();
   if (!by || !who || (!team && by !== meCb && who !== meCb)) return;
   if (team && by !== who && by.team !== who.team) teamKills.set(by, (teamKills.get(by) ?? 0) + 1);
@@ -3715,24 +3792,36 @@ function killed(by, who, how) {
   const name = (c) => (c === meCb ? 'YOU' : c.name);
   const col = (c) => (c === ZONE_CB ? '#6fc3ff' : team && TEAMS[c.team] ? TEAMS[c.team].css : c === meCb ? '#ffc94a' : team ? '#e4e4e4' : '#ff6b5a');
   a.textContent = name(by); a.style.color = col(by);
-  if (how === 'grenade') m.textContent = '✸'; else if (how === 'melee') m.textContent = '✊'; else m.innerHTML = FEED_GUN;
-  m.className = 'how';
+  m.innerHTML = FEED_ICON[how] ?? FEED_ICON.tommy;
+  m.className = 'how ' + (FEED_ICON[how] ? how : 'tommy');
+  if (o.head) { const h = document.createElement('i'); h.className = 'hs'; h.innerHTML = FEED_HEAD; h.title = 'head shot'; m.append(h); }
+  if (o.dist >= FEED.far) { const d = document.createElement('small'); d.textContent = Math.round(o.dist) + 'm'; m.append(d); }
   b.textContent = name(who); b.style.color = col(who);
-  row.append(a, m, b);
-  if (by === meCb && who !== meCb) { row.classList.add('mine'); eliminated(who.name); }
+  if (by === ZONE_CB) row.append(m, b); else row.append(a, m, b);
+  if (by === meCb && who !== meCb) {
+    row.classList.add('mine');
+    const now = performance.now() / 1000;
+    streakN = now - streakAt <= FEED.streak ? streakN + 1 : 1; streakAt = now;
+    const sn = streakName(streakN);
+    if (sn) { const t = document.createElement('em'); t.textContent = '×' + streakN; row.append(t); }
+    if (!online) replay.kill({ victim: who.bot?.c, killer: hero, streak: streakN, head: o.head, dist: o.dist, label: [sn, o.head ? 'HEAD SHOT' : '', o.dist >= FEED.far ? Math.round(o.dist) + ' m' : '', String(who.name ?? '').toUpperCase()].filter(Boolean).join(' · ') });
+    eliminated(who.name, sn, o.head);
+  }
+  if (who === meCb) row.classList.add('me');
   feedEl.prepend(row);
-  while (feedEl.children.length > 4) feedEl.lastChild.remove();
-  setTimeout(() => row.classList.add('gone'), 5000);
-  setTimeout(() => row.remove(), 5600);
+  while (feedEl.children.length > FEED.rows) feedEl.lastChild.remove();
+  setTimeout(() => row.classList.add('gone'), FEED.show * 1000);
+  setTimeout(() => row.remove(), FEED.show * 1000 + 600);
 }
 // Your kill: ELIMINATED and their name under the crosshair for a moment.
 const elimEl = document.createElement('div');
 elimEl.id = 'elimBanner';
 document.body.appendChild(elimEl);
 let elimT = 0;
-function eliminated(name) {
-  elimEl.innerHTML = 'ELIMINATED <span></span>';
+function eliminated(name, streak = '', head = false) {
+  elimEl.innerHTML = 'ELIMINATED <span></span>' + (streak || head ? '<small></small>' : '');
   elimEl.querySelector('span').textContent = String(name ?? '').toUpperCase();
+  if (streak || head) elimEl.querySelector('small').textContent = [streak, head ? 'HEAD SHOT' : ''].filter(Boolean).join(' · ');
   elimEl.classList.remove('show'); void elimEl.offsetWidth; elimEl.classList.add('show');
   clearTimeout(elimT); elimT = setTimeout(() => elimEl.classList.remove('show'), 1600);
 }
@@ -3766,16 +3855,17 @@ function spectateCamera(dt) {
 // Each side's squad plan (ai/tactics.js), a few times a second: the enemy it goes for, each soldier's part, the
 // stance. sides: [[its CPU soldiers, its foes, everyone on it], ...].
 const squadState = new Map(); // side name -> planSquad's state
-let squadT = 0;
+// (Each squad on its own clock, started at a random point of it, so the plans are spread over the frames rather than
+// all made in one: a battle royale has 19 squads. foes may be a function, called only when that squad plans.)
 function planSquads(dt, sides) {
-  squadT -= dt;
-  if (squadT > 0) return;
-  squadT = TACTICS.every;
   for (const [name, squad, foes, mates, urgent = false] of sides) {
-    if (!squadState.has(name)) squadState.set(name, {});
+    if (!squadState.has(name)) squadState.set(name, { t: Math.random() * TACTICS.every });
     const st = squadState.get(name);
+    if ((st.t -= dt) > 0) continue;
+    st.t += TACTICS.every;
+    if (st.t < 0) st.t = Math.random() * TACTICS.every; // (back after a pause: spread out again)
     st.urgent = urgent;
-    planSquad(squad, foes, mates, solids, st, TACTICS.every);
+    planSquad(squad, typeof foes === 'function' ? foes() : foes, mates, solids, st, TACTICS.every);
   }
 }
 // (a battle royale: whoever's nearest of the others is all a soldier weighs, n of them, alive)
@@ -3789,7 +3879,7 @@ function updateTeams(dt) {
   const all = [meCb, ...enemies.map((e) => e.cb)];
   if (play && br) {
     // Each one a squad of its own, weighing the few nearest (and the zone: ai/enemy.js).
-    planSquads(dt, enemies.filter((e) => !e.dead).map((e) => [e.team, [e], nearestFoes(e.cb, all, 4), [e.cb]]));
+    planSquads(dt, enemies.filter((e) => !e.dead).map((e) => [e.team, [e], () => nearestFoes(e.cb, all, 4), [e.cb]]));
   } else if (play) {
     const blue = enemies.filter((e) => e.team === 'blue'), red = enemies.filter((e) => e.team === 'red');
     const blueAll = all.filter((c) => c.team === 'blue'), redAll = all.filter((c) => c.team === 'red');
@@ -3846,7 +3936,7 @@ function endTeamMatch(winner, all) {
     document.exitPointerLock?.();
     teamHudEl.classList.add('hidden');
     specEl.classList.add('hidden');
-    showResults({ title, note, rows, teams: TEAMS, portrait: portraitUrl, reward: rewardCard(winner === 'blue'), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
+    showResults({ highlight: replay.has ? (done) => watchHighlight(done) : null, title, note, rows, teams: TEAMS, portrait: portraitUrl, reward: rewardCard(winner === 'blue'), onHome: () => { document.getElementById('results')?.remove(); setMode('viewer'); }, again: () => { newTeamMatch(); if (!isTouch) canvas.requestPointerLock?.()?.catch?.(() => {}); } });
   }, 1800);
 }
 // A CPU soldier's shot at another (a team match): rolled for a hit as at you; a hit takes 9-13 hp off it.
@@ -3876,7 +3966,7 @@ function botShot(e, from, dir) {
     at = foe.chest(_eHit);
     if (foe.damage(rand(9, 13), from.clone(), e.cb)) killed(e.cb, foe.cb, 'tommy');
   }
-  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: true, smoke: false, body: onIt });
+  gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: nearCam(e.c.root.position), smoke: false, body: onIt });
   play('gun', { volume: 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
 }
 
@@ -4091,6 +4181,7 @@ function emptyHanded() {
   redSmoke.clear();
   footprints.clear();
   gunAnim?.clear();
+  replay.reset(); streakN = 0;
   blastMarks.clear(); // (the furniture as new for the next match)
   forestBreak?.reset(); // (and the forest: every tree standing again)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
@@ -4477,7 +4568,8 @@ function crossTick(dt) {
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
   const r = Math.tan(aimSpread(inp, moving) + sKick.v * 0.004) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * innerHeight / 2;
   crossR += (THREE.MathUtils.clamp(r, CROSS.min, CROSS.max) - crossR) * (1 - Math.exp(-CROSS.ease * dt));
-  crossEl.style.setProperty('--cr', `${(crossR * 2).toFixed(1)}px`);
+  const cr = (crossR * 2).toFixed(1);
+  if (cr !== crossEl._cr) { crossEl._cr = cr; crossEl.style.setProperty('--cr', cr + 'px'); } // (only when it changes: a style write each frame costs)
 }
 function reticleTick(dt, S) {
   crossTick(dt);
@@ -5307,7 +5399,7 @@ function shootRound(G, spread, k, n) {
     const who = hitEnemy, head = eh.head, hpBefore = who.hp, amount = head ? G.damage * HEAD_MULT : G.damage;
     if (who.ctl) who.ctl._shotK = KILL_MOMENT.push[gunInHands ?? 'tommy'] ?? 1; // (a kill throws the body along the shot: harder from the heavy guns)
     const kill = who.damage(amount, shotFrom.clone(), meCb, head ? 'head' : hit.clone()); // (where it hit: that part flinches)
-    if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
+    if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy', { head, dist: t });
     const at = hit.clone(), dir = shotDir.clone();
     onLand = () => { hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera }); if (kill) killMoment(head); };
     out = { head, kill, limb: !!eh.limb };
@@ -5459,7 +5551,7 @@ function endMatch({ title, note = '', rows }) {
   document.getElementById('panel').classList.add('hidden');
   const won = !!rows[0]?.me && rows[0].kills > 0 && !(rows[1]?.kills === rows[0].kills);
   if (won) earnStars(STARS.match);
-  showResults({ title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: goHome });
+  showResults({ highlight: replay.has ? (done) => watchHighlight(done) : null, title, note, rows, portrait: portraitUrl, reward: rewardCard(won), onHome: goHome });
 }
 const winnerNote = (rows) => (rows[0]?.kills > 0 ? `${rows[0].name} wins with ${rows[0].kills} kill${rows[0].kills > 1 ? 's' : ''}` : 'Nobody scored a kill');
 // Leave (Settings, in a match): the table as it stands, then Home.
@@ -5761,7 +5853,8 @@ function frame() {
   // (The home panel covers nothing: the game is drawn under it.)
   const grey = homeGrey();
   if (grey !== document.body.classList.contains('home-grey')) document.body.classList.toggle('home-grey', grey);
-  if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
+  if (replay.playing) { replay.update(dt); if (composer) composer.render(); else renderer.render(scene, camera); } // (the highlight: the game stopped, its soldiers posed from what was kept)
+  else if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
   tel.frame(raw * 1000, !paused && mode === 'play');
   if (mode === 'play' && !paused) matchSecs += raw;
@@ -5893,7 +5986,9 @@ function soldierDetail() {
     const p = e.root.position;
     _sph.center.set(p.x, p.y + 0.9, p.z); _sph.radius = 1.3;
     const seen = e.root.visible && _frus.intersectsSphere(_sph), d = cam.distanceTo(_sph.center), full = spec === e;
-    e.lod = full ? 0 : !seen ? 3 : d > L.far ? 2 : d > L.mid ? 1 : 0;
+    e.lod = full ? 0 : !seen ? (d < L.shadow ? 3 : L.hidden) : d > L.far ? 2 : d > L.mid ? 1 : 0;
+    if (e.lod < e._lod0 && e._animN > e.lod) e._animN = e.lod; // (just come into view: animated this very frame)
+    e._lod0 = e.lod;
     e.c.lite = !full && e.lod > 0;
     (e.detail ??= detail(e.c.model)).set(!full && d > L.low);
     const line = full || (seen && d < L.outline);
@@ -5990,7 +6085,7 @@ function tick(dt, render = true) {
     }
     if (gunAnim) {
       if (ctl.input.fire || ctl.reloading || ctl.busy || ads > 0.3 || ctl.dead) gunAnim.stopInspect(); // (an inspect stops for anything else)
-      gunAnim.update(dt, mode === 'play' ? reloadProgress() : null);
+      gunAnim.update(dt, mode === 'play' ? reloadProgress() : null, ctl.reloadKind === 'tactical');
     }
     updateAfterShot(dt);
     hero.lookDir = mode === 'play' && ctl && !ctl.dead ? aimRay : null; // (not aiming, the head looks where you look)
@@ -6018,6 +6113,7 @@ function tick(dt, render = true) {
   fill.position.copy(camera.position).add(new THREE.Vector3(0, 2, 0));
   flashLights.update(dt, camera.position); // (the CPU soldiers' muzzle flashes share a few lights)
   if (render && mode === 'play' && hero) placeAmmoArc();
+  if (mode === 'play' && hero && !online) replay.record(dt);
   if (!render) return;
   shafts?.update(dt, renderer);
   ambient.update(dt, camera, renderer);
@@ -6053,4 +6149,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1) { for (let i = 0; i < n; i++) tick(dt, i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, get nav() { return nav; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
