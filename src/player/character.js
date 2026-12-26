@@ -38,6 +38,7 @@ import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from '.
 import { newBodyDyn, dashKick, stumbleKick, windKick, landCarryKick, dynHips, dynUpper, dynArms } from './bodyDyn.js';
 import { runStyle, newRunStyleState } from './runStyle.js';
 import { GRIP, marksNow, reloadAt, limitWrist, pushOut, clearBody } from './gunGrip.js';
+const PUSH_EVERY = 3; // (the palms kept out of the gun: worked out every this many frames: _clearGun, _leftArmTo)
 import { breathe, recoilArm, setupHands, fingerLife, hitPart, partSprings, kickPart, hitLimbs } from './rigLife.js';
 
 export const HAIR_COLOUR = 0xbdae8c;
@@ -2347,7 +2348,8 @@ export class Character {
     let moved = false;
     if (H) {
       const hq = B.RightHand.getWorldQuaternion(_q4), n = _b4.copy(H.palmN).applyQuaternion(hq).normalize();
-      const push = Math.min(0.03 * this._bodyK(), pushOut(rifle, B.RightHand.localToWorld(_v5.copy(H.palmAt)), n, this._bodyK()));
+      if ((this._pushRN = ((this._pushRN ?? -1) + 1) % PUSH_EVERY) === 0) this._pushR = pushOut(rifle, B.RightHand.localToWorld(_v5.copy(H.palmAt)), n, this._bodyK()); // (the grip doesn't move in the hand)
+      const push = Math.min(0.03 * this._bodyK(), this._pushR ?? 0);
       if (push > 1e-4) { wp.addScaledVector(n, push); moved = true; }
     }
     if (B.Spine2 && B.LeftArm && B.RightArm) {
@@ -2426,12 +2428,15 @@ export class Character {
       place(nq);
     }
     // out of the gun
-    const H = this._handRig()?.Left;
+    // (a ray at the gun's every triangle: not for far soldiers, where it's under a centimetre nobody sees, and for
+    // the rest every PUSH_EVERY frames, kept between; every frame while the hand travels, in a reload)
+    const H = this.lite ? null : this._handRig()?.Left;
     if (H && this.rifle?.visible) {
       C.updateMatrixWorld(true);
       const cq = C.getWorldQuaternion(_q4), k = C.getWorldScale(_v4).x / (this._handScale0 ??= C.getWorldScale(new THREE.Vector3()).x || 1);
       const palmW = C.localToWorld(_v5.copy(H.palmAt)), n = _b4.copy(H.palmN).applyQuaternion(cq).normalize();
-      const push = Math.min(0.04 * k, pushOut(this.rifle, palmW, n, this._bodyK()));
+      if ((this._rlW ?? 0) > 0.01 || (this._pushLN = ((this._pushLN ?? -1) + 1) % PUSH_EVERY) === 0) this._pushL = pushOut(this.rifle, palmW, n, this._bodyK());
+      const push = Math.min(0.04 * k, this._pushL ?? 0);
       if (push > 1e-4) { tgt.addScaledVector(n, -push); place(cq.clone()); }
     }
   }
