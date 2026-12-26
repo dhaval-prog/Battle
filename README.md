@@ -471,6 +471,19 @@ Press **M** (Settings > Key bindings moves it) or the fist button on a phone. Wi
 - **Soldiers** (`BOT_MELEE` in `src/ai/enemy.js`; `botMeleeHit`): a soldier you get right up to strikes you, at 70% of the damage. Your strikes shove and stagger them.
 - **Online** (`_melee` in `server/src/room.js`): the server checks the reach (allowing for lag), the wall between the chests and the time since the last strike, and works out a takedown itself. Others see your strike's pose and hear the swish; the one you hit is shoved and staggered.
 
+## Feel, look, access and reach
+
+- **Hit feedback:** separate sounds for a body, limb or head hit, a two-note chime to confirm a kill, a hurt thump, and a red arc toward whoever hit you. A hit from behind pulses. Damage numbers can be turned on in Settings.
+- **Camera:** smoother shake with a little roll, a field-of-view kick when you start sprinting, and aim-in timing set per gun. Settings › Camera motion › Reduced softens all of it and turns off the speed blur.
+- **Animation:** your feet step through a turn on the spot while aiming instead of sliding. Far CPU soldiers fit their feet to slopes cheaply. Leaving cover or climbing over a ledge with the stick held flows straight into a run. There is no separate walking-down-stairs clip, because no source motion capture exists for one.
+- **Time of day** (Settings): morning, afternoon, dusk or random, each tuned by hand for the room map (`src/world/timeOfDay.js`). Static lighting stays baked per match (baked AO and contact shadows). Sun shadows are drawn live, so they follow the time of day.
+- **One art direction:** the town's watercolour street style is carried through the props, the forest, the room and the menus (`src/world/artStyle.js`, `src/ui/artStyle.css`). Smoke, dust, muzzle flashes and impacts share one warm grade (`src/fx/fxLook.js`).
+- **Accessibility** (Settings): colour-blind modes (protanopia, deuteranopia, tritanopia), captions for sound cues with their direction, aim assist (off, low or high; low by default on touch screens), and the motion setting.
+- **Lag compensation:** each shot carries the time the shooter was seeing. The server rewinds the target to that moment, up to 250 ms, so shots that look like hits count as hits.
+- **Telemetry** (Settings › Anonymous stats): sends frame rate per device class, page errors, the point where players quit, and weapon shots and hits. It sends no names, IDs or IP addresses. Reports go to the multiplayer Worker's `/t` route and show in its logs.
+- **Content pipeline:** `docs/CONTENT_PIPELINE.md` covers importing models, and `node tools/check-assets.mjs [--strict]` checks every model's scale, triangle count and texture sizes against its budget.
+- **Performance budget:** `docs/PERF_BUDGET.md`. The `?bench` device test ends its report with the budget check.
+
 ## Mac app (the whole web game)
 
 The Mac download is the web game itself (every map, gun, mode, the CPU soldiers and online play: the same build as the site) in a native window (`desktop/main.js`, Electron). The game's files are inside the app and served to its window from `app://game/`, so it plays offline except for online matches; links out open in the browser, the "Get the app" buttons are hidden in it (`IN_APP` in `src/net/config.js`), and invite links point at the website (`VITE_WEB_URL` at build time). Build it (on Linux or a Mac; needs curl, unzip and zip):
