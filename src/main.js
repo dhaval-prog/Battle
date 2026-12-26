@@ -43,7 +43,7 @@ import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
-import { PlayerController } from './player/controller.js';
+import { PlayerController, deathClip } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
@@ -1466,6 +1466,8 @@ function loadGame() {
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
   }
   // Loops made to end where they start (no hitch each lap: player/gaitFit.js).
+  // (falling to the left, shot from the left: the fall to the right's mirror image)
+  { const dr = gltf.animations.find((a) => a.name === 'death_from_right'); if (dr && !gltf.animations.some((a) => a.name === 'death_from_left')) gltf.animations.push(mirrorClip(dr, 'death_from_left')); }
   window.__loopsFixed = fixLoops(gltf.animations, THREE);
   // The other bodies (the CPU soldiers, other players online): copies of a character taken before the player's
   // gear goes on (one kept aside per character, each copy with its own materials). The player's is here
@@ -2003,6 +2005,9 @@ function keyAction(act) {
   if (act === 'heal') toggleHeal();
   if (act === 'nadeSwitch') nadeSwitch(); // frag <-> Red Smoke
   if (act === 'roll') ctl.input.dodge = 'roll'; // roll the way you're moving
+  if (act === 'dash') ctl.input.dash = true; // a burst the way you're moving
+  // Sprint tapped twice quickly: the dash.
+  if (act === 'sprint') { const now = performance.now() / 1000; if (now - (tapAt.sprint ?? -9) < TAP_ROLL) { ctl.input.dash = true; tapAt.sprint = -9; } else tapAt.sprint = now; }
   if (act === 'sight') swapSight();
   if (act === 'shoulder') switchShoulder();
   if (act === 'freeLook') setFreeLook(true); // hold to look around
@@ -2137,7 +2142,7 @@ function controlsCard(on, secs = 0) {
   const one = (id) => `<kbd>${keyLabel(id)}</kbd>`;
   const items = [
     [`${one('forward')}${one('left')}${one('back')}${one('right')}`, 'Move'], [one('sprint'), 'Sprint (hold)'], [one('walk'), 'Walk (hold)'], [one('jump'), 'Jump / fly'],
-    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'], [one('cover'), 'Cover'], [one('melee'), 'Melee (twice: finisher)'],
+    [one('crouch'), 'Crouch'], [one('prone'), 'Lie down'], [k('roll'), 'Roll (or double-tap)'], [k('dash'), 'Dash (or double-tap Sprint)'], [one('cover'), 'Cover'], [one('melee'), 'Melee (twice: finisher)'],
     ['<kbd>LMB</kbd>', 'Fire'], ['<kbd>RMB</kbd>', 'Aim'], [one('reload'), 'Reload'],
     [`${one('slot1')}${one('slot2')}<kbd>Wheel</kbd>`, 'Guns'], [one('grenade'), 'Grenade (hold)'], [one('quickNade'), 'Quick grenade'],
     [one('pickup'), 'Pick up'], [one('heal'), 'Med inject'], [`${one('peekL')}${one('peekR')}`, 'Peek'],
@@ -2271,8 +2276,8 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     // A tap: roll the way the stick points (or straight ahead). Lying down: flick the finger left or right on it to
     // roll that way (a tap does nothing: no rolling forward or back lying down).
     else if (act === 'dodge') {
-      if (ctl.prone) flick = { x: t.clientX, done: false };
-      else ctl.input.dodge = 'roll';
+      // Standing: a tap rolls (as the finger lifts); flicked, a dash that way (with the stick: the stick's way).
+      flick = { x: t.clientX, y: t.clientY, done: false, stand: !ctl.prone };
     }
     // Grenade: press and hold: the pin comes out and, after a moment, the red arc shows. Drag the
     // same finger to aim, let go to throw; let go on the X (or after only a short tap) to put it away.
@@ -2302,6 +2307,10 @@ for (const btn of document.querySelectorAll('[data-act]')) {
       // Lying down, held on Roll and flicked: left or right.
       if (act === 'dodge' && flick && !flick.done && ctl.prone && Math.abs(t.clientX - flick.x) > ROLL_FLICK.dist) {
         flick.done = true; ctl.input.dodge = Math.sign(t.clientX - flick.x); buzz(18);
+      }
+      if (act === 'dodge' && flick && !flick.done && flick.stand && Math.hypot(t.clientX - flick.x, t.clientY - flick.y) > ROLL_FLICK.dist) {
+        const dx = t.clientX - flick.x, dy = t.clientY - flick.y, d = Math.hypot(dx, dy);
+        flick.done = true; ctl.input.dash = { x: dx / d, y: -dy / d }; buzz(22);
       }
       // Jump and Roll merged: flicked, a roll that way (lying down, left or right only).
       if (act === 'jump' && jr && !jr.done) {
@@ -2337,7 +2346,7 @@ for (const btn of document.querySelectorAll('[data-act]')) {
     if (act === 'fireL') scopeFireUp(btn);
     if (act === 'jump') { jumpTouch = false; if (jr && !jr.done && e.type !== 'touchcancel') ctl.input.jump = true; jr = null; } // (a tap: a jump)
     if (act === 'crouch') crouchUp(btn, e.type === 'touchcancel');
-    if (act === 'dodge') flick = null;
+    if (act === 'dodge') { if (flick?.stand && !flick.done && e.type !== 'touchcancel') ctl.input.dodge = 'roll'; flick = null; } // (a tap: the roll)
     if (act === 'peek') { if (pk && !pk.done && e.type !== 'touchcancel') peek = 0; pk = null; } // (a tap: upright again)
     if ((act === 'aim' || act === 'sight') && pickRelease(act, btn, e.type === 'touchcancel')) return;
     if (settings.peekMode === 'hold' && (act === 'peekL' || act === 'peekR') && peek === (act === 'peekL' ? -1 : 1)) peek = 0;
@@ -3141,8 +3150,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   if (!vitals.alive) {
     buzz([60, 40, 160]);
     // Fall the way the blast pushes you.
-    const behind = ang !== null && Math.abs(ang) > Math.PI / 2;
-    ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front', from, why === 'grenade' ? 2 : 1);
+    ctl.die(deathClip(ctl, from, head), from, why === 'grenade' ? 2 : 1); // (the fall away from it: controller deathClip)
     resetInput();
     document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
     if (teamOn()) setTimeout(() => { if (ctl.dead && mode === 'play' && !teamOver) spectate(1); }, 1600); // (a team match: no coming back; watch a teammate)

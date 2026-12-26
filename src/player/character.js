@@ -35,6 +35,7 @@ import { TURN_CLIPS, stripTurnYaw } from './turnStep.js';
 import { meleeTimes, meleeCurve } from './melee.js';
 import { makeRig } from './rigExtras.js';
 import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from './action.js';
+import { newBodyDyn, dashKick, stumbleKick, windKick, landCarryKick, dynHips, dynUpper, dynArms } from './bodyDyn.js';
 import { runStyle, newRunStyleState } from './runStyle.js';
 import { GRIP, marksNow, reloadAt, limitWrist, pushOut, clearBody } from './gunGrip.js';
 import { breathe, recoilArm, setupHands, fingerLife, hitPart, partSprings, kickPart, hitLimbs } from './rigLife.js';
@@ -115,7 +116,16 @@ export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
 // way (over `avg` s) is twisted back out, at most `most` rad, eased in and out at `ease` /s.
 export const STRAIGHT = { clips: /^(idle|walk_|run_)/, avg: 0.8, most: 0.7, ease: 5 };
 export const STRIDE_EVEN = { from: 1, full: 1.5, avg: 0.6, most: 0.15 };
-export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12 };
+export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12,
+  // On the move too (Character.lockAll): each foot held where it touched down for as long as it's down, at any pace
+  // up to `fast` m/s, so it never slides under the body however the clip's stride and the body's speed differ: put
+  // down past `plantFast` (a running foot doesn't sink as low as a standing one), let go as it lifts, or once the
+  // clip's foot is `slip` + `slipPer` x the speed away (a clip far off the pace); held at `onFast` /s.
+  // (`fastFrom`: below this the walking rules, a walking foot being put down slowly, heel then toe.) Faster, a foot
+  // counts as down by its step's phase, not only its height: low (past `plantFast`) and the clip's foot all but still
+  // over the ground (under `still` x the body's speed + `stillAdd` m/s: a foot in the air moves at about twice the
+  // body's speed); it's up again under `liftFast`.
+  fast: 9.5, fastFrom: 2.0, brakeFrom: 3, plantFast: 0.45, liftFast: 0.25, still: 0.45, stillAdd: 0.3, slipPer: 0.035, onFast: 45 };
 // The body's own momentum (_momentum): a spring that leans the chest into speeding up and back on stopping,
 // sideways on a quick change of way, overshooting a little; the head steadied against it.
 // The hair's springs (_makeHairSprings): the top of the hair from `top` (of the head's height over its joint:
@@ -170,7 +180,14 @@ function flatLeaps(t, leaps) {
 }
 const GUARD = { tilt: 55, close: 0.1, fwd: 0.42, out: 0.04, curl: 0.6, in: 6 };
 const _gd = { f: new THREE.Vector3(), n: new THREE.Vector3() };
-const HANG = { reach: 0.94, out: 0.12, hips: 0.12, fwd: 0.06, knee: [0.1, 0.06, 0.03] }; // knee: crouched, the hand ahead of / above / out from the knee (m)
+const _ik = { qa: new THREE.Quaternion(), qb: new THREE.Quaternion(), a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), dir: new THREE.Vector3(), pd: new THREE.Vector3(), elbow: new THREE.Vector3(), reach: new THREE.Vector3(), u: new THREE.Vector3(), v: new THREE.Vector3() };
+const HANG = { reach: 0.94, out: 0.12, hips: 0.12, fwd: 0.06, knee: [0.1, 0.06, 0.03], // knee: crouched, the hand ahead of / above / out from the knee (m)
+  // Moving with empty hands (walking, strafing, backing up: the clips made for a rifle): each arm swings against the
+  // leg on its side, from where the feet actually are (the arm across from the foot ahead goes forward), so it's in
+  // step with any clip at any pace: `swing` of the feet's gap along the body's way, at most `most` of the arm's
+  // length, from `from` m/s (fully by `full` more); swung forward, the hand rises (`lift` of the swing: the elbow
+  // bends) and swung back, it goes a little out (`back`).
+  swing: 0.55, most: 0.32, from: 0.3, full: 1, lift: 0.35, back: 0.15 };
 // Falling (character._updateFall): the legs' weight from `from` to `to` seconds coming down; how far down they
 // reach (of their length), how far apart (m), how far one foot is ahead of the other and both ahead of the hips.
 const FALL_LEGS = { from: 0.08, to: 0.4, w: 0.85, reach: 0.9, wide: 0.07, split: 0.09, ahead: 0.04 };
@@ -249,9 +266,10 @@ const _qa = new THREE.Quaternion();
 const _gq = new THREE.Quaternion(), _gs = new THREE.Vector3(), _gs2 = new THREE.Vector3();
 const GRIPS = new Map(); // the hands' grips worked out (handGrip.js gripKey -> grip, or null), shared by everyone
 
+const _qRW = new THREE.Quaternion();
 function rotateWorld(bone, q) {
   bone.parent.getWorldQuaternion(_q2);
-  const inv = _q2.clone().invert();
+  const inv = _qRW.copy(_q2).invert(); // (no new object: every frame, for every bone turned)
   bone.quaternion.premultiply(inv.multiply(q).multiply(_q2));
   bone.updateMatrixWorld(true);
 }
@@ -484,6 +502,8 @@ export class Character {
     this._spine = newSpineState(); this._posture = newPostureState();
     this._steady = { q: null }; this._sh = { L: 0, R: 0, Lf: 0, Rf: 0 }; // head steadied, shoulders (headShoulders.js)
     this._act = newActionState(); // the action layer (action.js)
+    this._dyn = newBodyDyn(); // the body answering its own momentum: dash, stumble (bodyDyn.js)
+    this.paceK = 1; // the gait clips' pace times this: the body's own speed against the gait's (the controller's MOVE_DYN)
     this._mo = { last: null, v: new THREE.Vector3(), s: new THREE.Vector2(), sv: new THREE.Vector2() }; // momentum
     this.recoilScale = 1; // less visible kick while looking through the sight
     this._stow = null; // the gun going from the hands to its place on the back
@@ -971,7 +991,7 @@ export class Character {
     // The gait clips at a real person's pace (gaitFit.js CADENCE; full detail on the ground, moving: the stride
     // warp in _footIK keeps the feet from sliding).
     const fitPace = Character.fit !== false && !lite && this._fik.w > 0.5 && Math.hypot(this._mo.v.x, this._mo.v.z) > 0.3;
-    for (const [a] of this._blend) if (a._ts0 !== undefined && FOOT_SPEED[a._clipName]) a.timeScale = a._ts0 * (fitPace ? cadenceOf(a._clipName) : 1);
+    for (const [a] of this._blend) if (a._ts0 !== undefined && FOOT_SPEED[a._clipName]) a.timeScale = a._ts0 * (fitPace ? cadenceOf(a._clipName) : 1) * (this.paceK ?? 1);
     this.mixer.update(dt);
     if (!lite) clipBoost(this, this._act, dt); // (the run's bounce and swing, bigger: action.js)
     this._coverBody(dt);
@@ -1004,6 +1024,7 @@ export class Character {
     // foot IK (which keeps the feet down under the lower hips) and the aim (which keeps the gun on the crosshair).
     if (!lite) readyBody(this, this._act, dt);
     this.model.updateMatrixWorld(true);
+    if (!lite) dynHips(this, this._dyn, dt); // (a dash's gather, a stumble's give: bodyDyn.js)
     if (!lite) this._footIK(dt);
     // The head kept steady over the step's rock, and the shoulders following the arms, the breath and the kick
     // (headShoulders.js): before the aim and the left hand's IK, which then work on them.
@@ -1012,7 +1033,7 @@ export class Character {
       this._bodyFree = damp(this._bodyFree ?? 0, free ? 1 : 0, 8, dt);
       const sprintW = this._clipW(/^sprint/);
       this.model.updateMatrixWorld(true);
-      if (Character.fit !== false) posture(this._posture, { dt, root: this.root, B: this.bones, free: this._bodyFree, aim: w.yaw, sprint: sprintW, clip: this.currentName, moving: Math.hypot(this._mo.v.x, this._mo.v.z) > 0.5 });
+      if (Character.fit !== false) posture(this._posture, { dt, root: this.root, B: this.bones, free: this._bodyFree, aim: w.yaw, sprint: sprintW, clip: this.currentName, moving: Math.hypot(this._mo.v.x, this._mo.v.z) > 0.5, strafe: this.dyn ? Math.abs(this.dyn.vx * -Math.cos(this.root.rotation.y) + this.dyn.vz * Math.sin(this.root.rotation.y)) / 3 : 0 });
       steadyHead(this._steady, this.bones, this.root, dt, this._bodyFree, sprintW);
       const ry = this.root.rotation.y;
       shoulders(this._sh, this.bones, _v4.set(Math.sin(ry), 0, Math.cos(ry)), dt, this._bodyFree,
@@ -1022,6 +1043,7 @@ export class Character {
       spine(this._spine, { dt, root: this.root, B: this.bones, free: this._bodyFree, aim: w.yaw, vel: this._mo.v, ground: Character.groundAt, onGround: this._fik.w, land: this._land });
       this.model.updateMatrixWorld(true);
     } else { this._steady.q = null; this._spine.yaw = null; }
+    if (!lite) dynUpper(this, this._dyn); // (the lean into a dash, a stumble's carry-on: bodyDyn.js)
     if (!lite) { this._deadLayer(dt); this._hitLayer(dt); this._airLife(dt, w.yaw); this._proneLife(dt, w.yaw); }
     if (this.aimDir && this.rifleHand === 'right') {
       const ready = (this._slimeW ?? 0) * (this._slime?.ready ?? 0); // (the slime gun held low and ready: its clip's own angle kept)
@@ -1079,6 +1101,7 @@ export class Character {
     this._carryLeft(dt);
     if (!lite) this._posing(dt);
     if (!lite) this._meleeArms();
+    if (!lite) dynArms(this, this._dyn); // (empty hands: out for balance in a stumble)
     if (!lite) this._updateHair(dt);
     this.outfit?.update(dt, lite);
     this._updateClimb(dt);
@@ -1745,9 +1768,21 @@ export class Character {
     // - the planted feet kept where they were put down (a blend, a stop, a turn on the spot: FOOT_LOCK), or let go
     for (const o of feet) {
       const L2 = FOOT_LOCK, slip = o.locked ? Math.hypot(o.tg.x - o.lock.x, o.tg.z - o.lock.z) : 0;
-      if (o.locked && (o.plant < L2.lift || F.speed > L2.speed || slip > L2.slip || F.w < 0.5)) o.locked = false;
-      else if (!o.locked && o.plant > L2.plant && F.speed < L2.speed && F.w > 0.5 && o.lw < 0.05) { o.locked = true; o.lock.copy(o.tg); }
-      o.lw = damp(o.lw, o.locked ? 1 : 0, o.locked ? L2.on : L2.off, dt);
+      const all = fit && Character.lockAll !== false, Y = this.dyn;
+      // (braking hard to a stop: the feet planted by their step's phase too, the stop taken on them, not slid out)
+      const braking = Y && Y.grounded && F.speed > 0.4 && -(Y.ax * Y.vx + Y.az * Y.vz) / Math.max(0.1, Math.hypot(Y.vx, Y.vz)) > L2.brakeFrom;
+      const moving = all && (F.speed > L2.fastFrom || braking);
+      const most = all ? L2.fast : L2.speed, slipMax = moving ? L2.slip + L2.slipPer * F.speed : L2.slip;
+      // (the clip's foot over the ground: how fast it goes, from last frame)
+      const fsp = o.prev ? Math.hypot(o.tg.x - o.prev.x, o.tg.z - o.prev.z) / dt : 99;
+      (o.prev ??= new THREE.Vector3()).copy(o.tg);
+      const lift = moving ? L2.liftFast : L2.lift;
+      const down = moving ? o.plant > L2.plantFast && (braking || fsp < L2.still * F.speed + L2.stillAdd) : o.plant > L2.plant;
+      if (o.plant < lift) o.lifted = true;
+      if (o.locked && (o.plant < lift || F.speed > most || slip > slipMax || F.w < 0.5)) o.locked = false;
+      // (a new step down: held from where it lands, even while the last hold is still letting go)
+      else if (!o.locked && down && F.speed < most && F.w > 0.5 && (o.lw < 0.05 || (moving && o.lifted) || (all && o.plant > 0.95 && fsp < 0.3))) { o.locked = true; o.lifted = false; o.lock.copy(o.tg); } // (or flat down and still in the clip: held again at once)
+      o.lw = damp(o.lw, o.locked ? 1 : 0, o.locked ? (moving ? L2.onFast : L2.on) : L2.off, dt);
       if (!o.locked && o.lw > 0.001) o.lock.lerp(o.tg, 1 - Math.exp(-L2.off * dt)); // (letting go: drifting back to the clip's foot)
       if (o.lw > 0.01 && Math.hypot(o.tg.x - o.lock.x, o.tg.z - o.lock.z) > 0.002) locks = true;
       if (o.lw > 0.001) { const k = o.lw * F.w; o.tg.x += (o.lock.x - o.tg.x) * k; o.tg.z += (o.lock.z - o.tg.z) * k; } // (held where it was put down)
@@ -1973,6 +2008,11 @@ export class Character {
   // How much of the pose the clips matching `re` make now (their blend weights).
   // Pulled up short from a run (the controller's skid): the body's own skid (action.js).
   stopKick(speed) { stopKick(this._act, speed); }
+  // The controller's dash and losses of balance (bodyDyn.js): (lx, lz) the way, in the body's frame (right, forward).
+  dash(lx, lz) { dashKick(this._dyn, lx, lz); }
+  stumble(tier, lx, lz) { stumbleKick(this._dyn, tier, lx, lz); }
+  jumpWind() { windKick(this._dyn); }
+  landCarry(lx, lz, hs, vy) { landCarryKick(this._dyn, lx, lz, hs, vy); }
   _clipW(re) {
     let w = 0;
     for (const [a] of this._blend) if (re.test(a._clipName ?? a.getClip().name)) w += a.getEffectiveWeight();
@@ -3300,6 +3340,14 @@ export class Character {
     const left = _b3.subVectors(B.LeftArm.getWorldPosition(_b3), B.RightArm.getWorldPosition(_b4));
     const fwd = _b2.crossVectors(body, left).normalize();
     const hipW = B.LeftUpLeg && B.RightUpLeg ? B.LeftUpLeg.getWorldPosition(_b3).distanceTo(B.RightUpLeg.getWorldPosition(_b4)) : 0;
+    // (moving: how far the right foot is ahead of the left along the way the chest faces, for the arms' swing)
+    const Y = this.dyn, vx = Y ? Y.vx : this._mo.v.x, vz = Y ? Y.vz : this._mo.v.z;
+    const swingK = THREE.MathUtils.clamp((Math.hypot(vx, vz) - HANG.from) / HANG.full, 0, 1) * (1 - (this._guardArms ?? 0)) * (1 - (this._crouchArms ?? 0) * 0.6);
+    let feetGap = 0;
+    if (swingK > 0.01 && this._legs.length === 2) {
+      const lL = this._legs.find((l) => l.up.name.includes('Left')), lR = this._legs.find((l) => l.up.name.includes('Right'));
+      if (lL && lR) { const a = lR.foot.getWorldPosition(_b6), b = lL.foot.getWorldPosition(_b7); feetGap = (a.x - b.x) * fwd.x + (a.y - b.y) * fwd.y + (a.z - b.z) * fwd.z; }
+    }
     for (const [side, sx] of [['Left', 1], ['Right', -1]]) {
       const A = B[side + 'Arm'], F = B[side + 'ForeArm'], H = B[side + 'Hand'];
       if (!A || !F || !H) continue;
@@ -3308,6 +3356,10 @@ export class Character {
       const away = HANG.out * len + HANG.hips * hipW;
       const down = Math.sqrt(Math.max(0, (HANG.reach * len) ** 2 - away * away - (HANG.fwd * len) ** 2));
       const t = _b9.copy(sh).addScaledVector(out, away).addScaledVector(fwd, HANG.fwd * len).addScaledVector(body, down);
+      if (swingK > 0.01) {
+        const sw = THREE.MathUtils.clamp(feetGap * sx * HANG.swing, -HANG.most * len, HANG.most * len) * swingK; // (+: forward; the left arm with the right foot)
+        t.addScaledVector(fwd, sw).addScaledVector(body, -Math.max(0, sw) * HANG.lift).addScaledVector(out, Math.max(0, -sw) * HANG.back);
+      }
       const cw = this._crouchArms ?? 0, leg = cw > 0.01 && this._legs.find((l) => l.up.name.includes(side));
       if (leg) {
         // Over the knee: a little in front of it and up off it, a touch out to the side.
@@ -3653,21 +3705,22 @@ export class Character {
   }
   _armIK(A, B, C, target, pole, w, maxReach = REACH, fold = ELBOW_MIN) {
     if (!A || !B || !C || w < 0.005) return;
-    const qa = A.quaternion.clone(), qb = B.quaternion.clone();
-    const a = A.getWorldPosition(new THREE.Vector3()), b = B.getWorldPosition(new THREE.Vector3()), c = C.getWorldPosition(new THREE.Vector3());
+    // (every frame for every arm: no new objects, the scratch ones in _ik)
+    const K = _ik, qa = K.qa.copy(A.quaternion), qb = K.qb.copy(B.quaternion);
+    const a = A.getWorldPosition(K.a), b = B.getWorldPosition(K.b), c = C.getWorldPosition(K.c);
     const l1 = a.distanceTo(b), l2 = b.distanceTo(c);
-    const dir = new THREE.Vector3().subVectors(target, a);
+    const dir = K.dir.subVectors(target, a);
     const d = THREE.MathUtils.clamp(dir.length(), Math.sqrt(l1 * l1 + l2 * l2 - 2 * l1 * l2 * Math.cos(fold)), (l1 + l2) * maxReach);
     dir.normalize();
     const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
     const h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
-    const pd = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize();
-    const elbow = a.clone().addScaledVector(dir, x).addScaledVector(pd, h);
-    rotateWorld(A, _q1.setFromUnitVectors(b.clone().sub(a).normalize(), elbow.clone().sub(a).normalize()));
+    const pd = K.pd.copy(pole).addScaledVector(dir, -pole.dot(dir)).normalize();
+    const elbow = K.elbow.copy(a).addScaledVector(dir, x).addScaledVector(pd, h);
+    rotateWorld(A, _q1.setFromUnitVectors(K.u.subVectors(b, a).normalize(), K.v.subVectors(elbow, a).normalize()));
     B.getWorldPosition(b);
     C.getWorldPosition(c);
-    const reach = a.clone().addScaledVector(dir, d);
-    rotateWorld(B, _q1.setFromUnitVectors(c.clone().sub(b).normalize(), reach.sub(b).normalize()));
+    const reach = K.reach.copy(a).addScaledVector(dir, d);
+    rotateWorld(B, _q1.setFromUnitVectors(K.u.subVectors(c, b).normalize(), reach.sub(b).normalize()));
     if (w < 1) {
       A.quaternion.copy(qa.slerp(A.quaternion, w));
       B.quaternion.copy(qb.slerp(B.quaternion, w));

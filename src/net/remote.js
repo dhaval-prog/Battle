@@ -81,6 +81,15 @@ export class RemotePlayer {
     if (s) {
       this.state = s;
       const r = this.c.root;
+      // (how they're moving, for the body's own answer to it: the lean into a strafe, the arms' swing, bodyDyn.js)
+      if (dt > 0) {
+        const Y = this.c.dyn ?? (this.c.dyn = { vx: 0, vz: 0, ax: 0, az: 0, grounded: true }), k = 1 - Math.exp(-10 * dt);
+        let vx = (s.x - r.position.x) / dt, vz = (s.z - r.position.z) / dt;
+        if (Math.hypot(vx, vz) > 15) vx = vz = 0; // (put somewhere: no move)
+        const nx = Y.vx + (vx - Y.vx) * k, nz = Y.vz + (vz - Y.vz) * k;
+        Y.ax += ((nx - Y.vx) / dt - Y.ax) * k; Y.az += ((nz - Y.vz) / dt - Y.az) * k;
+        Y.vx = nx; Y.vz = nz; Y.grounded = Math.abs(s.y - r.position.y) < 0.05;
+      }
       r.position.set(s.x, s.y, s.z);
       r.rotation.y = s.f;
       r.visible = s.sky !== 1; // (in the plane: not seen; the plane is)
