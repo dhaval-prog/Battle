@@ -1571,6 +1571,7 @@ function loadGame() {
     const at = hero.root.position;
     if (what === 'grab' || what === 'down') { play('clamp', { volume: 0.8, pos: at, camera }); play('winch', { volume: 0.7, rate: what === 'down' ? 0.85 : 1, pos: at, camera, wet: 0.2 }); }
     else if (what === 'top') play('clamp', { volume: 0.6, rate: 0.9, pos: at, camera });
+    else if (what === 'let') play('clamp', { volume: 0.45, rate: 1.25, pos: at, camera }); // (the hands off the clamp, riding: ASC_OUT)
   };
   // A roll meeting the ground (the hands, the shoulder, the feet: player/roll.js rollContacts; k: how hard): a
   // puff of dust there, the thump and the gear rattling (a breath pushed out on the hardest), the camera dips.

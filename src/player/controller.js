@@ -6,6 +6,7 @@
 //   jump, crouch, prone, reload, grenade  (one-press triggers, cleared after use)
 //   peek  -1 / 0 / 1 (lean left / upright / right)
 import * as THREE from 'three';
+import { BodyState, can } from './bodyState.js';
 import { PRONE, PRONE_TOSS } from './prone.js';
 import { ROLL_CLIP, LAND_ROLL, rollAlong, rollContacts, rollClipLen, rollClipTime } from './roll.js';
 import { DIRS, SPEED, PACE, AIM_STRAFE, STRAFE_JUMP, pickGait, pickDir, locomotionClip } from './locomotion.js';
@@ -134,6 +135,12 @@ export const COVER_AUTO = { threatFor: 3.5, seek: 12, every: 0.25, cool: 0.8 };
 const DEATH_SLIDE = { min: 1.2, slow: 3.5, forward: 3 };
 const BACKPEDAL = 0.72; // running backwards (and backwards at a slant): this share of the run's speed
 const ASCEND = { hands: 2.05, back: 0.24, up: 7.5, acc: 16, down: 6, grab: 0.22, off: 0.55, onto: 0.45, again: 1.5, pull: 0.24 };
+// Off the cable into the body's own movement (ASC_OUT): let go riding, the body keeps `keep` of the cable's speed (up
+// or down) and the swing's speed under it, falling from there (the landing, roll, stumble or knockdown by how it
+// comes down: FALL_LAND, STUMBLE); swung off onto the platform with the stick held, it goes on at `carry` m/s, the
+// knees taking the step down (`step`, m/s). The swing meets the wall in front (a ray `ray` m up the body): stopped
+// `gap` m off it, bounced back with `bounce` of its speed, and a jolt through the body from `jolt` m/s.
+export const ASC_OUT = { keep: 0.85, carry: 2.4, step: 1.4, ray: 1.0, gap: 0.2, bounce: 0.35, jolt: 0.35 };
 // (pull: going up, the hands come this much nearer the feet at full speed, the elbows bent: the body pulled up
 // to the clamp, not hanging off straight arms.)
 // Catching a ledge out of a jump and climbing up (mantling: _airLedge, _startHang, _updateHang).
@@ -328,6 +335,7 @@ export class PlayerController {
     this.grounded = true;
     this._free = 1; // (how much of the last move walls let through: see BLOCKED)
     this.busy = null; // name of a one-shot (grenade, landing, death) blocking locomotion
+    this.body = new BodyState(); // what the body is doing, as one state (bodyState.js; Character.bodyState)
     this.reloading = null; // reload clip playing on the upper body (the legs keep moving)
     this.dead = false;
     this.healing = null; // { t, dur } while putting on a bandage
@@ -453,7 +461,7 @@ export class PlayerController {
     const c = this.c, inp = this.input;
     // (reloading standing or crouched is fine: the reload carries on through the roll, character.js _updateUpper;
     // lying down the whole body reloads)
-    if (!this.grounded || this.busy || this.reloading === 'prone_reloading' || this.healing || this.move || this.dodge || this._toss) return false;
+    if (!can(this, 'roll') || this.reloading === 'prone_reloading' || this.healing || this._toss) return false; // (bodyState.js ENTER.roll)
     let mx = inp.moveX, my = inp.moveY;
     if (typeof flick === 'object') {
       if (this.prone) { if (Math.abs(flick.x) <= Math.abs(flick.y)) return false; flick = Math.sign(flick.x); }
@@ -1113,7 +1121,21 @@ export class PlayerController {
     // The body swings a little under the hands (a damped pendulum, pushed by changes of speed).
     const pushSway = (acc) => { m.swayV += (-m.sway * 18 - m.swayV * 3 - acc * 0.012) * dt; m.sway += m.swayV * dt; };
     const side = _t.set(-a.dir.z, 0, a.dir.x);
-    const place = (y) => { hang(y); p.set(_o.x + a.dir.x * m.sway, _o.y, _o.z + a.dir.z * m.sway).addScaledVector(side, m.sway * 0.3); };
+    const place = (y) => {
+      hang(y);
+      // (the swing into whatever is in front of the body: stopped short of it, bounced back off it, a jolt through the body)
+      if (m.sway > 0 && this.solids) {
+        const room = (this.solids.raycast(_c.set(_o.x, y - ASCEND.hands + ASC_OUT.ray, _o.z), a.dir, 1)?.distance ?? 9) - ASC_OUT.gap;
+        if (m.sway > room) {
+          m.sway = Math.max(0, room);
+          if (m.swayV > 0) {
+            if (m.swayV > ASC_OUT.jolt) { this.c.stumble?.('step', -a.dir.x, -a.dir.z); this.onCover?.('impact', p, { hit: Math.min(1, m.swayV) * 0.5 }); }
+            m.swayV *= -ASC_OUT.bounce;
+          }
+        }
+      }
+      p.set(_o.x + a.dir.x * m.sway, _o.y, _o.z + a.dir.z * m.sway).addScaledVector(side, m.sway * 0.3);
+    };
     let hands = 1; // (how firmly the hands are on the cable: 0 letting go, 1 holding)
     if (m.phase === 'grab' || m.phase === 'onto') {
       const T = m.phase === 'grab' ? A.grab : A.onto, e = ease(Math.min(1, m.t / T));
@@ -1124,14 +1146,17 @@ export class PlayerController {
       hands = m.phase === 'grab' ? e : smooth01(e * 1.4 - 0.4);
       if (m.t >= T) { m.phase = m.phase === 'grab' ? 'up' : 'down'; m.t = 0; m.v = 0; }
     } else if (m.phase === 'up' || m.phase === 'down') {
-      if (inp.jump) { // let go
+      if (inp.jump) { // let go: on from here at the cable's speed and the swing's (ASC_OUT), falling
         inp.jump = false;
         p.x -= a.dir.x * 0.25; p.z -= a.dir.z * 0.25;
         this.c.climbPose = null;
         a.rig?.hold(null);
         this._endMove();
         this._ascCool = ASCEND.again;
-        this.grounded = false; this.vy = 0; this._peakY = p.y;
+        const sv = m.swayV * ASC_OUT.keep;
+        this.vel.x = a.dir.x * sv; this.vel.z = a.dir.z * sv;
+        this.grounded = false; this.vy = (m.phase === 'up' ? m.v : -m.v) * ASC_OUT.keep; this._peakY = p.y;
+        this.onAscend?.('let');
         return false;
       }
       const up = m.phase === 'up', goal = up ? m.topY : a.foot.y, left = Math.abs(goal - p.y);
@@ -1143,7 +1168,10 @@ export class PlayerController {
       place(y + A.hands);
       if (Math.abs(goal - y) < 1e-3) {
         if (up) { m.phase = 'off'; m.t = 0; m.from = p.clone(); this.onAscend?.('top'); }
-        else { p.y = a.foot.y; a.rig?.hold(null); this.c.climbPose = null; this._endMove(); this._ascCool = ASCEND.again; this.c.play('idle', { fade: 0.25 }); return false; }
+        else { // down: the feet onto the floor at the speed it came in at, the knees taking it
+          p.y = a.foot.y; a.rig?.hold(null); this.c.climbPose = null; this._endMove(); this._ascCool = ASCEND.again;
+          this.vel.x = this.vel.z = 0; this.c.play('idle', { fade: 0.25 }); this.c.land?.(m.v, false); return false;
+        }
       }
     } else { // 'off': swing forward over the edge onto the platform
       const e = ease(Math.min(1, m.t / A.off));
@@ -1155,7 +1183,11 @@ export class PlayerController {
         this.c.climbPose = null;
         this._endMove();
         this._ascCool = ASCEND.again;
-        this.c.play('idle', { fade: 0.2 });
+        // (onto the platform: the knees take the step down; the stick held, on at a walk's pace, no stop first)
+        const go = Math.hypot(inp.moveX, inp.moveY) > 0.3 ? ASC_OUT.carry : 0;
+        this.vel.x = a.dir.x * go; this.vel.z = a.dir.z * go;
+        this.c.land?.(ASC_OUT.step, go > 0);
+        if (!go) this.c.play('idle', { fade: 0.2 });
         return false;
       }
     }
@@ -1230,7 +1262,7 @@ export class PlayerController {
   // ---- the sprint slide (SLIDE) ---------------------------------------------------------------------------
   get sliding() { return !!this._slide; }
   _canSlide() {
-    return this.grounded && !this.crouched && !this.prone && !this.cover && !this.busy && !this.move && !this.dodge && !this._toss
+    return can(this, 'slide') && !this.crouched && !this._toss // (bodyState.js ENTER.slide)
       && !this.reloading && !this.healing && !(this._slideCool > 0) && this._moving && this._gaitNow === 'sprint' && this._dir === 'forward'
       && Math.hypot(this.input.moveX, this.input.moveY) > 0.5;
   }
@@ -1322,7 +1354,7 @@ export class PlayerController {
   // heard for a moment, the feet skidding on), 'knock' (thrown off balance: no control for a moment); (x, z) the way
   // the body is thrown (the upper body goes on that way while the feet catch up: Character.stumble).
   _trip(tier, x, z, dur = 0) {
-    if (this.dead || this.sky || this.move || this.prone || this._fall) return false;
+    if (!can(this, 'trip')) return false; // (bodyState.js ENTER.trip)
     const S = this._stumble, rank = { step: 1, stumble: 2, knock: 3 };
     if (S && rank[S.tier] > rank[tier]) return false; // (already worse)
     const l = Math.hypot(x, z) || 1, f = this.facing, fx = Math.sin(f), fz = Math.cos(f);
@@ -1337,7 +1369,7 @@ export class PlayerController {
   // Knocked down (STUMBLE.fall): the body pitches over onto the ground the way it's thrown, turning to meet it
   // (a person falls onto their hands and front), lies a moment, and gets up (_getUp: the same clip backwards).
   knockDown(x, z) {
-    if (this.dead || this.sky || this.move || this._fall || this.prone || !this.grounded || !this.c.has('crouch_to_prone')) return false;
+    if (!can(this, 'fall') || !this.c.has('crouch_to_prone')) return false; // (bodyState.js ENTER.fall)
     this.cancel(); this.leaveCover(); this._endSlide();
     if (this.dodge) { this.dodge = null; this.c.rollPose = null; }
     this.crouched = false; this._dash = null; this.c.dashPose = null; this._stumble = null; this.c.stumblePose = null;
@@ -1389,8 +1421,7 @@ export class PlayerController {
   // The dash (DASH): input.dash.
   // (`flick`: a way to go, { x right, y forward } of the camera, when the stick is idle: a flick on a phone's button.)
   _startDash(camYaw, flick = null) {
-    if (!this.grounded || this.busy || this.move || this.prone || this.cover || this.dodge || this._slide || this.dead || this._fall
-      || (this._stumble && this._stumble.tier !== 'step') || this._dashCool > 0 || this.healing) return false;
+    if (!can(this, 'dash') || this._dashCool > 0 || this.healing) return false; // (bodyState.js ENTER.dash)
     const inp = this.input;
     let mx = inp.moveX, my = inp.moveY;
     if (Math.hypot(mx, my) < 0.2) { if (flick && typeof flick === 'object') { mx = flick.x; my = flick.y; } else { mx = 0; my = 1; } }
@@ -1474,6 +1505,7 @@ export class PlayerController {
 
   update(dt, camYaw) {
     this._camYaw = camYaw;
+    this.c.bodyState = (this.body ??= new BodyState()).sync(this, dt); // (as it came out of last frame)
     // The body's velocity on the frames something else moved it (a roll, a slide, cover, a vault, the ascender): how far
     // it went last frame, so it carries that on when the stick has it again (a roll out into a run, not from still).
     this.c.dyn = this.c.dyn ?? { vx: 0, vz: 0, ax: 0, az: 0, grounded: true };
@@ -1593,7 +1625,7 @@ export class PlayerController {
       inp.jump = false;
       const l = this.ledge();
       if (l) { this._startLedge(l); return; }
-      if (this.grounded && !this.busy) {
+      if (can(this, 'wind')) { // (bodyState.js ENTER.wind)
         if (this.crouched) { if (!this._lowRoof()) this.crouched = false; }
         // The push off the ground first (JUMP_WIND): the knees bend and drive it up, then it leaves the ground.
         else if (!this._wind) {
@@ -2536,7 +2568,7 @@ export class PlayerController {
   // ---- prone ------------------------------------------------------------------------------------
   // Lie down: from standing or crouching, through the crouch-to-prone clip.
   _goProne() {
-    if (!this.grounded || this.busy || this.move || this.reloading || this.healing || this.dead) return false;
+    if (!can(this, 'prone') || this.reloading || this.healing) return false; // (bodyState.js ENTER.prone)
     this.crouched = false;
     this.prone = true;
     this._proneIdle = 0;
