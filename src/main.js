@@ -3137,6 +3137,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   const lost = vitals.damage(amount, { pierce, head });
   if (lost <= 0 && vitals.alive) return;
   hud.damaged(before);
+  play('hurt', { volume: Math.min(1, 0.45 + lost / 40), rate: rand(0.94, 1.06), wet: 0, echo: 0 }); // (the hit in your own body)
   let ang = null;
   if (from) {
     _hitV.subVectors(from, hero.root.position).setY(0);
@@ -3145,7 +3146,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
       const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
       ang = Math.atan2(_hitV.x * -fz + _hitV.z * fx, _hitV.x * fx + _hitV.z * fz);
       hud.hitFrom(ang);
-      sense.damage(from);
+      sense.damage(from, lost);
       ctl.threatAt(from); // (shot at: the cover that shields from there, controller COVER_AUTO)
     }
   }
@@ -3941,6 +3942,14 @@ let dodgeCam = 0; // 0..1: the camera eased back while rolling or sliding
 const vaulting = () => ctl?.move?.kind === 'vault' && !!ctl.move.style;
 let vaultWas = null;
 const SPRINT_CAM = { back: 0.45, down: 0.08, fov: 7, lean: 0.022, leanMax: 0.05, in: 3, out: 2, side: 0.12 };
+// How the camera feels (one place to tune it):
+//  shake: amp radians at full shake, freq Hz, roll (share of it as a roll, for big shakes only);
+//  sprintKick: degrees the view widens for a moment as a sprint starts (on top of SPRINT_CAM.fov), and how fast it
+//    springs back (a burst of speed, then it settles into the sprint's wider view);
+//  motion: Settings › Motion › Reduced scales shake, FOV kicks and the speed blur by this (and turns the blur off).
+const CAM_FEEL = { shake: { amp: 0.06, freq: 22, roll: 0.35 }, sprintKick: { fov: 3.5, back: 5 }, motion: { reduced: 0.35 } };
+const motionK = () => (settings.motion === 'reduced' ? CAM_FEEL.motion.reduced : 1);
+let sprintKick = 0, sprintWas = 0;
 // Running, the camera trails the body a little (its pace x `lag` s, at most `max` m; eased at `ease` /s), so
 // it pulls ahead on a start and the camera catches up on a stop.
 const RUN_CAM = { lag: 0.035, max: 0.22, ease: 4 };
@@ -4359,8 +4368,8 @@ function rayTarget(out, from, dir) {
 // A short X on the aim point when a shot hits someone (a bigger X for more hits at once). Cartoon
 // (HIT_STYLE.marker): bolder, yellow with a ring for a head shot, red and bigger for a kill.
 // heavy: the sniper's, bigger and slower to fade (a slow-motion feel), with a deeper tick.
-function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands === 'sniper' } = {}) {
-  hitSounds(pellets, head, kill, heavy);
+function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands === 'sniper', limb = false } = {}) {
+  hitSounds(pellets, head, kill, heavy, limb);
   if (!HIT_STYLE.marker) return; // (off: the hit shows on the target itself, fx/hits.js)
   hitMarkEl.classList.toggle('toon', !!HIT_STYLE.toonMarker);
   hitMarkEl.classList.toggle('heavy', heavy);
@@ -4377,15 +4386,21 @@ function hitMark(pellets = 1, { head = false, kill = false, heavy = gunInHands =
   sightFlash(kill);
   buzz(kill ? 60 : heavy ? 40 : 15);
 }
-// What a hit sounds like (HIT_SOUND): the marker's tick, a body thud (louder for more pellets), a head shot's
-// ping, a kill's crunch and bass thump. Close to you, not in the room's reverb.
-const HIT_SOUND = { tick: 0.45, body: 0.7, head: 0.75, kill: 1 };
-function hitSounds(pellets, head, kill, heavy) {
+// What a hit sounds like (HIT_SOUND), by where it landed: the marker's tick, then the body's thud (louder for more
+// pellets), an arm or a leg's lighter, drier slap, or a head shot's ping; a kill adds its crunch and bass thump and,
+// just after, a two-note chime that says it's confirmed. Close to you, not in the room's reverb.
+HIT_STYLE.numbers = !!settings.damageNumbers; // (Settings › Damage numbers)
+const HIT_SOUND = { tick: 0.45, body: 0.7, limb: 0.6, head: 0.75, kill: 1, confirm: 0.5, confirmAfter: 0.09 };
+function hitSounds(pellets, head, kill, heavy, limb = false) {
   const dry = { wet: 0, echo: 0 };
   play('mark', { ...dry, volume: HIT_SOUND.tick * (heavy ? 1.4 : 1), rate: heavy ? 0.7 : 1 });
-  play('hitBody', { ...dry, volume: HIT_SOUND.body * Math.min(1.4, 0.8 + pellets * 0.1), rate: rand(0.92, 1.08) * (heavy ? 0.85 : 1) });
+  if (limb && !head) play('hitLimb', { ...dry, volume: HIT_SOUND.limb * Math.min(1.3, 0.85 + pellets * 0.08), rate: rand(0.94, 1.08) });
+  else play('hitBody', { ...dry, volume: HIT_SOUND.body * Math.min(1.4, 0.8 + pellets * 0.1), rate: rand(0.92, 1.08) * (heavy ? 0.85 : 1) });
   if (head) play('hitHead', { ...dry, volume: HIT_SOUND.head, rate: rand(0.98, 1.03) });
-  if (kill) play('killHit', { ...dry, volume: HIT_SOUND.kill, rate: rand(0.95, 1.02) });
+  if (kill) {
+    play('killHit', { ...dry, volume: HIT_SOUND.kill, rate: rand(0.95, 1.02) });
+    play('killConfirm', { ...dry, volume: HIT_SOUND.confirm, delay: HIT_SOUND.confirmAfter, rate: head ? 1.06 : 1 });
+  }
 }
 
 // The crosshair (or the sight's reticle) flashes white on a hit, red on a kill, alongside the hit marker.
@@ -4602,14 +4617,17 @@ function placeCamera() {
     camera.rotateZ(-hero.peek * PEEK_CAM.tilt * ads); // peeking tilts the view too
   }
   hero.hideBody(touching);
-  camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads)
+  camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads) * motionK()
     - (aimSettle < AIM_CAM.settleT ? AIM_CAM.settle * Math.sin(Math.PI * aimSettle / AIM_CAM.settleT) : 0);
   camera.near = ads > 0.01 && !S.third ? 0.02 : 0.1;
   camera.updateProjectionMatrix();
   if (effects.shake > 0.01 && settings.shake !== false) { // (Settings: Camera shake)
-    const k = effects.shake * 0.06;
-    camera.rotation.x += (Math.random() - 0.5) * k;
-    camera.rotation.y += (Math.random() - 0.5) * k;
+    // Smooth shake (CAM_FEEL.shake): a few sines at odd ratios rather than a fresh random each frame (which
+    // buzzes); faster and with a little roll the bigger it is; scaled down by Settings › Motion: reduced.
+    const k = effects.shake * CAM_FEEL.shake.amp * motionK(), t = performance.now() / 1000, f = CAM_FEEL.shake.freq * (0.8 + 0.4 * Math.min(1, effects.shake));
+    camera.rotation.x += (Math.sin(t * f) * 0.6 + Math.sin(t * f * 2.31 + 1.7) * 0.4) * k * 0.5;
+    camera.rotation.y += (Math.sin(t * f * 1.13 + 0.6) * 0.6 + Math.sin(t * f * 2.77 + 2.9) * 0.4) * k * 0.5;
+    camera.rotation.z += Math.sin(t * f * 0.71 + 4.1) * k * CAM_FEEL.shake.roll * Math.min(1, effects.shake * 3);
   }
   camera.updateMatrixWorld();
 
@@ -4877,6 +4895,7 @@ function updatePlay(dt) {
   stateEl.textContent = (ctl.busy || ctl.state).replace(/_/g, ' ');
   kick *= Math.exp(-14 * dt);
   fovPunch *= Math.exp(-12 * dt);
+  sprintKick *= Math.exp(-CAM_FEEL.sprintKick.back * dt);
   // Recoil recovery: once the trigger is released, the aim settles back down part of the way.
   if (!inp.fire && recoilDebt > 0) {
     const r = recoilDebt * (1 - Math.exp(-7 * dt));
@@ -4892,7 +4911,7 @@ function updatePlay(dt) {
   wasAim = inp.aim;
   const sightView = settings.aimView !== 'shoulder';
   const adsWanted = sightView && inp.aim && !freeLook && !ctl.sky && !ctl.dead && !ctl.reloading && !ctl.healing && !ctl.busy && !gren.active;
-  adsT = adsWanted ? Math.min(1, adsT + dt / 0.18) : Math.max(0, adsT - dt / 0.12);
+  { const [tin, tout] = gunNow().ads ?? ADS_TIME; adsT = adsWanted ? Math.min(1, adsT + dt / tin) : Math.max(0, adsT - dt / tout); } // (each gun's own: GUNS[].ads)
   ads = adsT * adsT * (3 - 2 * adsT);
   adsEye = SIGHTS[viewSight()].third ? 0 : ads;
   scopeFireTick(dt);
@@ -4921,6 +4940,8 @@ function updatePlay(dt) {
   }
   if (!vaulting()) { const on = (ctl.sliding || (ctl._gaitNow === 'sprint' && moving && !ctl.crouched)) && ctl.grounded && !aim && !ctl.sky && !ctl.dead && !ctl.dodge && !ctl.move && !ctl.prone ? 1 : 0;
     sprintCam += (on - sprintCam) * (1 - Math.exp(-(on ? SPRINT_CAM.in : SPRINT_CAM.out) * dt));
+    if (on && !sprintWas) sprintKick = 1; // (the sprint's first push: CAM_FEEL.sprintKick)
+    sprintWas = on;
     const turn = dt > 0 ? THREE.MathUtils.euclideanModulo(yaw - lastYaw + Math.PI, Math.PI * 2) - Math.PI : 0; lastYaw = yaw;
     const leanWant = THREE.MathUtils.clamp((dt > 0 ? turn / dt : 0) * SPRINT_CAM.lean, -SPRINT_CAM.leanMax, SPRINT_CAM.leanMax) * sprintCam;
     sprintLean += (leanWant - sprintLean) * (1 - Math.exp(-5 * dt)); } else lastYaw = yaw; // (vaulting: the sprint's view held)
@@ -4929,13 +4950,13 @@ function updatePlay(dt) {
   adsWas = adsT; aimSettle += dt;
   shotPush *= Math.exp(-AIM_CAM.shotBack * dt);
   const aimBlur = adsWanted && adsT < 1 ? AIM_CAM.blur * 4 * adsT * (1 - adsT) : 0;
-  speedBlur?.set(settings.shake !== false ? Math.max(sprintCam, aimBlur) : 0);
+  speedBlur?.set(settings.shake !== false && settings.motion !== 'reduced' ? Math.max(sprintCam, aimBlur) : 0);
   wallSlideFx(dt);
   slideDust(dt);
   { const f = !ctl.grounded && !ctl.move && !ctl.sky && !ctl.dead ? THREE.MathUtils.clamp((-ctl.vy - FALL_CAM.from) / (FALL_CAM.full - FALL_CAM.from), 0, 1) : 0;
     fallCam += (f - fallCam) * (1 - Math.exp(-(f > fallCam ? FALL_CAM.in : FALL_CAM.out) * dt));
     camHeight.big = settings.shake !== false; }
-  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + sprintCam * SPRINT_CAM.fov + fallCam * FALL_CAM.fov - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
+  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + (sprintCam * SPRINT_CAM.fov + sprintKick * (1 - sprintKick) * 4 * CAM_FEEL.sprintKick.fov + fallCam * FALL_CAM.fov) * motionK() - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
@@ -5072,19 +5093,21 @@ let burstShots = 0;
 // The two guns. interval: seconds between shots; climb: how hard the aim kicks up; kick: how far the
 // gun jumps back in the hands; low: rounds left at which the count shows under the sight; damage per
 // hit (twice that to the head). The pistol is semi-automatic (a shot per pull of the trigger).
+// Aiming in and out, s (GUNS[].ads: [in, out]): light guns come up fast, the scoped rifle slowly.
+const ADS_TIME = [0.18, 0.12];
 const GUNS = {
   // .45 submachine gun: fast, heavy rounds, a deep thud.
-  tommy: { interval: GUN.tommy.interval, climb: 1.15, kick: 1.1, sound: 'gun', rate: 1, volume: 0.85, low: 12, damage: GUN.tommy.damage, shake: 0.009, punch: 0.8, buzz: 8 },
+  tommy: { interval: GUN.tommy.interval, ads: [0.2, 0.13], climb: 1.15, kick: 1.1, sound: 'gun', rate: 1, volume: 0.85, low: 12, damage: GUN.tommy.damage, shake: 0.009, punch: 0.8, buzz: 8 },
   // The pistol: a sharp crack, a hard kick in the hands, real rounds (no plasma), brass thrown out.
-  pistol: { interval: GUN.pistol.interval, climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, shake: 0.012, punch: 1.3, buzz: 14 },
+  pistol: { interval: GUN.pistol.interval, ads: [0.13, 0.09], climb: 1.6, kick: 1.3, sound: 'pistol', rate: 1, volume: 0.75, low: 4, damage: GUN.pistol.damage, shake: 0.012, punch: 1.3, buzz: 14 },
   // The SMG: full auto and quick, light rounds, a higher snappier report than the Thompson's, little climb.
-  smg: { interval: GUN.smg.interval, climb: 0.9, kick: 0.8, sound: 'gun', rate: 1.28, volume: 0.7, low: 8, damage: GUN.smg.damage, shake: 0.007, punch: 0.6, buzz: 6 },
+  smg: { interval: GUN.smg.interval, ads: [0.15, 0.1], climb: 0.9, kick: 0.8, sound: 'gun', rate: 1.28, volume: 0.7, low: 8, damage: GUN.smg.damage, shake: 0.007, punch: 0.6, buzz: 6 },
   // Bolt-action sniper rifle: one heavy round, a long white streak, the bolt worked between shots; dead accurate
   // through its 4x scope, wild from the hip.
-  sniper: { interval: GUN.sniper.interval, climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
+  sniper: { interval: GUN.sniper.interval, ads: [0.32, 0.18], climb: 4.5, kick: 2.6, sound: 'sniper', rate: 1, volume: 1, low: 1, damage: GUN.sniper.damage, shake: 0.03, punch: 4, buzz: 40, heavy: true },
   // The pump shotgun: a 12 gauge, nine 00-buckshot pellets in a wide cone that only carries 26 m; a big flash and
   // smoke at the muzzle, the pump racked after each shot, five shells in its tube.
-  shotgun: { interval: GUN.shotgun.interval, climb: 3.2, kick: 2.2, sound: 'shotgun', rate: 1, volume: 1, low: 1, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.05, range: GUN.shotgun.range, shake: 0.03, punch: 3, buzz: 40 },
+  shotgun: { interval: GUN.shotgun.interval, ads: [0.22, 0.14], climb: 3.2, kick: 2.2, sound: 'shotgun', rate: 1, volume: 1, low: 1, damage: GUN.shotgun.damage, pellets: GUN.shotgun.pellets, cone: 0.05, range: GUN.shotgun.range, shake: 0.03, punch: 3, buzz: 40 },
 };
 const GUN_NAME = { tommy: 'Thompson', pistol: 'Pistol', sniper: 'Sniper Rifle', shotgun: 'Pump Shotgun', smg: 'SMG' };
 // Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
@@ -5150,12 +5173,12 @@ function fire(inp) {
   }
   {
     const n = G.pellets ?? 1;
-    let hits = 0, heads = 0, kills = 0;
+    let hits = 0, heads = 0, kills = 0, limbs = 0;
     for (let k = 0; k < n; k++) {
       const r = shootRound(G, spread + (G.cone ?? 0), k, n);
-      if (r) { hits++; if (r.head) heads++; if (r.kill) kills++; }
+      if (r) { hits++; if (r.head) heads++; if (r.kill) kills++; if (r.limb) limbs++; }
     }
-    if (hits) hitMark(hits, { head: heads > 0, kill: kills > 0, heavy: !!G.heavy });
+    if (hits) hitMark(hits, { head: heads > 0, kill: kills > 0, heavy: !!G.heavy, limb: limbs === hits });
   }
   if (G.punch) fovPunch = G.punch;
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
@@ -5231,7 +5254,7 @@ function shootRound(G, spread, k, n) {
     if (kill && who.cb) killed(meCb, who.cb, gunInHands ?? 'tommy');
     const at = hit.clone(), dir = shotDir.clone();
     onLand = () => { hitFx.hit(who, { at, dir, head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera }); if (kill) killMoment(head); };
-    out = { head, kill };
+    out = { head, kill, limb: !!eh.limb };
   }
   const first = k === 0;
   gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma && !pellet && !G.heavy && first, smoke: first, pellet, plasma: !!G.plasma, body: !!eh, onLand, own: true, gun: gunInHands ?? 'tommy' });
@@ -5239,11 +5262,13 @@ function shootRound(G, spread, k, n) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
     // (into a tree, a stump, the log or a rock: which one, for the server to hurt it: netMessage 'tree')
     const tree = !eh && hit && t === rayT && mode === 'play' ? forestBreak?.itemOf(rayId) ?? -1 : -1;
+    if (eh) shotZone.set(hitEnemy.id, eh.head ? 'head' : eh.limb ? 'limb' : 'body');
     online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: gunInHands ?? 'tommy', wall: Math.round(wall * 100) / 100, hit: eh ? hitEnemy.id : null, head: !!eh?.head, vt: Math.round(online.viewTime()), ...(tree >= 0 ? { tree } : {}) });
   }
   return out;
 }
 const v3 = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
+const shotZone = new Map(); // online: where your last shot at each player met them (its hit sound, when the server confirms it)
 
 // ---- online play (net/: a room on the multiplayer server, server/) ------------------------------------------
 // ?room=CODE in the address joins that room once the game has loaded; Play online makes a new one. Both wait in the
@@ -5438,7 +5463,7 @@ function netMessage(m) {
     case 'leave': { const r = remotes.get(m.id); if (r) { r.dispose(scene); remotes.delete(m.id); } break; }
     case 'hit':
       if (m.by === me && m.target !== me) {
-        hitMark(1, { head: !!m.head, kill: m.hp === 0 });
+        hitMark(1, { head: !!m.head, kill: m.hp === 0, limb: !m.head && shotZone.get(m.target) === 'limb' && m.why !== 'melee' });
         const r = remotes.get(m.target);
         if (m.hp === 0) eliminated(r?.name ?? '');
         if (r?.c && typeof m.hp === 'number') {

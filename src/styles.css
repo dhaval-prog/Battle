@@ -952,3 +952,12 @@ body.flanked #coverEdge { --ce: rgba(255,77,77,.42); animation: flankPulse .5s e
 body.in-cover #coverBadge { display: flex; }
 body.flanked #coverBadge { color: #ff4d4d; animation: flankPulse .5s ease-in-out infinite alternate; }
 body.flanked #coverBadge path { fill: #ff4d4d; }
+
+/* ==== Hit feedback: the default marker says head and kill in colour too; a hit from behind pulses ==== */
+#hitMark:not(.toon).head i { background: #ffd23a; box-shadow: 0 0 2px rgba(0,0,0,.85), 0 0 6px rgba(255,190,40,.7); }
+#hitMark:not(.toon).kill i { background: #ff3b30; width: 3px; height: 10px; top: 0; box-shadow: 0 0 2px rgba(0,0,0,.85), 0 0 8px rgba(255,50,40,.9); transform-origin: 1.5px 15px; }
+#hitMark:not(.toon).kill::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid rgba(255,70,55,.9); box-shadow: 0 0 10px rgba(255,50,40,.7); }
+#hitMark:not(.toon).kill.show { animation: hitKillPlain .5s cubic-bezier(.2,.8,.3,1); }
+@keyframes hitKillPlain { 0% { opacity: 1; transform: scale(1.35); } 35% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.05); } }
+#sense .dmg.behind .turn, #sense .dmg.behind > g { animation: senseBehind .32s ease-in-out infinite alternate; }
+@keyframes senseBehind { from { opacity: 1; } to { opacity: .55; } }

@@ -1,3 +1,4 @@
+import { HIT_STYLE } from '../fx/style.js';
 // Gear button (top right) + settings sheet. Changing graphics reloads the
 // page so the right model and renderer setup are used from the start.
 import { settings, saveSettings, SCOPE_MATCH, cleanName, weakPhone } from '../settings.js';
@@ -135,6 +136,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
   for (const o of jrs) o.addEventListener('click', () => { settings.jumpRoll = o.dataset.jumproll; saveSettings(); markJr(); applyLayout(); });
   toggle('vibrate', 'vibrate', () => { if (settings.vibrate) navigator.vibrate?.(30); });
   toggle('shake', 'shake');
+  toggle('dmgnum', 'damageNumbers', () => { HIT_STYLE.numbers = !!settings.damageNumbers; });
   toggle('autovault', 'autoVault');
 
   // Aiming: tap / hold, view, sensitivity and dot colour, all applied straight away.
@@ -148,6 +150,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
   choice('aimmode', 'aimMode', () => settings.aimMode ?? (touchDevice ? 'tap' : 'hold'));
   choice('aimview', 'aimView');
   choice('dot', 'dotColor');
+  choice('motion', 'motion');
   const sens = sheet.querySelector('#aimSens'), sensVal = sheet.querySelector('#aimSensVal');
   const showSens = () => { sens.value = Math.round(settings.aimSens * 100); sensVal.textContent = `${sens.value}%`; };
   showSens();

@@ -79,7 +79,7 @@ export const GUN = {
 // Postures.
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };
 // The body for shots: an upright cylinder (prone: wider and low).
-export const BODY = { radius: 0.3, proneRadius: 0.45, height: [1.78, 1.25, 0.5], head: 0.86 };
+export const BODY = { radius: 0.3, proneRadius: 0.45, height: [1.78, 1.25, 0.5], head: 0.86, legs: 0.48 }; // head / legs: fractions of the height (legs: what a hit sounds like only, not its damage)
 // Movement checks: no faster than this across the ground (the sprint is 6.6 m/s, SPEED.sprint in
 // player/locomotion.js, and a sprint jump keeps it through the air; the rest, about a third more, is slack for
 // network jitter), and a jump or fall may move this much more in one message.
@@ -113,7 +113,7 @@ export function bodyHit(pos, k, from, dir, max, pad = 0) {
   } else if (from[1] < y0 || from[1] > y1) return null;
   if (t0 > t1 || t1 < 0 || t0 > max) return null;
   const t = Math.max(0, t0), y = from[1] + dir[1] * t;
-  return { t, head: !prone && y > pos[1] + h * BODY.head };
+  return { t, head: !prone && y > pos[1] + h * BODY.head, limb: !prone && y < pos[1] + h * BODY.legs };
 }
 
 // Is v three finite numbers ([x, y, z])? (A malformed message is dropped, not trusted.)
