@@ -35,6 +35,7 @@ import { TURN_CLIPS, stripTurnYaw } from './turnStep.js';
 import { meleeTimes, meleeCurve } from './melee.js';
 import { makeRig } from './rigExtras.js';
 import { newActionState, clipBoost, readyBody, scan, gunSway, stopKick } from './action.js';
+import { newBodyDyn, dashKick, stumbleKick, dynHips, dynUpper, dynArms } from './bodyDyn.js';
 import { runStyle, newRunStyleState } from './runStyle.js';
 import { GRIP, marksNow, reloadAt, limitWrist, pushOut, clearBody } from './gunGrip.js';
 import { breathe, recoilArm, setupHands, fingerLife, hitPart, partSprings, kickPart, hitLimbs } from './rigLife.js';
@@ -115,7 +116,16 @@ export const HIT_KICK = { v: 4, turn: 0.8, tip: 0.5, k: 170, zeta: 0.55 };
 // way (over `avg` s) is twisted back out, at most `most` rad, eased in and out at `ease` /s.
 export const STRAIGHT = { clips: /^(idle|walk_|run_)/, avg: 0.8, most: 0.7, ease: 5 };
 export const STRIDE_EVEN = { from: 1, full: 1.5, avg: 0.6, most: 0.15 };
-export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12 };
+export const FOOT_LOCK = { plant: 0.9, lift: 0.5, speed: 2.2, slip: 0.14, on: 22, off: 12,
+  // On the move too (Character.lockAll): each foot held where it touched down for as long as it's down, at any pace
+  // up to `fast` m/s, so it never slides under the body however the clip's stride and the body's speed differ: put
+  // down past `plantFast` (a running foot doesn't sink as low as a standing one), let go as it lifts, or once the
+  // clip's foot is `slip` + `slipPer` x the speed away (a clip far off the pace); held at `onFast` /s.
+  // (`fastFrom`: below this the walking rules, a walking foot being put down slowly, heel then toe.) Faster, a foot
+  // counts as down by its step's phase, not only its height: low (past `plantFast`) and the clip's foot all but still
+  // over the ground (under `still` x the body's speed + `stillAdd` m/s: a foot in the air moves at about twice the
+  // body's speed); it's up again under `liftFast`.
+  fast: 9.5, fastFrom: 2.0, brakeFrom: 3, plantFast: 0.45, liftFast: 0.25, still: 0.45, stillAdd: 0.3, slipPer: 0.035, onFast: 45 };
 // The body's own momentum (_momentum): a spring that leans the chest into speeding up and back on stopping,
 // sideways on a quick change of way, overshooting a little; the head steadied against it.
 // The hair's springs (_makeHairSprings): the top of the hair from `top` (of the head's height over its joint:
@@ -484,6 +494,8 @@ export class Character {
     this._spine = newSpineState(); this._posture = newPostureState();
     this._steady = { q: null }; this._sh = { L: 0, R: 0, Lf: 0, Rf: 0 }; // head steadied, shoulders (headShoulders.js)
     this._act = newActionState(); // the action layer (action.js)
+    this._dyn = newBodyDyn(); // the body answering its own momentum: dash, stumble (bodyDyn.js)
+    this.paceK = 1; // the gait clips' pace times this: the body's own speed against the gait's (the controller's MOVE_DYN)
     this._mo = { last: null, v: new THREE.Vector3(), s: new THREE.Vector2(), sv: new THREE.Vector2() }; // momentum
     this.recoilScale = 1; // less visible kick while looking through the sight
     this._stow = null; // the gun going from the hands to its place on the back
@@ -971,7 +983,7 @@ export class Character {
     // The gait clips at a real person's pace (gaitFit.js CADENCE; full detail on the ground, moving: the stride
     // warp in _footIK keeps the feet from sliding).
     const fitPace = Character.fit !== false && !lite && this._fik.w > 0.5 && Math.hypot(this._mo.v.x, this._mo.v.z) > 0.3;
-    for (const [a] of this._blend) if (a._ts0 !== undefined && FOOT_SPEED[a._clipName]) a.timeScale = a._ts0 * (fitPace ? cadenceOf(a._clipName) : 1);
+    for (const [a] of this._blend) if (a._ts0 !== undefined && FOOT_SPEED[a._clipName]) a.timeScale = a._ts0 * (fitPace ? cadenceOf(a._clipName) : 1) * (this.paceK ?? 1);
     this.mixer.update(dt);
     if (!lite) clipBoost(this, this._act, dt); // (the run's bounce and swing, bigger: action.js)
     this._coverBody(dt);
@@ -1004,6 +1016,7 @@ export class Character {
     // foot IK (which keeps the feet down under the lower hips) and the aim (which keeps the gun on the crosshair).
     if (!lite) readyBody(this, this._act, dt);
     this.model.updateMatrixWorld(true);
+    if (!lite) dynHips(this, this._dyn, dt); // (a dash's gather, a stumble's give: bodyDyn.js)
     if (!lite) this._footIK(dt);
     // The head kept steady over the step's rock, and the shoulders following the arms, the breath and the kick
     // (headShoulders.js): before the aim and the left hand's IK, which then work on them.
@@ -1012,7 +1025,7 @@ export class Character {
       this._bodyFree = damp(this._bodyFree ?? 0, free ? 1 : 0, 8, dt);
       const sprintW = this._clipW(/^sprint/);
       this.model.updateMatrixWorld(true);
-      if (Character.fit !== false) posture(this._posture, { dt, root: this.root, B: this.bones, free: this._bodyFree, aim: w.yaw, sprint: sprintW, clip: this.currentName, moving: Math.hypot(this._mo.v.x, this._mo.v.z) > 0.5 });
+      if (Character.fit !== false) posture(this._posture, { dt, root: this.root, B: this.bones, free: this._bodyFree, aim: w.yaw, sprint: sprintW, clip: this.currentName, moving: Math.hypot(this._mo.v.x, this._mo.v.z) > 0.5, strafe: this.dyn ? Math.abs(this.dyn.vx * -Math.cos(this.root.rotation.y) + this.dyn.vz * Math.sin(this.root.rotation.y)) / 3 : 0 });
       steadyHead(this._steady, this.bones, this.root, dt, this._bodyFree, sprintW);
       const ry = this.root.rotation.y;
       shoulders(this._sh, this.bones, _v4.set(Math.sin(ry), 0, Math.cos(ry)), dt, this._bodyFree,
@@ -1022,6 +1035,7 @@ export class Character {
       spine(this._spine, { dt, root: this.root, B: this.bones, free: this._bodyFree, aim: w.yaw, vel: this._mo.v, ground: Character.groundAt, onGround: this._fik.w, land: this._land });
       this.model.updateMatrixWorld(true);
     } else { this._steady.q = null; this._spine.yaw = null; }
+    if (!lite) dynUpper(this, this._dyn); // (the lean into a dash, a stumble's carry-on: bodyDyn.js)
     if (!lite) { this._deadLayer(dt); this._hitLayer(dt); this._airLife(dt, w.yaw); this._proneLife(dt, w.yaw); }
     if (this.aimDir && this.rifleHand === 'right') {
       const ready = (this._slimeW ?? 0) * (this._slime?.ready ?? 0); // (the slime gun held low and ready: its clip's own angle kept)
@@ -1079,6 +1093,7 @@ export class Character {
     this._carryLeft(dt);
     if (!lite) this._posing(dt);
     if (!lite) this._meleeArms();
+    if (!lite) dynArms(this, this._dyn); // (empty hands: out for balance in a stumble)
     if (!lite) this._updateHair(dt);
     this.outfit?.update(dt, lite);
     this._updateClimb(dt);
@@ -1745,9 +1760,21 @@ export class Character {
     // - the planted feet kept where they were put down (a blend, a stop, a turn on the spot: FOOT_LOCK), or let go
     for (const o of feet) {
       const L2 = FOOT_LOCK, slip = o.locked ? Math.hypot(o.tg.x - o.lock.x, o.tg.z - o.lock.z) : 0;
-      if (o.locked && (o.plant < L2.lift || F.speed > L2.speed || slip > L2.slip || F.w < 0.5)) o.locked = false;
-      else if (!o.locked && o.plant > L2.plant && F.speed < L2.speed && F.w > 0.5 && o.lw < 0.05) { o.locked = true; o.lock.copy(o.tg); }
-      o.lw = damp(o.lw, o.locked ? 1 : 0, o.locked ? L2.on : L2.off, dt);
+      const all = fit && Character.lockAll !== false, Y = this.dyn;
+      // (braking hard to a stop: the feet planted by their step's phase too, the stop taken on them, not slid out)
+      const braking = Y && Y.grounded && F.speed > 0.4 && -(Y.ax * Y.vx + Y.az * Y.vz) / Math.max(0.1, Math.hypot(Y.vx, Y.vz)) > L2.brakeFrom;
+      const moving = all && (F.speed > L2.fastFrom || braking);
+      const most = all ? L2.fast : L2.speed, slipMax = moving ? L2.slip + L2.slipPer * F.speed : L2.slip;
+      // (the clip's foot over the ground: how fast it goes, from last frame)
+      const fsp = o.prev ? Math.hypot(o.tg.x - o.prev.x, o.tg.z - o.prev.z) / dt : 99;
+      (o.prev ??= new THREE.Vector3()).copy(o.tg);
+      const lift = moving ? L2.liftFast : L2.lift;
+      const down = moving ? o.plant > L2.plantFast && (braking || fsp < L2.still * F.speed + L2.stillAdd) : o.plant > L2.plant;
+      if (o.plant < lift) o.lifted = true;
+      if (o.locked && (o.plant < lift || F.speed > most || slip > slipMax || F.w < 0.5)) o.locked = false;
+      // (a new step down: held from where it lands, even while the last hold is still letting go)
+      else if (!o.locked && down && F.speed < most && F.w > 0.5 && (o.lw < 0.05 || (moving && o.lifted) || (all && o.plant > 0.95 && fsp < 0.3))) { o.locked = true; o.lifted = false; o.lock.copy(o.tg); } // (or flat down and still in the clip: held again at once)
+      o.lw = damp(o.lw, o.locked ? 1 : 0, o.locked ? (moving ? L2.onFast : L2.on) : L2.off, dt);
       if (!o.locked && o.lw > 0.001) o.lock.lerp(o.tg, 1 - Math.exp(-L2.off * dt)); // (letting go: drifting back to the clip's foot)
       if (o.lw > 0.01 && Math.hypot(o.tg.x - o.lock.x, o.tg.z - o.lock.z) > 0.002) locks = true;
       if (o.lw > 0.001) { const k = o.lw * F.w; o.tg.x += (o.lock.x - o.tg.x) * k; o.tg.z += (o.lock.z - o.tg.z) * k; } // (held where it was put down)
@@ -1973,6 +2000,9 @@ export class Character {
   // How much of the pose the clips matching `re` make now (their blend weights).
   // Pulled up short from a run (the controller's skid): the body's own skid (action.js).
   stopKick(speed) { stopKick(this._act, speed); }
+  // The controller's dash and losses of balance (bodyDyn.js): (lx, lz) the way, in the body's frame (right, forward).
+  dash(lx, lz) { dashKick(this._dyn, lx, lz); }
+  stumble(tier, lx, lz) { stumbleKick(this._dyn, tier, lx, lz); }
   _clipW(re) {
     let w = 0;
     for (const [a] of this._blend) if (re.test(a._clipName ?? a.getClip().name)) w += a.getEffectiveWeight();
