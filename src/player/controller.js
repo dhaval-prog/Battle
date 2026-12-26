@@ -24,6 +24,16 @@ import { meleeTimes } from './melee.js';
 const TWIST_MAX = Math.PI / 4;
 const GRAVITY = 18;
 const JUMP_SPEED = 7.6; // m/s up: about 1.6 m high, 0.84 s in the air
+// The push before a jump (s): the knees bend and drive the body up (Character.jumpWind) before the feet leave the ground,
+// so the jump starts from the legs, not from nothing; short enough not to be felt as a delay.
+export const JUMP_WIND = 0.06;
+// The plain jump's clip (jump_up: its hips go down 25 cm to 0.13 s, then up as the legs push): started at `from`
+// (eased in over `fade`) as the push begins, at `rate`, so its crouch is at the bottom as the feet leave the ground.
+export const JUMP_UP = { from: 0.08, rate: 1.6, fade: 0.06 };
+// Landing standing still from a plain jump or a small drop: jump_down's knees taking it (its hips go down 19 cm from
+// `from` s and back up), at `rate` (quicker the harder it lands: `per` per m/s down), handed back to the legs' clips
+// after `dur` s or as soon as the stick moves.
+export const JUMP_DOWN = { from: 0.31, rate: 1.25, per: 0.04, dur: 0.32, fade: 0.06 };
 // The drop from the plane (world/skydrop.js), face down all the way. fall: the speed down (m/s); glide: how fast
 // it slides forward pushing the stick a little; dive: the stick pushed right up, head first: down at up to `dive`
 // m/s and forward at up to `diveGlide`. Left / right turns (bank: -1..1, eased in at `bankIn` /s; it turns at up
@@ -73,6 +83,21 @@ const RUN_TOSS = { grab: 1.2, hold: null, release: 1.72, start: 0.6, speed: 3.27
 const TOSS_RATE = { from: 0.25, stand: 2, run: 1.6, prone: 1.9, after: 2.6 };
 const TOSS = { toss_grenade: { grab: GRAB_T, hold: HOLD_T, release: RELEASE_T }, prone_throw_grenade: PRONE_TOSS, run_throw_grenade: RUN_TOSS };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// The death clip for a hit from `from` (the body falls away from it: the clips' own falls, used where there's no ragdoll,
+// far off and online): behind, ahead, from its right or its left (death_from_left: death_from_right's mirror image,
+// main.js), a head hit its own (crouched too, ahead). `head`: the hit was at the head.
+export function deathClip(ctl, from, head = false) {
+  const c = ctl.c, has = (n) => c.has(n);
+  if (!from) return 'death_from_the_front';
+  const a = wrap(Math.atan2(from.x - c.root.position.x, from.z - c.root.position.z) - ctl.facing); // (+: on its left)
+  if (Math.abs(a) > 2.36) return head && has('death_from_back_headshot') ? 'death_from_back_headshot' : 'death_from_the_back';
+  if (Math.abs(a) < 0.79) {
+    if (head && ctl.crouched && has('death_crouching_headshot_front')) return 'death_crouching_headshot_front';
+    return head && has('death_from_front_headshot') ? 'death_from_front_headshot' : 'death_from_the_front';
+  }
+  const side = a < 0 ? 'death_from_right' : 'death_from_left';
+  return has(side) ? side : 'death_from_the_front';
+}
 const dampAngle = (a, b, k, dt) => wrap(a + wrap(b - a) * (1 - Math.exp(-k * dt)));
 
 // Mixamo clip name suffix for each of the 8 directions, clockwise from forward.
@@ -994,6 +1019,25 @@ export class PlayerController {
     return false;
   }
 
+  // Off the ground: the jump itself (after its push, JUMP_WIND).
+  _launch() {
+    const c = this.c, inp = this.input;
+    this.vy = JUMP_SPEED;
+    this.grounded = false;
+    this._jumped = true;
+    this._offEdge = null; c.offEdge = false; c.airLean = Math.min(1, (this._moving ? this._lastSpeed ?? 0 : 0) / 6);
+    this._airT = 0; c.airT = 0; // (time in the air: the arms and legs cycling, character._airCycle)
+    // On the sprint: a running jump (knees bent, pushed up, arms forward), running on in the air, and down
+    // into a roll (_startLandRoll), straight back into the sprint.
+    this._airRun = this._gaitNow === 'sprint' && Math.hypot(inp.moveX, inp.moveY) > 0.5;
+    // Moving straight sideways (not on the sprint): the jump while strafing, that way.
+    const side = DIRS[this._dirIdx] === 'left' || DIRS[this._dirIdx] === 'right' ? DIRS[this._dirIdx] : null;
+    this._sideJump = !this._airRun && side && Math.hypot(inp.moveX, inp.moveY) > 0.5 && c.has('strafe_jump_' + side) ? side : null;
+    if (this._airRun && c.has('run_jump')) { c.play('run_jump', { fade: RUN_JUMP.fade, timeScale: 0 }); c.actions.run_jump.time = RUN_JUMP.from; }
+    else if (this._sideJump) { const n = 'strafe_jump_' + side; c.play(n, { fade: STRAFE_JUMP.fade, timeScale: 0 }); c.actions[n].time = STRAFE_JUMP.leap[0]; }
+    else if (c.currentName !== 'jump_up') c.play('jump_up', { fade: 0.08, once: true, timeScale: JUMP_UP.rate });
+  }
+
   // The dash (DASH): input.dash.
   // (`flick`: a way to go, { x right, y forward } of the camera, when the stick is idle: a flick on a phone's button.)
   _startDash(camYaw, flick = null) {
@@ -1202,21 +1246,15 @@ export class PlayerController {
       const l = this.ledge();
       if (l) { this._startLedge(l); return; }
       if (this.grounded && !this.busy) {
-        if (this.crouched) { if (!this._lowRoof()) this.crouched = false; } else {
-          this.vy = JUMP_SPEED;
-          this.grounded = false;
-          this._jumped = true;
-          this._offEdge = null; c.offEdge = false; c.airLean = Math.min(1, (this._moving ? this._lastSpeed ?? 0 : 0) / 6);
-          this._airT = 0; c.airT = 0; // (time in the air: the arms and legs cycling, character._airCycle)
-          // On the sprint: a running jump (knees bent, pushed up, arms forward), running on in the air, and down
-          // into a roll (_startLandRoll), straight back into the sprint.
-          this._airRun = this._gaitNow === 'sprint' && Math.hypot(inp.moveX, inp.moveY) > 0.5;
-          // Moving straight sideways (not on the sprint): the jump while strafing, that way.
-          const side = DIRS[this._dirIdx] === 'left' || DIRS[this._dirIdx] === 'right' ? DIRS[this._dirIdx] : null;
-          this._sideJump = !this._airRun && side && Math.hypot(inp.moveX, inp.moveY) > 0.5 && c.has('strafe_jump_' + side) ? side : null;
-          if (this._airRun && c.has('run_jump')) { c.play('run_jump', { fade: RUN_JUMP.fade, timeScale: 0 }); c.actions.run_jump.time = RUN_JUMP.from; }
-          else if (this._sideJump) { const n = 'strafe_jump_' + side; c.play(n, { fade: STRAFE_JUMP.fade, timeScale: 0 }); c.actions[n].time = STRAFE_JUMP.leap[0]; }
-          else c.play('jump_up', { fade: this._airRun ? 0.12 : 0.08, once: true, timeScale: this._airRun ? 1.6 : 1.4 });
+        if (this.crouched) { if (!this._lowRoof()) this.crouched = false; }
+        // The push off the ground first (JUMP_WIND): the knees bend and drive it up, then it leaves the ground.
+        else if (!this._wind) {
+          this._wind = { t: 0 };
+          // A plain jump: its own clip from its crouch (JUMP_UP), so the knees bend on the ground and straighten as it
+          // leaves it; a running or a sideways jump has its own clip from the take-off, the body's push laid on.
+          const run = this._gaitNow === 'sprint' && Math.hypot(inp.moveX, inp.moveY) > 0.5, side = DIRS[this._dirIdx] === 'left' || DIRS[this._dirIdx] === 'right';
+          if (!run && !(side && Math.hypot(inp.moveX, inp.moveY) > 0.5) && c.has('jump_up')) { c.play('jump_up', { fade: JUMP_UP.fade, once: true, timeScale: JUMP_UP.rate, restart: true }); c.actions.jump_up.time = JUMP_UP.from; }
+          else c.jumpWind?.();
         }
       }
     }
@@ -1396,6 +1434,8 @@ export class PlayerController {
       // (how much of the move a wall let through, eased: pushing into it, the legs don't run on the spot)
       if (moving) this._free += (free - this._free) * (1 - Math.exp(-BLOCKED.ease * dt));
     }
+    // (the push before a jump: off the ground once it's done, if still on it and free)
+    if (this._wind && (this._wind.t += dt) >= JUMP_WIND) { this._wind = null; if (this.grounded && !this.busy && !this.prone && !this.move && !this._fall) this._launch(); }
     // ---- vertical --------------------------------------------------------------------
     // On a floor: up a step, down a step, or off the edge.
     if (this.grounded) this._offY = root.position.y; // (where it last stood: a fall is measured from there, FALL_LAND)
@@ -1451,12 +1491,20 @@ export class PlayerController {
       this._peakY = Math.max(this._peakY, root.position.y);
       if (root.position.y <= floor) {
         root.position.y = floor;
+        const vDown = Math.max(0, -this.vy); // (how fast it came down)
         this.vy = 0;
         this.grounded = true;
         const fell = this._peakY - floor;
         this._peakY = 0;
         this.onLand?.(fell); // how far it fell (fall damage)
-        this.c.land?.(fell, moving); // the body dips and springs back
+        // Standing still from a jump or a small drop: jump_down's knees take it (JUMP_DOWN), and the spring dips only
+        // a little over it; otherwise the body's own dip, by how far it fell.
+        const still = !moving && Math.hypot(this.vel.x, this.vel.z) < 1.5 && !this.prone && fell < FALL_LAND.roll && c.has('jump_down');
+        if (still) { const vd = vDown; c.play('jump_down', { fade: JUMP_DOWN.fade, once: true, timeScale: JUMP_DOWN.rate + vd * JUMP_DOWN.per, restart: true }); c.actions.jump_down.time = JUMP_DOWN.from; this._landClip = JUMP_DOWN.dur; }
+        this.c.land?.(still ? fell * 0.4 : fell, moving); // the body dips and springs back
+        // (and down across the ground: the upper body carries on that way a moment over the planted feet)
+        { const hs = Math.hypot(this.vel.x, this.vel.z), f = this.facing;
+          if (hs > 1) this.c.landCarry?.((this.vel.x * -Math.cos(f) + this.vel.z * Math.sin(f)) / hs, (this.vel.x * Math.sin(f) + this.vel.z * Math.cos(f)) / hs, hs, vDown); }
         if (this.dead) return;
         // A jump on the sprint: the knees take it and it goes straight on into a forward roll, and up running.
         const airRun = this._airRun;
@@ -1583,6 +1631,10 @@ export class PlayerController {
     const OE = this._offEdge;
     if (!this.grounded && OE?.clip && OE.t < OFF_EDGE.keep && c.has(OE.clip)) { clip = OE.clip; scale = OE.ts; arms = false; }
     if (this._landSlow && this.grounded) scale *= Math.max(0.6, this._landK());
+    // (pushing off for a jump: its clip's crouch, not the legs' clip, while still on the ground)
+    if (this._wind && c.currentName === 'jump_up') { clip = 'jump_up'; scale = JUMP_UP.rate; arms = false; }
+    // (just down, standing: the landing's own clip a moment, JUMP_DOWN, until the stick moves)
+    if (this._landClip > 0) { this._landClip -= dt; if (this.grounded && !animMoving && c.currentName === 'jump_down') { clip = 'jump_down'; scale = c.actions.jump_down.timeScale; arms = false; } else this._landClip = 0; }
     // (in cover, or stepping out of it: its own clips, player/coverAnim.js)
     const cc = this._coverClip(dt, inp, cov);
     if (cc) { clip = cc.clip; scale = cc.ts; arms = false; }

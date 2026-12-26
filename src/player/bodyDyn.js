@@ -21,9 +21,21 @@ export const BODY_DYN = {
   //    pelvis leads it a little (`hips` m per m/s, at most `hipsMost`), the weight over the leading foot;
   //  - back: backing up, the chest a little forward over the feet (balanced, not leaning back), rad;
   //  - brake: slowing hard, the knees give (m per m/s², at most `most`): the planted foot taking the stop.
-  strafe: { lean: 0.026, most: 0.13, hips: 0.008, hipsMost: 0.035 },
+  strafe: { lean: 0.026, most: 0.13, hips: 0.008, hipsMost: 0.035,
+    // and the hips opening that way (rad per m/s sideways, at most `yawMost`), the chest turned back so the
+    // shoulders stay square to where it looks
+    yaw: 0.03, yawMost: 0.11 },
   back: 0.06,
   brake: { drop: 0.0028, most: 0.05, from: 1.5 },
+  // The push before a jump (the controller's JUMP_WIND): the knees bend (m/s down into the spring) and the chest dips
+  // forward (rad/s), then drive up as it leaves the ground.
+  wind: { drop: 1.7, lean: 0.9 },
+  // Landing on the move: the upper body carried on the way it was going (rad/s per m/s, up to `most` m/s), and the
+  // knees taking the fall's speed (m/s into the spring per m/s down, up to `down`).
+  carry: { pitch: 0.3, roll: 0.22, most: 8, knee: 0.05, down: 12 },
+  // Empty hands on the rifle's clips (walking, strafing, backing up: made hunched over a gun): the chest brought up
+  // this much (rad), eased in and out at `ease` /s: a person with nothing to aim walks upright.
+  unarmed: { upright: 0.26, ease: 5, clips: /^(walk_(?!crouch)|run_(left|right|backward)|strafe_aim)/ },
   // the lean (rad/s into the spring), the knees' give (m/s down), the arms out (rad), by tier
   kick: { step: [2.4, 0.5, 0.35], stumble: [4.6, 0.9, 0.8], knock: [6.2, 1.2, 1.1], fall: [0, 0, 0.6] },
   armsFor: { step: 0.45, stumble: 0.75, knock: 1, fall: 0.6 }, // s
@@ -39,6 +51,7 @@ function rotateWorld(bone, q) {
   bone.updateMatrixWorld(true);
 }
 const _qr = new THREE.Quaternion();
+const _up = new THREE.Vector3(0, 1, 0);
 function turn(bone, axis, angle) { if (bone && Math.abs(angle) > 1e-5) rotateWorld(bone, _qr.setFromAxisAngle(axis, angle)); }
 
 export function newBodyDyn() {
@@ -56,6 +69,14 @@ export function stumbleKick(D, tier, lx, lz) {
   D.vd += K[1];
   D.arms = Math.max(D.arms, K[2]); D.armsT = BODY_DYN.armsFor[tier] ?? 0.5;
   D.st = { tier, t: 0 };
+}
+
+// The push before a jump.
+export function windKick(D) { D.vd += BODY_DYN.wind.drop; D.vp += BODY_DYN.wind.lean; }
+// Down on the move: (lx, lz) the way it was going in the body's frame, hs m/s across the ground, vy m/s down.
+export function landCarryKick(D, lx, lz, hs, vy) {
+  const C = BODY_DYN.carry, h = Math.min(hs, C.most);
+  D.vp += lz * h * C.pitch; D.vr += lx * h * C.roll; D.vd += Math.min(Math.max(0, vy), C.down) * C.knee;
 }
 
 // Moves the springs on and drops the hips (before the foot IK). c: the Character.
@@ -77,25 +98,36 @@ export function dynHips(c, D, dt) {
   if (D.st && (D.st.t += dt) > 1.5) D.st = null;
   // the way it's going, in the body's own frame (right, forward), and the braking
   const Y = c.dyn, ry = c.root.rotation.y, fx = Math.sin(ry), fz = Math.cos(ry);
-  let shift = 0;
+  let shift = 0, yaw = 0;
   if (Y && Y.grounded && !c.prone) {
     const lv = Y.vx * -fz + Y.vz * fx, fv = Y.vx * fx + Y.vz * fz, sp = Math.hypot(Y.vx, Y.vz);
     const ST = BODY_DYN.strafe, side = Math.abs(lv) > 0.3 ? 1 : 0;
     tr += THREE.MathUtils.clamp(lv * ST.lean, -ST.most, ST.most) * side;
     shift = THREE.MathUtils.clamp(lv * ST.hips, -ST.hipsMost, ST.hipsMost) * side;
+    yaw = THREE.MathUtils.clamp(lv * ST.yaw, -ST.yawMost, ST.yawMost) * side * (fv < -0.5 ? 0.5 : 1);
     if (fv < -0.5) tp += BODY_DYN.back * Math.min(1, -fv / 2);
     const BR = BODY_DYN.brake;
     if (sp > BR.from) { const dec = -(Y.ax * Y.vx + Y.az * Y.vz) / sp; if (dec > 0) td += Math.min(BR.most, dec * BR.drop); }
   }
   D.shift = (D.shift ?? 0) + (shift - (D.shift ?? 0)) * (1 - Math.exp(-6 * dt));
+  D.yaw = (D.yaw ?? 0) + (yaw - (D.yaw ?? 0)) * (1 - Math.exp(-6 * dt));
+  // (empty hands on a gun clip: upright)
+  const U = BODY_DYN.unarmed, up = (c.holstered || c.rifleGone) && !c.prone && U.clips.test(c.currentName ?? '') ? 1 : 0;
+  D.up = (D.up ?? 0) + (up - (D.up ?? 0)) * (1 - Math.exp(-U.ease * dt));
+  tp -= U.upright * D.up;
   // the lean and the knees: damped springs towards what the dash asks (0 otherwise)
   D.vp += ((tp - D.pitch) * S.k - D.vp * S.c) * dt; D.pitch = THREE.MathUtils.clamp(D.pitch + D.vp * dt, -S.max, S.max);
   D.vr += ((tr - D.roll) * S.k - D.vr * S.c) * dt; D.roll = THREE.MathUtils.clamp(D.roll + D.vr * dt, -S.max, S.max);
   D.vd += ((td - D.drop) * R.k - D.vd * R.c) * dt; D.drop = THREE.MathUtils.clamp(D.drop + D.vd * dt, -0.05, R.max);
   if (D.armsT > 0) D.armsT -= dt; else D.arms = Math.max(0, D.arms - dt * 2.5);
-  if ((D.drop < 1e-4 && Math.abs(D.shift) < 1e-4) || c.prone || c.rollPose || c.climbPose) return;
+  if ((D.drop < 1e-4 && Math.abs(D.shift) < 1e-4 && Math.abs(D.yaw) < 1e-4) || c.prone || c.rollPose || c.climbPose) return;
   const hips = c.bones.Hips;
   if (!hips) return;
+  // (the hips open to the side it's going: turning right is - about up; the chest back the other way, over two bones)
+  if (Math.abs(D.yaw) > 1e-4) {
+    turn(hips, _up, -D.yaw);
+    turn(c.bones.Spine1 ?? c.bones.Spine, _up, D.yaw * 0.5); turn(c.bones.Spine2 ?? c.bones.Spine1, _up, D.yaw * 0.5);
+  }
   c.model.updateMatrixWorld(true);
   const h = hips.getWorldPosition(_v), sc = c.root.scale?.y ?? 1;
   h.y -= Math.max(0, D.drop) * sc;

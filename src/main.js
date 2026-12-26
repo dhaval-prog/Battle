@@ -43,7 +43,7 @@ import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { Character } from './player/character.js';
-import { PlayerController } from './player/controller.js';
+import { PlayerController, deathClip } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
@@ -1466,6 +1466,8 @@ function loadGame() {
     if (i >= 0) gltf.animations[i] = c; else gltf.animations.push(c);
   }
   // Loops made to end where they start (no hitch each lap: player/gaitFit.js).
+  // (falling to the left, shot from the left: the fall to the right's mirror image)
+  { const dr = gltf.animations.find((a) => a.name === 'death_from_right'); if (dr && !gltf.animations.some((a) => a.name === 'death_from_left')) gltf.animations.push(mirrorClip(dr, 'death_from_left')); }
   window.__loopsFixed = fixLoops(gltf.animations, THREE);
   // The other bodies (the CPU soldiers, other players online): copies of a character taken before the player's
   // gear goes on (one kept aside per character, each copy with its own materials). The player's is here
@@ -3148,8 +3150,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   if (!vitals.alive) {
     buzz([60, 40, 160]);
     // Fall the way the blast pushes you.
-    const behind = ang !== null && Math.abs(ang) > Math.PI / 2;
-    ctl.die(behind ? 'death_from_the_back' : 'death_from_the_front', from, why === 'grenade' ? 2 : 1);
+    ctl.die(deathClip(ctl, from, head), from, why === 'grenade' ? 2 : 1); // (the fall away from it: controller deathClip)
     resetInput();
     document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
     if (teamOn()) setTimeout(() => { if (ctl.dead && mode === 'play' && !teamOver) spectate(1); }, 1600); // (a team match: no coming back; watch a teammate)
