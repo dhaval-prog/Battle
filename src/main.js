@@ -26,6 +26,7 @@ import { buildKitMeshes } from './world/kit/building.js';
 import { updateGreenery } from './world/greenery.js';
 import { createForestBreak } from './world/forestBreak.js';
 import { townBreakables, townKinds } from './world/townBreak.js';
+import { terraceLife } from './world/structures/terrace.js';
 import { findWallHole, cutMeshes, restoreMeshes } from './world/wallHole.js';
 const WALLED = new Set(['house', 'station', 'tower']); // (the town's pieces a grenade blows holes in)
 import { FOREST_RULES } from './world/forestRules.js';
@@ -955,6 +956,7 @@ let heroOrderT = 0;
 let roomForest = null; // the forest in the room's front corner (world/roomForest.js)
 let town = null; // the town in the room's middle (world/town.js)
 let townK = null; // (the town's pieces breaking: world/townBreak.js)
+let roofLife = null; // (the roof terraces' moving parts: fans, washing, drips, exhausts: world/structures/terrace.js)
 let forestBreak = null; // its trees, stumps, log and rocks breaking (world/forestBreak.js; online, as the server says)
 let probeSweepT = 0; // (when next to light new meshes by the probes)
 let kitGlass = null; // the kit buildings' window glass, breaking (world/kit/glass.js)
@@ -1391,6 +1393,7 @@ function loadWorld() {
       const before = scene.children.length;
       await Promise.all([loadHouseModels(loader), loadStoneStairs(loader)]); // (no house models now: the town's buildings and structures are built in code; the buildings' stone stairs)
       town = buildTown({ scene, solids });
+      roofLife = terraceLife(town.roofs.life); scene.add(roofLife.drops);
       roomFurniture.push(...town.boxes);
       for (const t of [...containerTextures(), ...houseTextures(), ...stoneStairTextures(), ...insideTextures()]) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c, { skip: (o) => o.userData.kit }); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
@@ -1453,10 +1456,10 @@ function loadWorld() {
       // (the TV unit's boards break with the forest's pieces, and online the server keeps their health with them)
       roomForest.breakables.push(...buildTvPlanks({ scene, solids, K: ROOM.scale, wood: tvUnitWood(scene) }).items);
       // (and the town's walls, barriers and buildings: world/townBreak.js)
-      roomForest.breakables.push(...townBreakables({ solids, town, cover }));
+      roomForest.breakables.push(...townBreakables({ solids, town, cover, kits: kitBuildings }));
       const townSound = (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.4 }); };
       forestBreak = createForestBreak({
-        kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse }),
+        kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse, onCrush: townCrush, lite: VLOW || isTouch }),
         root: roomForest.root, solids, items: roomForest.breakables, mats: roomForest.breakMats, leafMap: roomForest.leafMap,
         culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
@@ -2806,6 +2809,15 @@ function townExplode(at) {
   forestBreak?.blast(at, FOREST_RULES.station);
   blastHurt(at, null, 'grenade');
 }
+// A slab off a roof's parapet landed hard (world/townBreak.js): it hurts whoever it lands on (offline; online the
+// server has no falling pieces).
+function townCrush(at, r) {
+  if (online) return;
+  const near = (p) => Math.hypot(p.x - at.x, p.z - at.z) < r && p.y < at.y + 0.6 && p.y > at.y - 2.2;
+  if (ctl && !ctl.dead && near(hero.root.position)) hurt(CRUSH_DMG, { why: 'crush', from: at.clone() });
+  for (const e of enemies) if (!e.dead && near(e.root.position)) e.damage(CRUSH_DMG, at.clone(), null);
+}
+const CRUSH_DMG = 35;
 // A building came down: the loot boxes in it drop to the ground.
 function townCollapse(it) {
   lootBoxes?.fallIn(it.box ?? new THREE.Box3(), (x, z, y) => solids.groundAt(x, z, y));
@@ -2930,6 +2942,7 @@ const WHY = {
   bullet: 'You were shot.',
   melee: 'Beaten down up close.',
   zone: 'Caught outside the safe zone.',
+  crush: 'A falling slab caught you.',
 };
 const _hitV = new THREE.Vector3();
 
@@ -4381,6 +4394,16 @@ function updateDrop(dt) {
 for (const ev of ['touchstart', 'mousedown']) skyBtn.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); buzz(15); skyAct(); }, { passive: false });
 addEventListener('resize', () => { if (ctl?.sky) { document.body.classList.remove('sky'); placeSkyBtn(); document.body.classList.add('sky'); } });
 
+// The sprint's bar (controller.js STAMINA): under the health bar while it isn't full (grey once run out; ui/hudPro.css
+// .sbar), and on a phone also as a ring round the move stick (styles.css). Written only when it changes (style recalcs).
+const stamEls = { last: -1, show: null, out: null };
+function stamHud() {
+  const v = ctl?.dead ? 1 : ctl?.stamina ?? 1, show = v < 0.999, out = !!ctl?.sprintOut;
+  const q = Math.round(v * 200) / 200;
+  if (q !== stamEls.last) { stamEls.last = q; document.body.style.setProperty('--stam', q.toFixed(3)); }
+  if (show !== stamEls.show) { stamEls.show = show; document.body.classList.toggle('stam-show', show); }
+  if (out !== stamEls.out) { stamEls.out = out; document.body.classList.toggle('stam-out', out); }
+}
 function respawn() {
   // Online: ask the server (it says where, with 'spawn'); it waits RESPAWN_MS after a death.
   if (online) { if (ctl?.dead) { online.send({ t: 'respawn' }); setTimeout(() => { if (ctl.dead) online?.send({ t: 'respawn' }); }, 3200); } return; }
@@ -5320,6 +5343,7 @@ function updatePlay(dt) {
     lootBoxes.update(dt, boxPeople);
   }
   nadeAuto();
+  stamHud();
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,
@@ -6316,6 +6340,7 @@ function tick(dt, render = true) {
     if (roomForest) {
       roomForest.update(dt);
       forestBreak?.update(dt, camera);
+      roofLife?.update(dt, camera, effects);
       // Its birds and rustling leaves (as far in among the trees as the camera is), and the grass brushing
       // against you as you push through it.
       const inPlay = mode === 'play' && hero && !paused, grass = inPlay && ctl && !ctl.sky ? roomForest.inGrass(hero.root.position) : 0;

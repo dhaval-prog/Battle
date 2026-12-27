@@ -55,7 +55,7 @@ function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) 
 
 // flights: the stairs as world/town.js makes them ([{ i, hole }]: flight i comes up through the slab at level i, the
 // last one through the roof); a one-storey building can give `hatches` (the roof's holes) instead.
-export function assembleKit(L, { faces, hatches = [], flights = null, top = L.roof, h = L.parapet } = {}) {
+export function assembleKit(L, { faces, hatches = [], flights = null, top = L.roof, h = L.parapet, parapets = [] } = {}) {
   const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
   const parts = { shell: {}, detail: {}, inside: {}, far: {} }, collide = [], lamps = [], occ = [], block = [], openings = [], windows = [], rnd = rng(1301);
   const add = (part, slot, g) => (parts[part][slot] ??= []).push(g);
@@ -75,12 +75,23 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
   };
 
   // ---- the outside walls (the same boxes world/town.js collides with), the plinth, band, cornice, coping, pilasters
+  // (the parapet's sections that break, world/town.js `parapets`: each drawn on its own, its wall and coping, in
+  // `pieces`; the rest of the parapet with the wall)
+  const pieces = parapets.map(() => ({ wall: [], trim: [] }));
+  const cutOut = (f, a, b) => { // (a..b along face f, less the sections on it)
+    let segs = [[a, b]];
+    for (const p of parapets) if (p.f === f) segs = segs.flatMap(([s0, s1]) => (p.u1 <= s0 || p.u0 >= s1 ? [[s0, s1]] : [[s0, p.u0], [p.u1, s1]].filter(([q0, q1]) => q1 - q0 > 1e-4)));
+    return segs;
+  };
   for (const [f, { len, holes }] of Object.entries(faces)) {
     const hl = len / 2, F2 = FACE[f], tl = F2.ns ? hx : hz, wrap = 0.18, ey = F2.ns ? 0 : 0.003; // (trims run to the corners and on round them; the east and west ones a hair higher: no flicker where they overlap)
+    const wallBox = (u0, u1, y0, y1) => (F2.ns ? [u0, y0, F2.out < 0 ? -hz : hz - T, u1, y1, F2.out < 0 ? -hz + T : hz] : [F2.out < 0 ? -hx : hx - T, y0, u0, F2.out < 0 ? -hx + T : hx, y1, u1]);
     for (const [u0, u1, y0, y1] of holedRects(-hl, hl, 0, h, holes)) {
-      const b = F2.ns ? [u0, y0, F2.out < 0 ? -hz : hz - T, u1, y1, F2.out < 0 ? -hz + T : hz] : [F2.out < 0 ? -hx : hx - T, y0, u0, F2.out < 0 ? -hx + T : hx, y1, u1];
-      add('shell', 'wall', box(...b, worldUV(2), y0 < 0.01 ? 'ny' : ''));
+      if (y1 <= top + 0.01 || !parapets.length) { add('shell', 'wall', box(...wallBox(u0, u1, y0, y1), worldUV(2), y0 < 0.01 ? 'ny' : '')); continue; }
+      if (y0 < top - 0.01) add('shell', 'wall', box(...wallBox(u0, u1, y0, top), worldUV(2), y0 < 0.01 ? 'ny' : ''));
+      for (const [a, b] of cutOut(f, u0, u1)) add('shell', 'wall', box(...wallBox(a, b, Math.max(y0, top), y1), worldUV(2)));
     }
+    for (const [i, p] of parapets.entries()) if (p.f === f) pieces[i].wall.push(box(...wallBox(p.u0, p.u1, p.y0, p.y1), worldUV(2)));
     const low = holes.filter((q) => q[2] < (O.plinth ?? 0.55));
     const pw = O.plinth ?? 0.55;
     for (const [u0, u1] of holedRects(-tl - 0.07, tl + 0.07, 0, 1, low.map((q) => [q[0], q[1], 0, 1])).map((r) => [r[0], r[1]])) add('shell', 'trim', trim('plinth', ...onFace(f, u0, u1, 0, pw + ey, 0.06, 0.02), 0.025, 'ny'));
@@ -90,8 +101,9 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
     add('shell', 'trim', trim('stone', ...onFace(f, -tl - 0.09, tl + 0.09, c0 + ey, c0 + 0.12 + ey, 0.08, 0.02), 0.02));
     add('shell', 'trim', trim('stone', ...onFace(f, -tl - wrap, tl + wrap, c0 + 0.12 + ey, c0 + 0.27 + ey, 0.17, 0.02), 0.03));
     // the coping over the parapet (its full thickness and a little over each side; the east and west ones between)
-    const cu = F2.ns ? hx + 0.06 : hz - T - 0.06;
-    add('shell', 'trim', trim('coping', ...onFace(f, -cu, cu, h, h + 0.12, 0.06, T + 0.06), 0.03));
+    const cu = F2.ns ? hx + 0.06 : hz - T - 0.06, ext = (u) => (u <= -hl + 1e-3 ? -cu : u >= hl - 1e-3 ? cu : u); // (a section at the end: its coping to the corner)
+    for (const [a, b] of cutOut(f, -hl, hl)) add('shell', 'trim', trim('coping', ...onFace(f, ext(a), ext(b), h, h + 0.12, 0.06, T + 0.06), 0.03));
+    for (const [i, p] of parapets.entries()) if (p.f === f) pieces[i].trim.push(trim('coping', ...onFace(f, ext(p.u0), ext(p.u1), h, h + 0.12, 0.06, T + 0.06), 0.03));
     // pilasters: at the corners and about every `pilasterEvery` m where no opening is near
     const pil = (u, w) => add('shell', 'trim', trim('stone', ...onFace(f, u - w / 2, u + w / 2, pw, c0, 0.06, 0.02), 0.02, 'ny'));
     const cw = F2.ns ? 0.55 : 0.45; pil(-tl + 0.2, cw); pil(tl - 0.2, cw);
@@ -277,7 +289,8 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
   }
   const ms = (typeof performance !== 'undefined' ? performance : Date).now() - t0;
   for (const k of Object.keys(parts)) if (!Object.keys(parts[k]).length) delete parts[k];
-  return { parts, collide, lamps, openings, panes, probes, stats: { tris, calls, per, bakeVerts, ms } };
+  const pieceGeos = pieces.map((q) => Object.fromEntries(Object.entries(q).filter(([, gs]) => gs.length).map(([slot, gs]) => { const g = mergeGeometries(gs, false); g.computeBoundingSphere(); g.computeBoundingBox(); return [slot, g]; })));
+  return { parts, parapets: pieceGeos, collide, lamps, openings, panes, probes, stats: { tris, calls, per, bakeVerts, ms } };
 }
 
 // A window's fake room: a quad in the window, facing out, its corners carrying where they are in the window (lu, lv

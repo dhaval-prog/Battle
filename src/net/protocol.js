@@ -146,9 +146,9 @@ export function toastAt(from, dir, t, range = GUN.toaster.range, out = [0, 0, 0]
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };
 // The body for shots: an upright cylinder (prone: wider and low).
 export const BODY = { radius: 0.3, proneRadius: 0.45, height: [1.78, 1.25, 0.5], head: 0.86, legs: 0.48 }; // head / legs: fractions of the height (legs: what a hit sounds like only, not its damage)
-// Movement checks: no faster than this across the ground (the sprint is 6.6 m/s, SPEED.sprint in
-// player/locomotion.js, and a sprint jump keeps it through the air; the rest, about a third more, is slack for
-// network jitter), and a jump or fall may move this much more in one message.
+// Movement checks: no faster than this across the ground (the sprint is 6 m/s now, SPEED.sprint in
+// player/locomotion.js, and limited by its bar; the dash is the fastest move, 9.3 m/s, DASH in player/controller.js,
+// so the limit stays here; the rest is slack for network jitter), and a jump or fall may move this much more in one message.
 export const MOVE = { speed: 10.5, slack: 1.5 };
 // Where players start and come back (x, z): spread out round the room.
 // (In the room, on the tile floor, clear of the furniture: checked with the game's roomFree. Set for the room

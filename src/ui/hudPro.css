@@ -42,6 +42,11 @@ body.hudpro.touch #coords { display: none; }
 .hp-me .hpnum { font-weight: 900; font-size: 34px; line-height: 32px; color: #ffd23a; }
 .hp-me .hpnum span { font-size: 18px; color: #fff; opacity: .9; }
 .hp-me .hbar { position: relative; width: 250px; height: 14px; transform: skewX(-14deg); background: rgba(16,23,42,.72); box-shadow: 0 0 0 2px rgba(16,23,42,.85); overflow: hidden; }
+.hp-me .sbar { position: relative; width: 250px; height: 5px; margin-top: 5px; transform: skewX(-14deg); background: rgba(16,23,42,.6); overflow: hidden; opacity: 0; transition: opacity .35s; } /* the sprint's bar: seen while it isn't full */
+.hp-me .sbar i { position: absolute; inset: 0; background: #9fe7ff; transform-origin: left; transform: scaleX(var(--stam, 1)); }
+body.stam-show .hp-me .sbar { opacity: 1; }
+body.stam-out .hp-me .sbar i { background: #8b8f94; }
+body.touch .hp-me .sbar { width: 200px; height: 4px; margin-top: 4px; }
 .hp-me .hbar i { position: absolute; left: 0; top: 0; bottom: 0; }
 .hp-me .hbar .gh { background: #fff; box-shadow: 0 0 8px rgba(255,255,255,.8); }
 .hp-me .hbar .fl { background: linear-gradient(180deg, #ffe27a, #ffd23a 55%, #e9b318); transition: width .12s; }
