@@ -117,13 +117,21 @@ function decalAtlas(S) {
 }
 
 // The kit's shader on a toon material: kbake (occlusion, light), outside grime, the pigment wash.
-function kitShade(m, { glow, grime = 0, inside = false, washTex }) {
+// The plaster inside, worn (plaster: true): damp rising from the floor in tide marks, hairline cracks, patches
+// skimmed over in a paler coat, here and there the plaster fallen off down to the brick behind; on the ceilings
+// brown water stains in rings. All from where it is (no texture), the same for everyone.
+const PLASTER_WEAR = `
+float kH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float kN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(kH(i), kH(i + vec2(1, 0)), f.x), mix(kH(i + vec2(0, 1)), kH(i + vec2(1, 1)), f.x), f.y); }
+float kF(vec2 p) { return kN(p) * 0.55 + kN(p * 2.1) * 0.3 + kN(p * 4.3) * 0.15; }
+`;
+function kitShade(m, { glow, grime = 0, inside = false, washTex, plaster = false }) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.kGlow = { value: glow }; sh.uniforms.kAO = { value: KIT_LOOK.ao }; sh.uniforms.kGrime = { value: grime }; sh.uniforms.kGrimeH = { value: KIT_LOOK.grime.h };
     sh.uniforms.kWash = { value: washTex }; sh.uniforms.kWashK = { value: inside ? KIT_LOOK.wash : 0 };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 kbake;\nvarying vec2 vKB;\nvarying vec3 vKPos;\nvarying vec3 vKN;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvKB = kbake;\nvKPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvKN = normalize(mat3(modelMatrix) * objectNormal);');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float kGlow; uniform float kAO; uniform float kGrime; uniform float kGrimeH; uniform sampler2D kWash; uniform float kWashK;\nvarying vec2 vKB; varying vec3 vKPos; varying vec3 vKN;')
+    sh.fragmentShader = (plaster ? '#define KIT_PLASTER\n' : '') + sh.fragmentShader.replace('#include <common>', '#include <common>\n' + (plaster ? PLASTER_WEAR : '') + '\nuniform float kGlow; uniform float kAO; uniform float kGrime; uniform float kGrimeH; uniform sampler2D kWash; uniform float kWashK;\nvarying vec2 vKB; varying vec3 vKPos; varying vec3 vKN;')
       .replace('#include <map_fragment>', `#include <map_fragment>
 {
   vec3 an = abs(vKN); vec2 wuv = an.y > 0.6 ? vKPos.xz * 0.5 : vec2((an.x > an.z ? vKPos.z : vKPos.x) * 0.5, vKPos.y * 0.5);
@@ -132,10 +140,44 @@ function kitShade(m, { glow, grime = 0, inside = false, washTex }) {
   diffuseColor.rgb *= mix(1.0, vKB.x, kAO);
   float g = kGrime * (1.0 - smoothstep(0.0, kGrimeH, vKPos.y)) * (0.6 + 0.8 * w.g) * (1.0 - an.y);
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.5, 0.52), g);
+#ifdef KIT_PLASTER
+  if (an.y < 0.6) {
+    vec2 q = vec2(an.x > an.z ? vKPos.z : vKPos.x, vKPos.y);
+    float h = vKPos.y - floor(vKPos.y / 4.25) * 4.25; // (height above its storey's floor)
+    // damp rising: a stained band from the floor up to a wavering tide line, darker at the line
+    float tide = 0.55 + kF(q * vec2(0.9, 0.4)) * 0.6;
+    float damp = (1.0 - smoothstep(tide - 0.25, tide, h)) * step(0.45, kF(q * 0.31 + 7.0));
+    float line = smoothstep(tide - 0.06, tide, h) * (1.0 - smoothstep(tide, tide + 0.03, h)) * step(0.45, kF(q * 0.31 + 7.0));
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.86, 0.8, 0.66), damp * 0.7);
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.72, 0.64, 0.5), line * 0.8);
+    // patches skimmed paler; fallen plaster showing the brick
+    float pt = kF(q * 0.55 + 31.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.05, 1.04, 1.02), smoothstep(0.66, 0.68, pt) * 0.8);
+    float bw = kF(q * 0.85 + 113.0), bare = smoothstep(0.775, 0.785, bw) * step(0.4, h) * step(0.62, kF(q * 0.13 + 41.0)); // (rare, small)
+    if (bare > 0.0) {
+      vec2 bq = q / vec2(0.23, 0.075); bq.x += mod(floor(bq.y), 2.0) * 0.5;
+      vec2 bf = fract(bq); float mortar = step(bf.x, 0.06) + step(bf.y, 0.12);
+      vec3 brick = mix(vec3(0.62, 0.32, 0.22), vec3(0.72, 0.42, 0.3), kH(floor(bq))) * (0.85 + 0.3 * kN(q * 30.0));
+      vec3 b2 = mix(brick, vec3(0.78, 0.74, 0.66), clamp(mortar, 0.0, 1.0));
+      float edge = smoothstep(0.775, 0.779, bw) * (1.0 - smoothstep(0.779, 0.785, bw));
+      diffuseColor.rgb = mix(diffuseColor.rgb, b2, bare);
+      diffuseColor.rgb *= 1.0 - edge * 0.45;
+    }
+    // hairline cracks: thin dark lines where a ridged noise crosses zero
+    float cr = abs(kN(q * 1.7 + 51.0) - 0.5) + (1.0 - step(0.6, kF(q * 0.25 + 3.0))) * 0.4;
+    diffuseColor.rgb *= 1.0 - (1.0 - smoothstep(0.0, 0.012, cr)) * 0.35;
+  } else if (vKN.y < -0.6) {
+    // a ceiling's water stain: rings of brown where a leak spread and dried
+    float st = kF(vKPos.xz * 0.35 + 9.0), ring = smoothstep(0.72, 0.75, st);
+    float edges = ring * (1.0 - smoothstep(0.75, 0.765, st)) + smoothstep(0.78, 0.784, st) * (1.0 - smoothstep(0.784, 0.792, st));
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.93, 0.88, 0.78), ring * 0.6);
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.8, 0.7, 0.56), edges * 0.5);
+  }
+#endif
 }`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance = diffuseColor.rgb * kGlow * vKB.y;`);
   };
-  m.customProgramCacheKey = () => 'kit' + (inside ? 'i' : 'o') + (grime ? 'g' : '');
+  m.customProgramCacheKey = () => 'kit' + (inside ? 'i' : 'o') + (grime ? 'g' : '') + (plaster ? 'p' : '');
   m.userData.kit = true;
   return m;
 }
@@ -273,12 +315,12 @@ export function kitMaterials({ lite = false } = {}) {
     roof: washTex(S, '#d8c8b4', ['rgba(200,170,150,0.14)', 'rgba(180,180,200,0.12)'], roofTiles),
     decal: decalAtlas(lite ? 512 : 1024),
   };
-  const inside = (map, o = {}) => kitShade(toon({ map, color: 0xffffff, ...o }), { glow: KIT_LOOK.glow.inside, inside: true, washTex: wallTex });
+  const inside = (map, o = {}, plaster = false) => kitShade(toon({ map, color: 0xffffff, ...o }), { glow: KIT_LOOK.glow.inside, inside: true, washTex: wallTex, plaster });
   cache = {
     wall: kitShade(toon({ map: wallTex, color: 0xf2e2cc }), { glow: KIT_LOOK.glow.wall, grime: KIT_LOOK.grime.k, washTex: wallTex }),
     trim: kitShade(toon({ map: trimTex, color: 0xffffff }), { glow: KIT_LOOK.glow.trim, grime: KIT_LOOK.grime.k * 0.6, washTex: wallTex }),
     trimIn: inside(trimTex),
-    plaster: inside(T.plaster), panel: inside(T.panel), tile: inside(T.tile), wood: inside(T.wood), concrete: inside(T.concrete),
+    plaster: inside(T.plaster, {}, true), panel: inside(T.panel), tile: inside(T.tile), wood: inside(T.wood), concrete: inside(T.concrete),
     roof: kitShade(toon({ map: T.roof, color: 0xffffff }), { glow: KIT_LOOK.glow.trim, washTex: wallTex }),
     lamp: new THREE.MeshBasicMaterial({ color: 0xfff0c8 }),
     room: fakeRoomMaterial(), glass: glassMaterial(),
