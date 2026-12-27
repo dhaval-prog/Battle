@@ -16,7 +16,7 @@ const TOWN = {
   'BLDG 1': { name: 'BLDG 1', w: 150, d: 120, h: 5.5, levels: [0], doors: [['n', -2], ['w', 1]], stairs: 'e' },
   'BLDG 3': { name: 'BLDG 3', w: 150, d: 100, h: 5.5, levels: [0], doors: [['w', 1.5], ['s', 2]], stairs: 'e' },
   Garage: { name: 'Garage', w: 150, d: 110, h: 5.5, levels: [0], doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e' },
-  'Corner block': { name: 'Corner block', w: 140, d: 120, h: 8.5, levels: [0, 4.25], doors: [['n', -2.5], ['w', 2]], stairs: 'e' },
+  'Corner block': { name: 'Corner block', w: 120, d: 120, h: 8.5, levels: [0, 4.25], doors: [['n', -2.1], ['w', 2]], stairs: 'e' },
 };
 // The stairs as world/town.js lays them: a 2.2 m flight per storey between 1.8 m landings, alternating between the
 // column against the stair wall and the one beside it; flight i comes up through the slab at level i (the last

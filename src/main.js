@@ -39,6 +39,8 @@ import { createField } from './world/field.js';
 import { toonify, outlineShell, applyLook, rimLight } from './world/look.js';
 import { buildTvUnitDecor, buildTvPlanks, tvUnitWood } from './world/tvUnitDecor.js';
 import { decorateRoom } from './world/decor.js';
+import { roomLook } from './world/roomLook.js';
+import { buildRoomClutter } from './world/roomClutter.js';
 import { Footprints } from './fx/footprints.js';
 import { Flag } from './world/flag.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
@@ -662,8 +664,8 @@ const blastMarks = new BlastMarks(scene, { get solids() { return solids; }, impa
 const wallHoles = new Set(); // (the buildings' groups with holes cut)
 {
   const blast = blastMarks.blast.bind(blastMarks), clear = blastMarks.clear.bind(blastMarks);
-  blastMarks.blast = (at, quiet = false) => { blast(at, quiet); wallHole(at); };
-  blastMarks.clear = () => { clear(); for (const g of wallHoles) restoreMeshes(g); wallHoles.clear(); forestBreak?.dropFaces?.(); };
+  blastMarks.blast = (at, quiet = false) => { blast(at, quiet); wallHole(at); roomClutter?.blast(at); };
+  blastMarks.clear = () => { clear(); roomClutter?.reset(); for (const g of wallHoles) restoreMeshes(g); wallHoles.clear(); forestBreak?.dropFaces?.(); };
 }
 function wallHole(at) {
   if (!forestBreak?.owner || !solids) return;
@@ -694,6 +696,7 @@ applyPalette(settings.colorBlind ?? 'off'); // (Settings › Colour-blind mode: 
 document.body.classList.toggle('calm', settings.motion === 'reduced'); // (Settings › Motion › Reduced: the menus' and HUD's movement cut short too, styles.css .calm)
 let grenades = null;
 let heldGrenade = null;
+let roomLookFx = null, roomClutter = null; // (the furniture's worn materials and moving curtains, world/roomLook.js; the room's clutter, world/roomClutter.js)
 
 // The map: the room (ROOM, below) on the flat field (world/field.js). Other models placed on it go in MAP:
 // [model, x, y, z, facing in degrees (as the coordinates readout shows it), boxes in the model's own space
@@ -1033,16 +1036,16 @@ function fadeMaterial(src, u) {
   m.onBeforeCompile = (sh, r) => {
     before.call(m, sh, r); // (an outline's push outwards: world/look.js)
     Object.assign(sh.uniforms, fadeU, { uFade: u });
-    sh.vertexShader = 'varying vec4 vFadeClip;\nvarying float vFadeY;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vFadeClip = gl_Position;\n  vFadeY = (modelMatrix * vec4(transformed, 1.0)).y;');
-    sh.fragmentShader = 'uniform float uFade, uRad, uAspect, uFeet;\nuniform vec3 uPlayer;\nvarying vec4 vFadeClip;\nvarying float vFadeY;\n' + sh.fragmentShader.replace('void main() {', `void main() {
+    sh.vertexShader = 'varying vec4 vFadeClip;\nvarying float vFadeY;\nvarying vec3 vFadeView;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vFadeClip = gl_Position;\n  vFadeView = -mvPosition.xyz; // (its own: a basic material has no vViewPosition)\n  vFadeY = (modelMatrix * vec4(transformed, 1.0)).y;');
+    sh.fragmentShader = 'uniform float uFade, uRad, uAspect, uFeet;\nuniform vec3 uPlayer;\nvarying vec4 vFadeClip;\nvarying float vFadeY;\nvarying vec3 vFadeView;\n' + sh.fragmentShader.replace('void main() {', `void main() {
   {
     vec2 d = vFadeClip.xy / vFadeClip.w - uPlayer.xy;
     d.x *= uAspect;
     float inWin = 1.0 - smoothstep(uRad * ${(1 - FADE.soft).toFixed(2)}, uRad, length(d)); // (the window round the player)
-    inWin *= 1.0 - smoothstep(uPlayer.z - ${FADE.ahead.toFixed(2)}, uPlayer.z, vViewPosition.z); // (only what's in front of them)
+    inWin *= 1.0 - smoothstep(uPlayer.z - ${FADE.ahead.toFixed(2)}, uPlayer.z, vFadeView.z); // (only what's in front of them)
     inWin *= step(uFeet + ${FADE.feet.toFixed(2)}, vFadeY); // (never what they stand on, or below it)
     // (how much is kept: all of it outside; inside, FADE.to, and right at the camera none)
-    float keep = mix(1.0, uFade * smoothstep(${FADE.near.toFixed(2)}, ${FADE.far.toFixed(2)}, length(vViewPosition)), inWin);
+    float keep = mix(1.0, uFade * smoothstep(${FADE.near.toFixed(2)}, ${FADE.far.toFixed(2)}, length(vFadeView)), inWin);
     // (a fine, even noise rather than a 4x4 grid: no pattern of squares to see)
     float t = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
     if (t > keep) discard;
@@ -1324,6 +1327,7 @@ function loadWorld() {
     m.traverse((o) => { if (o.isMesh && FURNITURE.test(o.name) && !NO_OUTLINE.test(o.name) && !o.userData.glass && o.visible) outlined.push(o); });
     for (const o of outlined) outlineShell(o);
     if (!VLOW) paperWash(m, ART.wash.room, { skip: (o) => o === collideMesh }); // (the town's watercolour carried into the room: world/artStyle.js)
+    roomLookFx = roomLook(m); // (the sofas' weave and wear, the wood's grain and wear, the curtains moving: before the fades, so they carry it)
     const boxes = new Map();
     m.traverse((o) => {
       const k = o.isMesh && !o.userData.outline && o.name.match(FURNITURE)?.[1];
@@ -1370,6 +1374,12 @@ function loadWorld() {
     for (const n of ['tile_floor', 'play_mat', 'curtains']) { const g = m.getObjectByName(n); if (g) mergeByMaterial(g, (o) => n !== 'curtains' || /_ring_|_rod$/.test(o.name)); }
     scene.add(m);
     solids.add(m);
+    // The room lived in (world/roomClutter.js): a throw, a cushion and a jacket on the sofas, books, a mug, a phone
+    // on its charger, a lit floor lamp, a rug, sockets and cables, dust and crumbs. Some of it solid.
+    roomClutter = buildRoomClutter({ K: ROOM.scale, groundAt: (x, z, y) => solids.groundAt(x, z, y) });
+    scene.add(roomClutter.group); solids.add(roomClutter.group);
+    roomClutter.outline.forEach(outlineShell);
+    roomFurniture.push(...roomClutter.boxes);
     // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
     const nb = scene.children.length;
     for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
@@ -6314,6 +6324,7 @@ function tick(dt, render = true) {
     }
     updateMark();
     blastMarks.update(dt);
+    roomClutter?.update(dt);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     redSmoke.update(dt, camera);
@@ -6385,6 +6396,7 @@ function tick(dt, render = true) {
   if (!render) return;
   shafts?.update(dt, renderer);
   ambient.update(dt, camera, renderer);
+  roomLookFx?.update(dt);
   if (haze) { haze.tick(dt); const hot = hero && gunFx.heat > BARREL_HEAT.from && mode === 'play' && !ctl?.dead ? (gunFx.heat - BARREL_HEAT.from) / (1 - BARREL_HEAT.from) : 0; const sl = !hot && gunFx.toast.shimmer; haze.barrel(hot && hero.muzzle ? hero.muzzle.getWorldPosition(_hazeAt) : sl ? _hazeAt.copy(sl) : null, hot || (sl ? 0.5 : 0)); } // (or a hot slice of toast flying near: weapons/toastFx.js shimmer)
   sunTick(scene, camera, aoPass); // (the sun's direction for the haze, the smoke and the rays; the smoke's soft edges: fx/sunLit.js)
   if (composer) composer.render();
@@ -6417,4 +6429,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, get roomClutter() { return roomClutter; }, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };

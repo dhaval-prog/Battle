@@ -13,7 +13,9 @@ export const STREET = {
   raise: 0.12, // a raised pavement's height over the pad (its kerb's)
   lowKerb: 0.08, // the kerb stone where the pavement stays flush (the watercolour dressing stands on the pad there)
   P: 1.7, minP: 0.5, // the pavement's width at most and at least (m)
-  carriage: 2.6, // the least road between two facing pavements (m): narrower, an alley with no kerbs
+  carriage: 2.6, // the least road between two facing pavements (m)
+  alley: 5, // a lane narrower than this (wall to wall, m) is an alley: flat, a gutter and no raised pavement, its whole width to walk in
+  busy: 7, // the least lane (wall to wall, m) that gets utility poles and blade signs: narrower ones are kept clear
   step: 0.25, // sampling along a kerb (m)
   minRun: 1.2, // the shortest kerb kept (m)
 };
@@ -52,7 +54,7 @@ export function streetLayout(town, { extra = [] } = {}) {
     const [u0, u1] = nx ? [b.z0, b.z1] : [b.x0, b.x1];
     const across = (u) => { for (let d = 0.5; d <= 16; d += 0.25) { const x = nx ? wall + nx * d : u, z = nx ? u : wall + nz * d; if (inBuilding(x, z, 0) || !onPad(x, z)) return d; } return 16; };
     let P = S.P;
-    for (let u = u0; u <= u1; u += 1) { const g = across(u); if (g >= 2 * S.minP + S.carriage) P = Math.min(P, (g - S.carriage) / 2); }
+    for (let u = u0; u <= u1; u += 1) { const g = across(u); if (g >= Math.max(S.alley, 2 * S.minP + S.carriage)) P = Math.min(P, (g - S.carriage) / 2); }
     return { nx, nz, wall, u0, u1, across, P: Math.max(S.minP, P) };
   };
   const runs = [];
@@ -71,7 +73,7 @@ export function streetLayout(town, { extra = [] } = {}) {
         const inner = nx ? [wall + nx * 0.15, u] : [u, wall + nz * 0.15];
         const atWall = u >= u0 && u <= u1; // (past the corners: the pavement round them)
         const g = atWall ? across(u) : 16;
-        const ok = free(x, z, 0.25) && free(mid[0], mid[1], 0.1) && (!atWall || free(inner[0], inner[1], 0)) && g >= 2 * P + S.carriage - 0.05;
+        const ok = free(x, z, 0.25) && free(mid[0], mid[1], 0.1) && (!atWall || free(inner[0], inner[1], 0)) && g >= Math.max(S.alley, 2 * P + S.carriage - 0.05);
         if (ok) { if (!cur) cur = { b: bi, face, ax: x, az: z, bx: x, bz: z, nx, nz, P, wall, top, wc, u0: u, u1: u }; else { cur.bx = x; cur.bz = z; cur.u1 = u; } }
         else flush();
       }
@@ -98,5 +100,9 @@ export function streetLayout(town, { extra = [] } = {}) {
     if (o1 - o0 < 4) continue;
     roads.push({ axis: a.nx ? 'z' : 'x', mid: (ka + kc) / 2, w, u0: o0, u1: o1 });
   }
-  return { bld, obstacles, runs, roads, free, groundY, inBuilding };
+  // How wide the lane is out from (x, z) along (nx, nz): to the next building or the courtyard's wall (m); open ground
+  // past the pad's edge counts as wide
+  const court = obstacles[(town.yard?.boxes ?? []).length];
+  const lane = (x, z, nx, nz) => { for (let d = 0.3; d <= 16; d += 0.25) { const px = x + nx * d, pz = z + nz * d; if (!onPad(px, pz)) return 16; if (inBuilding(px, pz, 0) || inBox(px, pz, court, 0)) return d; } return 16; };
+  return { bld, obstacles, runs, roads, free, groundY, inBuilding, lane };
 }

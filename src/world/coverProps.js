@@ -15,7 +15,7 @@ import * as THREE from 'three';
 // (a sandbag wall, a row of crates, a stack of them): now all barriers, along the same line (x, turned by yaw).
 export const COVER_PROPS = [
   // the town's streets (world/town.js; the open floor in the middle of the room is its pad now)
-  ['bags', 0.49, 0.42, 1.57], ['crates', -0.08, -0.47, 0], ['stack', -0.591, 0.326, 1.2], ['bags', 0.57, 0.49, 0.4],
+  ['bags', 0.49, 0.42, 1.57], ['crates', -0.08, -0.47, 0], ['stack', -0.57, 0.509, 1.2], ['bags', 0.57, 0.49, 0.4],
   // the floor by the right sofa
   ['bags', 1.14, -1.96, 0], ['crates', 1.63, -1.79, 0.5], ['stack', 1.22, -1.3, 1.57], ['bags', 1.6, -1.2, 0],
   // behind the TV unit
