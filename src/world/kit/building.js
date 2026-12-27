@@ -31,6 +31,12 @@ export function buildKitMeshes(entry, { lite = false } = {}) {
       g.add(m);
     }
   }
+  // the parapet's sections that break (world/townBreak.js 'parapet'): each its own meshes, hidden when it breaks
+  const parapets = (entry.out.parapets ?? []).map((slots, i) => {
+    const g = new THREE.Group(); g.name = `${group.name}_parapet_${i}`; g.userData.ghost = true; group.add(g);
+    for (const [slot, geo] of Object.entries(slots)) { const m = new THREE.Mesh(geo, M[slot]); m.name = `${g.name}_${slot}`; m.userData.ghost = true; m.castShadow = m.receiveShadow = true; g.add(m); outline.push(m); }
+    return g;
+  });
   group.updateMatrixWorld(true);
   const box = new THREE.Box3(); for (const m of parts.shell?.children ?? []) box.union(m.geometry.boundingBox.clone().translate(group.position));
   const inBox = box.clone().expandByScalar(KIT_LOD.pad), centre = box.getCenter(new THREE.Vector3()), half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
@@ -43,7 +49,7 @@ export function buildKitMeshes(entry, { lite = false } = {}) {
     if (parts.inside) parts.inside.visible = contains(p) || d < KIT_LOD.inside;
     if (parts.far) parts.far.visible = !parts.inside?.visible;
   };
-  const k = { group, parts, outline, contains, update, box, materials: M, out: entry.out };
+  const k = { name: entry.name, group, parts, parapets, outline, contains, update, box, materials: M, out: entry.out };
   k.glass = buildGlass(k, entry);
   return k;
 }

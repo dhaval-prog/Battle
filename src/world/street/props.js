@@ -18,7 +18,8 @@ import { Builder, seeded, canvas, canvasTex, place } from './build.js';
 import { STREET } from './layout.js';
 
 export const PROPS = {
-  pole: { every: 13, h: 7.4, r0: 0.15, r1: 0.1, arm: 1.7, inset: 0.35 },
+  pole: { every: 13, h: 9.2, // (tall enough that every wire clears the roof terraces and the bridge by a head: they're at 4.56 m)
+    r0: 0.15, r1: 0.1, arm: 1.7, inset: 0.35 },
   wire: { sag: 0.45, r: 0.012, seg: 8 },
   sign: { y: 3.0, w: 0.5, h: 1.6, out: 0.95, depth: 0.16 },
   box: { h: 0.55, depth: 0.14 },
@@ -108,7 +109,7 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
       // (across the wires: they run along the run, the pole's local z)
       B.colour(0.25, 0.24, 0.23).box(-K.pole.arm / 2, K.pole.h - 0.5, -0.07, K.pole.arm / 2, K.pole.h - 0.38, 0.07);
       B.colour(0.85, 0.85, 0.82); for (const s of [-0.75, 0, 0.75]) B.cyl(s, 0, 0.035, K.pole.h - 0.38, K.pole.h - 0.24, 6);
-      B.colour(0.3, 0.29, 0.28).box(-0.4, 5.7, -0.05, 0.4, 5.8, 0.05); // (the phone line's bracket)
+      B.colour(0.3, 0.29, 0.28).box(-0.4, 7.35, -0.05, 0.4, 7.45, 0.05); // (the phone line's bracket)
       B.colour(0.5, 0.5, 0.48).box(-0.08, 1.6, -0.15, 0.08, 2.6, 0.15); // (a plate, a band of tape: posters)
       B.colour(0.92, 0.9, 0.82).box(-0.17, 1.9, -0.12, 0.17, 2.3, 0.12);
       if (poles.length % 3 === 1) { B.colour(0.45, 0.48, 0.46); B.cyl(0.32, 0, 0.24, K.pole.h - 2.2, K.pole.h - 1.1, 10); B.colour(0.3, 0.3, 0.3).box(0.12, K.pole.h - 1.9, -0.06, 0.2, K.pole.h - 1.5, 0.06); }
@@ -126,7 +127,7 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
     let best = null, bd = 16;
     for (const q of poles) { if (q === p || q.r === p.r || q.r.nx !== -p.r.nx || q.r.nz !== -p.r.nz) continue; const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < bd) { bd = d; best = q; } }
     const key = best && [poles.indexOf(p), poles.indexOf(best)].sort().join();
-    if (best && !done.has(key)) { done.add(key); wire(V(p.x, p.top - 1.75, p.z), V(best.x, best.top - 1.75, best.z), 0.6); }
+    if (best && !done.has(key)) { done.add(key); wire(V(p.x, p.top - 1.0, p.z), V(best.x, best.top - 1.0, best.z), 0.5); }
   }
   // service drops: from a pole to the nearest wall's top corner
   for (const p of poles) {
@@ -137,10 +138,12 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
   }
   function wireSet(a, b) {
     for (const s of [-0.75, 0, 0.75]) wire(V(a.x + a.uz * 0 + Math.cos(a.yaw) * s, a.top - 0.24, a.z - Math.sin(a.yaw) * s), V(b.x + Math.cos(b.yaw) * s, b.top - 0.24, b.z - Math.sin(b.yaw) * s), K.wire.sag);
-    wire(V(a.x, a.y + 5.75, a.z), V(b.x, b.y + 5.75, b.z), K.wire.sag * 1.3);
+    wire(V(a.x, a.y + 7.4, a.z), V(b.x, b.y + 7.4, b.z), K.wire.sag * 1.3);
   }
   function wire(p0, p1, sag) {
     const pts = []; for (let i = 0; i <= K.wire.seg; i++) { const t = i / K.wire.seg; pts.push(new THREE.Vector3().lerpVectors(p0, p1, t).add(V(0, -sag * 4 * t * (1 - t), 0))); }
+    // (never over a roof terrace lower than a head under it: such a wire isn't strung at all)
+    if (pts.some((q) => layout.bld.some((b) => q.x > b.x0 + 0.2 && q.x < b.x1 - 0.2 && q.z > b.z0 + 0.2 && q.z < b.z1 - 0.2 && q.y < b.h + 2.2))) return;
     B.at(new THREE.Matrix4()).colour(0.08, 0.08, 0.09).tube(pts, K.wire.r, 3);
   }
 
