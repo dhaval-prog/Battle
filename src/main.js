@@ -85,7 +85,7 @@ import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
-import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL, TOAST, toastFire, toastHeat, toastDamage, toastSlap, bodyHit } from './net/protocol.js';
+import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL, TOAST, toastFire, toastHeat, toastDamage, toastSlap, bodyHit, packToast, unpackToast, TOAST_FLY } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { Replay } from './fx/replay.js';
@@ -111,7 +111,7 @@ import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { BARREL_HEAT, GunFx, HIT_GLOW } from './weapons/gunfx.js';
 import { SLAP, GunAnim } from './weapons/gunAnim.js';
-import { NEW_GUNS, scopeFits, loadFileGuns, makePistol } from './world/newGuns.js';
+import { NEW_GUNS, scopeFits, loadFileGuns, makePistol, hasFileGun } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
 import { createCaptions } from './ui/captions.js';
 import { createTelemetry } from './net/telemetry.js';
@@ -1731,6 +1731,8 @@ function loadGame() {
     throwGrenade: (e, mesh, vel, from) => { grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }); play('whoosh', { volume: 0.8, pos: from, camera, wet: 0.2, echo: 0.1 }); },
     friendsNear: (e, at, r) => [meCbIf(e.team), ...enemies.filter((o) => o.team === e.team && o !== e).map(botCb)].some((c) => c?.alive && Math.hypot(c.pos.x - at.x, c.pos.z - at.z) < r),
     onShot: enemyShot,
+    canToast: () => hasFileGun('toaster'),
+    pickGun: () => (!online && hasFileGun('toaster') && Math.random() < BOT_TOAST.share ? 'toaster' : 'tommy'), // (some carry the Toastanator)
     onMeleeHit: botMeleeHit,
     onMeleeStart: (e) => play('swish', { volume: 0.7, rate: rand(0.95, 1.08), pos: e.root.position, camera, delay: 0.06 }),
     respawn: enemyDropIn,
@@ -3509,6 +3511,7 @@ function stepNav() {
 }
 const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THREE.Vector3();
 function enemyShot(e, from, dir) {
+  if (e.gun === 'toaster') { enemyToast(e, from, dir); return; }
   if (teamOn() && e.target?.bot) { botShot(e, from, dir); return; }
   if (!isMate(e)) { sense.gunfire(from, 'e' + enemies.indexOf(e)); ctl.threatAt(from); } // (shot at, hit or not)
   const wasDead = ctl.dead;
@@ -3541,6 +3544,46 @@ function enemyShot(e, from, dir) {
   }
   gunFx.shot(e.c.rifle, e.c.muzzle, _eDir, at, camera, { casing: nearCam(from), smoke: false, body: onMe ? 'me' : false });
   play('gun', { volume: 0.8, rate: rand(0.97, 1.03), pos: from, camera, wet: 0.4, echo: 0.55 });
+}
+
+// A CPU soldier's Toastanator (BOT_TOAST of them carry one, or take one from a box): its slices really fly like
+// yours, so it aims ahead of whoever it's after (a little short of all the way: BOT_TOAST.lead), less surely
+// further off; it heats and jams like yours (protocol.js TOAST) and holds its fire through the jam.
+const BOT_TOAST = { share: 0.25, lead: 0.7 };
+const _btAt = new THREE.Vector3(), _btV = new THREE.Vector3();
+function enemyToast(e, from, dir) {
+  const st = (e.toastSt ??= {}), now = toastNow(), stage = toastFire(st, now);
+  if (stage < 0) { e.holdFire = Math.max(e.holdFire ?? 0, st.jam - now); return; }
+  if (st.jam > now) { e.holdFire = st.jam - now; play('toastJam', { volume: 0.6, pos: from, camera, wet: 0.2, echo: 0.2 }); }
+  const foe = teamOn() && e.target?.bot ? e.target.bot : null;
+  if (!foe && !isMate(e)) { sense.gunfire(from, 'e' + enemies.indexOf(e)); ctl.threatAt(from); }
+  // Where it aims: at their chest, ahead of where they're going.
+  if (foe) { foe.chest(_btAt); _btV.set(foe.ctl.vel.x, 0, foe.ctl.vel.z); } else { _btAt.copy(hero.root.position); _btAt.y += ctl.prone ? 0.3 : ctl.crouched ? 0.8 : 1.25; _btV.set(ctl.vel.x, 0, ctl.vel.z); }
+  const top = e.c.rifle.getObjectByName('topSlot'), at = top ? top.getWorldPosition(_eHit) : from;
+  const dist = at.distanceTo(_btAt);
+  _btAt.addScaledVector(_btV, BOT_TOAST.lead * dist / TOAST_FLY.speed);
+  _eDir.copy(_btAt).sub(at).normalize();
+  if (dir.dot(_eDir) < 0.9) _eDir.copy(dir); // (not facing them: where its gun points)
+  const sure = THREE.MathUtils.clamp(0.75 - dist * 0.012, 0.2, 0.7) * (royaleOn() ? ROYALE.aim : 1);
+  if (Math.random() > sure) { // (wide)
+    _eSide.crossVectors(_eDir, UP_V).normalize();
+    _eDir.addScaledVector(_eSide, rand(0.02, 0.06) * Math.sign(Math.random() - 0.5)).addScaledVector(UP_V, rand(-0.03, 0.04)).normalize();
+  }
+  gunFx.toast.fire({ from: at.clone(), dir: _eDir.clone(), stage, vis: from.clone(), shooter: e, rifle: e.c.rifle, onBody: (s, h) => botToastHit(e, s, h) });
+  play('toaster', { volume: 0.7, rate: rand(0.96, 1.04), pos: from, camera, wet: 0.3, echo: 0.4 });
+}
+// A CPU soldier's slice reached someone: you, or (in a team match or a battle royale) another soldier.
+function botToastHit(e, s, h) {
+  if (mode !== 'play' || teamOver) return;
+  const amount = toastDamage(s.stage) * (h.head ? HEAD_MULT : 1) + (s.stage === 2 ? TOAST.burn : 0), from = _toastFrom.set(...s.from).clone();
+  if (h.who?.hero) {
+    const was = ctl.dead;
+    hurt(amount, { why: 'bullet', from, head: !!h.head });
+    if (!was && ctl.dead && e.cb) killed(e.cb, meCb, 'toaster');
+    return;
+  }
+  const w = h.who;
+  if (w?.ctl && !w.dead && w.damage(amount, from, botCb(e), h.head ? 'head' : h.at) && w.cb) killed(botCb(e), w.cb, 'toaster', { head: !!h.head });
 }
 
 // ---- the team match (Settings > Mode: Team 3v3 / 5v5; ai/teams.js) ---------------------------------------------
@@ -5346,7 +5389,6 @@ function toastTick(dt) {
   if (jam && !toastWasJam) { // (overheated: the buzz, sparks and steam, a jolt in the hands)
     play('toastJam', { volume: 0.8, pos: muzzlePos, camera, wet: 0.2, echo: 0.2 });
     effects.shake = Math.max(effects.shake, 0.012); buzz(60);
-    if (held) toast('Overheated!', 1200);
   }
   if (!jam && toastWasJam) play('toastDing', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.1 }); // (cool again: ding)
   toastWasJam = jam;
@@ -5360,6 +5402,33 @@ function toastTick(dt) {
   toasterHum(held && mode === 'play' ? (jam ? 1 : h) : 0); // (its elements humming, louder as it heats)
   const rig = held ? gunFx.toast.heat(hero.rifle, h, jam, dt, { reload: gunAnim?.reload ?? null, inspect: gunAnim?.inspectP ?? -1, hand: hero.bones?.LeftHand ?? null }) : null;
   if (gunAnim) gunAnim.extra = rig?.pose ?? null; // (its rattle and buzz in the hands)
+  toastHud(held && mode === 'play' && !ctl.dead, h, jam);
+}
+// What others are told of yours (t 'st' ts): its heat, jam, how far through a reload, a slap, an inspect.
+function toastState() {
+  const now = toastNow(), jam = toastSt.jam > now;
+  return packToast({ h: jam ? 1 : toastHeat(toastSt, now), jam, reload: gunAnim?.reload ? gunAnim.reload.p : -1, tactical: !!gunAnim?.reload?.tactical, slap: gunAnim && gunAnim.slapT >= 0 ? gunAnim.slapT / SLAP.dur : -1, inspect: gunAnim?.inspectP ?? -1 });
+}
+// Its heat on screen: an arc right of the crosshair (green, amber past hot, red past burnt), pulsing near
+// overheating; jammed, JAMMED, and the first few times how to clear it sooner (a slap: reload).
+const toastHeatEl = document.getElementById('toastHeat');
+let toastHudLast = '', toastJams = +(localStorage.getItem('battle.toastJams') ?? 0), toastJamSeen = false;
+function toastHud(show, h, jam) {
+  if (!toastHeatEl) return;
+  if (jam && !toastJamSeen) { toastJamSeen = true; toastJams++; try { localStorage.setItem('battle.toastJams', String(toastJams)); } catch { /* (private mode) */ } }
+  if (!jam) toastJamSeen = false;
+  const hint = jam && toastJams <= 3 && !toastSlapping ? (isTouch ? 'JAMMED  ·  TAP RELOAD TO SLAP IT' : 'JAMMED  ·  PRESS R TO SLAP IT') : jam ? 'JAMMED' : '';
+  const k = show ? `${Math.round(h * 40)}|${jam}|${hint}|${h > 0.86}` : 'off';
+  if (k === toastHudLast) return;
+  toastHudLast = k;
+  toastHeatEl.hidden = !show || h < 0.02;
+  if (toastHeatEl.hidden) return;
+  const fg = toastHeatEl.querySelector('.fg');
+  fg.style.strokeDashoffset = String(41 * (1 - Math.min(1, h)));
+  toastHeatEl.style.setProperty('--th', h >= TOAST.burnt ? '#ff5a2a' : h >= TOAST.hot ? '#ffb02a' : '#6fd35a');
+  toastHeatEl.classList.toggle('warn', !jam && h > 0.86);
+  toastHeatEl.classList.toggle('jam', jam);
+  toastHeatEl.querySelector('.tx').textContent = hint;
 }
 let toastBeeped = false, toastSlapping = false;
 // The left palm slapped on the jammed Toastanator's side: steam bursts out, sparks fly, the dial spins. Pressed
@@ -5439,7 +5508,7 @@ function fire(inp) {
   if (G.toast) { // (the Toastanator: which slice this is; jammed, nothing - the controller shouldn't have fired)
     toastStage = toastFire(toastSt, toastNow());
     if (toastStage < 0) return;
-    fireToast(G, spread);
+    fireToast(G, spread, aimAt);
     tel.shot('toaster', 0, false); // (its hit, if any, comes as the slice gets there: toastLanded)
   } else {
     const n = G.pellets ?? 1;
@@ -5547,12 +5616,16 @@ const v3 = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
 // Online the server is told it was fired now (it shows everyone, keeps its heat) and, if it reaches someone, that
 // it did (t 'toastHit', n: which slice); the server checks it flew that far in that time.
 let toastN = 0;
-function fireToast(G, spread) {
+// It leaves from the top slot (where you see it pop out), aimed at what the crosshair is on: so what you see is
+// what hits - with the slot behind a wall's corner, the slice meets the wall (unless shooting blind over cover).
+function fireToast(G, spread, aimAt) {
+  const top = !ctl.cover?.blind && hero.rifle.getObjectByName('topSlot');
+  if (top) { top.getWorldPosition(shotFrom); _aimDir.copy(aimAt).sub(shotFrom).normalize(); }
   shotDir.copy(_aimDir);
   shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
   shotDir.normalize();
-  const n = ++toastN, stage = toastStage, range = G.range ?? 55;
-  gunFx.toast.fire({ from: shotFrom.clone(), dir: shotDir.clone(), stage, vis: muzzlePos.clone(), range, own: true, shooter: 'me', rifle: hero.rifle, aiming: gunFx.ads > 0.5, onBody: (s, h) => toastLanded(s, h, n) });
+  const n = ++toastN, stage = toastStage, range = G.range ?? GUN.toaster.range;
+  gunFx.toast.fire({ from: shotFrom.clone(), dir: shotDir.clone(), stage, vis: muzzlePos.clone(), range, own: true, shooter: 'me', rifle: hero.rifle, aiming: gunFx.ads > 0.5, n, onBody: (s, h) => toastLanded(s, h, n) });
   gunFx.sinceShot = 0; gunFx.burst++;
   if (online) online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: 'toaster', wall: range, hit: null, head: false, n, vt: Math.round(online.viewTime()) });
 }
@@ -5579,21 +5652,38 @@ function toastLanded(s, h, n) {
 // What a slice's step (from, unit dir, len m) meets: a wall or furniture (glass breaks as it passes) or the ground.
 function toastWorld(from, dir, len) {
   let t = solids.ray(from, dir, len + 0.01, 'shot');
+  const id = solids.lastId;
   for (const g of solids.panesHit) if (g.t <= len) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(dir, g.t), dir);
+  if (t <= len) { kitGlass?.shot(from, dir, t); street?.shot(from, dir, t); } // (the kit buildings' windows; the street's signs, shutters, doors)
   let ground = false;
   if (dir.y < -1e-3) { const tg = -from.y / dir.y; if (tg < t) { t = tg; ground = true; } }
-  return { t, ground };
+  return { t, ground, id };
 }
+// Your slice landed on something: a tree, a stump, a rock, the town's walls and barriers wear by its damage like a
+// bullet's (forestBreak; online the server says: t 'toastWall'), and furniture chips.
+function toastHitWorld(s, at, dir, w) {
+  if (s.shooter !== 'me' || w.ground || mode !== 'play') return;
+  if (online) {
+    const tree = forestBreak?.itemOf(w.id) ?? -1;
+    if (tree >= 0 && s.n !== null) online.send({ t: 'toastWall', n: s.n, tree, at: v3(at) });
+    return;
+  }
+  if (solids.furn[w.id] && solids.see[w.id] === 0) shotBreak(at, dir, 1);
+  forestBreak?.shot(w.id, at, _toastFrom.set(...s.from), toastDamage(s.stage));
+}
+const _toastFrom = new THREE.Vector3();
 // Whose body a slice's step meets first: yours are the soldiers (offline) and other players; another player's
 // slice can meet anyone but them, you included (it only shows: the server says what it did to you).
 function toastBodies(from, dir, len, s) {
   let best = null;
   const test = (who, h) => { if (h && h.t <= len && (!best || h.t < best.t)) best = { who, t: h.t, head: h.head, limb: h.limb }; };
+  const bot = s.shooter?.ctl ? s.shooter : null; // (a CPU soldier's: it passes its own side)
   if (s.shooter === 'me') { for (const e of enemies) if (hurtsMate(e)) test(e, e.hitTest(from, dir, len)); }
+  else if (bot) { for (const e of enemies) if (e !== bot && !(teamOn() && e.team === bot.team)) test(e, e.hitTest(from, dir, len)); }
   for (const r of remotes.values()) if (r !== s.shooter) test(r, r.hitTest(from, dir, len));
-  if (s.shooter !== 'me' && hero && !ctl.dead) {
+  if (s.shooter !== 'me' && hero && !ctl.dead && !(bot && isMate(bot))) {
     const p = hero.root.position, k = ctl.prone ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand;
-    test({ root: hero.root, id: me }, bodyHit([p.x, p.y, p.z], k, [from.x, from.y, from.z], [dir.x, dir.y, dir.z], len));
+    test({ root: hero.root, hero: true }, bodyHit([p.x, p.y, p.z], k, [from.x, from.y, from.z], [dir.x, dir.y, dir.z], len));
   }
   return best;
 }
@@ -5868,6 +5958,7 @@ function updateOnline(dt) {
     a: ctl.input.aim || ctl.input.fire ? 1 : 0, g: hero.holstered || hero.rifleGone ? null : gunInHands ?? 'tommy',
     sky: ctl.sky ? (ctl.sky.phase === 'plane' ? 1 : 2) : 0,
     o: hero.holstered || hero.rifleGone ? 0 : (hero.rifle.userData.gun === 'smg' && sight !== '4x' ? 0 : hero.rifle.userData.opticMag ?? 0), // (the scope in use: others see it on your gun)
+    ts: _onSt.g === 'toaster' ? toastState() : undefined, // (the Toastanator working: others see its dial, hatch, slap)
   });
   // (running low into cover, or the knee slide: others see it, cvl_ / cvs_ before the clip: net/remote.js)
   { const sl = (hero.slideTarget ?? 0) > 0.5, lo = (hero.lowRunTarget ?? 0) > 0.3;
@@ -5887,6 +5978,7 @@ function updateOnline(dt) {
     const s = stateAt(online.snaps, id, t);
     r.viewFrom = camera.position;
     r.update(dt, s);
+    if (s?.ts && s.g === 'toaster' && r.c.rifle?.userData.gun === 'toaster') gunFx.toast.remote(r.c.rifle, unpackToast(s.ts), r.c.bones?.LeftHand ?? null); // (their toaster working)
   }
   for (const [id, r] of remotes) if (!seen.has(id)) { r.dispose(scene); remotes.delete(id); }
   // Health: the server's (unless you've just put on a bandage and its answer is on the way).
@@ -6212,7 +6304,7 @@ function tick(dt, render = true) {
     shards.update(dt);
     gunFx.ads = ads;
     toastTick(dt);
-    gunFx.toast.world ??= toastWorld; gunFx.toast.bodies ??= toastBodies;
+    gunFx.toast.world ??= toastWorld; gunFx.toast.bodies ??= toastBodies; gunFx.toast.landed ??= toastHitWorld;
     gunFx.update(dt, camera, hero.muzzle);
     footprints.update(dt);
     gearDrops?.spin(dt, camera); // (the guns on the ground turning and glowing)

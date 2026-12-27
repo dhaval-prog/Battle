@@ -9,6 +9,8 @@
 //        f facing (radians), pi aim pitch, c the legs' clip, u the upper body's clip (or null),
 //        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | 'shotgun' | 'smg' | 'toaster' | null), rtt your ping in ms,
 //        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet,
+//        ts the Toastanator in your hands, for others to see it work: [heat, jammed, reload, tactical, slap, inspect]
+//        (reload, slap, inspect: how far through, 0..1, or -1 not doing it; packToast / cleanToast)
 //   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head, tree?, vt? }   you fired: where from,
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone);
 //        tree: the forest piece it went into instead (world/forestBreak.js items, server/map/forest.json);
@@ -29,7 +31,7 @@
 //   to its start), left (ms to its end), start, end (server clock) } or null (not started); its players are [id, name, body, kills]
 //   { t: 'go', match }                             the owner pressed Ready: the match is on, everyone drops in by plane
 //   { t: 'over', why: 'time' | 'alone', board: [[id, name, kills], ...] }   the match ended (most kills first)
-//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive, helmet, armour, sky, scope, 0 (was the Arc Shield, removed)], ...] }   SNAP_HZ times a second
+//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive, helmet, armour, sky, scope, 0 (was the Arc Shield, removed), toaster ts | null], ...] }   SNAP_HZ times a second
 //   { t: 'shot', id, from, dir, end, gun }         someone else fired (for the flash, the tracer, the sound)
 //   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
 //   { t: 'kill', target, by, head }
@@ -77,7 +79,7 @@ export const GUN = {
   smg: { damage: 15, interval: 0.07 }, // the SMG: a quick spray of light rounds, less a hit than the Thompson's
   // The Toastanator: a toaster made a submachine gun, popping slices of toast fast. Its damage is the cold toast's;
   // a hot gun's toast hits harder (TOAST: toastFire), and it reaches 55 m.
-  toaster: { damage: 15, interval: 0.075, range: 55 },
+  toaster: { damage: 15, interval: 0.075, range: 45 },
 };
 // The Toastanator's heat (the same here and on the server, so both agree what each slice does). Each shot heats it
 // `shot` (0..1); `wait` s after the last shot it cools `cool` a second. The slice fired is cold (golden), hot
@@ -111,14 +113,28 @@ export function toastSlap(st, now, slack = 0) { // (slack s: the server's, for t
   st.h -= TOAST.cool * (st.jam - end); st.jam = end; st.slapped = true;
   return true;
 }
+// The Toastanator's working state as others are told it (t 'st' ts, the snapshot's last): see the message list.
+const r2t = (v) => Math.round(v * 100) / 100;
+export function packToast({ h = 0, jam = false, reload = -1, tactical = false, slap = -1, inspect = -1 } = {}) {
+  const f = (v) => (v >= 0 && v <= 1 ? r2t(v) : -1);
+  return [r2t(Math.max(0, Math.min(1, h))), jam ? 1 : 0, f(reload), tactical ? 1 : 0, f(slap), f(inspect)];
+}
+// What a game sent, checked (null: not valid, or none).
+export function cleanToast(a) {
+  if (!Array.isArray(a) || a.length !== 6 || !a.every((v) => Number.isFinite(v))) return null;
+  const f = (v) => (v >= 0 && v <= 1 ? r2t(v) : -1);
+  return [r2t(Math.max(0, Math.min(1, a[0]))), a[1] ? 1 : 0, f(a[2]), a[3] ? 1 : 0, f(a[4]), f(a[5])];
+}
+export const unpackToast = (a) => (a ? { h: a[0], jam: !!a[1], reload: a[2], tactical: !!a[3], slap: a[4], inspect: a[5] } : null);
 export const toastDamage = (stage) => TOAST.damage[Math.max(0, Math.min(2, stage))];
 // A slice's flight (the same here and on the server): it really travels, and only hits when it gets there.
-// speed m/s along the aim; drop: it falls this many m/s² (a slight drop over long shots); past `range` m it drops
+// speed m/s along the aim (55: a playtest against a strafing soldier landed about 5 slices in 65 at 35 m, where
+// 40 landed 1 and 70 no more than 55); drop: it falls this many m/s² (a slight drop over long shots); past `range` m it drops
 // like anything else (fall m/s²); `life` s at most. A hit is claimed by the shooter's game as the slice reaches
 // someone (t 'toastHit', n: which slice), and the server checks it flew that far in that time.
-export const TOAST_FLY = { speed: 40, drop: 1.2, fall: 9.8, life: 3, pad: 0.3, early: 0.2, late: 1.2 };
+export const TOAST_FLY = { speed: 55, drop: 1.2, fall: 9.8, life: 3, pad: 0.3, early: 0.2, late: 1.2 };
 // Where a slice fired from `from` along unit `dir` is t s later (into out, an [x, y, z]).
-export function toastAt(from, dir, t, range = 55, out = [0, 0, 0]) {
+export function toastAt(from, dir, t, range = GUN.toaster.range, out = [0, 0, 0]) {
   const v = TOAST_FLY.speed, tr = range / v, d = Math.min(t, tr) * v + Math.max(0, t - tr) * v * 0.5; // (past its range: slowing as it falls)
   let y = from[1] + dir[1] * d - 0.5 * TOAST_FLY.drop * t * t;
   if (t > tr) { const u = t - tr; y -= 0.5 * (TOAST_FLY.fall - TOAST_FLY.drop) * u * u; }

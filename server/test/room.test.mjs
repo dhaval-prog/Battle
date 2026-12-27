@@ -331,7 +331,8 @@ test('room + map: there is no grappling rope: a rope sent along changes nothing 
   let back;
   for (let y = 0.5; y <= 5 && !back; y += 0.5) back = move([30, y, 0], { rp: [2, 30, 6, 0.5, 1], c: 'rope_hang' });
   assert.ok(back);
-  assert.equal(r.snapshot().pl[0].length, 18);
+  assert.equal(r.snapshot().pl[0].length, 19); // (the last: the Toastanator's working state, none here)
+  assert.equal(r.snapshot().pl[0][18], null);
 });
 
 test('room: melee lands within reach, not through a wall, not too often; from behind it is a takedown', async () => {
@@ -431,4 +432,15 @@ test('the Toastanator: a slap on its side clears a jam sooner, once', async () =
   const once = a.toast.jam;
   r.receive(a.id, { t: 'toastSlap' }); assert.equal(a.toast.jam, once);
   r.tick(once * 1000 - r.now() + 10); assert.ok(fire()); // (cleared)
+});
+
+test('room: the Toastanator working (heat, jam, reload, slap, inspect) goes to everyone, checked, only with it in hand', () => {
+  const r = room(), { player: a } = r.join('A');
+  put(r, a.id, 0, 0);
+  r.receive(a.id, st([0.1, 0, 0], { g: 'toaster', ts: [0.734, 1, 0.5, 1, -1, 7] }));
+  assert.deepEqual(r.snapshot().pl[0][18], [0.73, 1, 0.5, 1, -1, -1]); // (7: no such part of anything)
+  r.receive(a.id, st([0.2, 0, 0], { g: 'toaster', ts: ['x', 1, 0, 0, 0, 0] }));
+  assert.equal(r.snapshot().pl[0][18], null);
+  r.receive(a.id, st([0.3, 0, 0], { g: 'tommy', ts: [0.5, 0, -1, 0, -1, -1] }));
+  assert.equal(r.snapshot().pl[0][18], null); // (not holding it)
 });

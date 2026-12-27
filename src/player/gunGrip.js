@@ -82,14 +82,14 @@ export function gunMarks(rifle) {
 }
 const _m = new THREE.Matrix4();
 // The Toastanator's marks for the left hand (in the gun's frame: +X its left): in the hatch, on the hatch (shutting
-// it), the crust tray pulled out, the lever on its right side (pushed down), the dial (tapped), its side (slapped; slapUp: the
+// it), the crust tray pulled out, the knob on its top (pushed down), the dial (tapped), its side (slapped; slapUp: the
 // palm raised for it).
-const TOASTER_HAND = { well: [0.1, 0.15, 0.11], hatch: [0.106, 0.2, 0.11], tray: [0.17, 0.1, 0.11], charge: [-0.125, 0.236, 0.19], dial: [-0.06, 0.2, -0.005], slap: [0.1, 0.2, 0.09], slapUp: [0.2, 0.27, 0.09] };
+const TOASTER_HAND = { well: [0.1, 0.15, 0.11], hatch: [0.106, 0.2, 0.11], tray: [0.17, 0.1, 0.11], charge: [0.006, 0.322, 0.034], dial: [-0.06, 0.2, -0.005], slap: [0.1, 0.2, 0.09], slapUp: [0.2, 0.27, 0.09] };
 // The marks now (moving parts followed): parts from gunParts.js splitGun.
 export function marksNow(rifle, kind, out = {}) {
   const M = gunMarks(rifle), parts = rifle.userData.parts;
   out.well = (kind === 'tommy' && parts?.mag?.obj.visible) ? center(parts.mag.obj, rifle) : (kind === 'pistol' && parts?.cell?.obj.visible) ? center(parts.cell.obj, rifle) : M.well.clone();
-  const top = kind === 'toaster' && rifle.getObjectByName('topSlot'); // (the Toastanator: slices go in its top slot, the lever beside it)
+  const top = kind === 'toaster' && rifle.getObjectByName('topSlot'); // (the Toastanator: slices go in its top slot, the knob beside it)
   if (top) { // (its marks: weapons/toasterRig.js TOASTER - the hatch on its left side, the tray out of it, the knob on top, the dial)
     const T = TOASTER_HAND;
     for (const k in T) (out[k] ??= new THREE.Vector3()).fromArray(T[k]);
