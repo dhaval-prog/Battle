@@ -14,7 +14,7 @@ import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainers, containerTextures } from './world/container.js';
 import { buildStreet } from './world/street/index.js';
 import { buildCoverProps, coverPropTextures, loadBarrierModels } from './world/coverProps.js';
-import { loadHouseModels, houseTextures, loadWallModel, wallTextures } from './world/houses.js';
+import { loadHouseModels, houseTextures } from './world/houses.js';
 import { insideTextures } from './world/houseInside.js';
 import { loadStoneStairs, stoneStairTextures, stoneFlight, stoneCopies } from './world/stoneStairs.js';
 import { MIRRORED } from './player/coverAnim.js';
@@ -22,7 +22,6 @@ import { mirrorClip } from './player/mirrorClip.js';
 import { buildRoomForest, FOREST_CONTAINERS } from './world/roomForest.js';
 import { buildTown } from './world/town.js';
 import { buildWatercolourTown, paints } from './world/wcBuilding.js';
-import { buildWatercolourBridge } from './world/wcBridge.js';
 import { buildKitMeshes } from './world/kit/building.js';
 import { updateGreenery } from './world/greenery.js';
 import { createForestBreak } from './world/forestBreak.js';
@@ -1380,15 +1379,15 @@ function loadWorld() {
     await breathe(); step(0.8);
     {
       const before = scene.children.length;
-      await Promise.all([loadHouseModels(loader), loadWallModel(loader), loadStoneStairs(loader)]); // (the three house models standing for town buildings, the courtyard's stone walls: world/houses.js)
+      await Promise.all([loadHouseModels(loader), loadStoneStairs(loader)]); // (no house models now: the town's buildings and structures are built in code; the buildings' stone stairs)
       town = buildTown({ scene, solids });
       roomFurniture.push(...town.boxes);
-      for (const t of [...containerTextures(), ...houseTextures(), ...wallTextures(), ...stoneStairTextures(), ...insideTextures()]) renderer.initTexture(t);
+      for (const t of [...containerTextures(), ...houseTextures(), ...stoneStairTextures(), ...insideTextures()]) renderer.initTexture(t);
       for (const c of scene.children.slice(before)) { toonify(c, { skip: (o) => o.userData.kit }); c.updateMatrixWorld(true); const ms = []; c.traverse((o) => o.isMesh && o.visible && !o.userData.ghost && ms.push(o)); ms.forEach(outlineShell); }
       town.yard.outline.forEach(outlineShell); // (the containers: their own look, world/street/containers.js)
+      town.structures.outline.forEach(outlineShell); // (the bridge, deck, water tower, courtyard and the wing's roof: world/structures/)
       scene.add(town.greenery); // (the planters' bushes and the ivy: world/greenery.js, keeping their own foliage look)
       buildWatercolourTown({ scene, town }); // (BLDG 1, BLDG 2, BLDG 4, the garage and the corner block in a watercolour anime street style, seen only: world/wcBuilding.js)
-      buildWatercolourBridge({ scene, town }); // (the bridge as a concrete and steel overpass in the same colours, round its old collision: world/wcBridge.js)
       // (and the rest of the town in the same style: BLDG 3 and the water tower in full, the pad, courtyard, tank and
       // lamps washed lightly; not what is already watercolour: world/artStyle.js)
       if (!VLOW) {

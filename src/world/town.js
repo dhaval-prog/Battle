@@ -22,7 +22,13 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildContainers, CONTAINER } from './container.js';
 import { houseInside } from './houseInside.js';
-import { buildHouse, hasHouse, wallFor, wallPieces, bridgeModel } from './houses.js';
+import { buildHouse, hasHouse } from './houses.js';
+import { structMaterials } from './structures/mats.js';
+import { buildBridge } from './structures/bridge.js';
+import { buildDeck } from './structures/deck.js';
+import { buildTower } from './structures/tower.js';
+import { buildCourtyard } from './structures/courtyard.js';
+import { buildWingRoof } from './structures/roof.js';
 import { stoneFlight, stoneCopies, STONE_RISERS, hasStoneStairs } from './stoneStairs.js';
 import { faceHoles } from './kit/faces.js';
 import { KIT_LAYOUTS } from './kit/layouts.js';
@@ -55,8 +61,6 @@ export const BUILDINGS = [
 // The courtyard (low walls, 3 m, open in the middle of each side), the propane tank (Ø 3.5 m, 11.5 m tall).
 export const COURTYARD = { x: 590.9, z: 393.4, w: 140, d: 110, h: 3, t: 0.5, arm: [4.5, 3.5] };
 export const TANK = { x: 758.7, z: 84.7, r: 1.75, h: 11.5 };
-// The water tower standing for it: fitted to this square (plan mm), so it comes out about TANK.h tall.
-export const TANK_MODEL = { w: 52, d: 52 };
 // The bridge: from BLDG 4's south face to the wing's north face (plan mm), 4 m wide, its deck level with their
 // terraces.
 export const BRIDGE = { a: [157.1, 136.1], b: [85, 199.6], w: 4, y: TERRACE };
@@ -466,39 +470,6 @@ function building(b) {
   return { group, loot, flights, openings, plants, kitOut };
 }
 
-// The bridge: a deck with rails each side, on two beams; between a and b (game m, x z), at y.
-function bridge(M) {
-  // (the stone arch bridge model, if it's in: world/houses.js bridgeModel)
-  const stone = bridgeModel(at(...BRIDGE.a), at(...BRIDGE.b), BRIDGE.y, BRIDGE.w);
-  if (stone) return stone.group;
-  const [ax, az] = at(...BRIDGE.a), [bx, bz] = at(...BRIDGE.b), L = Math.hypot(bx - ax, bz - az) + 0.8, hw = BRIDGE.w / 2, y = BRIDGE.y;
-  const g = new THREE.Group(), k = new Kit();
-  k.box(M.wood, -hw, y - 0.3, -L / 2, hw, y, L / 2);
-  k.box(M.rail, -hw, y - 0.9, -L / 2, -hw + 0.3, y - 0.3, L / 2); k.box(M.rail, hw - 0.3, y - 0.9, -L / 2, hw, y - 0.3, L / 2);
-  for (const s of [-1, 1]) {
-    k.box(M.rail, s * hw - 0.08, y, -L / 2 + 0.4, s * hw + 0.08, y + 1.1, L / 2 - 0.4); // (the rail: a solid low wall of bars, read as one)
-    for (let z = -L / 2 + 0.6; z < L / 2 - 0.4; z += 1.6) k.box(M.rail, s * hw - 0.1, y, z - 0.1, s * hw + 0.1, y + 1.2, z + 0.1, true);
-  }
-  k.build(g, 'town_bridge');
-  g.position.set((ax + bx) / 2, 0, (az + bz) / 2); g.rotation.y = Math.atan2(bx - ax, bz - az);
-  return g;
-}
-
-// A flight of stairs in a rect (game m, x0 z0 x1 z1), from the ground up to y, going down towards `down`.
-function flight(kit, M, [x0, z0, x1, z1], y, down, group) {
-  const along = down === 'n' || down === 's', len = along ? z1 - z0 : x1 - x0, copies = stoneCopies(y, 0.3), n = STONE_RISERS * copies, r = y / n, tread = len / n;
-  const SM = hasStoneStairs() ? HIDDEN : M.stairs;
-  for (let k = 0; k < n; k++) {
-    const h = (n - k) * r, a = k * tread, b2 = a + tread; // (k = 0: the top step, at the deck)
-    if (down === 's') kit.box(SM, x0, 0, z0 + a, x1, h, z0 + b2);
-    else if (down === 'n') kit.box(SM, x0, 0, z1 - b2, x1, h, z1 - a);
-  }
-  const m = stoneFlight({ x0, x1, a0: down === 's' ? z1 : z0, a1: down === 's' ? z0 : z1, y0: 0, y1: y, copies });
-  if (m) group.add(m);
-  // Its rails (the open sides).
-  for (const xx of [x0, x1]) kit.box(M.rail, xx - 0.05, 0, z0, xx + 0.05, 0.1, z1, true);
-}
-
 export function buildTown({ scene, solids }) {
   const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [], greenery = new THREE.Group(), kits = [];
   greenery.name = 'town_greenery'; // (only seen, not solid: added to the scene by main.js, after the town's toon look)
@@ -529,53 +500,33 @@ export function buildTown({ scene, solids }) {
     for (const [lx, lz, ly, yaw] of l) loot.push([x + lx, z + lz, ly + 0.06, yaw]);
     boxes.push(new THREE.Box3(new THREE.Vector3(x - mm(b.w) / 2, 0, z - mm(b.d) / 2), new THREE.Vector3(x + mm(b.w) / 2, b.h, z + mm(b.d) / 2)));
   }
-  // The courtyard: four L-shaped corners of 3 m walls, open in the middle of each side. Seen: one of four wall
-  // models an arm (world/houses.js WALLS, wallPieces; the plain brown walls if they don't load); solid: the arm's
-  // box, or the model's own shape (the window wall and the ruin).
+  // The code-built structures (world/structures/): the courtyard with its walls from the wall kit and its yard, the
+  // water tower and its yard, the bridge, the wing's deck and its flights, and the wing's roof terrace. All seen
+  // meshes in their own look (userData.kit: left alone by the toon pass); solid where they say.
+  const SM = structMaterials(), outline = [], obstacles = [];
   {
-    const C = COURTYARD, k = new Kit(), [cx, cz] = at(C.x, C.z), hx = mm(C.w) / 2, hz = mm(C.d) / 2, t = C.t;
-    const brown = wallMat(0xa05c46), g = new THREE.Group();
-    let arm = 0;
-    const wall = (x0, z0, x1, z1) => {
-      const W = wallFor(arm++);
-      if (!W) { k.box(brown, x0, 0, z0, x1, C.h, z1); return; }
-      panels.push(...wallPieces(g, W, x0, z0, x1, z1, C.h)); // (each piece with its own collision: they break one by one)
-    };
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      const x = cx + sx * hx, z = cz + sz * hz;
-      wall(Math.min(x, x - sx * C.arm[0]), Math.min(z, z - sz * t), Math.max(x, x - sx * C.arm[0]), Math.max(z, z - sz * t));
-      wall(Math.min(x, x - sx * t), Math.min(z, z - sz * C.arm[1]), Math.max(x, x - sx * t), Math.max(z, z - sz * C.arm[1]));
-    }
-    k.build(g, 'town_courtyard'); root.add(g);
-    g.children.forEach((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
+    const C = COURTYARD, [cx, cz] = at(C.x, C.z), hx = mm(C.w) / 2, hz = mm(C.d) / 2;
+    const ct = buildCourtyard({ M: SM, C, cx, cz });
+    root.add(ct.group); panels.push(...ct.panels); outline.push(...ct.outline); loot.push(...ct.loot);
     boxes.push(new THREE.Box3(new THREE.Vector3(cx - hx, 0, cz - hz), new THREE.Vector3(cx + hx, C.h, cz + hz)));
-    loot.push([cx, cz, 0.06, 0]);
   }
-  // The propane tank on its saddle; or, where its model loads, a rusty water tower on braced legs, as tall
-  // (world/houses.js; open between its legs).
-  if (hasHouse('watertower')) {
-    const M = TANK_MODEL, h = buildHouse({ ...M, house: 'watertower' }, at(TANK.x, TANK.z));
-    h.name = 'watertower'; root.add(h.group); boxes.push(h.box); houses.push(h);
-  } else {
-    const [x, z] = at(TANK.x, TANK.z), k = new Kit(), r = TANK.r, base = 1.0;
-    k.box(M.trim, x - r * 0.9, 0, z - r * 0.9, x + r * 0.9, base, z + r * 0.9);
-    const body = new THREE.CapsuleGeometry(r, TANK.h - base - 2 * r, 6, 16); body.translate(x, base + (TANK.h - base) / 2, z);
-    k.geo(M.tank, body);
-    const g = new THREE.Group(); k.build(g, 'town_tank'); root.add(g);
-    boxes.push(new THREE.Box3(new THREE.Vector3(x - r, 0, z - r), new THREE.Vector3(x + r, TANK.h, z + r)));
-  }
-  // The bridge, and the wing's deck with its two flights.
   {
-    const k = new Kit(), g = new THREE.Group();
-    root.add(bridge(M));
-    const [x0, z0] = at(DECK.rect[0], DECK.rect[1]), [x1, z1] = at(DECK.rect[2], DECK.rect[3]), y = DECK.y;
-    k.box(M.wood, x0 - 0.2, y - 0.3, z0, x1, y, z1);
-    for (const [px, pz] of [[x1 - 0.3, z0 + 0.3], [x1 - 0.3, z1 - 0.3], [(x0 + x1) / 2, z0 + 0.3], [(x0 + x1) / 2, z1 - 0.3]]) k.box(M.rail, px - 0.15, 0, pz - 0.15, px + 0.15, y - 0.3, pz + 0.15);
-    k.box(M.rail, x0, y, z0, x1 - 2.2, y + 1.1, z0 + 0.1); // (its rails: north, south and east sides, open where the flights come up)
-    k.box(M.rail, x0 + 2.4, y, z1 - 0.1, x1, y + 1.1, z1);
-    for (const f of DECK.flights) { const [a, b2] = at(f.rect[0], f.rect[1]), [c, d] = at(f.rect[2], f.rect[3]); flight(k, M, [a, b2, c, d], y, f.down, g); }
-    k.build(g, 'town_deck'); root.add(g);
-    for (const f of [DECK.rect, ...DECK.flights.map((f) => f.rect)]) { const [a, b2] = at(f[0], f[1]), [c, d] = at(f[2], f[3]); boxes.push(new THREE.Box3(new THREE.Vector3(a, 0, b2), new THREE.Vector3(c, y, d))); }
+    const [x, z] = at(TANK.x, TANK.z), tw = buildTower({ M: SM, x, z, h: TANK.h });
+    root.add(tw.group, tw.yard); outline.push(...tw.outline);
+    houses.push({ name: 'watertower', group: tw.group, box: tw.box }); boxes.push(tw.box);
+    obstacles.push([x - 4.6, z - 3.4, x + 4.6, z + 3.4]); // (the tower and its yard: the street keeps clear)
+  }
+  {
+    const br = buildBridge({ M: SM, a: at(...BRIDGE.a), b: at(...BRIDGE.b), y: BRIDGE.y + 0.06, w: BRIDGE.w });
+    root.add(br.group); outline.push(...br.outline);
+    for (const [x, z, r] of br.pier) { obstacles.push([x - r, z - r, x + r, z + r]); boxes.push(new THREE.Box3(new THREE.Vector3(x - r, 0, z - r), new THREE.Vector3(x + r, BRIDGE.y, z + r))); }
+    const r = (f) => { const [a, b2] = at(f[0], f[1]), [c, d] = at(f[2], f[3]); return [a, b2, c, d]; };
+    const dk = buildDeck({ M: SM, rect: r(DECK.rect), y: DECK.y + 0.06, flights: DECK.flights.map((f) => ({ rect: r(f.rect), down: f.down })) });
+    root.add(dk.group); outline.push(...dk.outline);
+    for (const f of [DECK.rect, ...DECK.flights.map((f) => f.rect)]) { const [a, b2, c, d] = r(f); boxes.push(new THREE.Box3(new THREE.Vector3(a, 0, b2), new THREE.Vector3(c, DECK.y, d))); }
+    const wing = BUILDINGS.find((b) => b.name === 'Middle-left wing'), [wx, wz] = at(wing.x, wing.z);
+    const rf = buildWingRoof({ M: SM, x: wx, z: wz, y: TERRACE + 0.06, h: wing.h });
+    root.add(rf.group); outline.push(...rf.outline);
   }
   // The street lamps: a post with an arm and a lamp (the post solid, the rest only seen).
   {
@@ -619,5 +570,5 @@ export function buildTown({ scene, solids }) {
   const yard = buildContainers(scene, solids, specs, { name: 'town_containers', seed: 11 });
   boxes.push(...yard.boxes.slice(0, CONTAINERS.length));
   root.traverse((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
-  return { root, boxes, loot, stairs, houses, panels, openings, greenery, kits, yard, keepOut: keepOut() };
+  return { root, boxes, loot, stairs, houses, panels, openings, greenery, kits, yard, structures: { outline, obstacles }, keepOut: keepOut() };
 }
