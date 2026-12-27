@@ -28,7 +28,8 @@ export const DECK_LAYOUT = {
   planters: [[3.6, -0.32, 1.3], [5.1, -0.32, 1.3]], // [x, z from the south edge, length]
   sandbags: { at: [-0.95, 0.95] }, // (from the north-east corner)
   crates: [2.75, -0.62], // (from the south edge)
-  openSouth: 2.4, openEast: 0.75, // m left open in the south rail (from the west end) and the east rail (from the south end)
+  openSouth: 2.4, // m left open in the south rail (from the west end)
+  land: 1.5, // the flat landing at the top of the flight beside the deck (m); the east rail is open all along it
 };
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -74,12 +75,13 @@ export function buildDeck({ M, rect: [x0, z0, x1, z1], y: Y, flights }) {
     grille.box(Math.min(ax, bx) - 0.05, Y, Math.min(az, bz) - 0.05, Math.max(ax, bx) + 0.05, Y + K.rail.h + 0.02, Math.max(az, bz) + 0.05);
   };
   rail(x0 + 0.05, z0 + 0.03, x1, z0 + 0.03);
-  rail(x1 - 0.03, z0 + 0.03, x1 - 0.03, z1 - Lt.openEast);
+  const side = flights.find((f) => Math.abs(f.rect[0] - x1) < 0.15); // (the flight beside the deck: its landing level with the deck)
+  rail(x1 - 0.03, z0 + 0.03, x1 - 0.03, side ? z1 - Lt.land - 0.05 : z1 - 0.03);
   rail(x0 + Lt.openSouth, z1 - 0.03, x1, z1 - 0.03);
 
   // ---- the flights ----
   // (a flight beside the deck has no rail along the deck's edge: that side is open where they meet)
-  for (const f of flights) stairs(B, solid, grille, f, Y, col, Math.abs(f.rect[0] - x1) < 0.15 ? { x: f.rect[0], a: z0, b: z1 } : null);
+  for (const f of flights) stairs(B, solid, grille, f, Y, col, f === side ? { x: f.rect[0], a: z0, b: z1 } : null, f === side ? Lt.land : 0);
 
   // ---- the café ----
   const P = Lt.pergola, px0 = x0 + P.x[0], px1 = x0 + P.x[1], top = Y + P.h;
@@ -118,9 +120,21 @@ export function buildDeck({ M, rect: [x0, z0, x1, z1], y: Y, flights }) {
 }
 
 // A steel flight in rect [x0, z0, x1, z1] (world), from the ground up to Y, going down towards `down` ('n' / 's').
-function stairs(B, solid, grille, { rect: [x0, z0, x1, z1], down }, Y, col, open = null) {
-  const K = DECK_KIT, C = K.colours, S = K.stair, len = z1 - z0, n = Math.max(2, Math.round(Y / K.rise)), r = Y / n, tread = len / n;
-  const zAt = (k) => (down === 's' ? z0 + k * tread : z1 - k * tread); // (k = 0: the top, at the deck)
+// land: a flat landing that long at the top (level with the deck), the steps below it.
+function stairs(B, solid, grille, { rect: [x0, z0, x1, z1], down }, Y, col, open = null, land = 0) {
+  const K = DECK_KIT, C = K.colours, S = K.stair, len = z1 - z0, run = len - land, n = Math.max(2, Math.round(Y / K.rise)), r = Y / n, tread = run / n;
+  const dir = down === 's' ? 1 : -1, zTop = down === 's' ? z0 : z1;
+  const zAt = (k) => zTop + dir * (land + k * tread); // (k = 0: the first step down, below the landing)
+  const hAt = (z) => { const d = Math.abs(z - zTop); return d <= land ? Y : Y * (1 - (d - land) / run); }; // (the walking line's height along the flight)
+  if (land > 0) { // the landing: a steel frame, checker plate, a post under its outer corners
+    const la = Math.min(zTop, zTop + dir * land), lb = Math.max(zTop, zTop + dir * land);
+    solid.box(x0, Y - 0.34, la, x1, Y, lb);
+    col(C.tread).box(x0, Y - S.plate, la, x1, Y, lb);
+    col(C.steel, 0.8).box(x0, Y - 0.22, la, x1, Y - S.plate, lb);
+    const ze = zTop + dir * land, nz = ze + dir * -0.05;
+    col(C.nosing).box(x0 + S.stringer[0], Y - S.plate - 0.002, Math.min(ze, nz), x1 - S.stringer[0], Y + 0.003, Math.max(ze, nz));
+    for (const [px, pz] of [[x1 - 0.08, zTop + dir * 0.08], [x1 - 0.08, ze - dir * 0.08]]) { col(C.steel).box(px - 0.06, 0, pz - 0.06, px + 0.06, Y - 0.22, pz + 0.06); solid.box(px - 0.06, 0, pz - 0.06, px + 0.06, Y - 0.22, pz + 0.06); }
+  }
   for (let k = 0; k < n; k++) {
     const h = (n - k) * r, za = zAt(k), zb = zAt(k + 1), lo = Math.min(za, zb), hi = Math.max(za, zb);
     solid.box(x0, Math.max(0, h - 0.34), lo, x1, h, hi); // (each step a slab: walked up; under the flight is open, like the treads)
@@ -130,7 +144,7 @@ function stairs(B, solid, grille, { rect: [x0, z0, x1, z1], down }, Y, col, open
     col(C.steel, 0.6).box(x0 + S.stringer[0], h - r, down === 's' ? hi - 0.01 : lo, x1 - S.stringer[0], h - S.plate, down === 's' ? hi : lo + 0.01); // (the riser behind it: dark)
   }
   // stringers: sloped steel channels each side (open under the flight; each face both ways so it reads from either side)
-  const top = down === 's' ? z0 : z1, foot = down === 's' ? z1 : z0;
+  const top = zTop + dir * land, foot = down === 's' ? z1 : z0;
   for (const x of [x0, x1 - S.stringer[0]]) {
     const xo = x === x0 ? x0 : x1, nx = x === x0 ? -1 : 1;
     const band = (xx, f) => { col(C.steel, f); const a = V(xx, 0, foot), b = V(xx, Y - S.stringer[1], top), c = V(xx, Y + 0.02, top), d = V(xx, S.stringer[1], foot); B.quad(a, b, c, d); B.quad(d, c, b, a); };
@@ -141,19 +155,20 @@ function stairs(B, solid, grille, { rect: [x0, z0, x1, z1], down }, Y, col, open
     // handrail posts and the rail (not along the deck's edge, where the flight opens onto it)
     const inOpen = (z) => open && Math.abs(open.x - xo) < 0.15 && z > open.a - 0.05 && z < open.b + 0.05;
     const step = 1 / Math.max(2, Math.round(len / 1.6)), pts = [];
+    const railTop = zTop; // (the rail runs on along the landing, flat)
     for (let t = 0; t <= 1.0001; t += step) {
-      const z = top + (foot - top) * t, h = Y * (1 - t), xr = xo - nx * 0.04;
+      const z = railTop + (foot - railTop) * t, h = hAt(z), xr = xo - nx * 0.04;
       if (inOpen(z)) continue;
       col(C.steel).box(xr - 0.025, h, z - 0.025, xr + 0.025, h + 0.95, z + 0.025);
       pts.push(V(xr, h + 0.95, z));
     }
     if (pts.length > 1) col(C.cap).tube(pts, 0.028, 6);
     // the grille up its side
-    const g0 = Math.min(top, foot), g1 = Math.max(top, foot);
+    const g0 = Math.min(zTop, foot), g1 = Math.max(zTop, foot);
     for (let i = 0; i < 8; i++) {
       const a = g0 + (g1 - g0) * (i / 8), b = g0 + (g1 - g0) * ((i + 1) / 8);
       if (inOpen(a) || inOpen(b)) continue;
-      const hm = Y * (1 - ((a + b) / 2 - top) / (foot - top));
+      const hm = hAt((a + b) / 2);
       grille.box(xo - nx * 0.06 - 0.05, Math.max(0, hm - 0.3), a, xo - nx * 0.06 + 0.05, hm + 1.0, b);
     }
   }

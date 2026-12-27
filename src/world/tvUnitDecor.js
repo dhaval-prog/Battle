@@ -25,7 +25,10 @@ const stepAt = (s, i) => { const dz = (s.z1 - s.z0) / s.n, a = s.z0 + dz * i, b 
 // front, `over` past the riser), the rail (its posts every `every` steps, `h` high, the rail's and posts' radius).
 export const TV_DECOR = {
   nosing: { h: 0.0018, d: 0.0034, over: 0.0009, color: 0x3a2516 },
-  rail: { every: 6, h: 0.037, r: 0.00075, post: 0.0006, inset: 0.0016, color: 0x15171a },
+  rail: { every: 6, h: 0.037, r: 0.0011, post: 0.0006, inset: 0.0016, color: 0x15171a, wood: 0x6b4126 },
+  // the flights' build: a closed stringer along each open side (dark walnut, `h` deep under the step line, `t`
+  // thick), a glass balustrade between the posts (`glass` its opacity) and a warm light under every second nosing.
+  flight: { h: 0.012, t: 0.0018, color: 0x2b1a10, glass: 0.16, light: { w: 0.6, h: 0.0006, color: 0xffc98a, every: 2 } },
   lamp: { y: 0.16, w: 0.012, h: 0.018, glow: 0.05, color: 0xffc27a },
   frame: { w: 0.11, h: 0.075, border: 0.005 },
 };
@@ -53,6 +56,7 @@ export function buildTvUnitDecor({ scene, K }) {
   group.add(nos);
   // Handrails: posts every few steps on each open side, a rail along their tops (and a newel post top and bottom).
   const steel = new THREE.MeshStandardMaterial({ color: D.rail.color, roughness: 0.35, metalness: 0.8 });
+  const handWood = new THREE.MeshStandardMaterial({ color: D.rail.wood, roughness: 0.4, metalness: 0.05 }); // (an oiled oak handrail on the steel posts)
   const posts = [], rails = [];
   for (const s of stairs) for (const side of s.open) {
     const x = side < 0 ? s.x0 + D.rail.inset : s.x1 - D.rail.inset;
@@ -72,6 +76,7 @@ export function buildTvUnitDecor({ scene, K }) {
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
     mesh.castShadow = true; group.add(mesh);
   }
+  buildFlights(group, stairs, D, m4);
   // Each compartment: two wall lamps and a picture.
   const glowTex = glowTexture();
   TVB.bays.forEach(([zlo, zhi], bi) => {
@@ -82,29 +87,35 @@ export function buildTvUnitDecor({ scene, K }) {
       group.add(picture((zlo + zhi) / 2, y + (storey === 'lower' ? 0.13 : 0.12), bi * 2 + (storey === 'upper' ? 1 : 0)));
     }
   });
-  // Cam-lock fittings where the shelf and top meet the side panels (zinc discs with a slot, near the front and the
-  // back of each panel's inner face), and rows of shelf-pin holes up the lower compartments.
-  {
-    const cams = [], pins = [];
-    for (const [zlo, zhi] of TVB.bays) for (const [z, nz] of [[zlo + 0.0004, 1], [zhi - 0.0004, -1]]) {
-      for (const y of [TVB.floor + 0.012, TVB.shelf[0] - 0.012, TVB.shelf[1] + 0.012, TVB.top[0] - 0.012]) for (const x of [TVB.front + 0.03, TVB.back - 0.035]) cams.push([x, y, z, nz]);
-      for (let y = TVB.floor + 0.05; y < TVB.shelf[0] - 0.03; y += 0.032) for (const x of [TVB.front + 0.06, TVB.back - 0.06]) pins.push([x, y, z, nz]);
-    }
-    const disc = (r, mat, list, slot = false) => {
-      const geo = new THREE.CylinderGeometry(r, r, 0.0008, 14).rotateX(Math.PI / 2), im = new THREE.InstancedMesh(geo, mat, list.length);
-      list.forEach(([x, y, z, nz], i) => { m4.makeTranslation(x, y, z + nz * 0.0002); im.setMatrixAt(i, m4); });
-      im.instanceMatrix.needsUpdate = true; group.add(im);
-      if (slot) {
-        const sl = new THREE.InstancedMesh(new THREE.BoxGeometry(r * 1.4, r * 0.22, 0.0004), new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.8 }), list.length);
-        list.forEach(([x, y, z, nz], i) => { m4.makeRotationZ(0.5 + (i * 1.7) % 2.6).setPosition(x, y, z + nz * 0.0007); sl.setMatrixAt(i, m4); });
-        sl.instanceMatrix.needsUpdate = true; group.add(sl);
-      }
-    };
-    disc(0.0075, new THREE.MeshStandardMaterial({ color: 0x9a9ea3, roughness: 0.35, metalness: 0.85 }), cams, true);
-    disc(0.0024, new THREE.MeshStandardMaterial({ color: 0x2a1d12, roughness: 0.9 }), pins);
-  }
+  // (no cam-lock discs or shelf-pin holes: at this scale they read as black spots on the walls and in the air)
   scene.add(group);
   return group;
+}
+
+// The flights made to look built rather than boxed (seen only): a stringer down each open side, following the steps'
+// slope with its top edge on the nosings and its foot on the floor; a glass panel in the balustrade over it, held in
+// the posts; a slim warm light strip tucked under every second nosing, lighting the riser below it.
+function buildFlights(group, stairs, D, m4) {
+  const F = D.flight, wood = new THREE.MeshStandardMaterial({ color: F.color, roughness: 0.55, metalness: 0.05 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0xcfe6ee, roughness: 0.05, metalness: 0.1, transparent: true, opacity: F.glass, depthWrite: false, side: THREE.DoubleSide });
+  const along = (s, x, lift, deep, thick, mat) => {
+    const a = stepAt(s, 0), b = stepAt(s, s.n - 1), up = Math.sign(s.z1 - s.z0);
+    const za = up > 0 ? a.za : a.zb, zb = up > 0 ? b.zb : b.za, ya = s.y0, yb = b.y;
+    const len = Math.hypot(zb - za, yb - ya), ang = Math.atan2(yb - ya, (zb - za) * up);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(thick, deep, len), mat);
+    m.position.set(x, (ya + yb) / 2 + lift, (za + zb) / 2); m.rotation.x = -ang * up; return m;
+  };
+  for (const s of stairs) for (const side of s.open) {
+    const x = side < 0 ? s.x0 - F.t / 2 : s.x1 + F.t / 2;
+    const st = along(s, x, -F.h / 2 + 0.0015, F.h, F.t, wood); st.castShadow = true; st.receiveShadow = true; group.add(st);
+    if (s.n > 12) { const gl = along(s, side < 0 ? s.x0 + D.rail.inset : s.x1 - D.rail.inset, D.rail.h / 2 + 0.002, D.rail.h - 0.004, 0.0004, glass); gl.renderOrder = 2; group.add(gl); }
+  }
+  // the step lights: a warm strip under the nosing of every second step (emissive, no real light: cheap)
+  const L = F.light, list = [];
+  for (const s of stairs) if (s.n > 12) { const up = Math.sign(s.z1 - s.z0); for (let i = 1; i < s.n; i += L.every) { const st = stepAt(s, i), zf = up > 0 ? st.za : st.zb; list.push([(s.x0 + s.x1) / 2, st.y - D.nosing.h - L.h, zf + up * 0.0004, (s.x1 - s.x0) * L.w]); } }
+  const strip = new THREE.InstancedMesh(new THREE.BoxGeometry(1, L.h, 0.0006), new THREE.MeshBasicMaterial({ color: L.color, toneMapped: false }), list.length);
+  list.forEach(([x, y, z, w], i) => { m4.makeScale(w, 1, 1).setPosition(x, y, z); strip.setMatrixAt(i, m4); });
+  strip.instanceMatrix.needsUpdate = true; group.add(strip);
 }
 
 // A brass wall lamp with a warm frosted shade, and its glow on the wall round it.
