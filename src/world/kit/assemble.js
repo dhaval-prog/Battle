@@ -1,8 +1,15 @@
 // A kit building from its layout (kit/layouts.js): every piece of geometry it draws, sorted by part and material
 // slot and merged, its collision boxes (partitions and props; the outside walls, floor, roof and stairs collide
 // from world/town.js), and its light baked in (kit/bake.js). No browser needed: tests build it in node.
-//   assembleKit(L, { faces, hatches, top, h }) -> { parts: { shell, detail, inside } (slot -> BufferGeometry),
-//     collide: [[x0, y0, z0, x1, y1, z1]], lamps: [[x, y, z]], stats: { tris, calls, bakeVerts, ms } }
+//   assembleKit(L, { faces, hatches, top, h, lockAt }) -> { parts: { shell, detail, inside } (slot -> BufferGeometry),
+//     collide: [[x0, y0, z0, x1, y1, z1]], lamps: [[x, y, z]], furn, chairs, hang, doors, stats: { tris, calls, bakeVerts, ms } }
+// Handed on to world/interior/ (all in building metres):
+//  - furn: the furniture that breaks (tables, overturned tables, crates, boxes, shelving, a locked door): each its
+//    box (it collides as its own hidden box in world/town.js, taken out when it breaks: world/townBreak.js
+//    'furniture') and its vertices' range in furnGeo (one geometry for all of them, drawn with the inside);
+//  - chairs: drawn and moved by the indoor physics (world/interior/physics.js), not here;
+//  - hang: the ceiling lamps (they swing: world/interior/indoor.js), with the ceiling's height;
+//  - doors: the partitions' doorways (a door leaf that swings, or plastic strips in a kitchen's doorway).
 // Parts: shell (always drawn: walls, big trims, roof), detail (close up: frames, sills, door leaves, the awning,
 // outside decals), inside (only near or inside the building: rooms, props, lamps).
 // Slots (kit/materials.js): wall (outside paint), trim (the trim sheet: stone, wood, metal, fabric, ...), plaster
@@ -55,9 +62,11 @@ function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) 
 
 // flights: the stairs as world/town.js makes them ([{ i, hole }]: flight i comes up through the slab at level i, the
 // last one through the roof); a one-storey building can give `hatches` (the roof's holes) instead.
-export function assembleKit(L, { faces, hatches = [], flights = null, top = L.roof, h = L.parapet, parapets = [] } = {}) {
+export const FURN_KINDS = new Set(['table', 'flip', 'crates', 'boxes', 'shelf']); // (the props that break: world/townBreak.js 'furniture')
+export function assembleKit(L, { faces, hatches = [], flights = null, top = L.roof, h = L.parapet, parapets = [], lockAt = [] } = {}) {
   const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
   const parts = { shell: {}, detail: {}, inside: {}, far: {} }, collide = [], lamps = [], occ = [], block = [], openings = [], windows = [], rnd = rng(1301);
+  const furn = [], furnGeos = [], chairs = [], hang = [], doorsOut = [], floors = [];
   const add = (part, slot, g) => (parts[part][slot] ??= []).push(g);
   const { hx, hz, wall: T } = L, inX = hx - T, inZ = hz - T, O = L.outside ?? {};
   const levels = L.levels ?? [0], SLAB = L.midSlab ?? 0.3, storeys = L.storeys ?? [L];
@@ -170,6 +179,9 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
     const ceil = last ? top - L.slab : levels[si + 1] - SLAB, ceilTop = last ? top : levels[si + 1];
     const fHoles = holesAt(si), cHoles = holesAt(si + 1);
     const roomAt = (x, z) => (S.rooms ?? []).find((r) => x >= r.box[0] - 1e-6 && x <= r.box[2] + 1e-6 && z >= r.box[1] - 1e-6 && z <= r.box[3] + 1e-6) ?? S.rest ?? {};
+    floors.push({ F, ceil });
+    // (the room the loot spot is in, if a store or an office: locked, its door shot open to get in)
+    const lockRooms = si === 0 ? (S.rooms ?? []).filter((r) => /store|office/.test(r.name) && lockAt.some(([x, z]) => x > r.box[0] && x < r.box[2] && z > r.box[1] && z < r.box[3])) : [];
     // ---- inside: floors, ceiling, the outside walls' inner faces, partitions, finishes ----
     const others = (S.rooms ?? []).map((r) => r.box);
     const floorSlot = (r) => r.floor ?? 'wood';
@@ -211,7 +223,7 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
     // with a shelf; the kitchen door's leaf half open
     for (const w of S.walls ?? []) {
       const alongZ = w.a[0] === w.b[0], c = alongZ ? w.a[0] : w.a[1], ua = Math.min(alongZ ? w.a[1] : w.a[0], alongZ ? w.b[1] : w.b[0]), ub = Math.max(alongZ ? w.a[1] : w.a[0], alongZ ? w.b[1] : w.b[0]);
-      const t = 0.075, axis = alongZ ? 'x' : 'z', holes = [...(w.doors ?? []).map(([u0, u1, hh = 2.3]) => [u0, u1, F, F + hh]), ...(w.hatches ?? [])];
+      const t = 0.075, axis = alongZ ? 'x' : 'z', holes = [...(w.doors ?? []).map(([u0, u1, hh = 2.3]) => [u0, u1, F, F + hh]), ...(w.hatches ?? []), ...(w.breach ?? []).map(([u0, u1, y0, y1]) => [u0, u1, F + y0, F + y1])];
       const rects = holedRects(ua, ub, F, ceil, holes);
       for (const [u0, u1, y0, y1] of rects) {
         const b = alongZ ? [c - t, y0, u0, c + t, y1, u1] : [u0, y0, c - t, u1, y1, c + t];
@@ -224,23 +236,46 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
         const cas = (a0, a1, b0, b1) => add('inside', 'trim', trim('wood', ...TB(axis, c + s * t, s, a0, a1, b0, b1, 0.02), 0.006));
         cas(u0 - 0.08, u0, F, F + hh + 0.08); cas(u1, u1 + 0.08, F, F + hh + 0.08); cas(u0 - 0.08, u1 + 0.08, F + hh, F + hh + 0.08);
       }
+      // a hole knocked through it (to look and shoot through): cracks round it both sides, broken block on the floor
+      for (const [u0, u1, y0, y1] of w.breach ?? []) for (const s of [-1, 1]) {
+        const n = alongZ ? V3(s, 0, 0) : V3(0, 0, s), a = alongZ ? V3(0, 0, 1) : V3(1, 0, 0), o = alongZ ? V3(c + s * (t + 0.003), F + y0 - 0.25, u0 - 0.3) : V3(u0 - 0.3, F + y0 - 0.25, c + s * (t + 0.003));
+        decal('inside', o, a, V3(0, 1, 0), u1 - u0 + 0.6, y1 - y0 + 0.5, n, DECALS.crack);
+        for (let k = 0; k < 4; k++) { const u = u0 + rnd() * (u1 - u0), d = s * (0.15 + rnd() * 0.35), q = 0.06 + rnd() * 0.08; add('inside', 'trim', trim('stone', ...(alongZ ? [c + d - q, F, u - q, c + d + q, F + q, u + q] : [u - q, F, c + d - q, u + q, F + q, c + d + q]), 0.015)); }
+      }
+      for (const [di, [u0, u1, hh = 2.3]] of (w.doors ?? []).entries()) {
+        const um = (u0 + u1) / 2, [px, pz] = alongZ ? [c, um] : [um, c];
+        const near = (r) => px > r.box[0] - 0.1 && px < r.box[2] + 0.1 && pz > r.box[1] - 0.1 && pz < r.box[3] + 0.1;
+        const kitchen = (S.rooms ?? []).some((r) => r.name === 'kitchen' && near(r)), locked = lockRooms.some(near);
+        if (locked) { // (a solid door that breaks: world/townBreak.js 'furniture', its leaf drawn here)
+          const b = alongZ ? [c - 0.04, F, u0 + 0.01, c + 0.04, F + hh - 0.01, u1 - 0.01] : [u0 + 0.01, F, c - 0.04, u1 - 0.01, F + hh - 0.01, c + 0.04];
+          const g = [trim('door', ...b, 0.01), trim('brass', ...(alongZ ? [c - 0.07, F + 1.0, u1 - 0.14, c + 0.07, F + 1.06, u1 - 0.1] : [u1 - 0.14, F + 1.0, c - 0.07, u1 - 0.1, F + 1.06, c + 0.07]), 0.005)];
+          furn.push({ kind: 'door', box: b, geos: g }); occ.push(b); block.push(b);
+        }
+        doorsOut.push({ si, alongZ, c, u0, u1, F, hh, kitchen, locked, key: `${si}_${di}_${c}` });
+      }
       for (const [u0, u1, y0] of w.hatches ?? []) add('inside', 'trim', trim('laminate', ...(alongZ ? [c - 0.3, y0 - 0.04, u0 - 0.05, c + 0.3, y0, u1 + 0.05] : [u0 - 0.05, y0 - 0.04, c - 0.3, u1 + 0.05, y0, c + 0.3]), 0.01));
     }
 
     // ---- props ----
     for (const p of S.props ?? []) {
-      const [x0, z0, x1, z1] = propBox(p), y0 = F, y1 = F + (p.h ?? 1);
-      if (p.solid !== false) { const b = [x0, y0, z0, x1, y1, z1]; collide.push(b); occ.push(b); if ((p.h ?? 1) > 1.2) block.push(b); }
-      else if (p.kind !== 'chair') occ.push([x0, y0, z0, x1, y1, z1]);
-      for (const [slot, g] of propGeo(p, [x0, y0, z0, x1, y1, z1], rnd)) add('inside', slot, g);
+      const [x0, z0, x1, z1] = propBox(p), y0 = F, y1 = F + (p.h ?? 1), b = [x0, y0, z0, x1, y1, z1];
+      if (p.kind === 'chair') { chairs.push({ at: [(x0 + x1) / 2, (z0 + z1) / 2], y: F, rot: p.rot ?? 0, si }); continue; } // (the indoor physics draws and moves them)
+      if (FURN_KINDS.has(p.kind) && p.solid !== false) { furn.push({ kind: p.kind, box: b, geos: propGeo(p, b, rnd).map(([, g]) => g), cover: p.cover ?? null, wide: x1 - x0 >= z1 - z0 }); occ.push(b); if ((p.h ?? 1) > 1.2) block.push(b); continue; }
+      if (p.solid !== false) { collide.push(b); occ.push(b); if ((p.h ?? 1) > 1.2) block.push(b); }
+      else occ.push(b);
+      for (const [slot, g] of propGeo(p, b, rnd)) add('inside', slot, g);
     }
     // ---- lamps: a cord, a shade, its lit underside ----
+    // (the cord, shade and glow are drawn by world/interior/indoor.js: they swing; here the ceiling rose and the
+    // conduit run along the ceiling from it to the nearest wall)
     for (const [x, z] of S.lamps ?? []) {
-      const y = ceil - 0.65;
-      add('inside', 'trim', trim('dark', x - 0.008, y + 0.2, z - 0.008, x + 0.008, ceil, z + 0.008, 0.002));
-      add('inside', 'trim', trim('shade', x - 0.2, y, z - 0.2, x + 0.2, y + 0.22, z + 0.2, 0.06));
-      add('inside', 'lamp', rectY(y - 0.002, x - 0.15, z - 0.15, x + 0.15, z + 0.15, -1, 1));
+      const y = ceil - 0.65, room = roomAt(x, z);
+      add('inside', 'trim', trim('laminate', x - 0.07, ceil - 0.03, z - 0.07, x + 0.07, ceil, z + 0.07, 0.02));
+      const dx = [inX - x, x + inX], dz = [inZ - z, z + inZ], ex = Math.min(...dx), ez = Math.min(...dz);
+      if (ex < ez) { const xe = dx[0] < dx[1] ? inX : -inX; add('inside', 'trim', trim('dark', Math.min(x, xe), ceil - 0.035, z - 0.015, Math.max(x, xe), ceil - 0.005, z + 0.015, 0.008)); }
+      else { const ze = dz[0] < dz[1] ? inZ : -inZ; add('inside', 'trim', trim('dark', x - 0.015, ceil - 0.035, Math.min(z, ze), x + 0.015, ceil - 0.005, Math.max(z, ze), 0.008)); }
       lamps.push([x, y - 0.1, z]);
+      hang.push({ x, z, y, ceil, si, room: room.name ?? 'rest' });
     }
     // ---- inside decals: a menu board by the hatch, a poster, stains and scuffs, grime in the corners ----
     const iDecal = (o, a, b, la, lb, n, cell) => decal('inside', o, a, b, la, lb, n, cell);
@@ -277,7 +312,9 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
   const probes = bakeProbes({ L, levels, storeys, top, SLAB, occ, block, openings, lamps });
 
   // ---- bake the light inside; merge ----
-  const insideGeos = Object.entries(parts.inside).filter(([s]) => s !== 'lamp' && s !== 'decal').flatMap(([, gs]) => gs);
+  let furnGeo = null;
+  { let v = 0; for (const f of furn) { const a = v; for (const g of f.geos) { furnGeos.push(g); v += g.attributes.position.count; } f.range = [a, v]; delete f.geos; } }
+  const insideGeos = [...Object.entries(parts.inside).filter(([s]) => s !== 'lamp' && s !== 'decal').flatMap(([, gs]) => gs), ...furnGeos];
   const bakeVerts = bakeInside(insideGeos, { occ, block, openings, lamps: lamps.map((l) => V3(...l)) });
   let tris = 0, calls = 0; const per = {};
   for (const [part, slots] of Object.entries(parts)) {
@@ -287,10 +324,11 @@ export function assembleKit(L, { faces, hatches = [], flights = null, top = L.ro
       const n = triCount(g); tris += n; calls++; per[part].tris += n; per[part].calls++;
     }
   }
+  if (furnGeos.length) { furnGeo = mergeGeometries(furnGeos, false); furnGeo.computeBoundingSphere(); furnGeo.computeBoundingBox(); tris += triCount(furnGeo); calls++; }
   const ms = (typeof performance !== 'undefined' ? performance : Date).now() - t0;
   for (const k of Object.keys(parts)) if (!Object.keys(parts[k]).length) delete parts[k];
   const pieceGeos = pieces.map((q) => Object.fromEntries(Object.entries(q).filter(([, gs]) => gs.length).map(([slot, gs]) => { const g = mergeGeometries(gs, false); g.computeBoundingSphere(); g.computeBoundingBox(); return [slot, g]; })));
-  return { parts, parapets: pieceGeos, collide, lamps, openings, panes, probes, stats: { tris, calls, per, bakeVerts, ms } };
+  return { parts, parapets: pieceGeos, collide, lamps, openings, panes, probes, furn, furnGeo, chairs, hang, doors: doorsOut, floors, stats: { tris, calls, per, bakeVerts, ms } };
 }
 
 // A window's fake room: a quad in the window, facing out, its corners carrying where they are in the window (lu, lv
@@ -358,8 +396,26 @@ function propGeo(p, b, rnd) {
   const rot = (p.rot ?? 0) * (Math.PI / 180);
   switch (p.kind) {
     case 'table': {
-      T('wood', x0, y1 - 0.045, z0, x1, y1, z1, 0.012);
-      for (const [lx, lz] of [[x0 + 0.06, z0 + 0.06], [x1 - 0.1, z0 + 0.06], [x0 + 0.06, z1 - 0.1], [x1 - 0.1, z1 - 0.1]]) T('dark', lx, y0, lz, lx + 0.045, y1 - 0.045, lz + 0.045, 0.006);
+      // the top (its edge bevelled), an apron of rails under it, legs that taper to the floor
+      T('wood', x0, y1 - 0.045, z0, x1, y1, z1, 0.018);
+      T('wood', x0 + 0.07, y1 - 0.13, z0 + 0.07, x1 - 0.07, y1 - 0.045, z0 + 0.1, 0.006); T('wood', x0 + 0.07, y1 - 0.13, z1 - 0.1, x1 - 0.07, y1 - 0.045, z1 - 0.07, 0.006);
+      T('wood', x0 + 0.07, y1 - 0.13, z0 + 0.1, x0 + 0.1, y1 - 0.045, z1 - 0.1, 0.006); T('wood', x1 - 0.1, y1 - 0.13, z0 + 0.1, x1 - 0.07, y1 - 0.045, z1 - 0.1, 0.006);
+      for (const [lx, lz] of [[x0 + 0.06, z0 + 0.06], [x1 - 0.11, z0 + 0.06], [x0 + 0.06, z1 - 0.11], [x1 - 0.11, z1 - 0.11]]) {
+        T('dark', lx, y0 + 0.35, lz, lx + 0.05, y1 - 0.045, lz + 0.05, 0.008);
+        T('dark', lx + 0.007, y0, lz + 0.007, lx + 0.043, y0 + 0.35, lz + 0.043, 0.006);
+        T('metal', lx + 0.004, y0, lz + 0.004, lx + 0.046, y0 + 0.02, lz + 0.046, 0.004); // (a foot cap)
+      }
+      break;
+    }
+    case 'flip': {
+      // a table knocked over onto its side for cover: its top stood on edge (the side away from the legs is what
+      // you hide behind), the legs sticking out level
+      const L2 = wide ? x1 - x0 : z1 - z0, D2 = 0.75;
+      const g = [trim('wood', -L2 / 2, 0, -0.025, L2 / 2, y1 - y0, 0.025, 0.018)];
+      for (const lx of [-L2 / 2 + 0.08, L2 / 2 - 0.13]) for (const ly of [0.08, y1 - y0 - 0.13]) g.push(trim('dark', lx, ly, 0.025, lx + 0.05, ly + 0.05, 0.025 + D2 * 0.85, 0.008));
+      g.push(trim('wood', -L2 / 2 + 0.08, 0.02, 0.025, L2 / 2 - 0.08, 0.1, 0.11, 0.006));
+      const m = new THREE.Matrix4().makeTranslation(cx, y0, cz).multiply(new THREE.Matrix4().makeRotationY(wide ? 0 : Math.PI / 2));
+      for (const q of g) out.push(['trim', q.applyMatrix4(m)]);
       break;
     }
     case 'chair': {
@@ -378,6 +434,7 @@ function propGeo(p, b, rnd) {
       T('wood', x0, y0, z0, x1, y0 + 0.4, z1, 0.015);
       T('fabric', x0 + 0.03, y0 + 0.4, z0 + 0.02, x1 - 0.03, y0 + 0.5, back, 0.04);
       T('fabric', x0 + 0.03, y0 + 0.4, back, x1 - 0.03, y1, z1 - 0.02, 0.05);
+      for (let u = x0 + 0.3; u < x1 - 0.2; u += 0.45) T('dark', u - 0.006, y0 + 0.55, back - 0.006, u + 0.006, y1 - 0.08, back + 0.004, 0.002); // (the back's stitched channels)
       T('wood', x0, y1 - 0.03, back - 0.02, x1, y1, z1, 0.01);
       break;
     }
@@ -385,6 +442,8 @@ function propGeo(p, b, rnd) {
       T('door', x0 + 0.03, y0, z0 + 0.03, x1 - 0.03, y1 - 0.05, z1 - 0.03, 0.015);
       T('laminate', x0 - 0.03, y1 - 0.05, z0 - 0.03, x1 + 0.03, y1, z1 + 0.03, 0.012);
       T('dark', x0, y0, z0, x1, y0 + 0.08, z1, 0.005); // (its kick plate)
+      { const front = wide ? z0 : x0, n = Math.max(2, Math.round((wide ? x1 - x0 : z1 - z0) / 0.45)); // (the front's panel grooves)
+        for (let k = 1; k < n; k++) { const u = (wide ? x0 : z0) + k * ((wide ? x1 - x0 : z1 - z0) / n); if (wide) T('dark', u - 0.006, y0 + 0.12, front + 0.022, u + 0.006, y1 - 0.1, front + 0.032, 0.002); else T('dark', front + 0.022, y0 + 0.12, u - 0.006, front + 0.032, y1 - 0.1, u + 0.006, 0.002); } }
       T('brass', cx - 0.15, y1, cz - 0.2, cx + 0.15, y1 + 0.22, cz + 0.05, 0.02); // (the till)
       break;
     }
