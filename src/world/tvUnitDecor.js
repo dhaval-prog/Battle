@@ -82,6 +82,27 @@ export function buildTvUnitDecor({ scene, K }) {
       group.add(picture((zlo + zhi) / 2, y + (storey === 'lower' ? 0.13 : 0.12), bi * 2 + (storey === 'upper' ? 1 : 0)));
     }
   });
+  // Cam-lock fittings where the shelf and top meet the side panels (zinc discs with a slot, near the front and the
+  // back of each panel's inner face), and rows of shelf-pin holes up the lower compartments.
+  {
+    const cams = [], pins = [];
+    for (const [zlo, zhi] of TVB.bays) for (const [z, nz] of [[zlo + 0.0004, 1], [zhi - 0.0004, -1]]) {
+      for (const y of [TVB.floor + 0.012, TVB.shelf[0] - 0.012, TVB.shelf[1] + 0.012, TVB.top[0] - 0.012]) for (const x of [TVB.front + 0.03, TVB.back - 0.035]) cams.push([x, y, z, nz]);
+      for (let y = TVB.floor + 0.05; y < TVB.shelf[0] - 0.03; y += 0.032) for (const x of [TVB.front + 0.06, TVB.back - 0.06]) pins.push([x, y, z, nz]);
+    }
+    const disc = (r, mat, list, slot = false) => {
+      const geo = new THREE.CylinderGeometry(r, r, 0.0008, 14).rotateX(Math.PI / 2), im = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach(([x, y, z, nz], i) => { m4.makeTranslation(x, y, z + nz * 0.0002); im.setMatrixAt(i, m4); });
+      im.instanceMatrix.needsUpdate = true; group.add(im);
+      if (slot) {
+        const sl = new THREE.InstancedMesh(new THREE.BoxGeometry(r * 1.4, r * 0.22, 0.0004), new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.8 }), list.length);
+        list.forEach(([x, y, z, nz], i) => { m4.makeRotationZ(0.5 + (i * 1.7) % 2.6).setPosition(x, y, z + nz * 0.0007); sl.setMatrixAt(i, m4); });
+        sl.instanceMatrix.needsUpdate = true; group.add(sl);
+      }
+    };
+    disc(0.0075, new THREE.MeshStandardMaterial({ color: 0x9a9ea3, roughness: 0.35, metalness: 0.85 }), cams, true);
+    disc(0.0024, new THREE.MeshStandardMaterial({ color: 0x2a1d12, roughness: 0.9 }), pins);
+  }
   scene.add(group);
   return group;
 }

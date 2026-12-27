@@ -41,6 +41,7 @@ export const CHUNKS = {
   fabric: { puff: [0.96, 0.92, 0.82], parts: [
     { n: 6, size: [[0.25, 0.025, 0.2], [0.6, 0.03, 0.45]], cols: [[0.17, 0.21, 0.33], [0.23, 0.27, 0.41]], speed: 3.5, flutter: true },
     { n: 7, size: [[0.09, 0.09, 0.09], [0.22, 0.2, 0.2]], cols: [[0.95, 0.87, 0.55], [1, 0.95, 0.76]], speed: 4.2 },
+    { n: 5, size: [[0.16, 0.12, 0.16], [0.34, 0.24, 0.3]], cols: [[0.98, 0.97, 0.94], [0.93, 0.92, 0.9]], speed: 2.2, float: true }, // (wisps of the cushions' white stuffing, drifting down slowly)
   ] },
 };
 // Sparks off metal: short hot streaks flung out (reflected off the face), falling, cooling from white to orange.
@@ -204,7 +205,7 @@ export class Impacts {
         const v = out.clone().multiplyScalar(P.speed * rand(0.5, 1.1)).add(_u.set(rand(-1.8, 1.8), rand(0.5, 3), rand(-1.8, 1.8)));
         const [a, b] = P.size, f = rand(0, 1);
         this.bits.push({ pos: at.clone().addScaledVector(out, 0.1), vel: v, q: new THREE.Quaternion().random(), spin: new THREE.Vector3(rand(-12, 12), rand(-12, 12), rand(-12, 12)),
-          s: new THREE.Vector3(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * rand(0, 1), a[2] + (b[2] - a[2]) * rand(0, 1)), col: srgb(P.cols[i % P.cols.length]), age: 0, life: CHUNK_LIFE * rand(0.8, 1.1), rest: false, floor: p.y - 8, flutter: !!P.flutter });
+          s: new THREE.Vector3(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * rand(0, 1), a[2] + (b[2] - a[2]) * rand(0, 1)), col: srgb(P.cols[i % P.cols.length]), age: 0, life: CHUNK_LIFE * rand(0.8, 1.1) * (P.float ? 2.2 : 1), rest: false, floor: p.y - 8, flutter: !!P.flutter || !!P.float, float: !!P.float });
       }
       for (let i = 0; i < (thin ? 0 : Math.round(4 * k)); i++) {
         const v = out.clone().multiplyScalar(rand(0.8, 2)).add(_u.set(rand(-0.6, 0.6), rand(0.2, 0.9), rand(-0.6, 0.6)));
@@ -266,8 +267,9 @@ export class Impacts {
       const b = B[i];
       if ((b.age += dt) > b.life) { B.splice(i, 1); continue; }
       if (b.rest) continue;
-      b.vel.y -= (b.flutter ? 4 : 9.8) * dt; // (a scrap of cloth falls slower, drifting)
-      b.vel.multiplyScalar(1 - (b.flutter ? 2.5 : 1.2) * dt);
+      b.vel.y -= (b.float ? 1.2 : b.flutter ? 4 : 9.8) * dt; // (a scrap of cloth falls slower, drifting; stuffing slower still)
+      b.vel.multiplyScalar(1 - (b.float ? 3.2 : b.flutter ? 2.5 : 1.2) * dt);
+      if (b.float) { b.vel.x += Math.sin(b.age * 3 + b.pos.y) * 0.8 * dt; b.vel.z += Math.cos(b.age * 2.4 + b.pos.x) * 0.8 * dt; }
       b.pos.addScaledVector(b.vel, dt);
       b.q.multiply(_q.setFromEuler(new THREE.Euler(b.spin.x * dt, b.spin.y * dt, b.spin.z * dt))).normalize();
       // (the floor under it, worked out again only once it has moved: a query per bit per frame added up)
