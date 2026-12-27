@@ -217,51 +217,51 @@ export const GARAGE = {
 // south wall), and a flat upstairs (a living room with a sofa, a kitchenette and dining table, a bedroom). The
 // first flight runs up the east wall, the second beside it, up through the roof.
 export const CORNER = {
-  name: 'Corner block', hx: 7, hz: 6, wall: 0.3, floor: 0.15, roof: 7.5, slab: 0.4, parapet: 8.5,
+  name: 'Corner block', hx: 6, hz: 6, wall: 0.3, floor: 0.15, roof: 7.5, slab: 0.4, parapet: 8.5,
   levels: [0, 4.25], midSlab: 0.3,
-  doors: [['n', -2.5, 1.6, 2.45], ['w', 2, 1.6, 2.45]],
+  doors: [['n', -2.1, 1.6, 2.45], ['w', 2, 1.6, 2.45]],
   storeys: [
     {
-      stairStrip: [3.5, -5.7, 6.7, 5.7],
+      stairStrip: [2.98, -5.7, 5.7, 5.7],
       rest: { name: 'café', floor: 'wood', lower: 'panel' },
-      menuX: 1.6, posterX: -1.2,
+      menuX: 1.36, posterX: -1.02,
       props: [
-        { kind: 'counter', at: [1.0, -1.0], size: [0.6, 2.4], h: 1.05, cover: 'low' },
-        { kind: 'fridge', at: [2.6, -5.3], size: [0.8, 0.7], h: 1.95, cover: 'high' },
-        { kind: 'table', at: [-4.8, -1.8], size: [1.2, 0.8], h: 0.75 },
-        { kind: 'table', at: [-1.8, -1.2], size: [1.2, 0.8], h: 0.75 },
-        { kind: 'table', at: [-4.6, 1.6], size: [1.2, 0.8], h: 0.75 },
-        ...[[-4.8, -1.8], [-1.8, -1.2], [-4.6, 1.6]].flatMap(([x, z]) => [{ kind: 'chair', at: [x - 0.35, z - 0.7], size: [0.45, 0.45], h: 0.9, solid: false, rot: 0 }, { kind: 'chair', at: [x + 0.35, z + 0.7], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 }]),
-        { kind: 'booth', at: [-1.6, 5.4], size: [1.8, 0.6], h: 1.0, cover: 'low' },
-        { kind: 'table', at: [-1.6, 4.55], size: [1.4, 0.7], h: 0.75 },
-        { kind: 'crates', at: [1.6, 3.0], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+        { kind: 'counter', at: [0.85, -1.0], size: [0.6, 2.4], h: 1.05, cover: 'low' },
+        { kind: 'fridge', at: [2.21, -5.3], size: [0.8, 0.7], h: 1.95, cover: 'high' },
+        { kind: 'table', at: [-4.08, -1.8], size: [1.2, 0.8], h: 0.75 },
+        { kind: 'table', at: [-1.53, -1.2], size: [1.2, 0.8], h: 0.75 },
+        { kind: 'table', at: [-3.91, 1.6], size: [1.2, 0.8], h: 0.75 },
+        ...[[-4.08, -1.8], [-1.53, -1.2], [-3.91, 1.6]].flatMap(([x, z]) => [{ kind: 'chair', at: [x - 0.35, z - 0.7], size: [0.45, 0.45], h: 0.9, solid: false, rot: 0 }, { kind: 'chair', at: [x + 0.35, z + 0.7], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 }]),
+        { kind: 'booth', at: [-1.36, 5.4], size: [1.8, 0.6], h: 1.0, cover: 'low' },
+        { kind: 'table', at: [-1.36, 4.55], size: [1.4, 0.7], h: 0.75 },
+        { kind: 'crates', at: [1.36, 3.0], size: [1.2, 0.8], h: 1.1, cover: 'low' },
       ],
-      lamps: [[-4.8, -1.8], [-1.8, -1.2], [-4.6, 1.6], [-1.6, 4.4], [1.0, -1.0], [1.6, 3.0]],
+      lamps: [[-4.08, -1.8], [-1.53, -1.2], [-3.91, 1.6], [-1.36, 4.4], [0.85, -1.0], [1.36, 3.0]],
     },
     {
-      stairStrip: [1.3, -5.7, 6.7, 5.7],
+      stairStrip: [1.11, -5.7, 5.7, 5.7],
       walls: [
-        { a: [-6.7, 1.0], b: [-1.6, 1.0], doors: [[-4.6, -3.2]] }, // the bedroom's north wall and door
-        { a: [-1.6, 1.0], b: [-1.6, 5.7] },
+        { a: [-5.7, 1.0], b: [-1.35, 1.0], doors: [[-3.8, -2.4]] }, // the bedroom's north wall and door
+        { a: [-1.35, 1.0], b: [-1.35, 5.7] },
       ],
-      rooms: [{ name: 'bedroom', box: [-6.7, 1.0, -1.6, 5.7], floor: 'wood' }],
+      rooms: [{ name: 'bedroom', box: [-5.7, 1.0, -1.35, 5.7], floor: 'wood' }],
       rest: { name: 'living', floor: 'wood', lower: 'panel' },
       props: [
-        { kind: 'booth', at: [-5.4, 0.62], size: [1.6, 0.6], h: 1.0, cover: 'low' }, // (the sofa, against the bedroom wall)
-        { kind: 'table', at: [-5.4, -0.4], size: [1.0, 0.6], h: 0.45 },
-        { kind: 'kcounter', at: [-2.3, -5.35], size: [2.6, 0.7], h: 0.9 },
-        { kind: 'table', at: [-1.0, -2.6], size: [1.2, 0.8], h: 0.75 },
-        { kind: 'chair', at: [-1.35, -3.3], size: [0.45, 0.45], h: 0.9, solid: false, rot: 0 },
-        { kind: 'chair', at: [-0.65, -1.9], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 },
-        { kind: 'crates', at: [0.2, -0.4], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+        { kind: 'booth', at: [-4.8, 0.62], size: [1.6, 0.6], h: 1.0, cover: 'low' }, // (the sofa, against the bedroom wall)
+        { kind: 'table', at: [-4.8, -0.4], size: [1.0, 0.6], h: 0.45 },
+        { kind: 'kcounter', at: [-1.96, -5.35], size: [2.6, 0.7], h: 0.9 },
+        { kind: 'table', at: [-0.85, -2.6], size: [1.2, 0.8], h: 0.75 },
+        { kind: 'chair', at: [-1.15, -3.3], size: [0.45, 0.45], h: 0.9, solid: false, rot: 0 },
+        { kind: 'chair', at: [-0.55, -1.9], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 },
+        { kind: 'crates', at: [0.17, -0.4], size: [1.2, 0.8], h: 1.1, cover: 'low' },
         // the bedroom
-        { kind: 'bed', at: [-4.0, 4.6], size: [1.6, 2.0], h: 0.55 },
-        { kind: 'shelf', at: [-2.1, 2.2], size: [0.45, 1.6], h: 1.9, cover: 'high' },
+        { kind: 'bed', at: [-3.4, 4.6], size: [1.6, 2.0], h: 0.55 },
+        { kind: 'shelf', at: [-1.79, 2.2], size: [0.45, 1.6], h: 1.9, cover: 'high' },
       ],
-      lamps: [[-5.0, -1.6], [-1.0, -2.6], [-2.3, -4.6], [-4.0, 3.4], [0.2, 0.6]],
+      lamps: [[-4.25, -1.6], [-0.85, -2.6], [-1.96, -4.6], [-3.4, 3.4], [0.17, 0.6]],
     },
   ],
-  outside: { awning: ['n', -2.5], pilasterEvery: 4.5, plinth: 0.55, band: [4.0, 4.2], cornice: 7.35 },
+  outside: { awning: ['n', -2.1], pilasterEvery: 4.5, plinth: 0.55, band: [4.0, 4.2], cornice: 7.35 },
 };
 
 export const KIT_LAYOUTS = { 'BLDG 2': BLDG2, 'BLDG 4': BLDG4, 'Middle-left wing': WING, 'BLDG 1': BLDG1, 'BLDG 3': BLDG3, Garage: GARAGE, 'Corner block': CORNER };

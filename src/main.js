@@ -1036,16 +1036,16 @@ function fadeMaterial(src, u) {
   m.onBeforeCompile = (sh, r) => {
     before.call(m, sh, r); // (an outline's push outwards: world/look.js)
     Object.assign(sh.uniforms, fadeU, { uFade: u });
-    sh.vertexShader = 'varying vec4 vFadeClip;\nvarying float vFadeY;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vFadeClip = gl_Position;\n  vFadeY = (modelMatrix * vec4(transformed, 1.0)).y;');
-    sh.fragmentShader = 'uniform float uFade, uRad, uAspect, uFeet;\nuniform vec3 uPlayer;\nvarying vec4 vFadeClip;\nvarying float vFadeY;\n' + sh.fragmentShader.replace('void main() {', `void main() {
+    sh.vertexShader = 'varying vec4 vFadeClip;\nvarying float vFadeY;\nvarying vec3 vFadeView;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vFadeClip = gl_Position;\n  vFadeView = -mvPosition.xyz; // (its own: a basic material has no vViewPosition)\n  vFadeY = (modelMatrix * vec4(transformed, 1.0)).y;');
+    sh.fragmentShader = 'uniform float uFade, uRad, uAspect, uFeet;\nuniform vec3 uPlayer;\nvarying vec4 vFadeClip;\nvarying float vFadeY;\nvarying vec3 vFadeView;\n' + sh.fragmentShader.replace('void main() {', `void main() {
   {
     vec2 d = vFadeClip.xy / vFadeClip.w - uPlayer.xy;
     d.x *= uAspect;
     float inWin = 1.0 - smoothstep(uRad * ${(1 - FADE.soft).toFixed(2)}, uRad, length(d)); // (the window round the player)
-    inWin *= 1.0 - smoothstep(uPlayer.z - ${FADE.ahead.toFixed(2)}, uPlayer.z, vViewPosition.z); // (only what's in front of them)
+    inWin *= 1.0 - smoothstep(uPlayer.z - ${FADE.ahead.toFixed(2)}, uPlayer.z, vFadeView.z); // (only what's in front of them)
     inWin *= step(uFeet + ${FADE.feet.toFixed(2)}, vFadeY); // (never what they stand on, or below it)
     // (how much is kept: all of it outside; inside, FADE.to, and right at the camera none)
-    float keep = mix(1.0, uFade * smoothstep(${FADE.near.toFixed(2)}, ${FADE.far.toFixed(2)}, length(vViewPosition)), inWin);
+    float keep = mix(1.0, uFade * smoothstep(${FADE.near.toFixed(2)}, ${FADE.far.toFixed(2)}, length(vFadeView)), inWin);
     // (a fine, even noise rather than a 4x4 grid: no pattern of squares to see)
     float t = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
     if (t > keep) discard;

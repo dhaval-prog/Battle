@@ -99,6 +99,7 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
       const t = n ? 1.2 + (k / n) * (len - 2.4) : len / 2;
       const x = r.ax + ux * t - r.nx * K.pole.inset, z = r.az + uz * t - r.nz * K.pole.inset;
       if (!clear(x, z, 3) || ops.some((o) => o.door && Math.hypot(o.x - x, o.z - z) < 1.6)) continue;
+      if (layout.lane(r.nx ? r.wall : x, r.nx ? z : r.wall, r.nx, r.nz) < STREET.busy) continue; // (a narrow lane: kept clear)
       const y = r.top, yaw = Math.atan2(ux, uz);
       take(x, z, 1);
       // the pole: tapering, octagonal; a crossarm across the road's line; insulators; a transformer on one in three
@@ -160,6 +161,7 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
     for (const a of ends) {
       const y = K.sign.y + 0.06, W = K.sign;
       if (busy(a, y - 0.2, y + W.h + 0.2, 0.15)) continue;
+      { const p = at(a, 0, 0); if (layout.lane(p.x, p.z, nx, nz) < STREET.busy) continue; } // (none out over a narrow lane)
       const p = at(a, 0, y), m = place(p.x, p.y, p.z, yawOut), i = shop++ % SHOPS.length;
       // its bracket and frame, then its two faces (lit)
       const b0 = B.mark();
