@@ -18,7 +18,7 @@
 //    a jump, a climb or a fall can (climbs aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { findHole, BLAST } from '../../src/world/blastHole.js';
-import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, TOAST, toastFire, toastDamage, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, TOAST, TOAST_FLY, toastFire, toastSlap, toastDamage, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
 import { blastDamage, blastCover } from '../../src/player/vitals.js';
 import { MELEE, isBehind, meleeDamage } from '../../src/player/melee.js';
 import { FOREST_RULES, shotDamage } from '../../src/world/forestRules.js';
@@ -144,6 +144,8 @@ export class Room {
     switch (msg.t) {
       case 'st': this._state(p, msg, out); break;
       case 'shot': this._shot(p, msg, out); break;
+      case 'toastHit': this._toastHit(p, msg, out); break;
+      case 'toastSlap': if (p.toast) toastSlap(p.toast, this.now() / 1000, 0.3); break; // (a slap on its side: a jam clears sooner)
       case 'boom': this._boom(p, msg, out); break;
       case 'melee': this._melee(p, msg, out); break;
       case 'smoke': this._smoke(p, msg, out); break;
@@ -297,6 +299,14 @@ export class Room {
     if (toast >= 0) sent.h = toast; // (which slice it was: everyone sees that toast)
     out.all.push(sent);
     if (reach < 0 || !(gun.damage > 0)) return;
+    // The Toastanator's slice really flies: kept (n: the shooter's number for it) until its shooter's game says it
+    // reached someone (_toastHit), or it's too old to.
+    if (toast >= 0) {
+      const list = (p.slices ??= []).filter((s) => now - s.at < TOAST_FLY.life * 1000);
+      if (Number.isInteger(m.n)) list.push({ n: m.n, from: m.from.slice(), dir, at: now, stage: toast, reach });
+      p.slices = list.slice(-40);
+      return;
+    }
     // Into a tree, a stump, the log or a rock (the shooter's game says which; the server's map must stop it there too).
     if ((m.hit === null || m.hit === undefined) && Number.isInteger(m.tree) && this.forest && wall < 300) {
       const end = m.from.map((v, j) => v + dir[j] * wall);
@@ -313,6 +323,34 @@ export class Room {
     const head = !!m.head && hit.head !== false && at.k !== POSTURE.prone;
     const dmg = toast >= 0 ? toastDamage(toast) * (head ? HEAD_MULT : 1) + (toast === 2 ? TOAST.burn : 0) : gun.damage * (head ? HEAD_MULT : 1);
     this._damage(q, dmg, p, { head, from: m.from }, out);
+  }
+
+  // A Toastanator slice reached someone (its shooter's game says so: n, hit, head, vt as for a shot). It counts if
+  // that slice was fired and not yet used, if it has flown about as long as it takes to get that far (TOAST_FLY:
+  // early / late s of slack), and if its path, dropping as it does, passes through where the target was on the
+  // shooter's screen then.
+  _toastHit(p, m, out) {
+    const i = (p.slices ?? []).findIndex((s) => s.n === m.n);
+    if (i < 0 || !p.alive) return;
+    const s = p.slices[i];
+    p.slices.splice(i, 1); // (a slice hits once)
+    const q = this.players.get(m.hit);
+    if (!q || !q.alive || q === p || q.sky === 1) return;
+    const now = this.now(), flown = (now - s.at) / 1000;
+    if (flown > TOAST_FLY.life) return;
+    const at = this.posAt(q, now - this._rewind(p, m.vt, now));
+    const hd = Math.hypot(s.dir[0], s.dir[2]);
+    if (hd < 0.05) return;
+    // How far along its path it meets the target, how long that takes, how far it has dropped by then.
+    const along = ((at.pos[0] - s.from[0]) * s.dir[0] + (at.pos[2] - s.from[2]) * s.dir[2]) / (hd * hd);
+    if (along < 0 || along > s.reach) return;
+    const T = along / TOAST_FLY.speed;
+    if (flown < T - TOAST_FLY.early - 0.1 || flown > T + TOAST_FLY.late) return;
+    const from = [s.from[0], s.from[1] - 0.5 * TOAST_FLY.drop * T * T, s.from[2]];
+    const hit = bodyHit(at.pos, at.k, from, s.dir, s.reach, TOAST_FLY.pad) || bodyHit(q.pos, q.k, from, s.dir, s.reach, TOAST_FLY.pad);
+    if (!hit) return;
+    const head = !!m.head && hit.head !== false && at.k !== POSTURE.prone;
+    this._damage(q, toastDamage(s.stage) * (head ? HEAD_MULT : 1) + (s.stage === 2 ? TOAST.burn : 0), p, { head, from: s.from }, out);
   }
 
   // A Red Smoke grenade went off: nobody is hurt, everyone else sees the smoke. (At most one every 2 s each.)

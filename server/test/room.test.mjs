@@ -385,18 +385,50 @@ test('a shot rewinds the target to the time the shooter saw (vt), within what it
   assert.equal(r._rewind(a, r.now() - 150, r.now()), 150);
 });
 
-test('the Toastanator: hot toast hits harder, burnt burns too, an overheated gun fires nothing for a while', async () => {
-  const { TOAST, toastDamage } = await import('../../src/net/protocol.js');
+test('the Toastanator: its slices fly and hit when they get there; hotter hits harder; overheated, nothing', async () => {
+  const { TOAST, TOAST_FLY, toastDamage } = await import('../../src/net/protocol.js');
   const r = room(), a = r.join().player, b = r.join().player;
-  put(r, a.id, 0, 0); put(r, b.id, 0, -5);
-  const shot = () => { b.hp = 1e6; b.alive = true; return r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], g: 'toaster', wall: 300, hit: b.id, head: false }); };
-  const hits = [], n = Math.ceil(1 / TOAST.shot - 1e-9);
-  for (let i = 0; i <= n; i++) { const out = shot(); const h = out.reply.find((m) => m.t === 'hit'); hits.push(h ? h.dmg : null); if (i < n) r.tick(75); }
-  assert.equal(hits[0], toastDamage(0)); // the first slices: cold
-  assert.ok(hits.includes(toastDamage(1))); // then hot
-  assert.ok(hits.includes(toastDamage(2) + TOAST.burn)); // then burnt, with its burn
-  assert.ok(hits[n - 1] !== null && hits[n] === null); // overheated by the slice that took it to the top: jammed
-  r.tick((TOAST.jam - 0.35) * 1000); // (the server's jam: a little shorter than the game's)
-  const out = shot(); assert.ok(out.reply.find((m) => m.t === 'hit')); // fires again once it's cleared
-  assert.equal(out.all.find((m) => m.t === 'shot').h, 1); // (at `after` heat: a hot slice, seen by everyone)
+  put(r, a.id, 0, 0); put(r, b.id, 0, -20);
+  let n = 0;
+  const fire = () => r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], g: 'toaster', wall: 300, hit: null, n: ++n });
+  const land = (k = n, head = false) => { b.hp = 1e6; b.alive = true; const out = r.receive(a.id, { t: 'toastHit', n: k, hit: b.id, head }); return out.reply.find((m) => m.t === 'hit')?.dmg ?? null; };
+  const T = 20 / TOAST_FLY.speed * 1000;
+  // fired: everyone sees it, nobody is hurt yet
+  let out = fire();
+  assert.ok(out.all.some((m) => m.t === 'shot' && m.h === 0));
+  assert.equal(out.reply.find((m) => m.t === 'hit'), undefined);
+  assert.equal(land(n), null); // (claimed at once: it can't have got there yet - and it's used up)
+  fire(); r.tick(T); assert.equal(land(), toastDamage(0)); // cold, on arrival
+  assert.equal(land(), null); // (a slice hits once)
+  fire(); r.tick(T + (TOAST_FLY.late + 0.5) * 1000); assert.equal(land(), null); // too late: long gone
+  // a long burst: hot, then burnt (with its burn), then it jams and fires nothing
+  const hits = [];
+  let burnt = null;
+  for (let i = 0; i < 40; i++) {
+    const o = fire(), shot = o.all.find((m) => m.t === 'shot');
+    r.tick(75); hits.push(shot ? n : null);
+    if (shot?.h === 2 && burnt === null) { r.tick(T - 75); burnt = land(); } // (the first burnt slice, on arrival)
+  }
+  const fired = hits.filter((x) => x !== null);
+  assert.ok(fired.length >= 20 && hits.indexOf(null) > 15); // (then it jammed: shots fired nothing)
+  assert.equal(burnt, toastDamage(2) + TOAST.burn);
+  for (let i = 0; i < 60 && fire().all.some((m) => m.t === 'shot'); i++) r.tick(75); // (on until it jams again)
+  r.tick(a.toast.jam * 1000 - r.now() + 10); // (just past the server's jam)
+  out = fire(); assert.equal(out.all.find((m) => m.t === 'shot').h, 1); // cleared: back at hot
+  r.tick(T); assert.equal(land(), toastDamage(1));
+});
+
+test('the Toastanator: a slap on its side clears a jam sooner, once', async () => {
+  const { TOAST_SLAP } = await import('../../src/net/protocol.js');
+  const r = room(), a = r.join().player;
+  put(r, a.id, 0, 0);
+  const fire = () => r.receive(a.id, { t: 'shot', from: [0, 1.4, 0], dir: [0, 0, -1], g: 'toaster', wall: 300, hit: null, n: 1 }).all.some((m) => m.t === 'shot');
+  let i = 0;
+  while (fire() && i++ < 80) r.tick(75);
+  const end = a.toast.jam;
+  r.receive(a.id, { t: 'toastSlap' });
+  assert.ok(a.toast.jam < end - 0.2 && a.toast.jam >= a.toast.from + TOAST_SLAP.least - 0.31);
+  const once = a.toast.jam;
+  r.receive(a.id, { t: 'toastSlap' }); assert.equal(a.toast.jam, once);
+  r.tick(once * 1000 - r.now() + 10); assert.ok(fire()); // (cleared)
 });
