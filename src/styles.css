@@ -153,6 +153,9 @@ body.editing-layout #actions { visibility: hidden; }
 .vitals.low .v-fill { background: #ff3b2a; }
 .vitals.flash .v-hp { border-color: #ff6a50; box-shadow: 0 0 10px rgba(255,60,40,.8); }
 .vitals .v-num { position: absolute; right: 5px; top: 0; font: 800 10px/14px system-ui, sans-serif; color: #fff; text-shadow: 0 0 2px #000, 0 0 3px #000; }
+/* (on a phone, the same bar as a ring round the move stick) */
+body.touch.stam-show .joy-base::after { content: ''; position: absolute; inset: -7px; border-radius: 50%; background: conic-gradient(var(--stam-c, #9fe7ff) calc(var(--stam, 1) * 360deg), rgba(0,0,0,.25) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); }
+body.touch.stam-out .joy-base { --stam-c: #8b8f94; }
 .vitals .v-supply { color: #fff; font-size: 12px; font-weight: 700; color: #7dff8a; text-shadow: 0 1px 2px #000; white-space: nowrap; }
 .vitals .v-supply b { color: #fff; }
 /* Desktop: ammo and grenades bottom right; the controls help moves above the health bar. */

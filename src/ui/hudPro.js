@@ -51,7 +51,7 @@ export function createHudPro(g) {
   const me = document.createElement('div');
   me.className = 'hp-me';
   me.dataset.act = 'hp';
-  me.innerHTML = '<div class="card"><div class="name hp-sk hp-ink">YOU</div><div class="hpnum hp-sk hp-ink"><b class="hv">100</b><span>/100</span></div><div class="hbar"><i class="gh"></i><i class="fl"></i></div></div>';
+  me.innerHTML = '<div class="card"><div class="name hp-sk hp-ink">YOU</div><div class="hpnum hp-sk hp-ink"><b class="hv">100</b><span>/100</span></div><div class="hbar"><i class="gh"></i><i class="fl"></i></div><div class="sbar"><i></i></div></div>'; // (sbar: the sprint's bar, main.js stamHud)
   if (!SHOW_MAP) map.style.display = 'none';
   root.append(map, me);
   (document.getElementById('playHud') ?? document.body).appendChild(root);

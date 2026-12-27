@@ -331,6 +331,11 @@ export class Enemy {
       }
     }
     ctl.coarse = this.lod >= 2; // (far from the camera: the cheaper push out of the walls, world/solids.js)
+    // The sprint's bar (player/controller.js STAMINA): once it has run out, a soldier waits for it to be 60% full
+    // before sprinting again (one long sprint, not short bursts as it fills), and lets go of the sprint meanwhile
+    // (the controller sprints again only once it's asked for afresh).
+    if (ctl.sprintOut) this._stamWait = true; else if (this._stamWait && ctl.stamina >= 0.6) this._stamWait = false;
+    if (this._stamWait) ctl.input.sprint = false;
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {
       ctl.shotFired = false;
