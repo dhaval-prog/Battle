@@ -9,9 +9,9 @@
 import * as THREE from 'three';
 
 export const LOOK = {
-  sun: { color: 0xffc58a, intensity: 4.2, offset: [-26, 30, -20] }, // offset: towards the sun (m): about 43 degrees up
-  sky: { color: 0xd2dcff, ground: 0x6b5a4a, intensity: 0.9 },
-  fill: { color: 0xb8cfff, intensity: 0.35 }, // the soft light from the camera's side (main.js fill)
+  sun: { color: 0xffc58a, intensity: 4.4, offset: [-26, 30, -20] }, // offset: towards the sun (m): about 43 degrees up
+  sky: { color: 0xcad8ff, ground: 0x625650, intensity: 0.84 }, // (a little less, a little cooler: the shade reads cooler against the sun)
+  fill: { color: 0xaec8ff, intensity: 0.34 }, // the soft light from the camera's side (main.js fill)
   env: 0.3, // reflections (scene.environmentIntensity)
   exposure: 0.95,
   ramp: [150, 188, 226, 255], // the toon bands, shade to full light

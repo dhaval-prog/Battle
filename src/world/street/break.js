@@ -1,8 +1,9 @@
 // The street's breakable parts (world/street/props.js, containers.js), hit by the same shots and blasts as the kit
 // buildings' glass (main.js calls shot, blast and reset where it calls KitGlass's):
 //  - Roller shutters dent where a bullet hits them (their slats pushed in round it, deeper with each hit) and ping.
-//  - Signs flicker and go dark as they're hit, then fall off the wall in a burst of glass (street/break.js hides
-//    them in the merged mesh and drops a copy of their own).
+//  - Signs flicker and go dark as they're hit; the last hit leaves one hanging on a bolt, swinging, before it falls
+//    off the wall in a burst of glass (a blast brings it straight down; street/break.js hides them in the merged
+//    mesh and drops a copy of their own). Lit signs that are whole buzz and flicker now and then (flicker).
 //  - A closed container's door leaves come off after a few hits, or at once to a grenade near them, and fall flat
 //    in front of it with a clang; behind them, the box's dark inside and its cargo.
 // Everything is put back by reset (a new round). Local only, like the glass: online, each player sees their own.
@@ -12,7 +13,7 @@ import * as THREE from 'three';
 import { hideRange, showRange } from './build.js';
 import { STREET } from './layout.js';
 
-export const BREAK = { door: { hp: 5, blast: 4.5, w: 1.1 }, sign: { blast: 5 }, shutter: { r: 0.38, depth: 0.06, max: 0.12, blast: 4 }, gravity: 9.8, rest: 30 };
+export const BREAK = { door: { hp: 5, blast: 4.5, w: 1.1 }, sign: { blast: 5, hang: [1.4, 3.2], damp: 1.1 }, flicker: { every: [1.5, 5], time: [0.25, 0.7] }, shutter: { r: 0.38, depth: 0.06, max: 0.12, blast: 4 }, gravity: 9.8, rest: 30 };
 
 const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3();
 // A ray (local: o, d) against a box (centre c, half sizes h): the distance in, or Infinity
@@ -86,7 +87,7 @@ export class StreetBreak {
     if (it.kind === 'sign') {
       this.dim(it, Math.max(0.15, it.hp / it.hp0));
       this.on.glass?.(new THREE.Box3().setFromCenterAndSize(at, new THREE.Vector3(0.3, 0.3, 0.3)), at, dir, it.hp > 0 ? 4 : 0);
-      if (it.hp <= 0) this.drop(it, dir);
+      if (it.hp <= 0) this.drop(it, dir, power < 50);
     } else if (it.kind === 'door') {
       this.on.metal?.(at, dir);
       if (it.hp <= 0) this.drop(it, dir);
@@ -113,8 +114,8 @@ export class StreetBreak {
     C.needsUpdate = true;
   }
   // it comes off: hidden in its merged meshes, a copy of it falls
-  drop(it, dir) {
-    it.gone = true;
+  drop(it, dir, hang = false) {
+    it.gone = true; if (this.flk?.it === it) this.flk = null;
     const parts = [];
     if (it.kind === 'sign') {
       if (this.props.signFaces) parts.push([this.props.signFaces, it.faces]);
@@ -136,6 +137,12 @@ export class StreetBreak {
       const out = new THREE.Vector3(0, 0, 1).transformDirection(it.m);
       Object.assign(fall, { tip: true, ang: 0, angV: 0.6, q0: piece.quaternion.clone(), p0: piece.position.clone(), out, drop: piece.position.y - (this.layout?.groundY(piece.position.x, piece.position.z) ?? STREET.pad) });
       this.on.clang?.(c);
+    } else if (hang) {
+      // (on one bolt: a lightbox from a top corner, about the axis out of the wall; a blade sign from its top
+      // bracket by the wall, about the axis through its faces; it swings to hang, and drops after a while)
+      const pivot = it.box ? new THREE.Vector3(Math.random() < 0.5 ? -it.half.x : it.half.x, it.centre.y + it.half.y, it.centre.z) : new THREE.Vector3(0, it.centre.y + it.half.y, it.centre.z - it.half.z);
+      Object.assign(fall, { swing: true, pivot, axis: it.box ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0), ang: 0, angV: (Math.random() - 0.5) * 0.5, q0: piece.quaternion.clone(), p0: piece.position.clone(), hold: BREAK.sign.hang[0] + Math.random() * (BREAK.sign.hang[1] - BREAK.sign.hang[0]) });
+      this.on.clang?.(c);
     } else this.on.fall?.(c);
     this.falling.push(fall);
   }
@@ -143,6 +150,24 @@ export class StreetBreak {
     for (const f of this.falling) {
       if (f.rest) continue;
       f.age += dt;
+      if (f.swing) {
+        // a pendulum: gravity's turn about the bolt on the centre's arm, damped; then let go
+        const qa = new THREE.Quaternion().setFromAxisAngle(f.axis, f.ang), arm = f.centre.clone().sub(f.pivot).applyQuaternion(qa);
+        const gl = new THREE.Vector3(0, -BREAK.gravity, 0).applyQuaternion(f.q0.clone().invert());
+        const torque = f.axis.dot(new THREE.Vector3().crossVectors(arm, gl)) / Math.max(0.05, arm.lengthSq());
+        f.angV += (torque - BREAK.sign.damp * f.angV) * dt; f.ang += f.angV * dt;
+        const q = f.q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(f.axis, f.ang));
+        const P = f.pivot.clone().applyQuaternion(f.q0).add(f.p0);
+        f.piece.quaternion.copy(q); f.piece.position.copy(P).sub(f.pivot.clone().applyQuaternion(q));
+        if (Math.abs(f.angV) > 1.5 && Math.random() < dt * 3) this.on.creak?.(P);
+        if (f.age > f.hold) {
+          f.swing = false; f.age = 0;
+          const w = f.axis.clone().applyQuaternion(f.q0).multiplyScalar(f.angV);
+          f.w.copy(w); f.v.set(0, -0.2, 0).add(new THREE.Vector3().crossVectors(w, f.centre.clone().sub(f.pivot).applyQuaternion(q)));
+          this.on.fall?.(P);
+        }
+        continue;
+      }
       if (f.tip) {
         // tipping: faster the further over (like a slab), sliding out a little; flat at a quarter turn, a small bounce
         f.angV += (4 + 9 * Math.sin(f.ang)) * dt; f.ang += f.angV * dt;
@@ -171,7 +196,26 @@ export class StreetBreak {
       if (f.age > 6) f.rest = true;
     }
   }
+  // A whole lit sign now and then: buzzing, its light stuttering for a moment
+  flicker(dt) {
+    const F = BREAK.flicker, C = this.props?.signFaces?.geometry.attributes.color;
+    if (!C) return;
+    this.flkT = (this.flkT ?? 2) - dt;
+    if (!this.flk && this.flkT <= 0) {
+      this.flkT = F.every[0] + Math.random() * (F.every[1] - F.every[0]);
+      const signs = this.items.filter((it) => it.kind === 'sign' && !it.gone && it.hp === it.hp0);
+      if (signs.length) this.flk = { it: signs[Math.floor(Math.random() * signs.length)], t: F.time[0] + Math.random() * (F.time[1] - F.time[0]), s: Math.random() * 10 };
+    }
+    if (!this.flk) return;
+    const f = this.flk; f.t -= dt;
+    const k = f.t <= 0 ? 1 : Math.sin(f.t * 47 + f.s) * Math.sin(f.t * 13) > 0.1 ? 0.25 : 1;
+    const [a, b] = f.it.faces;
+    for (let i = a; i < b; i++) for (let c = 0; c < 3; c++) C.setComponent(i, c, this.col0[i * 4 + c] * k);
+    C.needsUpdate = true;
+    if (f.t <= 0) this.flk = null;
+  }
   reset() {
+    this.flk = null;
     for (const f of this.falling) { this.scene.remove(f.piece); for (const c of f.piece.children) c.geometry.dispose(); }
     this.falling = [];
     for (const { mesh, range, data } of this.keep.values()) showRange(mesh.geometry, range, data);

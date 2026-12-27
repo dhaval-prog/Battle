@@ -35,14 +35,19 @@ export const TIMES = {
     warm: { r: 1.0, g: 0.68, b: 0.42 }, cool: { r: 0.8, g: 0.86, b: 1.12 },
     haze: 0xe6c2a2,
     grade: [1.0, 0.93, 0.84],
+    lights: 1, // (the street's lights on: world/street/index.js, lamps, windows)
   },
 };
 export const TIME_NAMES = ['afternoon', 'morning', 'dusk'];
+// How much the town's own lights are on (0 by day, 1 at dusk): the street's signs and lit faces, the lamps' glow,
+// the windows' rooms (read when they're made)
+export const LIGHTS = { k: 0 };
 
 // Pick the time (a name, or 'random') and put it into the look. Returns the time used.
 export function applyTimeOfDay(name = 'afternoon', random = Math.random) {
   const t = name === 'random' ? TIME_NAMES[Math.floor(random() * TIME_NAMES.length)] : TIMES[name] !== undefined ? name : 'afternoon';
   const T = TIMES[t];
+  LIGHTS.k = T?.lights ?? 0;
   if (!T) return t;
   Object.assign(LOOK.sun, T.sun);
   Object.assign(LOOK.sky, T.sky);

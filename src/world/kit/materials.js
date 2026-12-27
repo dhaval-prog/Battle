@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { toonRamp } from '../look.js';
 import { paints, WC } from '../wcBuilding.js';
 import { STRIP_N, STRIPS } from './assemble.js';
+import { LIGHTS } from '../timeOfDay.js';
 
 export const KIT_LOOK = {
   glow: { wall: WC.glow.wall, trim: 0.3, inside: 0.5 }, // the paint's own glow (inside: times the baked light)
@@ -125,13 +126,60 @@ float kH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float kN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(kH(i), kH(i + vec2(1, 0)), f.x), mix(kH(i + vec2(0, 1)), kH(i + vec2(1, 1)), f.x), f.y); }
 float kF(vec2 p) { return kN(p) * 0.55 + kN(p * 2.1) * 0.3 + kN(p * 4.3) * 0.15; }
 `;
-function kitShade(m, { glow, grime = 0, inside = false, washTex, plaster = false }) {
+// The outside walls' finish, building by building (setKitFinishes: world/street/fronts.js FINISHES): 0 the
+// painted cream wash with its small tiles (the town's own), 1 and 2 painted render (faded salmon, pale mint) with
+// its joints and flaking, 3 a bare brick ground floor under ochre render, 4 small blue glazed tiles, 5 green tiles
+// over a grey stone base. Worked out in the wall's shader from where it is: no more materials or draw calls.
+export const KIT_FINISH = { rects: { value: Array.from({ length: 8 }, () => new THREE.Vector4(1e5, 1e5, 1e5, 1e5)) }, kinds: { value: new Array(8).fill(0) } };
+export function setKitFinishes(list) { list.slice(0, 8).forEach(({ x0, z0, x1, z1, kind }, i) => { KIT_FINISH.rects.value[i].set(x0, z0, x1, z1); KIT_FINISH.kinds.value[i] = kind; }); }
+const FINISH_GLSL = `
+#ifdef KIT_FINISH
+if (an.y < 0.6) {
+  float fk = 0.0;
+  for (int i = 0; i < 8; i++) { vec4 r = kFinR[i]; if (vKPos.x > r.x - 0.7 && vKPos.x < r.z + 0.7 && vKPos.z > r.y - 0.7 && vKPos.z < r.w + 0.7) fk = kFinK[i]; }
+  if (fk > 0.5) {
+    vec2 q = vec2(an.x > an.z ? vKPos.z : vKPos.x, vKPos.y);
+    float n1 = kF(q * 0.6 + fk * 17.0), n2 = kN(q * 7.0), y = vKPos.y;
+    vec3 fin;
+    if (fk < 2.5 || (fk > 2.5 && fk < 3.5 && y > 3.3)) {
+      // painted render: faded unevenly, darker under the sills, its joints, flakes showing the grey under it
+      vec3 paint = fk < 1.5 ? vec3(0.72, 0.34, 0.26) : fk < 2.5 ? vec3(0.45, 0.66, 0.55) : vec3(0.78, 0.55, 0.22);
+      fin = paint * (0.82 + 0.3 * n1) * (0.94 + 0.08 * n2);
+      fin = mix(fin, fin * 1.25 + 0.06, smoothstep(0.55, 0.9, n1) * 0.5); // (sun-bleached)
+      float joint = 1.0 - smoothstep(0.0, 0.012, abs(fract(y / 1.2) - 0.5) - 0.488);
+      fin *= 1.0 - joint * 0.12;
+      float flake = smoothstep(0.71, 0.73, kF(q * 1.3 + 61.0 + fk));
+      fin = mix(fin, vec3(0.56, 0.55, 0.52) * (0.9 + 0.2 * n2), flake);
+    } else if (fk < 3.5) {
+      // bare brick: stretcher bond, each brick its own red, dark mortar, soot towards the foot
+      vec2 bq = q / vec2(0.23, 0.075); bq.x += mod(floor(bq.y), 2.0) * 0.5;
+      vec2 bf = fract(bq); float mortar = clamp(step(bf.x, 0.05) + step(bf.y, 0.11), 0.0, 1.0);
+      vec3 brick = mix(vec3(0.42, 0.16, 0.1), vec3(0.58, 0.26, 0.15), kH(floor(bq))) * (0.85 + 0.3 * n2);
+      fin = mix(brick, vec3(0.5, 0.47, 0.42), mortar);
+      fin = mix(fin, vec3(0.62, 0.6, 0.55), (1.0 - smoothstep(3.2, 3.34, y)) * smoothstep(3.1, 3.2, y)); // (a stone band under the render)
+    } else {
+      // glazed tiles 10 cm square (a grey stone base on the green ones), a little uneven, light grout
+      bool base = fk > 4.5 && y < 0.95;
+      vec2 ts = base ? vec2(0.6, 0.3) : vec2(0.1); vec2 tq = q / ts; if (base) tq.x += mod(floor(tq.y), 2.0) * 0.5;
+      vec2 tf = fract(tq); float grout = clamp(step(tf.x, base ? 0.02 : 0.07) + step(tf.y, base ? 0.04 : 0.07), 0.0, 1.0);
+      vec3 tile = base ? vec3(0.42, 0.42, 0.4) * (0.85 + 0.3 * kH(floor(tq))) : (fk < 4.5 ? vec3(0.16, 0.32, 0.6) : vec3(0.18, 0.46, 0.34)) * (0.8 + 0.4 * kH(floor(tq)));
+      fin = mix(tile, vec3(0.78, 0.76, 0.72), grout);
+    }
+    fin *= mix(1.0, vKB.x, kAO);
+    fin = mix(fin, fin * vec3(0.55, 0.5, 0.52), g);
+    diffuseColor.rgb = fin;
+  }
+}
+#endif
+`;
+function kitShade(m, { glow, grime = 0, inside = false, washTex, plaster = false, finish = false }) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.kGlow = { value: glow }; sh.uniforms.kAO = { value: KIT_LOOK.ao }; sh.uniforms.kGrime = { value: grime }; sh.uniforms.kGrimeH = { value: KIT_LOOK.grime.h };
     sh.uniforms.kWash = { value: washTex }; sh.uniforms.kWashK = { value: inside ? KIT_LOOK.wash : 0 };
+    if (finish) { sh.uniforms.kFinR = KIT_FINISH.rects; sh.uniforms.kFinK = KIT_FINISH.kinds; }
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 kbake;\nvarying vec2 vKB;\nvarying vec3 vKPos;\nvarying vec3 vKN;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvKB = kbake;\nvKPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvKN = normalize(mat3(modelMatrix) * objectNormal);');
-    sh.fragmentShader = (plaster ? '#define KIT_PLASTER\n' : '') + sh.fragmentShader.replace('#include <common>', '#include <common>\n' + (plaster ? PLASTER_WEAR : '') + '\nuniform float kGlow; uniform float kAO; uniform float kGrime; uniform float kGrimeH; uniform sampler2D kWash; uniform float kWashK;\nvarying vec2 vKB; varying vec3 vKPos; varying vec3 vKN;')
+    sh.fragmentShader = (plaster ? '#define KIT_PLASTER\n' : '') + (finish ? '#define KIT_FINISH\n' : '') + sh.fragmentShader.replace('#include <common>', '#include <common>\n' + (plaster || finish ? PLASTER_WEAR : '') + (finish ? 'uniform vec4 kFinR[8]; uniform float kFinK[8];' : '') + '\nuniform float kGlow; uniform float kAO; uniform float kGrime; uniform float kGrimeH; uniform sampler2D kWash; uniform float kWashK;\nvarying vec2 vKB; varying vec3 vKPos; varying vec3 vKN;')
       .replace('#include <map_fragment>', `#include <map_fragment>
 {
   vec3 an = abs(vKN); vec2 wuv = an.y > 0.6 ? vKPos.xz * 0.5 : vec2((an.x > an.z ? vKPos.z : vKPos.x) * 0.5, vKPos.y * 0.5);
@@ -140,6 +188,7 @@ function kitShade(m, { glow, grime = 0, inside = false, washTex, plaster = false
   diffuseColor.rgb *= mix(1.0, vKB.x, kAO);
   float g = kGrime * (1.0 - smoothstep(0.0, kGrimeH, vKPos.y)) * (0.6 + 0.8 * w.g) * (1.0 - an.y);
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.5, 0.52), g);
+${FINISH_GLSL}
 #ifdef KIT_PLASTER
   if (an.y < 0.6) {
     vec2 q = vec2(an.x > an.z ? vKPos.z : vKPos.x, vKPos.y);
@@ -177,7 +226,7 @@ function kitShade(m, { glow, grime = 0, inside = false, washTex, plaster = false
 }`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance = diffuseColor.rgb * kGlow * vKB.y;`);
   };
-  m.customProgramCacheKey = () => 'kit' + (inside ? 'i' : 'o') + (grime ? 'g' : '') + (plaster ? 'p' : '');
+  m.customProgramCacheKey = () => 'kit' + (inside ? 'i' : 'o') + (grime ? 'g' : '') + (plaster ? 'p' : '') + (finish ? 'f' : '');
   m.userData.kit = true;
   return m;
 }
@@ -196,7 +245,7 @@ export const FAKE_ROOM = {
 function fakeRoomMaterial() {
   const m = new THREE.MeshBasicMaterial({ color: 0xffffff });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.fDim = { value: FAKE_ROOM.dim }; sh.uniforms.fFall = { value: FAKE_ROOM.fall };
+    sh.uniforms.fDim = { value: FAKE_ROOM.dim * (1 + 0.4 * LIGHTS.k) }; // (brighter against the dusk outside) sh.uniforms.fFall = { value: FAKE_ROOM.fall };
     sh.uniforms.fSky = { value: new THREE.Color(...FAKE_ROOM.sky) }; sh.uniforms.fRefl = { value: new THREE.Vector2(...FAKE_ROOM.refl) };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
 attribute vec3 ktan; attribute vec4 kroomA; attribute vec4 kroomB; attribute vec4 kroomC;
@@ -317,7 +366,7 @@ export function kitMaterials({ lite = false } = {}) {
   };
   const inside = (map, o = {}, plaster = false) => kitShade(toon({ map, color: 0xffffff, ...o }), { glow: KIT_LOOK.glow.inside, inside: true, washTex: wallTex, plaster });
   cache = {
-    wall: kitShade(toon({ map: wallTex, color: 0xf2e2cc }), { glow: KIT_LOOK.glow.wall, grime: KIT_LOOK.grime.k, washTex: wallTex }),
+    wall: kitShade(toon({ map: wallTex, color: 0xf2e2cc }), { glow: KIT_LOOK.glow.wall, grime: KIT_LOOK.grime.k, washTex: wallTex, finish: true }),
     trim: kitShade(toon({ map: trimTex, color: 0xffffff }), { glow: KIT_LOOK.glow.trim, grime: KIT_LOOK.grime.k * 0.6, washTex: wallTex }),
     trimIn: inside(trimTex),
     plaster: inside(T.plaster, {}, true), panel: inside(T.panel), tile: inside(T.tile), wood: inside(T.wood), concrete: inside(T.concrete),
