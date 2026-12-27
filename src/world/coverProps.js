@@ -30,7 +30,7 @@ export const COVER_PROPS = [
 // whole to `high` m tall.
 export const BARRIERS = {
   run: 3.6, // m: about this long a spot (two pieces where one's much shorter), a gap of `gap` m between
-  gap: 0.08,
+  gap: 1.2, // (wide enough to walk through between the pieces)
   models: [
     { file: 'concrete_barrier', len: 1.9, deep: 0.4, y0: -0.46, y1: 0.45, high: 1.15 },
     { file: 'orange_barrier', len: 1.9, deep: 0.34, y0: -0.32, y1: 0.32, high: 1.05 },

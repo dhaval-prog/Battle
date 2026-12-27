@@ -19,7 +19,7 @@ import { Builder, place, seeded } from '../street/build.js';
 import { sandbags, styroBox, crates, chair } from './furniture.js';
 
 export const TERRACE_KIT = {
-  hut: { h: 2.45, wall: 0.15, porch: 0.4, roof: 0.14, over: 0.15, lintel: 0.32 },
+  hut: { h: 2.45, wall: 0.15, porch: 0, roof: 0.14, over: 0.15, lintel: 0.32 },
   exit: 2.6, // m kept clear past the top of the stairs
   gap: 2.6, // m kept clear inside a gap in the parapet (the bridge, the deck)
   cell: 0.25, // the layout's grid (m)
@@ -43,7 +43,7 @@ export function terraceHut(f, { hx, hz, T, sx, top, h }) {
   if (!byWall || sx < 0) walls.push([x1, top, za, x1 + H.wall, ztop, zc]);
   if (!byWall || sx > 0) walls.push([x0 - H.wall, top, za, x0, ztop, zc]);
   walls.push([xa, top, Math.min(zb, zBack), xb, ztop, Math.max(zb, zBack)]); // (across its foot)
-  walls.push([xa, ztop - H.lintel, Math.min(zt, zFront), xb, ztop, Math.max(zt, zFront)]); // (the lintel over the way out)
+  walls.push([xa, ztop - H.lintel, Math.min(zFront - dir * H.wall, zFront), xb, ztop, Math.max(zFront - dir * H.wall, zFront)]); // (the lintel over the way out)
   const ro = H.over, roof = [xa - ro, ztop, za - ro, xb + ro, ztop + H.roof, zc + ro];
   return { box: [xa, top, za, xb, ztop + H.roof, zc], walls, roof, exit: { z: zFront, dir, x0, x1 } };
 }
@@ -109,7 +109,20 @@ export function buildTerrace({ M, b, x: bx, z: bz, top, h, hx, hz, T, hut, gaps 
 
   // ---- the stair hut: rendered block walls, a concrete roof with a lip, a light by the way out ----
   if (hut) {
-    for (const w of hut.walls) { col([0.84, 0.8, 0.72], 0.94 + rnd() * 0.08); B.box(...w); S.box(...w); }
+    const hr = seeded(977); // (its own: the rest of the roof's layout stays as it was)
+    for (const w of hut.walls) {
+      col([0.84, 0.8, 0.72], 0.94 + rnd() * 0.08); B.box(...w); S.box(...w);
+      // (built, not a flat sheet: a darker plinth at its foot, a coping cap on top, render joints and rain streaks
+      // on its long faces: it reads as the building's own wall, solid)
+      const [x0, y0, z0, x1, y1, z1] = w, lx = x1 - x0, lz = z1 - z0, alongX = lx >= lz, hgt = y1 - y0;
+      if (hgt < 1) continue;
+      col([0.6, 0.56, 0.5]); B.box(x0 - 0.025, y0, z0 - 0.025, x1 + 0.025, y0 + 0.22, z1 + 0.025);
+      col([0.74, 0.71, 0.66]); B.box(x0 - 0.04, y1 - 0.08, z0 - 0.04, x1 + 0.04, y1, z1 + 0.04);
+      const L = alongX ? lx : lz, n = Math.max(1, Math.round(L / 1.2));
+      for (let k = 1; k < n; k++) { const u = (alongX ? x0 : z0) + (L * k) / n; col([0.7, 0.66, 0.6]); alongX ? B.box(u - 0.012, y0 + 0.22, z0 - 0.006, u + 0.012, y1 - 0.08, z1 + 0.006) : B.box(x0 - 0.006, y0 + 0.22, u - 0.012, x1 + 0.006, y1 - 0.08, u + 0.012); }
+      col([0.76, 0.72, 0.66]); B.box(x0 - 0.006, y0 + hgt * 0.55, z0 - 0.006, x1 + 0.006, y0 + hgt * 0.55 + 0.03, z1 + 0.006); // (a band course)
+      for (let k = 0; k < n; k++) { const u = (alongX ? x0 : z0) + (L * (k + 0.3 + hr() * 0.4)) / n, wd = 0.12 + hr() * 0.18, top2 = y1 - 0.08, bot = top2 - 0.5 - hr() * 0.9; col([0.72, 0.68, 0.61]); alongX ? B.box(u - wd / 2, bot, z0 - 0.004, u + wd / 2, top2, z1 + 0.004) : B.box(x0 - 0.004, bot, u - wd / 2, x1 + 0.004, top2, u + wd / 2); }
+    }
     const r = hut.roof; col([0.62, 0.6, 0.57]); B.box(...r); S.box(r[0], r[1], r[2], r[3], r[4], r[5]);
     col([0.5, 0.48, 0.46]); B.box(r[0] - 0.02, r[4], r[2] - 0.02, r[3] + 0.02, r[4] + 0.05, r[2] + 0.12); B.box(r[0] - 0.02, r[4], r[5] - 0.12, r[3] + 0.02, r[4] + 0.05, r[5] + 0.02);
     const E = hut.exit, lx = (E.x0 + E.x1) / 2, lz = E.z - E.dir * 0.05;
@@ -160,13 +173,13 @@ export function buildTerrace({ M, b, x: bx, z: bz, top, h, hx, hz, T, hut, gaps 
     reset();
     const tb = new Builder(), ts = new Builder(), tx = cx + TK.w / 2 - TK.r - 0.08, tm = place(tx, Y + TK.stand, cz);
     tb.at(tm); ts.at(tm);
-    tb.colour(0.18, 0.3, 0.52).cyl(0, 0, TK.r, 0, TK.h, 16); tb.colour(0.15, 0.25, 0.44).cyl(0, 0, TK.r * 0.45, TK.h, TK.h + 0.1, 12);
-    for (const y of [0.3, 0.65, 1.0]) tb.colour(0.14, 0.24, 0.42).cyl(0, 0, TK.r + 0.012, y, y + 0.05, 16, { open: true });
+    tb.colour(0.56, 0.8, 0.94).cyl(0, 0, TK.r, 0, TK.h, 16); tb.colour(0.46, 0.7, 0.86).cyl(0, 0, TK.r * 0.45, TK.h, TK.h + 0.1, 12); // (light blue)
+    for (const y of [0.3, 0.65, 1.0]) tb.colour(0.42, 0.65, 0.82).cyl(0, 0, TK.r + 0.012, y, y + 0.05, 16, { open: true });
     tb.colour(0.62, 0.62, 0.6).tube([V(TK.r - 0.05, 0.1, 0), V(TK.r + 0.15, 0.1, 0), V(TK.r + 0.15, -TK.stand + 0.05, 0)], 0.03, 5); // (its feed pipe down)
     ts.cyl(0, 0, TK.r, 0, TK.h + 0.1, 8);
     const seen = seenMesh(tb, `${group.name}_tank`), solid = solidMesh(ts, `${group.name}_tank_solid`);
     group.add(seen, solid); outline.push(seen);
-    units.push({ sub: 'tank', seen, solid, pos: world(tx, Y + TK.stand, cz), foot: [TK.r, TK.r, 0], h: TK.h + 0.1, r: TK.r, color: 0x2e4d84 });
+    units.push({ sub: 'tank', seen, solid, pos: world(tx, Y + TK.stand, cz), foot: [TK.r, TK.r, 0], h: TK.h + 0.1, r: TK.r, color: 0x8fcdee });
     F.colour(0.4, 0.41, 0.4).at(place(cx, Y + 0.004, cz)).box(-TK.w / 2 - 0.1, 0, -TK.d / 2 - 0.1, TK.w / 2 + 0.1, 0.002, TK.d / 2 + 0.1);
     paths.push([start, [cx - TK.w / 2 - 0.5, cz]]);
   }

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { KICK } from './kickables.js';
+import { WALL_UNITS } from './wallUnits.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // BLDG 2 in a watercolour anime street style (seen only: nothing here is solid, so the soldiers' paths, the
@@ -142,12 +144,12 @@ export function paints() {
   return paintCache;
 }
 
-export function buildWatercolourTown({ scene, town }) {
-  return WC_BUILDINGS.map((spec) => buildWatercolour({ scene, town, spec })).filter(Boolean);
+export function buildWatercolourTown({ scene, town, solids = null }) {
+  return WC_BUILDINGS.map((spec) => buildWatercolour({ scene, town, spec, solids })).filter(Boolean);
 }
 export const buildWatercolourBldg2 = ({ scene, town }) => buildWatercolour({ scene, town, spec: WC_BUILDINGS[0] });
 
-export function buildWatercolour({ scene, town, spec }) {
+export function buildWatercolour({ scene, town, spec, solids = null }) {
   const house = spec.house ? town?.houses?.find((h) => h.name === spec.house) : null;
   const bldg = spec.house ? house?.group : town?.root?.getObjectByName(spec.name);
   if (!bldg) return null;
@@ -249,7 +251,11 @@ export function buildWatercolour({ scene, town, spec }) {
       }
     }
     const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.scale.y = sy; parent.add(o);
-    if (ink) { const s = new THREE.Mesh(geo, INK); s.position.copy(o.position); s.rotation.copy(o.rotation); s.scale.setScalar(ink === true ? 1.05 : ink); s.scale.y *= sy; parent.add(s); }
+    if (ink && x === 0 && y === 0 && z === 0) { // (a run drawn in world m: its outline swelled along its normals, not scaled about the world's origin)
+      const g = geo.clone(), p = g.attributes.position, n = g.attributes.normal, d = (ink === true ? 0.05 : ink - 1) * 0.4;
+      if (n) for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + n.getX(i) * d, p.getY(i) + n.getY(i) * d, p.getZ(i) + n.getZ(i) * d);
+      parent.add(new THREE.Mesh(g, INK));
+    } else if (ink) { const s = new THREE.Mesh(geo, INK); s.position.copy(o.position); s.rotation.copy(o.rotation); s.scale.setScalar(ink === true ? 1.05 : ink); s.scale.y *= sy; parent.add(s); }
     return o;
   };
 
@@ -322,7 +328,8 @@ export function buildWatercolour({ scene, town, spec }) {
   if (!skip.has('duct')) { const dy = WC.parapet - 0.75, face = wp.z + hz, dzS = face + 0.42, xw = wp.x + spec.ductWest, xe = wp.x + hx - 1.84, L = xe - xw;
     ductRun(L, (xw + xe) / 2, dy, dzS, 0, 0, 0.5, 0.4, direct); ductRun(dy - 0.9, xe, (dy + 0.9) / 2, dzS, 0, Math.PI / 2, 0.5, 0.4, direct);
     put(new THREE.BoxGeometry(0.9, 0.8, 0.7), TM(0xb8c0c8), xe, WC.pad + 0.49, dzS - 0.05, 0, 0, 0, true, direct);
-    ductRun(1.6, xw, dy + 0.65, dzS, 0, Math.PI / 2, 0.5, 0.4, direct); ductRun(1.4, xw, WC.parapet + 0.55, face - 0.62, Math.PI / 2, 0, 0.5, 0.4, direct);
+    ductRun(1.6, xw, dy + 0.65, dzS, 0, Math.PI / 2, 0.5, 0.4, direct); ductRun(0.75, xw, WC.parapet + 0.55, face + 0.12, Math.PI / 2, 0, 0.5, 0.4, direct);
+    put(new THREE.BoxGeometry(0.56, 0.46, 0.06), STEEL, xw, WC.parapet + 0.55, face - 0.27, 0, 0, 0, true, direct); // (it ends in a cap over the parapet, not out over the terrace: the stairs come up there)
     for (let x = xw + 0.5; x < xe; x += 1.5) put(new THREE.BoxGeometry(0.05, 0.05, 0.45), STEEL, x, dy - 0.24, face + 0.22, 0, 0, 0, false, direct); }
   if (!skip.has('sideDuct')) { const P = WC.parapet, rd = new THREE.CatmullRomCurve3([[8.4, P + 0.4, 1.8], [9.2, P + 0.3, 1.8], [9.25, P - 0.6, 1.9], [9.25, 2.2, 2.0], [9.3, 1.6, 2.6], [9.3, 0.6, 2.7]].map((p) => new THREE.Vector3(...p)));
     const geo = new THREE.TubeGeometry(rd, 60, 0.2, 14), uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 6, uv.getY(i));
@@ -385,13 +392,36 @@ export function buildWatercolour({ scene, town, spec }) {
     const drain = new THREE.CatmullRomCurve3([[-W / 2 + 0.06, -H / 2, 0.05], [-W / 2 + 0.02, -H / 2 - 0.2, 0.12], [-W / 2 + 0.08, -H / 2 - 0.45, 0.06]].map((p) => new THREE.Vector3(...p)));
     put(new THREE.TubeGeometry(drain, 20, 0.012, 6), HOSE, 0, 0, 0, 0, 0, 0, false, u);
     put(new THREE.PlaneGeometry(0.18, 1.1), STREAK, -0.2, -H / 2 - 0.55, -D / 2 - 0.005, 0, 0, 0, false, u);
+    u.userData.keep = true; wallUnits.push({ u, W, H, D });
   };
+  const wallUnits = [];
   acUnit(WC.east + 0.35, 1.3, -3.0, Math.PI / 2, 1.0); acUnit(WC.east + 0.35, 4.0, -8.2, Math.PI / 2, 3.6);
   acUnit(2.8, 3.0, WC.south + 0.15, 0, 2.6); acUnit(-6.0, 1.35, WC.south + 0.15, 0, 1.0);
+  // (each solid, and a piece that breaks: world/wallUnits.js, world/townBreak.js; the pipes stay on the wall)
+  if (solids && wallUnits.length) {
+    root.updateMatrixWorld(true);
+    const coll = new THREE.Group(); coll.name = 'wc_wall_units'; const HIDE = new THREE.MeshBasicMaterial({ visible: false }), q = new THREE.Quaternion(), e = new THREE.Euler();
+    for (const { u, W, H, D } of wallUnits) {
+      const hb = new THREE.Mesh(new THREE.BoxGeometry(W + 0.02, H + 0.02, D + 0.02), HIDE); hb.matrixAutoUpdate = false; hb.matrix.copy(u.matrixWorld); coll.add(hb);
+      const p = new THREE.Vector3().setFromMatrixPosition(u.matrixWorld), yaw = e.setFromQuaternion(u.getWorldQuaternion(q), 'YXZ').y;
+      WALL_UNITS.push({ sub: 'wall', seen: u, solid: hb, pos: p.setY(p.y - H / 2), foot: [W / 2, D / 2, yaw], h: H, r: W / 2, yaw, color: 0xf1f1ea });
+    }
+    scene.add(coll); coll.updateMatrixWorld(true); solids.add(coll);
+  }
 
   // (the roof's units, vents and pipes: laid out solid with the terrace, world/structures/terrace.js)
 
   // ---- on the ground: pallets, plastic crates, barrels, rubbish bags ----
+  // (crates, barrels, bags and the A-frame are kickable: world/kickables.js shoves or tips them when walked into; each
+  // gathered into a group of its own, its origin at its foot)
+  const kickItem = (fn, opts = {}) => {
+    const n0 = ground.children.length; fn(); const kids = ground.children.slice(n0); if (!kids.length) return null;
+    root.updateMatrixWorld(true); const box = new THREE.Box3(); for (const k of kids) box.expandByObject(k);
+    const size = box.getSize(new THREE.Vector3()), foot = ground.worldToLocal(new THREE.Vector3((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2));
+    const grp = new THREE.Group(); grp.name = 'wc_kick'; grp.userData.keep = true; grp.position.copy(foot); ground.add(grp);
+    for (const k of kids) { ground.remove(k); k.position.sub(foot); grp.add(k); }
+    return KICK.add(grp, { r: Math.max(size.x, size.z) / 2, h: size.y, ...opts });
+  };
   const WOOD = TM(0xc49a68, 0.3), WOOD2 = TM(0xa77b4e, 0.25);
   const pallet = (x, y, z, ry) => { const p = new THREE.Group(); p.position.set(FX(x), y, FZ(z)); p.rotation.y = ry; ground.add(p);
     for (let i = 0; i < 5; i++) put(new THREE.BoxGeometry(1.2, 0.025, 0.14), i % 2 ? WOOD : WOOD2, 0, 0.13, -0.4 + i * 0.2, 0, 0, 0, 1.04, p);
@@ -400,15 +430,16 @@ export function buildWatercolour({ scene, town, spec }) {
   const crateMats = {};
   const crate = (x, y, z, ry, c) => { crateMats[c] ??= TX(draw(128, 96, (g, w, h) => { g.fillStyle = c; g.fillRect(0, 0, w, h); g.fillStyle = 'rgba(0,0,0,0.35)'; for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) g.fillRect(14 + i * 27, 22 + j * 34, 18, 22); g.strokeStyle = 'rgba(0,0,0,0.5)'; g.lineWidth = 6; g.strokeRect(3, 3, w - 6, h - 6); }), 0.3);
     put(new THREE.BoxGeometry(0.55, 0.32, 0.4), crateMats[c], x, y + 0.16, z, 0, ry, 0, true, ground); };
-  crate(-5.4, 0, 5.2, 0.2, '#3f7fc8'); crate(-5.4, 0.32, 5.2, -0.1, '#d9503f'); crate(-4.8, 0, 5.5, 0.6, '#3f7fc8'); crate(7.8, 0, 5.3, -0.3, '#e7b93c'); crate(9.6, 0, 3.6, 0.5, '#d9503f');
+  { const low = kickItem(() => crate(-5.4, 0, 5.2, 0.2, '#3f7fc8'), { mass: 0.6 }); kickItem(() => crate(-5.4, 0.32, 5.2, -0.1, '#d9503f'), { mass: 0.5, on: low }); }
+  for (const a of [[-4.8, 0, 5.5, 0.6, '#3f7fc8'], [7.8, 0, 5.3, -0.3, '#e7b93c'], [9.6, 0, 3.6, 0.5, '#d9503f']]) kickItem(() => crate(...a), { mass: 0.6 });
   const barrelMats = {};
   const barrel = (x, z, c) => { barrelMats[c] ??= TX(draw(256, 128, (g, w, h) => { g.fillStyle = c; g.fillRect(0, 0, w, h); g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(0, 30, w, 6); g.fillRect(0, 92, w, 6); g.fillStyle = 'rgba(140,70,30,0.35)'; for (let i = 0; i < 10; i++) g.fillRect(rnd() * w, 0, 3 + rnd() * 6, 20 + rnd() * 80); g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(40, 0, 10, h); }), 0.28);
     put(new THREE.CylinderGeometry(0.29, 0.29, 0.88, 18), barrelMats[c], x, 0.44, z, 0, rnd() * 6, 0, true, ground); };
-  barrel(9.6, 1.0, '#2f6fb3'); barrel(10.25, 1.35, '#c4612f'); barrel(9.7, 0.3, '#2f6fb3'); barrel(7.4, 6.0, '#5c8a44');
+  for (const a of [[9.6, 1.0, '#2f6fb3'], [10.25, 1.35, '#c4612f'], [9.7, 0.3, '#2f6fb3'], [7.4, 6.0, '#5c8a44']]) kickItem(() => barrel(...a), { mode: 'tip', mass: 0.8 });
   const BAG = new THREE.MeshToonMaterial({ color: 0x272b36, emissive: 0x3a4152, emissiveIntensity: 0.25 }), BAG2 = TM(0x3b4a6b, 0.2);
   for (const [x, z, s, m] of [[0.9, 5.15, 0.34, BAG], [1.4, 5.25, 0.3, BAG2], [1.15, 5.6, 0.28, BAG], [1.8, 5.05, 0.26, BAG], [0.6, 5.55, 0.24, BAG2]]) {
-    const geo = new THREE.SphereGeometry(s, 12, 9); geo.scale(1, 0.8, 0.95);
-    put(geo, m, x, s * 0.72, z, 0, rnd() * 6, 0, true, ground); put(new THREE.ConeGeometry(s * 0.25, s * 0.45, 7), m, x, s * 1.4, z, 0, 0, 0, false, ground);
+    kickItem(() => { const geo = new THREE.SphereGeometry(s, 12, 9); geo.scale(1, 0.8, 0.95);
+      put(geo, m, x, s * 0.72, z, 0, rnd() * 6, 0, true, ground); put(new THREE.ConeGeometry(s * 0.25, s * 0.45, 7), m, x, s * 1.4, z, 0, 0, 0, false, ground); }, { mass: 0.35 });
   }
 
   // ---- signs: Korean shop blades and boards, a kebab board, red lanterns, a kebab A-frame stand ----
@@ -440,11 +471,11 @@ export function buildWatercolour({ scene, town, spec }) {
     x.fillStyle = '#3a3030'; x.font = `bold 48px ${WC.font}`; x.fillText('치킨 · 양고기', w / 2, 460); x.fillStyle = '#c8352c'; x.font = `bold 60px ${WC.font}`; x.fillText('6,000원', w / 2, 540);
     x.strokeStyle = '#2b2020'; x.lineWidth = 10; x.strokeRect(5, 5, w - 10, h - 10);
   });
-  { const KF = new THREE.MeshBasicMaterial({ map: kebabFace }), AF = TM(0xc8352c, 0.25), stand = new THREE.Group();
+  kickItem(() => { const KF = new THREE.MeshBasicMaterial({ map: kebabFace }), AF = TM(0xc8352c, 0.25), stand = new THREE.Group();
     stand.position.set(FX(10.2), 0, FZ(-1.6)); stand.rotation.y = Math.PI / 2 - 0.35; ground.add(stand);
     for (const sg of [-1, 1]) { const p = new THREE.Group(); p.rotation.x = sg * 0.2; stand.add(p);
       put(new THREE.BoxGeometry(0.62, 0.95, 0.03), AF, 0, 0.55, sg * 0.11, 0, 0, 0, 1.04, p);
-      put(new THREE.PlaneGeometry(0.56, 0.84), KF, 0, 0.56, sg * 0.128, 0, sg > 0 ? 0 : Math.PI, 0, false, p); } }
+      put(new THREE.PlaneGeometry(0.56, 0.84), KF, 0, 0.56, sg * 0.128, 0, sg > 0 ? 0 : Math.PI, 0, false, p); } }, { mode: 'tip', mass: 0.4 });
 
   // ---- graffiti tags and handwritten markings ----
   const decal = (w, h, fn) => new THREE.MeshBasicMaterial({ map: draw(w, h, fn), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -484,10 +515,14 @@ export function buildWatercolour({ scene, town, spec }) {
     for (const [u, w] of [[-4.0, 1.5], [0.5, 1.8], [4.2, 1.4]]) put(new THREE.PlaneGeometry(w, w * 2), IVY, wp.x + hx + 0.07, top - w, wp.z + u, 0, Math.PI / 2, 0, false, direct);
   }
 
-  // ---- nothing in its keepOut boxes ----
-  if (spec.keepOut.length) {
+  // ---- nothing in its keepOut boxes, nor in the stairwell up to the roof or on the landing at its top ----
+  const stairBoxes = (town.stairs ?? []).filter((s) => Math.abs(s.x - wp.x) < hx && Math.abs((s.z0 + s.z1) / 2 - wp.z) < hz && s.y1 > roofY - 0.6).map((s) => {
+    const zl = Math.min(s.z0, s.z1) - 0.9, zh = Math.max(s.z0, s.z1) + 0.9, T = 0.3;
+    return new THREE.Box3(new THREE.Vector3(Math.max(s.x - 1.3, wp.x - hx + T), s.y0 + 0.5, Math.max(zl, wp.z - hz + T)), new THREE.Vector3(Math.min(s.x + 1.3, wp.x + hx - T), s.y1 + 3, Math.min(zh, wp.z + hz - T)));
+  });
+  if (spec.keepOut.length || stairBoxes.length) {
     root.updateMatrixWorld(true);
-    const ko = spec.keepOut.map(([x0, y0, z0, x1, y1, z1]) => new THREE.Box3(new THREE.Vector3(wp.x + x0, y0, wp.z + z0), new THREE.Vector3(wp.x + x1, y1, wp.z + z1)));
+    const ko = [...spec.keepOut.map(([x0, y0, z0, x1, y1, z1]) => new THREE.Box3(new THREE.Vector3(wp.x + x0, y0, wp.z + z0), new THREE.Vector3(wp.x + x1, y1, wp.z + z1))), ...stairBoxes];
     const gone = []; root.traverse((o) => { if (o.isMesh && ko.some((k) => k.intersectsBox(box.setFromObject(o)))) gone.push(o); });
     gone.forEach((o) => o.removeFromParent());
   }
@@ -501,8 +536,9 @@ export function buildWatercolour({ scene, town, spec }) {
 export function mergeByMaterial(root) {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), groups = new Map(), old = [];
+  const kept = (o) => { for (let q = o; q && q !== root; q = q.parent) if (q.userData.keep) return true; return false; }; // (pieces that move or break: their own)
   root.traverse((o) => {
-    if (!o.isMesh || Array.isArray(o.material)) return;
+    if (!o.isMesh || Array.isArray(o.material) || kept(o)) return;
     const g = o.geometry.index ? o.geometry.clone() : o.geometry.clone();
     g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
     for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
@@ -512,6 +548,6 @@ export function mergeByMaterial(root) {
   for (const o of old) { o.removeFromParent(); o.geometry.dispose(); }
   for (const [m, gs] of groups) { const g = mergeGeometries(gs, false); gs.forEach((x) => x.dispose()); if (!g) continue; const mesh = new THREE.Mesh(g, m); mesh.name = 'bldg2_wc_' + (m.name || m.type); root.add(mesh); }
   // (the empty groups left behind)
-  const empty = []; root.traverse((o) => { if (o !== root && !o.isMesh && o.children.length === 0) empty.push(o); });
+  const empty = []; root.traverse((o) => { if (o !== root && !o.isMesh && o.children.length === 0 && !kept(o)) empty.push(o); });
   empty.forEach((o) => o.removeFromParent());
 }
