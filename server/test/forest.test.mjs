@@ -4,7 +4,7 @@ import { Room } from '../src/room.js';
 import { Forest } from '../src/forest.js';
 import { MapCollision } from '../src/map.js';
 import { packMap } from '../../src/net/mapdata.js';
-import { GUN, POSTURE } from '../../src/net/protocol.js';
+import { GUN, POSTURE, TOAST_FLY, toastAt, toastDamage } from '../../src/net/protocol.js';
 import { FOREST_RULES, forestBlast, shotDamage } from '../../src/world/forestRules.js';
 
 // A made-up map: one tree's trunk, a square post 0.8 m wide and 4 m high at (0, -10). Its 8 triangles are all the
@@ -158,4 +158,30 @@ test('a grenade against a house wall blows a hole through it, there to walk and 
   r.match = null; r._start(a, { all: [], reply: [] });
   assert.ok(!through());
   assert.equal(r.forest.items[0].tris.length, 12);
+});
+
+test('forest: a Toastanator slice that lands on a tree hurts it once, when it gets there, where its path meets it', () => {
+  const { r } = world(), { player: a } = r.join('A');
+  put(r, a.id, 0, 0);
+  const from = [0, 1.5, 0], dir = [0, 0, -1];
+  r.receive(a.id, { t: 'shot', from, dir, g: 'toaster', wall: 45, hit: null, head: false, n: 1 });
+  const T = 9.6 / TOAST_FLY.speed, at = toastAt(from, dir, T);
+  at[2] = -9.6;
+  // Long after it would have got there: nothing, and the slice is spent.
+  r.tick((T + TOAST_FLY.late + 0.3) * 1000);
+  let out = r.receive(a.id, { t: 'toastWall', n: 1, tree: 0, at });
+  assert.equal(trees(out).length, 0);
+  r.tick(75);
+  r.receive(a.id, { t: 'shot', from, dir, g: 'toaster', wall: 45, hit: null, head: false, n: 2 });
+  r.tick(T * 1000);
+  // Somewhere off its path: nothing.
+  assert.equal(trees(r.receive(a.id, { t: 'toastWall', n: 2, tree: 0, at: [3, 1.4, -9.6] })).length, 0);
+  r.tick(75);
+  r.receive(a.id, { t: 'shot', from, dir, g: 'toaster', wall: 45, hit: null, head: false, n: 3 });
+  r.tick(T * 1000);
+  out = r.receive(a.id, { t: 'toastWall', n: 3, tree: 0, at });
+  const want = FOREST_RULES.hp.tree - shotDamage({ kind: 'tree' }, toastDamage(0));
+  assert.equal(trees(out)[0].d[0][1], Math.round(want * 10) / 10);
+  // The same slice again: nothing.
+  assert.equal(trees(r.receive(a.id, { t: 'toastWall', n: 3, tree: 0, at })).length, 0);
 });

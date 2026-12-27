@@ -129,6 +129,8 @@ export class Enemy {
     this.c.skyPose = 0;
     this.c.root.visible = true;
     this.c.hideRifle(false);
+    this.useGun(this.o.pickGun?.(this) ?? 'tommy'); // (some carry the Toastanator: main.js BOT_TOAST)
+    this.holdFire = 0;
     if (this.ctl.dead) this.ctl.revive();
     this.ctl.cancel?.();
     this.ctl.move = null;
@@ -195,16 +197,26 @@ export class Enemy {
     const L = this.o.lootBoxes?.();
     if (!L) return this.armed;
     if (!b.opened) L.openBox(b);
-    if (!this.armed && (L.take(b, 'tommy') || L.take(b, 'pistol'))) this._arm();
+    if (!this.armed && L.take(b, 'toaster')) { this.useGun('toaster'); this._arm(); }
+    if (!this.armed && (L.take(b, 'tommy') || L.take(b, 'pistol'))) { this.useGun('tommy'); this._arm(); }
     if (this.bag.grenades < 2 && L.take(b, 'grenades')) this.bag.grenades += 2;
     if (this.bag.bandages < 2 && L.take(b, 'bandages')) this.bag.bandages += 2;
     return this.armed;
   }
   _arm() { this.armed = true; this.c.hideRifle(false); this.ammo.mag = MAG; }
+  // The gun in its hands: 'tommy' (the body's own model) or 'toaster' (the Toastanator: its slices fly, main.js
+  // enemyToast; it jams like yours and holds its fire for that long: holdFire s).
+  useGun(kind) {
+    const c = this.c;
+    this.gun = kind === 'toaster' && this.o.canToast?.() !== false && c.gunObj('toaster') ? 'toaster' : 'tommy';
+    if ((c.rifle?.userData.gun ?? 'tommy') === this.gun || !c.gunObj(this.gun)) return;
+    const hid = c.rifleGone;
+    if ((hid || c.setRifleCarried(false)) && c.setGunKind('hand', this.gun) && !hid) c.setRifleCarried(true);
+  }
 
   _landed() {
     // The nearest loot box with a gun in it, if there's one not far off...
-    const box = this._nearBox(BAG.box, (s) => s.tommy + s.pistol > 0);
+    const box = this._nearBox(BAG.box, (s) => s.tommy + s.pistol + (s.toaster ?? 0) > 0);
     if (box) { this.loot = { box, x: box.pos.x, z: box.pos.z, model: null }; return; }
     this._gunNear();
   }
@@ -330,6 +342,7 @@ export class Enemy {
         this.o.onMeleeStart?.(this);
       }
     }
+    if (this.holdFire > 0) { this.holdFire -= dt; inp.fire = false; } // (its toaster jammed)
     ctl.coarse = this.lod >= 2; // (far from the camera: the cheaper push out of the walls, world/solids.js)
     ctl.update(dt, this.yaw);
     if (ctl.shotFired) {

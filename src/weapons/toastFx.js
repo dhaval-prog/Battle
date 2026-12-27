@@ -12,9 +12,10 @@
 import * as THREE from 'three';
 import { play } from '../fx/audio.js';
 import { TILE } from '../fx/pop.js';
-import { TOAST, TOAST_FLY, toastAt } from '../net/protocol.js';
+import { GUN, TOAST, TOAST_FLY, toastAt } from '../net/protocol.js';
 import { TOAST_SHAPE } from './toastShape.js';
 import { ToasterRig } from './toasterRig.js';
+import { SLAP } from './gunAnim.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 // size: a slice's width (m); thick: its thickness (m); spin: its flips a second, by stage; wobble: rad, by stage;
@@ -67,10 +68,11 @@ function sliceGeo(stage) {
 export class ToastFx {
   // pops, smoke: gunFx's cartoon pops and soft smoke (fx/pop.js); gun: gunFx (its floorAt and surfaceAt).
   // Set by main.js: world(from, dir, len) -> { t, ground } where a slice's step meets a wall or the ground (t
-  // Infinity: nothing); bodies(from, dir, len, slice) -> { who, t, head, limb, at } the first body it meets.
+  // Infinity: nothing); bodies(from, dir, len, slice) -> { who, t, head, limb, at } the first body it meets;
+  // landed(slice, at, dir, w): a slice met that wall (w: what world() said), before it bounces off it.
   constructor(scene, pops, smoke, gun) {
     this.scene = scene; this.pops = pops; this.smoke = smoke; this.gun = gun;
-    this.world = null; this.bodies = null;
+    this.world = null; this.bodies = null; this.landed = null;
     const L = new THREE.TextureLoader();
     this.geos = STAGES.map((_, i) => sliceGeo(i));
     this.mats = STAGES.map((s, i) => {
@@ -102,12 +104,12 @@ export class ToastFx {
   // A shot: a slice of the stage's toast along unit dir from `from` (its path: TOAST_FLY, as the server reckons it),
   // drawn from `vis` (the muzzle) easing onto that path. own: the player's (they decide its hits: onBody(slice, hit),
   // called once when it reaches someone). shooter: whose (its body is never hit). rifle: the gun (its slot flashes).
-  fire({ from, dir, stage = 0, vis = null, range = 55, own = false, onBody = null, shooter = null, rifle = null, aiming = false }) {
+  fire({ from, dir, stage = 0, vis = null, range = GUN.toaster.range, own = false, onBody = null, shooter = null, rifle = null, aiming = false, n = null }) {
     if (this.slices.length >= TOAST_FX.max) { const o = this.slices.find((s) => s.mode !== 'fly') ?? this.slices[0]; this._drop(o); this.slices.splice(this.slices.indexOf(o), 1); }
     const m = this._mesh(stage), f = dir.clone().normalize();
     const top = rifle?.getObjectByName?.('topSlot'), muzzle = vis;
     if (top) vis = top.getWorldPosition(new THREE.Vector3()); // (it pops up out of the top slot, then flies)
-    const s = { mesh: m, stage, from: [from.x, from.y, from.z], dir: [f.x, f.y, f.z], f, range, t: 0, own, onBody, shooter, mode: 'fly',
+    const s = { mesh: m, stage, from: [from.x, from.y, from.z], dir: [f.x, f.y, f.z], f, range, t: 0, own, onBody, shooter, n, mode: 'fly',
       off: vis ? vis.clone().sub(from) : new THREE.Vector3(), pop: !!top, prev: from.clone(), pos: from.clone(),
       flip: rand(-0.6, 0.6), spin: TOAST_FX.spin[stage] * rand(0.85, 1.15) * (Math.random() < 0.85 ? 1 : -1), wob: rand(0, 6.28), trail: 0 };
     // (its face to the shooter, the picture's top up: then it flips end over end about its sideways axis)
@@ -166,7 +168,7 @@ export class ToastFx {
   // It reached someone (root: their model, for the mark and a stuck slice).
   _onBody(s, h, camera) {
     const at = h.at.clone(), back = s.f.clone().negate(), root = h.who?.c?.root ?? h.who?.root ?? null;
-    if (s.own && s.onBody) s.onBody(s, h);
+    if (s.onBody) s.onBody(s, h); // (yours, or a CPU soldier's: what it does to them; another player's: the server says)
     const n = h.head ? 22 : 12 + s.stage * 2; // crumbs bursting off them (a head: a bigger burst)
     for (let i = 0; i < n; i++) {
       const v = back.clone().multiplyScalar(rand(0.4, 2.2)).add(new THREE.Vector3(rand(-1.7, 1.7), rand(0.3, 2.6), rand(-1.7, 1.7)));
@@ -233,7 +235,7 @@ export class ToastFx {
           const w = this.world ? this.world(s.prev, step, len) : { t: Infinity };
           const b = this.bodies ? this.bodies(s.prev, step, Math.min(len, w.t), s) : null;
           if (b) { b.at = s.prev.clone().addScaledVector(step, b.t); this._onBody(s, b, camera); continue; }
-          if (w.t <= len) { this._onWorld(s, s.prev.clone().addScaledVector(step, w.t), !!w.ground, camera); continue; }
+          if (w.t <= len) { const at = s.prev.clone().addScaledVector(step, w.t); this.landed?.(s, at, step, w); this._onWorld(s, at, !!w.ground, camera); continue; }
         }
         if (s.t > TOAST_FLY.life) { this._drop(s); continue; }
         this._trail(s, dt);
@@ -274,11 +276,21 @@ export class ToastFx {
       k.mesh.material.opacity = Math.min(1, k.t / 0.8);
       if (k.t <= 0) { k.mesh.removeFromParent(); k.mesh.material.dispose(); this.marks.splice(i, 1); }
     }
-    for (const [rifle, G] of this.held) { // (other players' toasters: their parts, by the heat of their last slices)
+    // Other players' toasters: as their games say (remote(): heat, jam, reload, slap, inspect); with no news for a
+    // moment, by the heat of their last slices.
+    const now = performance.now();
+    for (const [rifle, G] of this.held) {
       if (G.ownHeat || !G.rig) continue;
       if (!rifle.parent) { G.rig.dispose(); this.held.delete(rifle); continue; }
-      G.h = Math.max(0, (G.h ?? 0) - dt * 0.3);
-      G.rig.update(dt, { h: G.h });
+      const st = G.net && now - G.net.at < 600 ? G.net.st : null;
+      if (!st) { G.h = Math.max(0, (G.h ?? 0) - dt * 0.3); G.rig.update(dt, { h: G.h }); continue; }
+      G.h = st.jam ? 1 : st.h;
+      // (a slap: its rattle and puff as the palm lands; once each)
+      if (st.slap >= 0) { if (st.slap < (G.slapWas ?? 1)) G.slapDue = true; if (G.slapDue && st.slap >= SLAP.hit / SLAP.dur) { G.slapDue = false; G.rig.slapped(); this.slapFx(rifle); } }
+      G.slapWas = st.slap >= 0 ? st.slap : 1;
+      if (!this.flashing.has(G)) this._glow(G, G.h, st.jam);
+      G.rig.update(dt, { h: G.h, jammed: st.jam, reload: st.reload >= 0 ? { p: st.reload, tactical: st.tactical } : null, inspect: st.inspect, hand: G.net.hand });
+      this._heatFx(G, rifle, G.h, st.jam, dt);
     }
     for (const G of this.flashing) { G.flash = Math.max(0, G.flash - dt * 9); if (G.flash <= 0) this.flashing.delete(G); if (!G.ownHeat) this._glow(G, 0, false); }
   }
@@ -334,6 +346,13 @@ export class ToastFx {
     const p = top.getWorldPosition(new THREE.Vector3()), q = side.localToWorld(new THREE.Vector3(0.1, 0.2, 0.1));
     this.smoke.puffs(p, { n: 5, size: 0.08, speed: 0.9, up: 1.1, life: 0.9, color: [1, 1, 1], spread: 0.04, alpha: 0.55, grow: 4 });
     for (let i = 0; i < 18; i++) this.pops.spawn({ pos: (i % 2 ? p : q).clone(), vel: new THREE.Vector3(rand(-2.2, 2.2), rand(0.6, 3), rand(-2.2, 2.2)), drag: 1.5, gravity: -7, size: rand(0.02, 0.04), life: rand(0.25, 0.5), tile: TILE.SPARK, color: Math.random() < 0.5 ? [1, 0.85, 0.3] : [1, 0.45, 0.1], pop: 0.1, hold: 0.6 });
+  }
+
+  // Another player's toaster (rifle: on their body): its working state as their game says (net/protocol.js
+  // unpackToast: { h, jam, reload, tactical, slap, inspect }), and their left hand (it carries the new loaf).
+  remote(rifle, st, hand = null) {
+    const G = st && this._held(rifle);
+    if (G) G.net = { st, hand, at: performance.now() };
   }
 
   // The gun in the player's hands, each frame: its glows lit by its heat h (0..1; jammed: overheated), smoke from

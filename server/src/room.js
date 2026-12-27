@@ -18,7 +18,7 @@
 //    a jump, a climb or a fall can (climbs aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { findHole, BLAST } from '../../src/world/blastHole.js';
-import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, TOAST, TOAST_FLY, toastFire, toastSlap, toastDamage, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, TOAST, TOAST_FLY, toastFire, toastSlap, toastAt, cleanToast, toastDamage, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
 import { blastDamage, blastCover } from '../../src/player/vitals.js';
 import { MELEE, isBehind, meleeDamage } from '../../src/player/melee.js';
 import { FOREST_RULES, shotDamage } from '../../src/world/forestRules.js';
@@ -145,6 +145,7 @@ export class Room {
       case 'st': this._state(p, msg, out); break;
       case 'shot': this._shot(p, msg, out); break;
       case 'toastHit': this._toastHit(p, msg, out); break;
+      case 'toastWall': this._toastWall(p, msg, out); break;
       case 'toastSlap': if (p.toast) toastSlap(p.toast, this.now() / 1000, 0.3); break; // (a slap on its side: a jam clears sooner)
       case 'boom': this._boom(p, msg, out); break;
       case 'melee': this._melee(p, msg, out); break;
@@ -210,6 +211,7 @@ export class Room {
     p.ar = typeof m.ar === 'string' && ARMOR.test(m.ar) ? m.ar : null;
     // The scope on the gun in their hands (a loot box's 2x, 4x or 8x; 0 none): shown on it to the others.
     p.o = m.o === 2 || m.o === 4 || m.o === 8 ? m.o : 0;
+    p.ts = p.g === 'toaster' ? cleanToast(m.ts) : null; // (the Toastanator working: others see it)
     if (Number.isFinite(m.rtt)) p.rtt = Math.max(0, Math.min(1000, m.rtt));
     p.history.push({ t: now, pos: p.pos.slice(), k: p.k });
     while (p.history.length && p.history[0].t < now - HISTORY_MS) p.history.shift();
@@ -353,6 +355,29 @@ export class Room {
     this._damage(q, toastDamage(s.stage) * (head ? HEAD_MULT : 1) + (s.stage === 2 ? TOAST.burn : 0), p, { head, from: s.from }, out);
   }
 
+  // A Toastanator slice landed on a tree, a stump, the log, a rock or a piece of the town (its shooter's game says
+  // which: n, tree, and where: at). It counts once per slice, if that point is on the piece, on the slice's path
+  // (dropping as it does) after about as long as it takes to get there, and the map has nothing else in the way.
+  _toastWall(p, m, out) {
+    if (!this.forest || !Number.isInteger(m.tree) || !isVec(m.at)) return;
+    const i = (p.slices ?? []).findIndex((s) => s.n === m.n);
+    if (i < 0) return;
+    const s = p.slices[i];
+    p.slices.splice(i, 1); // (it's done flying)
+    const flown = (this.now() - s.at) / 1000, hd = Math.hypot(s.dir[0], s.dir[2]);
+    if (flown > TOAST_FLY.life || hd < 0.05) return;
+    const along = ((m.at[0] - s.from[0]) * s.dir[0] + (m.at[2] - s.from[2]) * s.dir[2]) / (hd * hd);
+    if (along < 0 || along > s.reach) return;
+    const T = along / TOAST_FLY.speed;
+    if (flown < T - TOAST_FLY.early - 0.1 || flown > T + TOAST_FLY.late) return;
+    const on = toastAt(s.from, s.dir, T);
+    if (Math.hypot(on[0] - m.at[0], on[1] - m.at[1], on[2] - m.at[2]) > 1) return;
+    if (this.map) { const r = this.map.shotRange(s.from, s.dir); if (r.t < along - 1.5 && !this.forest.shotOn(m.tree, r.id, null)) return; }
+    if (!this.forest.shotOn(m.tree, -1, m.at)) return;
+    const it = this.forest.items[m.tree];
+    this._trees(this.forest.damage(m.tree, shotDamage(it, toastDamage(s.stage))), s.from, m.at, false, out, p);
+  }
+
   // A Red Smoke grenade went off: nobody is hurt, everyone else sees the smoke. (At most one every 2 s each.)
   _smoke(p, m, out) {
     if (!isVec(m.at) || !p.alive) return;
@@ -468,7 +493,7 @@ export class Room {
   // Everyone's state, for the snapshot sent to all.
   snapshot() {
     const pl = [];
-    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0, 0]);
+    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0, 0, p.ts ?? null]);
     return { t: 'snap', ts: this.now(), pl };
   }
 }
