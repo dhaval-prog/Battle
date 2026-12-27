@@ -39,7 +39,7 @@ export const WC_BUILDINGS = [
   // wall piece slid clear of the windows and doors as on a house model; the corner block's roof its own height)
   { name: 'town_bldg_1', kit: true, clear: true, hx: 7.5, hz: 6, ductWest: -6.2, ivy: 'curtains', skip: ['duct'], keepOut: [] },
   { name: 'town_garage', kit: true, clear: true, hx: 7.5, hz: 5.5, ductWest: -6.2, ivy: 'curtains', skip: ['duct'], keepOut: [] },
-  { name: 'town_corner_block', kit: true, clear: true, hx: 7, hz: 6, ductWest: -6.2, roof: 7.56, wallTop: 3.4, ivy: 'curtains', skip: ['duct', 'ladder', 'wallAC', 'cables', 'sideDuct'], keepOut: [] },
+  { name: 'town_corner_block', kit: true, clear: true, hx: 6, hz: 6, ductWest: -5.2, roof: 7.56, wallTop: 3.4, ivy: 'curtains', skip: ['duct', 'ladder', 'wallAC', 'cables', 'sideDuct'], keepOut: [] },
 ];
 
 let seed = 7;

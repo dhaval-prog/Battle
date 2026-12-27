@@ -51,35 +51,35 @@ const H = TERRACE + 1.0;
 // `brick`: warm red-orange brick walls with stone blocks up the corners (brickMat, quoins). `dress`: planters with bushes, ivy over the parapet, gutters and downpipes (world/greenery.js).
 export const BUILDINGS = [
   { name: 'BLDG 4', x: 222.1, z: 76.1, w: 180, d: 120, h: H, levels: [0], color: 0xa85646, doors: [['s', 3], ['e', 0]], stairs: 'w', bridgeDoor: ['s', -6.5], kit: true },
-  { name: 'Corner block', x: 474.1, z: 75, w: 140, d: 120, h: 8.5, levels: [0, 4.25], color: 0xe2c880, doors: [['n', -2.5], ['w', 2]], stairs: 'e', kit: true }, // (was the gas station, then a house model: a café below, flats above)
+  { name: 'Corner block', x: 459.1, z: 75, w: 120, d: 120, h: 8.5, levels: [0, 4.25], color: 0xe2c880, doors: [['n', -2.1], ['w', 2]], stairs: 'e', kit: true }, // (12 m wide, 1.5 m west of where it stood: a 4.6 m lane to the garage, not 2.1) (was the gas station, then a house model: a café below, flats above)
   { name: 'Garage', x: 640.1, z: 75, w: 150, d: 110, h: H, levels: [0], color: 0x767e8c, doors: [['w', 2]], bay: ['s', 0, 6.5, 3.6], stairs: 'e', kit: true },
-  { name: 'Middle-left wing', x: 60, z: 264.6, w: 90, d: 130, h: H, levels: [0], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2], kit: true },
-  { name: 'BLDG 2', x: 342.9, z: 245.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w', dress: true, brick: true, kit: true },
-  { name: 'BLDG 3', x: 560, z: 241.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, doors: [['w', 1.5], ['s', 2]], stairs: 'e', kit: true },
-  { name: 'BLDG 1', x: 256.4, z: 487.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, doors: [['n', -2], ['w', 1]], stairs: 'e', kit: true },
+  { name: 'Middle-left wing', x: 60, z: 294.6, w: 90, d: 130, h: H, levels: [0], color: 0xba8a6c, doors: [['e', -3], ['s', 1]], stairs: 'w', bridgeDoor: ['n', 2.5], deckDoor: ['e', 3.2], kit: true },
+  { name: 'BLDG 2', x: 342.9, z: 275.7, w: 160, d: 140, h: H, levels: [0], color: 0xc47658, doors: [['n', 2], ['s', -2]], stairs: 'w', dress: true, brick: true, kit: true },
+  { name: 'BLDG 3', x: 575, z: 271.7, w: 150, d: 100, h: H, levels: [0], color: 0x96a492, doors: [['w', 1.5], ['s', 2]], stairs: 'e', kit: true },
+  { name: 'BLDG 1', x: 256.4, z: 547.3, w: 150, d: 120, h: H, levels: [0], color: 0xa66250, doors: [['n', -2], ['w', 1]], stairs: 'e', kit: true },
 ];
 // The courtyard (low walls, 3 m, open in the middle of each side), the propane tank (Ø 3.5 m, 11.5 m tall).
-export const COURTYARD = { x: 590.9, z: 393.4, w: 140, d: 110, h: 3, t: 0.5, arm: [4.5, 3.5] };
+export const COURTYARD = { x: 605.9, z: 453.4, w: 140, d: 110, h: 3, t: 0.5, arm: [4.5, 3.5] };
 export const TANK = { x: 758.7, z: 84.7, r: 1.75, h: 11.5 };
 // The bridge: from BLDG 4's south face to the wing's north face (plan mm), 4 m wide, its deck level with their
 // terraces.
-export const BRIDGE = { a: [157.1, 136.1], b: [85, 199.6], w: 4, y: TERRACE };
+export const BRIDGE = { a: [157.1, 136.1], b: [85, 229.6], w: 4, y: TERRACE };
 // (it crosses the faces at a slant: as wide along them as w over the cosine; m)
 const BRIDGE_GAP = BRIDGE.w * Math.hypot(BRIDGE.b[0] - BRIDGE.a[0], BRIDGE.b[1] - BRIDGE.a[1]) / Math.abs(BRIDGE.b[1] - BRIDGE.a[1]) + 0.1;
 // The wing's deck off its east side at the terrace's height (plan mm, x0 z0 x1 z1), a flight down to the north along its east
 // end and one down to the south from its west end.
-export const DECK = { rect: [105, 274.9, 175, 317.3], y: TERRACE, flights: [{ rect: [175, 238, 196, 317.3], down: 'n' }, { rect: [106.4, 317.3, 129.3, 375], down: 's' }] };
+export const DECK = { rect: [105, 304.9, 175, 347.3], y: TERRACE, flights: [{ rect: [175, 268, 196, 347.3], down: 'n' }, { rect: [106.4, 347.3, 129.3, 405], down: 's' }] };
 // The street lamps (plan mm; 6 m posts: their height wasn't given). (The one by the bridge stands well off it.)
-export const LAMPS = [[40, 170], [542.8, 162.6], [499.3, 380.3], [30.8, 546.3], [432.8, 552.1], [133.9, 580.7]];
+export const LAMPS = [[40, 180], [542.8, 175], [480, 420], [30.8, 606.3], [432.8, 612.1], [133.9, 640.7]];
 export const LAMP_H = 6;
 // The shipping containers (plan mm, their length 60 mm a 20-foot one, 122 a 40-foot one, turned `rot` degrees
 // from lying along +x, clockwise seen from above), and their colours. (None under the bridge.)
 export const CONTAINERS = [
-  [348.1, 115.7, 60, 70, 0xb04030], [45, 140, 60, 0, 0x345c96], [701.7, 157.4, 122, 0, 0x8a8f92], [678.5, 206.7, 60, 30, 0xb04030],
-  [235.3, 256.6, 60, 85, 0xd67c30], [460.3, 311.5, 60, 70, 0x427c48], [703.1, 317.3, 60, 90, 0x8a8f92], [252.4, 357.1, 60, -50, 0x345c96],
-  [344.6, 394, 122, 30, 0x345c96], [76.6, 458.1, 60, 90, 0x783440], [422.5, 483.3, 60, -50, 0xd67c30], [501.5, 498.2, 122, 65, 0x8a8f92],
-  [611.5, 515.4, 60, -30, 0xd67c30], [167.1, 607, 60, 0, 0xd67c30], [250.7, 597.9, 60, -40, 0xd67c30], [404.2, 601.3, 122, 22, 0x783440],
-  [283.9, 647.1, 60, 0, 0x345c96], [373.3, 649.4, 60, 0, 0x345c96],
+  [348.1, 115.7, 60, 70, 0xb04030], [45, 150, 60, 0, 0x345c96], [701.7, 157.4, 122, 0, 0x8a8f92], [712, 235, 60, 90, 0xb04030],
+  [235.3, 286.6, 60, 85, 0xd67c30], [455, 455, 60, 90, 0x427c48], [712, 317.3, 60, 90, 0x8a8f92], [252.4, 405, 60, -50, 0x345c96],
+  [355, 405, 122, 30, 0x345c96], [76.6, 488, 60, 90, 0x783440], [422.5, 543.3, 60, -50, 0xd67c30], [501.5, 558, 122, 65, 0x8a8f92],
+  [620, 578, 60, -30, 0xd67c30], [150, 672, 60, 0, 0xd67c30], [240, 680, 60, -40, 0xd67c30], [560, 668, 122, 22, 0x783440],
+  [225, 735, 60, 0, 0x345c96], [660, 700, 60, 0, 0x345c96],
 ];
 // How many of the containers stand open, their doors swung back: an empty steel box to walk into
 // (world/container.js buildOpenContainer; the town picks those with room in front of their doors).
@@ -88,7 +88,7 @@ export const OPEN_CONTAINERS = 6;
 // turned `turn` rad, in one of `colors`.
 export const STACKED = { n: 3, every: 3, shift: 0.45, turn: 0.07, colors: [0xb04030, 0x345c96, 0x8a8f92] };
 // The pad: concrete under the buildings, its south band and its east strip left to the forest (plan mm).
-export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 546], [0, 546]];
+export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 620], [0, 620]];
 // FLIGHT_W: each flight's width (and so the hatch over it, m); LANDING: the floor at its foot and its top, to turn on.
 // STEP_TREAD: each step's depth at most (m; less where the building's too short for it): the flight (and its hatch)
 // as long as that makes it, a gentler climb (0.34 before: a shorter, steeper flight).
@@ -97,14 +97,18 @@ const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 2.2, LA
 // a solid wall: seen through and shot through; the body can't go over it (an invisible grille as tall: SEE_HIDDEN).
 const STAIR_RAIL = { h: 0.9, post: 1.1, postW: 0.06, rail: 0.05, mid: 0.45 };
 
-// Where the forest must not grow: each building, the courtyard, the tank, the bridge and the deck with its
-// stairs, grown by 2 m ([x0, z0, x1, z1] game m; the bridge as a strip [ax, az, bx, bz, half width]).
+// Where the forest must not grow: each building, the courtyard, the tank, the bridge, the deck with its
+// stairs and the containers, grown by 2 m ([x0, z0, x1, z1] game m; the bridge as a strip [ax, az, bx, bz, half width]).
 export function keepOut(m = 2) {
   const r = (x, z, w, d) => { const [cx, cz] = at(x, z); return [cx - mm(w) / 2 - m, cz - mm(d) / 2 - m, cx + mm(w) / 2 + m, cz + mm(d) / 2 + m]; };
   const rect = ([x0, z0, x1, z1]) => { const [a, b] = at(x0, z0), [c, d] = at(x1, z1); return [a - m, b - m, c + m, d + m]; };
   return {
     rects: [...BUILDINGS.map((b) => r(b.x, b.z, b.w, b.d)), r(COURTYARD.x, COURTYARD.z, COURTYARD.w, COURTYARD.d), r(TANK.x, TANK.z, TANK.r * 20, TANK.r * 20),
-      rect(DECK.rect), ...DECK.flights.map((f) => rect(f.rect))],
+      rect(DECK.rect), ...DECK.flights.map((f) => rect(f.rect)),
+      // the containers (those out past the pad's edge stand among the trees: none grows in them), each as the box round it
+      ...CONTAINERS.map(([x, z, len, rot]) => { const [cx, cz] = at(x, z), l = len > 100 ? CONTAINER.l * 2 : CONTAINER.l, a = (rot * Math.PI) / 180;
+        const ex = Math.abs(Math.cos(a)) * l / 2 + Math.abs(Math.sin(a)) * CONTAINER.w / 2, ez = Math.abs(Math.sin(a)) * l / 2 + Math.abs(Math.cos(a)) * CONTAINER.w / 2;
+        return [cx - ex - m, cz - ez - m, cx + ex + m, cz + ez + m]; })],
     strips: [[...at(...BRIDGE.a), ...at(...BRIDGE.b), BRIDGE.w / 2 + m]],
   };
 }

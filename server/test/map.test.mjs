@@ -62,13 +62,13 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   near(M.ground(3, -12, 1), 0.06, 0.05);
   assert.equal(M.shotRange([0, 1.4, -12], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, -12], [0, 1, -13], 'body'), true);
-  // The town's buildings stop shots: from inside BLDG 2 (x 0, z -8), its east wall 8.5 m off.
-  assert.ok(M.shotRange([0, 1.4, -8], [1, 0, 0]).t < 10, 'a building stops a shot');
+  // The town's buildings stop shots: from inside BLDG 2 (x 0, z -3), its east wall 8.8 m off.
+  assert.ok(M.shotRange([0, 1.4, -3], [1, 0, 0]).t < 10, 'a building stops a shot');
   assert.equal(M.nearPath([-3.59, 8.89, 6.9]), false);
   // The low cover on the open floor (src/world/coverProps.js): a road barrier stops a shot at waist height, and
   // one over its top (0.9 to 1.15 m) goes on.
-  near(M.shotRange([38.7, 0.8, -25.46], [0, 0, -1]).t, 3.3, 0.35); // (the barrier by the TV unit's end; from beside the utility pole on the pavement there, src/world/street/props.js)
-  assert.ok(M.shotRange([38.7, 1.5, -25.46], [0, 0, -1]).t > 5, 'over the barrier');
+  near(M.shotRange([39.9, 0.8, -27], [0, 0, -1]).t, 1.76, 0.35); // (the barrier by the TV unit's end; from the pad's edge past the garage's corner, clear of the crates on the pavement there, src/world/street/props.js)
+  assert.ok(M.shotRange([39.9, 1.5, -27], [0, 0, -1]).t > 5, 'over the barrier');
   // No cables on the map now (the TV unit's ascender taken off too): no climb paths anywhere.
   assert.equal(M.nearPath([46.0, 5.3, -23.3]), false);
   assert.equal(M.nearPath([50.9, 13.6, -23.3]), false);
