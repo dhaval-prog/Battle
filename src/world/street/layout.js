@@ -37,6 +37,7 @@ export function streetLayout(town, { extra = [] } = {}) {
     [tx - TANK.r - 0.5, tz - TANK.r - 0.5, tx + TANK.r + 0.5, tz + TANK.r + 0.5],
     rect(DECK.rect), ...DECK.flights.map((f) => rect(f.rect)),
     ...extra.map((b) => [b.min.x, b.min.z, b.max.x, b.max.z]), // (Box3s: e.g. the road barriers)
+    ...(town.structures?.obstacles ?? []), // (the bridge's pier, the water tower and its yard: world/structures/)
   ];
   const inBox = (x, z, b, pad) => x > b[0] - pad && x < b[2] + pad && z > b[1] - pad && z < b[3] + pad;
   const inBuilding = (x, z, pad = 0) => bld.some((b) => x > b.x0 - pad && x < b.x1 + pad && z > b.z0 - pad && z < b.z1 + pad);

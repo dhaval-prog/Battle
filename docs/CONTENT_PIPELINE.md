@@ -121,6 +121,15 @@ The street (`src/world/street/`) and the shipping containers (`src/world/street/
 4. **Collision.** The raised pavements, the poles, the crate stacks over half a metre, the containers (closed: one box; open: walls, roof, floor, pallet) are solid. They are the same on every graphics setting. After a change to any of them, rerun `node tools/export-map.cjs` and deploy the server again.
 5. **Cost.** Each part is one mesh, so the street is about ten draw calls and the containers three, however many there are. `node --test tests/street.test.mjs` checks the layout, the yard and the breakables.
 
+## The structures (made in code)
+
+The bridge, the deck and its flights, the wing's roof terrace, the water tower and the courtyard walls are built in code (`src/world/structures/`), with no model files. To change them:
+
+1. **Where they stand** comes from `town.js` (`BRIDGE`, `DECK`, `TANK`, `COURTYARD`, the wing's `BUILDINGS` entry). Move one there and the structure, its collision and the street's keep-clear zone follow (`town.structures.obstacles`).
+2. **Shape and layout** are the constants at the top of each file: `BRIDGE_KIT`; `DECK_KIT` and `DECK_LAYOUT`; `WING_ROOF`; `TOWER_KIT` and `TOWER_LAYOUT`; `WALL_KIT` and `COURTYARD_LAYOUT`. Furniture (tables, chairs, benches, sandbags, planters, crates, drums) comes from `furniture.js`. Each piece returns its footprint so you can add a solid box for it.
+3. **Look.** Use `structMaterials()` (`mats.js`): `plain` takes vertex colours; `textured` adds the wall atlas (`atlasUv(ATLAS.brick)` and so on); `glow` is for lamps. Mark seen meshes `userData.ghost` and `userData.kit`, and return them in the outline list.
+4. **Collision.** Add it to the structure's own hidden mesh (`M.hidden`). Set `userData.see` for grilles that shots pass through and `userData.metal` for metal hits. Walls must stay as `panels` (`{seen, solid, x, y, z, len, h, thick, yaw, file}`) to break. After any change, rerun `node tools/export-map.cjs` and deploy the server again.
+
 ## Credits
 
 Every outside asset needs its source and licence listed in the README's credits section in the same commit that adds it.
