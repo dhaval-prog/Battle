@@ -88,3 +88,9 @@ test('clips: a pistol in the hands strafes with its own clips; a jump to the sid
   assert.notEqual(locomotionClip({ ...s, pistol: true, dir: 'forward' }).clip, 'strafe_pistol_left');
   assert.deepEqual(locomotionClip({ ...s, grounded: false, sideJump: 'right' }), { clip: 'strafe_jump_right', timeScale: 0 });
 });
+
+test('gait: no sprint once its bar has run out (tired), a run instead', () => {
+  assert.equal(g(null, { amount: 1, tired: true }), 'run');
+  assert.equal(g('sprint', { amount: 0.9, sprint: true, tired: true }), 'run');
+  assert.equal(g('run', { amount: 0.9, sprint: true }), 'sprint');
+});

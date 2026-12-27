@@ -4381,6 +4381,16 @@ function updateDrop(dt) {
 for (const ev of ['touchstart', 'mousedown']) skyBtn.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); buzz(15); skyAct(); }, { passive: false });
 addEventListener('resize', () => { if (ctl?.sky) { document.body.classList.remove('sky'); placeSkyBtn(); document.body.classList.add('sky'); } });
 
+// The sprint's bar (controller.js STAMINA): under the health bar while it isn't full (grey once run out; ui/hudPro.css
+// .sbar), and on a phone also as a ring round the move stick (styles.css). Written only when it changes (style recalcs).
+const stamEls = { last: -1, show: null, out: null };
+function stamHud() {
+  const v = ctl?.dead ? 1 : ctl?.stamina ?? 1, show = v < 0.999, out = !!ctl?.sprintOut;
+  const q = Math.round(v * 200) / 200;
+  if (q !== stamEls.last) { stamEls.last = q; document.body.style.setProperty('--stam', q.toFixed(3)); }
+  if (show !== stamEls.show) { stamEls.show = show; document.body.classList.toggle('stam-show', show); }
+  if (out !== stamEls.out) { stamEls.out = out; document.body.classList.toggle('stam-out', out); }
+}
 function respawn() {
   // Online: ask the server (it says where, with 'spawn'); it waits RESPAWN_MS after a death.
   if (online) { if (ctl?.dead) { online.send({ t: 'respawn' }); setTimeout(() => { if (ctl.dead) online?.send({ t: 'respawn' }); }, 3200); } return; }
@@ -5320,6 +5330,7 @@ function updatePlay(dt) {
     lootBoxes.update(dt, boxPeople);
   }
   nadeAuto();
+  stamHud();
   hud.update(dt, {
     v: vitals,
     healP: ctl.healing ? ctl.healing.t / ctl.healing.dur : null,

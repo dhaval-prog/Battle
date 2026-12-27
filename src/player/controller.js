@@ -288,6 +288,12 @@ export const MOVE_DYN = { accel: { walk: 9, run: 13, sprint: 11, crouch: 9 }, br
 // The dash (input.dash): a burst the way the stick points (straight ahead without it), from wherever the body is
 // going. `push` s held at `speed` (no braking, no steering), then slowing at `brake` (less than a stop's: it runs
 // out) until `dur`; again after `cool`. The body drops and leans into it (Character.dash, bodyDyn.js).
+// The sprint's bar (this.stamina, 0..1): it lasts `drain` s of sprinting from full and fills again in `refill` s
+// from empty when not sprinting. Sprinting is allowed whenever there is some left (a half bar: a 1.5 s sprint), but once
+// emptied it has to come back to `min` first, and the sprint asked for again (Shift let go of and pressed, the stick eased off
+// and pushed again): held on, it stays a run, no flicker of short sprints. Empty, it eases into the run.
+// The CPU soldiers run on the same controller: the same bar.
+export const STAMINA = { drain: 3, refill: 4, min: 0.1 };
 export const DASH = { speed: 9.3, push: 0.16, dur: 0.45, brake: 8, cool: 0.9, steer: 0.5 };
 // Momentum that the legs can't take (STUMBLE): what it costs, by how hard.
 //  - reverse: pushing back against the way it's going this fast (a dash, a sprint): `step` a catch step, `stumble`
@@ -350,6 +356,7 @@ export class PlayerController {
     this.facing = 0; // yaw of the character
     this.state = '';
     this.exert = 0; // 0..1, out of breath after sprinting
+    this.stamina = 1; this.sprintOut = false; this._sprintAgain = false; // the sprint's bar (STAMINA), whether it ran out, and whether it's waiting for the sprint to be asked for again
     this._turning = false;
     this.solids = null; // houses: walls stop the player, floors and stairs carry them (world/solids.js)
     this.move = null; // climbing over a ledge or out of a window, on an ascender: { kind, ... } (scripted)
@@ -1720,7 +1727,7 @@ export class PlayerController {
 
     // Walk / run / sprint (with hysteresis: see locomotion.js).
     let gait = this._gaitNow = pickGait(this._gaitNow ?? null, {
-      amount, aim: inp.aim, walk: inp.walk, sprint: inp.sprint, crouched: this.crouched, prone: this.prone, runToss,
+      amount, aim: inp.aim, walk: inp.walk, sprint: inp.sprint, tired: this.sprintOut || this._sprintAgain, crouched: this.crouched, prone: this.prone, runToss,
       fire: inp.fire, forward: my, busy: !!(this.reloading || this.healing), peek: inp.peek, handsEmpty: !!(this.c.rifleGone || this.c.holstered),
     });
 
@@ -1949,6 +1956,11 @@ export class PlayerController {
     // ---- procedural posture -------------------------------------------------------------
     const t = c.aimTarget;
     const sprinting = moving && gait === 'sprint';
+    // The sprint's bar: down while sprinting, back up otherwise (STAMINA)
+    if (!(inp.sprint || amount > 0.93)) this._sprintAgain = false; // (let go of: the next push sprints again)
+    if (sprinting) { this.stamina = Math.max(0, this.stamina - dt / STAMINA.drain); if (this.stamina <= 0) this.sprintOut = this._sprintAgain = true; }
+    else { this.stamina = Math.min(1, this.stamina + dt / STAMINA.refill); if (this.sprintOut && this.stamina >= STAMINA.min) this.sprintOut = false; }
+    this.exert = Math.max(this.exert, (1 - this.stamina) * 0.85); // (the breathing follows it: out of breath when it's empty)
     this._lastShot = (this._lastShot ?? 9) + dt;
     c.prone = this.prone;
     if (this.prone) {
@@ -2763,6 +2775,7 @@ export class PlayerController {
 
   revive() {
     this.dead = false;
+    this.stamina = 1; this.sprintOut = this._sprintAgain = false; // (the sprint's bar full again)
     this.c.stopRagdoll?.();
     this._deadV = null;
     if (this.c.deadProne) { this.c.deadProne = false; this.c.prone = false; }

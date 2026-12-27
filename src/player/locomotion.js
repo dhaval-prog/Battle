@@ -38,7 +38,7 @@ export function pickGait(prev, s) {
   }
   // Sprint only forwards, not while shooting, reloading, bandaging or peeking; with a gun in the hands or
   // without, at the same pace (the gun carried at the chest).
-  if (gait === 'sprint' && (s.fire || s.forward < 0.3 || s.busy || s.peek)) gait = 'run';
+  if (gait === 'sprint' && (s.fire || s.forward < 0.3 || s.busy || s.peek || s.tired)) gait = 'run'; // (tired: the sprint's bar ran out, controller.js STAMINA)
   return gait;
 }
 
@@ -54,7 +54,7 @@ export function pickDir(prev, ang) {
 
 // The walk, run and sprint clips were made for 1.9, 4.6 and 6.6 m/s (run_empty, running with nothing in the
 // hands, 6); the paces are SPEED in controller.js.
-export const SPEED = { walk: 1.71, run: 4.2, sprint: 7.2, crouch: 1.7 }; // (the sprint's clip played a little quicker to match: no foot slide)
+export const SPEED = { walk: 1.71, run: 4.2, sprint: 6.0, crouch: 1.7 }; // (sprint 7.2 before: slower now, and limited by its bar, controller.js STAMINA) // (the sprint's clip played a little quicker to match: no foot slide)
 // A gun in the hands slows every gait by this share (1: not at all). The clips are played slower to match
 // (clipScale), so the feet don't slide.
 export const PACE = { armed: 1 };
