@@ -341,12 +341,11 @@ export function buildWatercolour({ scene, town, spec }) {
   jbox(WC.east + 0.06, 2.4, 3.0, Math.PI / 2); jbox(WC.east + 0.06, 2.4, 3.45, Math.PI / 2, 0.36, 0.5);
   const wire = (pts, r = 0.012) => !skip.has('cables') && put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), 40, r, 5), CAB, 0, 0, 0);
   { const P = WC.parapet;
-    wire([[3.9, 2.5, 4.65], [3.9, P + 0.2, 4.7], [3.9, P + 0.5, 4.3]], 0.02);
+    wire([[3.9, 2.5, 4.65], [3.9, P - 0.25, 4.7]], 0.02); jbox(3.9, P - 0.3, WC.south + 0.06, 0, 0.16, 0.18); // (up the wall to a box under the coping: nothing over the parapet)
     wire([[4.3, 2.15, 4.65], [3.6, 1.95, 4.72], [2.9, 2.6, 4.75], [2.8, 2.72, 4.72]]);
     wire([[-2.2, 2.3, 4.65], [-2.2, 0.08, 4.65]], 0.025);
     for (let k = 0; k < 3; k++) wire([[-2.0, 2.9, 4.65], [-1.0 + k * 0.1, 3.3 - k * 0.1, 4.8], [0.6, 3.15 + k * 0.05, 4.7], [3.8, 2.5, 4.65]]);
-    wire([[8.85, 2.6, 3.0], [8.95, 3.3, 2.4], [9.05, P + 0.4, 2.2]]);
-    wire([[9.0, P + 0.6, -9.3], [10.5, P + 1.2, -9.9], [14, P + 1.6, -11]]);
+    wire([[8.85, 2.6, 3.0], [8.95, 3.3, 2.4], [8.9, P - 0.3, 2.2]]);
     const cab = new THREE.CatmullRomCurve3(Array.from({ length: 21 }, (_, i) => new THREE.Vector3(8.84, 4.6 - Math.sin((i / 20) * Math.PI) * 0.5, -9.2 + (i / 20) * 13.6)));
     put(new THREE.TubeGeometry(cab, 40, 0.015, 5), CAB, 0, 0, 0); }
 
@@ -390,18 +389,7 @@ export function buildWatercolour({ scene, town, spec }) {
   acUnit(WC.east + 0.35, 1.3, -3.0, Math.PI / 2, 1.0); acUnit(WC.east + 0.35, 4.0, -8.2, Math.PI / 2, 3.6);
   acUnit(2.8, 3.0, WC.south + 0.15, 0, 2.6); acUnit(-6.0, 1.35, WC.south + 0.15, 0, 1.0);
 
-  // ---- the roof: packaged AC units, vent stacks, exhaust mushrooms, pipe runs on blocks ----
-  const R = WC.roof;
-  const fanTop = draw(256, 256, (x) => { x.fillStyle = '#d9dde0'; x.fillRect(0, 0, 256, 256); x.fillStyle = '#353b44'; x.beginPath(); x.arc(128, 128, 100, 0, 7); x.fill(); x.strokeStyle = '#e8ebed'; x.lineWidth = 6; for (let r = 30; r <= 100; r += 18) { x.beginPath(); x.arc(128, 128, r, 0, 7); x.stroke(); } x.strokeStyle = '#2a2f36'; x.lineWidth = 8; x.strokeRect(4, 4, 248, 248); });
-  const RU = new THREE.MeshToonMaterial({ color: 0xd4d9dd, emissive: 0xffffff, emissiveIntensity: 0.25 }), FAN = TX(fanTop, 0.25), PIPE = TM(0x8f969e, 0.25);
-  for (const [x, z] of [[3.8, -6.6], [-2.4, -6.8]]) { put(new THREE.BoxGeometry(1.8, 0.95, 1.1), RU, x, R + 0.48, z, 0, 0, 0, true); put(new THREE.PlaneGeometry(0.85, 0.85), FAN, x + 0.4, R + 0.96, z, -Math.PI / 2); put(new THREE.BoxGeometry(0.06, 0.5, 1.12), LOUV, x - 0.91, R + 0.45, z); }
-  for (const [x, z, hh] of [[0.5, -1.2, 1.6], [6.5, -3.0, 1.2], [-5.5, -2.6, 1.9]]) { put(new THREE.CylinderGeometry(0.12, 0.12, hh, 12), DUCT, x, R + hh / 2, z, 0, 0, 0, true); put(new THREE.ConeGeometry(0.3, 0.22, 14), STEEL, x, R + hh + 0.16, z, 0, 0, 0, true); }
-  for (const [x, z] of [[1.8, 1.8], [-4.0, 1.4]]) { put(new THREE.CylinderGeometry(0.22, 0.26, 0.5, 14), DUCT, x, R + 0.25, z, 0, 0, 0, true); put(new THREE.SphereGeometry(0.34, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), DUCT, x, R + 0.5, z, 0, 0, 0, true); }
-  for (const [pts, r] of [[[[3.8, R + 0.2, -6.0], [3.8, R + 0.2, -2.0], [7.6, R + 0.2, -2.0], [7.6, R + 0.2, 2.5]], 0.07], [[[-2.4, R + 0.25, -6.2], [-2.4, R + 0.25, 0.8], [3.8, R + 0.25, 0.8]], 0.05]]) {
-    const c = new THREE.CurvePath(); for (let i = 0; i < pts.length - 1; i++) c.add(new THREE.LineCurve3(new THREE.Vector3(...pts[i]), new THREE.Vector3(...pts[i + 1])));
-    put(new THREE.TubeGeometry(c, 80, r, 8), PIPE, 0, 0, 0, 0, 0, 0, true);
-    for (let t = 0.05; t < 1; t += 0.12) { const p = c.getPoint(t); put(new THREE.BoxGeometry(0.16, 0.12, 0.16), STEEL, p.x, R + 0.06, p.z); }
-  }
+  // (the roof's units, vents and pipes: laid out solid with the terrace, world/structures/terrace.js)
 
   // ---- on the ground: pallets, plastic crates, barrels, rubbish bags ----
   const WOOD = TM(0xc49a68, 0.3), WOOD2 = TM(0xa77b4e, 0.25);

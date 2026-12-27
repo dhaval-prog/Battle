@@ -13,16 +13,18 @@ export const FOREST_RULES = {
     plank: { full: 1.4, none: 3.4, damage: 360 },
     wall: { full: 1.2, none: 4.5, damage: 360 }, barrier: { full: 1.2, none: 4.5, damage: 360 },
     house: { full: 1.5, none: 6, damage: 360 }, station: { full: 1.5, none: 6, damage: 360 }, tower: { full: 1.5, none: 6, damage: 360 },
+    parapet: { full: 1.3, none: 4.2, damage: 360 }, unit: { full: 1.4, none: 4.5, damage: 360 },
   },
-  town: { wall: 600, barrier: 320, house: 1800, station: 900, tower: 1100 }, // hp
-  shot: { wall: 0.35, barrier: 0.6, house: 0.06, station: 0.25, tower: 0.12 }, // of a bullet's damage
+  // (and the roof terraces' parapet sections, one grenade close by knocks one off; their AC units and water tanks)
+  town: { wall: 600, barrier: 320, house: 1800, station: 900, tower: 1100, parapet: 340, unit: 240 }, // hp
+  shot: { wall: 0.35, barrier: 0.6, house: 0.06, station: 0.25, tower: 0.12, parapet: 0.2, unit: 0.5 }, // of a bullet's damage
   station: { full: 4, none: 12, damage: 900 }, // the fuel stop going up: what it does to the town round it
 };
 // A bullet's damage `dmg` to item `it` (less to the town's walls and buildings).
 export const shotDamage = (it, dmg) => dmg * (FOREST_RULES.shot[it.kind] ?? 1);
 // The town's big pieces have a footprint (foot: [half x, half z, yaw]) and stand h m tall: distance to them is
 // to their box, not their middle.
-const BIG = new Set(['wall', 'barrier', 'house', 'station', 'tower']);
+const BIG = new Set(['wall', 'barrier', 'house', 'station', 'tower', 'parapet', 'unit']);
 
 // A grenade at `at` ({x, y, z}): its damage to item `it` ({ kind, pos: {x, y, z}, r, h }), 0 if out of reach (a
 // plank's pos is its middle).

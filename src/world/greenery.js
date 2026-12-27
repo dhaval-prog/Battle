@@ -306,6 +306,7 @@ export function dressBuilding(kit, M, b, { hx, hz, top, h, T, sx, windows, hidde
   const planter = (x0, z0, x1, z1, y, style, kinds, front) => {
     const R = PLANTER, w = x1 - x0, d = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     kit.box(hidden, x0, y, z0, x1, y + R.h, z1); // (what you bump into and stand on)
+    (kit.planters ??= []).push([x0, z0, x1, z1, y]); // (world/structures/terrace.js keeps clear of them)
     kit.geo(style === 'corten' ? P.corten : P.concrete, frustum(w, d, R.h, R.taper, cx, y, cz), true);
     const lip = style === 'corten' ? P.cortenLip : P.concreteLip, L = R.lip, yl = y + R.h - 0.04;
     kit.box(lip, x0 - L, yl, z0 - L, x1 + L, y + R.h, z0 + 0.05, true); kit.box(lip, x0 - L, yl, z1 - 0.05, x1 + L, y + R.h, z1 + L, true);

@@ -29,6 +29,7 @@ import { buildDeck } from './structures/deck.js';
 import { buildTower } from './structures/tower.js';
 import { buildCourtyard } from './structures/courtyard.js';
 import { buildWingRoof } from './structures/roof.js';
+import { buildTerrace, terraceHut } from './structures/terrace.js';
 import { stoneFlight, stoneCopies, STONE_RISERS, hasStoneStairs } from './stoneStairs.js';
 import { faceHoles } from './kit/faces.js';
 import { KIT_LAYOUTS } from './kit/layouts.js';
@@ -92,6 +93,7 @@ export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 620], [0, 62
 // FLIGHT_W: each flight's width (and so the hatch over it, m); LANDING: the floor at its foot and its top, to turn on.
 // STEP_TREAD: each step's depth at most (m; less where the building's too short for it): the flight (and its hatch)
 // as long as that makes it, a gentler climb (0.34 before: a shorter, steeper flight).
+const PARAPET_SECTION = 3.2; // m: a parapet section that breaks on its own
 const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 2.2, LANDING = 1.8, STEP_TREAD = 0.6;
 // The rail round each stair opening: open (posts at most `post` m apart, a handrail `h` m up and a middle rail), not
 // a solid wall: seen through and shot through; the body can't go over it (an invisible grille as tall: SEE_HIDDEN).
@@ -404,7 +406,7 @@ function building(b) {
   const faces = { n: { len: W, at: (u0, u1, y0, y1) => [u0, y0, -hz, u1, y1, -hz + T] }, s: { len: W, at: (u0, u1, y0, y1) => [u0, y0, hz - T, u1, y1, hz] },
     w: { len: D - 2 * T, at: (u0, u1, y0, y1) => [-hx, y0, u0, -hx + T, y1, u1] }, e: { len: D - 2 * T, at: (u0, u1, y0, y1) => [hx - T, y0, u0, hx, y1, u1] } };
   const mat = b.name === 'Garage' && !L ? wallMat(b.color, true) : wall, winByFace = {}; // (winByFace: each face's windows and doors, for world/greenery.js)
-  const fh = faceHoles(b, W, D, T, top, { bridge: BRIDGE_GAP, deck: 2.0 });
+  const fh = faceHoles(b, W, D, T, top, { bridge: BRIDGE_GAP, deck: 2.0 }), parCols = [];
   if (b.kind !== 'canopy') for (const [f, F] of Object.entries(faces)) {
     const hl = F.len / 2, holes = fh[f].holes;
     winByFace[f] = holes.filter((h) => h[2] < top - 0.02);
@@ -415,7 +417,11 @@ function building(b) {
         w: (u0, u1, y0, ya) => [-hx + T, y0, u0, -hx + T + L, ya, u1], e: (u0, u1, y0, ya) => [hx - T - L, y0, u0, hx - T, ya, u1] }[f];
       holedWall(-ui, ui, 0.15, y1, holes.filter((h) => h[2] < y1), (u0, u1, y0, ya) => kit.box(plasterIn, ...inner(u0, u1, y0, ya), true));
     }
-    holedWall(-hl, hl, 0, b.h, holes, (u0, u1, y0, y1) => kit.box(y0 >= top - 0.01 ? wall : mat, ...F.at(u0, u1, y0, y1)));
+    holedWall(-hl, hl, 0, b.h, holes, (u0, u1, y0, y1) => {
+      // (a kit building's parapet, above the roof: kept apart, cut into sections that break below)
+      if (L && y1 > top + 0.01) { if (y0 < top - 0.01) kit.box(mat, ...F.at(u0, u1, y0, top)); parCols.push({ f, u0, u1, y0: Math.max(y0, top), y1 }); return; }
+      kit.box(y0 >= top - 0.01 ? wall : mat, ...F.at(u0, u1, y0, y1));
+    });
     // Each window and door: its outside face (x or z fixed), its floor (the level it's on).
     for (const h of holes) {
       if (h[2] >= top - 0.02) continue; // (the gaps in the parapet: open to the sky anyway)
@@ -464,18 +470,42 @@ function building(b) {
     levels.forEach((y, i) => loot.push([-sx * (hx - T - 1.2), (i % 2 ? -1 : 1) * (hz - T - 1.2), y + (i === 0 ? 0.15 : 0), 0]));
     loot.push([0, 0, top, 0]);
   }
+  // The parapet's sections (a kit building's): each about PARAPET_SECTION m long, its own hidden box (world/townBreak.js
+  // breaks them one by one: a grenade knocks one off, a gap in the cover), except over the stair hut (world/structures/
+  // terrace.js: its wall stands on the parapet there).
+  const hut = flights.length && b.kind !== 'canopy' ? terraceHut(flights[flights.length - 1], { hx, hz, T, sx, top, h: b.h }) : null;
+  const parapets = [];
+  { const runs = [];
+    for (const c of parCols.sort((a, q) => (a.f < q.f ? -1 : a.f > q.f ? 1 : a.u0 - q.u0))) {
+      const r = runs[runs.length - 1];
+      if (r && r.f === c.f && Math.abs(r.u1 - c.u0) < 1e-3 && Math.abs(r.y0 - c.y0) < 1e-3 && Math.abs(r.y1 - c.y1) < 1e-3) r.u1 = c.u1; else runs.push({ ...c });
+    }
+    for (const r of runs) {
+      const n = Math.max(1, Math.round((r.u1 - r.u0) / PARAPET_SECTION)), w = (r.u1 - r.u0) / n;
+      for (let k = 0; k < n; k++) {
+        const sec = { f: r.f, u0: r.u0 + k * w, u1: r.u0 + (k + 1) * w, y0: r.y0, y1: r.y1 }, bx = faces[r.f].at(sec.u0, sec.u1, sec.y0, sec.y1);
+        if (hut && bx[0] < hut.box[3] + 0.05 && bx[3] > hut.box[0] - 0.05 && bx[2] < hut.box[5] + 0.05 && bx[5] > hut.box[2] - 0.05) { kit.box(wall, ...bx); continue; }
+        sec.box = bx; parapets.push(sec);
+      }
+    }
+  }
   // The kit's rooms: their partitions and props collide (hidden boxes); all it draws is made by main.js from `kitOut`.
-  const kitOut = L ? assembleKit(L, { faces: fh, flights: flights.map((f) => ({ i: f.i, hole: f.hole })), top, h: b.h }) : null;
+  const kitOut = L ? assembleKit(L, { faces: fh, flights: flights.map((f) => ({ i: f.i, hole: f.hole })), top, h: b.h, parapets }) : null;
   if (kitOut) for (const c of kitOut.collide) kit.box(HIDDEN, ...c);
   const group = new THREE.Group();
   group.name = 'town_' + b.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   kit.build(group, group.name);
+  for (const [i, sec] of parapets.entries()) { // (each its own mesh: taken out of the collision when it breaks)
+    const [x0, y0, z0, x1, y1, z1] = sec.box, m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), HIDDEN);
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); m.name = `${group.name}_parapet_${i}`; group.add(m); sec.solid = m;
+  }
   for (const f of stone) { const m = stoneFlight(f); if (m) group.add(m); }
-  return { group, loot, flights, openings, plants, kitOut };
+  return { group, loot, flights, openings, plants, kitOut, parapets, top, hut, fh, planters: (kit.planters ?? []).filter((q) => Math.abs(q[4] - top) < 0.2) };
 }
 
 export function buildTown({ scene, solids }) {
   const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [], greenery = new THREE.Group(), kits = [];
+  const SM = structMaterials(), outline = [], obstacles = [], roofs = { parapets: [], units: [], screens: [], life: [] }; // (roofs: the terraces' pieces that break and move: world/structures/terrace.js)
   greenery.name = 'town_greenery'; // (only seen, not solid: added to the scene by main.js, after the town's toon look)
   root.name = 'town';
   // The pad: a thin slab of concrete (its top 6 cm up: stepped onto).
@@ -494,7 +524,14 @@ export function buildTown({ scene, solids }) {
       h.name = b.house; root.add(h.group); loot.push(...(inside.loot.length ? inside.loot : h.loot)); boxes.push(h.box); houses.push(h);
       continue;
     }
-    const { group, loot: l, flights, openings: op, plants, kitOut } = building(b), [x, z] = at(b.x, b.z);
+    const { group, loot: l, flights, openings: op, plants, kitOut, parapets, top, hut, fh, planters } = building(b), [x, z] = at(b.x, b.z);
+    if (kitOut) { // (its terrace laid out; its parapet's sections and what hangs on them)
+      const W = mm(b.w), D = mm(b.d), gaps = Object.entries(fh).flatMap(([f, F]) => F.holes.filter((q) => q[2] >= top - 0.02).map((q) => ({ f, u0: q[0], u1: q[1] })));
+      const tr = buildTerrace({ M: SM, b, x, z, top, h: b.h, hx: W / 2, hz: D / 2, T: WALL, hut, gaps, parapets, blocked: planters, props: !b.bridgeDoor && !b.deckDoor || b.name === 'BLDG 4' });
+      root.add(tr.group); outline.push(...tr.outline);
+      for (const [i, sec] of parapets.entries()) roofs.parapets.push({ name: b.name, i, sec, x, z, y: 0.06, attached: tr.attached[i], stains: tr.stains[i] });
+      roofs.units.push(...tr.units); roofs.screens.push(...tr.screens.map((q) => ({ ...q, name: b.name }))); roofs.life.push(...tr.life);
+    }
     if (kitOut) kits.push({ name: b.name, x, z, y: 0.06, out: kitOut });
     if (plants) { plants.position.set(x, 0.06, z); greenery.add(plants); }
     for (const o of op) openings.push({ ...o, x, z, y: 0.06 });
@@ -507,7 +544,6 @@ export function buildTown({ scene, solids }) {
   // The code-built structures (world/structures/): the courtyard with its walls from the wall kit and its yard, the
   // water tower and its yard, the bridge, the wing's deck and its flights, and the wing's roof terrace. All seen
   // meshes in their own look (userData.kit: left alone by the toon pass); solid where they say.
-  const SM = structMaterials(), outline = [], obstacles = [];
   {
     const C = COURTYARD, [cx, cz] = at(C.x, C.z), hx = mm(C.w) / 2, hz = mm(C.d) / 2;
     const ct = buildCourtyard({ M: SM, C, cx, cz });
@@ -574,5 +610,5 @@ export function buildTown({ scene, solids }) {
   const yard = buildContainers(scene, solids, specs, { name: 'town_containers', seed: 11 });
   boxes.push(...yard.boxes.slice(0, CONTAINERS.length));
   root.traverse((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
-  return { root, boxes, loot, stairs, houses, panels, openings, greenery, kits, yard, structures: { outline, obstacles }, keepOut: keepOut() };
+  return { root, boxes, loot, stairs, houses, panels, openings, greenery, kits, yard, roofs, structures: { outline, obstacles }, keepOut: keepOut() };
 }
