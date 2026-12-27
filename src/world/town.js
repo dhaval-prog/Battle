@@ -30,6 +30,7 @@ import { buildTower } from './structures/tower.js';
 import { buildCourtyard } from './structures/courtyard.js';
 import { buildWingRoof } from './structures/roof.js';
 import { buildTerrace, terraceHut } from './structures/terrace.js';
+import { streetLamp } from './street/lamp.js';
 import { stoneFlight, stoneCopies, STONE_RISERS, hasStoneStairs } from './stoneStairs.js';
 import { faceHoles } from './kit/faces.js';
 import { KIT_LAYOUTS } from './kit/layouts.js';
@@ -95,9 +96,8 @@ export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 620], [0, 62
 // as long as that makes it, a gentler climb (0.34 before: a shorter, steeper flight).
 const PARAPET_SECTION = 3.2; // m: a parapet section that breaks on its own
 const WALL = 0.3, SLAB = 0.3, PARAPET = 1.0, STEP_RISE = 0.3, FLIGHT_W = 2.2, LANDING = 1.8, STEP_TREAD = 0.6;
-// The rail round each stair opening: open (posts at most `post` m apart, a handrail `h` m up and a middle rail), not
-// a solid wall: seen through and shot through; the body can't go over it (an invisible grille as tall: SEE_HIDDEN).
-const STAIR_RAIL = { h: 0.9, post: 1.1, postW: 0.06, rail: 0.05, mid: 0.45 };
+// TOP_LANDING: the roof's landing past the top of the last flight (out of its stair hut: room to step out and turn)
+const TOP_LANDING = 2.6;
 
 // Where the forest must not grow: each building, the courtyard, the tank, the bridge, the deck with its
 // stairs and the containers, grown by 2 m ([x0, z0, x1, z1] game m; the bridge as a strip [ax, az, bx, bz, half width]).
@@ -315,17 +315,6 @@ class Kit {
   }
 }
 
-// An open rail (STAIR_RAIL) along `axis` ('z': at x = c from a0 to a1; 'x': at z = c), standing on y: posts, a
-// handrail and a middle rail, seen only; an invisible grille as tall for the body (shots and the view go through).
-function stairRail(kit, M, axis, c, a0, a1, y) {
-  const R = STAIR_RAIL, t = 0.05, put = (mat, u0, u1, y0, y1, w, ghost) => (axis === 'z' ? kit.box(mat, c - w, y0, u0, c + w, y1, u1, ghost) : kit.box(mat, u0, y0, c - w, u1, y1, c + w, ghost));
-  put(SEE_HIDDEN, a0, a1, y, y + R.h, t, false);
-  const n = Math.max(1, Math.ceil((a1 - a0) / R.post));
-  for (let i = 0; i <= n; i++) { const u = a0 + (a1 - a0) * i / n; put(M.rail, u - R.postW / 2, u + R.postW / 2, y, y + R.h, R.postW / 2, true); }
-  put(M.rail, a0, a1, y + R.h - R.rail, y + R.h, R.rail / 2 + 0.01, true);
-  put(M.rail, a0, a1, y + R.mid - R.rail / 2, y + R.mid + R.rail / 2, R.rail / 2, true);
-}
-
 // A wall from (u0..u1) along its face, (y0..y1) up, with rectangular holes [u0, u1, v0, v1]: the solid parts as
 // boxes (cut into columns at the holes' edges). put(ua, ub, va, vb) adds one.
 function holedWall(u0, u1, y0, y1, holes, put) {
@@ -367,8 +356,9 @@ function building(b) {
   const ups = b.kind === 'canopy' ? [] : [...levels.slice(1), top]; // (up to each floor, and the terrace)
   let from = 0;
   ups.forEach((to, i) => {
-    const rise = to - from, copies = stoneCopies(rise, STEP_RISE), n = STONE_RISERS * copies, r = rise / n, tread = Math.min(STEP_TREAD, (zB - zA) / n), run = tread * n;
     const [x0, x1] = colX(i % 2), north = i % 2 === 0; // (the first flight goes south, the next north, ...)
+    const room = (zB - zA) - (i === ups.length - 1 ? TOP_LANDING - LANDING : 0); // (the roof's flight stops short: a longer landing at its top)
+    const rise = to - from, copies = stoneCopies(rise, STEP_RISE), n = STONE_RISERS * copies, r = rise / n, tread = Math.min(STEP_TREAD, room / n), run = tread * n;
     const s0 = north ? zA : zB - 0; // where it starts (at the bottom)
     for (let k = 0; k < n; k++) {
       const za = north ? s0 + k * tread : s0 - (k + 1) * tread, zb = za + tread;
@@ -391,14 +381,7 @@ function building(b) {
       holedSlab(kit, M.roof, -hx + T, -hz + T, xr, hz - T, top, 0.4, roofHoles.filter((h) => h[0] < xr));
       holedSlab(kit, wallMat(0x8d9294, true), xr, -hz + T, hx - T, hz - T, top, 0.4, roofHoles.filter((h) => h[0] >= xr));
     } else holedSlab(kit, L ? HIDDEN : M.roof, -hx + T, -hz + T, hx - T, hz - T, top, 0.4, roofHoles);
-    // An open rail round each opening (STAIR_RAIL): along its open long sides and across the end the flight doesn't
-    // come up at (the wall side of the column by the wall has the wall).
-    for (const { hole: [x0, z0, x1, z1], col, arrive, y } of flights) {
-      const wallSide = sx < 0 ? x0 : x1, inner = sx < 0 ? x1 : x0, ze = arrive ? z0 : z1; // (ze: the far end from where it arrives)
-      stairRail(kit, M, 'z', inner, z0, z1, y);
-      if (col === 1) stairRail(kit, M, 'z', wallSide, z0, z1, y);
-      stairRail(kit, M, 'x', ze, x0, x1, y);
-    }
+    // (no rail round the openings: open stairwells, nothing to squeeze past at the top)
   }
   // The walls, floor by floor: windows on every floor (1.4 m square, 1 m off the floor, about every 3.5 m),
   // doors on the ground floor, gaps in the parapet onto the bridge and the deck (level with the terrace). Each face from end to end: the north and
@@ -575,15 +558,14 @@ export function buildTown({ scene, solids }) {
     const rf = buildWingRoof({ M: SM, x: wx, z: wz, y: TERRACE + 0.06, h: wing.h });
     root.add(rf.group); outline.push(...rf.outline);
   }
-  // The street lamps: a post with an arm and a lamp (the post solid, the rest only seen).
+  // The street lamps (world/street/light.js streetLamp: a bolted base, a tapered steel pole, a curved arm and a slim
+  // LED head, its light cone and pool; only seen): the post's box solid, as it was.
   {
     const k = new Kit(), g = new THREE.Group();
     for (const [lx, lz] of LAMPS) {
       const [x, z] = at(lx, lz), h = LAMP_H;
-      k.box(M.rail, x - 0.12, 0, z - 0.12, x + 0.12, h, z + 0.12);
-      k.box(M.rail, x - 0.06, h - 0.15, z - 0.06, x + 1.2, h, z + 0.06, true);
-      k.box(M.rail, x + 0.8, h - 0.35, z - 0.25, x + 1.5, h - 0.15, z + 0.25, true);
-      k.box(M.glow, x + 0.85, h - 0.4, z - 0.2, x + 1.45, h - 0.35, z + 0.2, true);
+      k.box(HIDDEN, x - 0.12, 0, z - 0.12, x + 0.12, h, z + 0.12);
+      g.add(streetLamp(x, 0.06, z, h));
     }
     k.build(g, 'town_lamps'); root.add(g);
   }

@@ -24,6 +24,7 @@ import * as THREE from 'three';
 import { FOREST_RULES } from './forestRules.js';
 import { Pieces } from './forestBreak.js';
 import { hideRange, showRange } from './street/build.js';
+import { WALL_UNITS } from './wallUnits.js';
 
 export const TOWN_BREAK = {
   chunks: 320, dust: 0.9, // pooled chunks; dust scale
@@ -106,6 +107,8 @@ export function townBreakables({ solids, town, cover, kits = [] }) {
     const b = H.box, c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
     items.push({ kind, hp: R[kind], pos: new THREE.Vector3(c.x, b.min.y, c.z), r: Math.min(s.x, s.z) / 2, h: s.y, foot: [s.x / 2, s.z / 2, 0], mesh: H.group, faces: facesOf(H.group), color: COLOR[H.name] ?? COLOR[kind], box: b.clone() });
   }
+  // The AC units on the walls (world/wallUnits.js): last, so every piece before keeps its number (the server's list).
+  for (const U of WALL_UNITS) { const f = facesOf(U.solid); if (f.length) items.push({ kind: 'unit', hp: R.unit * 0.7, pos: U.pos.clone(), r: U.r, h: U.h, foot: U.foot, mesh: U.seen, faces: f, color: U.color, unit: U }); }
   return items;
 }
 
@@ -203,6 +206,7 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
   function fall(mesh, v, w, { crush = false, keep = true } = {}) {
     const D = T.debris;
     if (bodies.filter((b) => !b.rest).length >= (lite ? D.lite : D.max)) { if (!keep) { mesh.parent?.remove(mesh); return; } }
+    if (keep && !mesh.geometry && !moved.some((mv) => mv.mesh === mesh)) moved.push({ mesh, parent: mesh.parent, pos: mesh.position.clone(), quat: mesh.quaternion.clone(), c: null }); // (a group: put back as it was)
     if (keep && mesh.geometry && !mesh.userData.centred) {
       mesh.geometry.computeBoundingBox(); const c = mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
       moved.push({ mesh, parent: mesh.parent, pos: mesh.position.clone(), quat: mesh.quaternion.clone(), c });
@@ -246,14 +250,14 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
     hit(it, amount, from, at, blast) {
       shake(it, amount);
       if (it.kind === 'unit') {
-        if (at) { _c.set(0xfff0b0); for (let i = 0; i < 3; i++) chunks.add(_w.copy(at), _v.set(rand(-1, 1), rand(0.5, 1.5), rand(-1, 1)).multiplyScalar(3), 0.03, _c.clone(), 0.5); } // (sparks)
+        if (at) { _c.set(0xfff0b0); for (let i = 0; i < 3; i++) chunks.add(_w.copy(at), _v.set(rand(-1, 1), rand(0.5, 1.5), rand(-1, 1)).multiplyScalar(3), 0.03, _c.clone(), 0.5); zap(at, 0.18, 0.5); } // (sparks, and a short electric arc off it)
         if (it.hp < it.max * 0.5 && !it.unit.stopped) { it.unit.stopped = true; smokers.push({ it, t: T.unit.smoke * 2, puff: 0 }); }
       } else if (at) throwChunks(it, at, from ? _v.subVectors(from, at).normalize().clone() : null, 3, 2.5, 0.08, 2.5);
       if (blast && from) dust(nearOn(it, from, new THREE.Vector3()), 1, 0.5, 0.6); // (no scarring: their materials are the kit's own)
     },
     break(it, from) {
       shaking.delete(it); if (it.base) it.mesh.position.copy(it.base);
-      if (it.kind === 'unit') return it.unit.sub === 'tank' ? burst(it, from, false) : tip(it, from, false);
+      if (it.kind === 'unit') return it.unit.sub === 'tank' ? burst(it, from, false) : it.unit.sub === 'wall' ? drop(it, from, false) : tip(it, from, false);
       // a parapet section (or a screen on one): bursts; slabs of it tumble off outward; what hung on it falls too
       it.mesh.visible = false;
       const [ox, oz] = it.out, away = from ? new THREE.Vector3().subVectors(it.pos, from).setY(0) : new THREE.Vector3(ox, 0, oz);
@@ -277,7 +281,7 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
     },
     settle(it) {
       shaking.delete(it); if (it.base) it.mesh.position.copy(it.base);
-      if (it.kind === 'unit') return it.unit.sub === 'tank' ? burst(it, null, true) : tip(it, null, true);
+      if (it.kind === 'unit') return it.unit.sub === 'tank' ? burst(it, null, true) : it.unit.sub === 'wall' ? drop(it, null, true) : tip(it, null, true);
       it.mesh.visible = false; if (it.attached) it.attached.visible = false;
       if (it.stains && !it.stainKeep) it.stainKeep = hideRange(it.stains.geo, it.stains.range);
     },
@@ -296,6 +300,7 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
     if (now) { rec.ang = rec.to; rec.done = true; poseTip(rec); return; }
     _c.set(0xfff0b0); for (let i = 0; i < 10; i++) chunks.add(_w.copy(it.pos).setY(it.pos.y + it.h * 0.6), _v.set(rand(-1, 1), rand(0.5, 2), rand(-1, 1)).multiplyScalar(4), 0.035, _c.clone(), 0.7);
     throwChunks(it, it.pos.clone().setY(it.pos.y + it.h / 2), dir, 6, 3, 0.1, 4);
+    zap(it.pos.clone().setY(it.pos.y + it.h * 0.6), 1.6, 1.2); // (shorting out: arcs, a flash, sparks)
     smokers.push({ it, t: T.unit.smoke, puff: 0 });
     sound('rockBreak', it.pos, 0.6);
   }
@@ -304,8 +309,62 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
     r.m.position.copy(r.pos0).sub(r.pivot).applyQuaternion(_q).add(r.pivot);
     r.m.quaternion.copy(r.q0).premultiply(_q);
   }
-  // A water tank bursting: water out of its side for a while, the tank slumping, a puddle spreading.
-  const puddleMat = new THREE.MeshStandardMaterial({ color: 0x26323a, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+  // A wall AC unit broken: it shorts out (arcs and a burst of electric sparks), tears off its brackets and drops off
+  // the wall, tumbling, and lies smoking and fizzing where it lands.
+  function drop(it, from, now) {
+    const U = it.unit, m = it.mesh; U.broken = U.stopped = true;
+    const out = new THREE.Vector3(Math.sin(U.yaw ?? 0), 0, Math.cos(U.yaw ?? 0));
+    if (now) { m.visible = false; return; }
+    const at = it.pos.clone().setY(it.pos.y + it.h / 2);
+    zap(at, 2.2, 1.6);
+    _c.set(0xbfe4ff); for (let i = 0; i < 16; i++) chunks.add(_w.copy(at), _v.set(rand(-1, 1), rand(0.3, 2), rand(-1, 1)).add(out).multiplyScalar(4), 0.03, _c.clone(), 0.8);
+    throwChunks(it, at, out, 5, 2.5, 0.08, 4);
+    fall(m, out.clone().multiplyScalar(rand(1.2, 2)).setY(rand(0.6, 1.4)), new THREE.Vector3(rand(-3, 3), rand(-2, 2), rand(-3, 3)));
+    smokers.push({ it, t: T.unit.smoke, puff: 0, at: m, fizz: 0 });
+    sound('rockBreak', it.pos, 0.6);
+  }
+  // Electricity: jagged blue-white arcs jumping off a point (re-struck every few frames), a flash, blue sparks.
+  const zapMat = new THREE.LineBasicMaterial({ color: 0xcfeaff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const flashTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(230,245,255,1)'); g.addColorStop(0.3, 'rgba(120,190,255,0.6)'); g.addColorStop(1, 'rgba(80,150,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+  const zaps = [];
+  function zap(at, t, size = 1) {
+    if (zaps.length > 12) return;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6 * 8 * 3 * 2), 3));
+    const line = new THREE.LineSegments(geo, zapMat.clone()); line.frustumCulled = false; line.renderOrder = 5; root.add(line);
+    const fl = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTex, color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    fl.scale.setScalar(0.9 * size); fl.position.copy(at); root.add(fl);
+    zaps.push({ at: at.clone(), t, t0: t, size, line, fl, next: 0 });
+    sound('shortOut', at, Math.min(0.8, 0.25 + t * 0.25));
+  }
+  function strike(z) {
+    const p = z.line.geometry.attributes.position, a = p.array, n = 3 + Math.floor(Math.random() * 4);
+    let k = 0;
+    for (let b = 0; b < n; b++) {
+      const dir = _v.set(rand(-1, 1), rand(-0.6, 1), rand(-1, 1)).normalize(), len = rand(0.25, 0.7) * z.size;
+      let px = z.at.x, py = z.at.y, pz = z.at.z;
+      for (let s = 0; s < 8; s++) {
+        const f = len / 8, nx = px + dir.x * f + rand(-0.06, 0.06) * z.size, ny = py + dir.y * f + rand(-0.06, 0.06) * z.size, nz = pz + dir.z * f + rand(-0.06, 0.06) * z.size;
+        a[k++] = px; a[k++] = py; a[k++] = pz; a[k++] = nx; a[k++] = ny; a[k++] = nz; px = nx; py = ny; pz = nz;
+      }
+    }
+    p.needsUpdate = true; z.line.geometry.setDrawRange(0, k / 3);
+  }
+  function updateZaps(dt, camera) {
+    for (let i = zaps.length - 1; i >= 0; i--) {
+      const z = zaps[i]; z.t -= dt;
+      if (z.t <= 0) { root.remove(z.line); root.remove(z.fl); z.line.geometry.dispose(); z.line.material.dispose(); z.fl.material.dispose(); zaps.splice(i, 1); continue; }
+      if ((z.next -= dt) <= 0) {
+        z.next = rand(0.03, 0.08); strike(z);
+        const on = Math.random() < 0.75; z.line.visible = on; z.fl.material.opacity = on ? rand(0.5, 1) : 0.1;
+        if (Math.random() < 0.5) { _c.set(Math.random() < 0.5 ? 0xbfe4ff : 0xffffff); for (let s = 0; s < 3; s++) chunks.add(_w.copy(z.at), _v.set(rand(-1, 1), rand(0, 1.6), rand(-1, 1)).multiplyScalar(3.5), 0.02, _c.clone(), 0.45); }
+      }
+      z.line.material.opacity = Math.min(1, z.t / Math.min(0.3, z.t0));
+      if (camera) z.fl.position.copy(z.at).addScaledVector(_v.subVectors(camera.position, z.at).normalize(), 0.6 * z.size); // (the glow drawn in front of the wall it's on, not cut by it)
+    }
+  }
+  // A water tank bursting: knocked off its stand for real (thrown away from the hit, tumbling, bouncing on the roof),
+  // light-blue water gushing out as it goes, a light-blue puddle spreading under the stand.
+  const puddleMat = new THREE.MeshStandardMaterial({ color: 0x8fd3f4, emissive: 0x3a86b8, emissiveIntensity: 0.25, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
   function burst(it, from, now) {
     const U = it.unit, m = it.mesh; U.broken = true;
     const base = new THREE.Vector3().copy(it.pos);
@@ -315,9 +374,15 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
     const gy = ground(base.x, base.z, base.y - 0.2);
     p.position.set(base.x, gy + 0.012, base.z); p.scale.setScalar(0.01); root.add(p); made.push(p);
     const dir = from ? new THREE.Vector3().subVectors(from, base).setY(0).normalize() : new THREE.Vector3(1, 0, 0);
-    const rec = { it, m, pivot, pos0: m.position.clone(), s0: m.scale.clone(), t: now ? 99 : 0, p, dir, puff: 0 };
+    const rec = { it, m, pivot, pos0: m.position.clone(), s0: m.scale.clone(), t: now ? 99 : 0, p, dir, puff: 0, thrown: !now };
     leaks.push(rec);
-    if (!now) sound('rockBreak', base, 0.5);
+    if (!now) {
+      sound('rockBreak', base, 0.5);
+      const away = from ? new THREE.Vector3().subVectors(base, from).setY(0).normalize() : dir.clone().negate();
+      fall(m, away.clone().multiplyScalar(rand(2.2, 3.2)).setY(rand(2.2, 3)), new THREE.Vector3(away.z, 0, -away.x).multiplyScalar(rand(3, 5)).add(new THREE.Vector3(0, rand(-1, 1), 0)));
+      rec.body = bodies[bodies.length - 1];
+      _c.set(0x9fdcff); for (let i = 0; i < 18; i++) chunks.add(_w.copy(base).setY(base.y + it.h * 0.5), _v.set(rand(-1, 1), rand(0.4, 1.6), rand(-1, 1)).multiplyScalar(3.5), rand(0.04, 0.09), _c.clone(), rand(0.5, 0.9)); // (the splash)
+    } else m.visible = false;
   }
 
   // A building coming down.
@@ -439,6 +504,7 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
       for (let i = booms.length - 1; i >= 0; i--) { const b = booms[i]; b.t -= dt; if (b.t <= 0) { effects.explode(b.at, camera); booms.splice(i, 1); } }
       // the terraces: falling pieces, AC units tipping, tanks leaking, hurt units smoking
       updateBodies(dt);
+      updateZaps(dt, camera);
       for (const r of tips) {
         if (r.done) continue;
         r.vel += dt * 14 * Math.max(0.2, Math.sin(r.ang + 0.25)); r.ang += r.vel * dt;
@@ -448,22 +514,23 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
       for (const L of leaks) {
         if (L.t > 50 && L.p.scale.x >= T.unit.puddle) continue;
         L.t += dt;
-        const k = Math.min(1, L.t / T.unit.leak), sy = 1 - T.unit.slump * k * (2 - k) * 0.5;
-        L.m.scale.set(L.s0.x * (1 + 0.08 * k), L.s0.y * sy, L.s0.z * (1 + 0.08 * k)); L.m.position.copy(L.pos0).sub(L.pivot).multiply(_w.set(1 + 0.08 * k, sy, 1 + 0.08 * k)).add(L.pivot);
+        if (!L.thrown) { const k = Math.min(1, L.t / T.unit.leak), sy = 1 - T.unit.slump * k * (2 - k) * 0.5;
+          L.m.scale.set(L.s0.x * (1 + 0.08 * k), L.s0.y * sy, L.s0.z * (1 + 0.08 * k)); L.m.position.copy(L.pos0).sub(L.pivot).multiply(_w.set(1 + 0.08 * k, sy, 1 + 0.08 * k)).add(L.pivot); }
         L.p.scale.setScalar(Math.max(0.01, T.unit.puddle * Math.min(1, L.t / (T.unit.leak * 1.6))));
         if (L.t < T.unit.leak && (L.puff -= dt) <= 0) {
           L.puff = 0.05;
-          const it = L.it, o = it.pos.clone().addScaledVector(L.dir, it.r).setY(it.pos.y + it.h * 0.45);
+          const it = L.it, o = L.thrown ? L.m.position.clone() : it.pos.clone().addScaledVector(L.dir, it.r).setY(it.pos.y + it.h * 0.45);
           effects.smoke.spawn({ pos: o, vel: L.dir.clone().multiplyScalar(rand(1.5, 2.6)).add(new THREE.Vector3(rand(-0.3, 0.3), rand(0, 0.6), rand(-0.3, 0.3))), drag: 0.4, gravity: 0.6,
-            size: 0.12, size1: 0.45, grow: 0.6, life: rand(0.6, 0.9), frame0: 4, frame1: 56, color: [0.75, 0.86, 0.95], color1: [0.9, 0.95, 1], alpha: 0.5, fadeIn: 0.02, fadeOut: 0.5, wind: 0.1, spin: 0 });
+            size: 0.12, size1: 0.45, grow: 0.6, life: rand(0.6, 0.9), frame0: 4, frame1: 56, color: [0.55, 0.82, 0.98], color1: [0.78, 0.92, 1], alpha: 0.6, fadeIn: 0.02, fadeOut: 0.5, wind: 0.1, spin: 0 });
         }
       }
       for (let i = smokers.length - 1; i >= 0; i--) {
         const S = smokers[i]; S.t -= dt; if (S.t <= 0) { smokers.splice(i, 1); continue; }
         if ((S.puff -= dt) > 0) continue;
         S.puff = rand(0.3, 0.6);
-        const it = S.it;
-        effects.smoke.spawn({ pos: new THREE.Vector3(it.pos.x + rand(-0.3, 0.3), it.pos.y + it.h, it.pos.z + rand(-0.3, 0.3)), vel: new THREE.Vector3(rand(-0.1, 0.1), rand(0.6, 1.1), rand(-0.1, 0.1)), drag: 0.6, gravity: -0.05,
+        const it = S.it, sp = S.at ? S.at.getWorldPosition(new THREE.Vector3()).setY(S.at.getWorldPosition(_w).y - it.h * 0.5) : it.pos;
+        if (S.at && Math.random() < 0.35) zap(sp.clone().setY(sp.y + it.h * 0.5), 0.25, 0.6); // (still fizzing where it lies)
+        effects.smoke.spawn({ pos: new THREE.Vector3(sp.x + rand(-0.3, 0.3), sp.y + it.h, sp.z + rand(-0.3, 0.3)), vel: new THREE.Vector3(rand(-0.1, 0.1), rand(0.6, 1.1), rand(-0.1, 0.1)), drag: 0.6, gravity: -0.05,
           size: 0.3, size1: rand(1.2, 2), grow: 0.4, life: rand(2.5, 3.5), frame0: 4, frame1: 56, color: [0.2, 0.2, 0.2], color1: [0.4, 0.4, 0.4], alpha: 0.4, fadeIn: 0.1, fadeOut: 0.6, wind: 0.8, spin: rand(-0.4, 0.4) });
       }
       chunks.update(dt, ground);
@@ -479,9 +546,10 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
       // the terraces' pieces: back where they were, as they were
       for (const r of tips) { r.m.position.copy(r.pos0); r.m.quaternion.copy(r.q0); }
       for (const L of leaks) { L.m.position.copy(L.pos0); L.m.scale.copy(L.s0); }
-      for (const mv of moved) { const m = mv.mesh; mv.parent.add(m); m.geometry.translate(mv.c.x, mv.c.y, mv.c.z); m.userData.centred = false; m.position.copy(mv.pos); m.quaternion.copy(mv.quat); m.visible = true; }
+      for (const mv of moved) { const m = mv.mesh; mv.parent.add(m); if (mv.c) { m.geometry.translate(mv.c.x, mv.c.y, mv.c.z); m.userData.centred = false; } m.position.copy(mv.pos); m.quaternion.copy(mv.quat); m.visible = true; }
       for (const m of made) { root.remove(m); m.geometry.dispose(); }
       for (const it of roofItems) { if (it.stainKeep) { showRange(it.stains.geo, it.stains.range, it.stainKeep); it.stainKeep = null; } it.mesh.visible = true; if (it.attached) it.attached.visible = true; if (it.unit) it.unit.broken = it.unit.stopped = false; }
+      for (const z of zaps) { root.remove(z.line); root.remove(z.fl); } zaps.length = 0;
       bodies.length = moved.length = tips.length = leaks.length = made.length = smokers.length = 0;
       for (const it of furnItems) if (it.furn.keep) { showRange(it.furn.geo, it.furn.range, it.furn.keep); it.furn.keep = null; }
     },

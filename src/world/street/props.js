@@ -16,6 +16,13 @@ import * as THREE from 'three';
 import { toonRamp } from '../look.js';
 import { Builder, seeded, canvas, canvasTex, place } from './build.js';
 import { STREET } from './layout.js';
+import { BRIDGE, at } from '../town.js';
+import { makeScooter } from './scooter.js';
+import { KICK } from '../kickables.js';
+import { makeWallAC } from './acUnit.js';
+import { WALL_UNITS } from '../wallUnits.js';
+
+const SCOOTER_COLOURS = [[0.85, 0.2, 0.18], [0.2, 0.45, 0.8], [0.95, 0.95, 0.92], [0.25, 0.6, 0.35], [0.95, 0.7, 0.15]];
 
 export const PROPS = {
   pole: { every: 13, h: 9.2, // (tall enough that every wire clears the roof terraces and the bridge by a head: they're at 4.56 m)
@@ -91,6 +98,10 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
   const wcFace = (bi, f) => layout.runs.some((r) => r.b === bi && r.face === f && r.wc) || (['BLDG 2', 'BLDG 4', 'BLDG 1', 'Garage', 'Corner block'].includes(layout.bld[bi].name) && (f === 's' || f === 'e'));
 
   // ---- utility poles and wires ----
+  // (none under the bridge: a 7.4 m pole there would stand up through its deck)
+  const [bax, baz] = at(...BRIDGE.a), [bbx, bbz] = at(...BRIDGE.b);
+  const underBridge = (x, z, pad) => { const dx = bbx - bax, dz = bbz - baz, t = Math.max(0, Math.min(1, ((x - bax) * dx + (z - baz) * dz) / (dx * dx + dz * dz)));
+    return Math.hypot(x - bax - dx * t, z - baz - dz * t) < BRIDGE.w / 2 + pad; };
   const poles = [];
   for (const r of layout.runs) {
     const len = Math.hypot(r.bx - r.ax, r.bz - r.az); if (len < 6 || r.P < 0.9) continue;
@@ -99,7 +110,7 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
     for (let k = 0; k <= n; k++) {
       const t = n ? 1.2 + (k / n) * (len - 2.4) : len / 2;
       const x = r.ax + ux * t - r.nx * K.pole.inset, z = r.az + uz * t - r.nz * K.pole.inset;
-      if (!clear(x, z, 3) || ops.some((o) => o.door && Math.hypot(o.x - x, o.z - z) < 1.6)) continue;
+      if (underBridge(x, z, 1) || !clear(x, z, 3) || ops.some((o) => o.door && Math.hypot(o.x - x, o.z - z) < 1.6)) continue;
       if (layout.lane(r.nx ? r.wall : x, r.nx ? z : r.wall, r.nx, r.nz) < STREET.busy) continue; // (a narrow lane: kept clear)
       const y = r.top, yaw = Math.atan2(ux, uz);
       take(x, z, 1);
@@ -197,10 +208,11 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
       const y = K.ac.y[0] + rnd() * (K.ac.y[1] - K.ac.y[0] - K.ac.h);
       if (busy(a, y - 0.3, y + K.ac.h + 0.3, K.ac.w / 2 + 0.25) || signs.some((s) => new THREE.Vector3().setFromMatrixPosition(s.m).distanceTo(at(a, 0, y)) < 1.3)) continue;
       const p = at(a, 0, y), m = place(p.x, p.y, p.z, yawOut), A = K.ac;
-      B.at(m).colour(0.86, 0.86, 0.82).box(-A.w / 2, 0, 0.03, A.w / 2, A.h, A.d);
-      B.colour(0.12, 0.12, 0.13); B.at(m.clone().multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2))).cyl(A.w * 0.12, -A.h / 2, A.h * 0.36, A.d - 0.01, A.d + 0.004, 14); // (its fan's grille, on the front: the turn takes the cylinder's y to z)
-      B.at(m).colour(0.4, 0.4, 0.42); for (let k = 0; k < 5; k++) B.box(-A.w * 0.02 + (k - 2) * 0.07 + A.w * 0.12, A.h * 0.15, A.d, -A.w * 0.02 + (k - 2) * 0.07 + A.w * 0.12 + 0.012, A.h * 0.85, A.d + 0.01);
-      B.colour(0.3, 0.3, 0.32).box(-A.w / 2 + 0.05, -0.04, 0, -A.w / 2 + 0.09, 0.02, A.d + 0.05).box(A.w / 2 - 0.09, -0.04, 0, A.w / 2 - 0.05, 0.02, A.d + 0.05);
+      // (a model of its own, world/street/acUnit.js; solid, and a piece that breaks: world/wallUnits.js, townBreak.js)
+      const ac = makeWallAC(A); ac.position.set(p.x, p.y, p.z); ac.rotation.y = yawOut; group.add(ac);
+      const fwd = [Math.sin(yawOut), Math.cos(yawOut)], box = solid(p.x + fwd[0] * A.d / 2, p.y, p.z + fwd[1] * A.d / 2, A.w + 0.02, A.h + 0.02, A.d, yawOut, true);
+      WALL_UNITS.push({ sub: 'wall', seen: ac, solid: box, pos: new THREE.Vector3(p.x + fwd[0] * A.d / 2, p.y, p.z + fwd[1] * A.d / 2), foot: [A.w / 2, A.d / 2, yawOut], h: A.h, r: A.w / 2, yaw: yawOut, color: 0xe9eae4 });
+      B.at(m);
       // its pipes: down the wall, taped, to a drain at the foot
       const g = groundY(a) + 0.02;
       B.colour(0.78, 0.74, 0.66); B.tube([V(-A.w / 2 - 0.05, A.h * 0.4, 0.05), V(-A.w / 2 - 0.08, A.h * 0.3, 0.05), V(-A.w / 2 - 0.08, g - y + 0.1, 0.05)], 0.028, 5);
@@ -246,25 +258,15 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
       if (!clear(x, z, 1.1) || !layout.free(x, z, 0.1) && layout.groundY(x, z) <= S.pad || ops.some((o) => o.door && Math.hypot(o.x - x, o.z - z) < 1.8)) continue;
       take(x, z, 1);
       const yaw = Math.atan2(r.nx, r.nz) + (rnd() < 0.5 ? 0.5 : -0.5) + Math.PI, y = r.top;
-      if (!lite) { scooter(place(x, y, z, yaw), rnd); footprints.push({ x, z, w: 0.5, d: 1.6, yaw, r: 0.25, a: 0.4 }); }
+      if (!lite) {
+        // (a model of its own, world/street/scooter.js; tipped over by world/kickables.js when run into)
+        const pick = rnd() * SCOOTER_COLOURS.length, sc = makeScooter(SCOOTER_COLOURS[Math.floor(pick)], { box: pick % 1 < 0.4 }); // (one draw, as before: the spots after it, and the solid crates, land the same)
+        sc.position.set(x, y, z); sc.rotation.y = yaw; group.add(sc); KICK.add(sc, { mode: 'tip', r: 0.3, h: 1.1, mass: 1.6 });
+        footprints.push({ x, z, w: 0.5, d: 1.6, yaw, r: 0.25, a: 0.4 });
+      }
       placed++;
     }
   }
-  function scooter(m, rnd) {
-    const col = [[0.85, 0.2, 0.18], [0.2, 0.45, 0.8], [0.95, 0.95, 0.92], [0.25, 0.6, 0.35], [0.95, 0.7, 0.15]][Math.floor(rnd() * 5)];
-    const wheel = (z) => { B.at(m.clone().multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2))).colour(0.08, 0.08, 0.08).cyl(0.22, z, 0.22, -0.06, 0.06, 12); B.colour(0.6, 0.6, 0.62).cyl(0.22, z, 0.1, -0.065, 0.065, 8); };
-    wheel(-0.58); wheel(0.6);
-    B.at(m).colour(...col);
-    B.box(-0.2, 0.3, -0.75, 0.2, 0.68, -0.05); // (the body under the seat)
-    B.box(-0.17, 0.2, -0.1, 0.17, 0.32, 0.5); // (the floorboard)
-    B.box(-0.18, 0.3, 0.42, 0.18, 0.95, 0.62); // (the front shield)
-    B.colour(0.1, 0.1, 0.1).box(-0.17, 0.68, -0.7, 0.17, 0.78, -0.08); // (the seat)
-    B.colour(0.3, 0.3, 0.32).box(-0.03, 0.95, 0.5, 0.03, 1.05, 0.56).box(-0.33, 1.02, 0.48, 0.33, 1.06, 0.54); // (the steering head, the bars)
-    B.colour(0.85, 0.85, 0.82).box(-0.07, 0.8, 0.62, 0.07, 0.9, 0.66); // (the headlamp)
-    B.colour(0.75, 0.75, 0.78).box(-0.3, 1.08, 0.5, -0.25, 1.2, 0.52).box(0.25, 1.08, 0.5, 0.3, 1.2, 0.52); // (mirrors)
-    B.colour(0.5, 0.15, 0.1).box(-0.15, 0.78, -0.78, 0.15, 1.0, -0.5); // (a delivery box on some: a top case)
-  }
-
   // ---- crates and pallets: by the containers' ends and in corners ----
   {
     const rnd = seeded(47);

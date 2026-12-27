@@ -118,6 +118,8 @@ function buildGraph() {
   buffers.magIn = make(0.28, (d, sr) => metal(d, sr, [[0, 0.3, 0, 0.06], [0.07, 1, 1500], [0.085, 0.8, 3100]], 140));
   buffers.magDrop = [0, 1].map((i) => make(0.35, (d, sr) => metal(d, sr, [[0, 1, 700 + i * 160], [0.05 + i * 0.02, 0.35, 900]], 90, 0.04)));
   buffers.slideBack = make(0.2, (d, sr) => metal(d, sr, [[0, 0.4, 0, 0.07], [0.07, 0.9, 2800]]));
+  // an AC unit shorting out (world/townBreak.js zap): crackling bursts of noise over a 100 Hz mains buzz, fading
+  buffers.shortOut = make(0.8, (d, sr) => { let burst = 0; for (let i = 0; i < d.length; i++) { const t = i / sr, fade = Math.max(0, 1 - t / 0.8); if (Math.random() < 0.0016) burst = 0.012 + Math.random() * 0.03; const on = burst > 0 ? 1 : 0; burst -= 1 / sr; d[i] += fade * (on * (Math.random() * 2 - 1) * 0.8 + Math.sin(t * Math.PI * 200) * 0.12 * (0.5 + 0.5 * Math.sign(Math.sin(t * Math.PI * 200 * 3)))); } });
   buffers.cellOut = make(0.4, (d, sr) => { metal(d, sr, [[0, 0.7, 2400]]); zap(d, sr, 0.02, 0.3, 1400, 300, 0.35); });
   buffers.cellIn = make(0.45, (d, sr) => { metal(d, sr, [[0, 1, 2900], [0.015, 0.6, 1700]], 120); zap(d, sr, 0.05, 0.38, 300, 1500, 0.3); });
   buffers.powerUp = make(0.7, (d, sr) => zap(d, sr, 0, 0.65, 180, 1400, 1));

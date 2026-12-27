@@ -26,6 +26,8 @@ import { buildKitMeshes } from './world/kit/building.js';
 import { updateGreenery } from './world/greenery.js';
 import { createForestBreak } from './world/forestBreak.js';
 import { townBreakables, townKinds } from './world/townBreak.js';
+import { KICK } from './world/kickables.js';
+import { WALL_UNITS } from './world/wallUnits.js';
 import { terraceLife } from './world/structures/terrace.js';
 import { findWallHole, cutMeshes, restoreMeshes } from './world/wallHole.js';
 const WALLED = new Set(['house', 'station', 'tower']); // (the town's pieces a grenade blows holes in)
@@ -1403,7 +1405,7 @@ function loadWorld() {
       town.yard.outline.forEach(outlineShell); // (the containers: their own look, world/street/containers.js)
       town.structures.outline.forEach(outlineShell); // (the bridge, deck, water tower, courtyard and the wing's roof: world/structures/)
       scene.add(town.greenery); // (the planters' bushes and the ivy: world/greenery.js, keeping their own foliage look)
-      buildWatercolourTown({ scene, town }); // (BLDG 1, BLDG 2, BLDG 4, the garage and the corner block in a watercolour anime street style, seen only: world/wcBuilding.js)
+      buildWatercolourTown({ scene, town, solids }); // (BLDG 1, BLDG 2, BLDG 4, the garage and the corner block in a watercolour anime street style, seen only: world/wcBuilding.js)
       // (and the rest of the town in the same style: BLDG 3 and the water tower in full, the pad, courtyard, tank and
       // lamps washed lightly; not what is already watercolour: world/artStyle.js)
       if (!VLOW) {
@@ -2998,7 +3000,19 @@ function coverFrom(at, to) {
 const GREN_FEEL = { reach: 16, ear: 0.2, flash: 0.25, dirt: 6, shove: 7, shoveSpeed: 10, stun: [0.35, 0.9], knock: 3.5, punch: 9, view: 0.09, flinch: 10, items: 6 };
 let stunT = 0;
 const blastFlashEl = document.getElementById('blastFlash'), blastDirtEl = document.getElementById('blastDirt');
+// Who's moving through the street's small things this frame (world/kickables.js): where, and how fast (from where
+// they were last frame).
+const kickPrev = new Map();
+function kickMovers(dt) {
+  const out = [];
+  const add = (key, p) => { const q = kickPrev.get(key), vx = q && dt > 0 ? (p.x - q.x) / dt : 0, vz = q && dt > 0 ? (p.z - q.z) / dt : 0; kickPrev.set(key, { x: p.x, z: p.z }); if (Math.hypot(vx, vz) < 20) out.push({ x: p.x, z: p.z, y: p.y, vx, vz, r: 0.35 }); };
+  if (hero && ctl && !ctl.dead) add('me', hero.root.position);
+  for (const e of enemies) if (!e.dead) add(e, e.root.position);
+  for (const [id, r] of remotes) if (r.root && r.root.visible !== false) add(id, r.root.position);
+  return out;
+}
 function blastFeel(pos) {
+  KICK.blast(pos, 6, 9); // (and the small things near it thrown about)
   ambient.blast(pos); haze?.blast(pos); // (embers, ash and dust; the heat shimmering over it)
   gearDrops?.hop?.(pos, GREN_FEEL.items);
   gunFx.blastPush(pos, GREN_FEEL.items);
@@ -4308,6 +4322,7 @@ function emptyHanded() {
   forestBreak?.reset(); // (and the forest: every tree standing again)
   kitGlass?.reset(); // (and every window's glass)
   street?.reset(); // (and the street: signs back up, shutters smooth, container doors on)
+  KICK.reset(); // (and the barrels, crates, boards and scooters back where they stood)
   effects.extras.clear(); // (and no scorch, embers or smoke left from the last)
   gunInHands = null;
   hud.reset();
@@ -6346,6 +6361,8 @@ function tick(dt, render = true) {
     updateGreenery(dt); // (the town's ivy and planter bushes in the wind)
     for (const k of kitBuildings) k.update(camera); // (their insides and details by distance: world/kit/building.js)
     street?.update(camera, dt, sunLight);
+    KICK.update(dt, kickMovers(dt)); // (barrels, crates, boards and scooters shoved or tipped by whoever runs into them: world/kickables.js)
+    for (const U of WALL_UNITS) { const f = U.seen.userData.fan; if (f && !U.stopped && Math.abs(U.pos.x - camera.position.x) + Math.abs(U.pos.z - camera.position.z) < 40) f.rotation.z -= dt * 16; } // (the wall units' fans running, till one's shot up)
     if (kitGlass) { // (a soldier climbing through a window breaks its glass)
       if (hero && ctl && !ctl.dead) kitGlass.touch(hero.root.position);
       for (const e of enemies) if (!e.dead) kitGlass.touch(e.root.position);

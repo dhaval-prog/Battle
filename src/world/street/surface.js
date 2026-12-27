@@ -64,13 +64,14 @@ export function decalAtlas() {
   cell(DECAL_CELLS.crack2, (x, S) => crack(x, S, 9));
   // a patch of newer, darker asphalt with a sealed edge
   cell(DECAL_CELLS.patch, (x, S) => {
-    x.fillStyle = 'rgba(40,40,44,0.92)'; x.beginPath(); x.moveTo(30, 40); x.lineTo(S - 50, 26); x.lineTo(S - 24, S - 60); x.lineTo(60, S - 30); x.closePath(); x.fill();
-    x.strokeStyle = 'rgba(15,15,17,0.9)'; x.lineWidth = 10; x.stroke();
-    for (let i = 0; i < 600; i++) { x.fillStyle = `rgba(${90 + rnd() * 60},${90 + rnd() * 60},${90 + rnd() * 60},0.5)`; x.fillRect(40 + rnd() * (S - 90), 40 + rnd() * (S - 90), 3, 3); }
+    // (only a little darker than the road, soft at its edge: not a black hole in it)
+    x.filter = 'blur(6px)'; x.fillStyle = 'rgba(70,70,76,0.28)'; x.beginPath(); x.moveTo(30, 40); x.lineTo(S - 50, 26); x.lineTo(S - 24, S - 60); x.lineTo(60, S - 30); x.closePath(); x.fill();
+    x.filter = 'none'; x.strokeStyle = 'rgba(40,40,44,0.3)'; x.lineWidth = 5; x.stroke();
+    for (let i = 0; i < 400; i++) { x.fillStyle = `rgba(${110 + rnd() * 50},${110 + rnd() * 50},${110 + rnd() * 50},0.25)`; x.fillRect(40 + rnd() * (S - 90), 40 + rnd() * (S - 90), 2, 2); }
   });
   // oil stains: dark soft blots, a faint sheen
-  cell(DECAL_CELLS.oil, (x, S) => { for (let i = 0; i < 6; i++) soft(S * (0.3 + rnd() * 0.4), S * (0.3 + rnd() * 0.4), S * (0.12 + rnd() * 0.25), 'rgba(12,10,8,0.6)', 'rgba(12,10,8,0)'); soft(S * 0.5, S * 0.5, S * 0.18, 'rgba(70,60,90,0.15)', 'rgba(70,60,90,0)'); });
-  cell(DECAL_CELLS.oil2, (x, S) => { for (let i = 0; i < 14; i++) soft(S * (0.15 + rnd() * 0.7), S * (0.4 + rnd() * 0.2), S * (0.05 + rnd() * 0.12), 'rgba(15,12,10,0.55)', 'rgba(15,12,10,0)'); });
+  cell(DECAL_CELLS.oil, (x, S) => { for (let i = 0; i < 6; i++) soft(S * (0.3 + rnd() * 0.4), S * (0.3 + rnd() * 0.4), S * (0.12 + rnd() * 0.25), 'rgba(12,10,8,0.38)', 'rgba(12,10,8,0)'); soft(S * 0.5, S * 0.5, S * 0.18, 'rgba(70,60,90,0.15)', 'rgba(70,60,90,0)'); });
+  cell(DECAL_CELLS.oil2, (x, S) => { for (let i = 0; i < 14; i++) soft(S * (0.15 + rnd() * 0.7), S * (0.4 + rnd() * 0.2), S * (0.05 + rnd() * 0.12), 'rgba(15,12,10,0.35)', 'rgba(15,12,10,0)'); });
   // sand drifted into a corner (fading out from one edge: the cell's bottom against the wall)
   cell(DECAL_CELLS.sand, (x, S) => {
     const g = x.createLinearGradient(0, S, 0, 0); g.addColorStop(0, 'rgba(176,150,112,0.85)'); g.addColorStop(0.45, 'rgba(176,150,112,0.35)'); g.addColorStop(1, 'rgba(176,150,112,0)');
