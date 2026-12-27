@@ -2478,7 +2478,7 @@ export class Character {
         const wr = hp.addScaledVector(_v4.set(Math.cos(ry), 0, -Math.sin(ry)), 0.15 * k).addScaledVector(_v5.set(Math.sin(ry), 0, Math.cos(ry)), 0.1 * k);
         return { wrist: wr, q: clipQ };
       }
-      const pt = t === 'grip' ? hold.point : t === 'well' ? M.well : M.charge;
+      const pt = t === 'grip' ? hold.point : M[t] ?? M.charge;
       return this._leftOnGun(hold, this.rifle.localToWorld(pt.clone()));
     };
     const a = where(at.a), b = at.a === at.b ? a : where(at.b);

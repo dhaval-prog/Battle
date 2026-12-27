@@ -32,8 +32,15 @@ export const RELOAD_STEPS = {
   // The Toastanator: a loaf's worth of slices slid into the top slot, the lever pressed down, the core humming up.
   toaster: [
   // (s: what the step is, as the other guns' - slices in like shells, the lever like a pump; snd: its own sound)
-    { p: 0.2, s: 'shellIn', snd: 'toastIn', v: 0.75 }, { p: 0.42, s: 'shellIn', snd: 'toastIn', v: 0.75, rate: 1.06, jolt: 0.3 },
-    { p: 0.66, s: 'rackLever', snd: 'leverDown', v: 0.85, jolt: 0.7 }, { p: 0.78, s: 'rackHum', snd: 'toastHum', v: 0.6 },
+    // hand: the left hand's own path round the step ([p after it, mark]: gunGrip.js marksNow); full: only an empty
+    // one (the old crusts tipped out; the lever pushed down to start it).
+    { p: 0.08, s: 'hatchOpen', snd: 'magOut', v: 0.6, rate: 1.45, hand: [[-0.05, 'hatch'], [0.03, 'well']] },
+    { p: 0.2, s: 'trayOut', snd: 'rackBack', v: 0.4, rate: 1.6, full: true, hand: [[-0.03, 'well'], [0.05, 'tray']] },
+    { p: 0.27, s: 'trayTip', snd: 'gear', v: 0.45, rate: 0.8, full: true, hand: [[0.04, 'tray']] },
+    { p: 0.48, s: 'shellIn', snd: 'toastIn', v: 0.8, hand: [[-0.15, 'pouch'], [-0.07, 'pouch'], [-0.01, 'well'], [0.04, 'well']] },
+    { p: 0.6, s: 'hatchShut', snd: 'magIn', v: 0.85, rate: 1.3, jolt: 0.6, hand: [[-0.035, 'hatch'], [0.02, 'hatch']] },
+    { p: 0.71, s: 'rackLever', snd: 'leverDown', v: 0.85, jolt: 0.5, hand: [[-0.05, 'charge'], [0.025, 'charge']] },
+    { p: 0.8, s: 'hum', snd: 'toastHum', v: 0.6 },
   ],
   // The sniper rifle: the bolt up and back, the magazine out and in, the bolt home.
   sniper: [
@@ -58,7 +65,7 @@ const _steps = new Map();
 export function reloadSteps(kind, tactical = false) {
   const all = RELOAD_STEPS[kind] ?? [];
   if (!tactical) return all;
-  if (!_steps.has(kind)) _steps.set(kind, all.filter((s) => !CHAMBER.test(s.s ?? '')).map((s) => (s.drop ? { p: s.p, s: 'gear', v: 0.3, rate: 1.4 } : s)));
+  if (!_steps.has(kind)) _steps.set(kind, all.filter((s) => !CHAMBER.test(s.s ?? '') && !s.full).map((s) => (s.drop ? { p: s.p, s: 'gear', v: 0.3, rate: 1.4 } : s)));
   return _steps.get(kind);
 }
 // The magazine check (MAG_CHECK, from inspect with rounds missing: main.js inspectGun): the left hand to the
@@ -69,6 +76,12 @@ const MAG_KEYS = [[0, 'grip'], [0.06, 'grip'], [0.22, 'well'], [0.8, 'well'], [0
 const SHOTGUN_PUMP = (p) => seg(p, 0.7, 0.78) * (1 - seg(p, 0.81, 0.88));
 const PUMP_SHOT = { start: 0.12, back: 0.1, fwd: 0.12 }; // s: after the shot, how long back, how long forward
 const INSPECT = 2.4; // s
+// The Toastanator, jammed: the left palm slapped on its side (SLAP.hit: when it lands, 0..1 of dur s); and its own
+// inspect: turned over, raised to blow the crumbs off its top slot, then the dial tapped.
+export const SLAP = { dur: 0.55, hit: 0.42 };
+const SLAP_KEYS = [[0, 'grip'], [0.08, 'grip'], [0.36, 'slapUp'], [0.42, 'slap'], [0.62, 'slap'], [0.95, 'grip'], [1, 'grip']];
+export const TOAST_INSPECT = { dur: 2.8, blow: 0.5, tap: 0.8 };
+const TOAST_INSPECT_KEYS = [[0, 'grip'], [0.1, 'grip'], [0.66, 'grip'], [0.74, 'dial'], [0.84, 'dial'], [0.94, 'grip'], [1, 'grip']];
 const DRAW = 0.55; // s
 const CYCLE = 0.07; // s: a bolt or slide going back and forward with a shot
 
@@ -88,13 +101,18 @@ export class GunAnim {
     this.inspectT = -1;
     this.drawT = -1;
     this.checkT = -1; // the magazine check (MAG_CHECK), s in
+    this.slapT = -1; // the Toastanator's slap (SLAP), s in
     this.falling = []; // dropped mags and cells: { obj, v, spin, t, landed }
     this.jolt = 0;
   }
 
   get busy() { return this.inspectT >= 0 || this.drawT >= 0 || this.checkT >= 0; }
+  // The slap on the jammed Toastanator (onHit: as the palm lands). False if it can't now.
+  slap(onHit) { if (this.reload || this.drawT >= 0 || this.slapT >= 0) return false; this.inspectT = this.checkT = -1; this.slapT = 0; this._slapHit = onHit; return true; }
+  // How far through the inspect (0..1; -1 not inspecting).
+  get inspectP() { return this.inspectT < 0 ? -1 : this.inspectT / (this.hero.rifle?.userData.gun === 'toaster' ? TOAST_INSPECT.dur : INSPECT); }
   fired() { this.cycle = 0; this.inspectT = this.checkT = -1; this._shotN = (this._shotN ?? 0) + 1; }
-  inspect() { if (this.reload || this.drawT >= 0 || this.checkT >= 0) return false; this.inspectT = 0; this.o.play('gear', { volume: 0.35, rate: 1.25 }); return true; }
+  inspect() { if (this.reload || this.drawT >= 0 || this.checkT >= 0 || this.slapT >= 0) return false; this.inspectT = 0; this._blown = this._tapped = false; this.o.play('gear', { volume: 0.35, rate: 1.25 }); return true; }
   // The magazine check (a gun with a magazine: not the shotgun's tube, nor the slime gun).
   magCheck() {
     const kind = this.hero.rifle?.userData.gun;
@@ -137,6 +155,17 @@ export class GunAnim {
       }
     }
     this._chkP = chk;
+    // The slap: the palm up and down onto the side, a jolt as it lands.
+    if (this.slapT >= 0) {
+      const t = (this.slapT += dt) / SLAP.dur;
+      if (t >= 1 || kind !== 'toaster') this.slapT = -1;
+      else {
+        P.reload = { p: t, keys: SLAP_KEYS, kind };
+        if (this._slapHit !== null && t >= SLAP.hit) { const f = this._slapHit; this._slapHit = null; this.jolt = Math.max(this.jolt, 0.9); this.o.play('magIn', { volume: 0.75, rate: 0.75 }); f?.(); }
+        const k = bump(t, 0, 0.3, 1);
+        P.rot.multiply(_q.setFromEuler(_e.set(0.05 * k, 0, -0.3 * k))); // (tipped to bring its side to the hand)
+      }
+    }
     this._parts(parts, kind, rifle);
     if (kind === 'shotgun') {
       const c = this.cycle - PUMP_SHOT.start, k = c < 0 ? 0 : c < PUMP_SHOT.back ? ease(c / PUMP_SHOT.back) : 1 - ease(Math.min(1, (c - PUMP_SHOT.back) / PUMP_SHOT.fwd));
@@ -150,13 +179,29 @@ export class GunAnim {
       const j = this.jolt * this.jolt;
       P.pos.y += -0.012 * j; P.rot.multiply(_q.setFromEuler(_e.set(0.06 * j, 0, -0.04 * j)));
     }
+    // Something of its own laid on (the Toastanator's rattle and buzz: weapons/toasterRig.js pose).
+    if (this.extra) { P.pos.add(this.extra.pos); P.rot.multiply(this.extra.rot); }
     // Reloading: the gun tipped a little so the side being worked on shows.
     if (this.reload) {
       const k = bump(this.reload.p, 0.04, 0.3, 0.95);
       P.rot.multiply(_q.setFromEuler(_e.set(0.12 * k, 0, -0.35 * k)));
     }
     // Inspect: turned to show its right side, raised a little, the left side, back.
-    if (this.inspectT >= 0) {
+    if (this.inspectT >= 0 && kind === 'toaster') {
+      const t = (this.inspectT += dt) / TOAST_INSPECT.dur;
+      if (t >= 1) this.inspectT = -1;
+      else {
+        // turned right over (its belly up), back; raised to the face, tipped to blow across the top slot; back down
+        // and turned to show the dial to the left hand, which taps it.
+        const over = bump(t, 0.04, 0.2, 0.38), up = bump(t, 0.36, 0.5, 0.64), dial = bump(t, 0.64, 0.76, 0.96);
+        P.pos.add(_a.set(-0.03 * up, 0.05 * over + 0.12 * up + 0.03 * dial, -0.06 * over - 0.16 * up - 0.05 * dial));
+        P.rot.multiply(_q.setFromEuler(_e.set(0.3 * over + 0.55 * up + 0.15 * dial, 0.35 * over - 0.2 * up + 0.5 * dial, -2.6 * over + 0.2 * up + 0.35 * dial, 'YXZ')));
+        P.ikOff = Math.max(P.ikOff, Math.max(over, up));
+        if (dial > 0.05) P.reload = { p: t, keys: TOAST_INSPECT_KEYS, kind };
+        if (!this._blown && t >= TOAST_INSPECT.blow) { this._blown = true; this.o.play('toastBlow', { volume: 0.5, rate: 0.9 + Math.random() * 0.2 }); }
+        if (!this._tapped && t >= TOAST_INSPECT.tap) { this._tapped = true; this.o.play('dryFire', { volume: 0.45, rate: 1.3 }); this.jolt = Math.max(this.jolt, 0.25); }
+      }
+    } else if (this.inspectT >= 0) {
       const t = (this.inspectT += dt) / INSPECT;
       if (t >= 1) this.inspectT = -1;
       else {
@@ -274,5 +319,5 @@ export class GunAnim {
 
   // How far the magazine is let down in the check (m, up to `most`).
   _checkDown(most) { const c = this._chkP; return most * seg(c, MAG_CHECK.out - 0.08, MAG_CHECK.out) * (1 - seg(c, MAG_CHECK.back - 0.06, MAG_CHECK.back)); }
-  clear() { for (const f of this.falling) f.obj.removeFromParent(); this.falling.length = 0; this.reload = null; this.inspectT = this.drawT = this.checkT = -1; }
+  clear() { for (const f of this.falling) f.obj.removeFromParent(); this.falling.length = 0; this.reload = null; this.inspectT = this.drawT = this.checkT = this.slapT = -1; }
 }
