@@ -331,6 +331,7 @@ export class GunFx {
   _realHit(p, dir, small, gun = null) {
     const s = this.surfaceAt?.(p, dir) ?? { normal: new THREE.Vector3(0, 1, 0), kind: 'floor' };
     this.impacts.hit(p, s.normal, s.kind, dir, small, { chunky: gun === 'tommy' || gun === 'smg', thin: this._thin });
+    this.onHit?.(p, dir, s.kind); // (the world's own reactions: world/sofaInterior.js)
     if (gun === 'slime') this.plasmaSplash(p, s.normal); // (no slime gun now: the pistol fires real rounds)
     if (gun === 'slime' && !small) this.impacts.glow(p, s.normal, HIT_GLOW[gun].c, HIT_GLOW[gun].size * rand(0.85, 1.15));
     return HIT_SOUND[s.kind] ?? s.kind; // (for its sound: audio.js hit_<kind>)

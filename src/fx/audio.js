@@ -6,7 +6,7 @@
 const SOUND_SPEED = 343;
 
 let ctx = null;
-let master = null, reverbIn = null, echoIn = null, deafLp = null, deafGain = null, rawOut = null;
+let master = null, reverbIn = null, echoIn = null, deafLp = null, deafGain = null, rawOut = null, encLp = null, roomRv = null, roomSlap = null;
 const buffers = {};
 
 // Browsers only allow sound after a tap/click: call this from an input handler.
@@ -40,7 +40,9 @@ function buildGraph() {
   deafLp.type = 'lowpass';
   deafLp.frequency.value = 20000;
   deafGain = ctx.createGain();
-  master.connect(deafLp).connect(deafGain).connect(comp).connect(ctx.destination);
+  // Down the sofa's gutter (setEnclosed()): a little of the top gone, the walls ringing (more reverb and echo).
+  encLp = ctx.createBiquadFilter(); encLp.type = 'lowpass'; encLp.frequency.value = 20000;
+  master.connect(encLp).connect(deafLp).connect(deafGain).connect(comp).connect(ctx.destination);
   rawOut = ctx.createGain(); // (the ringing in the ears: past the muffle)
   rawOut.gain.value = 0.9;
   rawOut.connect(comp);
@@ -54,7 +56,7 @@ function buildGraph() {
   rlp.frequency.value = ROOM.damp;
   const rv = ctx.createGain();
   rv.gain.value = ROOM.wet;
-  reverbIn.connect(conv).connect(rlp).connect(rv).connect(master);
+  reverbIn.connect(conv).connect(rlp).connect(rv).connect(master); roomRv = rv;
 
   // A slap back off the far wall: short, dulled, once or twice.
   echoIn = ctx.createGain();
@@ -67,7 +69,7 @@ function buildGraph() {
   fb.gain.value = ROOM.slapFb;
   const out = ctx.createGain();
   out.gain.value = ROOM.slapOut;
-  echoIn.connect(delay).connect(lp).connect(out).connect(master);
+  echoIn.connect(delay).connect(lp).connect(out).connect(master); roomSlap = out;
   lp.connect(fb).connect(delay);
 
   buffers.gun = [0, 1, 2, 3].map((i) => make(0.4, (d, sr) => tommyShot(d, sr, i))); // (the Tommy gun's, the soldiers' too)
@@ -120,6 +122,16 @@ function buildGraph() {
   buffers.slideBack = make(0.2, (d, sr) => metal(d, sr, [[0, 0.4, 0, 0.07], [0.07, 0.9, 2800]]));
   // an AC unit shorting out (world/townBreak.js zap): crackling bursts of noise over a 100 Hz mains buzz, fading
   buffers.shortOut = make(0.8, (d, sr) => { let burst = 0; for (let i = 0; i < d.length; i++) { const t = i / sr, fade = Math.max(0, 1 - t / 0.8); if (Math.random() < 0.0016) burst = 0.012 + Math.random() * 0.03; const on = burst > 0 ? 1 : 0; burst -= 1 / sr; d[i] += fade * (on * (Math.random() * 2 - 1) * 0.8 + Math.sin(t * Math.PI * 200) * 0.12 * (0.5 + 0.5 * Math.sign(Math.sin(t * Math.PI * 200 * 3)))); } });
+  // Inside the sofa (world/sofaInterior.js): a steel spring struck (a ringing twang that wobbles in pitch), one
+  // creaking under weight, fabric brushed, a phone buzzing on the floor.
+  // The gutter in the sofa (world/sofaInterior.js): water, drips, pipes, rats, the sluice's klaxon and surge, a rumble.
+  buffers.splash = [0, 1, 2].map((i) => make(0.6, (d, sr) => { const r = seeded(71 + i * 13); waterStep(d, sr, r); for (let k = 0; k < 6; k++) { const at = 0.05 + r() * 0.3, f = 900 + r() * 1400; for (let j = Math.floor(at * sr); j < d.length; j++) { const t = j / sr - at; if (t > 0.05) break; d[j] += Math.sin(2 * Math.PI * f * (1 + t * 8) * t) * Math.exp(-t * 70) * 0.18; } } }));
+  buffers.drip = [0, 1, 2, 3].map((i) => make(0.5, (d, sr) => { const f0 = 1300 + i * 330; let ph = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, f = f0 * (1 + 1.2 * Math.exp(-t * 60)); ph += 2 * Math.PI * f / sr; d[j] += Math.sin(ph) * Math.exp(-t * 26) * 0.5 + (t > 0.12 ? Math.sin(ph * 0.98) * Math.exp(-(t - 0.12) * 30) * 0.12 : 0); } }));
+  buffers.pipeHiss = make(1.6, (d, sr) => { let y = 0, z = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; y += 0.6 * (x - y); z += 0.04 * (x - z); const env = Math.min(1, t / 0.05) * Math.min(1, (1.6 - t) / 0.2); d[j] += ((x - y) * 0.35 + z * 0.9) * env * (0.85 + 0.15 * Math.sin(t * 23)); } });
+  buffers.ratSqueak = [0, 1, 2].map((i) => make(0.35, (d, sr) => { let ph = 0; const n = 1 + i % 2; for (let j = 0; j < d.length; j++) { const t = j / sr, seg = (t * n / 0.3) % 1, f = 3200 + i * 400 + 900 * Math.sin(Math.PI * seg); ph += 2 * Math.PI * f / sr; d[j] += Math.sin(ph) * Math.sin(Math.PI * seg) * (t < 0.3 ? 0.35 : 0) * (0.8 + 0.2 * Math.sin(t * 380)); } }));
+  buffers.klaxon = make(1.4, (d, sr) => { let ph = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, on = (t % 0.7) < 0.5 ? 1 : 0, f = (t % 0.7) < 0.25 ? 440 : 370; ph += 2 * Math.PI * f / sr; d[j] += on * 0.32 * (Math.sign(Math.sin(ph)) * 0.6 + Math.sin(ph * 2) * 0.4); } });
+  buffers.surge = make(3.5, (d, sr) => { let y = 0, z = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; y += 0.08 * (x - y); z += 0.012 * (x - z); const env = Math.min(1, t / 0.6) * Math.min(1, (3.5 - t) / 1.4); d[j] += (y * 1.8 + z * 4) * env * (0.8 + 0.2 * Math.sin(t * 7)); } });
+  buffers.rumble = make(2.5, (d, sr) => { let z = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; z += 0.006 * (x - z); d[j] += z * 9 * Math.sin(Math.PI * t / 2.5) + Math.sin(2 * Math.PI * 38 * t) * 0.12 * Math.sin(Math.PI * t / 2.5); } });
   buffers.cellOut = make(0.4, (d, sr) => { metal(d, sr, [[0, 0.7, 2400]]); zap(d, sr, 0.02, 0.3, 1400, 300, 0.35); });
   buffers.cellIn = make(0.45, (d, sr) => { metal(d, sr, [[0, 1, 2900], [0.015, 0.6, 1700]], 120); zap(d, sr, 0.05, 0.38, 300, 1500, 0.3); });
   buffers.powerUp = make(0.7, (d, sr) => zap(d, sr, 0, 0.65, 180, 1400, 1));
@@ -175,7 +187,7 @@ function buildGraph() {
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
   // Walking and crawling: the surface alone (soft). Running: the boot with the cloth and gear (foleyStep).
   // Sprinting: the same, heavier and quicker, the gear jumping more.
-  for (const kind of ['sand', 'needles', 'grass', 'wood', 'tile', 'fabric', 'snow', 'concrete', 'asphalt', 'slab', 'grate', 'puddle']) {
+  for (const kind of ['sand', 'needles', 'grass', 'wood', 'tile', 'fabric', 'snow', 'concrete', 'asphalt', 'slab', 'grate', 'puddle', 'water', 'metal']) {
     buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
     buffers['run_' + kind] = [0, 1, 2, 3, 4].map((i) => make(0.3, (d, sr) => foleyStep(d, sr, kind, i, false)));
     buffers['sprint_' + kind] = [0, 1, 2, 3, 4].map((i) => make(0.3, (d, sr) => foleyStep(d, sr, kind, i, true)));
@@ -272,6 +284,37 @@ export function deafen(k, secs = 2.5) {
   g.setValueAtTime(g.value, t);
   g.setTargetAtTime(1 - 0.45 * k, t, 0.01);
   g.setTargetAtTime(1, t + secs * 0.35, secs * 0.3);
+}
+
+// Down the gutter (k 0..1: inside the sofa): a little of the top gone, much more reverb and echo off the walls.
+export function setEnclosed(k) {
+  if (!ctx || !encLp) return;
+  const t = ctx.currentTime;
+  encLp.frequency.setTargetAtTime(20000 * Math.pow(8000 / 20000, k), t, 0.15);
+  if (roomRv) roomRv.gain.setTargetAtTime(ROOM.wet * (1 + 0.9 * k), t, 0.15);
+  if (roomSlap) roomSlap.gain.setTargetAtTime(ROOM.slapOut * (1 + 1.4 * k), t, 0.15);
+}
+// Down the sofa's gutter (k 0..1, how far in): water running along the channel (rising and falling), drips
+// plinking somewhere off (echoed), and now and then a deep rumble through the walls. surge 0..1: the sluice open.
+let sofaAmb = null;
+export function sofaAmbience(k, surge = 0) {
+  if (!ctx || ctx.state !== 'running') return;
+  if (!sofaAmb) {
+    if (!k) return;
+    const n = ctx.sampleRate * 4, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    let y = 0; for (let i = 0; i < n; i++) { const x = Math.random() * 2 - 1; y += 0.15 * (x - y); d[i] = y * (0.8 + 0.2 * Math.sin(i / ctx.sampleRate * 2 * Math.PI * 0.5)); }
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.start();
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 700; bp.Q.value = 0.7;
+    const out = ctx.createGain(); out.gain.value = 0;
+    src.connect(bp).connect(out).connect(master); if (reverbIn) out.connect(reverbIn);
+    sofaAmb = { out, bp, drip: ctx.currentTime + 0.8, rumble: ctx.currentTime + 12 };
+  }
+  const t = ctx.currentTime, A = sofaAmb;
+  A.out.gain.setTargetAtTime(k * (0.28 + 0.7 * surge), t, 0.3);
+  A.bp.frequency.setTargetAtTime(700 + 500 * surge, t, 0.3);
+  if (k < 0.05) return;
+  if (t > A.drip) { A.drip = t + 0.25 + Math.random() * 1.1; play('drip', { volume: k * (0.15 + Math.random() * 0.25), rate: 0.8 + Math.random() * 0.5, wet: 0.7, echo: 0.6 }); }
+  if (t > A.rumble) { A.rumble = t + 18 + Math.random() * 25; play('rumble', { volume: k * 0.5, rate: 0.8 + Math.random() * 0.3, wet: 0.5, echo: 0.3 }); }
 }
 
 // A blast close by: a hard crack, a deep thump falling in pitch, and roar.
@@ -809,6 +852,8 @@ function footstep(d, sr, kind, variant) {
   const grains = [];
   if (kind === 'concrete') { softStep(d, sr, 'tile', rnd); for (let k = 0; k < 14; k++) { const at = Math.floor((0.01 + rnd() * 0.1) * sr), a = 0.08 + rnd() * 0.12; for (let i = 0; i < 0.003 * sr && at + i < d.length; i++) d[at + i] += noise() * a * Math.exp(-i / (0.0008 * sr)); } return; } // (bare concrete: the tile's click, gritty)
   if (kind === 'tile' || kind === 'fabric') return softStep(d, sr, kind, rnd);
+  if (kind === 'water') return waterStep(d, sr, rnd);
+  if (kind === 'metal') { metal(d, sr, [[0, 0.55, 380 + rnd() * 80], [0.004, 0.35, 1150 + rnd() * 300], [0.009, 0.2, 2300 + rnd() * 400]], 90, 0.06); return; }
   if (kind === 'snow') return snowStep(d, sr, rnd);
   // The street (world/street/): asphalt, gritty and dull; paving slabs, a crisp click and now and then the slab
   // rocking; a drain grate, a metal clank ringing; a puddle, a splash
@@ -888,6 +933,16 @@ function iceShatter(d, sr, variant) {
 // A boot on the tile floor: the heel's hard click and the weight's dull thud, then the sole rolling down
 // onto the toe (a softer slap) and a faint scuff of rubber. On a sofa's cushion (fabric): the weight sinking in,
 // a muffled thump with no click, and a rustle of the cloth.
+// A foot in shallow water: the slap and slosh, a few bubbles plinking after.
+function waterStep(d, sr, rnd) {
+  let y = 0, z = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr, x = Math.random() * 2 - 1; y += 0.3 * (x - y); z += 0.06 * (x - z);
+    const slap = (x - y) * Math.exp(-t / 0.018) * (t < 0.002 ? t / 0.002 : 1) * 0.9, slosh = z * 3 * Math.exp(-Math.abs(t - 0.06) / 0.05) * Math.min(1, t / 0.02);
+    d[i] += slap + slosh + Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t / 0.03) * 0.35;
+  }
+  for (let k = 0; k < 4; k++) { const at = 0.04 + rnd() * 0.18, f = 700 + rnd() * 1100; for (let j = Math.floor(at * sr); j < d.length; j++) { const t = j / sr - at; if (t > 0.04) break; d[j] += Math.sin(2 * Math.PI * f * (1 + t * 10) * t) * Math.exp(-t * 90) * 0.15; } }
+}
 function softStep(d, sr, kind, rnd) {
   const toe = 0.035 + rnd() * 0.03, f = 85 + rnd() * 25;
   let lp = 0, hp = 0, prev = 0, bp = 0, bp2 = 0;
@@ -948,7 +1003,7 @@ function foleyStep(d, sr, kind, variant, sprint) {
   footstep(base, sr, kind, variant);
   let pk = 0; for (let i = 0; i < base.length; i++) pk = Math.max(pk, Math.abs(base[i]));
   const soft = kind === 'fabric' || kind === 'grass';
-  const hard = kind === 'tile' || kind === 'wood' || kind === 'concrete' || kind === 'asphalt' || kind === 'slab' || kind === 'grate';
+  const hard = kind === 'tile' || kind === 'wood' || kind === 'concrete' || kind === 'asphalt' || kind === 'slab' || kind === 'grate' || kind === 'metal';
   const S = sprint ? 1 : 0;
   const toe = (sprint ? 0.018 : 0.038) + rnd() * 0.014;
   const f0 = (soft ? 150 : 210) + rnd() * 30, f1 = soft ? 70 : 88;

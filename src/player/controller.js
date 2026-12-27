@@ -370,6 +370,8 @@ export class PlayerController {
     this.aim = null; // where the camera aims ({ from, dir }: the game sets it each frame): the Cover button's + (_crossCover)
     this.ziplines = []; // (none on the map now) { from, to, point(s), board, dir, length }
     this.terrainSpeed = null; // (pos) -> how fast you go there on foot, 0..1 (the deep snow on the mountains' slopes)
+    this.terrainGrip = null; // (pos) -> how well the feet hold there, 0..1 (wet slime in the sofa's gutter: slower to start, turn and stop)
+    this.terrainDrift = null; // (pos) -> { x, z } m/s the ground carries you along there, or null (a surge of water in the gutter)
     // The drop at the start of a match: { phase: 'plane' | 'fall' | 'roll', vel }, null once on your feet.
     // 'plane': riding in it (the game puts you at its seat); 'fall': face down; 'roll': landing, rolling over.
     this.sky = null;
@@ -1477,6 +1479,7 @@ export class PlayerController {
       if (D) { if (D.t < DASH.push) acc = brake = turn = 0; else { brake = DASH.brake; turn *= DASH.steer; acc = Math.min(acc, 4); } }
       if (S) { acc *= S.ctl; turn *= S.ctl; brake = Math.min(brake, STUMBLE.brake); }
       if (this._fall) { acc = turn = 0; brake = STUMBLE.brake; }
+      if (this.terrainGrip) { const g = this.terrainGrip(root.position); if (g < 1) { acc *= g; brake *= g; turn *= g; } }
       // (pushing back hard against a dash or a sprint: more than the legs can take)
       const tl = Math.hypot(tx, tz);
       if (!S && !this._fall && tl > 0.5 && sp > STUMBLE.reverse.step && (tx * V.x + tz * V.z) / (tl * sp) < -0.5) {
@@ -1868,6 +1871,10 @@ export class PlayerController {
     if (this._fling) { // carried on out of a window
       if (this.grounded || (this._fling.t -= dt) <= 0) this._fling = null;
       else { root.position.x += this._fling.x * dt; root.position.z += this._fling.z * dt; this.solids?.push(root.position, false, true); }
+    }
+    if (this.terrainDrift && this.grounded && !this.move) { // (carried along by the ground: the gutter's surge)
+      const d = this.terrainDrift(root.position);
+      if (d) { root.position.x += d.x * dt; root.position.z += d.z * dt; this.solids?.push(root.position, false, true); }
     }
     if (!this.grounded) {
       // A ledge in reach of the hands: caught (mantling).

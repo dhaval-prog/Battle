@@ -3,8 +3,9 @@
 // a crate stacked on another falls off when the one under it goes, parked scooters topple on their side. A grenade's
 // blast throws them too. Each client works its own out (they're only seen, so nothing to agree on); all stand again
 // on a new match.
-//   KICK.add(group, { r, h, mode: 'tip' | 'slide', mass, on })  group: its origin at the foot of the thing, unrotated
-//     about x and z; r: its radius on the ground, h: its height; on: the item it's stacked on (it falls when that goes)
+//   KICK.add(group, { r, h, mode: 'tip' | 'slide', mass, on, bounds })  group: its origin at the foot of the thing, unrotated
+//     about x and z; r: its radius on the ground, h: its height; on: the item it's stacked on (it falls when that goes);
+//     bounds: [x0, z0, x1, z1] it stays in (world; its parent unturned)
 //   KICK.update(dt, movers)  movers: [{ x, z, y, vx, vz, r }] (the hero, bots, remote players: where and how fast)
 //   KICK.blast(pos, radius, power)   KICK.reset()
 import * as THREE from 'three';
@@ -24,9 +25,9 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 export const KICK = {
   items,
-  add(group, { r = 0.3, h = 0.8, mode = 'slide', mass = 1, on = null } = {}) {
+  add(group, { r = 0.3, h = 0.8, mode = 'slide', mass = 1, on = null, bounds = null } = {}) {
     group.updateMatrixWorld(true);
-    const it = { group, r, h, mode, mass, on, home: { p: group.position.clone(), q: group.quaternion.clone() }, vx: 0, vz: 0, vy: 0, spin: 0, tilt: 0, tiltV: 0, dir: new THREE.Vector3(1, 0, 0), down: false, moving: false, fallY: 0, wp: new THREE.Vector3() };
+    const it = { group, r, h, mode, mass, on, bounds, home: { p: group.position.clone(), q: group.quaternion.clone() }, vx: 0, vz: 0, vy: 0, spin: 0, tilt: 0, tiltV: 0, dir: new THREE.Vector3(1, 0, 0), down: false, moving: false, fallY: 0, wp: new THREE.Vector3() };
     group.getWorldPosition(it.wp);
     items.push(it);
     return it;
@@ -91,6 +92,10 @@ function step(it, dt) {
   // slide (the velocity is in world terms; moved in the parent's)
   _v.set(it.vx * dt, 0, it.vz * dt).applyQuaternion(pq);
   g.position.x += _v.x; g.position.z += _v.z;
+  // kept inside its bounds (world x0 z0 x1 z1, for a parent with no turn: the sofa's insides), bouncing off them
+  if (it.bounds) { const [x0, z0, x1, z1] = it.bounds, r = it.r;
+    if (g.position.x < x0 + r) { g.position.x = x0 + r; it.vx = Math.abs(it.vx) * 0.4; } else if (g.position.x > x1 - r) { g.position.x = x1 - r; it.vx = -Math.abs(it.vx) * 0.4; }
+    if (g.position.z < z0 + r) { g.position.z = z0 + r; it.vz = Math.abs(it.vz) * 0.4; } else if (g.position.z > z1 - r) { g.position.z = z1 - r; it.vz = -Math.abs(it.vz) * 0.4; } }
   // falling off what it stood on (the thing under it has gone) and landing
   if (it.on && (it.on.moving || it.on.down) && !it.fell) { it.fell = true; it.moving = true; it.vy = 0.5; if (it.mode !== 'tip') { it.spin += (Math.random() - 0.5) * 4; it.vx += (Math.random() - 0.5) * 1.5; it.vz += (Math.random() - 0.5) * 1.5; } }
   const floor = it.fell || !it.on ? it.home.p.y - (it.on ? it.on.h : 0) : it.home.p.y;
