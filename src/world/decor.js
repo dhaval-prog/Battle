@@ -24,11 +24,11 @@ float dcN(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
 float dcF(vec2 p){ float a=0.5, s=0.0; for(int k=0;k<5;k++){ s+=a*dcN(p); p=p*2.03+17.1; a*=0.5; } return s; }
 `;
 // (a copy of a toon material, its colour changed after its texture by body, with the world position vWP)
-function patched(mat, key, body) {
+function patched(mat, key, body, end = '') {
   const m = mat.clone();
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = 'varying vec3 vWP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'varying vec3 vWP;\n' + NOISE + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n  {' + body + '\n  }');
+    sh.fragmentShader = 'varying vec3 vWP;\n' + NOISE + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n  {' + body + '\n  }').replace('#include <tonemapping_fragment>', '{' + end + '\n}\n#include <tonemapping_fragment>');
   };
   m.customProgramCacheKey = () => key;
   return m;
@@ -49,20 +49,53 @@ export function decorateRoom({ room, scene, half, ext = 0, rug = true }) { // (e
     float edge = (1.0-smoothstep(0.0, 5.0, dw))*${f(F.edge)} + (1.0-smoothstep(0.0, 1.0, dw))*${f(F.skirtShadow)};
     float wear = blot*${f(F.blot)} + sc*${f(F.scuff)} + edge;
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(0.78,0.70,0.60), clamp(wear*2.2, 0.0, 1.0));
-    diffuseColor.rgb += (dcF(p*1.7)-0.5)*0.035;`;
+    diffuseColor.rgb += (dcF(p*1.7)-0.5)*0.035;
+    // (world metres) a path polished paler from the balcony door into the room, scuffed along it
+    vec3 W = vWP;
+    vec2 pa = W.xz - vec2(30.0, -58.0), ba = vec2(-12.0, 30.0);
+    float dp = length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)) + (dcF(W.xz * 0.15) - 0.5) * 4.0;
+    float path = 1.0 - smoothstep(2.5, 7.0, dp);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.08 + 0.02, path * 0.5);
+    diffuseColor.rgb *= 1.0 - path * 0.12 * smoothstep(0.7, 0.9, dcF(vec2(W.x * 2.5, W.z * 0.25)));
+    // arcs scratched in the tiles where the TV unit's end was swung out from the wall
+    float rr = length(W.xz - vec2(58.5, -33.0)), ang = atan(W.z + 33.0, W.x - 58.5);
+    float arcs = smoothstep(0.88, 0.95, dcN(vec2(rr * 7.0, ang * 1.5))) * step(W.z, -33.2) * (1.0 - smoothstep(14.0, 17.0, rr)) * smoothstep(9.0, 11.0, rr);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.25 + 0.04, arcs * 0.6);
+    // the floor darker against the back sofa's end, where it stands
+    float foot = step(5.3, W.x) * (1.0 - smoothstep(0.0, 2.4, W.x - 5.3)) * step(W.z, -27.8) * step(-52.6, W.z);
+    diffuseColor.rgb *= 1.0 - foot * 0.3;`;
+  // The glazed tiles mirror the window and the balcony door (a soft reflection, stronger at grazing angles).
+  const FLOOR_END = `
+    vec3 Vd = normalize(vWP - cameraPosition), R = reflect(Vd, vec3(0.0, 1.0, 0.0));
+    if (R.z < -0.05) {
+      float t = (-60.6 - vWP.z) / R.z; vec3 H = vWP + R * t;
+      float win = smoothstep(-37.3, -35.0, H.x) * (1.0 - smoothstep(8.0, 10.3, H.x)) * smoothstep(20.4, 23.5, H.y) * (1.0 - smoothstep(54.0, 57.0, H.y)) * smoothstep(0.4, 1.1, abs(H.x + 13.5));
+      float door = smoothstep(21.6, 24.0, H.x) * (1.0 - smoothstep(36.0, 38.5, H.x)) * smoothstep(0.7, 3.0, H.y) * (1.0 - smoothstep(52.5, 55.7, H.y)) * smoothstep(0.4, 1.1, abs(H.x - 31.0));
+      float fres = 0.05 + 0.6 * pow(1.0 - abs(Vd.y), 5.0);
+      gl_FragColor.rgb += vec3(1.0, 0.93, 0.82) * max(win, door) * exp(-t * 0.012) * fres * 0.45 * (0.75 + 0.25 * dcN(vWP.xz * 0.6));
+    }`;
   const WALL = `
     vec3 q = vWP / ${f(u)};
     float along = q.x + q.z;
     float low = 1.0 - smoothstep(0.0, ${f(Wl.height)}, q.y + (dcF(vec2(along*0.15, 0.0))-0.5)*2.5);
     float d = low*(${f(Wl.dirt)} + 0.12*dcF(vec2(along*0.35, q.y*0.6)));
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(0.72,0.64,0.55), clamp(d*2.0, 0.0, 1.0));
-    diffuseColor.rgb *= 1.0 - 0.04*smoothstep(0.55, 0.8, dcF(vec2(along, q.y)*0.12));`;
+    diffuseColor.rgb *= 1.0 - 0.04*smoothstep(0.55, 0.8, dcF(vec2(along, q.y)*0.12));
+    // (world metres) darker into the room's corners and up under the ceiling; hand marks round the light switch
+    // and by the balcony door's edge
+    vec3 W = vWP;
+    float dc = min(min(length(W.xz - vec2(-58.9, -58.9)), length(W.xz - vec2(58.9, -58.9))), min(length(W.xz - vec2(-58.9, 78.6)), length(W.xz - vec2(58.9, 78.6))));
+    float ao = (1.0 - smoothstep(0.0, 10.0, dc)) * 0.2 + smoothstep(61.0, 68.7, W.y) * 0.12;
+    float sw = step(W.x, -58.0) * (1.0 - smoothstep(1.5, 4.0, length(vec2(W.z - 14.7, (W.y - 29.5) * 0.8))));
+    float dr = step(W.z, -58.0) * (1.0 - smoothstep(0.0, 2.5, abs(W.x - 41.0))) * (1.0 - smoothstep(3.0, 7.0, abs(W.y - 27.0)));
+    float sm = max(sw, dr) * smoothstep(0.42, 0.75, dcF(W.xy * 0.9 + W.zz * 0.9));
+    diffuseColor.rgb *= 1.0 - ao - sm * 0.2;`;
   const done = new Map();
-  const swap = (o, key, body) => { o.material = done.get(o.material) ?? done.set(o.material, patched(o.material, key, body)).get(o.material); };
+  const swap = (o, key, body, end) => { o.material = done.get(o.material) ?? done.set(o.material, patched(o.material, key, body, end)).get(o.material); };
   const skirt = toon(DECOR.skirting.color);
   room.traverse((o) => {
     if (!o.isMesh) return;
-    if (/^(tile_|grout_bed)/.test(o.name)) swap(o, 'decor-floor', FLOOR);
+    if (/^(tile_|grout_bed)/.test(o.name)) swap(o, 'decor-floor', FLOOR, FLOOR_END);
     else if (/^(left_wall|right_wall|front_wall|back_wall_(left|right|below_window|pier))$/.test(o.name)) swap(o, 'decor-wall', WALL);
     else if (/^skirting_/.test(o.name)) { o.material = skirt; o.scale.y *= DECOR.skirting.grow; o.castShadow = true; }
   });
