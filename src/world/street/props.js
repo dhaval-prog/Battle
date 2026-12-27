@@ -83,7 +83,7 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
   const group = new THREE.Group(); group.name = 'street_props';
   const coll = new THREE.Group(); coll.name = 'street_props_collision';
   const B = new Builder(), F = new Builder(), SH = new Builder();
-  const breakables = [], footprints = [], signs = [];
+  const breakables = [], footprints = [], signs = [], wires = []; // (wires: each one's points, for the birds: world/street/life.js)
   const solid = (x, y, z, w, h, d, yaw = 0, metal = false) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), HIDDEN); b.position.set(x, y + h / 2, z); b.rotation.y = yaw; b.visible = false; if (metal) b.userData.metal = true; coll.add(b); return b; };
   const taken = []; // (spots used: [x, z, r])
   const clear = (x, z, r) => !taken.some(([a, b, q]) => Math.hypot(a - x, b - z) < q + r);
@@ -155,7 +155,7 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
     const pts = []; for (let i = 0; i <= K.wire.seg; i++) { const t = i / K.wire.seg; pts.push(new THREE.Vector3().lerpVectors(p0, p1, t).add(V(0, -sag * 4 * t * (1 - t), 0))); }
     // (never over a roof terrace lower than a head under it: such a wire isn't strung at all)
     if (pts.some((q) => layout.bld.some((b) => q.x > b.x0 + 0.2 && q.x < b.x1 - 0.2 && q.z > b.z0 + 0.2 && q.z < b.z1 - 0.2 && q.y < b.h + 2.2))) return;
-    B.at(new THREE.Matrix4()).colour(0.08, 0.08, 0.09).tube(pts, K.wire.r, 3);
+    B.at(new THREE.Matrix4()).colour(0.08, 0.08, 0.09).tube(pts, K.wire.r, 3); wires.push(pts);
   }
 
   // ---- along the walls: blade signs, lightboxes, AC units, shutters ----
@@ -304,7 +304,7 @@ export function buildProps(scene, solids, layout, town, { lite = false } = {}) {
 
   // ---- meshes ----
   const mat = propsMaterial();
-  const out = { group, coll, breakables, footprints, signs, props: null, signFaces: null, shutters: null };
+  const out = { group, coll, breakables, footprints, signs, wires, props: null, signFaces: null, shutters: null };
   if (B.count) { out.props = new THREE.Mesh(B.geometry(), mat); out.props.name = 'street_props'; out.props.castShadow = out.props.receiveShadow = true; group.add(out.props); }
   if (F.count) {
     const fm = new THREE.MeshBasicMaterial({ map: signAtlas(), vertexColors: true, toneMapped: true });

@@ -35,9 +35,13 @@ const _m = new THREE.Matrix3(), _mt = new THREE.Matrix3(), _I = new THREE.Matrix
 const _corr = new THREE.Vector3(), _d = new THREE.Vector3();
 const SIGNS = [[-1, -1, -1], [1, -1, -1], [-1, 1, -1], [1, 1, -1], [-1, -1, 1], [1, -1, 1], [-1, 1, 1], [1, 1, 1]];
 
-export function createPropPhysics({ ground, walls = [], lite = false, onHit = () => {}, onBreak = () => {}, onRelease = () => {} } = {}) {
+export function createPropPhysics({ ground, walls = [], lite = false, onHit = () => {}, onBreak = () => {}, onRelease = () => {}, onSettle = () => {} } = {}) {
   const P = PROP_PHYS, bodies = [], grid = new Map(), keyed = new Map();
-  let clock = 0, acc = 0;
+  let clock = 0, acc = 0, ids = 0;
+  // Online, whose doing it was: what this player moved (their shot, grenade, shove) is theirs to tell the others
+  // about once it comes to rest (onSettle); what someone else moved, theirs. Set before each shot, blast or push.
+  let mine = true;
+  const cause = (m) => { mine = !!m; };
   const cellOf = (v) => Math.floor(v / P.cell);
   const addWall = (w) => {
     w.on ??= true;
@@ -59,7 +63,8 @@ export function createPropPhysics({ ground, walls = [], lite = false, onHit = ()
       v: spec.v ? spec.v.clone() : new THREE.Vector3(), w: spec.w ? spec.w.clone() : new THREE.Vector3(),
       sleep: !spec.v, still: 0, woke: 0, hp: spec.hp ?? Infinity, hp0: spec.hp ?? Infinity, breaks: spec.breaks ?? null,
       hung: spec.hung ? { ...spec.hung, state: 'hung' } : null, temp: !!spec.temp, gone: false, colour: spec.colour ?? null, scale: spec.scale ?? null,
-      lastHit: 0, data: spec.data ?? null, i: bodies.length, dirty: true,
+      lastHit: 0, data: spec.data ?? null, i: bodies.length, dirty: true, mine: false,
+      id: spec.temp ? -1 : ids++, // (the same on every player's screen: the rooms are dressed the same, in the same order)
     };
     b.home = { pos: b.pos.clone(), q: b.q.clone() };
     if (!b.sleep) b.woke = clock;
@@ -75,7 +80,7 @@ export function createPropPhysics({ ground, walls = [], lite = false, onHit = ()
       let old = null; for (const o of bodies) if (!o.sleep && !o.gone && !o.hung && (!old || o.woke < old.woke)) old = o;
       if (old) { old.sleep = true; old.v.set(0, 0, 0); old.w.set(0, 0, 0); }
     }
-    b.sleep = false; b.still = 0; b.woke = clock;
+    b.sleep = false; b.still = 0; b.woke = clock; b.mine = mine;
   }
   // world inverse inertia: R diag(Ib) R^T
   function invI(b) {
@@ -169,7 +174,7 @@ export function createPropPhysics({ ground, walls = [], lite = false, onHit = ()
       if (hard > 1.2 && clock - b.lastHit > 0.12) { b.lastHit = clock; onHit(b, hard); }
       if (hard > P.breakV && b.breaks) { brk(b, 'land'); continue; }
       const sv = b.touch ? 1.6 : 1; // (lying on something: a little rocking left is still at rest)
-      if (b.v.length() < P.sleepV * sv && b.w.length() < P.sleepW * sv) { b.still += dt; if (b.still > P.sleepT) { b.sleep = true; b.v.set(0, 0, 0); b.w.set(0, 0, 0); } }
+      if (b.v.length() < P.sleepV * sv && b.w.length() < P.sleepW * sv) { b.still += dt; if (b.still > P.sleepT) { b.sleep = true; b.v.set(0, 0, 0); b.w.set(0, 0, 0); if (b.mine) onSettle(b); } }
       else b.still = 0;
     }
     // bodies against each other (as spheres): pushed apart, the other woken by a hard knock
@@ -182,7 +187,7 @@ export function createPropPhysics({ ground, walls = [], lite = false, onHit = ()
         const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, nz = dz / d, over = R - d, ta = a.mass / (a.mass + b.mass);
         const rv = (b.v.x - a.v.x) * nx + (b.v.y - a.v.y) * ny + (b.v.z - a.v.z) * nz;
         if (b.sleep && rv > -0.6 && Math.abs(ny) > 0.7) continue; // (resting on or under a sleeper: let it be)
-        if (b.sleep) wake(b);
+        if (b.sleep) { const m0 = mine; mine = a.mine; wake(b); mine = m0; } // (knocked by something: whoever moved that)
         a.pos.x -= nx * over * (1 - ta); a.pos.y -= ny * over * (1 - ta) * 0.5; a.pos.z -= nz * over * (1 - ta);
         b.pos.x += nx * over * ta; b.pos.y += ny * over * ta * 0.5; b.pos.z += nz * over * ta;
         if (rv < 0) {
@@ -199,11 +204,11 @@ export function createPropPhysics({ ground, walls = [], lite = false, onHit = ()
     while (acc >= P.dt) { stepOne(P.dt); acc -= P.dt; }
   }
 
-  function brk(b, why) { if (b.gone) return; b.gone = true; b.dirty = true; onBreak(b, why); }
+  function brk(b, why) { if (b.gone) return; b.gone = true; b.dirty = true; if (why !== 'land') b.mine = mine; onBreak(b, why); if (b.mine) onSettle(b); }
   // Something on a wall hit: crooked, then down.
   function knock(b, hard) {
     const H = b.hung;
-    if (H.state === 'hung' && !hard) { H.state = 'crooked'; H.tilt = (Math.random() < 0.5 ? -1 : 1) * (0.18 + Math.random() * 0.25); b.q.premultiply(_q.setFromAxisAngle(_n.set(...H.normal), H.tilt)); b.dirty = true; return; }
+    if (H.state === 'hung' && !hard) { H.state = 'crooked'; H.tilt = (Math.random() < 0.5 ? -1 : 1) * (0.18 + Math.random() * 0.25); b.q.premultiply(_q.setFromAxisAngle(_n.set(...H.normal), H.tilt)); b.dirty = true; b.mine = mine; if (mine) onSettle(b); return; }
     H.state = 'free'; b.sleep = true; wake(b);
     b.v.set(H.normal[0] * 0.8, 0.3, H.normal[2] * 0.8); b.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4);
     onRelease(b);
@@ -281,5 +286,24 @@ export function createPropPhysics({ ground, walls = [], lite = false, onHit = ()
     }
     for (const ws of keyed.values()) for (const w of ws) w.on = true;
   }
-  return { bodies, add, step, shot, blast, push, setWall, wakeIn, impulse, awake, wake, reset, addWall, knock, P };
+  // Online: a body as another player's game left it (net 'props': where it came to rest, hanging crooked or fallen,
+  // or broken). s: 0 at rest, 1 hanging crooked, 2 fallen off the wall, 3 broken.
+  const byId = new Map();
+  function netState(id, x, y, z, qx, qy, qz, qw, s) {
+    if (!byId.size) for (const b of bodies) if (b.id >= 0) byId.set(b.id, b);
+    const b = byId.get(id); if (!b) return null;
+    if (s === 3) { if (!b.gone) { const m0 = mine; mine = false; brk(b, 'net'); mine = m0; } return b; }
+    if (b.gone) b.gone = false; // (broken here, not there: theirs holds)
+    b.pos.set(x, y, z); b.q.set(qx, qy, qz, qw).normalize();
+    b.v.set(0, 0, 0); b.w.set(0, 0, 0); b.sleep = true; b.mine = false; b.dirty = true;
+    if (b.hung) b.hung.state = s === 1 ? 'crooked' : s === 2 ? 'free' : 'hung';
+    return b;
+  }
+  // What's told of a body: [id, x, y, z, qx, qy, qz, qw, s] (cm, and the turn to a thousandth).
+  const r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000;
+  function packState(b) {
+    const s = b.gone ? 3 : b.hung?.state === 'crooked' ? 1 : b.hung?.state === 'free' ? 2 : 0;
+    return [b.id, r2(b.pos.x), r2(b.pos.y), r2(b.pos.z), r3(b.q.x), r3(b.q.y), r3(b.q.z), r3(b.q.w), s];
+  }
+  return { bodies, add, step, shot, blast, push, setWall, wakeIn, impulse, awake, wake, reset, addWall, knock, cause, netState, packState, P };
 }

@@ -16,6 +16,8 @@
 //        tree: the forest piece it went into instead (world/forestBreak.js items, server/map/forest.json);
 //        vt: the server time your screen showed others at (Online.viewTime), for the server to rewind them to it
 //   { t: 'boom', at: [x, y, z] }                   your grenade went off there
+//   { t: 'props', d: [[id, x, y, z, qx, qy, qz, qw, s], ...] }  what you moved in the kit buildings' rooms, come to
+//        rest (s 0 at rest, 1 hanging crooked, 2 fallen off its wall, 3 broken; 40 at most a message)
 //   { t: 'melee', kind: 'butt' | 'punch', fin, hit: id | null }   you struck (player/melee.js): who it landed on, if
 //        anyone; the server checks the reach, the wall between, the time since the last and if it was from behind
 //   { t: 'self', dmg, why }                        you hurt yourself (a fall)
@@ -36,6 +38,8 @@
 //   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
 //   { t: 'kill', target, by, head }
 //   { t: 'boom', id, at }                          someone's grenade (for the blast)
+//   { t: 'props', d }                              what someone else moved in the rooms, where it came to rest; welcome
+//        carries props: the same, for everything moved since the match began
 //   { t: 'melee', id, kind, fin }                  someone struck (for the pose and the swish); a hit it landed comes
 //        as 'hit' with why 'melee' and fin (1 the finisher, 2 a takedown from behind), for the shove and stagger
 //   { t: 'tree', d: [[i, hp], ...], from, at?, b? }  forest pieces hurt (hp now; 0 broken) by a shot from `from` into

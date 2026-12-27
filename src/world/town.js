@@ -494,7 +494,7 @@ function building(b) {
 
 export function buildTown({ scene, solids }) {
   const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [], greenery = new THREE.Group(), kits = [];
-  const SM = structMaterials(), outline = [], obstacles = [], roofs = { parapets: [], units: [], screens: [], life: [] }, furniture = []; // (furniture: the kit buildings' furniture that breaks: world/townBreak.js) // (roofs: the terraces' pieces that break and move: world/structures/terrace.js)
+  const SM = structMaterials(), outline = [], obstacles = [], roofs = { parapets: [], units: [], screens: [], life: [], huts: [] }, furniture = []; // (furniture: the kit buildings' furniture that breaks: world/townBreak.js) // (roofs: the terraces' pieces that break and move: world/structures/terrace.js)
   greenery.name = 'town_greenery'; // (only seen, not solid: added to the scene by main.js, after the town's toon look)
   root.name = 'town';
   // The pad: a thin slab of concrete (its top 6 cm up: stepped onto).
@@ -522,6 +522,7 @@ export function buildTown({ scene, solids }) {
       roofs.units.push(...tr.units); roofs.screens.push(...tr.screens.map((q) => ({ ...q, name: b.name }))); roofs.life.push(...tr.life);
     }
     if (kitOut) kits.push({ name: b.name, x, z, y: 0.06, out: kitOut });
+    if (hut) { const [xa, ya, za, xb, yb, zb] = hut.box; roofs.huts.push({ name: b.name, x0: x + xa, z0: z + za, x1: x + xb, z1: z + zb, y: yb + 0.06, top: top + 0.06 }); } // (its stair hut's roof: world/street/fronts.js puts tanks and aerials on it)
     for (const f of furn) furniture.push({ ...f, name: b.name, x, z, y: 0.06 });
     if (plants) { plants.position.set(x, 0.06, z); greenery.add(plants); }
     for (const o of op) openings.push({ ...o, x, z, y: 0.06 });

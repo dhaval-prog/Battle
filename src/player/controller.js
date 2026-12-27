@@ -183,7 +183,8 @@ const VAULT_DEEP = 1.5, VAULT_PAST = 0.6; // m: the deepest top hopped over; whe
 // Over something knee high (a kerb, a low barrier: under `hopMax` m, from `low` m up running at it by itself): a long
 // stride over it with the run's own legs (style 'hop') at the pace it came in at (`speed`: at least min, at most max
 // m/s; `T` s at the least and the most, no quicker than `hop`), the body's floor `clear` m over the top, straight on
-// into the run. Nothing waist high (a barricade, a low wall) and no window is vaulted: no vault animation, a jump.
+// into the run. Nothing else waist high (a barricade, a low wall) is vaulted: no vault animation, a jump. A window is
+// climbed through (WINDOW_THRU).
 //  - a drop behind: landing with the knees bent by how far it came down (Character.land); one over `fall` m a real
 //    fall, still going at `keep` of the pace it came in at;
 //  - auto (the controller's autoVault, Settings › Auto vault): running or sprinting straight at it, over it by
@@ -196,6 +197,11 @@ const VAULT_DEEP = 1.5, VAULT_PAST = 0.6; // m: the deepest top hopped over; whe
 export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: [0.36, 1.1], hop: 0.36, clear: 0.05, window: 1.9, fall: 1.2, keep: 0.75,
   auto: { near: 0.3, nearPer: 0.03, far: 0.35, farPer: 0.06, look: 1.7, every: 1, contact: 0.25 },
   barDrop: 0.12, front: 0.15, past: 0.05, lift: 0.08, ease: 0.4 };
+// Through a window (VAULT: open air over the sill lower than `window`; its glass doesn't stop you: it shatters as you
+// go through, main.js kitGlass.touch): Jump in front of it, a sill `sill` m up (from the feet) with at least `room` m of opening over it, and no more than `drop` m down
+// the other side: the body ducks through, bent double (the crouch-walk), over the sill at `pace` m/s (T s at the least
+// and the most), and on. Never by itself (the auto vault).
+export const WINDOW_THRU = { sill: [0.45, 1.35], room: 0.8, drop: 2.2, pace: 1.6, T: [0.7, 1.3] };
 // Up onto a ledge: under HOP_UP m above the feet a hop up onto it at the run's pace (_startVault, style 'hop'; the auto
 // vault too, on the sprint). Higher, up to the hands' reach: a jump catches the edge and climbs up it (HANG).
 export const HOP_UP = 0.7;
@@ -732,11 +738,14 @@ export class PlayerController {
       const bx = p.x + f.x * (d + k + VAULT_PAST), bz = p.z + f.z * (d + k + VAULT_PAST), beyond = w.groundAt(bx, bz, top + 0.3);
       if (top - beyond > 0.4 && !w.raycast(_o.set(p.x, top + 0.3, p.z), f, d + k + VAULT_PAST + 0.25)) {
         // (the top bar's own width, where the floor first goes a little below the top: a barricade's splayed legs under it don't count)
-        // (no vault through a window, nor over anything waist high (a barricade, a low wall): a jump)
-        if (room < VAULT.window || rise >= VAULT.hopMax) return null;
+        // Through a window (open air over the sill lower than VAULT.window; any glass in it shatters as you go): Jump
+        // only, ducking through it (WINDOW_THRU). Over anything else waist high (a barricade, a low wall): a jump.
+        const thru = room < VAULT.window;
+        if (thru && (low || room < WINDOW_THRU.room || rise < WINDOW_THRU.sill[0] || rise > WINDOW_THRU.sill[1] || top - beyond > WINDOW_THRU.drop)) return null;
+        if (!thru && rise >= VAULT.hopMax) return null;
         let bar = 0.04;
         while (bar < k && w.groundAt(p.x + f.x * (d + bar + 0.05), p.z + f.z * (d + bar + 0.05), top + 0.3) > top - VAULT.barDrop) bar += 0.05;
-        return { kind: 'vault', d, top, deep: k, bar: Math.min(bar, k), to: new THREE.Vector3(bx, beyond, bz) };
+        return { kind: 'vault', d, top, deep: k, bar: Math.min(bar, k), to: new THREE.Vector3(bx, beyond, bz), window: thru };
       }
       break;
     }
@@ -1037,7 +1046,8 @@ export class PlayerController {
     const v0 = THREE.MathUtils.clamp(this._lastSpeed ?? 0, VAULT.speed.min, VAULT.speed.max);
     const D = Math.max(0.5, Math.hypot(l.to.x - p.x, l.to.z - p.z));
     // (at the run's own pace, slower over the top by `ease`, no quicker than VAULT.hop)
-    const T = THREE.MathUtils.clamp(Math.max(VAULT.hop, D * (1 + VAULT.ease) / v0), VAULT.T[0], VAULT.T[1]);
+    const T = l.window ? THREE.MathUtils.clamp(D / WINDOW_THRU.pace, WINDOW_THRU.T[0], WINDOW_THRU.T[1]) // (through a window: slower, ducked)
+      : THREE.MathUtils.clamp(Math.max(VAULT.hop, D * (1 + VAULT.ease) / v0), VAULT.T[0], VAULT.T[1]);
     const over = l.top + VAULT.clear; // (the body's floor just over the top: the run's own legs step over)
     // (the stretch the feet are over the top bar: from just before the near face to just past the far one)
     const bar = climb ? D : l.bar ?? l.deep ?? 0.3; // (up onto it: over the top to the end)
@@ -1048,7 +1058,8 @@ export class PlayerController {
     for (let i = 0; i <= 8; i++) { const u = s1 + (s2 - s1) * i / 8; K = Math.max(K, (over - y0 - (y1 - y0) * u) / (u * (1 - u))); }
     K = Math.max(K, VAULT.lift * 4); // (always a little lift off the floor: `lift` m at the top of the arc)
     const edge = new THREE.Vector3(p.x + dir.x * l.d, l.top, p.z + dir.z * l.d);
-    this.move = { kind: 'vault', style: 'hop', t: 0, T, from: p.clone(), to: l.to.clone(), over, s1, s2, K, edge, dir, deep: l.deep ?? 0.3, bar, v: D / T, vIn: this._lastSpeed ?? v0 };
+    if (l.window && this.c.has?.('walk_crouching_forward')) this.c.play('walk_crouching_forward', { fade: 0.15 }); // (bent double through the opening)
+    this.move = { kind: 'vault', style: l.window ? 'window' : 'hop', t: 0, T, from: p.clone(), to: l.to.clone(), over, s1, s2, K, edge, dir, deep: l.deep ?? 0.3, bar, v: D / T, vIn: this._lastSpeed ?? v0 };
     this.busy = 'climb'; this.vy = 0;
     this.onClimb?.('vault');
   }

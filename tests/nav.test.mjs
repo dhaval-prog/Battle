@@ -158,3 +158,25 @@ test('nav: a goal in a part that cannot be reached: the nearest reachable spot, 
   const [x] = p[p.length - 1];
   assert.ok(x < 5, `stays on its side: ${x}`);
 });
+
+test('nav: a door broken open: the room behind it reopens, and a way leads in', () => {
+  const rows = [
+    '..........',
+    '..........',
+    '####D#####',
+    '#........#',
+    '##########',
+  ];
+  let open = false;
+  const nz = rows.length, nx = rows[0].length;
+  const g = new NavGrid({ x0: 0, z0: 0, nx, nz, cell: 1 });
+  const sample = (x, z) => { const ch = rows[Math.floor(z)][Math.floor(x)]; return ch === '#' || (ch === 'D' && !open) ? NaN : 0; };
+  for (const _ of g.build(sample, { chunk: 7 }));
+  const end = (q) => q?.at(-1);
+  assert.ok(!(end(g.findPath(0.5, 0.5, 6.5, 3.5))?.[1] > 3), 'shut: no way in (only as near as it gets)');
+  open = true;
+  assert.ok(g.reopen(4, 2, 5, 3, sample) >= 9, 'the door and the room behind it');
+  const p = g.findPath(0.5, 0.5, 6.5, 3.5);
+  assert.ok(end(p)?.[1] > 3, 'a way in now');
+  assert.equal(g.reopen(4, 2, 5, 3, sample), 0, 'nothing more to open');
+});

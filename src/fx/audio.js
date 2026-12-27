@@ -187,7 +187,7 @@ function buildGraph() {
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
   // Walking and crawling: the surface alone (soft). Running: the boot with the cloth and gear (foleyStep).
   // Sprinting: the same, heavier and quicker, the gear jumping more.
-  for (const kind of ['sand', 'needles', 'grass', 'wood', 'tile', 'fabric', 'snow', 'concrete', 'water', 'metal']) {
+  for (const kind of ['sand', 'needles', 'grass', 'wood', 'tile', 'fabric', 'snow', 'concrete', 'asphalt', 'slab', 'grate', 'puddle', 'water', 'metal']) {
     buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
     buffers['run_' + kind] = [0, 1, 2, 3, 4].map((i) => make(0.3, (d, sr) => foleyStep(d, sr, kind, i, false)));
     buffers['sprint_' + kind] = [0, 1, 2, 3, 4].map((i) => make(0.3, (d, sr) => foleyStep(d, sr, kind, i, true)));
@@ -199,6 +199,13 @@ function buildGraph() {
   for (const mat of ['wood', 'glass', 'ceramic', 'metal', 'paper', 'plastic', 'fabric']) buffers['prop_' + mat] = [0, 1, 2].map((i) => make(0.35, (d, sr) => propHit(d, sr, mat, i)));
   buffers.glassBreak = [0, 1].map((i) => make(0.7, (d, sr) => smash(d, sr, true, i)));
   buffers.chinaBreak = [0, 1].map((i) => make(0.5, (d, sr) => smash(d, sr, false, i)));
+  buffers.spray = make(2.2, (d, sr) => { let lp = 0, hp = 0, pv = 0; for (let i = 0; i < d.length; i++) { const t = i / sr, n = noise(); lp += (n - lp) * 0.35; hp = 0.8 * (hp + lp - pv); pv = lp; const e = Math.min(1, t / 0.03) * (t > 1.8 ? Math.max(0, 1 - (t - 1.8) / 0.4) : 1); d[i] = (hp * 0.9 + (t < 0.02 ? noise() * 0.8 : 0)) * e * (0.85 + 0.15 * Math.sin(t * 37)); } }); // (a burst pipe: a hiss of water)
+  // The street's own sounds (main.js streetAmbience): a lit sign's buzz, the far-off traffic past the town, birds on
+  // the wires, a splash where a shot hits a puddle
+  buffers.signBuzz = make(1.2, (d, sr) => { for (let i = 0; i < d.length; i++) { const t = i / sr, e = Math.min(1, t / 0.1, (1.2 - t) / 0.1), w = (t * 120) % 1; d[i] = ((w < 0.5 ? 1 : -1) * 0.25 + Math.sin(2 * Math.PI * 240 * t) * 0.3 + noise() * 0.05) * e * 0.5; } });
+  buffers.traffic = make(4, (d, sr) => { let lp = 0, lp2 = 0; for (let i = 0; i < d.length; i++) { const t = i / sr, n = noise(); lp += (n - lp) * 0.01; lp2 += (lp - lp2) * 0.05; const swell = 0.6 + 0.4 * Math.sin(Math.PI * t / 4) + 0.25 * Math.sin(t * 2.1); d[i] = lp2 * 9 * swell * Math.min(1, t / 0.5, (4 - t) / 0.5); } });
+  buffers.chirp = [0, 1, 2].map((v) => make(0.5, (d, sr) => { const notes = [[0, 0.06, 3800, 4600], [0.09, 0.05, 4200, 3600], [0.17, 0.07, 3500, 5000], [0.3, 0.04, 4800, 4300]].slice(0, 2 + v); for (const [t0, len, f0, f1] of notes) { let ph = 0; for (let i = Math.floor(t0 * sr); i < Math.min(d.length, (t0 + len) * sr); i++) { const k = (i / sr - t0) / len; ph += (2 * Math.PI * (f0 + (f1 - f0) * k) * (1 + v * 0.05)) / sr; d[i] += Math.sin(ph) * Math.sin(Math.PI * k) * 0.4; } } }));
+  buffers.splash = [0, 1].map((v) => make(0.4, (d, sr) => { let lp = 0; for (let i = 0; i < d.length; i++) { const t = i / sr, n = noise(); lp += (n - lp) * 0.4; d[i] = (lp + n * 0.3) * Math.exp(-t / 0.07) * 0.8 + Math.sin(2 * Math.PI * (700 + v * 200) * (1 + t * 10) * t) * 0.2 * Math.exp(-t / 0.05); } }));
   buffers.fridgeHum = make(1.6, (d, sr) => { for (let i = 0; i < d.length; i++) { const t = i / sr, e = Math.min(1, t / 0.2, (1.6 - t) / 0.2); d[i] = (Math.sin(2 * Math.PI * 100 * t) * 0.5 + Math.sin(2 * Math.PI * 200 * t) * 0.25 + Math.sin(2 * Math.PI * 300 * t) * 0.1 + noise() * 0.04) * e * 0.5; } });
   buffers.clockTick = [0, 1].map((i) => make(0.08, (d, sr) => { for (let j = 0; j < d.length; j++) { const t = j / sr; d[j] = (Math.sin(2 * Math.PI * (i ? 3100 : 2600) * t) * 0.6 + noise() * 0.5) * Math.exp(-t / 0.004); } }));
   buffers.drip = [0, 1, 2].map((i) => make(0.3, (d, sr) => { for (let j = 0; j < d.length; j++) { const t = j / sr, f = (900 + i * 220) * (1 + t * 6); d[j] = Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.035) * Math.min(1, t / 0.002) * 0.7 + (t < 0.004 ? noise() * 0.3 : 0); } }));
@@ -848,6 +855,12 @@ function footstep(d, sr, kind, variant) {
   if (kind === 'water') return waterStep(d, sr, rnd);
   if (kind === 'metal') { metal(d, sr, [[0, 0.55, 380 + rnd() * 80], [0.004, 0.35, 1150 + rnd() * 300], [0.009, 0.2, 2300 + rnd() * 400]], 90, 0.06); return; }
   if (kind === 'snow') return snowStep(d, sr, rnd);
+  // The street (world/street/): asphalt, gritty and dull; paving slabs, a crisp click and now and then the slab
+  // rocking; a drain grate, a metal clank ringing; a puddle, a splash
+  if (kind === 'asphalt') { softStep(d, sr, 'tile', rnd); for (let i = 0; i < d.length; i++) d[i] *= 0.7; for (let k = 0; k < 40; k++) { const at = Math.floor((0.008 + rnd() ** 1.4 * 0.12) * sr), a = 0.04 + rnd() * 0.08; for (let i = 0; i < 0.002 * sr && at + i < d.length; i++) d[at + i] += noise() * a * Math.exp(-i / (0.0005 * sr)); } return; }
+  if (kind === 'slab') { softStep(d, sr, 'tile', rnd); if (variant === 1 || variant === 3) { const at = Math.floor((0.05 + rnd() * 0.03) * sr); for (let i = 0; i < 0.03 * sr && at + i < d.length; i++) { const t = i / sr; d[at + i] += (Math.sin(2 * Math.PI * 230 * t) * 0.35 + noise() * 0.15) * Math.exp(-t / 0.008); } } return; }
+  if (kind === 'grate') { softStep(d, sr, 'tile', rnd); metal(d, sr, [[0, 0.45, 820 + variant * 90], [0.006, 0.3, 1900 + variant * 140], [0.05, 0.12, 1250]], 90, 0.05); return; }
+  if (kind === 'puddle') { for (let i = 0, lp = 0; i < d.length; i++) { const t = i / sr, n = noise(); lp += (n - lp) * 0.3; d[i] = (lp * 1.4 + n * 0.25) * Math.exp(-t / 0.06) * Math.min(1, t / 0.004) + Math.sin(2 * Math.PI * (500 + variant * 120) * (1 + t * 8) * t) * 0.18 * Math.exp(-((t - 0.04 - variant * 0.01) ** 2) / 0.0001); } return; }
   const nG = { sand: 90, needles: 60, grass: 0, wood: 0 }[kind];
   for (let k = 0; k < nG; k++) grains.push({ t0: 0.012 + rnd() ** 1.5 * (kind === 'sand' ? 0.09 : 0.11), a: 0.3 + rnd() * 0.7, dec: 0.0006 + rnd() * 0.0016 });
   const snap = kind === 'needles' && variant === 2 ? 0.03 + rnd() * 0.03 : -1;
@@ -990,7 +1003,7 @@ function foleyStep(d, sr, kind, variant, sprint) {
   footstep(base, sr, kind, variant);
   let pk = 0; for (let i = 0; i < base.length; i++) pk = Math.max(pk, Math.abs(base[i]));
   const soft = kind === 'fabric' || kind === 'grass';
-  const hard = kind === 'tile' || kind === 'wood' || kind === 'concrete' || kind === 'metal';
+  const hard = kind === 'tile' || kind === 'wood' || kind === 'concrete' || kind === 'asphalt' || kind === 'slab' || kind === 'grate' || kind === 'metal';
   const S = sprint ? 1 : 0;
   const toe = (sprint ? 0.018 : 0.038) + rnd() * 0.014;
   const f0 = (soft ? 150 : 210) + rnd() * 30, f1 = soft ? 70 : 88;

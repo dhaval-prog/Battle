@@ -31,7 +31,7 @@ test('knee high: one smooth arc just over the top, on all the way, quickest in a
   assert.equal(path.at(-1).y, 0); assert.equal(landed.length, 1);
 });
 
-test('no vault over anything waist high (a barricade) nor through a window: Jump is a jump', () => {
+test('no vault over anything waist high (a barricade): Jump is a jump; a window: Jump climbs through, never by itself', () => {
   // a bar `top` m high from z 0.6 to 0.9, the floor at 0 either side; `lintel`: a window's top that far over the bar
   const ledgeFor = (top, lintel = 99) => {
     const on = (z) => z >= 0.6 && z <= 0.9;
@@ -45,9 +45,12 @@ test('no vault over anything waist high (a barricade) nor through a window: Jump
     return [ctl.ledge(), ctl.ledge(true)];
   };
   assert.deepEqual(ledgeFor(0.95), [null, null]); // (a barricade)
-  assert.deepEqual(ledgeFor(1.1, 1.2), [null, null]); // (a window)
+  const [win, winAuto] = ledgeFor(1.1, 1.2); // (a window)
+  assert.equal(win?.kind, 'vault'); assert.equal(win.window, true); assert.equal(winAuto, null);
+  assert.equal(ledgeFor(1.1, 0.6)[0], null); // (too small an opening to get through)
   assert.equal(ledgeFor(0.5)[1]?.kind, 'vault'); // (knee high: still hopped over)
-  assert.equal(ledgeFor(0.5, 1.2)[1], null); // (not even a low window)
+  assert.equal(ledgeFor(0.5, 1.2)[1], null); // (a low window: not by itself)
+  assert.equal(ledgeFor(0.6, 1.2)[0]?.window, true); // (but Jump climbs through a low one)
 });
 
 test('a drop behind lands harder (the knees bend more)', () => {

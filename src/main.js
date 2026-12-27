@@ -13,6 +13,8 @@ import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainers, containerTextures } from './world/container.js';
 import { buildStreet } from './world/street/index.js';
+import { buildSkylinePrint } from './world/backdrop.js';
+import { LIGHTS } from './world/timeOfDay.js';
 import { buildCoverProps, coverPropTextures, loadBarrierModels } from './world/coverProps.js';
 import { loadHouseModels, houseTextures } from './world/houses.js';
 import { insideTextures } from './world/houseInside.js';
@@ -671,7 +673,7 @@ const blastMarks = new BlastMarks(scene, { get solids() { return solids; }, impa
 const wallHoles = new Set(); // (the buildings' groups with holes cut)
 {
   const blast = blastMarks.blast.bind(blastMarks), clear = blastMarks.clear.bind(blastMarks);
-  blastMarks.blast = (at, quiet = false) => { blast(at, quiet); wallHole(at); roomClutter?.blast(at); if (!quiet) indoor?.blast(at); };
+  blastMarks.blast = (at, quiet = false) => { blast(at, quiet); wallHole(at); roomClutter?.blast(at); if (!quiet) indoor?.blast(at, 1, !indoorRemote); };
   blastMarks.clear = () => { clear(); roomClutter?.reset(); indoor?.reset(); for (const g of wallHoles) restoreMeshes(g); wallHoles.clear(); forestBreak?.dropFaces?.(); };
 }
 function wallHole(at) {
@@ -1456,8 +1458,19 @@ function loadWorld() {
       glass: (box, at, dir, n) => { if (n) shards.burst(box, at, dir, n); play('glass', { volume: n ? 0.45 : 0.8, rate: rand(1.05, 1.25), pos: at, camera, wet: 0.25 }); },
       clang: (at) => play('hit_metal', { volume: 1, rate: rand(0.45, 0.55), pos: at, camera, wet: 0.3, echo: 0.3 }),
       fall: (at) => play('knockWood', { volume: 0.7, rate: 0.7, pos: at, camera }),
+      creak: (at) => play('creak', { volume: 0.35, rate: rand(1.3, 1.6), pos: at, camera, wet: 0.2 }), // (a sign swinging on its last bolt)
+      spray: (at) => play('spray', { volume: 0.6, rate: rand(0.9, 1.1), pos: at, camera, wet: 0.2 }), // (a shot water barrel)
+      surface: (at, dir) => gunFx.surfaceAt(at, dir), // (for the pocks a shot leaves on the town's walls)
+      splash: (at) => play('splash', { volume: 0.7, rate: rand(0.9, 1.15), pos: at, camera, wet: 0.2 }), // (a shot into a puddle)
     } });
     street.outline.forEach(outlineShell);
+    // the town's skyline, framed on the room's front wall (the bare one; the back one has the window), found where
+    // that wall is (world/backdrop.js)
+    {
+      const y = 0.3 * ROOM_TOP, hit = new THREE.Raycaster(new THREE.Vector3(0, y, 0), new THREE.Vector3(0, 0, 1), 0, ROOM.half * ROOM.scale * 2).intersectObject(m, true)[0];
+      const z = (hit ? hit.point.z : 2.4 * ROOM.scale) - 0.12;
+      buildSkylinePrint(scene, { x: 0, y, z, yaw: Math.PI, w: 0.36 * ROOM.half * ROOM.scale * 2, dusk: LIGHTS.k, px: VLOW ? 1024 : 2048 });
+    }
     addProbeFields(street.probes); // (last: the open street, after the buildings and containers)
     scene.traverse((o) => { if (o.isDirectionalLight && (!sunLight || o.castShadow)) sunLight = o; });
     // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
@@ -1473,7 +1486,7 @@ function loadWorld() {
       roomForest.breakables.push(...townBreakables({ solids, town, cover, kits: kitBuildings }));
       const townSound = (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.4 }); };
       forestBreak = createForestBreak({
-        kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse, onCrush: townCrush, onFurniture: (f, from, now) => (now ? indoor?.settleFurniture(f) : indoor?.breakFurniture(f, from)), lite: VLOW || isTouch }),
+        kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse, onCrush: townCrush, onFurniture: furnitureBroke, lite: VLOW || isTouch }),
         root: roomForest.root, solids, items: roomForest.breakables, mats: roomForest.breakMats, leafMap: roomForest.leafMap,
         culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
@@ -1753,7 +1766,7 @@ function loadGame() {
     onMeleeHit: botMeleeHit,
     onMeleeStart: (e) => play('swish', { volume: 0.7, rate: rand(0.95, 1.08), pos: e.root.position, camera, delay: 0.06 }),
     respawn: enemyDropIn,
-    onDeath: (e) => teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500),
+    onDeath: (e) => void deathKnock(e.root.position, true) || teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500),
   }));
   setupBots();
   makeRemote = (id, name, b, look) => hitFx.prep(new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b, unpackLook(look) ?? randomLook()), body: b, load: (gid) => loadGear(loader, gid), plane: () => skyDrop.copy() }, id, name));
@@ -3328,7 +3341,8 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   if (!vitals.alive) {
     buzz([60, 40, 160]);
     // Fall the way the blast pushes you.
-    ctl.die(deathClip(ctl, from, head), from, why === 'grenade' ? 2 : 1); // (the fall away from it: controller deathClip)
+    ctl.die(deathClip(ctl, from, head), from, why === 'grenade' ? 2 : 1);
+    deathKnock(hero.root.position, true); // (what's round you knocked as you go down: your game tells the others) // (the fall away from it: controller deathClip)
     resetInput();
     document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
     if (teamOn()) setTimeout(() => { if (ctl.dead && mode === 'play' && !teamOver) spectate(1); }, 1600); // (a team match: no coming back; watch a teammate)
@@ -4876,6 +4890,11 @@ function drawSight(S) {
     sightEl.classList.toggle('tired', breath.tired > 0);
   }
 }
+// First person: the eye in front of the head bone (m), how fast the view eases in and out of it, how closely it
+// follows the head's bob, and how much wider the view is.
+const FPP_CAM = { ahead: 0.13, up: 0.09, ease: 10, follow: 22, fov: 10 }; // (fov: degrees wider, as first-person views are)
+let fppK = 0, fppSnap = true;
+const fppEye = new THREE.Vector3(), fppSmooth = new THREE.Vector3();
 function placeCamera() {
   // (the scope fitted to the gun in the hands shows on it; a scope newly on it, or a gun taken that has one: looked
   // through when aiming, however it got there: picked up after the gun, or before it and fitted when the gun came)
@@ -4889,8 +4908,8 @@ function placeCamera() {
   // (Also when a wall has pushed the camera up against the head: rather than a view of the inside of the head.
   // A little apart to come back, so it doesn't flicker at the edge.)
   const near = thirdPos.distanceTo(headAt); // (from the head itself: squeezed, the camera rises over it)
-  camHugsHead = ads < 0.3 && near < (camHugsHead ? TOO_CLOSE + 0.1 : TOO_CLOSE);
-  hero.setFirstPerson((ads > 0.55 && !S.back && !S.third) || camHugsHead); // (the head hidden: the view is at the sight)
+  camHugsHead = ads < 0.3 && fppK < 0.4 && near < (camHugsHead ? TOO_CLOSE + 0.1 : TOO_CLOSE);
+  hero.setFirstPerson((ads > 0.55 && !S.back && !S.third) || camHugsHead || fppK > 0.4); // (the head hidden: the view is at the sight)
   // Looking down a scope: the scope picture replaces the rifle.
   const scoped = !!S.scope && ads > 0.85;
   hero.hideRifle(scoped || !!ctl.sky); // (put away for the drop)
@@ -5260,7 +5279,7 @@ function updatePlay(dt) {
   { const f = !ctl.grounded && !ctl.move && !ctl.sky && !ctl.dead ? THREE.MathUtils.clamp((-ctl.vy - FALL_CAM.from) / (FALL_CAM.full - FALL_CAM.from), 0, 1) : 0;
     fallCam += (f - fallCam) * (1 - Math.exp(-(f > fallCam ? FALL_CAM.in : FALL_CAM.out) * dt));
     camHeight.big = settings.shake !== false; }
-  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + (sprintCam * SPRINT_CAM.fov + sprintKick * (1 - sprintKick) * 4 * CAM_FEEL.sprintKick.fov + fallCam * FALL_CAM.fov) * motionK() - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
+  thirdFov += (baseFov() + fppK * FPP_CAM.fov - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + (sprintCam * SPRINT_CAM.fov + sprintKick * (1 - sprintKick) * 4 * CAM_FEEL.sprintKick.fov + fallCam * FALL_CAM.fov) * motionK() - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
@@ -5299,10 +5318,22 @@ function updatePlay(dt) {
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
+  // First person (the Camera setting): the view at the player's eyes, in front of the head (hidden), the body and
+  // the gun below; back to third person for the drop, death and free look (eased between, FPP_CAM).
+  fppK += (((settings.camera === 'first' && !sp && !ctl.dead && !freeLook) ? 1 : 0) - fppK) * (1 - Math.exp(-FPP_CAM.ease * dt));
+  if (fppK < 1e-3) fppK = 0;
+  if (fppK > 0) {
+    hero.bones.Head.getWorldPosition(fppEye);
+    _fwdFlat.set(lookDir.x, 0, lookDir.z).normalize();
+    fppEye.addScaledVector(_fwdFlat, FPP_CAM.ahead).addScaledVector(right, hero.peek * PEEK_CAM.side * 0.5).y += FPP_CAM.up;
+    if (settings.shake !== false) fppEye.y -= stepKick * STEP_KICK.dip; // (each footfall: a small dip)
+    fppSmooth.lerp(fppEye, fppSnap ? 1 : 1 - Math.exp(-FPP_CAM.follow * dt)); fppSnap = false; // (the head's bob, softened)
+    aimFromCam.lerp(fppSmooth, fppK);
+  } else fppSnap = true;
   // Under a low ceiling (the stairwell, under the leaning pillow, a drawer): the camera goes down under it
   // rather than coming in (which cut the head off at the top of the view), and the view tilts up to keep the
   // head in it (LOW_CAM). From a height a little under the camera, so a step behind doesn't count.
-  if (!sp) {
+  if (!sp && fppK < 0.5) {
     const from = Math.max(focus.y + 0.3, Math.min(orbitCentre.y, aimFromCam.y) - 0.9);
     const roof = Math.min(solids.ceilingAt(orbitCentre.x, orbitCentre.z, from), solids.ceilingAt(aimFromCam.x, aimFromCam.z, from));
     const lowWant = THREE.MathUtils.clamp(aimFromCam.y + LOW_CAM.room - roof, 0, Math.max(0, aimFromCam.y - focus.y - LOW_CAM.min));
@@ -5311,8 +5342,7 @@ function updatePlay(dt) {
   aimFromCam.y -= lowCam;
   lowTilt = Math.atan2(lowCam, Math.max(0.5, dist)) * LOW_CAM.tilt;
   const want = aimFromCam.distanceTo(orbitCentre);
-  keepCamOut(orbitCentre, aimFromCam);
-  keepOutOfFurniture(orbitCentre, aimFromCam);
+  if (fppK < 0.98) { keepCamOut(orbitCentre, aimFromCam); keepOutOfFurniture(orbitCentre, aimFromCam); } // (at the eyes: inside the body's own clearance already)
   // (How squeezed: by how far in from where it would be the walls put it, below SQUEEZE.from m.)
   const got = aimFromCam.distanceTo(orbitCentre);
   const sq = got < want - 0.05 ? THREE.MathUtils.clamp((SQUEEZE.from - got) / (SQUEEZE.from - SQUEEZE.full), 0, 1) : 0;
@@ -5339,7 +5369,7 @@ function updatePlay(dt) {
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
   if (fallCam > 1e-3) camera.rotateX(-FALL_CAM.tilt * fallCam); // (falling: a look down towards the ground)
   if (Math.abs(sprintLean) > 1e-4) camera.rotateZ(sprintLean); // (sprinting: into the turn)
-  updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5, _feetAt.copy(hero.root.position));
+  updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5 && fppK < 0.5, _feetAt.copy(hero.root.position));
   thirdPos.copy(camera.position);
   // Where the crosshair points: the ground, or far away into the sky (seen
   // from the eye behind the sight when aiming through it).
@@ -5913,7 +5943,7 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ if (m.props?.length) { if (indoor) indoor.netProps(m.props); else pendingProps = m.props; } /* (the rooms' loose things where others left them) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'over': {
       if (inLobby()) break; // (someone left during the lobby's countdown: keep waiting for players)
       const rows = m.board.map(([id, name, kills]) => ({ name, kills, me: id === me }));
@@ -5952,6 +5982,7 @@ function netMessage(m) {
       }
       break;
     case 'kill':
+      if (m.target !== me) { const r = remotes.get(m.target); if (r?.c?.root) deathKnock(r.c.root.position, false); }
       if (m.target !== me || m.by !== me) toast(m.by === null || m.by === m.target ? `${nameOf(m.target)} died` : `${nameOf(m.by)} ${m.why === 'melee' ? 'took down' : 'shot'} ${nameOf(m.target)}${m.head ? ' (head)' : ''}`, 2500);
       break;
     case 'shot': {
@@ -5964,6 +5995,7 @@ function netMessage(m) {
         if (t > 0 && _thr.copy(from).addScaledVector(dir, t).distanceTo(me) < 4) ctl.threatAt(from);
       }
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
+      indoor?.shot(from, dir.clone().normalize(), m.end ?? 300, false); // (what it hit in the rooms: theirs to tell where it went)
       if (m.gun !== 'toaster') nearMiss(from, dir.clone().normalize(), m.end ?? 300); // (passing close: its crack, and you're suppressed; not a slice of toast)
       const G = GUNS[m.gun] ?? GUNS.tommy;
       r.lastGun = m.gun; // (for their hits on you: the slime gun's acid, acidScreen)
@@ -5975,7 +6007,8 @@ function netMessage(m) {
       if (firstPellet) play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
-    case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); blastMarks.blast(at); break; }
+    case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); indoorRemote = true; blastMarks.blast(at); indoorRemote = false; break; }
+    case 'props': indoor?.netProps(m.d); break; // (what someone else moved in the rooms, where it came to rest)
     // Someone struck (their pose and the swish; a hit it landed comes as 'hit').
     case 'melee': { const r = remotes.get(m.id); if (!r?.c) break; r.c.strike(m.kind === 'butt' ? 'butt' : 'punch', !!m.fin); play('swish', { volume: 0.7, pos: r.root.position, camera, delay: 0.06 }); break; }
     // The forest hurt (by anyone's shot or grenade, yours too): each piece's health now, as the server keeps it.
@@ -5984,7 +6017,7 @@ function netMessage(m) {
       for (const [i, hp] of m.d ?? []) { treeState.set(i, hp); if (live) forestBreak.net(i, hp, from, at, !!m.b); }
       break;
     }
-    case 'go': treeState.clear(); forestBreak?.reset(); break; // (a new match: the server's forest is whole again)
+    case 'go': treeState.clear(); forestBreak?.reset(); indoor?.reset(); break; // (a new match: the server's forest is whole again)
     case 'smoke': redSmoke.start(new THREE.Vector3(...m.at), null, camera); break; // (someone's Red Smoke)
     case 'spawn': if (m.id === me) { placeAt(m.spawn); if (mode === 'play') startDrop(); } break; // (back by plane)
     case 'fix': hero.root.position.set(...m.p); ctl.vy = 0; break;
@@ -6206,11 +6239,33 @@ function slideDust(dt) {
 // Under a roof (a ceiling within 7 m overhead): inside a building.
 const _inP = new THREE.Vector3(), _inUp = new THREE.Vector3(0, 1, 0);
 function indoors(p) { return solids.ray(_inP.copy(p).setY(p.y + 1.6), _inUp, 7, 'shot') < 7; }
+// The street's own sounds where the camera is (world/street/: its character there, street.zoneAt): drips and the AC
+// units' hum down the alleys, the far-off traffic on the main road, a stall sizzling in the market, the cranes and
+// containers clanking far off in the yard; birds on the wires when it's been quiet a while (street.calm: they go
+// quiet, and fly, at gunfire); a lit sign's buzz close by.
+const AMB = { zone: 0, hum: 0, birds: 3, buzz: 0 }, _ambP = new THREE.Vector3(), _ambQ = new THREE.Vector3();
+function streetAmbience(dt) {
+  if (!street || !hero || paused) return;
+  const c = camera.position;
+  if (c.x < -36 || c.x > 48 || c.z < -30 || c.z > 38 || c.y > 22) return;
+  const zone = street.zoneAt(c.x, c.z), calm = street.calm, near = (r) => _ambP.set(c.x + rand(-r, r), Math.max(0.3, c.y - 1), c.z + rand(-r, r));
+  if ((AMB.zone -= dt) <= 0) {
+    if (zone === 'alley') { play('drip', { volume: 0.2, rate: rand(0.9, 1.2), pos: near(5), camera, wet: 0.45, echo: 0.3 }); AMB.zone = rand(1.2, 3); }
+    else if (zone === 'main') { play('traffic', { volume: 0.14, rate: rand(0.9, 1.05), wet: 0.3 }); AMB.zone = 3.7; }
+    else if (zone === 'yard') { play('hit_metal', { volume: 0.1, rate: rand(0.3, 0.45), pos: near(25), camera, wet: 0.5, echo: 0.6 }); AMB.zone = rand(6, 12); }
+    else if (zone === 'market') { play('spray', { volume: 0.05, rate: rand(1.8, 2.2), pos: near(3), camera, wet: 0.2 }); AMB.zone = rand(1.6, 2.4); }
+    else { play('traffic', { volume: 0.07, rate: rand(0.85, 1), wet: 0.4 }); AMB.zone = 3.8; }
+  }
+  if ((AMB.hum -= dt) <= 0) { AMB.hum = 1.5; if (zone === 'alley' || zone === 'street') play('fridgeHum', { volume: 0.06, rate: 0.62, pos: near(3), camera, wet: 0.2 }); }
+  if ((AMB.birds -= dt) <= 0) { AMB.birds = rand(2, 5); if (calm > 0.8) play('chirp', { volume: 0.2 * calm, rate: rand(0.9, 1.15), pos: near(12).setY(6), camera, wet: 0.3 }); }
+  if ((AMB.buzz -= dt) <= 0) { AMB.buzz = 1.1; if (street.props.signs.some((sg) => _ambQ.copy(sg.centre).applyMatrix4(sg.m).distanceTo(c) < 3.5)) play('signBuzz', { volume: 0.1, rate: rand(0.98, 1.02), pos: _ambQ, camera, wet: 0.1 }); }
+}
 function surfaceAt(p) {
-  const sk = sofaIn?.stepKind(p); if (sk) return sk; // (inside the sofa: what's underfoot there)
+  const sofaK = sofaIn?.stepKind(p); if (sofaK) return sofaK; // (inside the sofa: what's underfoot there)
   const fs = roomForest?.surfaceAt(p); if (fs) return fs; // (the forest: its grass, or leaves and needles)
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
+  const sk = street?.groundKind(p); if (sk && !indoor?.insideAny(p)) return sk; // (the town's street: asphalt, paving slabs, a grate, a puddle)
   return indoor?.floorKind(p) ?? 'tile'; // (in a kit building: its room's floor, boards, tiles or bare concrete)
 }
 // Running and sprinting kick up a little dust off the floor and the play mat where each foot comes down: a
@@ -6239,16 +6294,39 @@ function reloadProgress() {
   const up = hero.upper;
   return up?.action ? Math.min(1, up.action.time / up.action.getClip().duration) : null;
 }
+// A kit building's furniture broken (world/townBreak.js): it falls apart (whoever's shot it was tells the others
+// where its pieces knocked things: indoor), and the CPU soldiers' map opens up where it stood (the locked store
+// room's door: the room behind it), a frame later, once its collision's gone.
+const navReopen = [];
+// A body going down (a while after the shot: as it hits the floor): what's round it knocked about (indoor.knock).
+function deathKnock(p, mine) { const at = p.clone(); setTimeout(() => indoor?.knock(at.setY(at.y + 0.25), 1.0, mine), 650); }
+function furnitureBroke(f, from, now) {
+  if (now) indoor?.settleFurniture(f);
+  else indoor?.breakFurniture(f, from, !!from && !!hero && from.distanceTo(hero.root.position) < 2.5);
+  const [x0, , z0, x1, , z1] = f.box; navReopen.push([f.x + x0, f.z + z0, f.x + x1, f.z + z1]);
+}
+let indoorRemote = false; // (a blast someone else's game sent: what it moves is theirs to tell)
+let pendingProps = null; // (online: the rooms as the server keeps them, come before the rooms were made)
+let propsSendT = 0;
 // What's in the kit buildings' rooms: shoved by whoever walks into it (the hero, the CPU soldiers, the other
 // players), the doors swinging away from them (world/interior/indoor.js).
 const _inSold = [], _inPool = Array.from({ length: 48 }, () => ({ pos: new THREE.Vector3(), vel: new THREE.Vector3() }));
 function indoorTick(dt) {
   _inSold.length = 0;
-  const add = (p, v) => { if (_inSold.length >= _inPool.length || !indoor.insideAny(p)) return; const s = _inPool[_inSold.length]; s.pos.copy(p); if (v) s.vel.set(v.x, 0, v.z); else s.vel.set(0, 0, 0); _inSold.push(s); };
-  if (mode === 'play' && hero && ctl && !ctl.sky) add(hero.root.position, ctl.vel);
-  for (const e of enemies) if (!e.dead && e.root) add(e.root.position, e.ctl?.vel);
-  for (const r of remotes.values()) if (r.alive && r.c?.root) add(r.c.root.position, null);
+  const add = (p, v, mine) => { if (_inSold.length >= _inPool.length || !indoor.insideAny(p)) return; const s = _inPool[_inSold.length]; s.pos.copy(p); if (v) s.vel.set(v.x, 0, v.z); else s.vel.set(0, 0, 0); s.mine = mine; _inSold.push(s); };
+  if (mode === 'play' && hero && ctl && !ctl.sky) add(hero.root.position, ctl.vel, true);
+  for (const e of enemies) if (!e.dead && e.root) add(e.root.position, e.ctl?.vel, true);
+  for (const r of remotes.values()) if (r.alive && r.c?.root) add(r.c.root.position, null, false); // (theirs: their game tells where it went)
   indoor.update(dt, camera, _inSold);
+  if (pendingProps) { indoor.netProps(pendingProps); pendingProps = null; }
+  // (the CPU soldiers' map opened where furniture broke: ai/navgrid.js reopen)
+  if (navReopen.length && nav?.ready) { const sample = solidsSampler(solids); for (const [x0, z0, x1, z1] of navReopen.splice(0)) nav.reopen(x0, z0, x1, z1, sample); }
+  // Online: what you moved that's come to rest, for the others (net 'props'), a few times a second.
+  if (online && (propsSendT -= dt) <= 0) {
+    propsSendT = 0.25;
+    const d = indoor.takeSettled();
+    for (let i = 0; i < d.length; i += 40) online.send({ t: 'props', d: d.slice(i, i + 40) });
+  }
 }
 function updateSteps(dt) {
   const p = hero.root.position;
@@ -6369,11 +6447,13 @@ function tick(dt, render = true) {
     decor?.update(dt, camera, renderer);
     updateGreenery(dt); // (the town's ivy and planter bushes in the wind)
     for (const k of kitBuildings) k.update(camera); // (their insides and details by distance: world/kit/building.js)
-    street?.update(camera, dt, sunLight);
-    KICK.update(dt, kickMovers(dt));
+    const movers = kickMovers(dt);
+    street?.update(camera, dt, sunLight, movers); // (its cloth in the wind, the birds, the cat, the litter, its lit signs)
+    streetAmbience(dt);
+    KICK.update(dt, movers); // (barrels, crates, boards and scooters shoved or tipped by whoever runs into them: world/kickables.js)
     if (sofaIn && ctl && !ctl.terrainGrip) { ctl.terrainSpeed = (p) => sofaIn.speedAt(p); ctl.terrainGrip = (p) => sofaIn.gripAt(p); ctl.terrainDrift = (p) => sofaIn.driftAt(p); } // (the sofa's gutter: slower in the water, slippery slime, carried by the surge)
     if (sofaIn) { const ppl = []; if (hero && ctl && !ctl.dead) ppl.push(hero.root.position); for (const e of enemies) if (!e.dead) ppl.push(e.root.position); for (const [, r] of remotes) if (r.root && r.root.visible !== false) ppl.push(r.root.position);
-      sofaIn.update(dt, { camera, hero: hero ? hero.root.position : null, heroGrounded: ctl?.grounded, people: ppl, effects, shake: camShake }); } // (the sofa's insides alive: world/sofaInterior.js) // (barrels, crates, boards and scooters shoved or tipped by whoever runs into them: world/kickables.js)
+      sofaIn.update(dt, { camera, hero: hero ? hero.root.position : null, heroGrounded: ctl?.grounded, people: ppl, effects, shake: camShake }); } // (the sofa's insides alive: world/sofaInterior.js)
     for (const U of WALL_UNITS) { const f = U.seen.userData.fan; if (f && !U.stopped && Math.abs(U.pos.x - camera.position.x) + Math.abs(U.pos.z - camera.position.z) < 40) f.rotation.z -= dt * 16; } // (the wall units' fans running, till one's shot up)
     if (kitGlass) { // (a soldier climbing through a window breaks its glass)
       if (hero && ctl && !ctl.dead) kitGlass.touch(hero.root.position);

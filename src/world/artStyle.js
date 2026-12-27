@@ -30,7 +30,7 @@ export function paperWash(root, k, { skip = null } = {}) {
         prev?.call(n, sh, r);
         sh.uniforms.artWash = { value: tex }; sh.uniforms.artK = { value: k }; sh.uniforms.artPale = { value: ART.pale };
         if (!sh.vertexShader.includes('vArtPos')) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vArtPos;\nvarying vec3 vArtN;')
-          .replace('#include <fog_vertex>', '#include <fog_vertex>\nvArtPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvArtN = normalize(mat3(modelMatrix) * objectNormal);');
+          .replace('#include <fog_vertex>', '#include <fog_vertex>\nvArtPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvArtN = normalize(mat3(modelMatrix) * ' + (n.isMeshBasicMaterial && !n.envMap ? 'normal' : 'objectNormal') + ');'); // (an unlit material without an env map has no objectNormal: the mesh's own normal)
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D artWash; uniform float artK; uniform float artPale; varying vec3 vArtPos; varying vec3 vArtN;')
           .replace('#include <map_fragment>', `#include <map_fragment>
 {

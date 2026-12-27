@@ -62,6 +62,7 @@ function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) 
 
 // flights: the stairs as world/town.js makes them ([{ i, hole }]: flight i comes up through the slab at level i, the
 // last one through the roof); a one-storey building can give `hatches` (the roof's holes) instead.
+export const KIT_SINK = { at: 0.55 }; // (m from a kitchen counter's first end: its sink)
 export const FURN_KINDS = new Set(['table', 'flip', 'crates', 'boxes', 'shelf']); // (the props that break: world/townBreak.js 'furniture')
 export function assembleKit(L, { faces, hatches = [], flights = null, top = L.roof, h = L.parapet, parapets = [], lockAt = [] } = {}) {
   const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
@@ -463,6 +464,9 @@ function propGeo(p, b, rnd) {
       seg('laminate', a0, a1, y1 - 0.04, y1, -0.02, D, 0.01);
       seg('steel', mid - 0.4, mid + 0.4, y1, y1 + 0.03, 0.05, D - 0.05, 0.01);
       seg('steel', mid - 0.45, mid + 0.45, y0 + 1.85, y0 + 2.2, 0.2, D, 0.03); // (the hood)
+      // the sink near one end (its pipe sprays when shot: world/interior/indoor.js): the basin's rim, its dark well, the tap
+      { const sk = a0 + KIT_SINK.at; seg('steel', sk - 0.3, sk + 0.3, y1, y1 + 0.012, 0.06, D - 0.1, 0.004); seg('dark', sk - 0.24, sk + 0.24, y1 + 0.012, y1 + 0.014, 0.12, D - 0.16, 0.002);
+        seg('steel', sk - 0.02, sk + 0.02, y1, y1 + 0.26, 0.03, 0.08, 0.008); seg('steel', sk - 0.02, sk + 0.02, y1 + 0.22, y1 + 0.26, 0.03, 0.24, 0.008); }
       seg('door', a0, mid - 0.6, y0 + 1.5, y0 + 2.2, 0.35, D, 0.015); seg('door', mid + 0.6, a1, y0 + 1.5, y0 + 2.2, 0.35, D, 0.015);
       break;
     }
