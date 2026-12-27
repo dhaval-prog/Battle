@@ -444,3 +444,16 @@ test('room: the Toastanator working (heat, jam, reload, slap, inspect) goes to e
   r.receive(a.id, st([0.3, 0, 0], { g: 'tommy', ts: [0.5, 0, -1, 0, -1, -1] }));
   assert.equal(r.snapshot().pl[0][18], null); // (not holding it)
 });
+
+test('room: loose things moved in the rooms are passed on, kept for those who join, and cleared', () => {
+  const r = room();
+  const a = r.join('a').player.id;
+  const out = r.receive(a, { t: 'props', d: [[3, 1.234, 0.9, -2, 0, 0, 0, 1, 0], [7, 0, 0, 0, 0, 0, 0, 1, 3], ['x', 0], [9, 0, 0, 0, 0, 0, 0, 1, 7], [-1, 0, 0, 0, 0, 0, 0, 1, 0]] });
+  assert.deepEqual(out.all, [{ t: 'props', d: [[3, 1.23, 0.9, -2, 0, 0, 0, 1, 0], [7, 0, 0, 0, 0, 0, 0, 1, 3]] }]);
+  assert.equal(r.receive(a, { t: 'props', d: [[1e6, 0, 0, 0, 0, 0, 0, 1, 0]] }).all.length, 0); // (no such thing)
+  r.receive(a, { t: 'props', d: [[3, 2, 0.9, -2, 0, 0, 0, 1, 1]] }); // (moved again: the latest kept)
+  const w = r.join('b').welcome;
+  assert.deepEqual(w.props.map((e) => [e[0], e[1], e[8]]).sort((x, y) => x[0] - y[0]), [[3, 2, 1], [7, 0, 3]]);
+  r.leave(a); r.leave(w.id);
+  assert.equal(r.join('c').welcome.props.length, 0); // (an empty room: the rooms tidy again)
+});

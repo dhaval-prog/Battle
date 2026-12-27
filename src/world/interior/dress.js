@@ -6,10 +6,11 @@
 // clock on the walls. Plus the fittings: the ceiling lamps, a ceiling fan in each main room, the partitions'
 // doors (a leaf that swings, or plastic strips in a kitchen's doorway), and what makes a room's sound (a fridge's
 // hum, a dripping tap, a clock's tick). The same for everyone (seeded), in world metres.
-//   dressKit(kit: { name, x, y, z, out }, L, { loot: [[x, z]] }) -> { items, lamps, fans, doors, tones }
+//   dressKit(kit: { name, x, y, z, out }, L, { loot: [[x, z]] }) -> { items, lamps, fans, doors, tones, sinks, booths }
 //     items: physics specs (createPropPhysics add()); lamps: { x, y, z, ceil, warm, flicker }; fans: { x, y, z };
 //     doors: { kind: 'leaf' | 'strips', hinge [x, z], along [x, z], w, h, y, out [x, z] }; tones: { kind, x, y, z }
 import { propBox } from '../kit/metrics.js';
+import { KIT_SINK } from '../kit/assemble.js';
 
 // Each loose thing: half its size, mass (kg), what it's made of, whether it breaks (glass or china: shot, landing
 // hard, close to a blast) or takes a few hits (hp), how it's coloured.
@@ -56,7 +57,7 @@ const hash = (str) => [...str].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0
 const pick = (r, a) => a[Math.floor(r() * a.length)];
 
 export function dressKit(kit, L, { loot = [] } = {}) {
-  const out = kit.out, rnd = rng(hash(kit.name)), items = [], lamps = [], fans = [], doors = [], tones = [];
+  const out = kit.out, rnd = rng(hash(kit.name)), items = [], lamps = [], fans = [], doors = [], tones = [], sinks = [], booths = [];
   const W = (x, y, z) => [kit.x + x, kit.y + y, kit.z + z];
   const inX = L.hx - L.wall, inZ = L.hz - L.wall, storeys = L.storeys ?? [L];
   const spec = (type, x, y, z, yaw = rnd() * 6.28, extra = {}) => {
@@ -93,7 +94,17 @@ export function dressKit(kit, L, { loot = [] } = {}) {
         used.push([x, z, m]); spec(type, x, y, z);
       }
     }
-    for (const p of (S.props ?? []).filter((q) => q.kind === 'fridge' || q.kind === 'kcounter')) { const [x0, z0, x1, z1] = propBox(p); tones.push({ kind: p.kind === 'fridge' ? 'fridge' : 'drip', pos: W((x0 + x1) / 2, F + 1, (z0 + z1) / 2) }); }
+    for (const p of (S.props ?? []).filter((q) => q.kind === 'fridge')) { const [x0, z0, x1, z1] = propBox(p); tones.push({ kind: 'fridge', pos: W((x0 + x1) / 2, F + 1, (z0 + z1) / 2) }); }
+    // a kitchen counter's sink (kit/assemble.js KIT_SINK: its tap drips; its pipe under the counter sprays when shot)
+    for (const p of (S.props ?? []).filter((q) => q.kind === 'kcounter')) {
+      const [x0, z0, x1, z1] = propBox(p), wide = x1 - x0 >= z1 - z0, h = p.h ?? 0.9;
+      const x = wide ? x0 + KIT_SINK.at : (x0 + x1) / 2, z = wide ? (z0 + z1) / 2 : z0 + KIT_SINK.at;
+      const out = wide ? [0, (z0 + z1) / 2 > 0 ? -1 : 1] : [(x0 + x1) / 2 > 0 ? -1 : 1, 0]; // (its front: into the room)
+      tones.push({ kind: 'drip', pos: W(x, F + h + 0.05, z) });
+      sinks.push({ pos: W(x, F + h * 0.5, z), top: kit.y + F + h, out, box: [kit.x + x0, kit.y + F, kit.z + z0, kit.x + x1, kit.y + F + h, kit.z + z1] });
+    }
+    // the booths' padded seats and backs (stuffing bursts out where they're shot)
+    for (const p of (S.props ?? []).filter((q) => q.kind === 'booth')) { const [x0, z0, x1, z1] = propBox(p); booths.push({ box: [kit.x + x0, kit.y + F, kit.z + z0, kit.x + x1, kit.y + F + (p.h ?? 1), kit.z + z1], hits: 0 }); }
     // on the floors: near the walls, clear of the doors, stairs, props and loot
     for (const room of [...(S.rooms ?? []), { ...(S.rest ?? { name: 'dining' }), box: [-inX, -inZ, inX, inZ], rest: true }]) {
       const list = kindOf(room.name).floor ?? [];
@@ -163,5 +174,5 @@ export function dressKit(kit, L, { loot = [] } = {}) {
       doors.push({ kind: d.kitchen ? 'strips' : 'leaf', hinge: [kit.x + hinge[0], kit.z + hinge[1]], along, nrm, w, h: d.hh, y: kit.y + d.F });
     }
   });
-  return { items, lamps, fans, doors, tones };
+  return { items, lamps, fans, doors, tones, sinks, booths };
 }

@@ -669,7 +669,7 @@ const blastMarks = new BlastMarks(scene, { get solids() { return solids; }, impa
 const wallHoles = new Set(); // (the buildings' groups with holes cut)
 {
   const blast = blastMarks.blast.bind(blastMarks), clear = blastMarks.clear.bind(blastMarks);
-  blastMarks.blast = (at, quiet = false) => { blast(at, quiet); wallHole(at); roomClutter?.blast(at); if (!quiet) indoor?.blast(at); };
+  blastMarks.blast = (at, quiet = false) => { blast(at, quiet); wallHole(at); roomClutter?.blast(at); if (!quiet) indoor?.blast(at, 1, !indoorRemote); };
   blastMarks.clear = () => { clear(); roomClutter?.reset(); indoor?.reset(); for (const g of wallHoles) restoreMeshes(g); wallHoles.clear(); forestBreak?.dropFaces?.(); };
 }
 function wallHole(at) {
@@ -1467,7 +1467,7 @@ function loadWorld() {
       roomForest.breakables.push(...townBreakables({ solids, town, cover, kits: kitBuildings }));
       const townSound = (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.4 }); };
       forestBreak = createForestBreak({
-        kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse, onCrush: townCrush, onFurniture: (f, from, now) => (now ? indoor?.settleFurniture(f) : indoor?.breakFurniture(f, from)), lite: VLOW || isTouch }),
+        kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse, onCrush: townCrush, onFurniture: furnitureBroke, lite: VLOW || isTouch }),
         root: roomForest.root, solids, items: roomForest.breakables, mats: roomForest.breakMats, leafMap: roomForest.leafMap,
         culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
@@ -1747,7 +1747,7 @@ function loadGame() {
     onMeleeHit: botMeleeHit,
     onMeleeStart: (e) => play('swish', { volume: 0.7, rate: rand(0.95, 1.08), pos: e.root.position, camera, delay: 0.06 }),
     respawn: enemyDropIn,
-    onDeath: (e) => teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500),
+    onDeath: (e) => void deathKnock(e.root.position, true) || teamOn() || toast(skyDropOn() ? 'Enemy down. Another one drops in by plane in a few seconds.' : `Enemy down. Another one comes from ${e.o.home.name} in a few seconds.`, 3500),
   }));
   setupBots();
   makeRemote = (id, name, b, look) => hitFx.prep(new RemotePlayer({ scene: bodyCopy(b), animations: gltf.animations }, { gun, look: bodyLook(b, unpackLook(look) ?? randomLook()), body: b, load: (gid) => loadGear(loader, gid), plane: () => skyDrop.copy() }, id, name));
@@ -3321,7 +3321,8 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   if (!vitals.alive) {
     buzz([60, 40, 160]);
     // Fall the way the blast pushes you.
-    ctl.die(deathClip(ctl, from, head), from, why === 'grenade' ? 2 : 1); // (the fall away from it: controller deathClip)
+    ctl.die(deathClip(ctl, from, head), from, why === 'grenade' ? 2 : 1);
+    deathKnock(hero.root.position, true); // (what's round you knocked as you go down: your game tells the others) // (the fall away from it: controller deathClip)
     resetInput();
     document.getElementById('deathWhy').textContent = WHY[why] || 'You died.';
     if (teamOn()) setTimeout(() => { if (ctl.dead && mode === 'play' && !teamOver) spectate(1); }, 1600); // (a team match: no coming back; watch a teammate)
@@ -5905,7 +5906,7 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ if (m.props?.length) { if (indoor) indoor.netProps(m.props); else pendingProps = m.props; } /* (the rooms' loose things where others left them) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'over': {
       if (inLobby()) break; // (someone left during the lobby's countdown: keep waiting for players)
       const rows = m.board.map(([id, name, kills]) => ({ name, kills, me: id === me }));
@@ -5944,6 +5945,7 @@ function netMessage(m) {
       }
       break;
     case 'kill':
+      if (m.target !== me) { const r = remotes.get(m.target); if (r?.c?.root) deathKnock(r.c.root.position, false); }
       if (m.target !== me || m.by !== me) toast(m.by === null || m.by === m.target ? `${nameOf(m.target)} died` : `${nameOf(m.by)} ${m.why === 'melee' ? 'took down' : 'shot'} ${nameOf(m.target)}${m.head ? ' (head)' : ''}`, 2500);
       break;
     case 'shot': {
@@ -5956,6 +5958,7 @@ function netMessage(m) {
         if (t > 0 && _thr.copy(from).addScaledVector(dir, t).distanceTo(me) < 4) ctl.threatAt(from);
       }
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
+      indoor?.shot(from, dir.clone().normalize(), m.end ?? 300, false); // (what it hit in the rooms: theirs to tell where it went)
       if (m.gun !== 'toaster') nearMiss(from, dir.clone().normalize(), m.end ?? 300); // (passing close: its crack, and you're suppressed; not a slice of toast)
       const G = GUNS[m.gun] ?? GUNS.tommy;
       r.lastGun = m.gun; // (for their hits on you: the slime gun's acid, acidScreen)
@@ -5967,7 +5970,8 @@ function netMessage(m) {
       if (firstPellet) play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
-    case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); blastMarks.blast(at); break; }
+    case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); indoorRemote = true; blastMarks.blast(at); indoorRemote = false; break; }
+    case 'props': indoor?.netProps(m.d); break; // (what someone else moved in the rooms, where it came to rest)
     // Someone struck (their pose and the swish; a hit it landed comes as 'hit').
     case 'melee': { const r = remotes.get(m.id); if (!r?.c) break; r.c.strike(m.kind === 'butt' ? 'butt' : 'punch', !!m.fin); play('swish', { volume: 0.7, pos: r.root.position, camera, delay: 0.06 }); break; }
     // The forest hurt (by anyone's shot or grenade, yours too): each piece's health now, as the server keeps it.
@@ -5976,7 +5980,7 @@ function netMessage(m) {
       for (const [i, hp] of m.d ?? []) { treeState.set(i, hp); if (live) forestBreak.net(i, hp, from, at, !!m.b); }
       break;
     }
-    case 'go': treeState.clear(); forestBreak?.reset(); break; // (a new match: the server's forest is whole again)
+    case 'go': treeState.clear(); forestBreak?.reset(); indoor?.reset(); break; // (a new match: the server's forest is whole again)
     case 'smoke': redSmoke.start(new THREE.Vector3(...m.at), null, camera); break; // (someone's Red Smoke)
     case 'spawn': if (m.id === me) { placeAt(m.spawn); if (mode === 'play') startDrop(); } break; // (back by plane)
     case 'fix': hero.root.position.set(...m.p); ctl.vy = 0; break;
@@ -6230,16 +6234,39 @@ function reloadProgress() {
   const up = hero.upper;
   return up?.action ? Math.min(1, up.action.time / up.action.getClip().duration) : null;
 }
+// A kit building's furniture broken (world/townBreak.js): it falls apart (whoever's shot it was tells the others
+// where its pieces knocked things: indoor), and the CPU soldiers' map opens up where it stood (the locked store
+// room's door: the room behind it), a frame later, once its collision's gone.
+const navReopen = [];
+// A body going down (a while after the shot: as it hits the floor): what's round it knocked about (indoor.knock).
+function deathKnock(p, mine) { const at = p.clone(); setTimeout(() => indoor?.knock(at.setY(at.y + 0.25), 1.0, mine), 650); }
+function furnitureBroke(f, from, now) {
+  if (now) indoor?.settleFurniture(f);
+  else indoor?.breakFurniture(f, from, !!from && !!hero && from.distanceTo(hero.root.position) < 2.5);
+  const [x0, , z0, x1, , z1] = f.box; navReopen.push([f.x + x0, f.z + z0, f.x + x1, f.z + z1]);
+}
+let indoorRemote = false; // (a blast someone else's game sent: what it moves is theirs to tell)
+let pendingProps = null; // (online: the rooms as the server keeps them, come before the rooms were made)
+let propsSendT = 0;
 // What's in the kit buildings' rooms: shoved by whoever walks into it (the hero, the CPU soldiers, the other
 // players), the doors swinging away from them (world/interior/indoor.js).
 const _inSold = [], _inPool = Array.from({ length: 48 }, () => ({ pos: new THREE.Vector3(), vel: new THREE.Vector3() }));
 function indoorTick(dt) {
   _inSold.length = 0;
-  const add = (p, v) => { if (_inSold.length >= _inPool.length || !indoor.insideAny(p)) return; const s = _inPool[_inSold.length]; s.pos.copy(p); if (v) s.vel.set(v.x, 0, v.z); else s.vel.set(0, 0, 0); _inSold.push(s); };
-  if (mode === 'play' && hero && ctl && !ctl.sky) add(hero.root.position, ctl.vel);
-  for (const e of enemies) if (!e.dead && e.root) add(e.root.position, e.ctl?.vel);
-  for (const r of remotes.values()) if (r.alive && r.c?.root) add(r.c.root.position, null);
+  const add = (p, v, mine) => { if (_inSold.length >= _inPool.length || !indoor.insideAny(p)) return; const s = _inPool[_inSold.length]; s.pos.copy(p); if (v) s.vel.set(v.x, 0, v.z); else s.vel.set(0, 0, 0); s.mine = mine; _inSold.push(s); };
+  if (mode === 'play' && hero && ctl && !ctl.sky) add(hero.root.position, ctl.vel, true);
+  for (const e of enemies) if (!e.dead && e.root) add(e.root.position, e.ctl?.vel, true);
+  for (const r of remotes.values()) if (r.alive && r.c?.root) add(r.c.root.position, null, false); // (theirs: their game tells where it went)
   indoor.update(dt, camera, _inSold);
+  if (pendingProps) { indoor.netProps(pendingProps); pendingProps = null; }
+  // (the CPU soldiers' map opened where furniture broke: ai/navgrid.js reopen)
+  if (navReopen.length && nav?.ready) { const sample = solidsSampler(solids); for (const [x0, z0, x1, z1] of navReopen.splice(0)) nav.reopen(x0, z0, x1, z1, sample); }
+  // Online: what you moved that's come to rest, for the others (net 'props'), a few times a second.
+  if (online && (propsSendT -= dt) <= 0) {
+    propsSendT = 0.25;
+    const d = indoor.takeSettled();
+    for (let i = 0; i < d.length; i += 40) online.send({ t: 'props', d: d.slice(i, i + 40) });
+  }
 }
 function updateSteps(dt) {
   const p = hero.root.position;

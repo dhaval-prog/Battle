@@ -104,3 +104,37 @@ test('interior furniture: breaks by the town rules; the store room in BLDG 2 is 
   assert.ok(forestBlast(it, { x: 0.8, y: 0.5, z: 0 }) >= FOREST_RULES.furniture.table, 'a grenade beside a table breaks it');
   assert.equal(forestBlast(it, { x: 5, y: 0.5, z: 0 }), 0, 'not from across the room');
 });
+
+test('interior physics online: what you moved is told once at rest; what another moved is not; their state applies', () => {
+  const told = [];
+  const P = createPropPhysics({ ground: table, walls: [], onSettle: (b) => told.push(b.id) });
+  const a = P.add({ type: 'box', half: [0.15, 0.1, 0.12], mass: 1, mat: 'paper', pos: [-1, 0.1, 0] });
+  const b = P.add({ type: 'box', half: [0.15, 0.1, 0.12], mass: 1, mat: 'paper', pos: [-3, 0.1, 0] });
+  const cup = P.add({ type: 'cup', half: [0.04, 0.05, 0.04], mass: 0.25, mat: 'ceramic', breaks: 'ceramic', pos: [0.5, 0.8, 0.5] });
+  assert.deepEqual([a.id, b.id, cup.id], [0, 1, 2]);
+  run(P, 60);
+  P.cause(true); P.wake(a); a.v.set(2, 1, 0);
+  P.cause(false); P.wake(b); b.v.set(-2, 1, 0);
+  run(P, 400);
+  assert.deepEqual(told, [0], 'only yours, once');
+  const s = P.packState(a);
+  assert.equal(s.length, 9); assert.equal(s[0], 0); assert.equal(s[8], 0);
+  // (another game's word: the cup broken, the box over there)
+  P.netState(2, 0, 0, 0, 0, 0, 0, 1, 3);
+  assert.ok(cup.gone);
+  P.netState(1, 4, 0.1, 4, 0, 0, 0, 1, 0);
+  assert.ok(b.sleep && Math.abs(b.pos.x - 4) < 1e-9 && !b.mine);
+  assert.deepEqual(told, [0], 'their word is not told back');
+});
+
+test('interior fixtures: the kitchens have sinks (their pipes spray), the booths padding (it bursts)', () => {
+  let sinks = 0, booths = 0;
+  for (const k of town.kits ?? []) {
+    const L = KIT_LAYOUTS[k.name]; if (!L) continue;
+    const d = dressKit(k, L, {});
+    sinks += d.sinks.length; booths += d.booths.length;
+    for (const s of d.sinks) { const [x0, , z0, x1, , z1] = s.box; assert.ok(s.pos[0] >= x0 - 1e-6 && s.pos[0] <= x1 + 1e-6 && s.pos[2] >= z0 - 1e-6 && s.pos[2] <= z1 + 1e-6, 'the sink in its counter'); }
+  }
+  assert.ok(sinks >= 1, `sinks ${sinks}`);
+  assert.ok(booths >= 2, `booths ${booths}`);
+});
