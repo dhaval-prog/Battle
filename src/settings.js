@@ -1,7 +1,7 @@
 // Player settings, kept in the browser between visits.
 const KEY = 'battle.settings';
 // graphics: 'high' | 'medium' | 'low' | 'verylow'; resolution: 'auto' (adjusts itself to hold the frame rate), 'native'
-// (the screen's own pixels) or the picture's height in pixels (720, 1080, ...: its shorter side); camera: 'pubg' (classic battle-royale third person) | 'shoulder' | 'centre'; aimCam: 'close' (aiming down at the shoulder) | 'high' (aiming over the head, as before); buttonLook: a finger
+// (the screen's own pixels) or the picture's height in pixels (720, 1080, ...: its shorter side); camera: 'pubg' (classic battle-royale third person) | 'shoulder' | 'centre' | 'first' (first person, from the eyes); aimCam: 'close' (aiming down at the shoulder) | 'high' (aiming over the head, as before); buttonLook: a finger
 // holding a phone button also turns the camera; vibrate: short buzz on
 // button presses and hits (Android); shake: the view shakes on hard hits and landings (no auto cover: cover is
 // only the Cover button's); autoVault: running at a barrier or a low wall goes over it by itself (no Jump needed); peekMode: 'tap' (tap on, tap off) or
