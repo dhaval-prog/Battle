@@ -6,7 +6,7 @@
 const SOUND_SPEED = 343;
 
 let ctx = null;
-let master = null, reverbIn = null, echoIn = null, deafLp = null, deafGain = null, rawOut = null;
+let master = null, reverbIn = null, echoIn = null, deafLp = null, deafGain = null, rawOut = null, encLp = null, roomRv = null, roomSlap = null;
 const buffers = {};
 
 // Browsers only allow sound after a tap/click: call this from an input handler.
@@ -40,7 +40,9 @@ function buildGraph() {
   deafLp.type = 'lowpass';
   deafLp.frequency.value = 20000;
   deafGain = ctx.createGain();
-  master.connect(deafLp).connect(deafGain).connect(comp).connect(ctx.destination);
+  // Shut in (inside the sofa: setEnclosed()): everything thick and close, the high end gone.
+  encLp = ctx.createBiquadFilter(); encLp.type = 'lowpass'; encLp.frequency.value = 20000;
+  master.connect(encLp).connect(deafLp).connect(deafGain).connect(comp).connect(ctx.destination);
   rawOut = ctx.createGain(); // (the ringing in the ears: past the muffle)
   rawOut.gain.value = 0.9;
   rawOut.connect(comp);
@@ -54,7 +56,7 @@ function buildGraph() {
   rlp.frequency.value = ROOM.damp;
   const rv = ctx.createGain();
   rv.gain.value = ROOM.wet;
-  reverbIn.connect(conv).connect(rlp).connect(rv).connect(master);
+  reverbIn.connect(conv).connect(rlp).connect(rv).connect(master); roomRv = rv;
 
   // A slap back off the far wall: short, dulled, once or twice.
   echoIn = ctx.createGain();
@@ -67,7 +69,7 @@ function buildGraph() {
   fb.gain.value = ROOM.slapFb;
   const out = ctx.createGain();
   out.gain.value = ROOM.slapOut;
-  echoIn.connect(delay).connect(lp).connect(out).connect(master);
+  echoIn.connect(delay).connect(lp).connect(out).connect(master); roomSlap = out;
   lp.connect(fb).connect(delay);
 
   buffers.gun = [0, 1, 2, 3].map((i) => make(0.4, (d, sr) => tommyShot(d, sr, i))); // (the Tommy gun's, the soldiers' too)
@@ -120,6 +122,12 @@ function buildGraph() {
   buffers.slideBack = make(0.2, (d, sr) => metal(d, sr, [[0, 0.4, 0, 0.07], [0.07, 0.9, 2800]]));
   // an AC unit shorting out (world/townBreak.js zap): crackling bursts of noise over a 100 Hz mains buzz, fading
   buffers.shortOut = make(0.8, (d, sr) => { let burst = 0; for (let i = 0; i < d.length; i++) { const t = i / sr, fade = Math.max(0, 1 - t / 0.8); if (Math.random() < 0.0016) burst = 0.012 + Math.random() * 0.03; const on = burst > 0 ? 1 : 0; burst -= 1 / sr; d[i] += fade * (on * (Math.random() * 2 - 1) * 0.8 + Math.sin(t * Math.PI * 200) * 0.12 * (0.5 + 0.5 * Math.sign(Math.sin(t * Math.PI * 200 * 3)))); } });
+  // Inside the sofa (world/sofaInterior.js): a steel spring struck (a ringing twang that wobbles in pitch), one
+  // creaking under weight, fabric brushed, a phone buzzing on the floor.
+  buffers.springTwang = [0, 1, 2].map((i) => make(1.2, (d, sr) => { const f0 = 95 + i * 23; let ph = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, f = f0 * (1 + 0.06 * Math.sin(t * 38) * Math.exp(-t * 3)); ph += 2 * Math.PI * f / sr; d[j] += Math.exp(-t * 3.2) * (0.55 * Math.sin(ph) + 0.25 * Math.sin(ph * 2.76) + 0.12 * Math.sin(ph * 5.4)) + (t < 0.01 ? (Math.random() * 2 - 1) * 0.4 * (1 - t / 0.01) : 0); } }));
+  buffers.springCreak = [0, 1, 2].map((i) => make(0.5, (d, sr) => { let ph = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, f = 160 + i * 40 + 90 * Math.sin(t * 9 + i), env = Math.sin(Math.PI * Math.min(1, t / 0.45)) * 0.5; ph += 2 * Math.PI * f / sr; const pulse = Math.sin(ph) > 0.92 ? 1 : 0; d[j] += env * (pulse * 0.8 + 0.15 * Math.sin(ph * 3)) * (0.7 + 0.3 * Math.random()); } }));
+  buffers.fabricRustle = [0, 1].map((i) => make(0.4, (d, sr) => { let y = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, env = Math.sin(Math.PI * Math.min(1, t / 0.38)) * (0.6 + 0.4 * Math.sin(t * (40 + i * 13))); const x = Math.random() * 2 - 1; y += 0.35 * (x - y); d[j] += (x - y) * env * 0.5; } }));
+  buffers.phoneBuzz = make(0.7, (d, sr) => { for (let j = 0; j < d.length; j++) { const t = j / sr, on = (t % 0.35) < 0.22 ? 1 : 0; d[j] += on * 0.45 * Math.sign(Math.sin(t * 2 * Math.PI * 150)) * (0.6 + 0.4 * Math.sin(t * 2 * Math.PI * 11)); } });
   buffers.cellOut = make(0.4, (d, sr) => { metal(d, sr, [[0, 0.7, 2400]]); zap(d, sr, 0.02, 0.3, 1400, 300, 0.35); });
   buffers.cellIn = make(0.45, (d, sr) => { metal(d, sr, [[0, 1, 2900], [0.015, 0.6, 1700]], 120); zap(d, sr, 0.05, 0.38, 300, 1500, 0.3); });
   buffers.powerUp = make(0.7, (d, sr) => zap(d, sr, 0, 0.65, 180, 1400, 1));
@@ -257,6 +265,41 @@ export function deafen(k, secs = 2.5) {
   g.setValueAtTime(g.value, t);
   g.setTargetAtTime(1 - 0.45 * k, t, 0.01);
   g.setTargetAtTime(1, t + secs * 0.35, secs * 0.3);
+}
+
+// Shut in (k 0..1: inside the sofa): the world's sound thick and close, little room echo.
+export function setEnclosed(k) {
+  if (!ctx || !encLp) return;
+  const t = ctx.currentTime;
+  encLp.frequency.setTargetAtTime(20000 * Math.pow(3800 / 20000, k), t, 0.15);
+  if (roomRv) roomRv.gain.setTargetAtTime(ROOM.wet * (1 - 0.75 * k), t, 0.15);
+  if (roomSlap) roomSlap.gain.setTargetAtTime(ROOM.slapOut * (1 - 0.85 * k), t, 0.15);
+}
+// Inside the sofa (k 0..1, how far in): the room going on outside, faint through the cushions: the clock on the
+// wall ticking and the TV murmuring (voices as bands of noise, rising and falling in syllables).
+let sofaAmb = null;
+export function sofaAmbience(k) {
+  if (!ctx || ctx.state !== 'running') return;
+  if (!sofaAmb) {
+    if (!k) return;
+    const n = ctx.sampleRate * 3, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    let y = 0; for (let i = 0; i < n; i++) { const x = Math.random() * 2 - 1; y += 0.2 * (x - y); d[i] = y; }
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.start();
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 600; bp.Q.value = 1.4;
+    const syl = ctx.createGain(); syl.gain.value = 0; const out = ctx.createGain(); out.gain.value = 0;
+    src.connect(bp).connect(syl).connect(out).connect(master);
+    sofaAmb = { out, syl, bp, tick: ctx.currentTime + 0.5, word: 0 };
+  }
+  const t = ctx.currentTime, A = sofaAmb;
+  A.out.gain.setTargetAtTime(k * 0.22, t, 0.4);
+  if (k < 0.02) return;
+  if (t > A.word) { A.word = t + 0.09 + Math.random() * 0.16; A.syl.gain.setTargetAtTime(Math.random() < 0.18 ? 0 : 0.5 + Math.random() * 0.5, t, 0.03); A.bp.frequency.setTargetAtTime(380 + Math.random() * 600, t, 0.05); }
+  if (t > A.tick) { // (the clock: once a second, a soft dull tock)
+    A.tick += 1; if (A.tick < t) A.tick = t + 1;
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; o.frequency.value = 1700;
+    g.gain.setValueAtTime(0, A.tick - 1); g.gain.linearRampToValueAtTime(0.05 * k, A.tick - 1 + 0.002); g.gain.exponentialRampToValueAtTime(0.0005, A.tick - 1 + 0.05);
+    o.connect(g).connect(master); o.start(A.tick - 1); o.stop(A.tick - 1 + 0.06);
+  }
 }
 
 // A blast close by: a hard crack, a deep thump falling in pitch, and roar.
