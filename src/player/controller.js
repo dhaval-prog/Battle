@@ -1647,6 +1647,7 @@ export class PlayerController {
     }
     // The dash (DASH): a burst the way the stick points.
     if (inp.dash) { const d = inp.dash; inp.dash = false; this._startDash(camYaw, d); }
+    if (inp.reload && this.jammed) { inp.reload = false; this.onJamSlap?.(); } // (the Toastanator overheated: slapped, not reloaded)
     if (inp.reload) {
       inp.reload = false;
       // Reloading plays on the upper body only, so you can keep walking

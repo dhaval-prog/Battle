@@ -81,12 +81,20 @@ export function gunMarks(rifle) {
   return (ud.handMarks = { of: rifle, well, charge, box });
 }
 const _m = new THREE.Matrix4();
+// The Toastanator's marks for the left hand (in the gun's frame: +X its left): in the hatch, on the hatch (shutting
+// it), the crust tray pulled out, the lever on its right side (pushed down), the dial (tapped), its side (slapped; slapUp: the
+// palm raised for it).
+const TOASTER_HAND = { well: [0.1, 0.15, 0.11], hatch: [0.106, 0.2, 0.11], tray: [0.17, 0.1, 0.11], charge: [-0.125, 0.236, 0.19], dial: [-0.06, 0.2, -0.005], slap: [0.1, 0.2, 0.09], slapUp: [0.2, 0.27, 0.09] };
 // The marks now (moving parts followed): parts from gunParts.js splitGun.
 export function marksNow(rifle, kind, out = {}) {
   const M = gunMarks(rifle), parts = rifle.userData.parts;
   out.well = (kind === 'tommy' && parts?.mag?.obj.visible) ? center(parts.mag.obj, rifle) : (kind === 'pistol' && parts?.cell?.obj.visible) ? center(parts.cell.obj, rifle) : M.well.clone();
   const top = kind === 'toaster' && rifle.getObjectByName('topSlot'); // (the Toastanator: slices go in its top slot, the lever beside it)
-  if (top) { out.well = top.position.clone().add(_c.set(0, 0.03, 0)); out.charge = top.position.clone().add(_c.set(-0.05, -0.02, -0.03)); return out; }
+  if (top) { // (its marks: weapons/toasterRig.js TOASTER - the hatch on its left side, the tray out of it, the knob on top, the dial)
+    const T = TOASTER_HAND;
+    for (const k in T) (out[k] ??= new THREE.Vector3()).fromArray(T[k]);
+    return out;
+  }
   if (kind === 'pistol' && parts?.slide) out.charge = center(parts.slide.obj, rifle).add(_c.set(0, 0, -0.04));
   else if (kind === 'tommy' && parts?.bolt) out.charge = center(parts.bolt.obj, rifle);
   else out.charge = M.charge.clone();
@@ -97,6 +105,12 @@ export function marksNow(rifle, kind, out = {}) {
 export function reloadKeys(steps) {
   const at = (n) => steps.find((s) => s.s === n)?.p;
   const keys = [[0, 'grip'], [0.04, 'grip']];
+  if (steps.some((s) => s.hand)) { // (each step its own path for the hand: gunAnim.js RELOAD_STEPS hand)
+    let last = 0;
+    for (const s of steps) for (const [d, m] of s.hand ?? []) { keys.push([s.p + d, m]); last = Math.max(last, s.p + d); }
+    keys.push([Math.min(0.97, last + 0.12), 'grip'], [1, 'grip']);
+    return keys.sort((x, y) => x[0] - y[0]);
+  }
   const shells = steps.filter((s) => s.s === 'shellIn');
   let last = 0;
   if (shells.length) {

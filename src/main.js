@@ -85,7 +85,7 @@ import { PerformanceManager, perfOverlay } from './perf/PerformanceManager.js';
 import { BENCH, benchStep, frameStats, deviceInfo, benchReport } from './perf/bench.js';
 import { Online, newRoomCode, stateAt } from './net/online.js';
 import { RemotePlayer } from './net/remote.js';
-import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL, TOAST, toastFire, toastHeat, toastDamage } from './net/protocol.js';
+import { GUN, HEAD_MULT, POSTURE, MAX_PLAYERS, BODIES, MODES, MIN_START, HEAL, TOAST, toastFire, toastHeat, toastDamage, toastSlap, bodyHit } from './net/protocol.js';
 import { scanQR, roomFrom } from './ui/qr.js';
 import { showResults } from './ui/results.js';
 import { Replay } from './fx/replay.js';
@@ -103,14 +103,14 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { Effects, unlockAudio } from './fx/explosion.js';
 import { createRipple } from './fx/ripple.js';
 import { createSpeedBlur } from './fx/speedBlur.js';
-import { play, skySound, soundLog, forestSound, deafen } from './fx/audio.js';
+import { play, skySound, soundLog, forestSound, deafen, toasterHum } from './fx/audio.js';
 import { SkyDrop, DROP } from './world/skydrop.js';
 import { SkyFx } from './fx/skyfx.js';
 import { Grenades, setSolids as grenadeSolids } from './weapons/grenades.js';
 import { RedSmoke } from './fx/redSmoke.js';
 import { Trajectory } from './weapons/trajectory.js';
 import { BARREL_HEAT, GunFx, HIT_GLOW } from './weapons/gunfx.js';
-import { GunAnim } from './weapons/gunAnim.js';
+import { SLAP, GunAnim } from './weapons/gunAnim.js';
 import { NEW_GUNS, scopeFits, loadFileGuns, makePistol } from './world/newGuns.js';
 import { createSense } from './ui/sense.js';
 import { createCaptions } from './ui/captions.js';
@@ -1616,6 +1616,7 @@ function loadGame() {
   ctl.onHealDone = () => { vitals.bandages--; vitals.heal(HEAL_HP); buzz(25); if (online) { online.send({ t: 'heal' }); healedAt = performance.now(); } };
   ctl.onHealCancel = () => hero.cancelInject();
   ctl.onMeleeHit = meleeLand;
+  ctl.onJamSlap = () => toastSlapNow(true); // (reload pressed while the Toastanator's jammed: a slap, it clears sooner)
   const healGlow = document.getElementById('healGlow');
   hero.onInject = () => { // (the needle in: a click and a hiss, and a green glow round the screen)
     play('inject', { volume: 0.7, wet: 0.1, echo: 0.05 });
@@ -5338,7 +5339,30 @@ function toastTick(dt) {
   }
   if (!jam && toastWasJam) play('toastDing', { volume: 0.7, pos: muzzlePos, camera, wet: 0.2, echo: 0.1 }); // (cool again: ding)
   toastWasJam = jam;
-  if (held) gunFx.toast.heat(hero.rifle, toastHeat(toastSt, now), jam, dt);
+  const h = toastHeat(toastSt, now);
+  // Nearly overheated: two quick beeps (once, until it's cooled a way).
+  if (held && !jam && h > 0.86 && !toastBeeped) { toastBeeped = true; play('toastBeep', { volume: 0.55 }); }
+  if (h < 0.7 || jam) toastBeeped = false;
+  // Jammed: the palm slapped on its side just as it clears (or sooner: reload pressed, toastSlapNow).
+  if (held && jam && !toastSlapping && toastSt.jam - now < SLAP.dur * SLAP.hit + 0.02) toastSlapNow(false);
+  if (!jam) toastSlapping = false;
+  toasterHum(held && mode === 'play' ? (jam ? 1 : h) : 0); // (its elements humming, louder as it heats)
+  const rig = held ? gunFx.toast.heat(hero.rifle, h, jam, dt, { reload: gunAnim?.reload ?? null, inspect: gunAnim?.inspectP ?? -1, hand: hero.bones?.LeftHand ?? null }) : null;
+  if (gunAnim) gunAnim.extra = rig?.pose ?? null; // (its rattle and buzz in the hands)
+}
+let toastBeeped = false, toastSlapping = false;
+// The left palm slapped on the jammed Toastanator's side: steam bursts out, sparks fly, the dial spins. Pressed
+// (reload while jammed: quick), the jam clears sooner (net/protocol.js toastSlap; the server is told).
+function toastSlapNow(quick) {
+  if (toastSlapping || !gunAnim) return;
+  if (!gunAnim.slap(() => {
+    const rig = gunFx.toast.held.get(hero.rifle)?.rig;
+    rig?.slapped();
+    gunFx.toast.slapFx(hero.rifle);
+    effects.shake = Math.max(effects.shake, 0.008); buzz(30);
+    if (quick && toastSlap(toastSt, toastNow()) && online) online.send({ t: 'toastSlap' });
+  })) return;
+  toastSlapping = true;
 }
 // Things done a moment after a shot (the sniper's bolt): [seconds left, fn].
 const afterShot = [];
@@ -5404,8 +5428,9 @@ function fire(inp) {
   if (G.toast) { // (the Toastanator: which slice this is; jammed, nothing - the controller shouldn't have fired)
     toastStage = toastFire(toastSt, toastNow());
     if (toastStage < 0) return;
-  }
-  {
+    fireToast(G, spread);
+    tel.shot('toaster', 0, false); // (its hit, if any, comes as the slice gets there: toastLanded)
+  } else {
     const n = G.pellets ?? 1;
     let hits = 0, heads = 0, kills = 0, limbs = 0;
     for (let k = 0; k < n; k++) {
@@ -5419,6 +5444,7 @@ function fire(inp) {
   if (G.shake) effects.shake = Math.max(effects.shake, G.shake);
   if (G.buzz) buzz(G.buzz);
   play(G.sound, { volume: G.volume, rate: rand(0.97, 1.03) * G.rate * (G.toast ? 1 - toastStage * 0.06 : 1), pos: muzzlePos, camera, wet: 0.4, echo: 0.5 });
+  if (G.toast && toastStage > 0) play('toastWall', { volume: 0.12 + toastStage * 0.1, rate: rand(1.5, 1.8), pos: muzzlePos, camera, wet: 0.2, echo: 0.2 }); // (hotter: a deeper pop with a crisp crackle on it)
   // The bolt: the spent case comes out a moment after the shot.
   const gun = hero.rifle;
   if (gunInHands === 'sniper') {
@@ -5505,6 +5531,61 @@ function shootRound(G, spread, k, n) {
   return out;
 }
 const v3 = (a) => [a.x, a.y, a.z].map((n) => Math.round(n * 1000) / 1000);
+// The Toastanator's slice: it really flies (net/protocol.js TOAST_FLY, weapons/toastFx.js) and hits whoever it
+// reaches when it gets there (toastLanded), so a slow slice can be dodged and you aim ahead of someone moving.
+// Online the server is told it was fired now (it shows everyone, keeps its heat) and, if it reaches someone, that
+// it did (t 'toastHit', n: which slice); the server checks it flew that far in that time.
+let toastN = 0;
+function fireToast(G, spread) {
+  shotDir.copy(_aimDir);
+  shotDir.x += rand(-spread, spread); shotDir.y += rand(-spread, spread); shotDir.z += rand(-spread, spread);
+  shotDir.normalize();
+  const n = ++toastN, stage = toastStage, range = G.range ?? 55;
+  gunFx.toast.fire({ from: shotFrom.clone(), dir: shotDir.clone(), stage, vis: muzzlePos.clone(), range, own: true, shooter: 'me', rifle: hero.rifle, aiming: gunFx.ads > 0.5, onBody: (s, h) => toastLanded(s, h, n) });
+  gunFx.sinceShot = 0; gunFx.burst++;
+  if (online) online.send({ t: 'shot', from: v3(shotFrom), dir: v3(shotDir), g: 'toaster', wall: range, hit: null, head: false, n, vt: Math.round(online.viewTime()) });
+}
+// Your slice reached someone (h: who, head, limb, at): offline it hurts them now; online the server is asked.
+function toastLanded(s, h, n) {
+  const who = h.who;
+  if (online) {
+    if (!who?.id) return;
+    shotZone.set(who.id, h.head ? 'head' : h.limb ? 'limb' : 'body');
+    online.send({ t: 'toastHit', n, hit: who.id, head: !!h.head, vt: Math.round(online.viewTime()) });
+    return;
+  }
+  if (!who?.damage || who.dead) return;
+  const from = new THREE.Vector3(...s.from), base = toastDamage(s.stage), head = !!h.head, hpBefore = who.hp;
+  const amount = (head ? base * HEAD_MULT : base) + (s.stage === 2 ? TOAST.burn : 0);
+  if (who.ctl) who.ctl._shotK = KILL_MOMENT.push.toaster ?? 1;
+  const kill = who.damage(amount, from, meCb, head ? 'head' : h.at.clone()); // (where it hit: that part flinches)
+  if (kill && who.cb) killed(meCb, who.cb, 'toaster', { head, dist: h.at.distanceTo(from) });
+  hitFx.hit(who, { at: h.at.clone(), dir: s.f.clone(), head, amount: Math.min(amount, hpBefore), hpBefore, kill, camera });
+  if (kill) killMoment(head);
+  hitMark(1, { head, kill, limb: !!h.limb });
+  tel.hit?.('toaster', head, kill);
+}
+// What a slice's step (from, unit dir, len m) meets: a wall or furniture (glass breaks as it passes) or the ground.
+function toastWorld(from, dir, len) {
+  let t = solids.ray(from, dir, len + 0.01, 'shot');
+  for (const g of solids.panesHit) if (g.t <= len) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(dir, g.t), dir);
+  let ground = false;
+  if (dir.y < -1e-3) { const tg = -from.y / dir.y; if (tg < t) { t = tg; ground = true; } }
+  return { t, ground };
+}
+// Whose body a slice's step meets first: yours are the soldiers (offline) and other players; another player's
+// slice can meet anyone but them, you included (it only shows: the server says what it did to you).
+function toastBodies(from, dir, len, s) {
+  let best = null;
+  const test = (who, h) => { if (h && h.t <= len && (!best || h.t < best.t)) best = { who, t: h.t, head: h.head, limb: h.limb }; };
+  if (s.shooter === 'me') { for (const e of enemies) if (hurtsMate(e)) test(e, e.hitTest(from, dir, len)); }
+  for (const r of remotes.values()) if (r !== s.shooter) test(r, r.hitTest(from, dir, len));
+  if (s.shooter !== 'me' && hero && !ctl.dead) {
+    const p = hero.root.position, k = ctl.prone ? POSTURE.prone : ctl.crouched ? POSTURE.crouch : POSTURE.stand;
+    test({ root: hero.root, id: me }, bodyHit([p.x, p.y, p.z], k, [from.x, from.y, from.z], [dir.x, dir.y, dir.z], len));
+  }
+  return best;
+}
 const shotZone = new Map(); // online: where your last shot at each player met them (its hit sound, when the server confirms it)
 
 // ---- online play (net/: a room on the multiplayer server, server/) ------------------------------------------
@@ -5737,13 +5818,14 @@ function netMessage(m) {
         if (t > 0 && _thr.copy(from).addScaledVector(dir, t).distanceTo(me) < 4) ctl.threatAt(from);
       }
       const at = m.end < 300 ? from.clone().addScaledVector(dir, m.end) : null;
-      nearMiss(from, dir.clone().normalize(), m.end ?? 300); // (passing close: its crack, and you're suppressed)
+      if (m.gun !== 'toaster') nearMiss(from, dir.clone().normalize(), m.end ?? 300); // (passing close: its crack, and you're suppressed; not a slice of toast)
       const G = GUNS[m.gun] ?? GUNS.tommy;
       r.lastGun = m.gun; // (for their hits on you: the slime gun's acid, acidScreen)
       // (a gun with pellets sends each as a shot: the first of a shot, over 0.1 s after the last, makes the sound)
       const firstPellet = !G.pellets || performance.now() - (r.pelletAt ?? -1e9) > 100;
       if (G.pellets) r.pelletAt = performance.now();
-      gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma && !G.heavy && !G.pellets, smoke: !!G.pellets && firstPellet, pellet: !!G.pellets, plasma: !!G.plasma, gun: m.gun, toast: m.h ?? 0 });
+      if (m.gun === 'toaster') gunFx.toast.fire({ from, dir: dir.clone().normalize(), stage: m.h ?? 0, vis: r.c.muzzle.getWorldPosition(new THREE.Vector3()), range: GUN.toaster.range, shooter: r, rifle: r.c.rifle }); // (their slice flies: it shows hitting whoever it reaches)
+      else gunFx.shot(r.c.rifle, r.c.muzzle, dir, at, camera, { casing: !G.plasma && !G.heavy && !G.pellets, smoke: !!G.pellets && firstPellet, pellet: !!G.pellets, plasma: !!G.plasma, gun: m.gun });
       if (firstPellet) play(G.sound, { volume: G.volume * 0.8, rate: rand(0.97, 1.03) * G.rate, pos: from, camera, wet: 0.4, echo: 0.55 });
       break;
     }
@@ -6119,6 +6201,7 @@ function tick(dt, render = true) {
     shards.update(dt);
     gunFx.ads = ads;
     toastTick(dt);
+    gunFx.toast.world ??= toastWorld; gunFx.toast.bodies ??= toastBodies;
     gunFx.update(dt, camera, hero.muzzle);
     footprints.update(dt);
     gearDrops?.spin(dt, camera); // (the guns on the ground turning and glowing)
@@ -6222,7 +6305,7 @@ function tick(dt, render = true) {
   shafts?.update(dt, renderer);
   ambient.update(dt, camera, renderer);
   roomLookFx?.update(dt);
-  if (haze) { haze.tick(dt); const hot = hero && gunFx.heat > BARREL_HEAT.from && mode === 'play' && !ctl?.dead ? (gunFx.heat - BARREL_HEAT.from) / (1 - BARREL_HEAT.from) : 0; haze.barrel(hot && hero.muzzle ? hero.muzzle.getWorldPosition(_hazeAt) : null, hot); }
+  if (haze) { haze.tick(dt); const hot = hero && gunFx.heat > BARREL_HEAT.from && mode === 'play' && !ctl?.dead ? (gunFx.heat - BARREL_HEAT.from) / (1 - BARREL_HEAT.from) : 0; const sl = !hot && gunFx.toast.shimmer; haze.barrel(hot && hero.muzzle ? hero.muzzle.getWorldPosition(_hazeAt) : sl ? _hazeAt.copy(sl) : null, hot || (sl ? 0.5 : 0)); } // (or a hot slice of toast flying near: weapons/toastFx.js shimmer)
   sunTick(scene, camera, aoPass); // (the sun's direction for the haze, the smoke and the rays; the smoke's soft edges: fx/sunLit.js)
   if (composer) composer.render();
   else renderer.render(scene, camera);

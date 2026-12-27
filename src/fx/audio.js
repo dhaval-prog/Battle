@@ -142,6 +142,12 @@ function buildGraph() {
   buffers.toastHit = [0, 1, 2].map((i) => make(0.3, (d, sr) => toastHit(d, sr, i)));
   buffers.toastIn = make(0.35, (d, sr) => { hiss(d, sr, 0, 0.16, 0.5, 1800); metal(d, sr, [[0.17, 0.6, 1300]], 110, 0.02); });
   buffers.leverDown = make(0.45, (d, sr) => { metal(d, sr, [[0, 0.3, 0, 0.08], [0.09, 1, 1700], [0.1, 0.7, 900]], 120, 0.05); });
+  // Its overheat warning (two quick beeps), a breath blown across the slot (inspect), a slice smacking a wall (a
+  // drier, crunchier crack than on a body: crumbs shattering), and the crusts tipped out (dry little taps).
+  buffers.toastBeep = make(0.32, (d, sr) => { for (const [t0, f] of [[0, 2350], [0.15, 2350]]) for (let i = Math.floor(t0 * sr); i < Math.min(d.length, (t0 + 0.09) * sr); i++) { const t = i / sr - t0; d[i] += Math.sign(Math.sin(2 * Math.PI * f * t)) * 0.22 * Math.min(1, t / 0.004) * Math.min(1, (0.09 - t) / 0.01); } });
+  buffers.toastBlow = make(0.5, (d, sr) => { let lp = 0; for (let i = 0; i < d.length; i++) { const t = i / sr; lp += (noise() - lp) * 0.12; d[i] = lp * Math.sin(Math.PI * Math.min(1, t / 0.45)) ** 1.5 * 1.6; } });
+  buffers.toastWall = [0, 1].map((v) => make(0.25, (d, sr) => { let lp = 0; for (let i = 0; i < d.length; i++) { const t = i / sr; lp += (noise() - lp) * 0.6; const cr = Math.random() < 0.05 * Math.exp(-t / 0.05) ? noise() * 1.4 : 0; d[i] = (lp * 0.8 * Math.exp(-t / 0.018) + cr * Math.exp(-t / 0.08)) * (1 + v * 0.2); } }));
+  buffers.crusts = make(0.6, (d, sr) => { for (let k = 0; k < 7; k++) { const t0 = 0.03 + k * 0.07 + Math.random() * 0.04, f = 900 + Math.random() * 1300; for (let i = Math.floor(t0 * sr); i < Math.min(d.length, (t0 + 0.04) * sr); i++) { const t = i / sr - t0; d[i] += (noise() * 0.5 + Math.sin(2 * Math.PI * f * t) * 0.5) * Math.exp(-t / 0.008) * (0.5 - k * 0.04); } } });
   buffers.toastHum = make(0.8, (d, sr) => { zap(d, sr, 0, 0.75, 90, 220, 0.7); hiss(d, sr, 0.2, 0.5, 0.15, 3000); });
   // The sticky grenade: its LED's sharp electronic beep, and the wet slap of it sticking.
   buffers.beep = make(0.09, (d, sr) => { for (let i = 0; i < d.length; i++) { const t = i / sr, e = Math.min(1, t / 0.003) * Math.min(1, (0.09 - t) / 0.01); d[i] = (Math.sign(Math.sin(2 * Math.PI * 2900 * t)) * 0.25 + Math.sin(2 * Math.PI * 2900 * t) * 0.35) * e; } });
@@ -1157,6 +1163,28 @@ export function smokeHiss(pos, camera, dur) {
   const send = ctx.createGain(); send.gain.value = 0.3; g.connect(send).connect(reverbIn);
   src.start(t);
   src.stop(t + dur + 0.1);
+}
+
+// The Toastanator in your hands: its elements' electric hum (k 0..1: silent cold, louder and buzzier as it heats;
+// pitch a little up with it). Call each frame; 0 lets it fade out.
+let hum = null;
+export function toasterHum(k) {
+  if (!ctx || ctx.state !== 'running') return;
+  if (!hum) {
+    if (k <= 0.001) return;
+    const t = ctx.currentTime, g = ctx.createGain(); g.gain.value = 0;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 600; lp.Q.value = 2;
+    const o1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 100;
+    const o2 = ctx.createOscillator(); o2.type = 'square'; o2.frequency.value = 200.6;
+    const g2 = ctx.createGain(); g2.gain.value = 0.25;
+    o1.connect(lp); o2.connect(g2).connect(lp); lp.connect(g).connect(master);
+    o1.start(t); o2.start(t);
+    hum = { g, lp, o1, o2 };
+  }
+  const t = ctx.currentTime, v = Math.max(0, Math.min(1, k));
+  hum.g.gain.setTargetAtTime(0.06 * v * v, t, 0.08);
+  hum.lp.frequency.setTargetAtTime(400 + 1600 * v, t, 0.1);
+  hum.o1.frequency.setTargetAtTime(100 + 12 * v, t, 0.2); hum.o2.frequency.setTargetAtTime(200.6 + 24 * v, t, 0.2);
 }
 
 // The drop (world/skydrop.js): the plane's engines (a low drone, engine 0-1) and the wind rushing past

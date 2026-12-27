@@ -7,7 +7,7 @@
 //   { t: 'hello', name? }                          first thing after connecting
 //   { t: 'st', p: [x, y, z], f, pi, c, u, k, a, g, rtt }   your state, SEND_HZ times a second:
 //        f facing (radians), pi aim pitch, c the legs' clip, u the upper body's clip (or null),
-//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | 'shotgun' | null), rtt your ping in ms,
+//        k posture (POSTURE), a aiming (0/1), g gun ('tommy' | 'pistol' | 'sniper' | 'shotgun' | 'smg' | 'toaster' | null), rtt your ping in ms,
 //        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet,
 //   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head, tree?, vt? }   you fired: where from,
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone);
@@ -96,11 +96,36 @@ export function toastFire(st, now, jam = TOAST.jam) {
   if (now < (st.jam ?? -Infinity)) return -1;
   const h0 = toastHeat(st, now), stage = h0 >= TOAST.burnt ? 2 : h0 >= TOAST.hot ? 1 : 0, h = h0 + TOAST.shot;
   st.t = now;
-  if (h >= 1 - 1e-9) { st.jam = now + jam; st.h = TOAST.after + TOAST.cool * jam; st.cooling = true; st.over = true; } // (cooling through the jam, down to `after` as it ends)
+  if (h >= 1 - 1e-9) { st.jam = now + jam; st.from = now; st.slapped = false; st.h = TOAST.after + TOAST.cool * jam; st.cooling = true; st.over = true; } // (cooling through the jam, down to `after` as it ends)
   else { st.h = h; st.cooling = false; st.over = false; }
   return stage;
 }
+// A slap on its side while it's jammed (reload pressed): the jam clears sooner - TOAST_SLAP.after s after the slap,
+// but never sooner than TOAST_SLAP.least s after it jammed; once per jam. True if it did anything.
+export const TOAST_SLAP = { least: 0.8, after: 0.18 };
+export function toastSlap(st, now, slack = 0) { // (slack s: the server's, for the network)
+  if (!(now < (st.jam ?? -Infinity)) || st.slapped) return false;
+  const end = Math.max(now + TOAST_SLAP.after, (st.from ?? now) + TOAST_SLAP.least) - slack;
+  if (end >= st.jam) return false;
+  // (the heat it had cooled to by the old end, as it is by the new one: it cools for less long)
+  st.h -= TOAST.cool * (st.jam - end); st.jam = end; st.slapped = true;
+  return true;
+}
 export const toastDamage = (stage) => TOAST.damage[Math.max(0, Math.min(2, stage))];
+// A slice's flight (the same here and on the server): it really travels, and only hits when it gets there.
+// speed m/s along the aim; drop: it falls this many m/s² (a slight drop over long shots); past `range` m it drops
+// like anything else (fall m/s²); `life` s at most. A hit is claimed by the shooter's game as the slice reaches
+// someone (t 'toastHit', n: which slice), and the server checks it flew that far in that time.
+export const TOAST_FLY = { speed: 40, drop: 1.2, fall: 9.8, life: 3, pad: 0.3, early: 0.2, late: 1.2 };
+// Where a slice fired from `from` along unit `dir` is t s later (into out, an [x, y, z]).
+export function toastAt(from, dir, t, range = 55, out = [0, 0, 0]) {
+  const v = TOAST_FLY.speed, tr = range / v, d = Math.min(t, tr) * v + Math.max(0, t - tr) * v * 0.5; // (past its range: slowing as it falls)
+  let y = from[1] + dir[1] * d - 0.5 * TOAST_FLY.drop * t * t;
+  if (t > tr) { const u = t - tr; y -= 0.5 * (TOAST_FLY.fall - TOAST_FLY.drop) * u * u; }
+  out[0] = from[0] + dir[0] * d; out[1] = y; out[2] = from[2] + dir[2] * d;
+  return out;
+}
+
 // Postures.
 export const POSTURE = { stand: 0, crouch: 1, prone: 2 };
 // The body for shots: an upright cylinder (prone: wider and low).

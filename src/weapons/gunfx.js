@@ -11,7 +11,7 @@ import { Impacts } from '../fx/impacts.js';
 import { GUN_STYLE, HIT_STYLE } from '../fx/style.js';
 import { MuzzleBeams } from '../fx/muzzleBeam.js';
 import { FX_LOOK } from '../fx/fxLook.js';
-import { ToastFx, TOAST_FX } from './toastFx.js';
+import { ToastFx } from './toastFx.js';
 
 const MAX_CASINGS = 60;
 const CASING_R = 0.0048, CASING_L = 0.045; // 5.56 mm brass
@@ -151,7 +151,7 @@ export class GunFx {
     // Real hits on things (fx/impacts.js, GUN_STYLE.realHits): surfaceAt(p, dir) -> { normal, kind } tells what
     // was hit (main.js sets it); floorAt(x, z, y) where the bits land.
     this.impacts = new Impacts(scene, this.smoke);
-    this.toast = new ToastFx(scene, this.pops, this.smoke); // (the Toastanator's slices of toast, flames and heat: weapons/toastFx.js)
+    this.toast = new ToastFx(scene, this.pops, this.smoke, this); // (the Toastanator's slices of toast, flames and heat: weapons/toastFx.js)
     this.beams = new MuzzleBeams(scene); // (the flash's light in the smoke and dust in front of the gun: fx/muzzleBeam.js)
     this.surfaceAt = null;
     this.floorAt = null;
@@ -174,13 +174,11 @@ export class GunFx {
   // gun: whose round it is ('tommy', 'pistol', ...; by default from plasma), for its own mark where it lands.
   shot(rifle, muzzle, dir, hit, camera, { casing = true, smoke = true, port: portAt = EJECT_PORT, pellet = false, plasma = false, body = false, onLand = null, gun = null, own = false, toast = 0 } = {}) {
     gun ??= plasma ? 'slime' : 'tommy';
-    // The Toastanator: a slice of toast (its stage: toast) instead of a round, weapons/toastFx.js; an unseen round
-    // at the slice's speed still brings the hit's reaction as it lands (onLand).
+    // The Toastanator: a slice of toast (its stage: toast) that really flies (weapons/toastFx.js; main.js fires
+    // its own and others' slices there itself, with what they can hit).
     if (gun === 'toaster') {
-      const start = muzzle.getWorldPosition(new THREE.Vector3()), dist = hit ? hit.distanceTo(start) : 300;
-      if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
-      this.tracers.push({ start, dir: dir.clone(), dist, traveled: 0.6, hit: null, onLand, seen: false, speed: TOAST_FX.speed, gun });
-      this.toast.shot(start, dir, hit, toast, { body: !!body, aiming: own && this.ads > 0.5 });
+      const start = muzzle.getWorldPosition(new THREE.Vector3());
+      this.toast.fire({ from: start, dir, stage: toast, vis: start, own, rifle, aiming: own && this.ads > 0.5 });
       if (own) { this.sinceShot = 0; this.burst++; }
       return;
     }
