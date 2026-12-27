@@ -7,7 +7,7 @@
 //  - the side hatch on its left on a hinge at its bottom edge, opened in a reload onto the dark inside, its heating
 //    elements glowing with the heat; the crust tray slid out of it and tipped (the old crusts fall and lie on the
 //    ground), a new loaf put in, the hatch slapped shut;
-//  - the heat dial on its right side: a needle over a face of its own, rising with the heat, shaking near the
+//  - the heat dial on its right side (hidden now: the model has its own gauge): a needle over a face of its own, rising with the heat, shaking near the
 //    top, spun when the jam is slapped clear, bounced when it's tapped (inspect);
 //  - the core's rings: a glow over its copper coils, brighter and pulsing faster as it heats, flickering jammed;
 //  - its metal tinted by the heat: chrome turning golden, then blue-purple, cooling back;
@@ -116,6 +116,7 @@ export class ToasterRig {
     const face = new THREE.Mesh(new THREE.CircleGeometry(D.r, 32), new THREE.MeshStandardMaterial({ map: dialFace(), roughness: 0.35, metalness: 0 }));
     this.dial.add(face);
     this.needleObj = new THREE.Group(); this.needleObj.position.z = 0.0012; this.dial.add(this.needleObj);
+    this.dial.visible = false; // (left off: the model's own gauge shows, not a face and needle laid over it)
     const nd = new THREE.Mesh(new THREE.BoxGeometry(0.0022, D.r * 0.86, 0.0012), new THREE.MeshStandardMaterial({ color: 0xb01d10, roughness: 0.4 }));
     nd.position.y = D.r * 0.35; this.needleObj.add(nd);
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.003, 12), dark); cap.rotation.x = Math.PI / 2; this.needleObj.add(cap);
