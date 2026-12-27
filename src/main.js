@@ -4882,6 +4882,11 @@ function drawSight(S) {
     sightEl.classList.toggle('tired', breath.tired > 0);
   }
 }
+// First person: the eye in front of the head bone (m), how fast the view eases in and out of it, how closely it
+// follows the head's bob, and how much wider the view is.
+const FPP_CAM = { ahead: 0.13, up: 0.09, ease: 10, follow: 22, fov: 10 }; // (fov: degrees wider, as first-person views are)
+let fppK = 0, fppSnap = true;
+const fppEye = new THREE.Vector3(), fppSmooth = new THREE.Vector3();
 function placeCamera() {
   // (the scope fitted to the gun in the hands shows on it; a scope newly on it, or a gun taken that has one: looked
   // through when aiming, however it got there: picked up after the gun, or before it and fitted when the gun came)
@@ -4895,8 +4900,8 @@ function placeCamera() {
   // (Also when a wall has pushed the camera up against the head: rather than a view of the inside of the head.
   // A little apart to come back, so it doesn't flicker at the edge.)
   const near = thirdPos.distanceTo(headAt); // (from the head itself: squeezed, the camera rises over it)
-  camHugsHead = ads < 0.3 && near < (camHugsHead ? TOO_CLOSE + 0.1 : TOO_CLOSE);
-  hero.setFirstPerson((ads > 0.55 && !S.back && !S.third) || camHugsHead); // (the head hidden: the view is at the sight)
+  camHugsHead = ads < 0.3 && fppK < 0.4 && near < (camHugsHead ? TOO_CLOSE + 0.1 : TOO_CLOSE);
+  hero.setFirstPerson((ads > 0.55 && !S.back && !S.third) || camHugsHead || fppK > 0.4); // (the head hidden: the view is at the sight)
   // Looking down a scope: the scope picture replaces the rifle.
   const scoped = !!S.scope && ads > 0.85;
   hero.hideRifle(scoped || !!ctl.sky); // (put away for the drop)
@@ -5266,7 +5271,7 @@ function updatePlay(dt) {
   { const f = !ctl.grounded && !ctl.move && !ctl.sky && !ctl.dead ? THREE.MathUtils.clamp((-ctl.vy - FALL_CAM.from) / (FALL_CAM.full - FALL_CAM.from), 0, 1) : 0;
     fallCam += (f - fallCam) * (1 - Math.exp(-(f > fallCam ? FALL_CAM.in : FALL_CAM.out) * dt));
     camHeight.big = settings.shake !== false; }
-  thirdFov += (baseFov() - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + (sprintCam * SPRINT_CAM.fov + sprintKick * (1 - sprintKick) * 4 * CAM_FEEL.sprintKick.fov + fallCam * FALL_CAM.fov) * motionK() - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
+  thirdFov += (baseFov() + fppK * FPP_CAM.fov - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + (sprintCam * SPRINT_CAM.fov + sprintKick * (1 - sprintKick) * 4 * CAM_FEEL.sprintKick.fov + fallCam * FALL_CAM.fov) * motionK() - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
@@ -5305,10 +5310,22 @@ function updatePlay(dt) {
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
+  // First person (the Camera setting): the view at the player's eyes, in front of the head (hidden), the body and
+  // the gun below; back to third person for the drop, death and free look (eased between, FPP_CAM).
+  fppK += (((settings.camera === 'first' && !sp && !ctl.dead && !freeLook) ? 1 : 0) - fppK) * (1 - Math.exp(-FPP_CAM.ease * dt));
+  if (fppK < 1e-3) fppK = 0;
+  if (fppK > 0) {
+    hero.bones.Head.getWorldPosition(fppEye);
+    _fwdFlat.set(lookDir.x, 0, lookDir.z).normalize();
+    fppEye.addScaledVector(_fwdFlat, FPP_CAM.ahead).addScaledVector(right, hero.peek * PEEK_CAM.side * 0.5).y += FPP_CAM.up;
+    if (settings.shake !== false) fppEye.y -= stepKick * STEP_KICK.dip; // (each footfall: a small dip)
+    fppSmooth.lerp(fppEye, fppSnap ? 1 : 1 - Math.exp(-FPP_CAM.follow * dt)); fppSnap = false; // (the head's bob, softened)
+    aimFromCam.lerp(fppSmooth, fppK);
+  } else fppSnap = true;
   // Under a low ceiling (the stairwell, under the leaning pillow, a drawer): the camera goes down under it
   // rather than coming in (which cut the head off at the top of the view), and the view tilts up to keep the
   // head in it (LOW_CAM). From a height a little under the camera, so a step behind doesn't count.
-  if (!sp) {
+  if (!sp && fppK < 0.5) {
     const from = Math.max(focus.y + 0.3, Math.min(orbitCentre.y, aimFromCam.y) - 0.9);
     const roof = Math.min(solids.ceilingAt(orbitCentre.x, orbitCentre.z, from), solids.ceilingAt(aimFromCam.x, aimFromCam.z, from));
     const lowWant = THREE.MathUtils.clamp(aimFromCam.y + LOW_CAM.room - roof, 0, Math.max(0, aimFromCam.y - focus.y - LOW_CAM.min));
@@ -5317,8 +5334,7 @@ function updatePlay(dt) {
   aimFromCam.y -= lowCam;
   lowTilt = Math.atan2(lowCam, Math.max(0.5, dist)) * LOW_CAM.tilt;
   const want = aimFromCam.distanceTo(orbitCentre);
-  keepCamOut(orbitCentre, aimFromCam);
-  keepOutOfFurniture(orbitCentre, aimFromCam);
+  if (fppK < 0.98) { keepCamOut(orbitCentre, aimFromCam); keepOutOfFurniture(orbitCentre, aimFromCam); } // (at the eyes: inside the body's own clearance already)
   // (How squeezed: by how far in from where it would be the walls put it, below SQUEEZE.from m.)
   const got = aimFromCam.distanceTo(orbitCentre);
   const sq = got < want - 0.05 ? THREE.MathUtils.clamp((SQUEEZE.from - got) / (SQUEEZE.from - SQUEEZE.full), 0, 1) : 0;
@@ -5345,7 +5361,7 @@ function updatePlay(dt) {
   if (lowTilt > 1e-4) camera.rotateX(lowTilt);
   if (fallCam > 1e-3) camera.rotateX(-FALL_CAM.tilt * fallCam); // (falling: a look down towards the ground)
   if (Math.abs(sprintLean) > 1e-4) camera.rotateZ(sprintLean); // (sprinting: into the turn)
-  updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5, _feetAt.copy(hero.root.position));
+  updateFades(camera.position, headAt, _chest.copy(headAt).setY(headAt.y - 0.7), dt, !sp && ads < 0.5 && fppK < 0.5, _feetAt.copy(hero.root.position));
   thirdPos.copy(camera.position);
   // Where the crosshair points: the ground, or far away into the sky (seen
   // from the eye behind the sight when aiming through it).
