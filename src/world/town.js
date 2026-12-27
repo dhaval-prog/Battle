@@ -473,7 +473,7 @@ function building(b) {
     }
   }
   // The kit's rooms: their partitions and props collide (hidden boxes); all it draws is made by main.js from `kitOut`.
-  const kitOut = L ? assembleKit(L, { faces: fh, flights: flights.map((f) => ({ i: f.i, hole: f.hole })), top, h: b.h, parapets }) : null;
+  const kitOut = L ? assembleKit(L, { faces: fh, flights: flights.map((f) => ({ i: f.i, hole: f.hole })), top, h: b.h, parapets, lockAt: [[-sx * (hx - T - 1.2), hz - T - 1.2]] }) : null;
   if (kitOut) for (const c of kitOut.collide) kit.box(HIDDEN, ...c);
   const group = new THREE.Group();
   group.name = 'town_' + b.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
@@ -482,13 +482,19 @@ function building(b) {
     const [x0, y0, z0, x1, y1, z1] = sec.box, m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), HIDDEN);
     m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); m.name = `${group.name}_parapet_${i}`; group.add(m); sec.solid = m;
   }
+  // the kit's furniture that breaks: each its own hidden box (taken out of the collision when it breaks)
+  const furn = (kitOut?.furn ?? []).map((f, i) => {
+    const [x0, y0, z0, x1, y1, z1] = f.box, m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), HIDDEN);
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); m.name = `${group.name}_furn_${i}`; group.add(m);
+    return { ...f, i, solid: m };
+  });
   for (const f of stone) { const m = stoneFlight(f); if (m) group.add(m); }
-  return { group, loot, flights, openings, plants, kitOut, parapets, top, hut, fh, planters: (kit.planters ?? []).filter((q) => Math.abs(q[4] - top) < 0.2) };
+  return { group, loot, flights, openings, plants, kitOut, parapets, top, hut, fh, furn, planters: (kit.planters ?? []).filter((q) => Math.abs(q[4] - top) < 0.2) };
 }
 
 export function buildTown({ scene, solids }) {
   const M = materials(), root = new THREE.Group(), loot = [], boxes = [], stairs = [], houses = [], panels = [], openings = [], greenery = new THREE.Group(), kits = [];
-  const SM = structMaterials(), outline = [], obstacles = [], roofs = { parapets: [], units: [], screens: [], life: [] }; // (roofs: the terraces' pieces that break and move: world/structures/terrace.js)
+  const SM = structMaterials(), outline = [], obstacles = [], roofs = { parapets: [], units: [], screens: [], life: [] }, furniture = []; // (furniture: the kit buildings' furniture that breaks: world/townBreak.js) // (roofs: the terraces' pieces that break and move: world/structures/terrace.js)
   greenery.name = 'town_greenery'; // (only seen, not solid: added to the scene by main.js, after the town's toon look)
   root.name = 'town';
   // The pad: a thin slab of concrete (its top 6 cm up: stepped onto).
@@ -507,7 +513,7 @@ export function buildTown({ scene, solids }) {
       h.name = b.house; root.add(h.group); loot.push(...(inside.loot.length ? inside.loot : h.loot)); boxes.push(h.box); houses.push(h);
       continue;
     }
-    const { group, loot: l, flights, openings: op, plants, kitOut, parapets, top, hut, fh, planters } = building(b), [x, z] = at(b.x, b.z);
+    const { group, loot: l, flights, openings: op, plants, kitOut, parapets, top, hut, fh, furn, planters } = building(b), [x, z] = at(b.x, b.z);
     if (kitOut) { // (its terrace laid out; its parapet's sections and what hangs on them)
       const W = mm(b.w), D = mm(b.d), gaps = Object.entries(fh).flatMap(([f, F]) => F.holes.filter((q) => q[2] >= top - 0.02).map((q) => ({ f, u0: q[0], u1: q[1] })));
       const tr = buildTerrace({ M: SM, b, x, z, top, h: b.h, hx: W / 2, hz: D / 2, T: WALL, hut, gaps, parapets, blocked: planters, props: !b.bridgeDoor && !b.deckDoor || b.name === 'BLDG 4' });
@@ -516,6 +522,7 @@ export function buildTown({ scene, solids }) {
       roofs.units.push(...tr.units); roofs.screens.push(...tr.screens.map((q) => ({ ...q, name: b.name }))); roofs.life.push(...tr.life);
     }
     if (kitOut) kits.push({ name: b.name, x, z, y: 0.06, out: kitOut });
+    for (const f of furn) furniture.push({ ...f, name: b.name, x, z, y: 0.06 });
     if (plants) { plants.position.set(x, 0.06, z); greenery.add(plants); }
     for (const o of op) openings.push({ ...o, x, z, y: 0.06 });
     for (const f of flights) stairs.push({ name: b.name, x: x + f.walk[0], z0: z + f.walk[1], z1: z + f.walk[2], y0: f.from + 0.06, y1: f.y + 0.06 });
@@ -592,5 +599,5 @@ export function buildTown({ scene, solids }) {
   const yard = buildContainers(scene, solids, specs, { name: 'town_containers', seed: 11 });
   boxes.push(...yard.boxes.slice(0, CONTAINERS.length));
   root.traverse((o) => { if (o.isMesh && (o.material === HIDDEN || o.material === SEE_HIDDEN)) { o.visible = false; o.castShadow = o.receiveShadow = false; } });
-  return { root, boxes, loot, stairs, houses, panels, openings, greenery, kits, yard, roofs, structures: { outline, obstacles }, keepOut: keepOut() };
+  return { root, boxes, loot, stairs, houses, panels, openings, greenery, kits, yard, roofs, furniture, structures: { outline, obstacles }, keepOut: keepOut() };
 }

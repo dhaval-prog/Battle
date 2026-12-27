@@ -8,6 +8,9 @@
 //  rooms: name, box [x0, z0, x1, z1], floor ('wood' 'tile' 'concrete'), lower wall finish ('panel' to 1.05 m,
 //    'tile' to 1.5 m) — the first room whose box holds a point is its room; `rest` the room for anything else.
 //  props: kind, at [x, z] (its middle), size [w, d] (before turning), h, rot (0 / 90), cover ('low' / 'high': checked).
+//    'flip': a table knocked over on its side for cover (its legs stick out on its +z side, or +x turned).
+//    Tables, flipped tables, crates, boxes and shelving break (kit/assemble.js FURN_KINDS: world/townBreak.js).
+//  walls' breach: holes knocked through a partition [u0, u1, y0, y1] (y from the floor), to look and shoot through.
 //  passages: the clear space of each corridor [x0, z0, x1, z1] (checked against METRICS.corridor).
 //  stairStrip: where the stairs and their landings run (kept clear of props).
 //  menuX, posterX: where along the north and south walls the menu board and the poster go; boards: false for neither.
@@ -43,6 +46,7 @@ export const BLDG2 = {
     { kind: 'table', at: [1.6, 5.35], size: [1.4, 0.7], h: 0.75 },
     { kind: 'counter', at: [3.2, 0.2], size: [0.6, 1.8], h: 1.05, cover: 'low' },
     { kind: 'crates', at: [-1.4, -0.6], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+    { kind: 'flip', at: [-1.6, 3.6], size: [1.3, 0.3], h: 0.95, cover: 'low' },
     // the kitchen: a run of counters and the stove along the east wall, a steel prep island (cover), the fridge
     { kind: 'kcounter', at: [7.35, -3.75], size: [0.7, 4.3], h: 0.9 },
     { kind: 'island', at: [5.6, -3.2], size: [0.8, 1.6], h: 0.95, cover: 'low' },
@@ -68,7 +72,7 @@ export const BLDG4 = {
   stairStrip: [-8.7, -5.7, -5.5, 5.7],
   walls: [
     { a: [4.0, -5.7], b: [4.0, -1.5], doors: [[-3.6, -2.2]] }, // the office's west wall and its door
-    { a: [4.0, -1.5], b: [8.7, -1.5] }, // the office's south wall
+    { a: [4.0, -1.5], b: [8.7, -1.5], breach: [[6.0, 6.9, 0.9, 1.6]] }, // the office's south wall (a hole knocked through it)
   ],
   rooms: [{ name: 'office', box: [4.0, -5.7, 8.7, -1.5], floor: 'wood', lower: 'panel' }],
   rest: { name: 'shop', floor: 'tile', lower: 'panel' },
@@ -83,6 +87,7 @@ export const BLDG4 = {
     { kind: 'counter', at: [5.0, 3.4], size: [0.6, 1.8], h: 1.05, cover: 'low' },
     { kind: 'crates', at: [-2.0, 3.2], size: [1.2, 0.8], h: 1.1, cover: 'low' },
     { kind: 'boxes', at: [1.2, 1.6], size: [0.9, 0.7], h: 0.8, solid: false },
+    { kind: 'flip', at: [-0.4, 3.0], size: [1.3, 0.3], h: 0.95, cover: 'low' }, // (a table knocked over for cover)
     // the office: a desk and chair, a shelf of files (high cover)
     { kind: 'table', at: [6.4, -4.5], size: [1.4, 0.7], h: 0.75 },
     { kind: 'chair', at: [6.4, -3.75], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 },
@@ -130,7 +135,7 @@ export const BLDG1 = {
   walls: [
     { a: [-2.0, 1.6], b: [3.2, 1.6], doors: [[0.4, 1.8]] }, // the consulting room's north wall and door
     { a: [-2.0, 1.6], b: [-2.0, 5.7] },
-    { a: [3.2, 1.6], b: [3.2, 5.7] },
+    { a: [3.2, 1.6], b: [3.2, 5.7], breach: [[4.0, 4.8, 0.9, 1.6]] },
   ],
   rooms: [{ name: 'consulting', box: [-2.0, 1.6, 3.2, 5.7], floor: 'tile', lower: 'tile' }],
   rest: { name: 'pharmacy', floor: 'wood', lower: 'panel' },
@@ -144,6 +149,7 @@ export const BLDG1 = {
     { kind: 'chair', at: [-5.0, -1.8], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 },
     { kind: 'chair', at: [-5.8, -2.6], size: [0.45, 0.45], h: 0.9, solid: false, rot: 90 },
     { kind: 'crates', at: [-5.2, 3.0], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+    { kind: 'flip', at: [-4.8, 0.4], size: [1.3, 0.3], h: 0.95, cover: 'low' },
     { kind: 'boxes', at: [-0.6, -3.4], size: [0.9, 0.7], h: 0.8, solid: false },
     // the consulting room
     { kind: 'island', at: [0.6, 3.0], size: [1.8, 0.7], h: 0.95, cover: 'low' },
@@ -177,6 +183,7 @@ export const BLDG3 = {
     { kind: 'table', at: [1.4, 0.4], size: [1.2, 0.8], h: 0.75 },
     ...[[-4.6, 1.4], [-1.6, 1.0], [1.4, 0.4]].flatMap(([x, z]) => [{ kind: 'chair', at: [x - 0.35, z - 0.7], size: [0.45, 0.45], h: 0.9, solid: false, rot: 0 }, { kind: 'chair', at: [x + 0.35, z + 0.7], size: [0.45, 0.45], h: 0.9, solid: false, rot: 180 }]),
     { kind: 'crates', at: [-2.6, 3.6], size: [1.2, 0.8], h: 1.1, cover: 'low' },
+    { kind: 'flip', at: [0.4, 3.2], size: [1.3, 0.3], h: 0.95, cover: 'low' },
     // the store room
     { kind: 'shelf', at: [-3.9, -3.0], size: [0.45, 2.4], h: 1.9, cover: 'high' },
     { kind: 'boxes', at: [-6.3, -3.6], size: [0.9, 0.7], h: 0.8, solid: false },

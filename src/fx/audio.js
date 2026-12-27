@@ -183,13 +183,21 @@ function buildGraph() {
   // Footsteps on each surface (four of each, so a walk doesn't repeat).
   // Walking and crawling: the surface alone (soft). Running: the boot with the cloth and gear (foleyStep).
   // Sprinting: the same, heavier and quicker, the gear jumping more.
-  for (const kind of ['sand', 'needles', 'grass', 'wood', 'tile', 'fabric', 'snow']) {
+  for (const kind of ['sand', 'needles', 'grass', 'wood', 'tile', 'fabric', 'snow', 'concrete']) {
     buffers['step_' + kind] = [0, 1, 2, 3].map((i) => make(0.3, (d, sr) => footstep(d, sr, kind, i)));
     buffers['run_' + kind] = [0, 1, 2, 3, 4].map((i) => make(0.3, (d, sr) => foleyStep(d, sr, kind, i, false)));
     buffers['sprint_' + kind] = [0, 1, 2, 3, 4].map((i) => make(0.3, (d, sr) => foleyStep(d, sr, kind, i, true)));
   }
   // Treading on what a grenade blew out of the furniture: foam crumbs squashing, or splinters cracking.
   for (const kind of ['fabric', 'wood']) buffers['crunch_' + kind] = [0, 1, 2].map((i) => make(0.25, (d, sr) => crunch(d, sr, kind, i)));
+  // The rooms' loose things knocked over, landing, rolling (by what they're made of), glass and china smashing, and
+  // the rooms' own sounds: a fridge humming, a clock ticking, a tap dripping.
+  for (const mat of ['wood', 'glass', 'ceramic', 'metal', 'paper', 'plastic', 'fabric']) buffers['prop_' + mat] = [0, 1, 2].map((i) => make(0.35, (d, sr) => propHit(d, sr, mat, i)));
+  buffers.glassBreak = [0, 1].map((i) => make(0.7, (d, sr) => smash(d, sr, true, i)));
+  buffers.chinaBreak = [0, 1].map((i) => make(0.5, (d, sr) => smash(d, sr, false, i)));
+  buffers.fridgeHum = make(1.6, (d, sr) => { for (let i = 0; i < d.length; i++) { const t = i / sr, e = Math.min(1, t / 0.2, (1.6 - t) / 0.2); d[i] = (Math.sin(2 * Math.PI * 100 * t) * 0.5 + Math.sin(2 * Math.PI * 200 * t) * 0.25 + Math.sin(2 * Math.PI * 300 * t) * 0.1 + noise() * 0.04) * e * 0.5; } });
+  buffers.clockTick = [0, 1].map((i) => make(0.08, (d, sr) => { for (let j = 0; j < d.length; j++) { const t = j / sr; d[j] = (Math.sin(2 * Math.PI * (i ? 3100 : 2600) * t) * 0.6 + noise() * 0.5) * Math.exp(-t / 0.004); } }));
+  buffers.drip = [0, 1, 2].map((i) => make(0.3, (d, sr) => { for (let j = 0; j < d.length; j++) { const t = j / sr, f = (900 + i * 220) * (1 + t * 6); d[j] = Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.035) * Math.min(1, t / 0.002) * 0.7 + (t < 0.004 ? noise() * 0.3 : 0); } }));
   // The snow mountains: icicles creaking, one shattering, the zip-line's trolley grabbed.
   buffers.creak = [0, 1, 2].map((i) => make(0.7, (d, sr) => iceCreak(d, sr, i)));
   buffers.iceBreak = [0, 1].map((i) => make(0.8, (d, sr) => iceShatter(d, sr, i)));
@@ -391,6 +399,38 @@ function knock(d, sr, v) {
   for (let i = 0; i < d.length; i++) {
     const t = i / sr, f = 210 + v * 35;
     d[i] = (Math.sin(2 * Math.PI * f * t) + 0.5 * Math.sin(2 * Math.PI * f * 2.7 * t)) * Math.exp(-t / 0.045) + noise() * Math.exp(-t / 0.006) * 0.7;
+  }
+}
+
+// A small thing landing or knocked: its material's ring (a few partials) over a short noise click.
+function propHit(d, sr, mat, v) {
+  let s = 71 + v * 53 + mat.length * 19;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const P = { // partials [Hz], ring (s), click (s), click colour (0 dark .. 1 bright), level
+    wood: [[180, 410, 760], 0.04, 0.006, 0.4, 1], glass: [[2400, 3900, 6100], 0.12, 0.002, 1, 0.55], ceramic: [[1700, 2900, 4700], 0.07, 0.002, 0.9, 0.6],
+    metal: [[520, 1370, 2650, 4100], 0.22, 0.002, 0.8, 0.55], paper: [[140], 0.015, 0.02, 0.15, 0.9], plastic: [[620, 1330], 0.025, 0.004, 0.6, 0.8], fabric: [[90], 0.03, 0.03, 0.05, 1],
+  }[mat];
+  const [fs, ring, click, bright, lv] = P, k = 1 + (rnd() - 0.5) * 0.18;
+  let lp = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / sr; let x = 0;
+    fs.forEach((f, j) => { x += Math.sin(2 * Math.PI * f * k * t + j) * Math.exp(-t / (ring / (1 + j * 0.6))) / (1 + j * 0.7); });
+    const n = noise(); lp += (n - lp) * (0.05 + bright * 0.9);
+    d[i] = (x * 0.6 + lp * Math.exp(-t / click) * 1.2) * lv;
+  }
+  // a second, softer bounce
+  const at = Math.floor((0.06 + rnd() * 0.08) * sr);
+  for (let i = 0; at + i < d.length; i++) { const t = i / sr; let x = 0; fs.forEach((f, j) => { x += Math.sin(2 * Math.PI * f * k * t) * Math.exp(-t / (ring * 0.5)) / (1 + j); }); d[at + i] += x * 0.25 * lv; }
+}
+// Glass or china smashing: a sharp crack, then a shower of tinkling bits falling and skittering.
+function smash(d, sr, glass, v) {
+  let s = 313 + v * 97 + (glass ? 7 : 0);
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 0.03 * sr; i++) { const t = i / sr; d[i] += noise() * Math.exp(-t / 0.006) * 1.1 + Math.sin(2 * Math.PI * (glass ? 3200 : 2100) * t) * Math.exp(-t / 0.01) * 0.5; }
+  const n = glass ? 34 : 22;
+  for (let k = 0; k < n; k++) {
+    const at = Math.floor((0.01 + Math.pow(rnd(), 1.6) * (glass ? 0.55 : 0.4)) * sr), f = (glass ? 2800 : 1800) + rnd() * (glass ? 5200 : 3200), a = (0.15 + rnd() * 0.35) * (1 - at / d.length);
+    for (let i = 0; at + i < d.length && i < 0.04 * sr; i++) { const t = i / sr; d[at + i] += Math.sin(2 * Math.PI * f * t) * Math.exp(-t / 0.008) * a; }
   }
 }
 
@@ -803,6 +843,7 @@ function footstep(d, sr, kind, variant) {
   let seed = 31 + variant * 17 + kind.length * 101;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const grains = [];
+  if (kind === 'concrete') { softStep(d, sr, 'tile', rnd); for (let k = 0; k < 14; k++) { const at = Math.floor((0.01 + rnd() * 0.1) * sr), a = 0.08 + rnd() * 0.12; for (let i = 0; i < 0.003 * sr && at + i < d.length; i++) d[at + i] += noise() * a * Math.exp(-i / (0.0008 * sr)); } return; } // (bare concrete: the tile's click, gritty)
   if (kind === 'tile' || kind === 'fabric') return softStep(d, sr, kind, rnd);
   if (kind === 'snow') return snowStep(d, sr, rnd);
   const nG = { sand: 90, needles: 60, grass: 0, wood: 0 }[kind];
@@ -937,7 +978,7 @@ function foleyStep(d, sr, kind, variant, sprint) {
   footstep(base, sr, kind, variant);
   let pk = 0; for (let i = 0; i < base.length; i++) pk = Math.max(pk, Math.abs(base[i]));
   const soft = kind === 'fabric' || kind === 'grass';
-  const hard = kind === 'tile' || kind === 'wood';
+  const hard = kind === 'tile' || kind === 'wood' || kind === 'concrete';
   const S = sprint ? 1 : 0;
   const toe = (sprint ? 0.018 : 0.038) + rnd() * 0.014;
   const f0 = (soft ? 150 : 210) + rnd() * 30, f1 = soft ? 70 : 88;

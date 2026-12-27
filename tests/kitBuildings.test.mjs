@@ -91,7 +91,7 @@ for (const [name, L] of Object.entries(KIT_LAYOUTS)) {
     // props that are cover collide at their height
     for (const { S, F } of storeysOf(L)) for (const p of (S.props ?? []).filter((q) => q.cover)) {
       const [x0, z0, x1, z1] = propBox(p);
-      assert.ok(k.collide.some((b) => Math.abs(b[0] - x0) < 1e-6 && Math.abs(b[5] - z1) < 1e-6 && Math.abs(b[4] - (F + p.h)) < 1e-6), `${p.kind} at ${p.at} doesn't collide`);
+      assert.ok([...k.collide, ...k.furn.map((f) => f.box)].some((b) => Math.abs(b[0] - x0) < 1e-6 && Math.abs(b[5] - z1) < 1e-6 && Math.abs(b[4] - (F + p.h)) < 1e-6), `${p.kind} at ${p.at} doesn't collide`); // (cover that breaks: its own box, world/town.js)
     }
   });
 }

@@ -53,6 +53,8 @@ import { lookCurve } from './ui/touchmath.js';
 import { Solids } from './world/solids.js';
 import { Shards } from './fx/shards.js';
 import { KitGlass } from './world/kit/glass.js';
+import { createIndoor } from './world/interior/indoor.js';
+import { KIT_LAYOUTS } from './world/kit/layouts.js';
 import { addProbeFields, setProbeField, probeLit, tickProbes, sampleProbe } from './world/kit/probes.js';
 import { Character } from './player/character.js';
 import { PlayerController, deathClip, LEDGE } from './player/controller.js';
@@ -669,8 +671,8 @@ const blastMarks = new BlastMarks(scene, { get solids() { return solids; }, impa
 const wallHoles = new Set(); // (the buildings' groups with holes cut)
 {
   const blast = blastMarks.blast.bind(blastMarks), clear = blastMarks.clear.bind(blastMarks);
-  blastMarks.blast = (at, quiet = false) => { blast(at, quiet); wallHole(at); roomClutter?.blast(at); };
-  blastMarks.clear = () => { clear(); roomClutter?.reset(); for (const g of wallHoles) restoreMeshes(g); wallHoles.clear(); forestBreak?.dropFaces?.(); };
+  blastMarks.blast = (at, quiet = false) => { blast(at, quiet); wallHole(at); roomClutter?.blast(at); if (!quiet) indoor?.blast(at); };
+  blastMarks.clear = () => { clear(); roomClutter?.reset(); indoor?.reset(); for (const g of wallHoles) restoreMeshes(g); wallHoles.clear(); forestBreak?.dropFaces?.(); };
 }
 function wallHole(at) {
   if (!forestBreak?.owner || !solids) return;
@@ -965,6 +967,7 @@ let roofLife = null; // (the roof terraces' moving parts: fans, washing, drips, 
 let forestBreak = null; // its trees, stumps, log and rocks breaking (world/forestBreak.js; online, as the server says)
 let probeSweepT = 0; // (when next to light new meshes by the probes)
 let kitGlass = null; // the kit buildings' window glass, breaking (world/kit/glass.js)
+let indoor = null; // what's loose in the kit buildings' rooms, their lamps, fans and doors (world/interior/indoor.js)
 let forestYard = null; // the forest's three containers (world/container.js)
 let street = null; // the town's street: its ground, props, light and what of it breaks (world/street/)
 let sunLight = null; // (the key light: the puddles' glint follows it)
@@ -1428,6 +1431,9 @@ function loadWorld() {
         if (!quiet) play('glass', { volume: 0.85, rate: rand(0.94, 1.08), pos: at, camera, wet: 0.3, echo: 0.25 });
       } });
       setProbeField(kitBuildings);
+      // (what their rooms hold, moved about by shots, blasts and people; their lamps, fans, doors: world/interior/)
+      indoor = createIndoor({ scene, town, kits: town.kits ?? [], layouts: KIT_LAYOUTS, ground: (x, z, y) => solids.groundAt(x, z, y), effects, lite: VLOW || isTouch,
+        sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, rate: rand(0.92, 1.08), wet: 0.35, echo: 0.12 }); } });
       addProbeFields(town.yard.probes); // (and inside the open containers: world/street/containers.js)
     }
     // The sun coming in through the windows and doors on the town's sunny sides, with dust in it (fx/shafts.js; not on Very Low).
@@ -1467,7 +1473,7 @@ function loadWorld() {
       roomForest.breakables.push(...townBreakables({ solids, town, cover, kits: kitBuildings }));
       const townSound = (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.4 }); };
       forestBreak = createForestBreak({
-        kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse, onCrush: townCrush, lite: VLOW || isTouch }),
+        kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse, onCrush: townCrush, onFurniture: (f, from, now) => (now ? indoor?.settleFurniture(f) : indoor?.breakFurniture(f, from)), lite: VLOW || isTouch }),
         root: roomForest.root, solids, items: roomForest.breakables, mats: roomForest.breakMats, leafMap: roomForest.leafMap,
         culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
@@ -3563,6 +3569,7 @@ function enemyShot(e, from, dir) {
   const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   kitGlass?.shot(from, _eDir, t); // (and the kit buildings' windows it went through)
+  indoor?.shot(from, _eDir, t); // (and what's loose in their rooms)
   street?.shot(from, _eDir, t); // (and what of the street it hit)
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
@@ -4090,6 +4097,7 @@ function botShot(e, from, dir) {
   const furnT = t < 300 && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1;
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(_eDir, g.t), _eDir);
   kitGlass?.shot(from, _eDir, t); // (and the kit buildings' windows it went through)
+  indoor?.shot(from, _eDir, t); // (and what's loose in their rooms)
   street?.shot(from, _eDir, t); // (and what of the street it hit)
   if (_eDir.y < -1e-3) t = Math.min(t, -from.y / _eDir.y);
   let at = t < 300 ? _eHit.copy(from).addScaledVector(_eDir, t) : null;
@@ -5614,6 +5622,7 @@ function shootRound(G, spread, k, n) {
   const furnT = t < range && solids.furn[solids.lastId] && solids.see[solids.lastId] === 0 ? t : -1; // (into the furniture: it wears, and breaks out)
   for (const g of solids.panesHit) solids.breakPane(g.pane, _glassAt.copy(shotFrom).addScaledVector(shotDir, g.t), shotDir); // through the glass
   kitGlass?.shot(shotFrom, shotDir, t); // (and the kit buildings' windows)
+  indoor?.shot(shotFrom, shotDir, t); // (and what's loose in their rooms)
   street?.shot(shotFrom, shotDir, t); // (and the street's signs, shutters and container doors)
   if (shotDir.y < -1e-3) t = Math.min(t, -shotFrom.y / shotDir.y);
   t = Math.min(t, range);
@@ -5690,7 +5699,7 @@ function toastWorld(from, dir, len) {
   let t = solids.ray(from, dir, len + 0.01, 'shot');
   const id = solids.lastId;
   for (const g of solids.panesHit) if (g.t <= len) solids.breakPane(g.pane, _glassAt.copy(from).addScaledVector(dir, g.t), dir);
-  if (t <= len) { kitGlass?.shot(from, dir, t); street?.shot(from, dir, t); } // (the kit buildings' windows; the street's signs, shutters, doors)
+  if (t <= len) { kitGlass?.shot(from, dir, t); street?.shot(from, dir, t); indoor?.shot(from, dir, t); } // (the kit buildings' windows; the street's signs, shutters, doors)
   let ground = false;
   if (dir.y < -1e-3) { const tg = -from.y / dir.y; if (tg < t) { t = tg; ground = true; } }
   return { t, ground, id };
@@ -6202,7 +6211,7 @@ function surfaceAt(p) {
   const fs = roomForest?.surfaceAt(p); if (fs) return fs; // (the forest: its grass, or leaves and needles)
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
-  return 'tile';
+  return indoor?.floorKind(p) ?? 'tile'; // (in a kit building: its room's floor, boards, tiles or bare concrete)
 }
 // Running and sprinting kick up a little dust off the floor and the play mat where each foot comes down: a
 // few soft puffs, pale, low and gone in under a second (more and bigger on the sprint).
@@ -6229,6 +6238,17 @@ function reloadProgress() {
   if (ctl.reloading === 'prone_reloading') return Math.min(1, hero.actions.prone_reloading.time / hero.clips.prone_reloading.duration);
   const up = hero.upper;
   return up?.action ? Math.min(1, up.action.time / up.action.getClip().duration) : null;
+}
+// What's in the kit buildings' rooms: shoved by whoever walks into it (the hero, the CPU soldiers, the other
+// players), the doors swinging away from them (world/interior/indoor.js).
+const _inSold = [], _inPool = Array.from({ length: 48 }, () => ({ pos: new THREE.Vector3(), vel: new THREE.Vector3() }));
+function indoorTick(dt) {
+  _inSold.length = 0;
+  const add = (p, v) => { if (_inSold.length >= _inPool.length || !indoor.insideAny(p)) return; const s = _inPool[_inSold.length]; s.pos.copy(p); if (v) s.vel.set(v.x, 0, v.z); else s.vel.set(0, 0, 0); _inSold.push(s); };
+  if (mode === 'play' && hero && ctl && !ctl.sky) add(hero.root.position, ctl.vel);
+  for (const e of enemies) if (!e.dead && e.root) add(e.root.position, e.ctl?.vel);
+  for (const r of remotes.values()) if (r.alive && r.c?.root) add(r.c.root.position, null);
+  indoor.update(dt, camera, _inSold);
 }
 function updateSteps(dt) {
   const p = hero.root.position;
@@ -6257,9 +6277,10 @@ function updateSteps(dt) {
   const gait = ctl.prone || ctl.crouched || speed < 3 ? 'step_' : speed > 5.8 ? 'sprint_' : 'run_';
   if (gait !== 'step_') stepKick = Math.max(stepKick, gait === 'sprint_' ? STEP_KICK.sprint : STEP_KICK.run);
   const vol = gait === 'sprint_' ? 0.85 : gait === 'run_' ? 0.6 + (speed - 3) * 0.05 : Math.min(1, 0.2 + speed * 0.09) * (ctl.prone ? 0.25 : ctl.crouched ? 0.45 : 0.6);
+  const inRoom = !!indoor?.insideAny(p); // (inside a kit building: the room rings a little)
   const hollow = blastMarks.inHollow(p) || inSofaRoom(p); // (in a hole blown in the furniture, or the left sofa's room: dull, boomy)
   const low = (hero.lowRunTarget ?? 0) > 0.3; // (running low into cover: softer, quicker steps, the gear rattling: COVER_UI.step)
-  play(gait + kind, { volume: vol * (low ? COVER_UI.step.vol : 1), rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06) * (low ? COVER_UI.step.rate : 1), wet: hollow ? 0.5 : 0.04, echo: hollow ? 0.3 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
+  play(gait + kind, { volume: vol * (low ? COVER_UI.step.vol : 1), rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06) * (low ? COVER_UI.step.rate : 1), wet: hollow ? 0.5 : inRoom ? 0.2 : 0.04, echo: hollow ? 0.3 : inRoom ? 0.06 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
   if (low) play('gear', { volume: COVER_UI.step.gear, rate: rand(1.05, 1.25), wet: 0.03, echo: 0 });
   const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
   if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
@@ -6378,6 +6399,7 @@ function tick(dt, render = true) {
     updateMark();
     blastMarks.update(dt);
     roomClutter?.update(dt);
+    if (indoor) indoorTick(dt);
     ripple?.update(dt, camera);
     grenades?.update(dt, camera);
     redSmoke.update(dt, camera);
@@ -6482,4 +6504,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, get roomClutter() { return roomClutter; }, get sofaIn() { return sofaIn; }, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, get indoor() { return indoor; }, get roomClutter() { return roomClutter; }, get sofaIn() { return sofaIn; }, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };

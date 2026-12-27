@@ -48,6 +48,7 @@ const COLOR = {
   house: 0x8c7c68, station: 0x8f8a82, tower: 0x6a4630, subwayhouse2: 0x5e4c40, stonehouse4: 0x7e7468, house1: 0x8a7660, cornerblock: 0x8a8884,
   parapet: 0xcdc3b2, screen: 0xa8a59e,
 };
+const FURN_COLOR = { table: 0x8c5e38, flip: 0x8c5e38, crates: 0x9a7248, boxes: 0xb88f60, shelf: 0x8a8e94, door: 0x73512f };
 const OUT = { n: [0, -1], s: [0, 1], w: [-1, 0], e: [1, 0] }; // (each face's outward way, x z)
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Color(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -92,6 +93,14 @@ export function townBreakables({ solids, town, cover, kits = [] }) {
     items.push(it);
   }
   for (const U of town?.roofs?.units ?? []) items.push({ kind: 'unit', hp: R.unit * (U.sub === 'tank' ? 0.8 : 1), pos: U.pos.clone(), r: U.r, h: U.h, foot: U.foot, mesh: U.seen, faces: facesOf(U.solid), color: U.color, unit: U });
+  // The kit buildings' furniture that breaks (world/kit/assemble.js FURN_KINDS): what's seen of it is its range of
+  // vertices in the building's furniture mesh (world/kit/building.js); its collision, its own hidden box.
+  for (const F of town?.furniture ?? []) {
+    const kit = kits.find((k) => k.name === F.name), [x0, y0, z0, x1, y1, z1] = F.box;
+    if (!kit?.furn) continue;
+    items.push({ kind: 'furniture', sub: F.kind, hp: FOREST_RULES.furniture[F.kind] ?? 120, pos: new THREE.Vector3(F.x + (x0 + x1) / 2, F.y + y0, F.z + (z0 + z1) / 2), r: Math.max(x1 - x0, z1 - z0) / 2, h: y1 - y0,
+      foot: [(x1 - x0) / 2, (z1 - z0) / 2, 0], mesh: F.solid, faces: facesOf(F.solid), color: FURN_COLOR[F.kind] ?? 0x8a6040, furn: { geo: kit.furn.geometry, range: F.range, f: F } });
+  }
   // The buildings.
   for (const H of town?.houses ?? []) {
     const kind = H.name === 'fuelstop' ? 'station' : H.name === 'watertower' ? 'tower' : 'house';
@@ -105,7 +114,7 @@ export function townBreakables({ solids, town, cover, kits = [] }) {
 
 const BUILDING = new Set(['house', 'station', 'tower']);
 
-export function townKinds({ root, effects, sound, ground, onExplode = () => {}, onCollapse = () => {}, onCrush = () => {}, lite = false }) {
+export function townKinds({ root, effects, sound, ground, onExplode = () => {}, onCollapse = () => {}, onCrush = () => {}, onFurniture = () => {}, lite = false }) {
   const T = TOWN_BREAK;
   const bodies = [], moved = [], tips = [], leaks = [], made = [], smokers = []; // (the terraces' pieces: world/structures/terrace.js)
   const chunks = new Pieces(root, new THREE.BoxGeometry(1, 0.7, 0.8), new THREE.MeshStandardMaterial({ roughness: 0.95 }), T.chunks);
@@ -412,8 +421,26 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
     root.add(m); heaps.push(m);
   }
 
+  // The kit buildings' furniture: a hit knocks chips and splinters off; broken, it's gone from its building's
+  // furniture mesh and falls apart in pieces (world/interior/indoor.js, through onFurniture).
+  const furnItems = [];
+  const furniture = {
+    hit(it, amount, from, at, blast) {
+      if (at) throwChunks(it, at, from ? _v.subVectors(from, at).normalize().clone() : null, blast ? 4 : 2, 2.2, 0.05, 2);
+      if (!blast) sound(it.sub === 'shelf' ? 'tink' : 'knockWood', at ?? it.pos, 0.5);
+    },
+    break(it, from) {
+      if (!it.furn.keep) it.furn.keep = hideRange(it.furn.geo, it.furn.range);
+      onFurniture(it.furn.f, from, false);
+      dust(_w.copy(it.pos).setY(it.pos.y + it.h / 2), 1, it.r * 0.6, 0.4);
+    },
+    settle(it) {
+      if (!it.furn.keep) it.furn.keep = hideRange(it.furn.geo, it.furn.range);
+      onFurniture(it.furn.f, null, true);
+    },
+  };
   return {
-    wall: piece, barrier: piece, house: piece, station: piece, tower: piece, parapet: roofPiece, unit: roofPiece,
+    wall: piece, barrier: piece, house: piece, station: piece, tower: piece, parapet: roofPiece, unit: roofPiece, furniture,
     // A hole blown in a building's wall (world/wallHole.js): its rubble thrown out towards the blast (n), dust.
     hole(it, c, n, r) {
       throwChunks(it, c, n, Math.round(10 + r * 10), 4.5, 0.32, 6);
@@ -524,7 +551,8 @@ export function townKinds({ root, effects, sound, ground, onExplode = () => {}, 
       for (const it of roofItems) { if (it.stainKeep) { showRange(it.stains.geo, it.stains.range, it.stainKeep); it.stainKeep = null; } it.mesh.visible = true; if (it.attached) it.attached.visible = true; if (it.unit) it.unit.broken = it.unit.stopped = false; }
       for (const z of zaps) { root.remove(z.line); root.remove(z.fl); } zaps.length = 0;
       bodies.length = moved.length = tips.length = leaks.length = made.length = smokers.length = 0;
+      for (const it of furnItems) if (it.furn.keep) { showRange(it.furn.geo, it.furn.range, it.furn.keep); it.furn.keep = null; }
     },
-    attach(items) { buildings = items.filter((it) => BUILDING.has(it.kind)); roofItems = items.filter((it) => it.kind === 'parapet' || it.kind === 'unit'); },
+    attach(items) { furnItems.length = 0; furnItems.push(...items.filter((it) => it.kind === 'furniture')); buildings = items.filter((it) => BUILDING.has(it.kind)); roofItems = items.filter((it) => it.kind === 'parapet' || it.kind === 'unit'); },
   };
 }
