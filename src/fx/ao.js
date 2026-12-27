@@ -148,6 +148,7 @@ export class SceneAOPass extends Pass {
     this.scene.traverseVisible((o) => {
       if (o.isLight) { o.layers.enable(LATE_LAYER); o.shadow?.camera.layers.enable(LATE_LAYER); return; }
       if (o === this.compQuad || !(o.isMesh || o.isPoints || o.isLine || o.isSprite)) return;
+      if (!o.layers.isEnabled(0)) return; // (culled this frame, world/occlusion.js: not drawn, late or not)
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       // (a body whose material can fade (transparent, but at full opacity) keeps its occlusion)
       if (o.userData.noAO || o.isPoints || o.isLine || o.isSprite || mats.some((m) => m && m.transparent && (m.opacity < 0.99 || !o.isSkinnedMesh))) late.push(o);
