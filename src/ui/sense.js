@@ -26,7 +26,7 @@ const el = (tag, attrs = {}, parent) => {
 function crescent(R, span, w) {
   const a = (span * Math.PI) / 180, n = 28, out = [], inn = [];
   for (let i = 0; i <= n; i++) {
-    const t = -a + (2 * a * i) / n, k = Math.cos(((t / a) * Math.PI) / 2) ** 1.3;
+    const t = -a + (2 * a * i) / n, k = Math.max(0, Math.cos(((t / a) * Math.PI) / 2)) ** 1.3; // (max: a hair below 0 at the ends would be NaN)
     out.push([Math.sin(t) * (R + w * k), -Math.cos(t) * (R + w * k)]);
     inn.push([Math.sin(t) * (R - w * 0.6 * k), -Math.cos(t) * (R - w * 0.6 * k)]);
   }

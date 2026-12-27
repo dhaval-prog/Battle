@@ -29,7 +29,7 @@ export const RELOAD_STEPS = {
     { p: 0.14, s: 'magOut', v: 0.65, rate: 1.15 }, { p: 0.52, s: 'magIn', v: 0.8, rate: 1.15, jolt: 0.8 },
     { p: 0.68, s: 'rackBack', v: 0.7, rate: 1.2 }, { p: 0.77, s: 'rackFwd', v: 0.75, rate: 1.2, jolt: 0.5 },
   ],
-  // The Toastanator: a loaf's worth of slices slid into the top slot, the lever pressed down, the core humming up.
+  // The Toastanator: a loaf's worth of slices slid in through its side hatch, the knob on top pressed down, the core humming up.
   toaster: [
   // (s: what the step is, as the other guns' - slices in like shells, the lever like a pump; snd: its own sound)
     // hand: the left hand's own path round the step ([p after it, mark]: gunGrip.js marksNow); full: only an empty
