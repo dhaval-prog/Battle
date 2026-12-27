@@ -27,6 +27,8 @@ const HELMET = /^helmet[268]$/, ARMOR = /^armor[2-6]$/; // (world/gearDrops.js G
 const VT_SLACK_MS = 80; // how much further back than its ping says a client's view may claim to be
 const HISTORY_MS = 1000; // positions kept for looking back
 const GRENADES = 4; // a life
+const PROPS_MAX = 40, PROPS_IDS = 4096; // a 'props' message's most entries; the most loose things a room keeps
+const r3 = (v) => Math.round(v * 1000) / 1000;
 const CLIPS = /^[a-z_]{1,40}$/; // clip names (shown to others; nothing else is done with them)
 const r2 = (v) => Math.round(v * 100) / 100;
 // With the map:
@@ -48,6 +50,7 @@ export class Room {
     this.random = random;
     this.map = map; // map.js MapCollision, or null
     this.forest = forest; // forest.js Forest (its trees, stumps, log and rocks: they break), or null
+    this.props = new Map(); // the kit buildings' loose things where someone's game left them at rest (id -> [id, x, y, z, qx, qy, qz, qw, s])
     this.holes = []; // where grenades went off since the match started (the holes they blew in the furniture)
     this.players = new Map(); // id -> player
     this.nextId = 1;
@@ -78,7 +81,7 @@ export class Room {
     if (!this.mode) this.mode = MODES[mode] ? mode : 'time';
     if (this.owner == null) this.owner = id;
     if (this.match) p.drop = this.now() + DROP_MS;
-    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills, q.look]), holes: this.holes, trees: this.forest?.state() ?? [] } };
+    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills, q.look]), holes: this.holes, trees: this.forest?.state() ?? [], props: [...this.props.values()] } };
   }
 
   // The match as the players are told it: { mode, in, left } (ms from now) and its start and end on the server's
@@ -104,7 +107,7 @@ export class Room {
     const now = this.now();
     this.match = { mode: this.mode, start: now, end: now + MODES[this.mode].ms };
     for (const q of this.players.values()) { q.kills = 0; q.drop = now + DROP_MS; }
-    this.map?.solids?.uncarve(); this.holes = []; // (the furniture whole again)
+    this.map?.solids?.uncarve(); this.holes = []; this.props.clear(); // (the furniture whole again)
     this.forest?.reset(); // (and the forest)
     const go = { t: 'go', match: this.matchInfo() };
     out.all.push(go); out.reply.push(go);
@@ -113,7 +116,7 @@ export class Room {
   // A player gone: the messages for those left (a new owner; 'over' if one player is left in a match).
   leave(id) {
     this.players.delete(id);
-    if (!this.players.size) { this.match = null; this.mode = null; this.owner = null; this.forest?.reset(); return []; } // (the forest grows back)
+    if (!this.players.size) { this.match = null; this.mode = null; this.owner = null; this.forest?.reset(); this.props.clear(); return []; } // (the forest grows back)
     const out = [];
     if (id === this.owner) { this.owner = this.players.keys().next().value; out.push({ t: 'owner', id: this.owner }); }
     if (this.match && this.players.size === 1) out.push(this._over('alone'));
@@ -150,6 +153,7 @@ export class Room {
       case 'boom': this._boom(p, msg, out); break;
       case 'melee': this._melee(p, msg, out); break;
       case 'smoke': this._smoke(p, msg, out); break;
+      case 'props': this._props(p, msg, out); break;
       case 'self': this._self(p, msg, out); break;
       case 'heal': this._heal(p, out); break;
       case 'respawn': this._respawn(p, out); break;
@@ -379,6 +383,24 @@ export class Room {
   }
 
   // A Red Smoke grenade went off: nobody is hurt, everyone else sees the smoke. (At most one every 2 s each.)
+  // What a player's game moved in the kit buildings' rooms (a cup shot off a table, a chair shoved, a picture
+  // knocked crooked, a bottle broken), where it came to rest: kept for those who join later and passed on.
+  // [id, x, y, z, qx, qy, qz, qw, s] each, s 0 at rest, 1 hanging crooked, 2 fallen, 3 broken; PROPS_MAX a message.
+  _props(p, m, out) {
+    if (!Array.isArray(m.d) || !m.d.length) return;
+    const d = [];
+    for (const e of m.d.slice(0, PROPS_MAX)) {
+      if (!Array.isArray(e) || e.length !== 9 || !e.every((v) => typeof v === 'number' && Number.isFinite(v))) continue;
+      const [id, x, y, z, qx, qy, qz, qw, s] = e;
+      if (!Number.isInteger(id) || id < 0 || id >= PROPS_IDS || !Number.isInteger(s) || s < 0 || s > 3) continue;
+      if (Math.abs(x) > 2000 || Math.abs(z) > 2000 || y < -50 || y > 200 || [qx, qy, qz, qw].some((q) => Math.abs(q) > 1.01)) continue;
+      const v = [id, r2(x), r2(y), r2(z), r3(qx), r3(qy), r3(qz), r3(qw), s];
+      if (!this.props.has(id) && this.props.size >= PROPS_IDS) continue;
+      this.props.set(id, v); d.push(v);
+    }
+    if (d.length) out.all.push({ t: 'props', d });
+  }
+
   _smoke(p, m, out) {
     if (!isVec(m.at) || !p.alive) return;
     if (Math.hypot(m.at[0] - p.pos[0], m.at[2] - p.pos[2]) > 45) return; // (further than a throw goes)

@@ -118,6 +118,52 @@ export class NavGrid {
     return n;
   }
 
+  // Somewhere opened up (a door or furniture broken: main.js, world/townBreak.js): the cells over the box
+  // (x0, z0, x1, z1, padded a cell) looked at again from the walkable ones round them, and on from there into what
+  // couldn't be reached before (the room behind the door), at most maxCells; then the regions joined afresh.
+  // Returns how many cells became walkable.
+  reopen(x0, z0, x1, z1, sample, maxCells = 3000) {
+    if (!this.ready) return 0;
+    const { nx, h, state } = this, q = [], c0 = Math.max(0, this.col(x0) - 1), c1 = Math.min(nx - 1, this.col(x1) + 1), r0 = Math.max(0, this.row(z0) - 1), r1 = Math.min(this.nz - 1, this.row(z1) + 1);
+    let opened = 0, looked = 0;
+    const tryCell = (j, from) => {
+      looked++;
+      const y = sample(this.cx(j), this.cz(j), from);
+      if (Number.isNaN(y) || y - from > NAV.up || from - y > NAV.down) return;
+      if (state[j] !== 1) opened++;
+      state[j] = 1; h[j] = y; q.push(j);
+    };
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const j = this.idx(c, r);
+      if (state[j] === 1) continue;
+      for (let k = 0; k < 4; k++) { const c2 = c + NDX[k], r2 = r + NDZ[k]; if (!this.inside(c2, r2)) continue; const i = this.idx(c2, r2); if (state[i] === 1) { tryCell(j, h[i]); break; } }
+    }
+    while (q.length && looked < maxCells) {
+      const i = q.shift(), c = i % nx, r = (i - c) / nx;
+      for (let k = 0; k < 4; k++) { const c2 = c + NDX[k], r2 = r + NDZ[k]; if (!this.inside(c2, r2)) continue; const j = this.idx(c2, r2); if (state[j] !== 1) tryCell(j, h[i]); }
+    }
+    if (!opened) return 0;
+    // (the walls' extra cost and the regions, again)
+    this.near.fill(0);
+    for (let i = 0; i < nx * this.nz; i++) {
+      if (state[i] !== 1) continue;
+      const c = i % nx, r = (i - c) / nx;
+      for (const [dx, dz] of NB) { const c2 = c + dx, r2 = r + dz; if (this.inside(c2, r2) && state[this.idx(c2, r2)] !== 1) { this.near[i] = 1; break; } }
+    }
+    this.region.fill(-1);
+    let next = 0; const R = this.region, stack = [];
+    for (let s0 = 0; s0 < nx * this.nz; s0++) {
+      if (state[s0] !== 1 || R[s0] >= 0) continue;
+      R[s0] = next; stack.push(s0);
+      while (stack.length) {
+        const i = stack.pop(), c = i % nx, r = (i - c) / nx;
+        for (let k = 0; k < 4; k++) { const c2 = c + NDX[k], r2 = r + NDZ[k]; if (!this.inside(c2, r2)) continue; const j = this.idx(c2, r2); if (state[j] === 1 && R[j] < 0 && (this._step(i, j) || this._step(j, i))) { R[j] = next; stack.push(j); } }
+      }
+      next++;
+    }
+    return opened;
+  }
+
   // The walkable cell nearest (x, z) within maxR metres (preferring one whose floor is near y, if given; only
   // in region `region`, if given), or -1.
   nearest(x, z, maxR = 6, y = null, region = -1) {

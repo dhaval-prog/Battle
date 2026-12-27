@@ -35,9 +35,11 @@ export const INDOOR = {
   door: { near: 1.25, open: 1.55, speed: 5, close: 1.2 },
   strips: { n: 7, k: 18, damp: 2.2 },
   tones: { near: 7, fridge: 1.6, clock: 1.0, drip: [1.4, 3.6] },
+  spray: { reach: 0.7, time: 5, rate: 150, puddle: 0.7 }, // (a sink's pipe shot: m from the sink it counts, s it sprays, drops a second, the puddle's size)
+  stuffing: { bits: 16 }, // (tufts out of a booth's padding a hit)
 };
 
-const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _c = new THREE.Color();
+const _hp = new THREE.Vector3(), _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _c = new THREE.Color();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -134,7 +136,9 @@ export function createIndoor({ scene, town, kits, layouts, ground, sound = () =>
     onHit: hitSound,
     onBreak: (b, why) => broke(b, why),
     onRelease: (b) => sound('prop_' + b.mat, b.pos, 0.4),
+    onSettle: (b) => { if (b.id >= 0) settled.set(b.id, b); }, // (online: what this player moved, at rest, for the others: takeSettled)
   });
+  const settled = new Map();
   for (const d of dressed) for (const s of d.items) physics.add({ ...s, data: { ...s.data } });
   const PLANK_MAX = I.planks;
   for (const type of Object.keys(PROP_TYPES)) {
@@ -191,7 +195,8 @@ export function createIndoor({ scene, town, kits, layouts, ground, sound = () =>
   // ---- the furniture that breaks (world/townBreak.js 'furniture') ----
   const furnKey = (f) => `${f.name}_${f.i}`;
   const furnColour = { table: [0.55, 0.37, 0.22], flip: [0.55, 0.37, 0.22], crates: [0.6, 0.45, 0.28], boxes: [0.72, 0.56, 0.38], shelf: [0.55, 0.57, 0.6], door: [0.45, 0.32, 0.22] };
-  function breakFurniture(f, from = null) {
+  function breakFurniture(f, from = null, mine = false) {
+    physics.cause(mine);
     physics.setWall(furnKey(f), false);
     const [x0, y0, z0, x1, y1, z1] = f.box, o = new THREE.Vector3(f.x, f.y, f.z), c = new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2).add(o);
     const col = furnColour[f.kind] ?? [0.55, 0.4, 0.25], w = (x1 - x0) / 2, h = (y1 - y0) / 2, d = (z1 - z0) / 2;
@@ -233,7 +238,7 @@ export function createIndoor({ scene, town, kits, layouts, ground, sound = () =>
     if (S[i]) drop(S[i]);
     b.slot = i; b.scale = [b.half.x, b.half.y, b.half.z]; S[i] = b; mesh.setColorAt(i, _c.setRGB(...col)); mesh.instanceColor.needsUpdate = true;
   }
-  function settleFurniture(f) { physics.setWall(furnKey(f), false); }
+  function settleFurniture(f) { physics.cause(false); physics.setWall(furnKey(f), false); }
 
   // ---- the lamps ----
   const lamps = dressed.flatMap((d) => d.lamps).map((l) => ({ ...l, L: l.ceil - l.pos[1], ax: 0, az: 0, vx: 0, vz: 0, seed: Math.random() * 100, glow: 1, floor: null }));
@@ -394,7 +399,8 @@ export function createIndoor({ scene, town, kits, layouts, ground, sound = () =>
   let time = 0;
   function update(dt, camera, soldiers = []) {
     time += dt;
-    for (const s of soldiers) physics.push(s.pos, s.vel ?? _v.set(0, 0, 0));
+    for (const s of soldiers) { physics.cause(s.mine); physics.push(s.pos, s.vel ?? _v.set(0, 0, 0)); }
+    sprayTick(dt);
     physics.step(dt);
     swingLamps(dt); moveDoors(dt, soldiers);
     for (const f of fans) { f.wob = Math.max(0, f.wob - dt * 0.4); f.a += I.fan.speed * dt; }
@@ -410,7 +416,9 @@ export function createIndoor({ scene, town, kits, layouts, ground, sound = () =>
     puddleMesh.count = puddles.length; puddleMesh.instanceMatrix.needsUpdate = true;
   }
   // A bullet (from, unit dir, as far as maxT: a wall): the things it meets jump or break, a lamp swings, strips part.
-  function shot(from, dir, maxT) {
+  function shot(from, dir, maxT, mine = true) {
+    physics.cause(mine);
+    if (Number.isFinite(maxT) && maxT < 200) hitFixtures(_hp.copy(from).addScaledVector(dir, maxT), dir);
     const h = physics.shot(from, dir, maxT);
     if (h) {
       const b = h.body;
@@ -431,8 +439,11 @@ export function createIndoor({ scene, town, kits, layouts, ground, sound = () =>
       if (t > 0 && t < maxT && _v.lengthSq() - t * t < 1) d.strips.forEach((st) => { st.v += (dir.x * d.nrm[0] + dir.z * d.nrm[1]) * rand(2, 5); });
     }
   }
-  function blast(at, power = 1) {
+  function blast(at, power = 1, mine = true) {
+    physics.cause(mine);
     physics.blast(at, power);
+    for (const B of booths) { const [x0, y0, z0, x1, y1, z1] = B.box; const d = Math.hypot(Math.max(x0 - at.x, 0, at.x - x1), Math.max(y0 - at.y, 0, at.y - y1), Math.max(z0 - at.z, 0, at.z - z1)); if (d < 2.5) stuffing(_hp.set(THREE.MathUtils.clamp(at.x, x0, x1), y1 - 0.3, THREE.MathUtils.clamp(at.z, z0, z1)), _v.set(0, 1, 0), 2.5 - d); }
+    for (const S of sinks) if (_v.set(...S.pos).distanceTo(at) < 2.2 && !S.t) startSpray(S);
     for (const l of lamps) { shadePos(l, _p); const d = _p.distanceTo(at); if (d < I.lamp.reach) kickLamp(l, _v.copy(_p).sub(at).normalize(), I.lamp.kickBlast * (1 - d / I.lamp.reach) * power); }
     for (const f of fans) { const d = _v.set(...f.pos).distanceTo(at); if (d < 8) f.wob = Math.max(f.wob, (1 - d / 8) * 2); }
     for (const d of doors) {
@@ -442,10 +453,57 @@ export function createIndoor({ scene, town, kits, layouts, ground, sound = () =>
     }
   }
   // Someone dropped (a body falling): what's round them knocked about a little.
-  function knock(at, r = 0.9) {
+  function knock(at, r = 0.9, mine = true) {
+    physics.cause(mine);
     for (const b of physics.bodies) if (!b.gone && !b.hung && b.pos.distanceTo(at) < r) physics.impulse(b, b.pos, _v.copy(b.pos).sub(at).setY(0.6).normalize().multiplyScalar(Math.min(2, b.mass * 1.5)));
   }
+  // ---- the fixtures shot: a kitchen sink's pipe bursting (water spraying out under the counter a few seconds, a
+  // puddle spreading), a booth's padding torn (stuffing bursting out in tufts and dust) ----
+  const sinks = dressed.flatMap((d) => d.sinks ?? []).map((q) => ({ ...q, t: 0 })), booths = dressed.flatMap((d) => d.booths ?? []);
+  const sprays = [];
+  function hitFixtures(at, dir) {
+    for (const S of sinks) {
+      const [x0, y0, z0, x1, y1, z1] = S.box;
+      if (at.x < x0 - 0.06 || at.x > x1 + 0.06 || at.z < z0 - 0.06 || at.z > z1 + 0.06 || at.y < y0 || at.y > y1 + 0.3) continue;
+      if (Math.hypot(at.x - S.pos[0], at.z - S.pos[2]) < I.spray.reach) { startSpray(S); return; }
+    }
+    for (const B of booths) {
+      const [x0, y0, z0, x1, y1, z1] = B.box;
+      if (at.x < x0 - 0.05 || at.x > x1 + 0.05 || at.z < z0 - 0.05 || at.z > z1 + 0.05 || at.y < y0 + 0.3 || at.y > y1 + 0.05) continue;
+      stuffing(at, _v.copy(dir).negate(), 1); B.hits++; return;
+    }
+  }
+  function startSpray(S) {
+    if (S.t > 0) { S.t = Math.max(S.t, I.spray.time * 0.6); return; }
+    S.t = I.spray.time; sprays.push(S);
+    sound('spray', new THREE.Vector3(...S.pos), 0.6);
+    puddle(new THREE.Vector3(S.pos[0] + S.out[0] * 0.5, S.pos[1], S.pos[2] + S.out[1] * 0.5), I.spray.puddle, [0.55, 0.62, 0.68]);
+  }
+  function sprayTick(dt) {
+    for (let i = sprays.length - 1; i >= 0; i--) {
+      const S = sprays[i]; S.t -= dt;
+      if (S.t <= 0) { S.t = 0; sprays.splice(i, 1); continue; }
+      const k = Math.min(1, S.t / 1.5), n = Math.ceil(I.spray.rate * dt * k); // (the pressure dying away at the end)
+      for (let j = 0; j < n; j++) {
+        const o = _hp.set(S.pos[0] + S.out[0] * 0.3, S.pos[1] - 0.15, S.pos[2] + S.out[1] * 0.3);
+        grains.add(o, _v.set(S.out[0] * rand(1.2, 2.6) * k + rand(-0.4, 0.4), rand(0.4, 1.6) * k, S.out[1] * rand(1.2, 2.6) * k + rand(-0.4, 0.4)), rand(0.01, 0.02), _c.setRGB(0.75, 0.85, 0.95), rand(0.5, 0.9));
+      }
+      if (Math.random() < dt * 3) effects?.smoke?.spawn?.({ pos: new THREE.Vector3(S.pos[0] + S.out[0] * 0.5, S.pos[1] - 0.1, S.pos[2] + S.out[1] * 0.5), vel: new THREE.Vector3(S.out[0] * 0.4, 0.2, S.out[1] * 0.4), size: 0.1, size1: 0.45, life: 0.8, color: [0.85, 0.9, 0.95], alpha: 0.25, drag: 2 });
+    }
+  }
+  function stuffing(at, n, k = 1) {
+    const N = Math.round(I.stuffing.bits * Math.min(2, k));
+    for (let i = 0; i < N; i++) paper.add(at, _v.set(n.x * rand(0.3, 1.2) + rand(-0.6, 0.6), rand(0.4, 1.5), n.z * rand(0.3, 1.2) + rand(-0.6, 0.6)), rand(0.04, 0.08), _c.setRGB(0.95, 0.92, 0.82), rand(2.5, 4.5));
+    for (let i = 0; i < 2; i++) effects?.smoke?.spawn?.({ pos: at.clone(), vel: new THREE.Vector3(n.x * 0.5 + rand(-0.2, 0.2), rand(0.1, 0.4), n.z * 0.5 + rand(-0.2, 0.2)), size: 0.1, size1: 0.4, life: 0.9, color: [0.92, 0.9, 0.84], alpha: 0.4, drag: 2 });
+    sound('prop_fabric', at, 0.6);
+  }
+  // Online: what this player moved, at rest now ([[id, x, y, z, qx, qy, qz, qw, s], ...], net 'props'), and what
+  // another's game says of them.
+  function takeSettled() { const out = [...settled.values()].map((b) => physics.packState(b)); settled.clear(); return out; }
+  function netProps(list) { for (const e of list ?? []) { if (!Array.isArray(e) || e.length < 9 || !e.every(Number.isFinite)) continue; physics.netState(...e); } }
+
   function reset() {
+    settled.clear(); for (const S of sinks) S.t = 0; sprays.length = 0; for (const B of booths) B.hits = 0;
     physics.reset();
     const S = slots.get('plank'); if (S) S.fill(null);
     plankNext = 0;
@@ -455,5 +513,5 @@ export function createIndoor({ scene, town, kits, layouts, ground, sound = () =>
     for (const b of physics.bodies) b.dirty = true;
     cull = 0;
   }
-  return { update, shot, blast, knock, breakFurniture, settleFurniture, floorKind, insideAny, reset, physics, group, lamps, fans, doors };
+  return { update, shot, blast, knock, breakFurniture, settleFurniture, floorKind, insideAny, reset, takeSettled, netProps, physics, group, lamps, fans, doors, sinks, booths };
 }
