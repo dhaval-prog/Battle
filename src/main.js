@@ -13,6 +13,8 @@ import { createGearDrops, loadGear, ON_GROUND } from './world/gearDrops.js';
 import { LOOT_BOX, createLootBoxes } from './world/lootbox.js';
 import { buildContainers, containerTextures } from './world/container.js';
 import { buildStreet } from './world/street/index.js';
+import { buildSkylinePrint } from './world/backdrop.js';
+import { LIGHTS } from './world/timeOfDay.js';
 import { buildCoverProps, coverPropTextures, loadBarrierModels } from './world/coverProps.js';
 import { loadHouseModels, houseTextures } from './world/houses.js';
 import { insideTextures } from './world/houseInside.js';
@@ -1450,8 +1452,19 @@ function loadWorld() {
       glass: (box, at, dir, n) => { if (n) shards.burst(box, at, dir, n); play('glass', { volume: n ? 0.45 : 0.8, rate: rand(1.05, 1.25), pos: at, camera, wet: 0.25 }); },
       clang: (at) => play('hit_metal', { volume: 1, rate: rand(0.45, 0.55), pos: at, camera, wet: 0.3, echo: 0.3 }),
       fall: (at) => play('knockWood', { volume: 0.7, rate: 0.7, pos: at, camera }),
+      creak: (at) => play('creak', { volume: 0.35, rate: rand(1.3, 1.6), pos: at, camera, wet: 0.2 }), // (a sign swinging on its last bolt)
+      spray: (at) => play('spray', { volume: 0.6, rate: rand(0.9, 1.1), pos: at, camera, wet: 0.2 }), // (a shot water barrel)
+      surface: (at, dir) => gunFx.surfaceAt(at, dir), // (for the pocks a shot leaves on the town's walls)
+      splash: (at) => play('splash', { volume: 0.7, rate: rand(0.9, 1.15), pos: at, camera, wet: 0.2 }), // (a shot into a puddle)
     } });
     street.outline.forEach(outlineShell);
+    // the town's skyline, framed on the room's front wall (the bare one; the back one has the window), found where
+    // that wall is (world/backdrop.js)
+    {
+      const y = 0.3 * ROOM_TOP, hit = new THREE.Raycaster(new THREE.Vector3(0, y, 0), new THREE.Vector3(0, 0, 1), 0, ROOM.half * ROOM.scale * 2).intersectObject(m, true)[0];
+      const z = (hit ? hit.point.z : 2.4 * ROOM.scale) - 0.12;
+      buildSkylinePrint(scene, { x: 0, y, z, yaw: Math.PI, w: 0.36 * ROOM.half * ROOM.scale * 2, dusk: LIGHTS.k, px: VLOW ? 1024 : 2048 });
+    }
     addProbeFields(street.probes); // (last: the open street, after the buildings and containers)
     scene.traverse((o) => { if (o.isDirectionalLight && (!sunLight || o.castShadow)) sunLight = o; });
     // The forest in the front corner, between the left sofa and the TV unit (world/roomForest.js): its trunks,
@@ -6202,10 +6215,32 @@ function slideDust(dt) {
 // Under a roof (a ceiling within 7 m overhead): inside a building.
 const _inP = new THREE.Vector3(), _inUp = new THREE.Vector3(0, 1, 0);
 function indoors(p) { return solids.ray(_inP.copy(p).setY(p.y + 1.6), _inUp, 7, 'shot') < 7; }
+// The street's own sounds where the camera is (world/street/: its character there, street.zoneAt): drips and the AC
+// units' hum down the alleys, the far-off traffic on the main road, a stall sizzling in the market, the cranes and
+// containers clanking far off in the yard; birds on the wires when it's been quiet a while (street.calm: they go
+// quiet, and fly, at gunfire); a lit sign's buzz close by.
+const AMB = { zone: 0, hum: 0, birds: 3, buzz: 0 }, _ambP = new THREE.Vector3(), _ambQ = new THREE.Vector3();
+function streetAmbience(dt) {
+  if (!street || !hero || paused) return;
+  const c = camera.position;
+  if (c.x < -36 || c.x > 48 || c.z < -30 || c.z > 38 || c.y > 22) return;
+  const zone = street.zoneAt(c.x, c.z), calm = street.calm, near = (r) => _ambP.set(c.x + rand(-r, r), Math.max(0.3, c.y - 1), c.z + rand(-r, r));
+  if ((AMB.zone -= dt) <= 0) {
+    if (zone === 'alley') { play('drip', { volume: 0.2, rate: rand(0.9, 1.2), pos: near(5), camera, wet: 0.45, echo: 0.3 }); AMB.zone = rand(1.2, 3); }
+    else if (zone === 'main') { play('traffic', { volume: 0.14, rate: rand(0.9, 1.05), wet: 0.3 }); AMB.zone = 3.7; }
+    else if (zone === 'yard') { play('hit_metal', { volume: 0.1, rate: rand(0.3, 0.45), pos: near(25), camera, wet: 0.5, echo: 0.6 }); AMB.zone = rand(6, 12); }
+    else if (zone === 'market') { play('spray', { volume: 0.05, rate: rand(1.8, 2.2), pos: near(3), camera, wet: 0.2 }); AMB.zone = rand(1.6, 2.4); }
+    else { play('traffic', { volume: 0.07, rate: rand(0.85, 1), wet: 0.4 }); AMB.zone = 3.8; }
+  }
+  if ((AMB.hum -= dt) <= 0) { AMB.hum = 1.5; if (zone === 'alley' || zone === 'street') play('fridgeHum', { volume: 0.06, rate: 0.62, pos: near(3), camera, wet: 0.2 }); }
+  if ((AMB.birds -= dt) <= 0) { AMB.birds = rand(2, 5); if (calm > 0.8) play('chirp', { volume: 0.2 * calm, rate: rand(0.9, 1.15), pos: near(12).setY(6), camera, wet: 0.3 }); }
+  if ((AMB.buzz -= dt) <= 0) { AMB.buzz = 1.1; if (street.props.signs.some((sg) => _ambQ.copy(sg.centre).applyMatrix4(sg.m).distanceTo(c) < 3.5)) play('signBuzz', { volume: 0.1, rate: rand(0.98, 1.02), pos: _ambQ, camera, wet: 0.1 }); }
+}
 function surfaceAt(p) {
   const fs = roomForest?.surfaceAt(p); if (fs) return fs; // (the forest: its grass, or leaves and needles)
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
+  const sk = street?.groundKind(p); if (sk && !indoor?.insideAny(p)) return sk; // (the town's street: asphalt, paving slabs, a grate, a puddle)
   return indoor?.floorKind(p) ?? 'tile'; // (in a kit building: its room's floor, boards, tiles or bare concrete)
 }
 // Running and sprinting kick up a little dust off the floor and the play mat where each foot comes down: a
@@ -6387,8 +6422,10 @@ function tick(dt, render = true) {
     decor?.update(dt, camera, renderer);
     updateGreenery(dt); // (the town's ivy and planter bushes in the wind)
     for (const k of kitBuildings) k.update(camera); // (their insides and details by distance: world/kit/building.js)
-    street?.update(camera, dt, sunLight);
-    KICK.update(dt, kickMovers(dt)); // (barrels, crates, boards and scooters shoved or tipped by whoever runs into them: world/kickables.js)
+    const movers = kickMovers(dt);
+    street?.update(camera, dt, sunLight, movers); // (its cloth in the wind, the birds, the cat, the litter, its lit signs)
+    streetAmbience(dt);
+    KICK.update(dt, movers); // (barrels, crates, boards and scooters shoved or tipped by whoever runs into them: world/kickables.js)
     for (const U of WALL_UNITS) { const f = U.seen.userData.fan; if (f && !U.stopped && Math.abs(U.pos.x - camera.position.x) + Math.abs(U.pos.z - camera.position.z) < 40) f.rotation.z -= dt * 16; } // (the wall units' fans running, till one's shot up)
     if (kitGlass) { // (a soldier climbing through a window breaks its glass)
       if (hero && ctl && !ctl.dead) kitGlass.touch(hero.root.position);

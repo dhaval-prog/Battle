@@ -5,6 +5,7 @@
 // every lamp; the arm reaches +x from the pole, as the old box lamp's did.
 //   streetLamp(x, y, z, h) -> THREE.Group
 import * as THREE from 'three';
+import { LIGHTS } from '../timeOfDay.js';
 
 export const STREET_LAMP = {
   footing: { r: 0.34, h: 0.18 }, plate: { r: 0.24, h: 0.04 }, bolt: { r: 0.022, h: 0.05, n: 4, at: 0.18 },
@@ -22,12 +23,12 @@ function parts() {
   const concrete = new THREE.MeshStandardMaterial({ color: 0x9c978e, roughness: 0.92, metalness: 0 });
   const steel = new THREE.MeshStandardMaterial({ color: 0x8a8f94, roughness: 0.3, metalness: 0.9 });
   const glow = new THREE.MeshBasicMaterial({ color: S.light.colour, toneMapped: false });
-  const cone = new THREE.MeshBasicMaterial({ color: S.light.colour, transparent: true, opacity: S.light.cone, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const cone = new THREE.MeshBasicMaterial({ color: S.light.colour, transparent: true, opacity: S.light.cone * (1 + 2.5 * LIGHTS.k), depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
   // the pool: a soft radial falloff, added over the ground
   const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
   gr.addColorStop(0, 'rgba(255,236,200,1)'); gr.addColorStop(0.45, 'rgba(255,226,180,0.45)'); gr.addColorStop(1, 'rgba(255,220,170,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
   const poolTex = new THREE.CanvasTexture(c); poolTex.colorSpace = THREE.SRGBColorSpace;
-  const pool = new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, opacity: S.light.poolA, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+  const pool = new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, opacity: Math.min(0.75, S.light.poolA * (1 + 1.8 * LIGHTS.k)), depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
   shared = { metal, alu, concrete, steel, glow, cone, pool, geo: {} };
   return shared;
 }

@@ -12,7 +12,8 @@
 //   buildSurface(scene, solids, layout, { lite }) -> { group, update(camera, sun) }
 import * as THREE from 'three';
 import { toonRamp } from '../look.js';
-import { Builder, seeded, canvas, canvasTex } from './build.js';
+import { Builder, seeded, canvas, canvasTex, place } from './build.js';
+const I4 = new THREE.Matrix4();
 import { STREET } from './layout.js';
 
 export const SURFACE = {
@@ -128,10 +129,10 @@ export function decalAtlas() {
 
 // The decals' material: toon (lit and shadowed like the ground), the atlas, each vertex's colour and alpha; road paint
 // worn by wheels: kwear (its distance across from its lane's middle, m; 99: no wear) and world-space noise.
-let DECAL_MAT = null;
-export function decalMaterial() {
-  if (DECAL_MAT) return DECAL_MAT;
-  const m = new THREE.MeshToonMaterial({ map: decalAtlas(), vertexColors: true, transparent: true, depthWrite: false, gradientMap: toonRamp(), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+const DECAL_MATS = new Map();
+export function decalMaterial(map = null, key = 'street-decal') {
+  if (DECAL_MATS.has(key)) return DECAL_MATS.get(key);
+  const m = new THREE.MeshToonMaterial({ map: map ?? decalAtlas(), vertexColors: true, transparent: true, depthWrite: false, gradientMap: toonRamp(), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float kwear;\nvarying float vKW; varying vec2 vKP;').replace('#include <fog_vertex>', '#include <fog_vertex>\nvKW = kwear; vKP = (modelMatrix * vec4(transformed, 1.0)).xz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
@@ -145,8 +146,8 @@ if (vKW < 50.0) {
   diffuseColor.a *= 1.0 - clamp(tr * (0.55 + n * 0.6) + smoothstep(0.62, 0.9, n) * 0.5, 0.0, 0.92);
 }`);
   };
-  m.customProgramCacheKey = () => 'street-decal';
-  DECAL_MAT = m;
+  m.customProgramCacheKey = () => key;
+  DECAL_MATS.set(key, m);
   return m;
 }
 
@@ -167,7 +168,7 @@ const HIDDEN = new THREE.MeshBasicMaterial({ visible: false });
 export function buildSurface(scene, solids, layout, { lite = false } = {}) {
   const S = STREET, U = SURFACE, rnd = seeded(23);
   const group = new THREE.Group(); group.name = 'street_surface';
-  const kerb = new Builder(), pave = new Builder(), dec = new Builder({ kwear: 1 }), coll = new THREE.Group();
+  const kerb = new Builder(), pave = new Builder(), dec = new Builder({ kwear: 1 }), coll = new THREE.Group(), grates = [];
   coll.name = 'street_kerb_collision';
   const decal = (x, z, w, d, yaw, y, cell, a = 1, wear = 99, col = [1, 1, 1]) => { dec.colour(col[0], col[1], col[2], a).set('kwear', wear); dec.ground(x, z, w, d, yaw, y + U.y, cellRect(cell)); };
   const runs = layout.runs;
@@ -240,7 +241,13 @@ export function buildSurface(scene, solids, layout, { lite = false } = {}) {
       }
       for (let t = U.grateEvery * (0.4 + rnd() * 0.3); t < len - 0.6; t += U.grateEvery * (0.8 + rnd() * 0.4)) {
         const cx = r.ax + ux * t + r.nx * 0.24, cz = r.az + uz * t + r.nz * 0.24;
-        decal(cx, cz, 0.9, 0.42, Math.atan2(-uz, ux), gy + 0.0005, DECAL_CELLS.grate, 1);
+        decal(cx, cz, 0.9, 0.42, Math.atan2(-uz, ux), gy + 0.0005, DECAL_CELLS.grate, 1); grates.push([cx, cz]);
+        // (and the grate itself standing a little proud: a cast-iron frame and its bars, catching the low sun)
+        kerb.at(place(cx, gy, cz, Math.atan2(-uz, ux))).colour(0.2, 0.2, 0.21);
+        kerb.box(-0.45, 0, -0.21, 0.45, 0.012, -0.18).box(-0.45, 0, 0.18, 0.45, 0.012, 0.21).box(-0.45, 0, -0.18, -0.42, 0.012, 0.18).box(0.42, 0, -0.18, 0.45, 0.012, 0.18);
+        kerb.colour(0.16, 0.16, 0.17);
+        for (let k = 0; k < 8; k++) { const x0 = -0.38 + k * 0.1; kerb.box(x0, 0, -0.18, x0 + 0.03, 0.009, 0.18, { skip: 'ny' }); }
+        kerb.at(I4);
       }
     }
   }
@@ -296,7 +303,7 @@ export function buildSurface(scene, solids, layout, { lite = false } = {}) {
   const paveMat = new THREE.MeshToonMaterial({ map: pavingTex(), vertexColors: true, gradientMap: toonRamp(), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
   paveMat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.18;'); };
   paveMat.customProgramCacheKey = () => 'street-pave';
-  const out = { group, kerb: null, pave: null, decals: null, puddles: null, coll };
+  const out = { group, kerb: null, pave: null, decals: null, puddles: null, coll, grates };
   if (kerb.count) { out.kerb = new THREE.Mesh(kerb.geometry(), kerbMat); out.kerb.name = 'street_kerbs'; out.kerb.receiveShadow = true; out.kerb.castShadow = false; group.add(out.kerb); }
   if (pave.count) { out.pave = new THREE.Mesh(pave.geometry(), paveMat); out.pave.name = 'street_pavements'; out.pave.receiveShadow = true; group.add(out.pave); }
   if (dec.count) { out.decals = new THREE.Mesh(dec.geometry(), decalMaterial()); out.decals.name = 'street_decals'; out.decals.receiveShadow = true; out.decals.renderOrder = 1; group.add(out.decals); }
@@ -313,7 +320,7 @@ export function buildSurface(scene, solids, layout, { lite = false } = {}) {
 // wet rim round each. One mesh: each a quad, its shape from noise in the shader.
 export const PUDDLE = { sky: [0.52, 0.62, 0.74], horizon: [0.98, 0.8, 0.6], wet: [0.07, 0.07, 0.075], sun: [1.6, 1.15, 0.7] };
 function buildPuddles(group, layout, rnd) {
-  const B = new Builder({ kseed: 1 }), spots = [];
+  const B = new Builder({ kseed: 1, kscol: 3, kspos: 3 }), spots = [];
   // in the roads (where water lies: near the gutters, low spots), then the open pad
   for (const R of layout.roads) for (let k = 0; k < 2 && spots.length < SURFACE.puddles; k++) {
     const u = R.u0 + (0.2 + rnd() * 0.6) * (R.u1 - R.u0), a = (rnd() - 0.5) * (R.w - 1.4);
@@ -324,18 +331,25 @@ function buildPuddles(group, layout, rnd) {
     const x = -30 + rnd() * 70, z = -24 + rnd() * 48;
     if (layout.free(x, z, 1.5) && layout.groundY(x, z) <= STREET.pad && !spots.some(([px, pz]) => Math.hypot(px - x, pz - z) < 8)) spots.push([x, z]);
   }
+  // (and in the alleys: water lies longer where the sun hardly reaches)
+  for (let k = 0; k < 60 && spots.length < SURFACE.puddles + 6; k++) {
+    const x = -30 + rnd() * 70, z = -24 + rnd() * 48;
+    if (!layout.free(x, z, 0.8) || layout.groundY(x, z) > STREET.pad || spots.some(([px, pz]) => Math.hypot(px - x, pz - z) < 5)) continue;
+    const narrow = Math.min(layout.lane(x, z, 1, 0) + layout.lane(x, z, -1, 0), layout.lane(x, z, 0, 1) + layout.lane(x, z, 0, -1));
+    if (narrow < STREET.alley) spots.push([x, z]);
+  }
   for (const [x, z] of spots) { const w = 1.6 + rnd() * 1.6, d = w * (0.5 + rnd() * 0.4); B.set('kseed', rnd() * 100); B.ground(x, z, w, d, rnd() * 3.14, STREET.pad + 0.004, [0, 0, 1, 1]); }
   if (!B.count) return null;
   const P = PUDDLE, v3 = (a) => new THREE.Vector3(...a);
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
-    uniforms: { ...THREE.UniformsLib.fog, sunDir: { value: new THREE.Vector3(0.4, 0.3, 0.5).normalize() }, sky: { value: v3(P.sky) }, horizon: { value: v3(P.horizon) }, wet: { value: v3(P.wet) }, sunCol: { value: v3(P.sun) } },
-    vertexShader: `attribute float kseed; varying vec2 vUv; varying vec3 vW; varying float vS;
+    uniforms: { ...THREE.UniformsLib.fog, signK: { value: 1.4 }, sunDir: { value: new THREE.Vector3(0.4, 0.3, 0.5).normalize() }, sky: { value: v3(P.sky) }, horizon: { value: v3(P.horizon) }, wet: { value: v3(P.wet) }, sunCol: { value: v3(P.sun) } },
+    vertexShader: `attribute float kseed; attribute vec3 kscol; attribute vec3 kspos; varying vec2 vUv; varying vec3 vW; varying float vS; varying vec3 vSC; varying vec3 vSP;
 #include <fog_pars_vertex>
-void main() { vUv = uv; vS = kseed; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
+void main() { vUv = uv; vS = kseed; vSC = kscol; vSP = kspos; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
 #include <fog_vertex>
 }`,
-    fragmentShader: `uniform vec3 sunDir, sky, horizon, wet, sunCol; varying vec2 vUv; varying vec3 vW; varying float vS;
+    fragmentShader: `uniform vec3 sunDir, sky, horizon, wet, sunCol; uniform float signK; varying vec2 vUv; varying vec3 vW; varying float vS; varying vec3 vSC; varying vec3 vSP;
 #include <fog_pars_fragment>
 float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
@@ -351,12 +365,31 @@ void main() {
   // (the sky in it, darker than the sky itself and broken by faint ripples; the low sun's glint)
   float rip = n(vW.xz * 6.0 + vS) * 0.5 + n(vW.xz * 17.0) * 0.5;
   vec3 col = mix(wet, env * (0.55 + 0.2 * rip), 0.08 + 0.55 * fres) + sunCol * (pow(s, 400.0) * 6.0 + pow(s, 24.0) * 0.2 * fres);
+  // the nearest lit sign in it: its mirror image under the ground, drawn out long and broken by the ripples
+  if (dot(vSC, vSC) > 0.0) {
+    vec3 a = normalize(vW - cameraPosition), b = normalize(vec3(vSP.x, 2.0 * ${STREET.pad.toFixed(3)} - vSP.y, vSP.z) - cameraPosition);
+    vec3 side = normalize(cross(b, vec3(0.0, 1.0, 0.0)));
+    float hx = abs(dot(a - b, side)), vy = abs(dot(a - b, cross(side, b)));
+    float img = (1.0 - smoothstep(0.012, 0.05, hx + (rip - 0.5) * 0.02)) * (1.0 - smoothstep(0.05, 0.22, vy));
+    col += vSC * img * signK * (0.35 + 0.65 * fres);
+  }
   gl_FragColor = vec4(col, water * 0.92 + rim * 0.35);
   if (water < 0.5) gl_FragColor = vec4(wet, rim * 0.35 + water * 0.92);
   #include <fog_fragment>
 }`,
   });
   const m = new THREE.Mesh(B.geometry(), mat); m.name = 'street_puddles'; m.renderOrder = 2;
+  // (the signs are made after the ground: given here once they are, street/index.js)
+  m.userData.spots = spots.map(([x, z], i) => [x, z, 0.9]); // (where they are, about how big: the footsteps' splash)
+  m.userData.reflect = (signs) => {
+    const g = m.geometry, C = g.attributes.kscol, Pp = g.attributes.kspos;
+    spots.forEach(([x, z], i) => {
+      let best = null, bd = 11;
+      for (const s of signs) { const d = Math.hypot(s.pos.x - x, s.pos.z - z); if (d < bd) { bd = d; best = s; } }
+      for (let v = i * 4; v < i * 4 + 4; v++) { if (best) { C.setXYZ(v, ...best.col); Pp.setXYZ(v, best.pos.x, best.pos.y, best.pos.z); } }
+    });
+    C.needsUpdate = Pp.needsUpdate = true;
+  };
   group.add(m);
   return m;
 }
