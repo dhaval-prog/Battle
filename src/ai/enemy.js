@@ -359,7 +359,7 @@ export class Enemy {
     this.hitByT += dt;
     // (Far from the camera, animated every 2nd or 3rd frame with the time saved up.)
     this._animDt += dt;
-    if (++this._animN > this.lod) { this.c.update(this._animDt); this._animDt = 0; this._animN = 0; }
+    if (++this._animN > this.lod) { this.c.update(this._animDt); this._animDt = 0; this._animN = 0; Enemy.afterPose?.(this.c, this.root.position); } // (a hook after the pose: main.js wades legs through the sofa's gutter)
   }
 
   // A battle royale's safe zone (o.zone(): { x, z, r, nx, nz, nr, wait, closing }): outside it, or outside the next

@@ -1456,7 +1456,7 @@ function loadWorld() {
     roomFurniture.push(...roomClutter.boxes);
     // Inside the left sofa (world/sofaInterior.js): its frame, webbing and springs, light through the seams, lost
     // things as cover, a walkway and a foam tunnel, wear; solid parts in the solids (the server's map has them).
-    try { sofaIn = buildSofaInterior({ scene, solids, K: ROOM.scale, lite: VLOW, canvas: renderer.domElement }); roomFurniture.push(...sofaIn.boxes); } catch (e) { console.warn('sofa interior', e); sofaIn = null; }
+    try { sofaIn = buildSofaInterior({ scene, solids, K: ROOM.scale, lite: VLOW, canvas: renderer.domElement, reflect: GFX !== 'low', loot: (list) => gearDrops?.scatter(list) }); roomFurniture.push(...sofaIn.boxes); Enemy.afterPose = RemotePlayer.afterPose = (c, p) => sofaIn?.wadePose(c, p); } catch (e) { console.warn('sofa interior', e); sofaIn = null; }
     // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
     const nb = scene.children.length;
     for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
@@ -4417,6 +4417,7 @@ function emptyHanded() {
   gearDrops?.reset();
   lootBoxes?.clear();
   lootBoxes?.place(boxSpots(), (x, z, y) => solids.groundAt(x, z, y)).then(() => lootBoxes?.warm(renderer, camera));
+  if (sofaIn && gearDrops && !online) { const ids = ['tommy', 'shotgun', 'grenades', 'bandages', 'scope8', 'smg']; gearDrops.scatter(sofaIn.denSpots.map(([x, z, y]) => [ids[Math.floor(Math.random() * ids.length)], x, z, y])); } // (the hideout in the sofa's gutter: what its owner kept)
 }
 const skyDropOn = () => !online && settings.skyDrop !== false;
 // A CPU soldier back after being killed comes the way everyone does: the plane flies in across the room (a new
@@ -6424,6 +6425,10 @@ function updateSteps(dt) {
   const low = (hero.lowRunTarget ?? 0) > 0.3; // (running low into cover: softer, quicker steps, the gear rattling: COVER_UI.step)
   play(gait + kind, { volume: vol * (low ? COVER_UI.step.vol : 1), rate: rand(ctl.prone ? 0.7 : 0.94, ctl.prone ? 0.8 : 1.06) * (low ? COVER_UI.step.rate : 1), wet: sewer ? 0.75 : hollow ? 0.5 : inRoom ? 0.2 : 0.04, echo: sewer ? 0.5 : hollow ? 0.3 : inRoom ? 0.06 : 0.02, muffle: hollow ? 1600 : 0 }); // crawling: a soft, low shuffle
   if (low) play('gear', { volume: COVER_UI.step.gear, rate: rand(1.05, 1.25), wet: 0.03, echo: 0 });
+  if (sewer && kind === 'metal' && !ctl.crouched && !ctl.prone) { // (the gutter's catwalk rings out: louder, and the CPU soldiers near enough hear where you are)
+    play('clang', { volume: 0.12 + vol * 0.15, rate: rand(1.7, 2.1), wet: 0.6, echo: 0.6 });
+    for (const e of enemies) if (!e.dead && !isMate(e) && e.lastSeen && e.root.position.distanceTo(p) < 16) { e.lastSeen.copy(p); e.know = Math.max(e.know ?? 0, 1.5); }
+  }
   const bits = blastMarks.debrisAt(p); // (treading on what it blew out)
   if (bits) play('crunch_' + bits, { volume: vol * (bits === 'wood' ? 0.7 : 0.5), rate: rand(0.9, 1.1), wet: 0.04, echo: 0.02 });
   if (kind !== 'sand' && kind !== 'water' && speed > STEP_DUST.from && !ctl.prone && !ctl.crouched) stepDust(p, foot, speed, kind); // (in the gutter's water: rings and spray instead, world/sofaInterior.js)
@@ -6517,7 +6522,8 @@ function tick(dt, render = true) {
     KICK.update(dt, movers); // (barrels, crates, boards and scooters shoved or tipped by whoever runs into them: world/kickables.js)
     if (sofaIn && ctl && !ctl.terrainGrip) { ctl.terrainSpeed = (p) => sofaIn.speedAt(p); ctl.terrainGrip = (p) => sofaIn.gripAt(p); ctl.terrainDrift = (p) => sofaIn.driftAt(p); } // (the sofa's gutter: slower in the water, slippery slime, carried by the surge)
     if (sofaIn) { const ppl = []; if (hero && ctl && !ctl.dead) ppl.push(hero.root.position); for (const e of enemies) if (!e.dead) ppl.push(e.root.position); for (const [, r] of remotes) if (r.root && r.root.visible !== false) ppl.push(r.root.position);
-      sofaIn.update(dt, { camera, hero: hero ? hero.root.position : null, heroGrounded: ctl?.grounded, people: ppl, effects, shake: camShake }); } // (the sofa's insides alive: world/sofaInterior.js)
+      const bodies = []; if (hero) bodies.push(hero.root); for (const e of enemies) bodies.push(e.root); for (const [, r] of remotes) if (r.root) bodies.push(r.root);
+      sofaIn.update(dt, { camera, hero: hero ? hero.root.position : null, heroGrounded: ctl?.grounded, heroCrouch: !!ctl?.crouched, canCarry: !online, people: ppl, bodies, effects, shake: camShake }); } // (the sofa's insides alive: world/sofaInterior.js)
     for (const U of WALL_UNITS) { const f = U.seen.userData.fan; if (f && !U.stopped && Math.abs(U.pos.x - camera.position.x) + Math.abs(U.pos.z - camera.position.z) < 40) f.rotation.z -= dt * 16; } // (the wall units' fans running, till one's shot up)
     if (kitGlass) { // (a soldier climbing through a window breaks its glass)
       if (hero && ctl && !ctl.dead) kitGlass.touch(hero.root.position);
@@ -6591,6 +6597,7 @@ function tick(dt, render = true) {
     updateAfterShot(dt);
     hero.lookDir = mode === 'play' && ctl && !ctl.dead ? aimRay : null; // (not aiming, the head looks where you look)
     hero.update(dt);
+    if (sofaIn) { sofaIn.wadePose(hero, hero.root.position); sofaIn.soak(hero, dt); } // (legs lifted through the gutter's water; clothes dark and dripping after the surge)
     if (enemies.length) soldierDetail();
     if (teamOn() && enemies.length) updateTeams(dt);
     else if (enemies.length) {
