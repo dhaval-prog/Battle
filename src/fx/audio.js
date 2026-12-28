@@ -132,6 +132,16 @@ function buildGraph() {
   buffers.klaxon = make(1.4, (d, sr) => { let ph = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, on = (t % 0.7) < 0.5 ? 1 : 0, f = (t % 0.7) < 0.25 ? 440 : 370; ph += 2 * Math.PI * f / sr; d[j] += on * 0.32 * (Math.sign(Math.sin(ph)) * 0.6 + Math.sin(ph * 2) * 0.4); } });
   buffers.surge = make(3.5, (d, sr) => { let y = 0, z = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; y += 0.08 * (x - y); z += 0.012 * (x - z); const env = Math.min(1, t / 0.6) * Math.min(1, (3.5 - t) / 1.4); d[j] += (y * 1.8 + z * 4) * env * (0.8 + 0.2 * Math.sin(t * 7)); } });
   buffers.rumble = make(2.5, (d, sr) => { let z = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; z += 0.006 * (x - z); d[j] += z * 9 * Math.sin(Math.PI * t / 2.5) + Math.sin(2 * Math.PI * 38 * t) * 0.12 * Math.sin(Math.PI * t / 2.5); } });
+  // a pipe knocked or shot: a low ringing clang that hangs in the tube; thunder heard through the drain grates;
+  // the hideout's little radio: a cheerful lo-fi loop (plucked chords, a bass, brushed hats), crackly and band-limited.
+  buffers.clang = [0, 1].map((i) => make(1.6, (d, sr) => metal(d, sr, [[0, 1, 210 + i * 40], [0.002, 0.6, 590 + i * 70], [0.004, 0.35, 1130 + i * 90]], 120, 0.5)));
+  buffers.thunder = make(4.5, (d, sr) => { let z = 0, y = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; z += 0.004 * (x - z); y += 0.05 * (x - y); const env = Math.min(1, t / 0.08) * Math.exp(-t * 0.9) * (1 + 0.6 * Math.sin(t * 7) * Math.exp(-t)); d[j] += (z * 14 + y * 0.6 * Math.exp(-t * 3)) * env; } });
+  buffers.radio = make(6.4, (d, sr) => { const bpm = 100, beat = 60 / bpm, chords = [[261.6, 329.6, 392], [220, 261.6, 329.6], [174.6, 220, 261.6], [196, 246.9, 293.7]], bass = [130.8, 110, 87.3, 98];
+    for (let b = 0; b < 16; b++) { const t0 = b * beat * 0.66 + (b % 2) * 0.02, c = chords[Math.floor(b / 4) % 4];
+      for (const f of c) for (let j = Math.floor(t0 * sr); j < Math.min(d.length, Math.floor((t0 + 0.6) * sr)); j++) { const t = j / sr - t0; d[j] += Math.sin(2 * Math.PI * f * t) * Math.exp(-t * 6) * 0.09 * (b % 2 ? 0.7 : 1); }
+      if (b % 2 === 0) { const f = bass[Math.floor(b / 4) % 4]; for (let j = Math.floor(t0 * sr); j < Math.min(d.length, Math.floor((t0 + 0.5) * sr)); j++) { const t = j / sr - t0; d[j] += Math.sin(2 * Math.PI * f * t) * Math.exp(-t * 4) * 0.22; } }
+      for (let j = Math.floor((t0 + beat * 0.33) * sr); j < Math.min(d.length, Math.floor((t0 + beat * 0.33 + 0.05) * sr)); j++) d[j] += (Math.random() * 2 - 1) * 0.05 * Math.exp(-(j / sr - t0 - beat * 0.33) * 60); }
+    let y = 0, prev = 0; for (let j = 0; j < d.length; j++) { y += 0.35 * (d[j] - y); const hp = y - prev * 0.97; prev = y; d[j] = Math.tanh(hp * 2.2) * 0.5 + (Math.random() < 0.0008 ? (Math.random() * 2 - 1) * 0.3 : 0) + (Math.random() * 2 - 1) * 0.012; } });
   buffers.cellOut = make(0.4, (d, sr) => { metal(d, sr, [[0, 0.7, 2400]]); zap(d, sr, 0.02, 0.3, 1400, 300, 0.35); });
   buffers.cellIn = make(0.45, (d, sr) => { metal(d, sr, [[0, 1, 2900], [0.015, 0.6, 1700]], 120); zap(d, sr, 0.05, 0.38, 300, 1500, 0.3); });
   buffers.powerUp = make(0.7, (d, sr) => zap(d, sr, 0, 0.65, 180, 1400, 1));

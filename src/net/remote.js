@@ -152,6 +152,7 @@ export class RemotePlayer {
       if (R.clip && R.t < len && this.c.actions[ROLL_ANIM.name]) this.c.actions[ROLL_ANIM.name].time = rollClipTime(R.kind, R.t / len);
     } else this.c.rollPose = null;
     this.c.update(dt);
+    RemotePlayer.afterPose?.(this.c, this.root.position); // (a hook after the pose: main.js wades legs through the sofa's gutter)
   }
 
   // Their plane: shown while they sit in it (over their seat, nose along f), gone once they jump.
