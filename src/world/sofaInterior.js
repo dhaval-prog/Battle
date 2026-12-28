@@ -701,6 +701,7 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
 
   coll.updateMatrixWorld(true);
   solids.add(coll);
+  group.visible = false; // (shown by update() once anyone is near: see there)
   group.traverse((o) => { if (o.isMesh || o.isPoints || o.isLineSegments || o.isSprite) o.userData.ghost = true; });
   if (mirror) { const skip = new Set([water, foam, mirror, front.sheet, ...rims, ...caustics, ...lamps.map((L) => L.glint)]); group.traverse((o) => { if ((o.isMesh || o.isSprite || o.isInstancedMesh) && !skip.has(o)) o.layers.enable(REFL); }); }
 
@@ -833,6 +834,9 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
         if (frontOn) { frontZ = GATE.z - FRONT_V * t2; const u2 = Math.min(1, t2 / 1.2); lvlS = C.level + (SURGE.level - C.level) * u2 * u2 * (3 - 2 * u2); level = C.level; } }
       if (Math.abs(inK - sentK) > 0.004 || (inK < 0.004 && sentK > 0)) { sentK = inK < 0.004 ? 0 : inK; setEnclosed(sentK); sofaAmbience(sentK, surgeK); } else if (sentK > 0) sofaAmbience(sentK, surgeK);
       if (mirror && inK <= 0.05) mirror.visible = false;
+      // the whole tunnel drawn only when someone's near it (it's shut in under the seat: nothing of it shows from further off), so
+      // its ~1,300 meshes and their textures never reach the GPU for a player who never comes this way (a phone's memory)
+      { const c = cam?.position, camNear = c ? c.x > X0 - 25 && c.x < X1 + 25 && c.z > Z0 - 25 && c.z < Z1 + 25 : false; group.visible = nearNow || camNear || inK > 0.01; }
       if (!nearNow && inK < 0.01) return;
       if (phase === 'warn' && prev !== 'warn') play('klaxon', { volume: 0.8, pos: gateAt, camera: cam, wet: 0.7, echo: 0.6 });
       if (phase === 'warn' && S.t > 1.4 && !klax2) { klax2 = true; play('klaxon', { volume: 0.8, pos: gateAt, camera: cam, wet: 0.7, echo: 0.6 }); }

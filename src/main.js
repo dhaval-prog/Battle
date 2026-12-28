@@ -1080,7 +1080,8 @@ function setupOcclusion(room) {
   }
   // the static pieces of the town and the street baked into batches (a draw call per material per cell; any piece
   // that moves or breaks drawn on its own again: world/occlusion.js batch), not what moves about all the time
-  if (!q.has('nobatch')) for (const c of scene.children) if (OCC_ROOTS.test(c.name) && OCC_BATCH.test(c.name)) occ.batch(c);
+  // (not on Very Low: the batches are copies kept beside the pieces, ~25 MB more, enough to tip an iPhone 11's tab over its memory limit)
+  if (!q.has('nobatch') && !VLOW) for (const c of scene.children) if (OCC_ROOTS.test(c.name) && OCC_BATCH.test(c.name)) occ.batch(c);
   // what's hidden: every plain mesh of the parts named, and the room's own (not its collision boxes)
   for (const c of scene.children) if (OCC_ROOTS.test(c.name)) occ.addOccludees(c);
   if (room) occ.addOccludees(room, { skip: (o) => o === collideMesh || o.userData.glass });
