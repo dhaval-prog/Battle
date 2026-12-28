@@ -64,6 +64,8 @@ These two numbers are not what a phone would do:
 - The figures in the logic row come from running many ticks in a row, which gives the browser's layout work more turns than it gets in play, so they lean high.
 - The 4× slowdown is applied on top of this container's CPU, which is slower than a desktop. So the 4× figures are a pessimistic guess for a mid-range phone, not a measurement of one.
 
+Occlusion culling, screen-size culling and static batching (`src/world/occlusion.js`) are what bring the town and the room within the draw-call budget. Before-and-after counts for every view, and what could come next, are in `docs/OCCLUSION.md`.
+
 ## How to measure
 
 - **On a phone:** open the game with `?bench` (see `docs/DEVICE-TESTING.md`). The report ends with the budget line.

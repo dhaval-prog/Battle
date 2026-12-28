@@ -35,6 +35,7 @@ import { findWallHole, cutMeshes, restoreMeshes } from './world/wallHole.js';
 const WALLED = new Set(['house', 'station', 'tower']); // (the town's pieces a grenade blows holes in)
 import { FOREST_RULES } from './world/forestRules.js';
 import { Scenery } from './world/scenery.js';
+import { Occlusion } from './world/occlusion.js';
 import { breathe } from './breathe.js';
 import { buildBridge, BRIDGES } from './world/bridge.js';
 import { BlastMarks } from './fx/blastMarks.js';
@@ -971,6 +972,8 @@ let probeSweepT = 0; // (when next to light new meshes by the probes)
 let kitGlass = null; // the kit buildings' window glass, breaking (world/kit/glass.js)
 let indoor = null; // what's loose in the kit buildings' rooms, their lamps, fans and doors (world/interior/indoor.js)
 let forestYard = null; // the forest's three containers (world/container.js)
+const occLoot = new WeakSet();
+let occlusion = null; // what's behind the buildings, containers and furniture, or too small to see, isn't drawn (world/occlusion.js)
 let street = null; // the town's street: its ground, props, light and what of it breaks (world/street/)
 let sunLight = null; // (the key light: the puddles' glint follows it)
 let kitBuildings = []; // the buildings made from the modular kit (world/kit/): their meshes, what's drawn of them from where
@@ -1026,6 +1029,65 @@ function keepOutOfFurniture(from, cam) {
   const d = camRoom.big = want < prev ? prev + (want - prev) * (1 - Math.exp(-CAM_IN * camDt)) : prev + (want - prev) * (1 - Math.exp(-4 * camDt));
   if (d < len) cam.copy(from).addScaledVector(_bp.divideScalar(len), d);
 }
+// The occlusion culling (world/occlusion.js): what hides things (the kit buildings' walls while their insides
+// aren't drawn, the closed containers, the sofas' and the TV unit's solid boxes while that piece isn't faded or
+// holed) and what's hidden (the town, the street's dressing, the kit buildings' parts, the room's smaller
+// pieces). Not the soldiers (they're skinned: their own culling), the forest's copies (culled on the GPU:
+// world/cull.js) or the effects.
+const OCC_ROOTS = /^(town|town_containers|town_greenery|wc_town_.*|wc_wall_units|kit_.*|indoor|cover_props|street_(props|fronts|furniture|life|surface)|room_clutter|rope_bridge|forest_containers|tv_unit_decor|room_forest|skyline_print)$/;
+const OCC_BATCH = /^(town|town_containers|wc_town_.*|kit_.*|cover_props|street_(props|fronts|furniture|surface)|forest_containers|tv_unit_decor|skyline_print)$/;
+function setupOcclusion(room) {
+  const q = new URLSearchParams(location.search);
+  if (q.has('noocc')) return null; // (?noocc: none of it, to compare; ?nobatch: the culling without the batching)
+  const occ = new Occlusion({ quality: VLOW ? 'verylow' : GFX });
+  const V = (x, y, z) => new THREE.Vector3(x, y, z), OB = 0.35, PAR = 1.3;
+  // (a blast hole near it: it may be seen through now)
+  const holed = (box) => { const h = solids.carved?.holes; if (!h?.length) return false; for (const x of h) if (box.distanceToPoint(x.c) < x.r * 2 + 0.5) return true; return false; };
+  // the kit buildings: their walls, shrunk, up to under the parapet; while their insides aren't drawn (the windows
+  // show painted rooms then: solid) and nothing of their walls is knocked out
+  for (const k of kitBuildings) {
+    const b = k.box.clone(); b.min.x += OB; b.min.z += OB; b.max.x -= OB; b.max.z -= OB; b.max.y -= PAR; b.min.y += 0.05;
+    occ.addOccluder({ box: b, name: k.name, active: () => (k.parts.far ? k.parts.far.visible && !k.parts.inside?.visible : false) && !holed(k.box) });
+  }
+  // the closed containers (the town's yard, the forest's): each one while its doors are on
+  for (const yard of [town?.yard, forestYard]) for (const u of yard?.units ?? []) {
+    if (u.open) continue;
+    const doors = yard.doors.filter((d) => d.unit === u.m);
+    const mx = u.m.clone().multiply(new THREE.Matrix4().makeTranslation(0, u.H / 2, 0));
+    const ob = occ.addOccluder({ matrix: mx, size: V(u.w - 0.12, u.H - 0.12, u.L - 0.12), name: 'container', active: () => !doors.some((d) => d.gone) && !holed(ob.box) });
+  }
+  // the sofas' and the TV unit's collision boxes (12 faces each), the solid ones, each while the piece round it
+  // isn't faded, no blast has holed near it and none of its faces is gone
+  const r = collideMesh && solids.ranges.get(collideMesh);
+  if (r) {
+    const P = solids.pos, removed = new Set();
+    let seen = 0;
+    const gone = () => { const c = solids.carved; if (c && c.removed.length !== seen) { for (let i = seen; i < c.removed.length; i++) removed.add(c.removed[i]); seen = c.removed.length; } return removed; };
+    for (let f = r[0]; f + 12 <= r[1]; f += 12) {
+      const b = new THREE.Box3();
+      for (let i = f * 9; i < (f + 12) * 9; i += 3) b.expandByPoint(V(P[i], P[i + 1], P[i + 2]));
+      b.expandByScalar(-0.06);
+      if (b.isEmpty()) continue;
+      const near = fades.filter((fd) => fd.box.intersectsBox(b)), f0 = f, mid = b.getCenter(V(0, 0, 0)), rad = b.getSize(V(0, 0, 0)).length() / 2;
+      occ.addOccluder({ box: b, name: 'furniture', active: () => {
+        if (near.some((fd) => fd.on)) return false;
+        const c = solids.carved;
+        if (c?.holes.some((h) => h.c.distanceTo(mid) < rad + h.r * 2)) return false;
+        if (c?.removed.length) { const g = gone(); for (let i = f0; i < f0 + 12; i++) if (g.has(i)) return false; }
+        return true;
+      } });
+    }
+  }
+  // the static pieces of the town and the street baked into batches (a draw call per material per cell; any piece
+  // that moves or breaks drawn on its own again: world/occlusion.js batch), not what moves about all the time
+  if (!q.has('nobatch')) for (const c of scene.children) if (OCC_ROOTS.test(c.name) && OCC_BATCH.test(c.name)) occ.batch(c);
+  // what's hidden: every plain mesh of the parts named, and the room's own (not its collision boxes)
+  for (const c of scene.children) if (OCC_ROOTS.test(c.name)) occ.addOccludees(c);
+  if (room) occ.addOccludees(room, { skip: (o) => o === collideMesh || o.userData.glass });
+  occ.noBatch = q.has('nobatch');
+  return occ.finish(scene);
+}
+
 function makeFades(model, boxes) {
   const byKey = new Map();
   model.traverse((o) => {
@@ -1502,6 +1564,7 @@ function loadWorld() {
       for (const mt of lamberts.keys()) if (!used.has(mt)) mt.dispose();
     }
     try { await scenery.finish({ renderer, solids, root: scene }); } catch (e) { console.warn('scenery', e); scenery = null; }
+    try { occlusion = setupOcclusion(m); } catch (e) { console.warn('occlusion', e); occlusion = null; }
     furniture.push(...roomFurniture);
     // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge. On a
     // phone only round the player (36 m across): the shadow pass is the frame's other half, and over the whole room
@@ -3509,6 +3572,7 @@ const _warmSize = new THREE.Vector2();
 function warmSoon() { clearTimeout(warmT); warmT = setTimeout(warmUp, 300); } // (several things loading close together: warmed once)
 function showAll() {
   const shown = [], culled = [], extra = [];
+  occlusion?.showAll(); // (what was hidden behind something drawn too: world/occlusion.js, culling again next frame)
   const gunM = enemies[0]?.o.gunModel;
   if (gunM) { const g = gunM.clone(); g.position.copy(hero.root.position); scene.add(g); extra.push(g); }
   scene.traverse((o) => {
@@ -6206,7 +6270,7 @@ function frame() {
   // (The home panel covers nothing: the game is drawn under it.)
   const grey = homeGrey();
   if (grey !== document.body.classList.contains('home-grey')) document.body.classList.toggle('home-grey', grey);
-  if (replay.playing) { replay.update(dt); if (composer) composer.render(); else renderer.render(scene, camera); } // (the highlight: the game stopped, its soldiers posed from what was kept)
+  if (replay.playing) { replay.update(dt); occlusion?.update(camera, renderer); if (composer) composer.render(); else renderer.render(scene, camera); } // (the highlight: the game stopped, its soldiers posed from what was kept)
   else if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
   tel.frame(raw * 1000, !paused && mode === 'play');
@@ -6473,6 +6537,8 @@ function tick(dt, render = true) {
     }
     tickProbes(dt); // (what moves about inside a kit building lit by its light probes: world/kit/probes.js)
     if (scenery) { camera.updateMatrixWorld(); scenery.update(camera); } // (before it's drawn: which copies, near or far)
+    if (occlusion && lootBoxes) for (const b of lootBoxes.boxes ?? []) if (b.group && !occLoot.has(b.group)) { occLoot.add(b.group); occlusion.add(b.group, { batch: !occlusion.noBatch }); } // (a match's loot boxes, hidden like the rest)
+    occlusion?.update(camera, renderer); // (and what's hidden behind the buildings, containers and furniture: world/occlusion.js)
     if (roomForest) {
       roomForest.update(dt);
       forestBreak?.update(dt, camera);
@@ -6592,4 +6658,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, get indoor() { return indoor; }, get roomClutter() { return roomClutter; }, get sofaIn() { return sofaIn; }, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, get occlusion() { return occlusion; }, get indoor() { return indoor; }, get roomClutter() { return roomClutter; }, get sofaIn() { return sofaIn; }, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
