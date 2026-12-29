@@ -706,7 +706,7 @@ applyPalette(settings.colorBlind ?? 'off'); // (Settings › Colour-blind mode: 
 document.body.classList.toggle('calm', settings.motion === 'reduced'); // (Settings › Motion › Reduced: the menus' and HUD's movement cut short too, styles.css .calm)
 let grenades = null;
 let heldGrenade = null;
-let roomLookFx = null, roomClutter = null, sofaIn = null; // (sofaIn: the left sofa's insides dressed, world/sofaInterior.js)
+let roomLookFx = null, roomClutter = null, sofaIn = null, pendingTunnel = null; const sofaZips = []; // (sofaIn: the left sofa's insides dressed, world/sofaInterior.js)
 let _sofaLook = null; // (the furniture's worn materials and moving curtains, world/roomLook.js; the room's clutter, world/roomClutter.js)
 
 // The map: the room (ROOM, below) on the flat field (world/field.js). Other models placed on it go in MAP:
@@ -1458,6 +1458,10 @@ function loadWorld() {
     // Inside the left sofa (world/sofaInterior.js): its frame, webbing and springs, light through the seams, lost
     // things as cover, a walkway and a foam tunnel, wear; solid parts in the solids (the server's map has them).
     try { sofaIn = buildSofaInterior({ scene, solids, K: ROOM.scale, lite: VLOW, canvas: renderer.domElement, reflect: GFX !== 'low', loot: (list) => gearDrops?.scatter(list) }); roomFurniture.push(...sofaIn.boxes); Enemy.afterPose = RemotePlayer.afterPose = (c, p) => sofaIn?.wadePose(c, p); } catch (e) { console.warn('sofa interior', e); sofaIn = null; }
+    // (the tunnel's climbing cable up to its ledge, and its rope swing over the channel: world/sofaExtras.js)
+    if (sofaIn) { for (const d of sofaIn.ascents) { const rig = new Ascender(scene, { foot: d.foot, top: d.foot.clone().setY(d.top), dir: d.dir, edge: d.edge }); const exit = d.foot.clone().addScaledVector(d.dir, d.edge + d.exit).setY(d.deck);
+        ascenders.push({ foot: d.foot, top: rig.top, dir: d.dir, deck: d.deck, exit, rig }); solids.ascents.push({ stand: d.foot, y0: d.foot.y, top: d.deck + 0.2, exit }); }
+      sofaZips.push(...sofaIn.ziplines); if (ctl) { ctl.ascenders = ascenders; ctl.ziplines = sofaZips; } if (pendingTunnel) { sofaIn.netState(pendingTunnel); pendingTunnel = null; } }
     // The rope bridges from the TV unit to the sofas' arms (world/bridge.js), on their tops: walked across.
     const nb = scene.children.length;
     for (const br of BRIDGES) buildBridge(scene, solids, { ...br, a: br.a.map((v) => v * ROOM.scale), b: br.b.map((v) => v * ROOM.scale) });
@@ -1736,6 +1740,7 @@ function loadGame() {
     else play('rollSlap', { volume: 0.3, rate: rand(1.1, 1.25), pos: at, camera, wet: 0.05, echo: 0.02 });
   };
   ctl.ascenders = ascenders; // (filled once the room is in)
+  ctl.ziplines = sofaZips; // (the sofa tunnel's rope swing)
   ctl.aim = { get from() { return rayFrom; }, get dir() { return aimRay; } }; // (the crosshair's line, kept up to date by the camera: the Cover button's +)
   // Running into cover: the knee slide (dust, the scrape), the back hitting high cover (thud, shake, buzz), the
   // skid pulling up short, settling in (a breath out): COVER_UI.
@@ -2245,6 +2250,7 @@ function keyAction(act) {
   if (act === 'inspect') inspectGun();
   if (act === 'swap') changeGun(); // the other gun
   if (act === 'pickup') pickUp();
+  if (act === 'spray' && mode === 'play' && ctl && !ctl.dead) sofaIn?.spray(); // (a tag on the sofa tunnel's wall)
   if (act === 'melee') meleeDown();
   if (PEEK_KEYS[act] !== undefined) {
     const d = PEEK_KEYS[act];
@@ -2267,7 +2273,7 @@ addEventListener('keyup', (e) => {
 const PICK_KEY_REACH = 2.4;
 function pickUp() {
   if (!ctl || ctl.dead || ctl.sky) return false;
-  return gearDrops?.pickNear(PICK_KEY_REACH) ?? false;
+  return (gearDrops?.pickNear(PICK_KEY_REACH) ?? false) || !!sofaIn?.use(); // (else the sofa tunnel's wheel, lever, breaker)
 }
 // The page put away (another app, a call, the notification shade, a locked screen): let everything go, as a
 // finger lifted then may never be reported, which would leave the stick pushed or a button held.
@@ -6009,7 +6015,7 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ if (m.props?.length) { if (indoor) indoor.netProps(m.props); else pendingProps = m.props; } /* (the rooms' loose things where others left them) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ if (m.props?.length) { if (indoor) indoor.netProps(m.props); else pendingProps = m.props; } if (m.tunnel) { if (sofaIn) sofaIn.netState(m.tunnel); else pendingTunnel = m.tunnel; } /* (the rooms' loose things where others left them) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'over': {
       if (inLobby()) break; // (someone left during the lobby's countdown: keep waiting for players)
       const rows = m.board.map(([id, name, kills]) => ({ name, kills, me: id === me }));
@@ -6074,7 +6080,8 @@ function netMessage(m) {
       break;
     }
     case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); indoorRemote = true; blastMarks.blast(at); indoorRemote = false; break; }
-    case 'props': indoor?.netProps(m.d); break; // (what someone else moved in the rooms, where it came to rest)
+    case 'props': indoor?.netProps(m.d); break;
+    case 'tun': sofaIn?.net(m); break; // (the sofa tunnel: someone's fan, breaker, wheel or tag) // (what someone else moved in the rooms, where it came to rest)
     // Someone struck (their pose and the swish; a hit it landed comes as 'hit').
     case 'melee': { const r = remotes.get(m.id); if (!r?.c) break; r.c.strike(m.kind === 'butt' ? 'butt' : 'punch', !!m.fin); play('swish', { volume: 0.7, pos: r.root.position, camera, delay: 0.06 }); break; }
     // The forest hurt (by anyone's shot or grenade, yours too): each piece's health now, as the server keeps it.
@@ -6524,7 +6531,11 @@ function tick(dt, render = true) {
     if (sofaIn && ctl && !ctl.terrainGrip) { ctl.terrainSpeed = (p) => sofaIn.speedAt(p); ctl.terrainGrip = (p) => sofaIn.gripAt(p); ctl.terrainDrift = (p) => sofaIn.driftAt(p); } // (the sofa's gutter: slower in the water, slippery slime, carried by the surge)
     if (sofaIn) { const ppl = []; if (hero && ctl && !ctl.dead) ppl.push(hero.root.position); for (const e of enemies) if (!e.dead) ppl.push(e.root.position); for (const [, r] of remotes) if (r.root && r.root.visible !== false) ppl.push(r.root.position);
       const bodies = []; if (hero) bodies.push(hero.root); for (const e of enemies) bodies.push(e.root); for (const [, r] of remotes) if (r.root) bodies.push(r.root);
-      sofaIn.update(dt, { camera, hero: hero ? hero.root.position : null, heroGrounded: ctl?.grounded, heroCrouch: !!ctl?.crouched, canCarry: !online, people: ppl, bodies, effects, shake: camShake }); } // (the sofa's insides alive: world/sofaInterior.js)
+      const zm = ctl?.move?.kind === 'zip' ? ctl.move : null;
+      sofaIn.update(dt, { camera, hero: hero ? hero.root.position : null, heroGrounded: ctl?.grounded, heroCrouch: !!ctl?.crouched, canCarry: !online, people: ppl, bodies, effects, shake: camShake,
+        heroZip: zm?.z ?? null, heroGrip: zm ? hero?.climbPose?.grip ?? null : null, heroFire: !!(ctl && !ctl.dead && ctl.input.fire && mode === 'play'), isTouch, useKey: keyLabel('pickup'),
+        tagName: settings.name || 'You', send: online ? (m) => online.send({ t: 'tun', ...m }) : null, swept: () => { if (inv.a !== null && dropSlot(inv.a)) toast('Swept off your feet: your gun is in the water!', 3500); } });
+      if (gearDrops) sofaIn.floatItems(gearDrops.items, dt); { const dead = []; for (const e of enemies) if (e.dead) dead.push(e.root); if (dead.length) sofaIn.floatBodies(dead, dt); } } // (the sofa's insides alive: world/sofaInterior.js)
     for (const U of WALL_UNITS) { const f = U.seen.userData.fan; if (f && !U.stopped && Math.abs(U.pos.x - camera.position.x) + Math.abs(U.pos.z - camera.position.z) < 40) f.rotation.z -= dt * 16; } // (the wall units' fans running, till one's shot up)
     if (kitGlass) { // (a soldier climbing through a window breaks its glass)
       if (hero && ctl && !ctl.dead) kitGlass.touch(hero.root.position);

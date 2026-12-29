@@ -457,3 +457,23 @@ test('room: loose things moved in the rooms are passed on, kept for those who jo
   r.leave(a); r.leave(w.id);
   assert.equal(r.join('c').welcome.props.length, 0); // (an empty room: the rooms tidy again)
 });
+
+test('room: the sofa tunnel (fan, lights, wheel, tags) passed on and kept for latecomers', () => {
+  const r = room();
+  const a = r.join('Ann').player;
+  assert.deepEqual(r.receive(a.id, { t: 'tun', k: 'fan', v: 1 }).all, [{ t: 'tun', k: 'fan', v: 1, id: a.id }]);
+  assert.equal(r.receive(a.id, { t: 'tun', k: 'fan', v: 1 }).all.length, 0); // (already on)
+  r.receive(a.id, { t: 'tun', k: 'brk', v: 1 });
+  assert.equal(r.receive(a.id, { t: 'tun', k: 'wheel' }).all.length, 1);
+  assert.equal(r.receive(a.id, { t: 'tun', k: 'wheel' }).all.length, 0); // (not again within a minute)
+  r.tick(61000);
+  assert.equal(r.receive(a.id, { t: 'tun', k: 'wheel' }).all.length, 1);
+  const tag = r.receive(a.id, { t: 'tun', k: 'tag', p: [-40.123, 1.5, 3], f: 1, c: 0xff4d6d, s: 'Ann<b>' }).all[0];
+  assert.deepEqual(tag, { t: 'tun', k: 'tag', id: a.id, p: [-40.12, 1.5, 3], f: 1, c: 0xff4d6d, s: 'Annb' });
+  assert.equal(r.receive(a.id, { t: 'tun', k: 'tag', p: [1, 2], f: 1, c: 1 }).all.length, 0); // (bad)
+  assert.equal(r.receive(a.id, { t: 'tun', k: 'tag', p: [1, 2, 3], f: 9, c: 1 }).all.length, 0);
+  const late = r.join('Bo').welcome.tunnel;
+  assert.equal(late.fan, 1); assert.equal(late.brk, 1); assert.equal(late.tags.length, 1);
+  r.receive(a.id, { t: 'tun', k: 'tag', p: [-40, 2, 4], f: 1, c: 1, s: 'Ann' });
+  assert.equal(r.tunnelState().tags.length, 1); // (one each: the new one in place of the old)
+});

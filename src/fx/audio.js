@@ -7,6 +7,7 @@ const SOUND_SPEED = 343;
 
 let ctx = null;
 let master = null, reverbIn = null, echoIn = null, deafLp = null, deafGain = null, rawOut = null, encLp = null, roomRv = null, roomSlap = null;
+let encPk = null, roomSlapDelay = null, roomSlapFb = null, encK = 0, under = 0; // (the gutter's rooms: setRoomTone)
 const buffers = {};
 
 // Browsers only allow sound after a tap/click: call this from an input handler.
@@ -71,6 +72,22 @@ function buildGraph() {
   out.gain.value = ROOM.slapOut;
   echoIn.connect(delay).connect(lp).connect(out).connect(master); roomSlap = out;
   lp.connect(fb).connect(delay);
+  roomSlapDelay = delay; roomSlapFb = fb;
+  // (the gutter's rooms: a resonance for inside the big pipe, set by setRoomTone; flat elsewhere)
+  encPk = ctx.createBiquadFilter(); encPk.type = 'peaking'; encPk.frequency.value = 1150; encPk.Q.value = 5; encPk.gain.value = 0;
+  encLp.disconnect(); encLp.connect(encPk).connect(deafLp);
+  // The gutter's extra sounds (world/sofaExtras.js): the flood siren's long wail; a spray can's rattle and hiss;
+  // the breaker's heavy clunk; a hand wheel's ratchet; a rat swarm's scrabble; bits of brick plopping into water.
+  buffers.siren = make(3.2, (d, sr) => { let ph = 0, ph2 = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, u = (t % 3.2) / 3.2, f = 380 + 520 * Math.sin(u * Math.PI); ph += 2 * Math.PI * f / sr; ph2 += 2 * Math.PI * f * 1.5 / sr; const env = Math.min(1, t / 0.25, (3.2 - t) / 0.3);
+    d[j] = env * (0.5 * Math.tanh(2.5 * Math.sin(ph)) + 0.15 * Math.sin(ph2)) * 0.6; } });
+  buffers.spray = make(0.9, (d, sr) => { let y = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; y += 0.6 * (x - y); const rattle = t < 0.22 ? (Math.sin(t * 2 * Math.PI * 14) > 0.85 ? 1 : 0) * Math.exp(-((t * 60) % 4)) : 0;
+    const hissE = t > 0.25 ? Math.min(1, (t - 0.25) / 0.04) * Math.min(1, (0.9 - t) / 0.1) : 0; d[j] = (x - y) * 0.35 * hissE + rattle * (Math.random() * 2 - 1) * 0.5; } });
+  buffers.breaker = make(1.1, (d, sr) => { metal(d, sr, [[0, 1, 140], [0.004, 0.7, 420], [0.01, 0.4, 1300]], 60, 0.18); for (let j = 0; j < d.length; j++) { const t = j / sr; d[j] += (t < 0.5 ? 0.12 * Math.sin(2 * Math.PI * 100 * t) * (1 - t / 0.5) : 0); } });
+  buffers.creak = [0, 1].map((i) => make(0.9, (d, sr) => { let ph = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, tick = (t * (9 + i * 2)) % 1 < 0.06 ? 1 : 0, f = 180 + 60 * Math.sin(t * 7 + i); ph += 2 * Math.PI * f / sr;
+    d[j] = (0.25 * Math.sign(Math.sin(ph)) * (0.5 + 0.5 * Math.sin(t * 31)) * Math.exp(-t * 1.5) + tick * (Math.random() * 2 - 1) * 0.6) * Math.min(1, (0.9 - t) / 0.1); } }));
+  buffers.scrabble = make(2.4, (d, sr) => { let y = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; y += 0.5 * (x - y); const claws = Math.random() < 0.004 ? 1 : 0;
+    const env = Math.min(1, t / 0.2, (2.4 - t) / 0.6); d[j] = env * ((x - y) * 0.12 * (0.6 + 0.4 * Math.sin(t * 40)) + claws * 0.6); } });
+  buffers.plop = [0, 1, 2].map((i) => make(0.4, (d, sr) => { let ph = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, f = (500 + i * 120) * (1 + 1.5 * Math.exp(-t * 30)); ph += 2 * Math.PI * f / sr; d[j] = 0.4 * Math.sin(ph) * Math.exp(-t * 14) + (Math.random() * 2 - 1) * 0.08 * Math.exp(-t * 25); } }));
 
   buffers.gun = [0, 1, 2, 3].map((i) => make(0.4, (d, sr) => tommyShot(d, sr, i))); // (the Tommy gun's, the soldiers' too)
   buffers.pistol = [0, 1, 2].map((i) => make(0.35, (d, sr) => pistolShot(d, sr, i)));
@@ -280,6 +297,15 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
   es.gain.value = echo * Math.min(1.5, 0.6 + dist * 0.02);
   node.connect(es).connect(echoIn);
   src.start(t0);
+  // Down the gutter: a second, quieter copy a moment later, pushed further toward its side (off the near wall),
+  // so a step or a shot round a corner tells you which way it came from.
+  if (encK > 0.3 && pos && camera && dist > 3 && volume * att > 0.05 && ctx.createStereoPanner) {
+    const s2 = ctx.createBufferSource(); s2.buffer = buf; s2.playbackRate.value = rate;
+    const g2 = ctx.createGain(); g2.gain.value = volume * att * 0.32 * encK;
+    const lp2 = ctx.createBiquadFilter(); lp2.type = 'lowpass'; lp2.frequency.value = Math.min(4200, lp.frequency.value);
+    const p2 = ctx.createStereoPanner(); p2.pan.value = Math.max(-1, Math.min(1, pan * 1.35 + Math.sign(pan) * 0.15));
+    s2.connect(lp2).connect(g2).connect(p2).connect(master); s2.start(t0 + 0.035 + Math.min(0.12, dist * 0.004));
+  }
 }
 
 // Deafened by a blast (k 0..1 how close): the world's sound dulls to a thud and comes back over secs s.
@@ -303,6 +329,42 @@ export function setEnclosed(k) {
   encLp.frequency.setTargetAtTime(20000 * Math.pow(8000 / 20000, k), t, 0.15);
   if (roomRv) roomRv.gain.setTargetAtTime(ROOM.wet * (1 + 0.9 * k), t, 0.15);
   if (roomSlap) roomSlap.gain.setTargetAtTime(ROOM.slapOut * (1 + 1.4 * k), t, 0.15);
+}
+// The gutter's rooms (k 0..1: how far in), each with its own sound: 'hall' (the big vault: boomy, long echo),
+// 'den' (the hideout: tight and close, little echo), 'pipe' (inside the corrugated pipe: a metal ring, a fast
+// flutter) and underwater (u 0..1: the camera under the flood: everything a dull, low thud).
+export function setRoomTone(zone, k, u = 0) {
+  if (!ctx || !encLp) return;
+  const t = ctx.currentTime; encK = k; under = u;
+  const Z = { hall: { lp: 8000, rv: 0.9, slap: 1.4, d: ROOM.slap, fb: ROOM.slapFb, pk: 0 }, den: { lp: 11000, rv: -0.35, slap: -0.6, d: 0.04, fb: 0.05, pk: 0 },
+    pipe: { lp: 6500, rv: 0.4, slap: 1.8, d: 0.022, fb: 0.55, pk: 9 } }[zone] ?? { lp: 8000, rv: 0.9, slap: 1.4, d: ROOM.slap, fb: ROOM.slapFb, pk: 0 };
+  const lp = 20000 * Math.pow(Z.lp / 20000, k), uw = 20000 * Math.pow(420 / 20000, u);
+  encLp.frequency.setTargetAtTime(Math.min(lp, uw), t, 0.12);
+  if (roomRv) roomRv.gain.setTargetAtTime(ROOM.wet * Math.max(0.2, 1 + Z.rv * k) * (1 - 0.5 * u), t, 0.15);
+  if (roomSlap) roomSlap.gain.setTargetAtTime(ROOM.slapOut * Math.max(0.1, 1 + Z.slap * k), t, 0.15);
+  if (roomSlapDelay) roomSlapDelay.delayTime.setTargetAtTime(ROOM.slap + (Z.d - ROOM.slap) * k, t, 0.2);
+  if (roomSlapFb) roomSlapFb.gain.setTargetAtTime(ROOM.slapFb + (Z.fb - ROOM.slapFb) * k, t, 0.2);
+  if (encPk) encPk.gain.setTargetAtTime(Z.pk * k, t, 0.15);
+}
+// The drain fan (k 0..1: how fast it turns, near 0..1 how close it is): a low throb and a rushing roar.
+let fanS = null;
+export function fanSound(k, near) {
+  if (!ctx || ctx.state !== 'running') return;
+  if (!fanS) {
+    if (k * near <= 0.001) return;
+    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0); let y = 0;
+    for (let i = 0; i < n; i++) { const x = Math.random() * 2 - 1; y += 0.08 * (x - y); d[i] = y * 3; }
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 300;
+    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 30; const og = ctx.createGain(); og.gain.value = 0.3;
+    const g = ctx.createGain(); g.gain.value = 0;
+    src.connect(lp).connect(g); o.connect(og).connect(lp); g.connect(master); if (reverbIn) g.connect(reverbIn);
+    src.start(); o.start(); fanS = { g, lp, o };
+  }
+  const t = ctx.currentTime, v = Math.max(0, Math.min(1, k));
+  fanS.g.gain.setTargetAtTime(0.35 * near * (0.15 + 0.85 * v), t, 0.2);
+  fanS.lp.frequency.setTargetAtTime(220 + 1400 * v, t, 0.3);
+  fanS.o.frequency.setTargetAtTime(8 + 34 * v, t, 0.4);
 }
 // Down the sofa's gutter (k 0..1, how far in): water running along the channel (rising and falling), drips
 // plinking somewhere off (echoed), and now and then a deep rumble through the walls. surge 0..1: the sluice open.
