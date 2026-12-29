@@ -50,6 +50,7 @@ export class Room {
     this.random = random;
     this.map = map; // map.js MapCollision, or null
     this.forest = forest; // forest.js Forest (its trees, stumps, log and rocks: they break), or null
+    this.tunnel = { fan: 0, brk: 0, wheel: -Infinity, tags: new Map() }; // the sofa tunnel: its drain fan, its lights out, the last early surge (ms), the tags on its walls (player id -> tag)
     this.props = new Map(); // the kit buildings' loose things where someone's game left them at rest (id -> [id, x, y, z, qx, qy, qz, qw, s])
     this.holes = []; // where grenades went off since the match started (the holes they blew in the furniture)
     this.players = new Map(); // id -> player
@@ -81,7 +82,7 @@ export class Room {
     if (!this.mode) this.mode = MODES[mode] ? mode : 'time';
     if (this.owner == null) this.owner = id;
     if (this.match) p.drop = this.now() + DROP_MS;
-    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills, q.look]), holes: this.holes, trees: this.forest?.state() ?? [], props: [...this.props.values()] } };
+    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills, q.look]), holes: this.holes, trees: this.forest?.state() ?? [], props: [...this.props.values()], tunnel: this.tunnelState() } };
   }
 
   // The match as the players are told it: { mode, in, left } (ms from now) and its start and end on the server's
@@ -107,7 +108,7 @@ export class Room {
     const now = this.now();
     this.match = { mode: this.mode, start: now, end: now + MODES[this.mode].ms };
     for (const q of this.players.values()) { q.kills = 0; q.drop = now + DROP_MS; }
-    this.map?.solids?.uncarve(); this.holes = []; this.props.clear(); // (the furniture whole again)
+    this.map?.solids?.uncarve(); this.holes = []; this.props.clear(); this.tunnelReset(); // (the furniture whole again)
     this.forest?.reset(); // (and the forest)
     const go = { t: 'go', match: this.matchInfo() };
     out.all.push(go); out.reply.push(go);
@@ -116,7 +117,7 @@ export class Room {
   // A player gone: the messages for those left (a new owner; 'over' if one player is left in a match).
   leave(id) {
     this.players.delete(id);
-    if (!this.players.size) { this.match = null; this.mode = null; this.owner = null; this.forest?.reset(); this.props.clear(); return []; } // (the forest grows back)
+    if (!this.players.size) { this.match = null; this.mode = null; this.owner = null; this.forest?.reset(); this.props.clear(); this.tunnelReset(); return []; } // (the forest grows back)
     const out = [];
     if (id === this.owner) { this.owner = this.players.keys().next().value; out.push({ t: 'owner', id: this.owner }); }
     if (this.match && this.players.size === 1) out.push(this._over('alone'));
@@ -154,6 +155,7 @@ export class Room {
       case 'melee': this._melee(p, msg, out); break;
       case 'smoke': this._smoke(p, msg, out); break;
       case 'props': this._props(p, msg, out); break;
+      case 'tun': this._tun(p, msg, out); break;
       case 'self': this._self(p, msg, out); break;
       case 'heal': this._heal(p, out); break;
       case 'respawn': this._respawn(p, out); break;
@@ -386,6 +388,22 @@ export class Room {
   // What a player's game moved in the kit buildings' rooms (a cup shot off a table, a chair shoved, a picture
   // knocked crooked, a bottle broken), where it came to rest: kept for those who join later and passed on.
   // [id, x, y, z, qx, qy, qz, qw, s] each, s 0 at rest, 1 hanging crooked, 2 fallen, 3 broken; PROPS_MAX a message.
+  // The sofa tunnel (world/sofaExtras.js): someone switched its drain fan or its lights, turned the sluice wheel
+  // (an early surge for everyone, at most every 60 s), or sprayed a tag (one each, on its walls); passed on to the
+  // others, and kept for anyone coming in later.
+  _tun(p, m, out) {
+    const T = this.tunnel;
+    if (m.k === 'fan' || m.k === 'brk') { const v = m.v ? 1 : 0; if (T[m.k] === v) return; T[m.k] = v; out.all.push({ t: 'tun', k: m.k, v, id: p.id }); return; }
+    if (m.k === 'wheel') { const now = this.now(); if (now - T.wheel < 60000) return; T.wheel = now; out.all.push({ t: 'tun', k: 'wheel', id: p.id }); return; }
+    if (m.k === 'tag') {
+      if (!isVec(m.p) || !m.p.every((v) => Math.abs(v) < 2000) || !Number.isInteger(m.f) || m.f < 0 || m.f > 3 || !Number.isInteger(m.c) || m.c < 0 || m.c > 0xffffff) return;
+      const tag = { id: p.id, p: m.p.map(r2), f: m.f, c: m.c, s: String(m.s ?? '').replace(/[^\w .!?'-]/g, '').slice(0, 12) || p.name.slice(0, 12) };
+      T.tags.set(p.id, tag); out.all.push({ t: 'tun', k: 'tag', ...tag });
+    }
+  }
+  tunnelState() { const T = this.tunnel; return { fan: T.fan, brk: T.brk, tags: [...T.tags.values()] }; }
+  tunnelReset() { const T = this.tunnel; T.fan = 0; T.brk = 0; T.tags.clear(); }
+
   _props(p, m, out) {
     if (!Array.isArray(m.d) || !m.d.length) return;
     const d = [];

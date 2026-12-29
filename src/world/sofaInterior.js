@@ -29,7 +29,8 @@
 import * as THREE from 'three';
 import { KICK } from './kickables.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { play, setEnclosed, sofaAmbience } from '../fx/audio.js';
+import { play, setRoomTone, sofaAmbience } from '../fx/audio.js';
+import { buildSofaExtras } from './sofaExtras.js';
 
 // The hollow (room metres, as SOFL): its walls, ceiling, the stair up through the seat, slits, seams.
 const R = { x0: -2.30, x1: -1.47, z0: -0.774, z1: 1.715, ceil: 0.235, seat: 0.428 };
@@ -45,6 +46,12 @@ export const SOFA_IN = {
 // The sluice: every `period` s (wall clock), `warn` s of klaxon, the water rising over `rise` s to `level`, held
 // `hold` s, falling over `fall` s; anyone in the channel carried `push` m/s toward the culvert; the flow `flow` m/s.
 export const SURGE = { period: 100, warn: 4, rise: 3, hold: 8, fall: 5, level: 0.8, push: 3.2, flow: 4 };
+// The big flood: every `every`th surge (the clock's, the same on every game) is a flood instead: a siren for `warn`
+// s, red light everywhere, the water rising over `rise` s to `level` (over the ledges too: chest deep), held `hold`
+// s, falling over `fall` s; in the channel carried `push` m/s (swept off your feet: the gun lost), on the ledges
+// `ledge` m/s. The dry places: the catwalk, the crates, the ledge up the ladder. (The wheel's early surge: `hand`.)
+export const FLOOD = { every: 4, at: 2, warn: 8, rise: 6, hold: 16, fall: 8, level: 1.25, push: 5.5, ledge: 1.3 };
+const HAND = { warn: 2, rise: 3, hold: 8, fall: 5 };
 
 function seeded(s) { return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
 function canvasTex(w, h, draw, repeat = null) {
@@ -699,6 +706,14 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
   Object.assign(tint.style, { position: 'fixed', inset: '0', pointerEvents: 'none', opacity: '0', background: 'linear-gradient(180deg, rgba(60,140,220,0.30), rgba(30,210,200,0.30))', mixBlendMode: 'soft-light' });
   if (canvas?.parentNode) { canvas.after(grade); canvas.after(tint); } else { document.body.appendChild(tint); document.body.appendChild(grade); }
 
+  // ---- the flood's sheet of water over the whole floor (shown once the water's over the curbs) ----
+  const floodSheet = add(new THREE.PlaneGeometry(X1 - X0 - 0.1, LEN - 0.2), (() => { const m = water.material.clone(); m.opacity = 0.78; return m; })(), XC, C.level, (Z0 + Z1) / 2);
+  floodSheet.rotation.x = -Math.PI / 2; floodSheet.castShadow = false; floodSheet.renderOrder = 2; floodSheet.visible = false;
+  // ---- more: the fan, the raft, the ledge, the swing, the wheel, the breaker, the rats, the lens, graffiti (world/sofaExtras.js) ----
+  let manualAt = 0;
+  const extras = buildSofaExtras({ group, lite, canvas, X0, X1, Z0, Z1, CH0, CH1, XC, GATE, CULV, archY, std, add, box, cyl, solid, sprite, ring, lamps, fairy, den, glow, rain, shaftMat,
+    spout: (...a) => spout(...a), sparks: (...a) => sparks(...a), give: (...a) => give(...a), pick: () => pick(), inside: (p) => inside(p),
+    startSurge: () => { if (phase !== 'calm' || Date.now() - manualAt < 60000) return false; manualAt = Date.now(); return true; } });
   coll.updateMatrixWorld(true);
   solids.add(coll);
   group.visible = false; // (shown by update() once anyone is near: see there)
@@ -710,12 +725,13 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
   let inK = 0, sentK = 0, landT = 0, wasGrounded = true, time = 0, dents = [], level = C.level, surgeK = 0, phase = 'calm', hissT = 0, pourT = 0, klax2 = false;
   const wade = new Map(), leaks = [];
   const FRONT_V = 8; // (m/s: the surge's foam wall down the channel)
-  let frontOn = false, frontZ = Z1 + 10, lvlS = C.level, stormK = 0, soakT = 0, soakMats = null, carryT = 0, lightsT = 0, heroWas = null;
+  let frontOn = false, frontZ = Z1 + 10, lvlS = C.level, stormK = 0, soakT = 0, soakMats = null, carryT = 0, lightsT = 0, heroWas = null, floodOn = false, zoneNow = 'hall', uwK = 0, sentZone = '';
   const CHC = (CH0 + CH1) / 2;
   const levelAt = (z) => (frontOn && z > frontZ ? lvlS : level);
   const inside = (p) => p.x > X0 && p.x < X1 && p.z > Z0 && p.z < Z1 && p.y < CEIL - 0.1;
   const inChannel = (p) => p.x > CH0 && p.x < CH1 && p.z > Z0 && p.z < Z1 && p.y < levelAt(p.z) + 0.4;
-  const wet = (p) => inChannel(p) && p.y < levelAt(p.z) + 0.1;
+  const deep = () => level > C.curb + 0.02; // (the flood over the curbs: the whole floor under water)
+  const wet = (p) => (inChannel(p) && p.y < levelAt(p.z) + 0.1) || (deep() && inside(p) && p.y < level + 0.1);
   const surgeAt = (p) => (frontOn ? (p.z > frontZ ? surgeK : 0) : surgeK);
   const startFlee = (rt) => { let best = null, bd = 1e9; for (const h of ratHoles) { if (Math.sign(h.x - XC) !== Math.sign(rt.x - XC)) continue; const d = Math.abs(h.z - rt.g.position.z); if (d < bd) { bd = d; best = h; } } rt.flee = best ?? ratHoles[0]; if (Math.random() < 0.7) play('ratSqueak', { volume: 0.45, rate: 0.9 + Math.random() * 0.3, pos: rt.g.position, camera: api.camera, wet: 0.6, echo: 0.4 }); };
   const scare = (p, r = 8) => {
@@ -729,14 +745,16 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
     size: rand(0.12, 0.25), size1: rand(0.5, 0.9), grow: 0.4, life: rand(2, 3), frame0: 6, frame1: 50, color: [0.45, 0.43, 0.38], color1: [0.55, 0.53, 0.48], alpha: 0.35, fadeIn: 0.1, fadeOut: 0.5, wind: 0.2, spin: rand(-0.6, 0.6) }); };
   let lastEffects = null;
   const nearestPipe = (p) => { let best = null, bd = 1e9; for (const pp of pipes) { _a.subVectors(pp.b, pp.a); const t = THREE.MathUtils.clamp(_v.subVectors(p, pp.a).dot(_a) / _a.lengthSq(), 0, 1); _w.copy(pp.a).addScaledVector(_a, t); const d = _w.distanceTo(p) - pp.r; if (d < bd) { bd = d; best = { pp, at: _w.clone() }; } } return bd < 0.25 ? best : null; };
-  const surgeNow = () => { // (the same on every player's game: the wall clock)
-    const S = SURGE, t = (Date.now() / 1000) % S.period;
-    if (t < S.warn) return { phase: 'warn', k: 0, t };
+  const surgeNow = () => { // (the same on every player's game: the wall clock; every FLOOD.every'th a flood; or the wheel's, just now)
+    const now = Date.now() / 1000, hand = (Date.now() - manualAt) / 1000;
+    const cycle = Math.floor(now / SURGE.period), flood = cycle % FLOOD.every === FLOOD.at;
+    const S = hand < HAND.warn + HAND.rise + HAND.hold + HAND.fall ? HAND : flood ? FLOOD : SURGE, t = S === HAND ? hand : now % SURGE.period, isFlood = S === FLOOD;
+    if (t < S.warn) return { phase: 'warn', k: 0, t, flood: isFlood, S };
     const t2 = t - S.warn;
-    if (t2 < S.rise) return { phase: 'rise', k: t2 / S.rise, t };
-    if (t2 < S.rise + S.hold) return { phase: 'hold', k: 1, t };
-    if (t2 < S.rise + S.hold + S.fall) return { phase: 'fall', k: 1 - (t2 - S.rise - S.hold) / S.fall, t };
-    return { phase: 'calm', k: 0, t };
+    if (t2 < S.rise) return { phase: 'rise', k: t2 / S.rise, t, flood: isFlood, S };
+    if (t2 < S.rise + S.hold) return { phase: 'hold', k: 1, t, flood: isFlood, S };
+    if (t2 < S.rise + S.hold + S.fall) return { phase: 'fall', k: 1 - (t2 - S.rise - S.hold) / S.fall, t, flood: isFlood, S };
+    return { phase: 'calm', k: 0, t, flood: isFlood, S };
   };
   const gateAt = new THREE.Vector3((CH0 + CH1) / 2, 2.5, GATE.z);
   // ---- breaking things, finding things ----
@@ -770,12 +788,17 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
     stepKind(p) { if (!inside(p)) return null; if (wet(p)) return 'water'; for (const t of tops) if (p.x > t.b.min.x - 0.1 && p.x < t.b.max.x + 0.1 && p.z > t.b.min.z - 0.1 && p.z < t.b.max.z + 0.1 && Math.abs(p.y - t.b.max.y) < 0.3) return t.kind; return p.y < 0.2 ? 'concrete' : null; },
     speedAt(p) { return wet(p) ? SOFA_IN.slow * (1 - 0.35 * surgeAt(p)) : 1; },
     gripAt(p) { if (!inside(p) || p.y > 0.45) return 1; if (wet(p)) return SOFA_IN.grip.water; const dx = Math.min(Math.abs(p.x - (CH0 - 0.35)), Math.abs(p.x - (CH1 + 0.35))); return dx < 0.55 && p.x > CH0 - 1 && p.x < CH1 + 1 ? SOFA_IN.grip.slime : 1; },
-    driftAt(p) { const k = surgeAt(p); if (k < 0.3 || !wet(p) || p.z > GATE.z) return null; // (carried down the channel; at the curb's edge a hand on it: held, almost)
-      const hold = p.x < CH0 + 0.7 || p.x > CH1 - 0.7 ? 0.15 : 1, hit = frontOn && p.z > frontZ - 4 ? 1.7 : 1;
-      return { x: (CHC - p.x) * 0.05 * hold, z: -SURGE.push * k * hold * hit }; },
+    driftAt(p) { let d = null; const k = surgeAt(p); // (carried down the channel; at the curb's edge a hand on it: held, almost; in a flood the ledges too, gentler)
+      if (k >= 0.3 && wet(p) && p.z <= GATE.z) {
+        if (p.x > CH0 && p.x < CH1) { const hold = p.x < CH0 + 0.7 || p.x > CH1 - 0.7 ? (floodOn ? 0.4 : 0.15) : 1, hit = frontOn && p.z > frontZ - 4 ? 1.7 : 1; d = { x: (CHC - p.x) * 0.05 * hold, z: -(floodOn ? FLOOD.push : SURGE.push) * k * hold * hit }; }
+        else if (floodOn) d = { x: 0, z: -FLOOD.ledge * k };
+      }
+      const f = extras.pullAt(p); if (f) { d = d ?? { x: 0, z: 0 }; d.x += f.x; d.z += f.z; } // (the drain fan drawing you in)
+      return d; },
     shot(p) {
       if (!(p.x > X0 - 0.5 && p.x < X1 + 0.5 && p.z > Z0 - 0.5 && p.z < Z1 + 0.5 && p.y < CEIL + 0.3)) return;
       scare(p);
+      if (extras.shot(p.clone())) return;
       for (const L of lamps) if (!L.broken && p.distanceTo(L.pos) < 0.45) { breakLamp(L); return; }
       for (const sp of fairy.spans) if (!sp.dead) for (const b of sp.bulbs) if (p.distanceTo(b.pos) < 0.3) { killSpan(sp, b); return; }
       if (den.lampOn && p.distanceTo(den.lampPos) < 0.45) { den.lampOn = false; sparks(den.lampPos, 10); play('glassBreak', { volume: 0.6, pos: den.lampPos, camera: api.camera, wet: 0.3 }); return; }
@@ -793,7 +816,7 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
     },
     blast(p) {
       if (!(p.x > X0 - 4 && p.x < X1 + 4 && p.z > Z0 - 4 && p.z < Z1 + 4 && p.y < SEAT + 3)) return;
-      scare(p, 40);
+      scare(p, 40); extras.blast(p);
       for (let i = 0; i < 8; i++) grit(lastEffects, p.x + rand(-6, 6), p.z + rand(-6, 6), 2);
       if (p.x > CH0 - 1 && p.x < CH1 + 1 && p.y < 2) { spout(lastEffects, _v.set(p.x, level, p.z), 30, 6, [0.8, 0.86, 0.82], 0.18); for (let i = 0; i < 5; i++) ring(p.x + rand(-1, 1), level, p.z + rand(-1, 1), 2 + i * 1.2, 1.6); play('splash', { volume: 1, rate: 0.6, pos: p, camera: api.camera, wet: 0.7, echo: 0.5 }); }
       play('rumble', { volume: 0.7, rate: 1.2, pos: p, camera: api.camera, wet: 0.6, echo: 0.4 });
@@ -822,27 +845,34 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
     // where the hideout's loot lies: [[x, z, y], ...] (main.js puts some there each round)
     get denSpots() { return den.spots; },
     secrets, den, get storm() { return stormK; }, get front() { return frontOn ? frontZ : null; }, levelAt, REFL,
+    extras, get flood() { return floodOn; }, get zone() { return zoneNow; },
+    ascents: extras.ascents, ziplines: extras.ziplines, use: () => extras.use(), spray: () => extras.spray(), net: (m) => extras.net(m), netState: (s) => extras.netState(s),
+    floatItems: (items, dt) => extras.floatItems(items, dt), floatBodies: (roots, dt) => extras.floatBodies(roots, dt),
     update(dt, o = {}) {
       time += dt; const cam = o.camera, hero = o.hero; api.camera = cam; lastEffects = o.effects ?? lastEffects;
       const hereNow = hero ? inside(hero) : false, nearNow = hero ? hero.x > X0 - 25 && hero.x < X1 + 25 && hero.z > Z0 - 25 && hero.z < Z1 + 25 : false;
       inK += ((hereNow ? 1 : 0) - inK) * Math.min(1, dt * 2.5);
       grade.style.opacity = inK.toFixed(3); tint.style.opacity = grade.style.opacity;
       // the surge on the clock (kept going when nobody's near: the water level is what anyone stands in)
-      const S = surgeNow(), prev = phase; phase = S.phase; surgeK = S.k;
-      level = C.level + (SURGE.level - C.level) * (S.k * S.k * (3 - 2 * S.k));
-      { const t2 = S.t - SURGE.warn; frontOn = (phase === 'rise' || phase === 'hold') && t2 < (GATE.z - Z0) / FRONT_V; // (the front rolls down from the gate; ahead of it the water's still low)
+      const S = surgeNow(), prev = phase; phase = S.phase; surgeK = S.k; floodOn = S.flood;
+      level = C.level + ((floodOn ? FLOOD.level : SURGE.level) - C.level) * (S.k * S.k * (3 - 2 * S.k));
+      { const t2 = S.t - S.S.warn; frontOn = !floodOn && (phase === 'rise' || phase === 'hold') && t2 < (GATE.z - Z0) / FRONT_V; // (the front rolls down from the gate; ahead of it the water's still low; a flood rises everywhere at once)
         if (frontOn) { frontZ = GATE.z - FRONT_V * t2; const u2 = Math.min(1, t2 / 1.2); lvlS = C.level + (SURGE.level - C.level) * u2 * u2 * (3 - 2 * u2); level = C.level; } }
-      if (Math.abs(inK - sentK) > 0.004 || (inK < 0.004 && sentK > 0)) { sentK = inK < 0.004 ? 0 : inK; setEnclosed(sentK); sofaAmbience(sentK, surgeK); } else if (sentK > 0) sofaAmbience(sentK, surgeK);
+      // the room you're in, by its sound: the big vault, the hideout, the pipe; and under the water
+      zoneNow = hero && den.inside(hero) ? 'den' : hero && Math.abs(hero.x - PIPE.x) < PIPE.r && hero.z > PIPE.z0 && hero.z < PIPE.z1 && hero.y < PIPE.r * 2 ? 'pipe' : 'hall';
+      { const c = cam?.position, uw = c && inside(c) && c.y < (deep() ? level : (c.x > CH0 && c.x < CH1 ? levelAt(c.z) : -1)) ? 1 : 0; uwK += (uw - uwK) * Math.min(1, dt * 6); }
+      if (Math.abs(inK - sentK) > 0.004 || (inK < 0.004 && sentK > 0) || zoneNow !== sentZone || (uwK > 0.01 && uwK < 0.99)) { sentK = inK < 0.004 ? 0 : inK; sentZone = zoneNow; setRoomTone(zoneNow, sentK, uwK * sentK); sofaAmbience(sentK, surgeK); } else if (sentK > 0) sofaAmbience(sentK, surgeK);
       if (mirror && inK <= 0.05) mirror.visible = false;
       // the whole tunnel drawn only when someone's near it (it's shut in under the seat: nothing of it shows from further off), so
       // its ~1,300 meshes and their textures never reach the GPU for a player who never comes this way (a phone's memory)
       { const c = cam?.position, camNear = c ? c.x > X0 - 25 && c.x < X1 + 25 && c.z > Z0 - 25 && c.z < Z1 + 25 : false; group.visible = nearNow || camNear || inK > 0.01; }
-      if (!nearNow && inK < 0.01) return;
-      if (phase === 'warn' && prev !== 'warn') play('klaxon', { volume: 0.8, pos: gateAt, camera: cam, wet: 0.7, echo: 0.6 });
-      if (phase === 'warn' && S.t > 1.4 && !klax2) { klax2 = true; play('klaxon', { volume: 0.8, pos: gateAt, camera: cam, wet: 0.7, echo: 0.6 }); }
+      if (!nearNow && inK < 0.01) { extras.away(); return; }
+      if (phase === 'warn' && prev !== 'warn' && !floodOn) play('klaxon', { volume: 0.8, pos: gateAt, camera: cam, wet: 0.7, echo: 0.6 });
+      if (phase === 'warn' && S.t > 1.4 && !klax2 && !floodOn) { klax2 = true; play('klaxon', { volume: 0.8, pos: gateAt, camera: cam, wet: 0.7, echo: 0.6 }); }
       if (phase !== 'warn') klax2 = false;
       if (phase === 'rise' && prev !== 'rise') play('surge', { volume: 1, pos: gateAt, camera: cam, wet: 0.6, echo: 0.5 });
       water.position.y = level; foam.position.y = level + 0.01; for (const L of lamps) L.glint.position.y = level + 0.015;
+      { const dp = deep(); floodSheet.visible = dp; floodSheet.position.y = level; water.visible = foam.visible = !dp; }
       const flow = C.flow + (SURGE.flow - C.flow) * surgeK;
       water.material.map.offset.y += flow * dt / 6; foam.material.map.offset.y += flow * 1.6 * dt / 8; foam.material.opacity = 0.45 + 0.45 * surgeK;
       for (const r of runnels) r.material.map.offset.x -= 0.4 * dt;
@@ -926,7 +956,7 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
         if (hero && hereNow) { const d = Math.abs(hero.z - frontZ);
           if (d < 14 && !front.roared) { front.roared = true; play('surge', { volume: 1.2, rate: 0.85, pos: _v.set(CHC, 1, frontZ), camera: cam, wet: 0.7, echo: 0.6 }); }
           if (d < 10) o.shake?.(0.35 * (1 - d / 10) * (wet(hero) || Math.abs(hero.x - CHC) < 5 ? 1 : 0.4));
-          const ahead = hero.z < frontZ; if (front.ahead === true && !ahead && inChannel(hero)) { soakT = 30; play('splash', { volume: 1, rate: 0.6, pos: hero, camera: cam, wet: 0.7, echo: 0.5 }); spout(lastEffects, _v.set(hero.x, lvlS, hero.z), 16, 4, [0.9, 1, 0.97], 0.12); }
+          const ahead = hero.z < frontZ; if (front.ahead === true && !ahead && inChannel(hero)) { soakT = 30; extras.lensSplash(1); play('splash', { volume: 1, rate: 0.6, pos: hero, camera: cam, wet: 0.7, echo: 0.5 }); spout(lastEffects, _v.set(hero.x, lvlS, hero.z), 16, 4, [0.9, 1, 0.97], 0.12); }
           front.ahead = ahead; }
       } else { front.roared = false; front.ahead = null; }
       // under the surge in the water: soaked (and anyone carried into the culvert comes out at the gate end, offline)
@@ -970,9 +1000,11 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
       // ---- the mirror on the water ----
       if (mirror) { mirror.visible = inK > 0.05; mirror.position.y = level + 0.006; mirror.material.uniforms.time.value = time;
         lightsT -= dt; if (lightsT < 0) { lightsT = 2; scene.traverse((q) => { if (q.isLight) q.layers.enable(REFL); }); for (const r of o.bodies ?? []) r.traverse((q) => { if (q.isMesh) q.layers.enable(REFL); }); } }
+      // ---- more (world/sofaExtras.js) ----
+      extras.update(dt, o, { here: hereNow, inK, level, levelAt, deep: deep(), surge: surgeK, phase, flood: floodOn, gateAt, effects: lastEffects, soak: soakT, storm: stormK, pours: spills, camLevel: cam ? (deep() ? level : (cam.position.x > CH0 && cam.position.x < CH1 ? levelAt(cam.position.z) : -1)) : -1 });
       // the hero coming down into the water: a splash
       if (hereNow && o.heroGrounded !== undefined) {
-        if (o.heroGrounded && !wasGrounded && landT <= 0 && wet(hero)) { play('splash', { volume: 0.6, rate: 0.9 + Math.random() * 0.2, pos: hero, camera: cam, wet: 0.6, echo: 0.4 }); spout(lastEffects, _v.set(hero.x, level, hero.z), 8, 2.5); ring(hero.x, level, hero.z, 2, 1.2); landT = 0.3; }
+        if (o.heroGrounded && !wasGrounded && landT <= 0 && wet(hero)) { extras.lensSplash(0.5); play('splash', { volume: 0.6, rate: 0.9 + Math.random() * 0.2, pos: hero, camera: cam, wet: 0.6, echo: 0.4 }); spout(lastEffects, _v.set(hero.x, level, hero.z), 8, 2.5); ring(hero.x, level, hero.z, 2, 1.2); landT = 0.3; }
         wasGrounded = o.heroGrounded;
       }
       landT = Math.max(0, landT - dt);
@@ -989,7 +1021,7 @@ export function buildSofaInterior({ scene, solids, K, lite = false, canvas = nul
       den.lampOn = true; den.radioOn = true; den.radioT = 0;
       { const B = secrets.box; B.open = false; B.t = 0; B.lid.rotation.x = 0; const K2 = secrets.brick; K2.out = false; K2.done = false; K2.b.position.copy(K2.home); K2.b.rotation.set(0, 0, 0); K2.hole.visible = false; const G = secrets.grate; G.open = false; G.t = 0; G.hinge.rotation.z = 0; }
       for (const f of floats) { f.vx = f.vz = f.vy = f.y = 0; }
-      soakT = 0;
+      soakT = 0; extras.reset();
     },
   };
   void kicks;
