@@ -29,6 +29,23 @@ export class PerformanceManager {
     this.target = 1000 / 60;
     this.log = []; // what changed and why (the readout shows the latest)
     this.locked = false; // true: no automatic changes (testing)
+    // Graphics profiles (gfx/profiles.js, main.js applyProfile):
+    this.qualityFixed = false; // true (Settings › Adjust automatically off): only the resolution moves
+    this.cpuMs = 0; this.gpuMs = null; // the processor's and the graphics chip's time per frame (running averages; gpu null where unknown)
+    this.cpuLevel = 0; this.cpuMax = 2; this.applyCpu = null; // the processor's steps (less animation, particles, detail)
+    this.onFloor = null; this.onCeiling = null; // slow for 30 s with nothing left to lower; 2 minutes to spare at the top
+    this.floorAt = 0; this.ceilAt = 0;
+  }
+
+  // The processor's and the graphics chip's time for the last frame (ms; gpu null where it can't be measured).
+  work(cpu, gpu) {
+    this.cpuMs = this.cpuMs ? this.cpuMs * 0.9 + cpu * 0.1 : cpu;
+    this.gpuMs = gpu;
+  }
+  // Which one holds the frame rate up: 'cpu', 'gpu', or null (unknown: no GPU time where the browser won't tell).
+  bound() {
+    if (this.gpuMs == null) return null;
+    return this.cpuMs > this.gpuMs * 1.15 ? 'cpu' : 'gpu';
   }
 
   // Each frame: ms since the last one; active: false while the game isn't being played.
@@ -58,19 +75,33 @@ export class PerformanceManager {
     const spikes = s.filter((t) => t > this.target * 2).length;
     if (avg > this.target * 1.2 || spikes > n / 20) { this.slow++; this.good = 0; } else if (avg < this.target * 1.08) { this.good++; this.slow = 0; } else this.slow = this.good = 0;
     if (this.locked) return;
-    if (this.slow >= 2) { this.slow = 0; if (this.down(`${(1000 / avg).toFixed(0)} fps`)) this.lastDrop = now; } else if (this.good >= 8 && now - this.lastDrop > 30000) { this.good = 0; this.up(); }
+    if (this.slow) this.ceilAt = 0; else if (this.good) this.floorAt = 0;
+    if (this.slow >= 2) {
+      this.slow = 0;
+      if (this.down(`${(1000 / avg).toFixed(0)} fps`)) { this.lastDrop = now; this.floorAt = 0; }
+      else if (!this.floorAt) this.floorAt = now;
+      else if (now - this.floorAt >= 30000) { this.floorAt = 0; this.onFloor?.(); }
+    } else if (this.good >= 8 && now - this.lastDrop > 30000) {
+      this.good = 0;
+      if (this.up()) this.ceilAt = 0;
+      else if (!this.ceilAt) this.ceilAt = now;
+      else if (now - this.ceilAt >= 120000) { this.ceilAt = 0; this.onCeiling?.(); }
+    }
   }
 
   down(why) {
+    // Held up by the processor: lowering the resolution wouldn't help; its own work goes first.
+    if (!this.qualityFixed && this.bound() === 'cpu' && this.cpuLevel < this.cpuMax && this.applyCpu) return this.setCpu(this.cpuLevel + 1, `${why}, processor`);
     if (this.dpr > this.dprFloor + 1e-3) return this.setResolution(Math.max(this.dprFloor, this.dpr - 0.125), why);
-    if (this.level > 0) return this.setLevel(this.level - 1, why);
+    if (this.level > 0 && !this.qualityFixed) return this.setLevel(this.level - 1, why);
     if (this.dpr > this.dprMin + 1e-3) return this.setResolution(Math.max(this.dprMin, this.dpr - 0.125), why);
     return false;
   }
 
   up() {
+    if (this.cpuLevel > 0 && this.applyCpu) return this.setCpu(this.cpuLevel - 1, 'smooth');
     if (this.dpr < this.dprFloor - 1e-3) return this.setResolution(Math.min(this.dprFloor, this.dpr + 0.125), 'smooth');
-    if (this.level < this.maxLevel) return this.setLevel(this.level + 1, 'smooth');
+    if (this.level < this.maxLevel && !this.qualityFixed) return this.setLevel(this.level + 1, 'smooth');
     if (this.dpr < this.dprMax - 1e-3) return this.setResolution(Math.min(this.dprMax, this.dpr + 0.125), 'smooth');
     return false;
   }
@@ -88,6 +119,14 @@ export class PerformanceManager {
     this.applyQuality(level);
     this.note(`quality ${level} (${why})`);
     this.settle(800); // (new shadow maps and shaders take a moment)
+    return true;
+  }
+
+  setCpu(level, why = 'set') {
+    this.cpuLevel = level;
+    this.applyCpu?.(level);
+    this.note(`processor ${level} (${why})`);
+    this.settle(500);
     return true;
   }
 
@@ -123,7 +162,8 @@ export function perfOverlay(pm, renderer, extra = () => '') {
       last = now;
       const avg = pm.average(), r = renderer.info.render, m = renderer.info.memory;
       el.textContent = `${avg ? (1000 / avg).toFixed(0) : '-'} fps  ${avg.toFixed(1)} ms  p95 ${pm.percentile(0.95).toFixed(1)}  target ${(1000 / pm.target).toFixed(0)}\n`
-        + `res ${pm.dpr.toFixed(2)}x  quality ${pm.level}/${pm.maxLevel}  ${innerWidth}x${innerHeight}\n`
+        + `res ${pm.dpr.toFixed(2)}x  quality ${pm.level}/${pm.maxLevel}  cpu step ${pm.cpuLevel}  ${innerWidth}x${innerHeight}\n`
+        + `1% low ${pm.n > 60 ? (1000 / pm.percentile(0.99)).toFixed(0) : '-'} fps  cpu ${pm.cpuMs.toFixed(1)} ms  gpu ${pm.gpuMs == null ? 'n/a' : pm.gpuMs.toFixed(1) + ' ms'}${pm.bound() ? `  (${pm.bound()}-bound)` : ''}\n`
         + `calls ${r.calls}  tris ${(r.triangles / 1000).toFixed(0)}k  geo ${m.geometries}  tex ${m.textures}\n`
         + extra() + (pm.log.length ? pm.log[pm.log.length - 1] : '');
     },

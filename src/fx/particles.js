@@ -136,7 +136,8 @@ export class Particles {
   //    color [r,g,b], color1, alpha, fadeIn, fadeOut (fractions of life),
   //    frame0, frame1 (flipbook range over the life), delay, wind (0..1)
   spawn(o) {
-    if (this.list.length >= this.max) this.list.shift();
+    // (Particles.density, the graphics profile's: fewer at once on lighter profiles; the oldest go first)
+    if (this.list.length >= Math.max(8, this.max * Particles.density)) this.list.shift();
     const p = {
       pos: o.pos.clone(), vel: o.vel ? o.vel.clone() : new THREE.Vector3(),
       life: o.life ?? 1, age: -(o.delay ?? 0),
@@ -202,6 +203,7 @@ export class Particles {
     }
   }
 }
+Particles.density = 1; // (set by the graphics profile: main.js applyProfile)
 
 // Marks on the ground (scorch, bullet holes) that darken it and fade away.
 export class Decals {

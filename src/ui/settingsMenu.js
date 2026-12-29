@@ -1,19 +1,35 @@
 import { applyPalette } from './palette.js';
 import { HIT_STYLE } from '../fx/style.js';
-// Gear button (top right) + settings sheet. Changing graphics reloads the
-// page so the right model and renderer setup are used from the start.
+// Gear button (top right) + settings sheet. Graphics profiles apply during play, with no reload (main.js
+// applyProfile, the battle:profile event); the light or full models and textures switch at the next launch.
 import { settings, saveSettings, SCOPE_MATCH, cleanName, weakPhone } from '../settings.js';
 import { applyLayout, openLayoutEditor } from './layout.js';
 
-export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam, resolution } = {}) {
+export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam, resolution, gfxState } = {}) {
   const btn = document.getElementById('settingsBtn');
   const sheet = document.getElementById('settings');
-  const opts = sheet.querySelectorAll('[data-graphics]');
-  const mark = () => opts.forEach((o) => o.classList.toggle('active', o.dataset.graphics === settings.graphics));
-  // The profile made for this kind of device: Very Low on a phone with little memory (settings.js weakPhone), Balanced
-  // on other phones and tablets, High with a mouse.
-  const recommended = weakPhone() ? 'verylow' : matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window ? 'medium' : 'high';
-  for (const o of opts) if (o.dataset.graphics === recommended) o.querySelector('small')?.insertAdjacentHTML('afterbegin', '<b class="rec">Recommended for this device</b>');
+  const opts = sheet.querySelectorAll('[data-profile]'), adapt = sheet.querySelectorAll('[data-adapt]');
+  const status = sheet.querySelector('#gfxStatus');
+  const mark = () => {
+    opts.forEach((o) => o.classList.toggle('active', o.dataset.profile === settings.profile));
+    adapt.forEach((o) => o.classList.toggle('active', (o.dataset.adapt === 'on') === (settings.gfxAdapt !== false)));
+  };
+  // The profile made for this device (gfx/profiles.js scoreDevice, worked out once on the first launch).
+  const recommended = settings.gfxRec?.profile ?? (weakPhone() ? 'performance' : matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window ? 'balanced' : 'ultra');
+  for (const o of opts) if (o.dataset.profile === recommended) o.querySelector('small')?.insertAdjacentHTML('afterbegin', '<b class="rec">Recommended for this device</b>');
+  const NAMES = { ultra: 'Ultra', balanced: 'Balanced', performance: 'Performance' };
+  // The line under the choices: what's in use, the frame rate, and what waits for the next launch.
+  const showStatus = () => {
+    const g = gfxState?.();
+    if (!g || !status) return;
+    const parts = [`In use: ${g.active}${settings.profile === 'auto' ? ' (Auto)' : ''}`];
+    if (g.fps) parts.push(`${g.fps} fps${g.low1 ? `, 1% low ${g.low1}` : ''}`);
+    if (g.recommended && settings.profile !== 'auto') parts.push(`recommended: ${NAMES[g.recommended]}`);
+    let s = parts.join(' · ') + '.';
+    if (g.nextLaunch) s += ' The lighter or fuller models and textures switch at the next launch; the rest applies now.';
+    status.textContent = s;
+  };
+  addEventListener('battle:gfxstate', showStatus);
   mark();
 
   // Your name online: saved as you type (cleaned the way the server cleans it); empty puts the old one back.
@@ -26,7 +42,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
 
   const open = (show) => {
     sheet.classList.toggle('hidden', !show);
-    if (show) onOpen?.();
+    if (show) { showStatus(); onOpen?.(); }
     else onClose?.();
   };
   btn.addEventListener('click', () => open(sheet.classList.contains('hidden')));
@@ -203,12 +219,19 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
 
   for (const o of opts) {
     o.addEventListener('click', () => {
-      if (o.dataset.graphics === settings.graphics) return;
-      settings.graphics = o.dataset.graphics;
+      if (o.dataset.profile === settings.profile) return;
+      settings.profile = o.dataset.profile;
       saveSettings();
       mark();
-      sheet.querySelector('.note').textContent = 'Applying…';
-      setTimeout(() => location.reload(), 150);
+      dispatchEvent(new CustomEvent('battle:profile'));
+    });
+  }
+  for (const o of adapt) {
+    o.addEventListener('click', () => {
+      settings.gfxAdapt = o.dataset.adapt === 'on';
+      saveSettings();
+      mark();
+      dispatchEvent(new CustomEvent('battle:profile'));
     });
   }
 }

@@ -477,3 +477,25 @@ test('room: the sofa tunnel (fan, lights, wheel, tags) passed on and kept for la
   r.receive(a.id, { t: 'tun', k: 'tag', p: [-40, 2, 4], f: 1, c: 1, s: 'Ann' });
   assert.equal(r.tunnelState().tags.length, 1); // (one each: the new one in place of the old)
 });
+
+test('room: the forest (campfire, traps, chests) passed on and kept for latecomers', () => {
+  const r = room();
+  const a = r.join('Ann').player;
+  assert.deepEqual(r.receive(a.id, { t: 'fl', k: 'camp', v: 1 }).all, [{ t: 'fl', k: 'camp', v: 1, id: a.id }]);
+  assert.equal(r.receive(a.id, { t: 'fl', k: 'camp', v: 1 }).all.length, 0); // (already lit)
+  assert.equal(r.receive(a.id, { t: 'fl', k: 'open', o: 'lunch' }).all.length, 1);
+  assert.equal(r.receive(a.id, { t: 'fl', k: 'open', o: 'lunch' }).all.length, 0); // (once)
+  const set = r.receive(a.id, { t: 'fl', k: 'set', kind: 'net', x: 10.123, z: 50, yaw: 1, n: 0 }).all[0];
+  assert.deepEqual(set, { t: 'fl', k: 'set', id: `${a.id}-0`, by: a.id, kind: 'net', x: 10.12, z: 50, yaw: 1 });
+  assert.equal(r.receive(a.id, { t: 'fl', k: 'set', kind: 'bomb', x: 1, z: 1, yaw: 0, n: 1 }).all.length, 0); // (no such trap)
+  for (let n = 1; n < 9; n++) r.receive(a.id, { t: 'fl', k: 'set', kind: 'wire', x: n, z: 1, yaw: 0, n });
+  assert.equal(r.woodsState().traps.length, 6); // (six each)
+  assert.equal(r.receive(a.id, { t: 'fl', k: 'spring', id: 'w2' }).all.length, 1); // (one of the forest's own)
+  assert.equal(r.receive(a.id, { t: 'fl', k: 'spring', id: 'w2' }).all.length, 0);
+  assert.equal(r.receive(a.id, { t: 'fl', k: 'take', id: `${a.id}-0` }).all.length, 1);
+  assert.equal(r.receive(a.id, { t: 'fl', k: 'take', id: `${a.id}-0` }).all.length, 0);
+  const late = r.join('Bo').welcome.woods;
+  assert.equal(late.camp, 1);
+  assert.equal(late.traps.length, 5);
+  assert.ok(late.open.includes('lunch') && late.open.includes('tw2'));
+});

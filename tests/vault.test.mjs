@@ -31,7 +31,7 @@ test('knee high: one smooth arc just over the top, on all the way, quickest in a
   assert.equal(path.at(-1).y, 0); assert.equal(landed.length, 1);
 });
 
-test('no vault over anything waist high (a barricade): Jump is a jump; a window: Jump climbs through, never by itself', () => {
+test('waist high (a barricade) and a window: Jump tuck-vaults over or through, never by itself', () => {
   // a bar `top` m high from z 0.6 to 0.9, the floor at 0 either side; `lintel`: a window's top that far over the bar
   const ledgeFor = (top, lintel = 99) => {
     const on = (z) => z >= 0.6 && z <= 0.9;
@@ -44,13 +44,31 @@ test('no vault over anything waist high (a barricade): Jump is a jump; a window:
     Object.assign(ctl, { c: { root: new THREE.Object3D() }, solids, grounded: true, facing: 0 });
     return [ctl.ledge(), ctl.ledge(true)];
   };
-  assert.deepEqual(ledgeFor(0.95), [null, null]); // (a barricade)
+  const [bar, barAuto] = ledgeFor(0.95); // (a barricade: the two-handed tuck vault, Jump only)
+  assert.equal(bar?.kind, 'vault'); assert.equal(bar.tuck, true); assert.equal(barAuto, null);
+  assert.equal(ledgeFor(1.5)[0], null); // (chest high: a jump, the hands catch it)
   const [win, winAuto] = ledgeFor(1.1, 1.2); // (a window)
   assert.equal(win?.kind, 'vault'); assert.equal(win.window, true); assert.equal(winAuto, null);
   assert.equal(ledgeFor(1.1, 0.6)[0], null); // (too small an opening to get through)
-  assert.equal(ledgeFor(0.5)[1]?.kind, 'vault'); // (knee high: still hopped over)
+  assert.equal(ledgeFor(0.5)[1]?.kind, 'vault'); assert.ok(!ledgeFor(0.5)[1].tuck); // (knee high: still hopped over)
   assert.equal(ledgeFor(0.5, 1.2)[1], null); // (a low window: not by itself)
   assert.equal(ledgeFor(0.6, 1.2)[0]?.window, true); // (but Jump climbs through a low one)
+});
+
+test('the tuck vault: the gun onto the back, the body low over the top, quick, the gun back after', async () => {
+  const { TUCK } = await import('../src/player/controller.js');
+  const hol = [], landed = [];
+  const c = { root: new THREE.Object3D(), play() {}, land: (v) => landed.push(v), has: () => true, armed: true, holster: (v) => { hol.push(v); return true; } };
+  const ctl = Object.create(PlayerController.prototype);
+  Object.assign(ctl, { c, _lastSpeed: 6, solids: { groundAt: () => 0, raycast: () => null }, onClimb() {}, onLand() {}, onVault() {} });
+  ctl._startVault({ kind: 'vault', d: 0.6, top: 1.0, deep: 0.3, bar: 0.3, to: new THREE.Vector3(0, 0, 2.1), tuck: true }, 1.0);
+  const m = ctl.move;
+  assert.equal(m.style, 'tuck'); assert.deepEqual(hol, [true]);
+  assert.ok(m.T >= TUCK.T[0] && m.T <= TUCK.T[1], `${m.T}`);
+  let minOver = Infinity;
+  for (let i = 0; i < 200 && ctl.move; i++) { ctl._updateVault(1 / 60); const z = c.root.position.z; if (ctl.move && z > 0.6 && z < 0.9) minOver = Math.min(minOver, c.root.position.y); }
+  assert.ok(minOver >= 1.0 - TUCK.sink - 0.01 && minOver < 1.0, `the floor under the top, the feet drawn up: ${minOver}`);
+  assert.deepEqual(hol, [true, false]); assert.equal(landed.length, 1);
 });
 
 test('a drop behind lands harder (the knees bend more)', () => {
@@ -93,7 +111,7 @@ test('a low ledge to climb: a hop up onto it at the run pace, landing on the top
   assert.equal(c.root.position.y, 0.6);
 });
 
-test('ledges: on the ground a top HOP_UP or more is a jump (lower, a hop up); in the air the hands catch it in reach; the climb is slow', async () => {
+test('ledges: on the ground a top HOP_UP or more is a jump (lower, a hop up); in the air the hands catch it in reach; the climb from a hang is slow', async () => {
   const THREE = await import('three');
   const { PlayerController, HOP_UP, HANG } = await import('../src/player/controller.js');
   const make = (H, extra = {}) => {
@@ -116,7 +134,29 @@ test('ledges: on the ground a top HOP_UP or more is a jump (lower, a hop up); in
   assert.ok(Math.abs(air(1.3)?.top - 1.3) < 1e-6);
   assert.ok(Math.abs(air(1.9)?.top - 1.9) < 1e-6);
   assert.equal(air(2.6), null); // (out of reach)
-  // weighted: from catching to standing takes its time (it was taken out once for looking fast)
+  // weighted from a hang: from catching to standing takes its time
   const T = HANG.catch + HANG.hold + HANG.pull + HANG.press + HANG.knee + HANG.stand;
   assert.ok(T > 2.5, `the climb takes ${T.toFixed(2)} s`);
+});
+
+test('caught at a run: the quick clamber, up and on in about a second', async () => {
+  const { PlayerController } = await import('../src/player/controller.js');
+  const H = 1.9, inBlock = (z) => z >= 0.6 && z <= 3;
+  const solids = {
+    raycast: (o, d, far) => (o.y < H && d.z > 0 && 0.6 - o.z >= 0 && 0.6 - o.z <= far ? { distance: 0.6 - o.z, normal: new THREE.Vector3(0, 0, -1) } : null),
+    groundAt: (x, z, y) => (inBlock(z) && y >= H ? H : 0), ceilingAt: () => 99,
+  };
+  const c = { root: new THREE.Object3D(), hangReach: 2.05, play() {}, has: () => true, holster: () => false, actions: {}, armed: false };
+  c.root.position.set(0, 0.4, 0.1);
+  const ctl = Object.create(PlayerController.prototype);
+  Object.assign(ctl, { c, solids, grounded: false, facing: 0, _jumped: true, _grabbed: false, vy: -1, vel: new THREE.Vector3(0, 0, 5), input: { moveX: 0, moveY: 1 }, onClimb() {}, onHang() {}, _endMove() { this.move = null; } });
+  const l = ctl._airLedge();
+  assert.ok(l && !l.hang);
+  ctl._startHang(l);
+  assert.equal(ctl.move.fast, true);
+  let t = 0;
+  while (ctl.move && t < 5) { ctl._updateHang(1 / 60); t += 1 / 60; }
+  assert.ok(t < 1.3 && t > 0.6, `up in ${t.toFixed(2)} s`);
+  assert.ok(Math.abs(c.root.position.y - H) < 1e-6);
+  assert.ok(ctl.vel.z > 3, 'on into the run');
 });

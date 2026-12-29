@@ -48,6 +48,7 @@ import { decorateRoom } from './world/decor.js';
 import { roomLook } from './world/roomLook.js';
 import { buildRoomClutter } from './world/roomClutter.js';
 import { buildSofaInterior } from './world/sofaInterior.js';
+import { buildForestLife } from './world/forestLife.js';
 import { Footprints } from './fx/footprints.js';
 import { Flag } from './world/flag.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
@@ -84,6 +85,9 @@ import { HeatHazePass } from './fx/heatHaze.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { settings, saveSettings, SCOPE_MATCH, weakPhone } from './settings.js';
+import { Particles } from './fx/particles.js';
+import { GpuTimer } from './gfx/gpuTimer.js';
+import { migrate, stepDown, stepUp, tierFor, effectiveProfile, profileSettings, scoreDevice, deviceInfo as gfxDeviceInfo, PROFILE_NAMES } from './gfx/profiles.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
@@ -132,28 +136,21 @@ import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
 const canvas = document.getElementById('game');
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 document.body.classList.toggle('touch', isTouch);
-// Graphics profiles (Settings > Graphics; the saved values are the old names): 'high' = High (ambient
-// occlusion, bloom, two-scale ground; for desktops), 'medium' = Balanced (built for phones: the same full
-// textures and models, shadows and anti-aliasing, without the costly screen effects, at a resolution that
-// adjusts itself to hold 60 fps) or 'low' = Performance (lighter models and textures).
-// Phones start on Medium (once, for phones that were on High or Low before Medium existed).
-let toMedium = false;
-if (!settings.gfx3) {
-  if (isTouch && settings.graphics !== 'medium') { toMedium = true; settings.graphics = 'medium'; }
-  settings.gfx3 = true;
-  settings.ktx2 = true;
-  saveSettings();
-}
-// Phones with little memory (settings.js weakPhone: iPhone XR/11/SE/8, Android with 4 GB or less) start on Very Low,
-// once: on Balanced the tab can run out of memory and be closed by the phone.
-let toVeryLow = false;
-if (!settings.gfx4) {
-  if (weakPhone() && settings.graphics !== 'verylow') { toVeryLow = true; settings.graphics = 'verylow'; }
-  settings.gfx4 = true;
-  saveSettings();
-}
+// Graphics profiles (Settings > Graphics: Auto, Ultra, Balanced, Performance; gfx/profiles.js). The old saved
+// levels become profiles once (migrate); the first time, Auto picks one from what the browser says about the
+// device (scoreDevice: memory, cores, graphics chip; a phone with little memory gets Performance with the least
+// memory). settings.graphics is then the set of models and textures the profile loads with (tierFor).
+const deviceRec = () => {
+  const c = document.createElement('canvas');
+  const gl = c.getContext('webgl2') || c.getContext('webgl');
+  const r = scoreDevice(gfxDeviceInfo(gl, { touch: isTouch, weakPhone: weakPhone() }));
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  settings.gfxRec = { profile: r.profile, lite: r.lite, score: r.score };
+  return r;
+};
+let gfxFirst = migrate(settings, deviceRec) && settings.profile === 'auto';
 // If the last load never finished (a phone tab that ran out of memory is silently reloaded), start a step
-// lower this time (High -> Medium -> Low -> Very Low) and say so.
+// lower this time (Ultra -> Balanced -> Performance -> Performance with the least memory) and say so.
 // The same if the page was in a match, on screen, and was never left (a phone that runs out of memory mid-match
 // kills the tab, and the browser reloads it): PLAY_KEY is set while a match is on screen and cleared when the
 // match ends, the page is hidden or closed.
@@ -164,12 +161,13 @@ let fellBack = null, fellWhy = 'the last load did not finish';
 const lostMidMatch = !!localStorage.getItem(LOST_KEY);
 const crashedMidMatch = !!localStorage.getItem(PLAY_KEY) || lostMidMatch;
 localStorage.removeItem(PLAY_KEY); localStorage.removeItem(LOST_KEY);
-if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && settings.graphics !== 'verylow') {
-  settings.graphics = { high: 'medium', medium: 'low' }[settings.graphics] ?? 'verylow';
-  saveSettings();
-  fellBack = settings.graphics;
+if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && stepDown(settings)) {
+  fellBack = PROFILE_NAMES[effectiveProfile(settings)] + (settings.gfxLite ? ' (least memory)' : '');
+  gfxFirst = false;
   if (crashedMidMatch && !localStorage.getItem(LOAD_KEY)) fellWhy = lostMidMatch ? 'the phone reset the graphics during the last match' : 'the game was closed by the phone during the last match';
 }
+settings.graphics = tierFor(effectiveProfile(settings), settings.gfxLite);
+saveSettings();
 localStorage.setItem(LOAD_KEY, String(Date.now()));
 // Very Low (VLOW): Low's models and textures, and then less, for phones with little memory (iPhone 11 class): no
 // shadows, plain (Lambert) shading on the room and the scenery, textures at most 512 pixels a side, a lower
@@ -287,12 +285,17 @@ renderer.compileAsync = function (scene, cam, target = null) {
 };
 // The view's size: its own box on the page (styles.css #game), not the window's, which an iPad can report short.
 const viewSize = () => [canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight];
-// Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75 (1.5 on a phone), Low 1.
-// Medium starts at 1.5 (1.25 on a phone: it heats up and slows after a few minutes, so it starts with room to
-// spare); on every profile the PerformanceManager (below) moves it to hold the frame rate.
-// Very Low: 1 at most, starting at 0.85 (an iPhone 11's 896 x 414 view: 762 x 352 pixels drawn).
-const DPR_MAX = Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : MEDIUM ? (isTouch ? 1.5 : 1.75) : 1);
-renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? (isTouch ? 1.25 : 1.5) : VLOW ? 0.85 : DPR_MAX));
+// The profile's settings during play (gfx/profiles.js profileSettings: resolution, shadows, screen effects,
+// detail distances, particles); applyProfile (below) changes them without reloading.
+let LIVE = profileSettings(effectiveProfile(settings), { touch: isTouch });
+if (VLOW) LIVE.post = false; // (the least memory: no screen effects until the next launch on a fuller profile)
+// Pixels drawn per screen pixel, at most, and to start with: the profile's (gfx/profiles.js: Ultra on a phone 1.5,
+// desktop 2; Balanced 1.5 and 1.75, starting at 1.25 and 1.5; Performance 1); the PerformanceManager (below) moves
+// it to hold the frame rate. The least memory (Very Low tier): 1 at most, starting at 0.85 (an iPhone 11's
+// 896 x 414 view: 762 x 352 pixels drawn).
+const dprFor = (L) => { const max = Math.min(devicePixelRatio, VLOW ? 1 : L.dprMax); return { max, start: Math.min(max, VLOW ? 0.85 : L.dpr) }; };
+const DPR_MAX = dprFor(LIVE).max;
+renderer.setPixelRatio(dprFor(LIVE).start);
 renderer.setSize(...viewSize(), false);
 freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
 if (VLOW) capTextures(512); // Very Low: 512 at most, a quarter of the memory again
@@ -312,7 +315,7 @@ const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); 
 fitFov();
 
 // The plain grey field (world/field.js): no sky, sun or haze; no environment reflections either.
-const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL && !isTouch ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15 });
+const field = createField(scene, { shadowSize: LIVE.shadow, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15 });
 // Soft studio reflections (no visible sky: the background stays grey), so metal such as the cyborg's chrome
 // arm and leg has something to mirror; the cartoon materials don't use them.
 {
@@ -324,52 +327,67 @@ const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL &&
 
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.
-let composer = null;
+// composer: what draws the frame when the renderer doesn't draw it straight: the screen effects (postFx, Ultra:
+// built the first time they're wanted, kept after) or, with no smoothing from the graphics card, a smoothing pass
+// (fxaaFx).
+let composer = null, postFx = null, fxaaFx = null;
 let ripple = null; // explosion shockwave distortion (High only)
 let speedBlur = null; // the picture's edges smeared on the sprint (High only: fx/speedBlur.js)
 let aoPass = null, bloomPass = null, godRays = null, shafts = null, haze = null; // (shafts: fx/shafts.js; haze: fx/heatHaze.js) // (turned off by the PerformanceManager when frames are slow)
-if (HIGH) {
+function buildPost() {
   const rt = new THREE.WebGLRenderTarget(...viewSize(), { type: THREE.HalfFloatType, samples: 4 });
-  composer = new EffectComposer(renderer, rt);
+  const c = postFx = new EffectComposer(renderer, rt);
   // The scene and its ambient occlusion in one (fx/ao.js SceneAOPass: from the scene's own depth, at half size,
   // easing off where it's sunlit and far off; overlays, smoke and particles drawn after it: no occlusion from or on them).
   const ao = aoPass = new SceneAOPass(scene, camera, ...viewSize());
   const aoQuality = () => (!settings.ao || settings.ao === 'auto' ? (isTouch ? 'low' : 'high') : settings.ao);
   ao.setQuality(aoQuality());
   addEventListener('battle:ao', () => { ao.setQuality(aoQuality()); bakedK(); }); // (Settings › Ambient occlusion)
-  composer.addPass(ao);
+  c.addPass(ao);
   // Sunlight streaming past the edges of what's in front of the sun (fx/godRays.js; from the same depth).
-  composer.addPass(godRays = new GodRaysPass(camera, ao));
+  c.addPass(godRays = new GodRaysPass(camera, ao));
   // The air shimmering over a blast's heat and a hot barrel (fx/heatHaze.js).
-  composer.addPass(haze = new HeatHazePass(camera));
+  c.addPass(haze = new HeatHazePass(camera));
   // Bloom: only very bright things glow (fire, muzzle flash, tracers).
-  composer.addPass(bloomPass = new UnrealBloomPass(new THREE.Vector2(...viewSize()), 0.5, 0.4, 1.4));
+  c.addPass(bloomPass = new UnrealBloomPass(new THREE.Vector2(...viewSize()), 0.5, 0.4, 1.4));
   ripple = createRipple();
-  composer.addPass(ripple.pass);
+  c.addPass(ripple.pass);
   speedBlur = createSpeedBlur();
-  composer.addPass(speedBlur.pass);
-  composer.addPass(new OutputPass());
-} else if (!renderer.getContextAttributes()?.antialias) {
-  // No smoothing from the graphics card (Low): a cheap smoothing pass over the finished picture (FXAA)
-  // instead, so edges and hair don't show stair-steps.
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new OutputPass());
-  composer.addPass(new FXAAPass());
+  c.addPass(speedBlur.pass);
+  c.addPass(new OutputPass());
 }
+// No smoothing from the graphics card (Performance on a phone): a cheap smoothing pass over the finished picture
+// (FXAA) instead, so edges and hair don't show stair-steps.
+function buildFxaa() {
+  const c = new EffectComposer(renderer);
+  c.addPass(new RenderPass(scene, camera));
+  c.addPass(new OutputPass());
+  c.addPass(new FXAAPass());
+  return c;
+}
+function pickComposer() {
+  if (LIVE.post && !postFx) buildPost();
+  composer = LIVE.post ? postFx : !renderer.getContextAttributes()?.antialias ? (fxaaFx ??= buildFxaa()) : null;
+  // Live blur behind the HUD (CSS backdrop-filter) is redrawn over the whole view each frame: on phones and
+  // without the screen effects it is a plain darkening instead (styles.css, body.litefx).
+  document.body.classList.toggle('litefx', matchMedia('(pointer: coarse)').matches || !LIVE.post);
+}
+pickComposer();
 
 // The PerformanceManager (perf/PerformanceManager.js): frame times are measured while playing, and when
 // they're slow the resolution, then the quality level, come down a step at a time (and back up when there's
 // time to spare), on every profile. Quality levels, lowest first; the profile starts on its top one:
 //  0: 512 shadow map; 1: 1024 (or the profile's, if smaller); 2: the profile's own, High: bloom;
 //  3 (High only): ambient occlusion too.
-const SHADOW = HIGH && !isTouch ? 4096 : FULL && !isTouch ? 2048 : 1024; // (a phone: 1024 over its smaller shadow area, world/field.js cover, is as sharp as 2048 over the room, at a quarter of the memory)
-const QUALITY = [
+// (the top level's shadow map is the profile's: gfx/profiles.js; a phone: 1024 over its smaller shadow area,
+// world/field.js cover, is as sharp as 2048 over the room, at a quarter of the memory)
+const qualityTable = () => [
   { shadow: 512 },
-  { shadow: Math.min(1024, SHADOW) },
-  { shadow: SHADOW, bloom: true },
-  { shadow: SHADOW, bloom: true, ao: true },
+  { shadow: Math.min(1024, LIVE.shadow) },
+  { shadow: LIVE.shadow, bloom: true },
+  { shadow: LIVE.shadow, bloom: true, ao: true },
 ];
+let QUALITY = qualityTable();
 // The baked shade (fx/bakedAO.js) at half with the screen-space occlusion on (it'd double it), full without.
 function bakedK() { BAKED.k.value = aoPass && aoPass.aoOn && aoPass.quality !== 'off' ? 0.5 : 1; }
 function applyQuality(level) {
@@ -380,20 +398,20 @@ function applyQuality(level) {
   bakedK();
   if (bloomPass) bloomPass.enabled = !!q.bloom;
   if (godRays) godRays.enabled = !!q.bloom;
+  if (haze) haze.enabled = !!q.bloom; // (Balanced and Performance: no screen effects at all)
 }
 const perf = new PerformanceManager({
   renderer,
   setDpr(d) {
     renderer.setPixelRatio(d);
     renderer.setSize(...viewSize(), false);
-    composer?.setPixelRatio(d);
-    composer?.setSize(...viewSize());
+    for (const c of [postFx, fxaaFx]) { c?.setPixelRatio(d); c?.setSize(...viewSize()); }
   },
   applyQuality,
   dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: VLOW ? 0.75 : 1, dprMin: Math.min(VLOW ? 0.6 : 0.75, renderer.getPixelRatio()),
-  // High starts with ambient occlusion, a phone too (at half size, from the scene's own depth, it's cheap: fx/ao.js);
-  // it's the first thing dropped when frames slow.
-  level: HIGH ? 3 : 2, maxLevel: HIGH ? 3 : 2,
+  // Ultra starts with ambient occlusion (at half size, from the scene's own depth, it's cheap: fx/ao.js); it's
+  // the first thing dropped when frames slow. Balanced tops out at its own shadows, Performance at 1024 ones.
+  level: LIVE.levels, maxLevel: LIVE.levels,
 });
 applyQuality(perf.level);
 // Settings > Resolution: 'auto' leaves the resolution to the PerformanceManager (above); a fixed one ('native':
@@ -427,6 +445,102 @@ function applyResolution() {
   }
 }
 if (settings.resolution !== 'auto') applyResolution();
+
+// ---- Graphics profiles during play (gfx/profiles.js; docs/GRAPHICS-PROFILES.md) ----
+// applyProfile(name): the profile's resolution, shadows (map size, the area round the player, what casts them),
+// screen effects, detail distances, particles and other characters' animation rates, applied now, mid-match,
+// with nothing reloaded. Only the models and textures (settings.graphics, the tier) wait for the next launch.
+// What the PerformanceManager does on top of it: the resolution and quality steps as before; when the frames
+// are held up by the processor rather than the graphics chip (GPU time measured where the browser allows it:
+// gfx/gpuTimer.js), the processor's work first (cpuLevel: other characters animated less often from nearer,
+// fewer particles, trees handed over to their pictures sooner); and with Auto, when even its lowest step is too
+// slow for 30 s, the next lighter profile (and back up after 2 minutes to spare, once a match, never mid-fight).
+const BOT_BASE = { mid: DETAIL.mid, far: DETAIL.far };
+const CPU_STEPS = [{ bots: 1, particles: 1, lod: 1 }, { bots: 0.75, particles: 0.8, lod: 0.85 }, { bots: 0.55, particles: 0.6, lod: 0.7 }];
+let profileNow = effectiveProfile(settings);
+function applyCpu() {
+  const c = CPU_STEPS[perf.cpuLevel] ?? CPU_STEPS[0];
+  const b = VLOW ? BOT_BASE : LIVE.bots;
+  DETAIL.mid = Math.round(b.mid * c.bots); DETAIL.far = Math.round(b.far * c.bots);
+  Particles.density = LIVE.particles * c.particles;
+  lodNow = LIVE.lod * c.lod;
+}
+let lodNow = 1;
+// Shadow casters: 'all', or 'actors' (only characters and what they hold cast; the scenery's own shadows go).
+// castShadow is the object's own switch: no shader changes, nothing compiled again.
+const isActor = (o) => { for (let p = o; p; p = p.parent) if (p.userData.actor) return true; return false; };
+function applyCasters() {
+  const all = LIVE.casters === 'all';
+  scene.traverse((o) => {
+    if (!o.isMesh && !o.isInstancedMesh) return;
+    if (o.userData.cs0 === undefined) { if (!o.castShadow) return; o.userData.cs0 = true; }
+    o.castShadow = all || isActor(o);
+  });
+}
+function applyProfile(name, why = 'chosen') {
+  profileNow = name;
+  LIVE = profileSettings(name, { touch: isTouch });
+  if (VLOW) LIVE.post = false;
+  pickComposer();
+  const d = renderer.getPixelRatio();
+  for (const c of [postFx, fxaaFx]) { c?.setPixelRatio(d); c?.setSize(...viewSize()); }
+  QUALITY = qualityTable();
+  const r = dprFor(LIVE);
+  Object.assign(AUTO_RES, { dpr: r.start, dprMax: r.max, dprFloor: VLOW ? 0.75 : Math.min(1, r.start), dprMin: Math.min(VLOW ? 0.6 : 0.75, r.start) });
+  perf.maxLevel = LIVE.levels;
+  applyResolution();
+  perf.setLevel(LIVE.levels, `${name} (${why})`);
+  field.around?.(LIVE.around);
+  applyCpu();
+  applyCasters();
+  dispatchEvent(new CustomEvent('battle:gfxstate'));
+}
+perf.applyCpu = applyCpu;
+perf.qualityFixed = settings.gfxAdapt === false;
+// Fights: no profile steps up in the 10 s after you fired or were hurt (a hitch then would cost you).
+let lastFight = -1e9;
+const fightNow = () => { lastFight = performance.now(); };
+let autoUpDone = false; // (stepped up once this match)
+perf.onFloor = () => {
+  if (settings.profile !== 'auto' || settings.gfxAdapt === false || mode !== 'play') return;
+  const was = profileNow, to = stepDown(settings, { lite: false });
+  if (!to || to === was) return;
+  saveSettings();
+  applyProfile(to, 'too slow');
+  toast(`Graphics: ${PROFILE_NAMES[to]}, to keep it smooth (Auto).`);
+};
+perf.onCeiling = () => {
+  if (settings.profile !== 'auto' || settings.gfxAdapt === false || mode !== 'play' || autoUpDone) return;
+  if (performance.now() - lastFight < 10000) return;
+  const to = stepUp(settings);
+  if (!to) return;
+  autoUpDone = true;
+  saveSettings();
+  applyProfile(to, 'time to spare');
+};
+// Settings › Graphics (ui/settingsMenu.js): a new profile, or Adjust automatically on or off.
+addEventListener('battle:profile', () => {
+  perf.qualityFixed = settings.gfxAdapt === false;
+  if (settings.profile === 'auto' && !settings.autoPick) settings.autoPick = settings.gfxRec?.profile ?? 'balanced';
+  saveSettings();
+  const to = effectiveProfile(settings);
+  if (to !== profileNow) applyProfile(to);
+  else dispatchEvent(new CustomEvent('battle:gfxstate'));
+});
+// What Settings › Graphics shows: the profile in use, Auto's pick, the frame rate, and whether the models and
+// textures wait for the next launch.
+const gpuTimer = new GpuTimer(renderer);
+function gfxState() {
+  const avg = perf.average();
+  const tierNext = tierFor(effectiveProfile(settings), settings.gfxLite);
+  return {
+    active: PROFILE_NAMES[profileNow], recommended: settings.gfxRec?.profile ?? null,
+    fps: avg ? Math.round(1000 / avg) : null, low1: perf.n > 60 ? Math.round(1000 / perf.percentile(0.99)) : null,
+    cpu: perf.cpuMs, gpu: gpuTimer.ok ? perf.gpuMs : null, bound: perf.bound(),
+    nextLaunch: tierNext !== settings.graphics, lite: VLOW,
+  };
+}
+applyCpu();
 renderer.info.autoReset = false;
 // The device test (?bench, perf/bench.js): the readout is on for it too.
 const BENCH_ON = new URLSearchParams(location.search).has('bench');
@@ -706,7 +820,8 @@ applyPalette(settings.colorBlind ?? 'off'); // (Settings › Colour-blind mode: 
 document.body.classList.toggle('calm', settings.motion === 'reduced'); // (Settings › Motion › Reduced: the menus' and HUD's movement cut short too, styles.css .calm)
 let grenades = null;
 let heldGrenade = null;
-let roomLookFx = null, roomClutter = null, sofaIn = null, pendingTunnel = null; const sofaZips = []; // (sofaIn: the left sofa's insides dressed, world/sofaInterior.js)
+let roomLookFx = null, roomClutter = null, sofaIn = null, pendingTunnel = null, forestLife = null, pendingWoods = null; // (forestLife: the forest's weather, wildlife, cabin, platforms, stream, fire and traps: world/forestLife.js)
+ const sofaZips = [], forestMovers = []; // (sofaIn: the left sofa's insides dressed, world/sofaInterior.js)
 let _sofaLook = null; // (the furniture's worn materials and moving curtains, world/roomLook.js; the room's clutter, world/roomClutter.js)
 
 // The map: the room (ROOM, below) on the flat field (world/field.js). Other models placed on it go in MAP:
@@ -1551,6 +1666,20 @@ function loadWorld() {
       roomForest.breakables.push(...buildTvPlanks({ scene, solids, K: ROOM.scale, wood: tvUnitWood(scene) }).items);
       // (and the town's walls, barriers and buildings: world/townBreak.js)
       roomForest.breakables.push(...townBreakables({ solids, town, cover, kits: kitBuildings }));
+      // The forest alive (world/forestLife.js): rain, ferns that give, tree platforms and a zip-line, a stream, birds
+      // and deer, a cabin and campfire, secrets, fire, traps. Its platforms break with the forest's pieces.
+      try {
+        forestLife = buildForestLife({ scene, solids, forest: roomForest, floor: (x, z) => solids.ground(x, z, 2), K: ROOM.scale, sun: () => sunLight, quality: GFX, lite: VLOW || isTouch, isTouch, canvas: renderer.domElement,
+          sound: (name, pos, volume, o = {}) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.3, ...o }); }, loot: (list) => gearDrops?.scatter(list), send: (m) => online?.send(m), useKey: 'F' });
+        roomForest.breakables.push(...forestLife.breakables);
+        toonify(forestLife.root, { skip: (o) => o.userData.noToon || o.isPoints || o.isLine || o.material?.isShaderMaterial });
+        for (const d of forestLife.ascents) { const rig = new Ascender(scene, { foot: d.foot, top: d.foot.clone().setY(d.top), dir: d.dir, edge: d.edge }); const exit = d.foot.clone().addScaledVector(d.dir, d.edge + d.exit).setY(d.deck); const a = { foot: d.foot, top: rig.top, dir: d.dir, deck: d.deck, exit, rig, src: d }; ascenders.push(a); solids.ascents.push({ stand: d.foot, y0: d.foot.y, top: d.deck + 0.2, exit }); }
+        sofaZips.push(...forestLife.ziplines);
+        const flAsc = ascenders.filter((a) => a.src); // (a fallen platform's cable taken away, and back for a new round)
+        forestLife.link(sofaZips, (d, live) => { const a = flAsc.find((q) => q.src === d), i = ascenders.indexOf(a); if (!a) return; a.rig.group.visible = live; if (live && i < 0) ascenders.push(a); if (!live && i >= 0) ascenders.splice(i, 1); });
+        if (ctl) { ctl.ascenders = ascenders; ctl.ziplines = sofaZips; }
+        if (pendingWoods) { forestLife.netState(pendingWoods); pendingWoods = null; }
+      } catch (e) { console.warn('forest life', e); forestLife = null; }
       const townSound = (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.4 }); };
       forestBreak = createForestBreak({
         kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse, onCrush: townCrush, onFurniture: furnitureBroke, lite: VLOW || isTouch }),
@@ -1558,6 +1687,7 @@ function loadWorld() {
         culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
       });
+      if (forestLife) Object.assign(townK, forestLife.kinds); // (its platforms' own fall: world/forestLife.js)
     } catch (e) { console.warn('room forest', e); }
     // Far off, the trees, ferns and rocks are drawn as impostors; what's out of the view or
     // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
@@ -1569,12 +1699,13 @@ function loadWorld() {
       for (const mt of lamberts.keys()) if (!used.has(mt)) mt.dispose();
     }
     try { await scenery.finish({ renderer, solids, root: scene }); } catch (e) { console.warn('scenery', e); scenery = null; }
+    forestLife?.setCuller(scenery?.culler ?? null); // (the ferns it bends are drawn through the culler)
     try { occlusion = setupOcclusion(m); } catch (e) { console.warn('occlusion', e); occlusion = null; }
     furniture.push(...roomFurniture);
     // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge. On a
     // phone only round the player (36 m across): the shadow pass is the frame's other half, and over the whole room
     // it draws the whole map again every frame.
-    field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, ROOM_MID), ROOM_HZ * 1.5, isTouch ? 18 : 0);
+    field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, ROOM_MID), ROOM_HZ * 1.5, LIVE.around); // (round the player: the graphics profile's, gfx/profiles.js)
     // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
     // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
     // grenade breaks each its own way: world/blastHole.js).
@@ -1825,7 +1956,7 @@ function loadGame() {
     solids, home, bounds: ROOM_BOX, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     lootBoxes: () => lootBoxes,
     zone: () => (royaleOn() && mode === 'play' && !teamOver ? royale.zone : null), // (a battle royale's safe zone)
-    grassAt: (p) => roomForest?.inGrass(p) ?? 0, // (a crouching player in the forest's grass is hard to make out)
+    grassAt: (p) => Math.max(roomForest?.inGrass(p) ?? 0, forestLife?.hideAt(p) ?? 0), // (a crouching player in the forest's grass is hard to make out)
     makeGrenade: () => grenades.makeMesh(),
     throwGrenade: (e, mesh, vel, from) => { grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }); play('whoosh', { volume: 0.8, pos: from, camera, wet: 0.2, echo: 0.1 }); },
     friendsNear: (e, at, r) => [meCbIf(e.team), ...enemies.filter((o) => o.team === e.team && o !== e).map(botCb)].some((c) => c?.alive && Math.hypot(c.pos.x - at.x, c.pos.z - at.z) < r),
@@ -1858,6 +1989,7 @@ function loadGame() {
     if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
     if (!online) forestBreak?.blast(at); // (trees, stumps and rocks near it; online the server says: netMessage 'tree')
+    forestLife?.blast(at); // (birds up, ferns flattened; on dry needles, a fire: the same in everyone's game)
     kitGlass?.blast(at); // (the kit buildings' windows near it: everyone's own)
     street?.blast(at); // (and the street's signs, shutters and container doors)
     blastHurt(at, by, 'grenade');
@@ -1938,9 +2070,8 @@ function loadGame() {
   for (const b of BODIES) bodyFor(b);
   if (BENCH_ON) benchOffer();
   localStorage.removeItem(LOAD_KEY); // loaded fine
-  if (fellBack) toast(`Graphics set to ${{ medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[fellBack]}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
-  else if (toVeryLow) toast('Graphics set to Very Low, made for this phone: smooth and light on memory. Higher settings are in Settings.');
-  else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
+  if (fellBack) toast(`Graphics set to ${fellBack}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
+  else if (gfxFirst) toast(`Graphics: Auto chose ${PROFILE_NAMES[effectiveProfile(settings)]} for this device, and adjusts itself as you play. The others are in Settings.`);
   // (Deploy pressed: into play, the map first if it's still loading, under the loading card)
   deployed?.then(() => { if (mode !== 'play') { if (worldProgress < 1 && !document.getElementById('deployWipe')) deployIn('SOLO'); else setMode('play'); } });
 }).catch((err) => {
@@ -1967,7 +2098,7 @@ function setMode(m) {
   queueMicrotask(markPlaying);
   if (!hero) return;
   if (m === 'play' && worldProgress < 1) { loadWorld().then(() => { if (mode !== 'play') setMode('play'); }); return; } // (the map first)
-  if (m === 'play' && mode !== 'play') { matchSecs = 0; soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
+  if (m === 'play' && mode !== 'play') { matchSecs = 0; autoUpDone = false; soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
   if (m !== 'play') { showScores(false); controlsCard(false); clearMark(); }
   mode = m;
   hero.pose(m === 'play' ? null : showcase ? 'show' : null);
@@ -2251,6 +2382,7 @@ function keyAction(act) {
   if (act === 'swap') changeGun(); // the other gun
   if (act === 'pickup') pickUp();
   if (act === 'spray' && mode === 'play' && ctl && !ctl.dead) sofaIn?.spray(); // (a tag on the sofa tunnel's wall)
+  if (act === 'trap' && mode === 'play' && ctl && !ctl.dead) forestLife?.setTrap(); // (a tripwire or a net at your feet, in the forest)
   if (act === 'melee') meleeDown();
   if (PEEK_KEYS[act] !== undefined) {
     const d = PEEK_KEYS[act];
@@ -2273,7 +2405,7 @@ addEventListener('keyup', (e) => {
 const PICK_KEY_REACH = 2.4;
 function pickUp() {
   if (!ctl || ctl.dead || ctl.sky) return false;
-  return (gearDrops?.pickNear(PICK_KEY_REACH) ?? false) || !!sofaIn?.use(); // (else the sofa tunnel's wheel, lever, breaker)
+  return (gearDrops?.pickNear(PICK_KEY_REACH) ?? false) || !!sofaIn?.use() || !!forestLife?.use(); // (else the sofa tunnel's wheel, lever, breaker; the forest's fire, chests, doors, traps)
 }
 // The page put away (another app, a call, the notification shade, a locked screen): let everything go, as a
 // finger lifted then may never be reported, which would leave the stick pushed or a button held.
@@ -2932,6 +3064,7 @@ function blowUpInHand() {
   if (online) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (those near it are hurt too)
   blastMarks.blast(at);
   if (!online) forestBreak?.blast(at);
+  forestLife?.blast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
 
@@ -3033,6 +3166,8 @@ const HEAL_TIME = HEAL.time; // s to take out an injector and inject (character.
 const HEAL_HP = HEAL.hp;
 const deathEl = document.getElementById('death');
 const WHY = {
+  fire: 'You burned in the forest fire.',
+  trap: 'A trap in the forest got you.',
   hand: 'Your grenade went off in your hand.',
   grenade: 'Killed by your own grenade.',
   fall: 'You fell from too high.',
@@ -3388,9 +3523,10 @@ function acidScreen() {
 }
 function hurt(amount, { why = 'grenade', from = null, pierce = false, head = false, server = false } = {}) {
   if (!ctl || ctl.dead) return;
+  fightNow();
   // Online, only the server changes your health: a fall or a grenade in your hand is told to it, and its
   // answer comes back here (server: true).
-  if (online && !server) { if (why === 'fall' || why === 'hand' || why === 'ice') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
+  if (online && !server) { if (why === 'fall' || why === 'hand' || why === 'ice' || why === 'fire' || why === 'trap') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
   const before = vitals.hp;
   const lost = vitals.damage(amount, { pierce, head });
   if (lost <= 0 && vitals.alive) return;
@@ -3541,6 +3677,7 @@ function bakeWorld() {
 }
 function startNav() {
   loadMarks.world = performance.now() / 1000;
+  if (LIVE.casters !== 'all') applyCasters(); // (the Performance profile: only characters cast shadows)
   bakeWorld();
   checkMap();
   syncForest(); // (online: trees felled before the map was in)
@@ -3638,6 +3775,7 @@ const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THR
 function enemyShot(e, from, dir) {
   if (e.gun === 'toaster') { enemyToast(e, from, dir); return; }
   if (teamOn() && e.target?.bot) { botShot(e, from, dir); return; }
+  forestLife?.noise(from, 28); // (the birds up out of the trees near it)
   if (!isMate(e)) { sense.gunfire(from, 'e' + enemies.indexOf(e)); ctl.threatAt(from); } // (shot at, hit or not)
   const wasDead = ctl.dead;
   const me = hero.root.position, dist = from.distanceTo(me);
@@ -4168,6 +4306,7 @@ function endTeamMatch(winner, all) {
 const _bt = new THREE.Vector3();
 function botShot(e, from, dir) {
   const tg = e.target, foe = tg.bot;
+  forestLife?.noise(from, 28);
   if (e.team !== 'blue') sense.gunfire(from, 'e' + enemies.indexOf(e));
   const dist = from.distanceTo(foe.chest(_bt));
   const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (tg.moving ? 0.7 : 1) * (tg.prone ? 0.55 : tg.crouched ? 0.8 : 1) * (royaleOn() ? ROYALE.aim : 1); // (a battle royale: longer fights, time for cover)
@@ -4412,6 +4551,7 @@ function emptyHanded() {
   replay.reset(); streakN = 0;
   blastMarks.clear(); // (the furniture as new for the next match)
   forestBreak?.reset(); // (and the forest: every tree standing again)
+  forestLife?.reset(); // (its fire out, traps set again, chests shut, platforms back up)
   kitGlass?.reset(); // (and every window's glass)
   street?.reset(); // (and the street: signs back up, shutters smooth, container doors on)
   KICK.reset(); // (and the barrels, crates, boards and scooters back where they stood)
@@ -5012,7 +5152,7 @@ function placeCamera() {
     camera.rotateZ(-hero.peek * PEEK_CAM.tilt * ads); // peeking tilts the view too
   }
   hero.hideBody(touching);
-  camera.fov = THREE.MathUtils.lerp(thirdFov, sightFov(), ads) + fovPunch * (1 - 0.6 * ads) * motionK()
+  camera.fov = THREE.MathUtils.lerp(thirdFov, S.third ? thirdFov : sightFov(), ads) + fovPunch * (1 - 0.6 * ads) * motionK()
     - (aimSettle < AIM_CAM.settleT ? AIM_CAM.settle * Math.sin(Math.PI * aimSettle / AIM_CAM.settleT) : 0);
   camera.near = ads > 0.01 && !S.third ? 0.02 : 0.1;
   camera.updateProjectionMatrix();
@@ -5088,6 +5228,12 @@ const _lookAt = new THREE.Vector3(), _chest = new THREE.Vector3(), _feetAt = new
 // speed blur, at its peak half way) and its settle (settle: degrees the view narrows past, then back, over settleT s).
 // shot: the camera nudged back each shot (m; at most shotMax), gone at shotBack /s, for a steady view that still
 // feels the gun.
+// Over-the-shoulder aim (a gun without a sight view: SIGHTS[].third, the shotgun, SMG, pistol...): the camera in close
+// behind the right shoulder, the head and shoulder big at the lower left and the gun out towards the middle, a wide
+// view rather than a zoom (OTS_AIM, of the full aim: side, m nearer the head than the usual aim; back, m further
+// back; up, m higher, at the eyes; fov, degrees wider than the usual aim's).
+const OTS_AIM = { side: 0.3, back: 0.08, up: 0.14, fov: 11 };
+let otsK = 0;
 const AIM_CAM = { drop: 0.25, in: 0.35, side: 0.06, blur: 0.55, settle: 1.1, settleT: 0.22, shot: 0.022, shotMax: 0.06, shotBack: 18 };
 let aimSettle = 9, shotPush = 0, adsWas = 0, aimClose = 1; // (aimClose: 1 Close, 0 High: Settings › Aim camera, eased)
 const CAMERAS = {
@@ -5351,7 +5497,8 @@ function updatePlay(dt) {
   { const f = !ctl.grounded && !ctl.move && !ctl.sky && !ctl.dead ? THREE.MathUtils.clamp((-ctl.vy - FALL_CAM.from) / (FALL_CAM.full - FALL_CAM.from), 0, 1) : 0;
     fallCam += (f - fallCam) * (1 - Math.exp(-(f > fallCam ? FALL_CAM.in : FALL_CAM.out) * dt));
     camHeight.big = settings.shake !== false; }
-  thirdFov += (baseFov() + fppK * FPP_CAM.fov - aim * 15 + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + (sprintCam * SPRINT_CAM.fov + sprintKick * (1 - sprintKick) * 4 * CAM_FEEL.sprintKick.fov + fallCam * FALL_CAM.fov) * motionK() - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
+  otsK = SIGHTS[viewSight()].third ? ads : 0;
+  thirdFov += (baseFov() + fppK * FPP_CAM.fov - aim * 15 + otsK * OTS_AIM.fov + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + (sprintCam * SPRINT_CAM.fov + sprintKick * (1 - sprintKick) * 4 * CAM_FEEL.sprintKick.fov + fallCam * FALL_CAM.fov) * motionK() - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
@@ -5362,7 +5509,7 @@ function updatePlay(dt) {
   // Rolling or sliding the camera eases back (DODGE_CAM) and its aim drops with the body, to see it all go.
   dodgeCam += ((ctl.dodge ? 1 : 0) - dodgeCam) * (1 - Math.exp(-(ctl.dodge ? 6 : 2.5) * dt));
   { const hk = (ctl.move?.kind === 'hang' && !(ctl.move.ledge?.on && ctl.input.aim)); hangCam += ((hk ? 1 : 0) - hangCam) * (1 - Math.exp(-(hk ? 6 : 2.5) * dt)); }
-  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back - AIM_CAM.in * ads * aimClose + shotPush; // lying down: a little further back, to see over the body
+  const dist = CAM.dist - aim * CAM.aimIn + proneK * (0.45 - aim * 0.25) + skyCam + dodgeCam * DODGE_CAM.back + hangCam * HANG_CAM.back + sprintCam * SPRINT_CAM.back + fallCam * FALL_CAM.back - AIM_CAM.in * ads * aimClose + OTS_AIM.back * otsK + shotPush; // lying down: a little further back, to see over the body
   const vy = yaw + swayYaw;
   lookDir.set(-Math.sin(vy) * Math.cos(p), -Math.sin(p), -Math.cos(vy) * Math.cos(p)); // where the player aims
   viewDir.copy(lookDir);
@@ -5371,7 +5518,7 @@ function updatePlay(dt) {
   stanceDrop += ((ctl.prone ? 0.8 : ctl.crouched ? 0.45 : 0) - stanceDrop) * (1 - Math.exp(-(ctl.prone || stanceDrop > 0.5 ? 4 : 30) * dt));
   camUp += (CAM.up * (1 - aim) - camUp) * (1 - Math.exp(-10 * dt));
   aimClose += ((settings.aimCam === 'high' ? 0 : 1) - aimClose) * (1 - Math.exp(-8 * dt));
-  pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up + fallCam * FALL_CAM.up - AIM_CAM.drop * ads * (1 - proneK) * aimClose;
+  pivot.copy(focus).y += 1.68 - stanceDrop + camUp + dodgeCam * DODGE_CAM.up + fallCam * FALL_CAM.up - AIM_CAM.drop * ads * (1 - proneK) * aimClose + OTS_AIM.up * otsK * (1 - proneK);
   rollDip *= Math.exp(-7 * dt); stepKick *= Math.exp(-STEP_KICK.decay * dt);
   pivot.y -= rollDip * 0.1 + sprintCam * SPRINT_CAM.down + (settings.shake !== false ? stepKick * STEP_KICK.dip : 0); // (a roll's hard contact: a small dip)
   if (sp === 'plane') pivot.copy(skyDrop.plane.position).y += 0.8;
@@ -5386,7 +5533,7 @@ function updatePlay(dt) {
   orbitCentre.copy(pivot);
   // Over the shoulder: the camera sits to the right, so the player stands left
   // of the crosshair. Aiming always steps a little further right.
-  sideOffset += ((CAM.side + aim * (0.3 + AIM_CAM.side * aimClose) + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
+  sideOffset += ((CAM.side + aim * (0.3 + AIM_CAM.side * aimClose) - OTS_AIM.side * otsK + sprintCam * SPRINT_CAM.side * (1 - aim)) * (1 - squeeze * (1 - aim)) * shoulder.update(dt) * (1 - hangCam) - sideOffset) * (1 - Math.exp(-10 * dt));
   pivot.addScaledVector(right, sideOffset + hero.peek * PEEK_CAM.side); // peeking moves the camera with the head
   aimFromCam.copy(pivot).addScaledVector(lookDir, -dist);
   aimFromCam.y = THREE.MathUtils.clamp(aimFromCam.y, 0.3, CAM_TOP);
@@ -5618,6 +5765,7 @@ function aimSpread(inp, moving) {
   return spread;
 }
 function fire(inp) {
+  fightNow();
   const G = gunNow();
   hero.muzzle.getWorldPosition(muzzlePos);
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
@@ -5747,6 +5895,7 @@ function shootRound(G, spread, k, n) {
     out = { head, kill, limb: !!eh.limb };
   }
   const first = k === 0;
+  if (first && forestLife) forestLife.shot(shotFrom, hit ?? shotFrom.clone().addScaledVector(shotDir, 60)); // (ferns shaken along it, birds up)
   gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma && !pellet && !G.heavy && first, smoke: first, pellet, plasma: !!G.plasma, body: !!eh, onLand, own: true, gun: gunInHands ?? 'tommy', toast: toastStage });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
@@ -6015,7 +6164,7 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ if (m.props?.length) { if (indoor) indoor.netProps(m.props); else pendingProps = m.props; } if (m.tunnel) { if (sofaIn) sofaIn.netState(m.tunnel); else pendingTunnel = m.tunnel; } /* (the rooms' loose things where others left them) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': if (forestLife) { forestLife.reset(); forestLife.netState(m.woods); } else pendingWoods = m.woods ?? null; online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ if (m.props?.length) { if (indoor) indoor.netProps(m.props); else pendingProps = m.props; } if (m.tunnel) { if (sofaIn) sofaIn.netState(m.tunnel); else pendingTunnel = m.tunnel; } /* (the rooms' loose things where others left them) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'over': {
       if (inLobby()) break; // (someone left during the lobby's countdown: keep waiting for players)
       const rows = m.board.map(([id, name, kills]) => ({ name, kills, me: id === me }));
@@ -6062,6 +6211,7 @@ function netMessage(m) {
       if (!r) break;
       const from = new THREE.Vector3(...m.from), dir = new THREE.Vector3(...m.dir);
       sense.gunfire(from, 'r' + m.id);
+      forestLife?.noise(from, 28); forestLife?.shot(from, from.clone().addScaledVector(dir, Math.min(60, m.wall ?? 60)));
       { // (a shot passing within COVER_UI.near m of you: shot at)
         const me = hero.root.position, t = Math.max(0, _thr.subVectors(me, from).dot(dir));
         if (t > 0 && _thr.copy(from).addScaledVector(dir, t).distanceTo(me) < 4) ctl.threatAt(from);
@@ -6081,7 +6231,8 @@ function netMessage(m) {
     }
     case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); indoorRemote = true; blastMarks.blast(at); indoorRemote = false; break; }
     case 'props': indoor?.netProps(m.d); break;
-    case 'tun': sofaIn?.net(m); break; // (the sofa tunnel: someone's fan, breaker, wheel or tag) // (what someone else moved in the rooms, where it came to rest)
+    case 'tun': sofaIn?.net(m); break;
+    case 'fl': forestLife?.net(m); break; // (the forest: someone's campfire, trap, chest) // (the sofa tunnel: someone's fan, breaker, wheel or tag) // (what someone else moved in the rooms, where it came to rest)
     // Someone struck (their pose and the swish; a hit it landed comes as 'hit').
     case 'melee': { const r = remotes.get(m.id); if (!r?.c) break; r.c.strike(m.kind === 'butt' ? 'butt' : 'punch', !!m.fin); play('swish', { volume: 0.7, pos: r.root.position, camera, delay: 0.06 }); break; }
     // The forest hurt (by anyone's shot or grenade, yours too): each piece's health now, as the server keeps it.
@@ -6090,7 +6241,7 @@ function netMessage(m) {
       for (const [i, hp] of m.d ?? []) { treeState.set(i, hp); if (live) forestBreak.net(i, hp, from, at, !!m.b); }
       break;
     }
-    case 'go': treeState.clear(); forestBreak?.reset(); indoor?.reset(); break; // (a new match: the server's forest is whole again)
+    case 'go': treeState.clear(); forestBreak?.reset(); forestLife?.reset(); indoor?.reset(); break; // (a new match: the server's forest is whole again)
     case 'smoke': redSmoke.start(new THREE.Vector3(...m.at), null, camera); break; // (someone's Red Smoke)
     case 'spawn': if (m.id === me) { placeAt(m.spawn); if (mode === 'play') startDrop(); } break; // (back by plane)
     case 'fix': hero.root.position.set(...m.p); ctl.vy = 0; break;
@@ -6207,7 +6358,7 @@ function finishBench() {
   const phases = Object.entries(bench.parts).filter(([, a]) => a.length).map(([k, a]) => ({ name: names[k], ...frameStats(a) }));
   const report = benchReport({
     device: deviceInfo(renderer),
-    profile: { high: 'High', medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[settings.graphics] ?? settings.graphics,
+    profile: PROFILE_NAMES[effectiveProfile(settings)] + (settings.profile === 'auto' ? ' (Auto)' : '') + (settings.gfxLite ? ', least memory' : ''),
     bots: BENCH.bots,
     load: loadMarks,
     stats: frameStats(bench.ms),
@@ -6279,7 +6430,7 @@ function frame() {
   const grey = homeGrey();
   if (grey !== document.body.classList.contains('home-grey')) document.body.classList.toggle('home-grey', grey);
   if (replay.playing) { replay.update(dt); occlusion?.update(camera, renderer); if (composer) composer.render(); else renderer.render(scene, camera); } // (the highlight: the game stopped, its soldiers posed from what was kept)
-  else if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
+  else if (!window.__pause && !paused) { const t0 = performance.now(); tick(dt, !menuCovers()); perf.work(performance.now() - t0, gpuTimer.poll()); } // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
   tel.frame(raw * 1000, !paused && mode === 'play');
   if (mode === 'play' && !paused) matchSecs += raw;
@@ -6334,7 +6485,8 @@ function streetAmbience(dt) {
   if ((AMB.buzz -= dt) <= 0) { AMB.buzz = 1.1; if (street.props.signs.some((sg) => _ambQ.copy(sg.centre).applyMatrix4(sg.m).distanceTo(c) < 3.5)) play('signBuzz', { volume: 0.1, rate: rand(0.98, 1.02), pos: _ambQ, camera, wet: 0.1 }); }
 }
 function surfaceAt(p) {
-  const sofaK = sofaIn?.stepKind(p); if (sofaK) return sofaK; // (inside the sofa: what's underfoot there)
+  const sofaK = sofaIn?.stepKind(p); if (sofaK) return sofaK;
+  const flK = forestLife?.stepKind(p); if (flK) return flK; // (the forest's stream, pond and puddles: splashing) // (inside the sofa: what's underfoot there)
   const fs = roomForest?.surfaceAt(p); if (fs) return fs; // (the forest: its grass, or leaves and needles)
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
@@ -6528,7 +6680,8 @@ function tick(dt, render = true) {
     street?.update(camera, dt, sunLight, movers); // (its cloth in the wind, the birds, the cat, the litter, its lit signs)
     streetAmbience(dt);
     KICK.update(dt, movers); // (barrels, crates, boards and scooters shoved or tipped by whoever runs into them: world/kickables.js)
-    if (sofaIn && ctl && !ctl.terrainGrip) { ctl.terrainSpeed = (p) => sofaIn.speedAt(p); ctl.terrainGrip = (p) => sofaIn.gripAt(p); ctl.terrainDrift = (p) => sofaIn.driftAt(p); } // (the sofa's gutter: slower in the water, slippery slime, carried by the surge)
+    if (forestLife && ctl && !ctl._flSpeed) { ctl._flSpeed = true; const was = ctl.terrainSpeed; ctl.terrainSpeed = (p) => { const k = forestLife.speedAt(p); return k < 1 ? k : (ctl._flWas ?? was)?.(p) ?? 1; }; } // (the stream and the pond: wading; a net: held)
+    if (sofaIn && ctl && !ctl.terrainGrip) { ctl._flWas = (p) => sofaIn.speedAt(p); if (!forestLife) ctl.terrainSpeed = (p) => sofaIn.speedAt(p); ctl.terrainGrip = (p) => sofaIn.gripAt(p); ctl.terrainDrift = (p) => sofaIn.driftAt(p); } // (the sofa's gutter: slower in the water, slippery slime, carried by the surge)
     if (sofaIn) { const ppl = []; if (hero && ctl && !ctl.dead) ppl.push(hero.root.position); for (const e of enemies) if (!e.dead) ppl.push(e.root.position); for (const [, r] of remotes) if (r.root && r.root.visible !== false) ppl.push(r.root.position);
       const bodies = []; if (hero) bodies.push(hero.root); for (const e of enemies) bodies.push(e.root); for (const [, r] of remotes) if (r.root) bodies.push(r.root);
       const zm = ctl?.move?.kind === 'zip' ? ctl.move : null;
@@ -6560,6 +6713,20 @@ function tick(dt, render = true) {
       const inPlay = mode === 'play' && hero && !paused, grass = inPlay && ctl && !ctl.sky ? roomForest.inGrass(hero.root.position) : 0;
       const sp = ctl ? Math.hypot(ctl.input.moveX, ctl.input.moveY) : 0;
       forestSound(inPlay ? roomForest.presence(camera.position) : 0, Math.min(1, grass * sp * (ctl?.prone || ctl?.crouched ? 0.5 : 1)));
+      if (forestLife) {
+        // (who's moving in the forest: you, the CPU soldiers, the others online; for the ferns, birds, deer and squirrels)
+        const movers = forestMovers;
+        movers.length = 0;
+        if (inPlay && ctl && !ctl.dead && !ctl.sky) movers.push({ p: hero.root.position, moving: sp > 0.1, sprint: ctl._gaitNow === 'sprint', crouch: ctl.crouched || ctl.prone });
+        for (const e of enemies) if (!e.dead && e.root) movers.push({ p: e.root.position, moving: true, sprint: e.ctl?._gaitNow === 'sprint', crouch: !!e.ctl?.crouched });
+        for (const r of remotes.values()) if (r.c?.root) { const q = r.c.root.position, l = r._flLast ?? (r._flLast = q.clone()), v = l.distanceTo(q) / Math.max(dt, 1e-3); l.copy(q); movers.push({ p: q, moving: v > 0.5, sprint: v > 6.5, crouch: false }); }
+        forestLife.update(dt, {
+          hero: inPlay && ctl && !ctl.dead ? hero.root.position : null, ctl, camera, inPlay, online: !!online, movers, bots: enemies, viewH: renderer.domElement.height,
+          presence: roomForest.presence(camera.position), heroAir: !ctl || !ctl.grounded || !!ctl.move,
+          hurt: (amount, why = 'fire') => hurt(amount, { why, pierce: true }),
+          alert: (at, r) => { for (const e of enemies) if (!e.dead && e.root.position.distanceTo(at) < r) { e.lastSeen?.copy(at); e.know = Math.max(e.know ?? 0, 1.5); e.alerted = 2; } },
+        });
+      }
     }
     updateMark();
     blastMarks.update(dt);
@@ -6639,9 +6806,12 @@ function tick(dt, render = true) {
   ambient.update(dt, camera, renderer);
   roomLookFx?.update(dt);
   if (haze) { haze.tick(dt); const hot = hero && gunFx.heat > BARREL_HEAT.from && mode === 'play' && !ctl?.dead ? (gunFx.heat - BARREL_HEAT.from) / (1 - BARREL_HEAT.from) : 0; const sl = !hot && gunFx.toast.shimmer; haze.barrel(hot && hero.muzzle ? hero.muzzle.getWorldPosition(_hazeAt) : sl ? _hazeAt.copy(sl) : null, hot || (sl ? 0.5 : 0)); } // (or a hot slice of toast flying near: weapons/toastFx.js shimmer)
-  sunTick(scene, camera, aoPass); // (the sun's direction for the haze, the smoke and the rays; the smoke's soft edges: fx/sunLit.js)
+  sunTick(scene, camera, composer === postFx ? aoPass : null); // (the sun's direction for the haze, the smoke and the rays; the smoke's soft edges: fx/sunLit.js)
+  if (scenery?.culler) scenery.culler.lodK = lodNow; // (the graphics profile's detail distance)
+  gpuTimer.begin();
   if (composer) composer.render();
   else renderer.render(scene, camera);
+  gpuTimer.end();
 }
 frame();
 
@@ -6650,7 +6820,7 @@ const onResize = () => {
   camera.aspect = w / h;
   fitFov();
   renderer.setSize(w, h, false);
-  composer?.setSize(w, h);
+  postFx?.setSize(w, h); fxaaFx?.setSize(w, h);
   if (settings.resolution !== 'auto') applyResolution(); // (the same picture height on the turned or resized screen)
 };
 addEventListener('resize', onResize);
@@ -6659,6 +6829,7 @@ let viewWas = viewSize().join();
 new ResizeObserver(() => { const v = viewSize().join(); if (v !== viewWas) { viewWas = v; onResize(); } }).observe(canvas);
 
 createSettingsMenu({
+  gfxState,
   resolution: { options: resolutionOptions, apply: applyResolution },
   onPeekMode: () => { peek = 0; },
   onBots: (n) => setEnemyCount(n),
@@ -6670,4 +6841,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, get occlusion() { return occlusion; }, get indoor() { return indoor; }, get roomClutter() { return roomClutter; }, get sofaIn() { return sofaIn; }, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, get occlusion() { return occlusion; }, get indoor() { return indoor; }, get roomClutter() { return roomClutter; }, get sofaIn() { return sofaIn; }, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestLife() { return forestLife; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
