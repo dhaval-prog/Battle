@@ -82,7 +82,19 @@ export function migrate(s, recommend) {
   }
   if (!PROFILES.includes(s.autoPick)) { const r = recommend(); s.autoPick = r.profile; if (s.profile === 'auto') s.gfxLite = r.lite; }
   if (s.gfxAdapt == null) s.gfxAdapt = true;
-  s.gfx5 = true;
+  s.gfx5 = s.gfx6 = true;
+  return true;
+}
+
+// Phones and tablets that were put on a profile by the game (not by a choice in Settings) go to Auto, with the
+// device scored again (iPads now start on Performance: Safari doesn't say how much memory one has, and the
+// ones with 3-4 GB closed the game on Balanced). Once.
+export function migrateTouch(s, { touch, recommend }) {
+  if (s.gfx6) return false;
+  s.gfx6 = true;
+  if (!touch || s.gfxChosen) return false;
+  const r = recommend();
+  s.profile = 'auto'; s.autoPick = r.profile; s.gfxLite = r.lite || !!s.gfxLite;
   return true;
 }
 
@@ -102,7 +114,10 @@ export function stepDown(s, { lite = true } = {}) {
 export function stepUp(s) {
   if (s.profile !== 'auto') return null;
   const i = PROFILES.indexOf(effectiveProfile(s));
-  if (i <= 0) return null;
+  // (never above what the device was scored for: Auto moving an iPad up to Ultra's screen effects mid-match is
+  // what runs it out of memory)
+  const top = Math.max(0, PROFILES.indexOf(s.gfxRec?.profile ?? 'ultra'));
+  if (i <= top) return null;
   s.autoPick = PROFILES[i - 1];
   return s.autoPick;
 }
@@ -125,6 +140,7 @@ export function scoreDevice(info) {
   else if (/Adreno.{0,8}([1-5]\d\d|6[0-2]\d)|Mali-[4T]|Mali-G[5-6][0-9]\b|PowerVR/i.test(gpu)) add(-12, 'older phone graphics');
   else if (/Intel.{0,20}(HD|UHD) Graphics/i.test(gpu)) add(-10, 'built-in graphics');
   if (touch && pixels > 3.5e6) add(-5, 'many pixels');
+  if (info.tablet) add(-15, 'tablet (memory not told)');
   const lite = !!weakPhone;
   if (lite) add(-25, 'little memory for a page');
   s = Math.max(0, Math.min(100, s));
@@ -140,6 +156,8 @@ export function deviceInfo(gl, { touch, weakPhone } = {}) {
   const nav = typeof navigator === 'undefined' ? {} : navigator;
   return {
     touch, weakPhone,
+    // (an iPad's Safari says it's a Mac; the touch screen gives it away)
+    tablet: !!touch && (/iPad/.test(nav.userAgent ?? '') || (/Macintosh/.test(nav.userAgent ?? '') && nav.maxTouchPoints > 1)),
     memory: nav.deviceMemory, cores: nav.hardwareConcurrency,
     maxTexture: gl?.getParameter(gl.MAX_TEXTURE_SIZE) ?? 4096,
     webgl2: typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext,

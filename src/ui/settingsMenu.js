@@ -221,6 +221,7 @@ export function createSettingsMenu({ onOpen, onClose, onPeekMode, onBots, onTeam
     o.addEventListener('click', () => {
       if (o.dataset.profile === settings.profile) return;
       settings.profile = o.dataset.profile;
+      settings.gfxChosen = true; // (chosen here: never changed by the game)
       saveSettings();
       mark();
       dispatchEvent(new CustomEvent('battle:profile'));

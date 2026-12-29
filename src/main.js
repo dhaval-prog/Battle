@@ -87,7 +87,7 @@ import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { settings, saveSettings, SCOPE_MATCH, weakPhone } from './settings.js';
 import { Particles } from './fx/particles.js';
 import { GpuTimer } from './gfx/gpuTimer.js';
-import { migrate, stepDown, stepUp, tierFor, effectiveProfile, profileSettings, scoreDevice, deviceInfo as gfxDeviceInfo, PROFILE_NAMES } from './gfx/profiles.js';
+import { migrate, migrateTouch, stepDown, stepUp, tierFor, effectiveProfile, profileSettings, scoreDevice, deviceInfo as gfxDeviceInfo, PROFILE_NAMES } from './gfx/profiles.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
@@ -149,6 +149,7 @@ const deviceRec = () => {
   return r;
 };
 let gfxFirst = migrate(settings, deviceRec) && settings.profile === 'auto';
+if (migrateTouch(settings, { touch: isTouch, recommend: deviceRec })) gfxFirst = true;
 // If the last load never finished (a phone tab that ran out of memory is silently reloaded), start a step
 // lower this time (Ultra -> Balanced -> Performance -> Performance with the least memory) and say so.
 // The same if the page was in a match, on screen, and was never left (a phone that runs out of memory mid-match
