@@ -135,6 +135,8 @@ export class RemotePlayer {
           this.upper = s.u;
           if (s.u && this.c.has(s.u)) this.c.playUpper(s.u, { fade: 0.2 });
         }
+        // Leaning round a corner (Q / E): the upper body over that way (Character.peek).
+        this.c.peekTarget = s.k === 2 ? 0 : s.pk || 0;
         // Aiming: the upper body points the gun where they look (facing, and the pitch).
         if (s.a) {
           const cp = Math.cos(s.pi);

@@ -331,7 +331,7 @@ test('room + map: there is no grappling rope: a rope sent along changes nothing 
   let back;
   for (let y = 0.5; y <= 5 && !back; y += 0.5) back = move([30, y, 0], { rp: [2, 30, 6, 0.5, 1], c: 'rope_hang' });
   assert.ok(back);
-  assert.equal(r.snapshot().pl[0].length, 19); // (the last: the Toastanator's working state, none here)
+  assert.equal(r.snapshot().pl[0].length, 20); // (the Toastanator's working state, none here, then the lean)
   assert.equal(r.snapshot().pl[0][18], null);
 });
 

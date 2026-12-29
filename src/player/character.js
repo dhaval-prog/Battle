@@ -103,6 +103,10 @@ export const AIR_LIFE = { tuck: 0.32, knee: 0.5, lean: 0.08, back: 0.05, look: 0
 // on, it looped through a fold of the body sideways at the waist near its loop point (the head down to the hips'
 // height in a long fall).
 export const JUMP_HOLD = 0.42;
+// A hand on a wall (Character._wallTouch): `up` m over the shoulder, `ahead` of it along the wall, the palm `palm` m
+// off it; no further than `reach` from the shoulder; the side hand at `weight` (resting on it, not pressed flat), both
+// out `spread` m apart when braced on one ahead. Rates in, slapped out to one ahead, and off.
+export const WALL_HAND = { up: -0.05, ahead: 0.2, palm: 0.035, reach: 0.68, weight: 0.85, spread: 0.24, in: 6, slap: 22, out: 5 };
 export const WALL_POSE = { handUp: 0.12, handOut: 0.2, palm: 0.04, brace: 0.62, toe: 0.07, hang: 0.9, away: 0.14, back: 0.12, look: 0.35, turn: 0.25, in: 9, out: 6, land: 0.2 };
 export const LAND_POSE = { down: 0.08, dur: 0.45, depth: 0.24, pitch: 0.35, nod: 0.2, arms: 0.75, out: 0.3, stagger: 0.09, moving: 0.65,
   hand: 0.56, handPitch: 1.2, hold: 0.28, holdHigh: 0.55, durHard: 0.8, durHigh: 1.1, reach: [0.42, 0.17], tip: 0.3 };
@@ -1185,7 +1189,7 @@ export class Character {
     this._updateFall(dt);
     this._landTick(dt);
     this._updateLand();
-    if (!lite) { this._landPose(w.yaw ?? 0); this._airCarry(); this._wallPose(dt, w.yaw ?? 0); }
+    if (!lite) { this._landPose(w.yaw ?? 0); this._airCarry(); this._wallPose(dt, w.yaw ?? 0); this._wallTouch(dt); }
     if (!lite) this._fingerLife(dt, ik);
     if (!lite) this._spreadTwist();
     this._skyLate();
@@ -1707,6 +1711,34 @@ export class Character {
     fingerLife(this._hands, free, splay, this._fT, dt);
   }
   _handsFree() { return !this.armed || !!(this.rifleGone || this.holstered || this._rifleHidden); }
+  // A hand on a wall alongside, or both put out to one run into (the controller's wallTouch, WALL_TOUCH): the free
+  // hand (with a gun, only the left, the gun kept in the right) flat on it a little ahead of the shoulder.
+  _wallTouch(dt) {
+    const T = this.wallTouch, B = this.bones, P = WALL_HAND;
+    const on = !!T && !this.climbPose && !this.rollPose && !this.prone && !this.wallSlide && !this.trigger && !this.coverWall;
+    this._wtW = damp(this._wtW ?? 0, on ? 1 : 0, on ? (T.front ? P.slap : P.in) : P.out, dt);
+    if (T) { const L = (this._wtAt ??= { at: new THREE.Vector3(), n: new THREE.Vector3(), side: 1, front: false }); L.at.copy(T.at); L.n.copy(T.n); L.side = T.side; L.front = T.front; }
+    const w = this._wtW, L = this._wtAt;
+    if (w < 0.01 || !L || !B.Hips) return;
+    this.model.updateMatrixWorld(true);
+    const ry = this.root.rotation.y, left = _t1.set(Math.cos(ry), 0, -Math.sin(ry)), fwd = _t2.set(Math.sin(ry), 0, Math.cos(ry));
+    const free = this._handsFree();
+    for (const [s, sd] of [['Left', 1], ['Right', -1]]) {
+      if (!L.front && sd !== L.side) continue;
+      if (!free && s !== 'Left') continue; // (the gun stays in the right hand)
+      const A = B[s + 'Arm'], F = B[s + 'ForeArm'], H = B[s + 'Hand'];
+      if (!A || !F || !H) continue;
+      const sh = A.getWorldPosition(_wpv.h);
+      const t = _wpv.t.copy(L.at);
+      if (L.front) t.addScaledVector(left, sd * P.spread).setY(sh.y + P.up);
+      else t.addScaledVector(fwd, P.ahead).setY(sh.y + P.up);
+      t.addScaledVector(L.n, P.palm);
+      // (out of reach: not stretched for it)
+      if (t.distanceTo(sh) > P.reach) continue;
+      const pole = _wpv.p.set(0, -1, 0).addScaledVector(left, sd * 0.6).addScaledVector(fwd, -0.3).normalize();
+      this._armIK(A, F, H, t, pole, w * (L.front ? 1 : P.weight));
+    }
+  }
   // How far into the landing (LAND_POSE): 0 to 1 going down, held, back to 0 coming up.
   _landTick(dt) {
     const lp = this._lp, L = LAND_POSE;

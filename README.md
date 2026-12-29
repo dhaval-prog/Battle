@@ -252,6 +252,24 @@ The body moves with weight: it has a velocity that the stick pushes towards a ta
 - **The same body for everyone:** the CPU soldiers run the same controller and layers. Online players drive the lean, the swing and the landing from their own movement (`src/net/remote.js`). Far-off soldiers on the lite level of detail skip the procedural layers and foot IK, to save time on phones.
 - Arm IK and the bone turns no longer create objects each frame.
 
+### More moves (`src/player/controller.js`, tests in `tests/moves.test.mjs`)
+
+- **Catch a ledge while falling** (`AIR_CATCH`): falling past an edge (not only after a jump) with the stick held towards it grabs it.
+- **Wall jump** (`WALL_JUMP`): Jump in the air with a wall within 0.8 m kicks off it, up and away. Once per jump; it costs a little breath.
+- **Climb down** (`CLIMB_DOWN`): walking (Alt) or crouch-walking off an edge turns round and lowers into a hang instead of stepping off; the camera swings behind. Crouch or pull back to drop, Jump to climb back up.
+- **Peek over from a hang** (`LEDGE.peek`): aiming while hanging lifts the head over the top, and you can shoot from there.
+- **Roll on cue** (`ROLL_CUE`): pressing Crouch in the 0.4 s before landing from a fall rolls you out of it; with a wall ahead, a soft crouched landing.
+- **Slide into a vault:** a slide into something low vaults it without stopping.
+- **Dive to prone** (`DIVE`): Prone while running or sprinting dives forward (the dive roll's leap) and lands lying down. You can shoot through the dive and the slide.
+- **Gun mount** (`MOUNT`): aiming with a waist-to-chest-high edge just ahead rests the gun on it: much less sway and recoil, a smaller crosshair.
+- **Tactical sprint** (`TAC_SPRINT`): double-tap Sprint while going forward (phones: push the stick to its edge twice) for 2.4 s at 1.22× sprint speed; it drains the sprint bar faster and needs 5 s to come back.
+- **Hand on the wall** (`WALL_TOUCH`): walking close beside a wall puts the free hand on it; running into one braces both hands.
+- **Hit stagger** (`HIT_STUMBLE`): a hard bullet or melee hit pushes the body back a step.
+- **Tiredness** (`TIRED`): climbing and wall jumps use breath, and with little left the aim sways more.
+- **Lean online:** other players now see your Q/E lean (the `pk` field in the snapshot; the server needs redeploying).
+
+Already in the game before this: the Q/E lean, the shoulder swap (T), the ledge shimmy and drop, the stumbles, turning on the spot, momentum and the pivot, the dash, and breathing that follows the sprint bar.
+
 ## Graphics and effects
 
 - **Phones: memory and frame budget.** A phone tab that runs out of memory is killed and reloaded by the browser (it looks like being sent back to the home screen), so on a touch screen:
