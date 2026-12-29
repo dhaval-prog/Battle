@@ -56,6 +56,11 @@ export function createField(scene, { size = 3000, shadowSize = 2048, shadowExten
       sc.far = extent * 4;
       sc.updateProjectionMatrix();
     },
+    // The graphics profile's shadow area round the player (0: the whole area covered, as cover() set it).
+    around(e) {
+      if (cover) this.cover(cover.center, cover.extent, e);
+      else if (e) { sc.left = sc.bottom = -e; sc.right = sc.top = e; sc.updateProjectionMatrix(); }
+    },
     // Keep the shadow area centred on the player (or on the area covered).
     follow(pos) {
       const c = cover && !cover.around ? cover.center : pos, d = cover ? cover.extent * 2 : 30;

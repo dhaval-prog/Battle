@@ -1,6 +1,6 @@
 # Adaptive graphics profiles: audit and design
 
-Phases 1 to 3 of the graphics profile brief: what the game draws today, what it costs, and how three profiles (Ultra, Balanced, Performance) plus Auto would be built on the systems that already exist. Nothing here has been implemented yet.
+What the game drew before the profiles, what it costs, the design, and (section 5) what was built and measured.
 
 ## 1. What exists today
 
@@ -120,3 +120,32 @@ Settings › Graphics becomes: Auto, Ultra, Balanced, Performance, with a one-li
 - Unit tests: the profile table (every setting defined for every profile, values in range), the detector's scoring, the controller's hysteresis and cooldowns, and a manual choice never being overridden.
 - Headless (here): switch profiles in a match and check that position, camera, health, ammo, weapon and online connection are unchanged and nothing reloads. Record draw calls, triangles, textures, geometries and programs on each profile at fixed views, and over 3 matches in a row for leaks.
 - **Real devices (needs you):** an in-game readout (Settings › Show stats, extended) logs average and 1% low FPS, CPU ms, GPU ms where available, draw calls and heap. Run it on an iPhone and an Android phone for each profile.
+
+## 5. What was built, and results
+
+| Part | Where |
+|---|---|
+| Profile table, Auto scoring, migration from the old levels, stepping down and up | `src/gfx/profiles.js` (tests: `tests/gfxProfiles.test.mjs`) |
+| Live switching: resolution, shadow map, shadow area, shadow casters, screen effects, tree detail distance, particles, character animation distances | `applyProfile` in `src/main.js`; `field.around` (`src/world/field.js`), `Culler.lodK` (`src/world/cull.js`), `Particles.density` (`src/fx/particles.js`), `DETAIL` (`src/player/soldierlod.js`) |
+| GPU time where the browser allows it | `src/gfx/gpuTimer.js` |
+| Processor-bound steps, Adjust automatically off, Auto's 30 s / 2 min profile steps | `src/perf/PerformanceManager.js` |
+| Settings: Auto / Ultra / Balanced / Performance, Adjust automatically, status line (in use, fps, 1% low, next-launch note) | `index.html`, `src/ui/settingsMenu.js` |
+| Readout (`?perf`): adds 1% low fps, CPU ms, GPU ms, which one holds it up, the processor step | `perfOverlay` |
+
+Switching mid-match in the forest (headless, SwiftShader, 640 x 360), with no reload, the player where they were, and no errors:
+
+| Profile | Draw calls | Triangles | Shadow casters |
+|---|---|---|---|
+| Ultra | 952 | 2.29 M | 1931 |
+| Balanced | 934 | 2.56 M | 1931 |
+| Performance | 223 | 1.31 M | 19 |
+
+Switching Performance → Ultra brings every caster back. Textures and geometries stay level across switches (111–125 and 776–804).
+
+Differences from the plan above:
+- The 2 s warm-up measurement on the home screen was left out: the PerformanceManager already corrects a wrong first guess within seconds of play, and Auto then moves the profile.
+- Texture filtering (anisotropy) is not switched live: it needs the picture uploaded again, and the page's own copy is freed after upload to save memory (`src/memory.js`).
+- The least-memory tier (old Very Low) keeps its no-shadow, no-effects setup until the next launch, even after switching to a fuller profile, so a phone with little memory is never pushed into building the screen effects mid-match.
+- Water and explosion detail are not separate profile settings yet.
+
+Not done here: real devices. FPS, 1% lows, heat over a long match and CPU/GPU time need an iPhone and an Android phone: open the game with `?perf` and play a match on each profile.

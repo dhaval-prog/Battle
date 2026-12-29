@@ -447,6 +447,7 @@ export class Character {
     this.gunFit = gunFit;
     this.gunScale = gunFit?.scale ?? 1;
     this.root = new THREE.Group(); // moved/turned by the controller
+    this.root.userData.actor = true; // (still casts a shadow on the Performance profile: main.js applyCasters)
     // A soft contact shadow on the floor under the feet (fx/bakedAO.js), fading and spreading going up (_blobTick).
     this._blob = contactShadow(BAKED.blob.size * 0.5); this.root.add(this._blob); this._blobT = Math.random() * 3 | 0; this._blobY = 0;
     this.model = gltf.scene;

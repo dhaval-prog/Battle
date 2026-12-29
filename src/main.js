@@ -85,6 +85,9 @@ import { HeatHazePass } from './fx/heatHaze.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { settings, saveSettings, SCOPE_MATCH, weakPhone } from './settings.js';
+import { Particles } from './fx/particles.js';
+import { GpuTimer } from './gfx/gpuTimer.js';
+import { migrate, stepDown, stepUp, tierFor, effectiveProfile, profileSettings, scoreDevice, deviceInfo as gfxDeviceInfo, PROFILE_NAMES } from './gfx/profiles.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
@@ -133,28 +136,21 @@ import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
 const canvas = document.getElementById('game');
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 document.body.classList.toggle('touch', isTouch);
-// Graphics profiles (Settings > Graphics; the saved values are the old names): 'high' = High (ambient
-// occlusion, bloom, two-scale ground; for desktops), 'medium' = Balanced (built for phones: the same full
-// textures and models, shadows and anti-aliasing, without the costly screen effects, at a resolution that
-// adjusts itself to hold 60 fps) or 'low' = Performance (lighter models and textures).
-// Phones start on Medium (once, for phones that were on High or Low before Medium existed).
-let toMedium = false;
-if (!settings.gfx3) {
-  if (isTouch && settings.graphics !== 'medium') { toMedium = true; settings.graphics = 'medium'; }
-  settings.gfx3 = true;
-  settings.ktx2 = true;
-  saveSettings();
-}
-// Phones with little memory (settings.js weakPhone: iPhone XR/11/SE/8, Android with 4 GB or less) start on Very Low,
-// once: on Balanced the tab can run out of memory and be closed by the phone.
-let toVeryLow = false;
-if (!settings.gfx4) {
-  if (weakPhone() && settings.graphics !== 'verylow') { toVeryLow = true; settings.graphics = 'verylow'; }
-  settings.gfx4 = true;
-  saveSettings();
-}
+// Graphics profiles (Settings > Graphics: Auto, Ultra, Balanced, Performance; gfx/profiles.js). The old saved
+// levels become profiles once (migrate); the first time, Auto picks one from what the browser says about the
+// device (scoreDevice: memory, cores, graphics chip; a phone with little memory gets Performance with the least
+// memory). settings.graphics is then the set of models and textures the profile loads with (tierFor).
+const deviceRec = () => {
+  const c = document.createElement('canvas');
+  const gl = c.getContext('webgl2') || c.getContext('webgl');
+  const r = scoreDevice(gfxDeviceInfo(gl, { touch: isTouch, weakPhone: weakPhone() }));
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  settings.gfxRec = { profile: r.profile, lite: r.lite, score: r.score };
+  return r;
+};
+let gfxFirst = migrate(settings, deviceRec) && settings.profile === 'auto';
 // If the last load never finished (a phone tab that ran out of memory is silently reloaded), start a step
-// lower this time (High -> Medium -> Low -> Very Low) and say so.
+// lower this time (Ultra -> Balanced -> Performance -> Performance with the least memory) and say so.
 // The same if the page was in a match, on screen, and was never left (a phone that runs out of memory mid-match
 // kills the tab, and the browser reloads it): PLAY_KEY is set while a match is on screen and cleared when the
 // match ends, the page is hidden or closed.
@@ -165,12 +161,13 @@ let fellBack = null, fellWhy = 'the last load did not finish';
 const lostMidMatch = !!localStorage.getItem(LOST_KEY);
 const crashedMidMatch = !!localStorage.getItem(PLAY_KEY) || lostMidMatch;
 localStorage.removeItem(PLAY_KEY); localStorage.removeItem(LOST_KEY);
-if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && settings.graphics !== 'verylow') {
-  settings.graphics = { high: 'medium', medium: 'low' }[settings.graphics] ?? 'verylow';
-  saveSettings();
-  fellBack = settings.graphics;
+if ((localStorage.getItem(LOAD_KEY) || crashedMidMatch) && stepDown(settings)) {
+  fellBack = PROFILE_NAMES[effectiveProfile(settings)] + (settings.gfxLite ? ' (least memory)' : '');
+  gfxFirst = false;
   if (crashedMidMatch && !localStorage.getItem(LOAD_KEY)) fellWhy = lostMidMatch ? 'the phone reset the graphics during the last match' : 'the game was closed by the phone during the last match';
 }
+settings.graphics = tierFor(effectiveProfile(settings), settings.gfxLite);
+saveSettings();
 localStorage.setItem(LOAD_KEY, String(Date.now()));
 // Very Low (VLOW): Low's models and textures, and then less, for phones with little memory (iPhone 11 class): no
 // shadows, plain (Lambert) shading on the room and the scenery, textures at most 512 pixels a side, a lower
@@ -288,12 +285,17 @@ renderer.compileAsync = function (scene, cam, target = null) {
 };
 // The view's size: its own box on the page (styles.css #game), not the window's, which an iPad can report short.
 const viewSize = () => [canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight];
-// Pixels drawn per screen pixel, at most: High on a phone 1.5 (desktop 2), Medium 1.75 (1.5 on a phone), Low 1.
-// Medium starts at 1.5 (1.25 on a phone: it heats up and slows after a few minutes, so it starts with room to
-// spare); on every profile the PerformanceManager (below) moves it to hold the frame rate.
-// Very Low: 1 at most, starting at 0.85 (an iPhone 11's 896 x 414 view: 762 x 352 pixels drawn).
-const DPR_MAX = Math.min(devicePixelRatio, HIGH ? (isTouch ? 1.5 : 2) : MEDIUM ? (isTouch ? 1.5 : 1.75) : 1);
-renderer.setPixelRatio(Math.min(DPR_MAX, MEDIUM ? (isTouch ? 1.25 : 1.5) : VLOW ? 0.85 : DPR_MAX));
+// The profile's settings during play (gfx/profiles.js profileSettings: resolution, shadows, screen effects,
+// detail distances, particles); applyProfile (below) changes them without reloading.
+let LIVE = profileSettings(effectiveProfile(settings), { touch: isTouch });
+if (VLOW) LIVE.post = false; // (the least memory: no screen effects until the next launch on a fuller profile)
+// Pixels drawn per screen pixel, at most, and to start with: the profile's (gfx/profiles.js: Ultra on a phone 1.5,
+// desktop 2; Balanced 1.5 and 1.75, starting at 1.25 and 1.5; Performance 1); the PerformanceManager (below) moves
+// it to hold the frame rate. The least memory (Very Low tier): 1 at most, starting at 0.85 (an iPhone 11's
+// 896 x 414 view: 762 x 352 pixels drawn).
+const dprFor = (L) => { const max = Math.min(devicePixelRatio, VLOW ? 1 : L.dprMax); return { max, start: Math.min(max, VLOW ? 0.85 : L.dpr) }; };
+const DPR_MAX = dprFor(LIVE).max;
+renderer.setPixelRatio(dprFor(LIVE).start);
 renderer.setSize(...viewSize(), false);
 freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
 if (VLOW) capTextures(512); // Very Low: 512 at most, a quarter of the memory again
@@ -313,7 +315,7 @@ const fitFov = () => { camera.fov = baseFov(); camera.updateProjectionMatrix(); 
 fitFov();
 
 // The plain grey field (world/field.js): no sky, sun or haze; no environment reflections either.
-const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL && !isTouch ? 2048 : 1024, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15 });
+const field = createField(scene, { shadowSize: LIVE.shadow, shadowExtent: HIGH && !isTouch ? 26 : FULL ? 20 : 15 });
 // Soft studio reflections (no visible sky: the background stays grey), so metal such as the cyborg's chrome
 // arm and leg has something to mirror; the cartoon materials don't use them.
 {
@@ -325,52 +327,67 @@ const field = createField(scene, { shadowSize: HIGH && !isTouch ? 4096 : FULL &&
 
 // High graphics: ambient occlusion (soft shading in creases, under arms,
 // where feet meet the ground). Rendered through a composer with MSAA.
-let composer = null;
+// composer: what draws the frame when the renderer doesn't draw it straight: the screen effects (postFx, Ultra:
+// built the first time they're wanted, kept after) or, with no smoothing from the graphics card, a smoothing pass
+// (fxaaFx).
+let composer = null, postFx = null, fxaaFx = null;
 let ripple = null; // explosion shockwave distortion (High only)
 let speedBlur = null; // the picture's edges smeared on the sprint (High only: fx/speedBlur.js)
 let aoPass = null, bloomPass = null, godRays = null, shafts = null, haze = null; // (shafts: fx/shafts.js; haze: fx/heatHaze.js) // (turned off by the PerformanceManager when frames are slow)
-if (HIGH) {
+function buildPost() {
   const rt = new THREE.WebGLRenderTarget(...viewSize(), { type: THREE.HalfFloatType, samples: 4 });
-  composer = new EffectComposer(renderer, rt);
+  const c = postFx = new EffectComposer(renderer, rt);
   // The scene and its ambient occlusion in one (fx/ao.js SceneAOPass: from the scene's own depth, at half size,
   // easing off where it's sunlit and far off; overlays, smoke and particles drawn after it: no occlusion from or on them).
   const ao = aoPass = new SceneAOPass(scene, camera, ...viewSize());
   const aoQuality = () => (!settings.ao || settings.ao === 'auto' ? (isTouch ? 'low' : 'high') : settings.ao);
   ao.setQuality(aoQuality());
   addEventListener('battle:ao', () => { ao.setQuality(aoQuality()); bakedK(); }); // (Settings › Ambient occlusion)
-  composer.addPass(ao);
+  c.addPass(ao);
   // Sunlight streaming past the edges of what's in front of the sun (fx/godRays.js; from the same depth).
-  composer.addPass(godRays = new GodRaysPass(camera, ao));
+  c.addPass(godRays = new GodRaysPass(camera, ao));
   // The air shimmering over a blast's heat and a hot barrel (fx/heatHaze.js).
-  composer.addPass(haze = new HeatHazePass(camera));
+  c.addPass(haze = new HeatHazePass(camera));
   // Bloom: only very bright things glow (fire, muzzle flash, tracers).
-  composer.addPass(bloomPass = new UnrealBloomPass(new THREE.Vector2(...viewSize()), 0.5, 0.4, 1.4));
+  c.addPass(bloomPass = new UnrealBloomPass(new THREE.Vector2(...viewSize()), 0.5, 0.4, 1.4));
   ripple = createRipple();
-  composer.addPass(ripple.pass);
+  c.addPass(ripple.pass);
   speedBlur = createSpeedBlur();
-  composer.addPass(speedBlur.pass);
-  composer.addPass(new OutputPass());
-} else if (!renderer.getContextAttributes()?.antialias) {
-  // No smoothing from the graphics card (Low): a cheap smoothing pass over the finished picture (FXAA)
-  // instead, so edges and hair don't show stair-steps.
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new OutputPass());
-  composer.addPass(new FXAAPass());
+  c.addPass(speedBlur.pass);
+  c.addPass(new OutputPass());
 }
+// No smoothing from the graphics card (Performance on a phone): a cheap smoothing pass over the finished picture
+// (FXAA) instead, so edges and hair don't show stair-steps.
+function buildFxaa() {
+  const c = new EffectComposer(renderer);
+  c.addPass(new RenderPass(scene, camera));
+  c.addPass(new OutputPass());
+  c.addPass(new FXAAPass());
+  return c;
+}
+function pickComposer() {
+  if (LIVE.post && !postFx) buildPost();
+  composer = LIVE.post ? postFx : !renderer.getContextAttributes()?.antialias ? (fxaaFx ??= buildFxaa()) : null;
+  // Live blur behind the HUD (CSS backdrop-filter) is redrawn over the whole view each frame: on phones and
+  // without the screen effects it is a plain darkening instead (styles.css, body.litefx).
+  document.body.classList.toggle('litefx', matchMedia('(pointer: coarse)').matches || !LIVE.post);
+}
+pickComposer();
 
 // The PerformanceManager (perf/PerformanceManager.js): frame times are measured while playing, and when
 // they're slow the resolution, then the quality level, come down a step at a time (and back up when there's
 // time to spare), on every profile. Quality levels, lowest first; the profile starts on its top one:
 //  0: 512 shadow map; 1: 1024 (or the profile's, if smaller); 2: the profile's own, High: bloom;
 //  3 (High only): ambient occlusion too.
-const SHADOW = HIGH && !isTouch ? 4096 : FULL && !isTouch ? 2048 : 1024; // (a phone: 1024 over its smaller shadow area, world/field.js cover, is as sharp as 2048 over the room, at a quarter of the memory)
-const QUALITY = [
+// (the top level's shadow map is the profile's: gfx/profiles.js; a phone: 1024 over its smaller shadow area,
+// world/field.js cover, is as sharp as 2048 over the room, at a quarter of the memory)
+const qualityTable = () => [
   { shadow: 512 },
-  { shadow: Math.min(1024, SHADOW) },
-  { shadow: SHADOW, bloom: true },
-  { shadow: SHADOW, bloom: true, ao: true },
+  { shadow: Math.min(1024, LIVE.shadow) },
+  { shadow: LIVE.shadow, bloom: true },
+  { shadow: LIVE.shadow, bloom: true, ao: true },
 ];
+let QUALITY = qualityTable();
 // The baked shade (fx/bakedAO.js) at half with the screen-space occlusion on (it'd double it), full without.
 function bakedK() { BAKED.k.value = aoPass && aoPass.aoOn && aoPass.quality !== 'off' ? 0.5 : 1; }
 function applyQuality(level) {
@@ -381,20 +398,20 @@ function applyQuality(level) {
   bakedK();
   if (bloomPass) bloomPass.enabled = !!q.bloom;
   if (godRays) godRays.enabled = !!q.bloom;
+  if (haze) haze.enabled = !!q.bloom; // (Balanced and Performance: no screen effects at all)
 }
 const perf = new PerformanceManager({
   renderer,
   setDpr(d) {
     renderer.setPixelRatio(d);
     renderer.setSize(...viewSize(), false);
-    composer?.setPixelRatio(d);
-    composer?.setSize(...viewSize());
+    for (const c of [postFx, fxaaFx]) { c?.setPixelRatio(d); c?.setSize(...viewSize()); }
   },
   applyQuality,
   dpr: renderer.getPixelRatio(), dprMax: DPR_MAX, dprFloor: VLOW ? 0.75 : 1, dprMin: Math.min(VLOW ? 0.6 : 0.75, renderer.getPixelRatio()),
-  // High starts with ambient occlusion, a phone too (at half size, from the scene's own depth, it's cheap: fx/ao.js);
-  // it's the first thing dropped when frames slow.
-  level: HIGH ? 3 : 2, maxLevel: HIGH ? 3 : 2,
+  // Ultra starts with ambient occlusion (at half size, from the scene's own depth, it's cheap: fx/ao.js); it's
+  // the first thing dropped when frames slow. Balanced tops out at its own shadows, Performance at 1024 ones.
+  level: LIVE.levels, maxLevel: LIVE.levels,
 });
 applyQuality(perf.level);
 // Settings > Resolution: 'auto' leaves the resolution to the PerformanceManager (above); a fixed one ('native':
@@ -428,6 +445,102 @@ function applyResolution() {
   }
 }
 if (settings.resolution !== 'auto') applyResolution();
+
+// ---- Graphics profiles during play (gfx/profiles.js; docs/GRAPHICS-PROFILES.md) ----
+// applyProfile(name): the profile's resolution, shadows (map size, the area round the player, what casts them),
+// screen effects, detail distances, particles and other characters' animation rates, applied now, mid-match,
+// with nothing reloaded. Only the models and textures (settings.graphics, the tier) wait for the next launch.
+// What the PerformanceManager does on top of it: the resolution and quality steps as before; when the frames
+// are held up by the processor rather than the graphics chip (GPU time measured where the browser allows it:
+// gfx/gpuTimer.js), the processor's work first (cpuLevel: other characters animated less often from nearer,
+// fewer particles, trees handed over to their pictures sooner); and with Auto, when even its lowest step is too
+// slow for 30 s, the next lighter profile (and back up after 2 minutes to spare, once a match, never mid-fight).
+const BOT_BASE = { mid: DETAIL.mid, far: DETAIL.far };
+const CPU_STEPS = [{ bots: 1, particles: 1, lod: 1 }, { bots: 0.75, particles: 0.8, lod: 0.85 }, { bots: 0.55, particles: 0.6, lod: 0.7 }];
+let profileNow = effectiveProfile(settings);
+function applyCpu() {
+  const c = CPU_STEPS[perf.cpuLevel] ?? CPU_STEPS[0];
+  const b = VLOW ? BOT_BASE : LIVE.bots;
+  DETAIL.mid = Math.round(b.mid * c.bots); DETAIL.far = Math.round(b.far * c.bots);
+  Particles.density = LIVE.particles * c.particles;
+  lodNow = LIVE.lod * c.lod;
+}
+let lodNow = 1;
+// Shadow casters: 'all', or 'actors' (only characters and what they hold cast; the scenery's own shadows go).
+// castShadow is the object's own switch: no shader changes, nothing compiled again.
+const isActor = (o) => { for (let p = o; p; p = p.parent) if (p.userData.actor) return true; return false; };
+function applyCasters() {
+  const all = LIVE.casters === 'all';
+  scene.traverse((o) => {
+    if (!o.isMesh && !o.isInstancedMesh) return;
+    if (o.userData.cs0 === undefined) { if (!o.castShadow) return; o.userData.cs0 = true; }
+    o.castShadow = all || isActor(o);
+  });
+}
+function applyProfile(name, why = 'chosen') {
+  profileNow = name;
+  LIVE = profileSettings(name, { touch: isTouch });
+  if (VLOW) LIVE.post = false;
+  pickComposer();
+  const d = renderer.getPixelRatio();
+  for (const c of [postFx, fxaaFx]) { c?.setPixelRatio(d); c?.setSize(...viewSize()); }
+  QUALITY = qualityTable();
+  const r = dprFor(LIVE);
+  Object.assign(AUTO_RES, { dpr: r.start, dprMax: r.max, dprFloor: VLOW ? 0.75 : Math.min(1, r.start), dprMin: Math.min(VLOW ? 0.6 : 0.75, r.start) });
+  perf.maxLevel = LIVE.levels;
+  applyResolution();
+  perf.setLevel(LIVE.levels, `${name} (${why})`);
+  field.around?.(LIVE.around);
+  applyCpu();
+  applyCasters();
+  dispatchEvent(new CustomEvent('battle:gfxstate'));
+}
+perf.applyCpu = applyCpu;
+perf.qualityFixed = settings.gfxAdapt === false;
+// Fights: no profile steps up in the 10 s after you fired or were hurt (a hitch then would cost you).
+let lastFight = -1e9;
+const fightNow = () => { lastFight = performance.now(); };
+let autoUpDone = false; // (stepped up once this match)
+perf.onFloor = () => {
+  if (settings.profile !== 'auto' || settings.gfxAdapt === false || mode !== 'play') return;
+  const was = profileNow, to = stepDown(settings, { lite: false });
+  if (!to || to === was) return;
+  saveSettings();
+  applyProfile(to, 'too slow');
+  toast(`Graphics: ${PROFILE_NAMES[to]}, to keep it smooth (Auto).`);
+};
+perf.onCeiling = () => {
+  if (settings.profile !== 'auto' || settings.gfxAdapt === false || mode !== 'play' || autoUpDone) return;
+  if (performance.now() - lastFight < 10000) return;
+  const to = stepUp(settings);
+  if (!to) return;
+  autoUpDone = true;
+  saveSettings();
+  applyProfile(to, 'time to spare');
+};
+// Settings › Graphics (ui/settingsMenu.js): a new profile, or Adjust automatically on or off.
+addEventListener('battle:profile', () => {
+  perf.qualityFixed = settings.gfxAdapt === false;
+  if (settings.profile === 'auto' && !settings.autoPick) settings.autoPick = settings.gfxRec?.profile ?? 'balanced';
+  saveSettings();
+  const to = effectiveProfile(settings);
+  if (to !== profileNow) applyProfile(to);
+  else dispatchEvent(new CustomEvent('battle:gfxstate'));
+});
+// What Settings › Graphics shows: the profile in use, Auto's pick, the frame rate, and whether the models and
+// textures wait for the next launch.
+const gpuTimer = new GpuTimer(renderer);
+function gfxState() {
+  const avg = perf.average();
+  const tierNext = tierFor(effectiveProfile(settings), settings.gfxLite);
+  return {
+    active: PROFILE_NAMES[profileNow], recommended: settings.gfxRec?.profile ?? null,
+    fps: avg ? Math.round(1000 / avg) : null, low1: perf.n > 60 ? Math.round(1000 / perf.percentile(0.99)) : null,
+    cpu: perf.cpuMs, gpu: gpuTimer.ok ? perf.gpuMs : null, bound: perf.bound(),
+    nextLaunch: tierNext !== settings.graphics, lite: VLOW,
+  };
+}
+applyCpu();
 renderer.info.autoReset = false;
 // The device test (?bench, perf/bench.js): the readout is on for it too.
 const BENCH_ON = new URLSearchParams(location.search).has('bench');
@@ -1592,7 +1705,7 @@ function loadWorld() {
     // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge. On a
     // phone only round the player (36 m across): the shadow pass is the frame's other half, and over the whole room
     // it draws the whole map again every frame.
-    field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, ROOM_MID), ROOM_HZ * 1.5, isTouch ? 18 : 0);
+    field.cover(new THREE.Vector3(0, ROOM_TOP * 0.3, ROOM_MID), ROOM_HZ * 1.5, LIVE.around); // (round the player: the graphics profile's, gfx/profiles.js)
     // What each of the furniture's collision faces is made of (solids.furn: 1 a sofa's fabric and foam, 2 the TV
     // unit's wood, 3 the TV's plastic): the piece drawn round it, the smallest one if more than one is (a
     // grenade breaks each its own way: world/blastHole.js).
@@ -1957,9 +2070,8 @@ function loadGame() {
   for (const b of BODIES) bodyFor(b);
   if (BENCH_ON) benchOffer();
   localStorage.removeItem(LOAD_KEY); // loaded fine
-  if (fellBack) toast(`Graphics set to ${{ medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[fellBack]}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
-  else if (toVeryLow) toast('Graphics set to Very Low, made for this phone: smooth and light on memory. Higher settings are in Settings.');
-  else if (toMedium) toast('Graphics set to Balanced, made for phones: full textures and shadows, smooth 60 fps. High and Performance are in Settings.');
+  if (fellBack) toast(`Graphics set to ${fellBack}: ${fellWhy} (not enough memory?). You can switch back in Settings.`);
+  else if (gfxFirst) toast(`Graphics: Auto chose ${PROFILE_NAMES[effectiveProfile(settings)]} for this device, and adjusts itself as you play. The others are in Settings.`);
   // (Deploy pressed: into play, the map first if it's still loading, under the loading card)
   deployed?.then(() => { if (mode !== 'play') { if (worldProgress < 1 && !document.getElementById('deployWipe')) deployIn('SOLO'); else setMode('play'); } });
 }).catch((err) => {
@@ -1986,7 +2098,7 @@ function setMode(m) {
   queueMicrotask(markPlaying);
   if (!hero) return;
   if (m === 'play' && worldProgress < 1) { loadWorld().then(() => { if (mode !== 'play') setMode('play'); }); return; } // (the map first)
-  if (m === 'play' && mode !== 'play') { matchSecs = 0; soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
+  if (m === 'play' && mode !== 'play') { matchSecs = 0; autoUpDone = false; soloKills = 0; stars0 = settings.stars | 0; keyLabels(); if (!isTouch && !settings.cardSeen) { settings.cardSeen = true; saveSettings(); setTimeout(() => controlsCard(true, 10), 1800); } }
   if (m !== 'play') { showScores(false); controlsCard(false); clearMark(); }
   mode = m;
   hero.pose(m === 'play' ? null : showcase ? 'show' : null);
@@ -3411,6 +3523,7 @@ function acidScreen() {
 }
 function hurt(amount, { why = 'grenade', from = null, pierce = false, head = false, server = false } = {}) {
   if (!ctl || ctl.dead) return;
+  fightNow();
   // Online, only the server changes your health: a fall or a grenade in your hand is told to it, and its
   // answer comes back here (server: true).
   if (online && !server) { if (why === 'fall' || why === 'hand' || why === 'ice' || why === 'fire' || why === 'trap') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
@@ -3564,6 +3677,7 @@ function bakeWorld() {
 }
 function startNav() {
   loadMarks.world = performance.now() / 1000;
+  if (LIVE.casters !== 'all') applyCasters(); // (the Performance profile: only characters cast shadows)
   bakeWorld();
   checkMap();
   syncForest(); // (online: trees felled before the map was in)
@@ -5651,6 +5765,7 @@ function aimSpread(inp, moving) {
   return spread;
 }
 function fire(inp) {
+  fightNow();
   const G = gunNow();
   hero.muzzle.getWorldPosition(muzzlePos);
   const moving = Math.hypot(inp.moveX, inp.moveY) > 0.15;
@@ -6243,7 +6358,7 @@ function finishBench() {
   const phases = Object.entries(bench.parts).filter(([, a]) => a.length).map(([k, a]) => ({ name: names[k], ...frameStats(a) }));
   const report = benchReport({
     device: deviceInfo(renderer),
-    profile: { high: 'High', medium: 'Balanced', low: 'Performance', verylow: 'Very Low' }[settings.graphics] ?? settings.graphics,
+    profile: PROFILE_NAMES[effectiveProfile(settings)] + (settings.profile === 'auto' ? ' (Auto)' : '') + (settings.gfxLite ? ', least memory' : ''),
     bots: BENCH.bots,
     load: loadMarks,
     stats: frameStats(bench.ms),
@@ -6315,7 +6430,7 @@ function frame() {
   const grey = homeGrey();
   if (grey !== document.body.classList.contains('home-grey')) document.body.classList.toggle('home-grey', grey);
   if (replay.playing) { replay.update(dt); occlusion?.update(camera, renderer); if (composer) composer.render(); else renderer.render(scene, camera); } // (the highlight: the game stopped, its soldiers posed from what was kept)
-  else if (!window.__pause && !paused) tick(dt, !menuCovers()); // debugging: __pause freezes the game, __game.step() advances it
+  else if (!window.__pause && !paused) { const t0 = performance.now(); tick(dt, !menuCovers()); perf.work(performance.now() - t0, gpuTimer.poll()); } // debugging: __pause freezes the game, __game.step() advances it
   perf.sample(raw * 1000, !paused && !window.__pause && mode === 'play');
   tel.frame(raw * 1000, !paused && mode === 'play');
   if (mode === 'play' && !paused) matchSecs += raw;
@@ -6691,9 +6806,12 @@ function tick(dt, render = true) {
   ambient.update(dt, camera, renderer);
   roomLookFx?.update(dt);
   if (haze) { haze.tick(dt); const hot = hero && gunFx.heat > BARREL_HEAT.from && mode === 'play' && !ctl?.dead ? (gunFx.heat - BARREL_HEAT.from) / (1 - BARREL_HEAT.from) : 0; const sl = !hot && gunFx.toast.shimmer; haze.barrel(hot && hero.muzzle ? hero.muzzle.getWorldPosition(_hazeAt) : sl ? _hazeAt.copy(sl) : null, hot || (sl ? 0.5 : 0)); } // (or a hot slice of toast flying near: weapons/toastFx.js shimmer)
-  sunTick(scene, camera, aoPass); // (the sun's direction for the haze, the smoke and the rays; the smoke's soft edges: fx/sunLit.js)
+  sunTick(scene, camera, composer === postFx ? aoPass : null); // (the sun's direction for the haze, the smoke and the rays; the smoke's soft edges: fx/sunLit.js)
+  if (scenery?.culler) scenery.culler.lodK = lodNow; // (the graphics profile's detail distance)
+  gpuTimer.begin();
   if (composer) composer.render();
   else renderer.render(scene, camera);
+  gpuTimer.end();
 }
 frame();
 
@@ -6702,7 +6820,7 @@ const onResize = () => {
   camera.aspect = w / h;
   fitFov();
   renderer.setSize(w, h, false);
-  composer?.setSize(w, h);
+  postFx?.setSize(w, h); fxaaFx?.setSize(w, h);
   if (settings.resolution !== 'auto') applyResolution(); // (the same picture height on the turned or resized screen)
 };
 addEventListener('resize', onResize);
@@ -6711,6 +6829,7 @@ let viewWas = viewSize().join();
 new ResizeObserver(() => { const v = viewSize().join(); if (v !== viewWas) { viewWas = v; onResize(); } }).observe(canvas);
 
 createSettingsMenu({
+  gfxState,
   resolution: { options: resolutionOptions, apply: applyResolution },
   onPeekMode: () => { peek = 0; },
   onBots: (n) => setEnemyCount(n),

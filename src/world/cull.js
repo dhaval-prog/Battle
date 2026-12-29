@@ -92,6 +92,7 @@ function used(a, n) {
 export class Culler {
   // heightAt(x, z): the top of what's solid there (m); bounds: [x0, z0, x1, z1]; res: heightmap cells across.
   constructor(renderer, { heightAt, bounds, res = 160 }) {
+    this.lodK = 1; // models hand over to their pictures this much sooner (<1) by the graphics profile
     this.renderer = renderer; this.sets = []; this.n = 0; this.flags = null; this.pending = false; this.frame = 0;
     this.stats = { objects: 0, drawn: 0, offView: 0, behind: 0, impostors: 0, tris: 0, trisDrawn: 0, trisBehind: 0, trisOffView: 0, ms: 0 };
     const [x0, z0, x1, z1] = bounds, nx = res, nz = Math.max(2, Math.round(res * (z1 - z0) / (x1 - x0)));
@@ -230,7 +231,7 @@ export class Culler {
         }
         st.drawn++;
         const c = s.centers, d = Math.hypot(c[i * 4] - cam.x, c[i * 4 + 1] - cam.y, c[i * 4 + 2] - cam.z);
-        const t = s.imps.length ? THREE.MathUtils.clamp((d - s.near) / Math.max(1e-3, s.far - s.near), 0, 1) : 0;
+        const t = s.imps.length ? THREE.MathUtils.clamp((d / this.lodK - s.near) / Math.max(1e-3, s.far - s.near), 0, 1) : 0; // (lodK: the graphics profile's, main.js)
         if (t < 1) { this._copy(s, i, nm, t); nm++; st.trisDrawn += s.tris; }
         if (t > 0) {
           const w = s.pick(i), m = s.imps[w], k = ni[w]++;
