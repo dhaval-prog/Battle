@@ -284,6 +284,13 @@ renderer.compileAsync = function (scene, cam, target = null) {
     if (this.extensions.get('KHR_parallel_shader_compile') !== null) check(); else setTimeout(check, 10);
   });
 };
+// Where the scene is really drawn: into the composer's picture when there is one (the screen effects, or the
+// smoothing pass phones use), else the screen. A shader is made for one or the other (the colours and the tone
+// mapping are done in it only when drawing straight to the screen), so the warm-ups compile for this one: compiled
+// for the screen while the game draws into the composer, every shader was made twice, ~250 more right after the
+// map loaded, which a phone (iPhone 11, iPad) can't take: Safari dropped the page and it came back on the home screen.
+const drawTarget = () => (composer ? composer.readBuffer : null);
+const onTarget = (fn) => { const was = renderer.getRenderTarget(); renderer.setRenderTarget(drawTarget()); try { return fn(); } finally { renderer.setRenderTarget(was); } };
 // The view's size: its own box on the page (styles.css #game), not the window's, which an iPad can report short.
 const viewSize = () => [canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight];
 // The profile's settings during play (gfx/profiles.js profileSettings: resolution, shadows, screen effects,
@@ -1218,7 +1225,7 @@ function makeFades(model, boxes) {
   }
   // (compiled now, not on the first fade: a stall mid-game otherwise)
   for (const f of fades) f.meshes.forEach((o, i) => { o.material = f.faded[i]; });
-  try { renderer.compile(scene, camera); } catch (e) { console.warn('fade compile', e); }
+  try { onTarget(() => renderer.compile(scene, camera)); } catch (e) { console.warn('fade compile', e); }
   for (const f of fades) f.meshes.forEach((o, i) => { o.material = f.plain[i]; });
 }
 function fadeMaterial(src, u) {
@@ -2070,7 +2077,7 @@ function loadGame() {
   // clods and particles, and the shockwave ripple pass. (compileAsync: where the browser compiles shaders on its
   // own threads, KHR_parallel_shader_compile, the page isn't frozen while they're made.)
   effects.warmup(true);
-  const compiled = renderer.compileAsync(scene, camera).catch(() => {});
+  const compiled = onTarget(() => renderer.compileAsync(scene, camera)).catch(() => {});
   effects.warmup(false);
   await compiled;
   // (the ripple's own shader: drawn once into a pixel, not the whole game drawn through every pass for it)
@@ -3699,6 +3706,7 @@ function startNav() {
   loadMarks.world = performance.now() / 1000;
   if (LIVE.casters !== 'all') applyCasters(); // (the Performance profile: only characters cast shadows)
   bakeWorld();
+  warmSoon(); // (the baked shade changes the scenery's shaders: made again now, while loading, not on the first frames of play)
   checkMap();
   syncForest(); // (online: trees felled before the map was in)
   if (solids.box.isEmpty()) { loadMarks.nav = loadMarks.world; return; } // (an empty field: nothing to walk round)
@@ -3758,16 +3766,20 @@ const holdsLight = (o) => { let l = false; o.traverse((c) => { if (c.isLight) l 
 function drawOnly(parts) {
   const hidden = [];
   for (const c of scene.children) if (!parts.includes(c) && c.visible && !holdsLight(c)) { c.visible = false; hidden.push(c); }
-  const sc = renderer.getScissorTest();
+  // (into the composer's picture, if that's where the game draws: a render target keeps its own scissor)
+  const sc = renderer.getScissorTest(), rt = drawTarget(), was = renderer.getRenderTarget();
+  const rtSc = rt && [rt.scissorTest, rt.scissor.clone()];
+  if (rt) { rt.scissorTest = true; rt.scissor.set(0, 0, 1, 1); }
+  renderer.setRenderTarget(rt);
   renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1);
-  try { renderer.render(scene, camera); } finally { renderer.setScissorTest(sc); const sz = renderer.getSize(_warmSize); renderer.setScissor(0, 0, sz.x, sz.y); for (const c of hidden) c.visible = true; }
+  try { renderer.render(scene, camera); } finally { if (rt) { rt.scissorTest = rtSc[0]; rt.scissor.copy(rtSc[1]); } renderer.setRenderTarget(was); renderer.setScissorTest(sc); const sz = renderer.getSize(_warmSize); renderer.setScissor(0, 0, sz.x, sz.y); for (const c of hidden) c.visible = true; }
 }
 async function warmUp() {
   if (!hero || warming) return warmSoon();
   warming = true;
   try {
     let back = showAll(), compiled;
-    try { compiled = renderer.compileAsync(scene, camera); } finally { back(); }
+    try { compiled = onTarget(() => renderer.compileAsync(scene, camera)); } finally { back(); }
     await compiled;
     for (const part of scene.children.slice()) {
       if (holdsLight(part)) continue;
@@ -4583,7 +4595,7 @@ function emptyHanded() {
   squadState.clear(); for (const e of enemies) e.tac = null; // (a new match: the squads plan afresh)
   gearDrops?.reset();
   lootBoxes?.clear();
-  lootBoxes?.place(boxSpots(), (x, z, y) => solids.groundAt(x, z, y)).then(() => lootBoxes?.warm(renderer, camera));
+  lootBoxes?.place(boxSpots(), (x, z, y) => solids.groundAt(x, z, y)).then(() => onTarget(() => lootBoxes?.warm(renderer, camera))); // (for where the game draws: onTarget)
   if (sofaIn && gearDrops && !online) { const ids = ['tommy', 'shotgun', 'grenades', 'bandages', 'scope8', 'smg']; gearDrops.scatter(sofaIn.denSpots.map(([x, z, y]) => [ids[Math.floor(Math.random() * ids.length)], x, z, y])); } // (the hideout in the sofa's gutter: what its owner kept)
 }
 const skyDropOn = () => !online && settings.skyDrop !== false;
