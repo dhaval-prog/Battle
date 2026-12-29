@@ -18,7 +18,7 @@
 //    a jump, a climb or a fall can (climbs aside); a move that does is put back ('fix'). Without a map the
 //    shooter's own game says how far the shot went (`wall`). See docs/OVERHAUL.md sections 11 and 12.
 import { findHole, BLAST } from '../../src/world/blastHole.js';
-import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, TOAST, TOAST_FLY, toastFire, toastSlap, toastAt, cleanToast, toastDamage, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
+import { MAX_PLAYERS, BODIES, MODES, MIN_START, DROP_MS, MAX_HP, HEAD_MULT, HEAL, GUN, TOAST, TOAST_FLY, toastFire, toastSlap, toastAt, cleanToast, cleanLean, toastDamage, POSTURE, MOVE, SPAWNS, RESPAWN_MS, MAX_REWIND_MS, INTERP_MS, bodyHit, isVec, cleanLook } from '../../src/net/protocol.js';
 import { blastDamage, blastCover } from '../../src/player/vitals.js';
 import { MELEE, isBehind, meleeDamage } from '../../src/player/melee.js';
 import { FOREST_RULES, shotDamage } from '../../src/world/forestRules.js';
@@ -220,6 +220,7 @@ export class Room {
     // The scope on the gun in their hands (a loot box's 2x, 4x or 8x; 0 none): shown on it to the others.
     p.o = m.o === 2 || m.o === 4 || m.o === 8 ? m.o : 0;
     p.ts = p.g === 'toaster' ? cleanToast(m.ts) : null; // (the Toastanator working: others see it)
+    p.pk = cleanLean(m.pk); // (leaning round a corner: others see it)
     if (Number.isFinite(m.rtt)) p.rtt = Math.max(0, Math.min(1000, m.rtt));
     p.history.push({ t: now, pos: p.pos.slice(), k: p.k });
     while (p.history.length && p.history[0].t < now - HISTORY_MS) p.history.shift();
@@ -559,7 +560,7 @@ export class Room {
   // Everyone's state, for the snapshot sent to all.
   snapshot() {
     const pl = [];
-    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0, 0, p.ts ?? null]);
+    for (const p of this.players.values()) pl.push([p.id, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.f), r2(p.pi), p.c, p.u, p.k, p.a, p.g, Math.round(p.hp), p.alive ? 1 : 0, p.hm ?? null, p.ar ?? null, p.sky, p.o ?? 0, 0, p.ts ?? null, p.pk ?? 0]);
     return { t: 'snap', ts: this.now(), pl };
   }
 }

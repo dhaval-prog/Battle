@@ -11,6 +11,7 @@
 //        sky 1 in the plane (hidden), 2 falling from it, 0 / none on your feet,
 //        ts the Toastanator in your hands, for others to see it work: [heat, jammed, reload, tactical, slap, inspect]
 //        (reload, slap, inspect: how far through, 0..1, or -1 not doing it; packToast / cleanToast)
+//        pk your lean round a corner (Q / E, the Peek buttons), -1 left .. 1 right (cleanLean)
 //   { t: 'shot', from: [x, y, z], dir: [x, y, z], gun, wall, hit: id | null, head, tree?, vt? }   you fired: where from,
 //        which way, how far the shot went before the wall / ground it stopped at, and who you hit (if anyone);
 //        tree: the forest piece it went into instead (world/forestBreak.js items, server/map/forest.json);
@@ -33,7 +34,7 @@
 //   to its start), left (ms to its end), start, end (server clock) } or null (not started); its players are [id, name, body, kills]
 //   { t: 'go', match }                             the owner pressed Ready: the match is on, everyone drops in by plane
 //   { t: 'over', why: 'time' | 'alone', board: [[id, name, kills], ...] }   the match ended (most kills first)
-//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive, helmet, armour, sky, scope, 0 (was the Arc Shield, removed), toaster ts | null], ...] }   SNAP_HZ times a second
+//   { t: 'snap', ts, pl: [[id, x, y, z, f, pi, c, u, k, a, g, hp, alive, helmet, armour, sky, scope, 0 (was the Arc Shield, removed), toaster ts | null, lean pk], ...] }   SNAP_HZ times a second
 //   { t: 'shot', id, from, dir, end, gun }         someone else fired (for the flash, the tracer, the sound)
 //   { t: 'hit', target, by, dmg, hp, head, from }  a hit the server accepted (hp: the target's health now)
 //   { t: 'kill', target, by, head }
@@ -53,6 +54,8 @@ export const MAX_PLAYERS = 20;
 // The bodies a player can play as (the character screen); each player's goes with their join, so the others see it.
 export const BODIES = ['cyborg', 'explorer', 'islander', 'papa', 'vera', 'clerk', 'chacha', 'chachi', 'lady', 'hiker']; // (the playable characters: ui/characters.js)
 // Each player's look (player/look.js packLook): kept to letters, digits and dots, and short.
+// A lean as others are told it: -1 (left) to 1 (right), to tenths; anything else none.
+export const cleanLean = (v) => (Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(1, v)) * 10) / 10 : 0);
 export const cleanLook = (s) => String(s ?? '').replace(/[^a-z0-9.]/gi, '').slice(0, 160);
 // Match types (the lobby's Match Type; the room takes its first player's). Only 'time' is playable yet: a match
 // of `ms`, started by the room's owner (who made it) pressing Ready with at least MIN_START players in; whoever

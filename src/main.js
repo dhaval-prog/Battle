@@ -61,7 +61,7 @@ import { createIndoor } from './world/interior/indoor.js';
 import { KIT_LAYOUTS } from './world/kit/layouts.js';
 import { addProbeFields, setProbeField, probeLit, tickProbes, sampleProbe } from './world/kit/probes.js';
 import { Character } from './player/character.js';
-import { PlayerController, deathClip, LEDGE } from './player/controller.js';
+import { PlayerController, deathClip, LEDGE, MOUNT } from './player/controller.js';
 import { Enemy } from './ai/enemy.js';
 import { detail, DETAIL, LIGHT } from './player/soldierlod.js';
 import { flashLights } from './fx/flashlights.js';
@@ -87,7 +87,7 @@ import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { settings, saveSettings, SCOPE_MATCH, weakPhone } from './settings.js';
 import { Particles } from './fx/particles.js';
 import { GpuTimer } from './gfx/gpuTimer.js';
-import { migrate, stepDown, stepUp, tierFor, effectiveProfile, profileSettings, scoreDevice, deviceInfo as gfxDeviceInfo, PROFILE_NAMES } from './gfx/profiles.js';
+import { migrate, migrateTouch, stepDown, stepUp, tierFor, effectiveProfile, profileSettings, scoreDevice, deviceInfo as gfxDeviceInfo, PROFILE_NAMES } from './gfx/profiles.js';
 import { createSettingsMenu } from './ui/settingsMenu.js';
 import { applyLayout } from './ui/layout.js';
 import { createHud } from './ui/hud.js';
@@ -149,6 +149,7 @@ const deviceRec = () => {
   return r;
 };
 let gfxFirst = migrate(settings, deviceRec) && settings.profile === 'auto';
+if (migrateTouch(settings, { touch: isTouch, recommend: deviceRec })) gfxFirst = true;
 // If the last load never finished (a phone tab that ran out of memory is silently reloaded), start a step
 // lower this time (Ultra -> Balanced -> Performance -> Performance with the least memory) and say so.
 // The same if the page was in a match, on screen, and was never left (a phone that runs out of memory mid-match
@@ -1857,6 +1858,23 @@ function loadGame() {
     if (h > 0.3) play('land', { volume: Math.min(1, 0.4 + h * 0.22), rate: rand(0.94, 1.04) * (h > 2.5 ? 0.92 : 1), wet: 0.05, echo: 0.03 });
     if (h > FALL_CAM.shakeFrom) { camShake(Math.min(FALL_CAM.shakeMax, (h - FALL_CAM.shakeFrom) * FALL_CAM.shake)); buzz(Math.min(60, 15 + h * 4)); } // (a big drop: the view jolts; Camera shake)
   };
+  // The player-move batch (controller.js): sounds and feel for each.
+  ctl.climbDownOK = true; // (walking off an edge lowers you onto your hands: CLIMB_DOWN; the CPU soldiers don't)
+  ctl.analogStick = isTouch; // (the tactical sprint: the stick pushed to its edge twice)
+  ctl.onWallJump = (at) => { // (kicked off a wall: the boot on it, a puff of its dust)
+    if (at) kickDust(effects.smoke, at, surfaceAt(hero.root.position), { n: 3, power: 0.4, up: 0.2 });
+    play('land', { volume: 0.5, rate: rand(1.15, 1.25), wet: 0.05, echo: 0.03 }); play('swish', { volume: 0.3, rate: rand(0.9, 1.05), wet: 0, echo: 0 }); buzz(18);
+  };
+  ctl.onDive = (what, at, speed) => { // (out in a dive, and the hands and front down: the thump and dust)
+    if (what === 'start') { play('whoosh', { volume: 0.35, rate: rand(1.1, 1.2), wet: 0, echo: 0 }); return; }
+    if (what !== 'hands') return;
+    kickDust(effects.smoke, at, surfaceAt(at), { n: 5, power: 0.6, up: 0.15 });
+    play('rollThud', { volume: 0.7, rate: rand(0.9, 1), wet: 0.05, echo: 0.03 }); play('gear', { volume: 0.35, rate: rand(0.95, 1.05), wet: 0, echo: 0 });
+    camShake(0.25); buzz(30);
+  };
+  ctl.onRollCue = () => play('swish', { volume: 0.25, rate: rand(1.2, 1.3), wet: 0, echo: 0 }); // (timed: a roll, not a hard landing)
+  ctl.onMount = () => { play('gear', { volume: 0.25, rate: rand(1.2, 1.3), wet: 0, echo: 0 }); buzz(8); }; // (the gun set down on the ledge)
+  ctl.onTacSprint = (on) => { if (on) { play('whoosh', { volume: 0.22, rate: rand(1.3, 1.4), wet: 0, echo: 0 }); sprintKick = 1; } };
   // Down a wall face (the controller's WALL_SLIDE): the hands slapping onto it, then the scrape (wallFx, each frame).
   ctl.onWallSlide = (what, at, speed) => {
     if (what !== 'start') { wallFx.on = false; return; }
@@ -2372,7 +2390,8 @@ function keyAction(act) {
   if (act === 'roll') ctl.input.dodge = 'roll'; // roll the way you're moving
   if (act === 'dash') ctl.input.dash = true; // a burst the way you're moving
   // Sprint tapped twice quickly: the dash.
-  if (act === 'sprint') { const now = performance.now() / 1000; if (now - (tapAt.sprint ?? -9) < TAP_ROLL) { ctl.input.dash = true; tapAt.sprint = -9; } else tapAt.sprint = now; }
+  // (going forward: the tactical sprint instead, controller TAC_SPRINT; U still dashes)
+  if (act === 'sprint') { const now = performance.now() / 1000; if (now - (tapAt.sprint ?? -9) < TAP_ROLL) { if (ctl.input.moveY > 0.5 && Math.abs(ctl.input.moveX) < 0.6) ctl.input.tacSprint = true; else ctl.input.dash = true; tapAt.sprint = -9; } else tapAt.sprint = now; }
   if (act === 'sight') swapSight();
   if (act === 'shoulder') switchShoulder();
   if (act === 'freeLook') setFreeLook(true); // hold to look around
@@ -3542,6 +3561,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
       hud.hitFrom(ang);
       sense.damage(from, lost);
       ctl.threatAt(from); // (shot at: the cover that shields from there, controller COVER_AUTO)
+      if (why === 'bullet' || why === 'melee') ctl.hitStagger(lost, from.x, from.z); // (hit hard on the run: a stumble, HIT_STUMBLE)
     }
   }
   if (!vitals.alive) {
@@ -5194,6 +5214,7 @@ function placeCamera() {
 let kick = 0; // small visual camera jolt per shot
 let fovPunch = 0; // degrees the view widens for a moment after a heavy shot
 let recoilDebt = 0; // part of the recoil climb that recovers after the burst
+let mountK = 0; // the gun rested on something (controller MOUNT), eased
 // How much the recoil is cut through the sight (fully aimed): the aim's climb, its sideways wander, the camera's
 // jolt, the reticle's jump and the gun's own kick; back: how much more of the climb comes back down after.
 const ADS_RECOIL = { climb: 0.7, wander: 0.65, jolt: 0.7, reticle: 0.45, gun: 0.5, back: 0.45 };
@@ -5422,6 +5443,9 @@ function updatePlay(dt) {
   inp.peek = peek;
   if (bench?.running) driveBench(dt, inp);
   if (ctl.sky) updateDrop(dt);
+  // Climbing down off an edge (controller CLIMB_DOWN): the camera swung round behind the body as it turns to the
+  // wall, so the hang isn't hidden behind the top it came from.
+  { const m = ctl.move; if (m?.kind === 'hang' && m.down && m.t < (m.tm?.catch ?? 0.5) + 0.4) { const d = m.down.to - Math.PI - yaw; yaw += Math.atan2(Math.sin(d), Math.cos(d)) * (1 - Math.exp(-7 * dt)); } }
 
   if (stunT > 0) { // (thrown off balance by a blast: no moving, shooting or jumping for a moment)
     stunT -= dt;
@@ -5467,7 +5491,11 @@ function updatePlay(dt) {
   else { breath.left = Math.min(3, breath.left + dt * (breath.tired > 0 ? 0.5 : 0.9)); breath.tired = Math.max(0, breath.tired - dt); }
   if (!inp.sprint) breath.spent = false;
   const breathK = breath.holding ? 0.08 : breath.tired > 0 ? 2.2 : 1;
-  const amp = (ctl.prone ? 0.0006 : ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * scopeS.sway * breathK;
+  // (the gun rested on a ledge: steadier, MOUNT; out of breath after a sprint or a climb: more, controller TIRED)
+  mountK += ((ctl.mounted ? 1 : 0) - mountK) * (1 - Math.exp(-8 * dt));
+  crossEl?.classList.toggle('braced', mountK > 0.5);
+  const tiredK = 1 + Math.max(0, (ctl.exert ?? 0) - 0.25) * 2.2;
+  const amp = (ctl.prone ? 0.0006 : ctl.crouched ? 0.0012 : 0.0025) * (moving ? 2.5 : 1) * ads * scopeS.sway * breathK * (1 - (1 - MOUNT.sway) * mountK) * tiredK;
   const swayYaw = (Math.sin(swayT * 0.9) + 0.3 * Math.sin(swayT * 2.3)) * amp;
   const swayPitch = Math.sin(swayT * 1.3 + 1) * amp * 0.7;
 
@@ -5498,7 +5526,7 @@ function updatePlay(dt) {
     fallCam += (f - fallCam) * (1 - Math.exp(-(f > fallCam ? FALL_CAM.in : FALL_CAM.out) * dt));
     camHeight.big = settings.shake !== false; }
   otsK = SIGHTS[viewSight()].third ? ads : 0;
-  thirdFov += (baseFov() + fppK * FPP_CAM.fov - aim * 15 + otsK * OTS_AIM.fov + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + (sprintCam * SPRINT_CAM.fov + sprintKick * (1 - sprintKick) * 4 * CAM_FEEL.sprintKick.fov + fallCam * FALL_CAM.fov) * motionK() - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
+  thirdFov += (baseFov() + fppK * FPP_CAM.fov - aim * 15 + otsK * OTS_AIM.fov + (ctl.sky?.phase === 'fall' ? ctl.sky.dive * 22 : 0) + (sprintCam * SPRINT_CAM.fov * (1 + 0.6 * (hero.tacSprint ?? 0)) + sprintKick * (1 - sprintKick) * 4 * CAM_FEEL.sprintKick.fov + fallCam * FALL_CAM.fov) * motionK() - thirdFov) * (1 - Math.exp(-10 * dt)); // (wider diving: the speed)
   const p = pitch - kick + swayPitch;
   const proneK = Math.min(1, Math.max(0, (stanceDrop - 0.45) / 0.35)); // 0 crouched or up, 1 lying down
   const CAM = CAMERAS[settings.camera] ?? CAMERAS.pubg;
@@ -5828,7 +5856,7 @@ function fire(inp) {
   // Recoil: the aim climbs (and wanders a little sideways); half of it comes back down afterwards.
   // (Through the sight, less: ADS_RECOIL; and more of it comes back down.)
   const a = ads, first = burstShots === 1 ? FIRST_SHOT : 1; // (the first of a burst kicks harder: FIRST_SHOT)
-  const climb = first * (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb * (1 - ADS_RECOIL.climb * a);
+  const climb = first * (inp.aim ? 0.0045 : 0.0065) * rand(0.8, 1.2) * (ctl.prone ? 0.55 : ctl.crouched ? 0.7 : 1) * G.climb * (1 - ADS_RECOIL.climb * a) * (1 - (1 - MOUNT.recoil) * mountK);
   pitch = THREE.MathUtils.clamp(pitch - climb, -0.6, 0.9);
   recoilDebt += climb * (0.5 + ADS_RECOIL.back * a);
   yaw += rand(-0.0025, 0.0025) * G.climb * (1 - ADS_RECOIL.wander * a);
@@ -6261,6 +6289,7 @@ function updateOnline(dt) {
     sky: ctl.sky ? (ctl.sky.phase === 'plane' ? 1 : 2) : 0,
     o: hero.holstered || hero.rifleGone ? 0 : (hero.rifle.userData.gun === 'smg' && sight !== '4x' ? 0 : hero.rifle.userData.opticMag ?? 0), // (the scope in use: others see it on your gun)
     ts: _onSt.g === 'toaster' ? toastState() : undefined, // (the Toastanator working: others see its dial, hatch, slap)
+    pk: Math.round((hero.peekTarget ?? 0) * 10) / 10, // (leaning round a corner: others see it)
   });
   // (running low into cover, or the knee slide: others see it, cvl_ / cvs_ before the clip: net/remote.js)
   { const sl = (hero.slideTarget ?? 0) > 0.5, lo = (hero.lowRunTarget ?? 0) > 0.3;

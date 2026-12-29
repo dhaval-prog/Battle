@@ -113,3 +113,24 @@ test('Auto steps a profile down only after 30 s slow with nothing left to lower,
   run(16.7, 100); assert.equal(ceilings, 0, 'not after 100 s');
   run(16.7, 60); assert.equal(ceilings, 1, 'after 2 min to spare');
 });
+
+test('phones and tablets the game put on a profile go to Auto once; a choice made in Settings stays', () => {
+  const rec = () => ({ profile: 'performance', lite: false });
+  const a = { profile: 'balanced', gfx5: true };
+  assert.equal(P.migrateTouch(a, { touch: true, recommend: rec }), true);
+  assert.equal(a.profile, 'auto'); assert.equal(P.effectiveProfile(a), 'performance');
+  assert.equal(P.migrateTouch(a, { touch: true, recommend: rec }), false, 'once');
+  const b = { profile: 'balanced', gfxChosen: true };
+  P.migrateTouch(b, { touch: true, recommend: rec }); assert.equal(b.profile, 'balanced');
+  const c = { profile: 'ultra' };
+  P.migrateTouch(c, { touch: false, recommend: rec }); assert.equal(c.profile, 'ultra');
+  const d = { profile: 'performance', gfxLite: true };
+  P.migrateTouch(d, { touch: true, recommend: rec }); assert.equal(d.gfxLite, true, 'least memory kept');
+});
+
+test('an iPad (Safari says Mac) is a tablet and starts on Performance; Auto never steps above the device score', () => {
+  assert.equal(P.scoreDevice({ touch: true, tablet: true, cores: 6, gpu: 'Apple GPU' }).profile, 'performance');
+  const s = { profile: 'auto', autoPick: 'performance', gfxRec: { profile: 'balanced' } };
+  assert.equal(P.stepUp(s), 'balanced');
+  assert.equal(P.stepUp(s), null, 'not up to Ultra');
+});

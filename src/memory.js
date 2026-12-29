@@ -51,6 +51,43 @@ export function reloadOnContextLoss(canvas, say) {
 // is drawn into a smaller canvas once. On a phone's screen the top level of a 2048 texture is hardly ever used,
 // and it is three quarters of the texture's memory.
 const shrunk = new WeakSet();
+// A picture drawn in code (a canvas: the street's decals, sign faces, the town's walls...) bigger than `max`: what
+// goes to the graphics card is a smaller copy, redrawn from it each time it's sent again; and once it has gone
+// CANVAS_IDLE ms without being drawn again, the big canvas itself is let go (the copy on the card stays).
+// (iPhone 11: 155 MB of these on the card, and as much again in the page, before this.)
+export const CANVAS_IDLE = 20000;
+const big = new WeakMap(); // the small copy -> { src, t, timer }
+// (the copy is drawn once the code that drew the big canvas has finished: a microtask after it's marked for sending,
+// before the frame is drawn; and once more just before the big one goes, for anything drawn on it since)
+const redraw = (e, c) => { if (e.src.freed || e.src.width < 2) return; const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.drawImage(e.src, 0, 0, c.width, c.height); };
+function capCanvas(t, img, max) {
+  let e = big.get(img), c = img;
+  if (!e) {
+    if (shrunk.has(img) || img.freed || !(Math.max(img.width, img.height) > max) || t.userData.keepCanvas) return;
+    const k = max / Math.max(img.width, img.height);
+    c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+    c.getContext('2d').imageSmoothingQuality = 'high';
+    e = { src: img, t };
+    big.set(c, e);
+    t.image = c;
+  }
+  if (e.src.freed || e.quiet) return;
+  queueMicrotask(() => redraw(e, c));
+  // (and again 0.5 s and 3 s on: a picture can be drawn on its canvas once something else has loaded)
+  if (!e.early) {
+    e.early = true;
+    for (const ms of [500, 3000]) setTimeout(() => { if (big.get(t.image) !== e || e.src.freed) return; redraw(e, c); e.quiet = true; t.needsUpdate = true; e.quiet = false; }, ms);
+  }
+  clearTimeout(e.timer);
+  e.timer = setTimeout(() => {
+    if (big.get(t.image) !== e || e.src.freed) return;
+    redraw(e, c);
+    e.src.freed = true;
+    t.needsUpdate = true; // (the last copy goes to the card)
+    e.src.width = e.src.height = 1; // (the big canvas's memory is let go)
+  }, CANVAS_IDLE);
+}
 export function capTextures(max) {
   const d = Object.getOwnPropertyDescriptor(THREE.Texture.prototype, 'needsUpdate');
   Object.defineProperty(THREE.Texture.prototype, 'needsUpdate', {
@@ -90,6 +127,7 @@ function cap(t, max) {
     return;
   }
   const img = t.image;
+  if (img && big.has(img)) return capCanvas(t, img, max);
   if (!img || Array.isArray(img) || shrunk.has(img) || !(Math.max(img.width, img.height) > max)) return;
   const bitmap = typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap;
   const html = typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement;
@@ -103,8 +141,8 @@ function cap(t, max) {
     setTimeout(() => { if (t.image === img && !t.flipY) { cap(t, max); if (t.image !== img) t.needsUpdate = true; } }, 0);
     return;
   }
+  if (canvasIn) return capCanvas(t, img, max);
   if (!(html && img.complete) && !(bitmap && !t.flipY)) return;
-  if (canvasIn) return;
   const k = max / Math.max(img.width, img.height), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
   const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
