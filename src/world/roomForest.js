@@ -99,7 +99,7 @@ const [ORANGE, PEACH, LIME, DEEP, TEAL, SKY] = ['orange', 'peach', 'lime', 'deep
 //    1.5, about one in five) orange and peach. Bark is redwood orange, its texture's light and dark kept.
 //  - grade (the trees, rocks and wood): the darkest parts lean teal, the far parts fade into a peach haze
 //    (more so higher up), and leaves catch a sky-blue rim at their edges.
-const wind = { uWindT: { value: 0 }, uFadeNear: { value: FOREST.fadeNear } };
+const wind = { uWindT: { value: 0 }, uFadeNear: { value: FOREST.fadeNear }, uWet: { value: 0 } }; // (uWet: rain on the bark and leaves, darker: world/forestLife.js)
 // The grade (rim: the surface direction in view space for the sky-blue rim on leaves, or none).
 const gradeChunk = (rim) => `{
   float L = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
@@ -122,6 +122,7 @@ function forestMaterial(src, { amp, fade = false, flutter = 0, paint = null, gra
   const maple = paint?.maple;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, wind);
+    sh.fragmentShader = 'uniform float uWet;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.rgb *= 1.0 - 0.3 * uWet;');
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 uniform float uWindT;
@@ -361,7 +362,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
 
   // ---- beech ferns (models/fern.glb) in clumps at the trees' feet: thinner in the open between them (paths to see along) ----
   const grassAt = []; // [x, z, how much it hides]
-  let fernMesh = null, fernBake = null;
+  let fernMesh = null, fernBake = null, fernAt = [], fernMats = null;
   {
     const fern = (await loader.loadAsync('/models/fern.glb')).scene.getObjectByProperty('isMesh', true);
     const n = FOREST.ferns[quality], [f0, f1] = FOREST.fernH, fr = seeded(5150), at = [];
@@ -381,6 +382,7 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
       m.setMatrixAt(i, M.compose(P.set(x * K, floor(x, z) + 0.03, z * K), Q.setFromAxisAngle(UP, fr() * 6.3), S.set(w, h, w)));
       const v = fr(); m.setColorAt(i, tint.setRGB(0.88 + v * 0.18 + patch * 0.04, 0.95 + v * 0.08, 0.82 + v * 0.14)); // (some fresher, some deeper)
     });
+    fernAt = at.map(([x, z, h]) => [x * K, z * K, h]); fernMats = Float32Array.from(m.instanceMatrix.array); // (each fern where it stands: bent by who walks through, world/forestLife.js)
     m.receiveShadow = true; m.name = 'forest_ferns';
     root.add(m);
   }
@@ -578,6 +580,8 @@ export async function buildRoomForest({ scene, solids, loader, K, floorAt, quali
     breakables, breakMats: { bark: barkMat, cut: cutMat }, leafMap: leafTexture(), // (world/forestBreak.js)
     boxes: covers, // (loot and the soldiers' homes keep clear of these: main.js furniture)
     surfaceAt, inGrass, presence, kindOf,
+    ferns: fernMesh ? { mesh: fernMesh, at: fernAt, mats: fernMats } : null,
+    setWet(k) { wind.uWet.value = k; },
     update(dt) { wind.uWindT.value += dt; },
   };
 }

@@ -34,6 +34,7 @@ export const ACTIONS = [
   { id: 'pickup', name: 'Pick up / use', group: 'Fight', keys: ['KeyF'] },
   { id: 'heal', name: 'Med inject', group: 'Fight', keys: ['KeyH'] },
   { id: 'spray', name: 'Spray a tag (in the sofa tunnel)', group: 'Fight', keys: ['KeyJ'] },
+  { id: 'trap', name: 'Set a trap (in the forest)', group: 'Fight', keys: ['KeyK'] },
   { id: 'shoulder', name: 'Switch shoulder', group: 'View', keys: ['KeyT'] },
   { id: 'freeLook', name: 'Look around (hold)', group: 'View', keys: ['KeyX'] },
   { id: 'score', name: 'Scores (hold)', group: 'View', keys: ['Tab'] },

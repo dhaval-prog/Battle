@@ -152,6 +152,15 @@ function buildGraph() {
   // a pipe knocked or shot: a low ringing clang that hangs in the tube; thunder heard through the drain grates;
   // the hideout's little radio: a cheerful lo-fi loop (plucked chords, a bass, brushed hats), crackly and band-limited.
   buffers.clang = [0, 1].map((i) => make(1.6, (d, sr) => metal(d, sr, [[0, 1, 210 + i * 40], [0.002, 0.6, 590 + i * 70], [0.004, 0.35, 1130 + i * 90]], 120, 0.5)));
+  // (the forest's own: world/forestLife.js) a woodpecker's run of knocks, wings bursting up, a tin can rattle on
+  // a tripwire, a net trap snapping shut, a trunk's slow creak in the wind, a log swinging past, fire catching.
+  buffers.woodpecker = [0, 1].map((i) => make(0.9, (d, sr) => { const n = 9 + i * 4, gap = 0.045 + i * 0.012; for (let k = 0; k < n; k++) { const at = 0.02 + k * gap, a = 0.55 * (1 - k / (n + 4)); for (let j = Math.floor(at * sr); j < Math.min(d.length, Math.floor((at + 0.03) * sr)); j++) { const t = j / sr - at; d[j] += (Math.sin(2 * Math.PI * (1250 + i * 180) * t) * 0.6 + (Math.random() * 2 - 1) * 0.4) * Math.exp(-t * 160) * a; } } }));
+  buffers.flap = [0, 1].map((i) => make(1.1, (d, sr) => { let y = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; y += 0.25 * (x - y); const beat = Math.pow(Math.max(0, Math.sin(t * (38 + i * 9))), 6); d[j] = y * beat * 1.4 * Math.exp(-t * 2.2); } }));
+  buffers.tincan = [0, 1].map((i) => make(0.8, (d, sr) => { for (let k = 0; k < 7; k++) { const at = k * (0.07 + 0.03 * Math.random()), f = 1900 + Math.random() * 1500 + i * 200; for (let j = Math.floor(at * sr); j < d.length; j++) { const t = j / sr - at; if (t > 0.25) break; d[j] += (Math.sin(2 * Math.PI * f * t) + 0.6 * Math.sin(2 * Math.PI * f * 2.76 * t)) * Math.exp(-t * 26) * 0.16; } } }));
+  buffers.netSnap = make(0.7, (d, sr) => { let y = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; y += 0.3 * (x - y); d[j] = (x * 0.7 * Math.exp(-t * 60) + y * 0.8 * Math.exp(-t * 6) * (0.6 + 0.4 * Math.sin(t * 90))) * 0.7 + Math.sin(2 * Math.PI * 110 * t) * Math.exp(-t * 9) * 0.3; } });
+  buffers.trunkCreak = [0, 1].map((i) => make(1.6, (d, sr) => { let ph = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, f = 70 + i * 25 + 18 * Math.sin(t * 2.3 + i); ph += 2 * Math.PI * f / sr; const grain = (t * (31 + i * 7)) % 1 < 0.25 ? 1 : 0.35; d[j] = (Math.sin(ph) + 0.4 * Math.sin(ph * 2.02)) * grain * Math.sin(Math.PI * t / 1.6) * 0.32; } }));
+  buffers.logSwing = make(1.2, (d, sr) => { let y = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; y += (0.05 + 0.3 * Math.exp(-Math.pow((t - 0.5) / 0.18, 2))) * (x - y); d[j] = y * 1.6 * Math.exp(-Math.pow((t - 0.5) / 0.3, 2)); } });
+  buffers.ignite = make(1.4, (d, sr) => { let y = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; y += 0.04 * (x - y); d[j] = y * 3 * Math.min(1, t / 0.3) * Math.exp(-t * 1.2) + (Math.random() < 0.002 ? (Math.random() - 0.5) * 1.4 : 0); } });
   buffers.thunder = make(4.5, (d, sr) => { let z = 0, y = 0; for (let j = 0; j < d.length; j++) { const t = j / sr, x = Math.random() * 2 - 1; z += 0.004 * (x - z); y += 0.05 * (x - y); const env = Math.min(1, t / 0.08) * Math.exp(-t * 0.9) * (1 + 0.6 * Math.sin(t * 7) * Math.exp(-t)); d[j] += (z * 14 + y * 0.6 * Math.exp(-t * 3)) * env; } });
   buffers.radio = make(6.4, (d, sr) => { const bpm = 100, beat = 60 / bpm, chords = [[261.6, 329.6, 392], [220, 261.6, 329.6], [174.6, 220, 261.6], [196, 246.9, 293.7]], bass = [130.8, 110, 87.3, 98];
     for (let b = 0; b < 16; b++) { const t0 = b * beat * 0.66 + (b % 2) * 0.02, c = chords[Math.floor(b / 4) % 4];
@@ -299,6 +308,15 @@ export function play(name, { volume = 1, rate = 1, pos = null, camera = null, we
   src.start(t0);
   // Down the gutter: a second, quieter copy a moment later, pushed further toward its side (off the near wall),
   // so a step or a shot round a corner tells you which way it came from.
+  // Among the forest's trunks: a loud sound (a shot, a blast) comes back off them, twice, later and duller.
+  if (forK > 0.3 && echo > 0 && volume >= 0.45 && volume * att > 0.06) {
+    for (const [dt, k, f] of [[0.16, 0.22, 2600], [0.38, 0.12, 1500]]) {
+      const s3 = ctx.createBufferSource(); s3.buffer = buf; s3.playbackRate.value = rate * 0.97;
+      const g3 = ctx.createGain(); g3.gain.value = volume * att * k * forK;
+      const lp3 = ctx.createBiquadFilter(); lp3.type = 'lowpass'; lp3.frequency.value = f;
+      s3.connect(lp3).connect(g3).connect(master); if (reverbIn) g3.connect(reverbIn); s3.start(t0 + dt + Math.random() * 0.05);
+    }
+  }
   if (encK > 0.3 && pos && camera && dist > 3 && volume * att > 0.05 && ctx.createStereoPanner) {
     const s2 = ctx.createBufferSource(); s2.buffer = buf; s2.playbackRate.value = rate;
     const g2 = ctx.createGain(); g2.gain.value = volume * att * 0.32 * encK;
@@ -345,6 +363,35 @@ export function setRoomTone(zone, k, u = 0) {
   if (roomSlapDelay) roomSlapDelay.delayTime.setTargetAtTime(ROOM.slap + (Z.d - ROOM.slap) * k, t, 0.2);
   if (roomSlapFb) roomSlapFb.gain.setTargetAtTime(ROOM.slapFb + (Z.fb - ROOM.slapFb) * k, t, 0.2);
   if (encPk) encPk.gain.setTargetAtTime(Z.pk * k, t, 0.15);
+}
+// In the forest (k 0..1 how deep): loud sounds echo back off the trunks (play).
+let forK = 0;
+export function setForestTone(k) { forK = k; }
+// The forest's loops (each 0..1): rain on the leaves (hiss and patter), the wind in the treetops (rising and
+// falling), the stream's babble, a fire's crackle and roar.
+let forX = null;
+export function forestAmbience({ rain = 0, wind = 0, water = 0, fire = 0 } = {}) {
+  if (!ctx || ctx.state !== 'running') return;
+  if (!forX) {
+    if (rain + wind + water + fire <= 0.001) return;
+    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const pat = ctx.createBuffer(1, n, ctx.sampleRate), pd = pat.getChannelData(0); // (drops: sparse clicks)
+    for (let i = 0; i < n; i++) pd[i] = Math.random() < 0.0016 ? (Math.random() * 2 - 1) : 0;
+    const cr = ctx.createBuffer(1, n, ctx.sampleRate), cd = cr.getChannelData(0); // (crackle: pops)
+    for (let i = 0; i < n; i++) cd[i] = Math.random() < 0.0009 ? (Math.random() * 2 - 1) * (0.5 + Math.random()) : 0;
+    const loop = (b, f, type, q, out) => { const s = ctx.createBufferSource(); s.buffer = b; s.loop = true; const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = ctx.createGain(); g.gain.value = 0; s.connect(fl).connect(g).connect(master); if (out && reverbIn) g.connect(reverbIn); s.start(0, Math.random() * 2); return { g, fl }; };
+    forX = { rain: loop(buf, 5200, 'highpass', 0.5, true), pat: loop(pat, 3000, 'bandpass', 0.7, true), wind: loop(buf, 420, 'lowpass', 0.7, false), water: loop(buf, 1400, 'bandpass', 1.4, false), fire: loop(buf, 600, 'lowpass', 0.7, false), crack: loop(cr, 2500, 'highpass', 0.5, false) };
+  }
+  const t = ctx.currentTime, gust = 0.55 + 0.45 * Math.sin(t * 0.31) * Math.sin(t * 0.13 + 1.7);
+  forX.rain.g.gain.setTargetAtTime(rain * 0.08, t, 0.6);
+  forX.pat.g.gain.setTargetAtTime(rain * 0.5, t, 0.6);
+  forX.wind.g.gain.setTargetAtTime(wind * 0.16 * gust, t, 0.8);
+  forX.wind.fl.frequency.setTargetAtTime(260 + 500 * gust, t, 0.8);
+  forX.water.g.gain.setTargetAtTime(water * 0.07, t, 0.3);
+  forX.water.fl.frequency.setTargetAtTime(1100 + 700 * Math.sin(t * 5.1) * Math.sin(t * 3.7), t, 0.05);
+  forX.fire.g.gain.setTargetAtTime(fire * 0.12, t, 0.3);
+  forX.crack.g.gain.setTargetAtTime(fire * 0.9, t, 0.2);
 }
 // The drain fan (k 0..1: how fast it turns, near 0..1 how close it is): a low throb and a rushing roar.
 let fanS = null;

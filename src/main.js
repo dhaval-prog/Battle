@@ -48,6 +48,7 @@ import { decorateRoom } from './world/decor.js';
 import { roomLook } from './world/roomLook.js';
 import { buildRoomClutter } from './world/roomClutter.js';
 import { buildSofaInterior } from './world/sofaInterior.js';
+import { buildForestLife } from './world/forestLife.js';
 import { Footprints } from './fx/footprints.js';
 import { Flag } from './world/flag.js';
 import { Ascender, DAVIT_RISE } from './world/ascender.js';
@@ -706,7 +707,8 @@ applyPalette(settings.colorBlind ?? 'off'); // (Settings › Colour-blind mode: 
 document.body.classList.toggle('calm', settings.motion === 'reduced'); // (Settings › Motion › Reduced: the menus' and HUD's movement cut short too, styles.css .calm)
 let grenades = null;
 let heldGrenade = null;
-let roomLookFx = null, roomClutter = null, sofaIn = null, pendingTunnel = null; const sofaZips = []; // (sofaIn: the left sofa's insides dressed, world/sofaInterior.js)
+let roomLookFx = null, roomClutter = null, sofaIn = null, pendingTunnel = null, forestLife = null, pendingWoods = null; // (forestLife: the forest's weather, wildlife, cabin, platforms, stream, fire and traps: world/forestLife.js)
+ const sofaZips = [], forestMovers = []; // (sofaIn: the left sofa's insides dressed, world/sofaInterior.js)
 let _sofaLook = null; // (the furniture's worn materials and moving curtains, world/roomLook.js; the room's clutter, world/roomClutter.js)
 
 // The map: the room (ROOM, below) on the flat field (world/field.js). Other models placed on it go in MAP:
@@ -1551,6 +1553,20 @@ function loadWorld() {
       roomForest.breakables.push(...buildTvPlanks({ scene, solids, K: ROOM.scale, wood: tvUnitWood(scene) }).items);
       // (and the town's walls, barriers and buildings: world/townBreak.js)
       roomForest.breakables.push(...townBreakables({ solids, town, cover, kits: kitBuildings }));
+      // The forest alive (world/forestLife.js): rain, ferns that give, tree platforms and a zip-line, a stream, birds
+      // and deer, a cabin and campfire, secrets, fire, traps. Its platforms break with the forest's pieces.
+      try {
+        forestLife = buildForestLife({ scene, solids, forest: roomForest, floor: (x, z) => solids.ground(x, z, 2), K: ROOM.scale, sun: () => sunLight, quality: GFX, lite: VLOW || isTouch, isTouch, canvas: renderer.domElement,
+          sound: (name, pos, volume, o = {}) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.3, ...o }); }, loot: (list) => gearDrops?.scatter(list), send: (m) => online?.send(m), useKey: 'F' });
+        roomForest.breakables.push(...forestLife.breakables);
+        toonify(forestLife.root, { skip: (o) => o.userData.noToon || o.isPoints || o.isLine || o.material?.isShaderMaterial });
+        for (const d of forestLife.ascents) { const rig = new Ascender(scene, { foot: d.foot, top: d.foot.clone().setY(d.top), dir: d.dir, edge: d.edge }); const exit = d.foot.clone().addScaledVector(d.dir, d.edge + d.exit).setY(d.deck); const a = { foot: d.foot, top: rig.top, dir: d.dir, deck: d.deck, exit, rig, src: d }; ascenders.push(a); solids.ascents.push({ stand: d.foot, y0: d.foot.y, top: d.deck + 0.2, exit }); }
+        sofaZips.push(...forestLife.ziplines);
+        const flAsc = ascenders.filter((a) => a.src); // (a fallen platform's cable taken away, and back for a new round)
+        forestLife.link(sofaZips, (d, live) => { const a = flAsc.find((q) => q.src === d), i = ascenders.indexOf(a); if (!a) return; a.rig.group.visible = live; if (live && i < 0) ascenders.push(a); if (!live && i >= 0) ascenders.splice(i, 1); });
+        if (ctl) { ctl.ascenders = ascenders; ctl.ziplines = sofaZips; }
+        if (pendingWoods) { forestLife.netState(pendingWoods); pendingWoods = null; }
+      } catch (e) { console.warn('forest life', e); forestLife = null; }
       const townSound = (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.4 }); };
       forestBreak = createForestBreak({
         kinds: townK = townKinds({ root: scene, effects, sound: townSound, ground: (x, z, y) => solids.groundAt(x, z, y), onExplode: townExplode, onCollapse: townCollapse, onCrush: townCrush, onFurniture: furnitureBroke, lite: VLOW || isTouch }),
@@ -1558,6 +1574,7 @@ function loadWorld() {
         culler: () => scenery?.culler ?? null, ground: (x, z, y) => solids.groundAt(x, z, y), effects,
         sound: (name, pos, volume) => { if (mode === 'play') play(name, { volume, pos, camera, wet: 0.25, echo: 0.3 }); },
       });
+      if (forestLife) Object.assign(townK, forestLife.kinds); // (its platforms' own fall: world/forestLife.js)
     } catch (e) { console.warn('room forest', e); }
     // Far off, the trees, ferns and rocks are drawn as impostors; what's out of the view or
     // behind the ground isn't drawn at all (world/scenery.js: once everything solid is in, for its heightmap).
@@ -1569,6 +1586,7 @@ function loadWorld() {
       for (const mt of lamberts.keys()) if (!used.has(mt)) mt.dispose();
     }
     try { await scenery.finish({ renderer, solids, root: scene }); } catch (e) { console.warn('scenery', e); scenery = null; }
+    forestLife?.setCuller(scenery?.culler ?? null); // (the ferns it bends are drawn through the culler)
     try { occlusion = setupOcclusion(m); } catch (e) { console.warn('occlusion', e); occlusion = null; }
     furniture.push(...roomFurniture);
     // The sun's shadows over the whole room (world/field.js cover): its walls' long shadows have no edge. On a
@@ -1825,7 +1843,7 @@ function loadGame() {
     solids, home, bounds: ROOM_BOX, roof: ROOM_ROOF, skyTop: ROOM_TOP + 1, skyK: ROOM_SKY, glideK: ROOM_GLIDE, nav, scene, skyDrop, gunModel: gun, free: roomFree,
     lootBoxes: () => lootBoxes,
     zone: () => (royaleOn() && mode === 'play' && !teamOver ? royale.zone : null), // (a battle royale's safe zone)
-    grassAt: (p) => roomForest?.inGrass(p) ?? 0, // (a crouching player in the forest's grass is hard to make out)
+    grassAt: (p) => Math.max(roomForest?.inGrass(p) ?? 0, forestLife?.hideAt(p) ?? 0), // (a crouching player in the forest's grass is hard to make out)
     makeGrenade: () => grenades.makeMesh(),
     throwGrenade: (e, mesh, vel, from) => { grenades.throw(mesh, vel, { fuse: BOT_FUSE, from, by: botCb(e) }); play('whoosh', { volume: 0.8, pos: from, camera, wet: 0.2, echo: 0.1 }); },
     friendsNear: (e, at, r) => [meCbIf(e.team), ...enemies.filter((o) => o.team === e.team && o !== e).map(botCb)].some((c) => c?.alive && Math.hypot(c.pos.x - at.x, c.pos.z - at.z) < r),
@@ -1858,6 +1876,7 @@ function loadGame() {
     if (online && !by) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (the server works out who it hurts)
     blastMarks.blast(at); // (from where it's sent: the server and everyone's game break the furniture the same way)
     if (!online) forestBreak?.blast(at); // (trees, stumps and rocks near it; online the server says: netMessage 'tree')
+    forestLife?.blast(at); // (birds up, ferns flattened; on dry needles, a fire: the same in everyone's game)
     kitGlass?.blast(at); // (the kit buildings' windows near it: everyone's own)
     street?.blast(at); // (and the street's signs, shutters and container doors)
     blastHurt(at, by, 'grenade');
@@ -2251,6 +2270,7 @@ function keyAction(act) {
   if (act === 'swap') changeGun(); // the other gun
   if (act === 'pickup') pickUp();
   if (act === 'spray' && mode === 'play' && ctl && !ctl.dead) sofaIn?.spray(); // (a tag on the sofa tunnel's wall)
+  if (act === 'trap' && mode === 'play' && ctl && !ctl.dead) forestLife?.setTrap(); // (a tripwire or a net at your feet, in the forest)
   if (act === 'melee') meleeDown();
   if (PEEK_KEYS[act] !== undefined) {
     const d = PEEK_KEYS[act];
@@ -2273,7 +2293,7 @@ addEventListener('keyup', (e) => {
 const PICK_KEY_REACH = 2.4;
 function pickUp() {
   if (!ctl || ctl.dead || ctl.sky) return false;
-  return (gearDrops?.pickNear(PICK_KEY_REACH) ?? false) || !!sofaIn?.use(); // (else the sofa tunnel's wheel, lever, breaker)
+  return (gearDrops?.pickNear(PICK_KEY_REACH) ?? false) || !!sofaIn?.use() || !!forestLife?.use(); // (else the sofa tunnel's wheel, lever, breaker; the forest's fire, chests, doors, traps)
 }
 // The page put away (another app, a call, the notification shade, a locked screen): let everything go, as a
 // finger lifted then may never be reported, which would leave the stick pushed or a button held.
@@ -2932,6 +2952,7 @@ function blowUpInHand() {
   if (online) { roundCm(at); online.send({ t: 'boom', at: at.toArray() }); } // (those near it are hurt too)
   blastMarks.blast(at);
   if (!online) forestBreak?.blast(at);
+  forestLife?.blast(at);
   hurt(MAX_HP * 10, { why: 'hand', from: at, pierce: true });
 }
 
@@ -3033,6 +3054,8 @@ const HEAL_TIME = HEAL.time; // s to take out an injector and inject (character.
 const HEAL_HP = HEAL.hp;
 const deathEl = document.getElementById('death');
 const WHY = {
+  fire: 'You burned in the forest fire.',
+  trap: 'A trap in the forest got you.',
   hand: 'Your grenade went off in your hand.',
   grenade: 'Killed by your own grenade.',
   fall: 'You fell from too high.',
@@ -3390,7 +3413,7 @@ function hurt(amount, { why = 'grenade', from = null, pierce = false, head = fal
   if (!ctl || ctl.dead) return;
   // Online, only the server changes your health: a fall or a grenade in your hand is told to it, and its
   // answer comes back here (server: true).
-  if (online && !server) { if (why === 'fall' || why === 'hand' || why === 'ice') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
+  if (online && !server) { if (why === 'fall' || why === 'hand' || why === 'ice' || why === 'fire' || why === 'trap') online.send({ t: 'self', dmg: amount, why: why === 'fall' ? 'fall' : 'self' }); return; }
   const before = vitals.hp;
   const lost = vitals.damage(amount, { pierce, head });
   if (lost <= 0 && vitals.alive) return;
@@ -3638,6 +3661,7 @@ const _eDir = new THREE.Vector3(), _eHit = new THREE.Vector3(), _eSide = new THR
 function enemyShot(e, from, dir) {
   if (e.gun === 'toaster') { enemyToast(e, from, dir); return; }
   if (teamOn() && e.target?.bot) { botShot(e, from, dir); return; }
+  forestLife?.noise(from, 28); // (the birds up out of the trees near it)
   if (!isMate(e)) { sense.gunfire(from, 'e' + enemies.indexOf(e)); ctl.threatAt(from); } // (shot at, hit or not)
   const wasDead = ctl.dead;
   const me = hero.root.position, dist = from.distanceTo(me);
@@ -4168,6 +4192,7 @@ function endTeamMatch(winner, all) {
 const _bt = new THREE.Vector3();
 function botShot(e, from, dir) {
   const tg = e.target, foe = tg.bot;
+  forestLife?.noise(from, 28);
   if (e.team !== 'blue') sense.gunfire(from, 'e' + enemies.indexOf(e));
   const dist = from.distanceTo(foe.chest(_bt));
   const chance = THREE.MathUtils.clamp(0.62 - dist * 0.011, 0.1, 0.6) * (tg.moving ? 0.7 : 1) * (tg.prone ? 0.55 : tg.crouched ? 0.8 : 1) * (royaleOn() ? ROYALE.aim : 1); // (a battle royale: longer fights, time for cover)
@@ -4412,6 +4437,7 @@ function emptyHanded() {
   replay.reset(); streakN = 0;
   blastMarks.clear(); // (the furniture as new for the next match)
   forestBreak?.reset(); // (and the forest: every tree standing again)
+  forestLife?.reset(); // (its fire out, traps set again, chests shut, platforms back up)
   kitGlass?.reset(); // (and every window's glass)
   street?.reset(); // (and the street: signs back up, shutters smooth, container doors on)
   KICK.reset(); // (and the barrels, crates, boards and scooters back where they stood)
@@ -5747,6 +5773,7 @@ function shootRound(G, spread, k, n) {
     out = { head, kill, limb: !!eh.limb };
   }
   const first = k === 0;
+  if (first && forestLife) forestLife.shot(shotFrom, hit ?? shotFrom.clone().addScaledVector(shotDir, 60)); // (ferns shaken along it, birds up)
   gunFx.shot(hero.rifle, hero.muzzle, shotDir, hit, camera, { casing: !G.plasma && !pellet && !G.heavy && first, smoke: first, pellet, plasma: !!G.plasma, body: !!eh, onLand, own: true, gun: gunInHands ?? 'tommy', toast: toastStage });
   if (online) {
     // Online: the server decides the hit (and shows the hit mark when it does: netMessage 'hit').
@@ -6015,7 +6042,7 @@ function checkMap() {
 function netMessage(m) {
   const me = online.id;
   switch (m.t) {
-    case 'welcome': online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ if (m.props?.length) { if (indoor) indoor.netProps(m.props); else pendingProps = m.props; } if (m.tunnel) { if (sofaIn) sofaIn.netState(m.tunnel); else pendingTunnel = m.tunnel; } /* (the rooms' loose things where others left them) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
+    case 'welcome': if (forestLife) { forestLife.reset(); forestLife.netState(m.woods); } else pendingWoods = m.woods ?? null; online.serverMap = m.map ?? null; blastMarks.clear(); forestBreak?.reset(); checkMap(); for (const at of m.holes ?? []) blastMarks.blast(new THREE.Vector3(...at), true); /* (the holes blown in the furniture before you came) */ treeState = new Map(m.trees ?? []); syncForest(); /* (and the forest as it is) */ if (m.props?.length) { if (indoor) indoor.netProps(m.props); else pendingProps = m.props; } if (m.tunnel) { if (sofaIn) sofaIn.netState(m.tunnel); else pendingTunnel = m.tunnel; } /* (the rooms' loose things where others left them) */ placeAt(m.spawn); if (m.match && inLobby()) charSel.setMode?.(m.match.mode); if (m.match && mode === 'play' && !inLobby()) startDrop(); /* (a match on: in by plane) */ if (!inLobby()) toast(`Online, room ${online.room}. Invite friends with the link (Invite).`, 4000); break;
     case 'over': {
       if (inLobby()) break; // (someone left during the lobby's countdown: keep waiting for players)
       const rows = m.board.map(([id, name, kills]) => ({ name, kills, me: id === me }));
@@ -6062,6 +6089,7 @@ function netMessage(m) {
       if (!r) break;
       const from = new THREE.Vector3(...m.from), dir = new THREE.Vector3(...m.dir);
       sense.gunfire(from, 'r' + m.id);
+      forestLife?.noise(from, 28); forestLife?.shot(from, from.clone().addScaledVector(dir, Math.min(60, m.wall ?? 60)));
       { // (a shot passing within COVER_UI.near m of you: shot at)
         const me = hero.root.position, t = Math.max(0, _thr.subVectors(me, from).dot(dir));
         if (t > 0 && _thr.copy(from).addScaledVector(dir, t).distanceTo(me) < 4) ctl.threatAt(from);
@@ -6081,7 +6109,8 @@ function netMessage(m) {
     }
     case 'boom': { const at = new THREE.Vector3(...m.at); effects.explode(at, camera); indoorRemote = true; blastMarks.blast(at); indoorRemote = false; break; }
     case 'props': indoor?.netProps(m.d); break;
-    case 'tun': sofaIn?.net(m); break; // (the sofa tunnel: someone's fan, breaker, wheel or tag) // (what someone else moved in the rooms, where it came to rest)
+    case 'tun': sofaIn?.net(m); break;
+    case 'fl': forestLife?.net(m); break; // (the forest: someone's campfire, trap, chest) // (the sofa tunnel: someone's fan, breaker, wheel or tag) // (what someone else moved in the rooms, where it came to rest)
     // Someone struck (their pose and the swish; a hit it landed comes as 'hit').
     case 'melee': { const r = remotes.get(m.id); if (!r?.c) break; r.c.strike(m.kind === 'butt' ? 'butt' : 'punch', !!m.fin); play('swish', { volume: 0.7, pos: r.root.position, camera, delay: 0.06 }); break; }
     // The forest hurt (by anyone's shot or grenade, yours too): each piece's health now, as the server keeps it.
@@ -6090,7 +6119,7 @@ function netMessage(m) {
       for (const [i, hp] of m.d ?? []) { treeState.set(i, hp); if (live) forestBreak.net(i, hp, from, at, !!m.b); }
       break;
     }
-    case 'go': treeState.clear(); forestBreak?.reset(); indoor?.reset(); break; // (a new match: the server's forest is whole again)
+    case 'go': treeState.clear(); forestBreak?.reset(); forestLife?.reset(); indoor?.reset(); break; // (a new match: the server's forest is whole again)
     case 'smoke': redSmoke.start(new THREE.Vector3(...m.at), null, camera); break; // (someone's Red Smoke)
     case 'spawn': if (m.id === me) { placeAt(m.spawn); if (mode === 'play') startDrop(); } break; // (back by plane)
     case 'fix': hero.root.position.set(...m.p); ctl.vy = 0; break;
@@ -6334,7 +6363,8 @@ function streetAmbience(dt) {
   if ((AMB.buzz -= dt) <= 0) { AMB.buzz = 1.1; if (street.props.signs.some((sg) => _ambQ.copy(sg.centre).applyMatrix4(sg.m).distanceTo(c) < 3.5)) play('signBuzz', { volume: 0.1, rate: rand(0.98, 1.02), pos: _ambQ, camera, wet: 0.1 }); }
 }
 function surfaceAt(p) {
-  const sofaK = sofaIn?.stepKind(p); if (sofaK) return sofaK; // (inside the sofa: what's underfoot there)
+  const sofaK = sofaIn?.stepKind(p); if (sofaK) return sofaK;
+  const flK = forestLife?.stepKind(p); if (flK) return flK; // (the forest's stream, pond and puddles: splashing) // (inside the sofa: what's underfoot there)
   const fs = roomForest?.surfaceAt(p); if (fs) return fs; // (the forest: its grass, or leaves and needles)
   const s = gunFx.surfaceAt(_stepP.copy(p).setY(p.y + 0.15), _stepDown);
   if (s?.kind === 'fabric' || s?.kind === 'wood') return s.kind;
@@ -6528,7 +6558,8 @@ function tick(dt, render = true) {
     street?.update(camera, dt, sunLight, movers); // (its cloth in the wind, the birds, the cat, the litter, its lit signs)
     streetAmbience(dt);
     KICK.update(dt, movers); // (barrels, crates, boards and scooters shoved or tipped by whoever runs into them: world/kickables.js)
-    if (sofaIn && ctl && !ctl.terrainGrip) { ctl.terrainSpeed = (p) => sofaIn.speedAt(p); ctl.terrainGrip = (p) => sofaIn.gripAt(p); ctl.terrainDrift = (p) => sofaIn.driftAt(p); } // (the sofa's gutter: slower in the water, slippery slime, carried by the surge)
+    if (forestLife && ctl && !ctl._flSpeed) { ctl._flSpeed = true; const was = ctl.terrainSpeed; ctl.terrainSpeed = (p) => { const k = forestLife.speedAt(p); return k < 1 ? k : (ctl._flWas ?? was)?.(p) ?? 1; }; } // (the stream and the pond: wading; a net: held)
+    if (sofaIn && ctl && !ctl.terrainGrip) { ctl._flWas = (p) => sofaIn.speedAt(p); if (!forestLife) ctl.terrainSpeed = (p) => sofaIn.speedAt(p); ctl.terrainGrip = (p) => sofaIn.gripAt(p); ctl.terrainDrift = (p) => sofaIn.driftAt(p); } // (the sofa's gutter: slower in the water, slippery slime, carried by the surge)
     if (sofaIn) { const ppl = []; if (hero && ctl && !ctl.dead) ppl.push(hero.root.position); for (const e of enemies) if (!e.dead) ppl.push(e.root.position); for (const [, r] of remotes) if (r.root && r.root.visible !== false) ppl.push(r.root.position);
       const bodies = []; if (hero) bodies.push(hero.root); for (const e of enemies) bodies.push(e.root); for (const [, r] of remotes) if (r.root) bodies.push(r.root);
       const zm = ctl?.move?.kind === 'zip' ? ctl.move : null;
@@ -6560,6 +6591,20 @@ function tick(dt, render = true) {
       const inPlay = mode === 'play' && hero && !paused, grass = inPlay && ctl && !ctl.sky ? roomForest.inGrass(hero.root.position) : 0;
       const sp = ctl ? Math.hypot(ctl.input.moveX, ctl.input.moveY) : 0;
       forestSound(inPlay ? roomForest.presence(camera.position) : 0, Math.min(1, grass * sp * (ctl?.prone || ctl?.crouched ? 0.5 : 1)));
+      if (forestLife) {
+        // (who's moving in the forest: you, the CPU soldiers, the others online; for the ferns, birds, deer and squirrels)
+        const movers = forestMovers;
+        movers.length = 0;
+        if (inPlay && ctl && !ctl.dead && !ctl.sky) movers.push({ p: hero.root.position, moving: sp > 0.1, sprint: ctl._gaitNow === 'sprint', crouch: ctl.crouched || ctl.prone });
+        for (const e of enemies) if (!e.dead && e.root) movers.push({ p: e.root.position, moving: true, sprint: e.ctl?._gaitNow === 'sprint', crouch: !!e.ctl?.crouched });
+        for (const r of remotes.values()) if (r.c?.root) { const q = r.c.root.position, l = r._flLast ?? (r._flLast = q.clone()), v = l.distanceTo(q) / Math.max(dt, 1e-3); l.copy(q); movers.push({ p: q, moving: v > 0.5, sprint: v > 6.5, crouch: false }); }
+        forestLife.update(dt, {
+          hero: inPlay && ctl && !ctl.dead ? hero.root.position : null, ctl, camera, inPlay, online: !!online, movers, bots: enemies, viewH: renderer.domElement.height,
+          presence: roomForest.presence(camera.position), heroAir: !ctl || !ctl.grounded || !!ctl.move,
+          hurt: (amount, why = 'fire') => hurt(amount, { why, pierce: true }),
+          alert: (at, r) => { for (const e of enemies) if (!e.dead && e.root.position.distanceTo(at) < r) { e.lastSeen?.copy(at); e.know = Math.max(e.know ?? 0, 1.5); e.alerted = 2; } },
+        });
+      }
     }
     updateMark();
     blastMarks.update(dt);
@@ -6670,4 +6715,4 @@ createSettingsMenu({
 });
 
 // Handy for debugging from the console.
-window.__game = { noTvLog, get occlusion() { return occlusion; }, get indoor() { return indoor; }, get roomClutter() { return roomClutter; }, get sofaIn() { return sofaIn; }, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };
+window.__game = { noTvLog, get occlusion() { return occlusion; }, get indoor() { return indoor; }, get roomClutter() { return roomClutter; }, get sofaIn() { return sofaIn; }, get kits() { return kitBuildings; }, get kitGlass() { return kitGlass; }, get street() { return street; }, sampleProbe, ambient, get haze() { return haze; }, BAKED, SUN, get shafts() { return shafts; }, get town() { return town; }, sunTick: () => sunTick(scene, camera, aoPass), get godRays() { return godRays; }, aoDebug: (on = true) => { if (aoPass) aoPass.debug = on === 'raw' ? 'raw' : !!on; }, get aoPass() { return aoPass; }, gearSwap: (...a) => gearSwap(...a), tapScreen: (p, l) => tapScreen(p, l), get coverFx() { return coverFx; }, loader, blast, loadWorld, acidScreen, hudPro, footprints, get gunAnim() { return gunAnim; }, pickUp, equipFeel, inspectGun, reloadProgress, blastMarks, redSmoke, nadeSwitch, get nadeKind() { return nadeKind; }, get lootBoxes() { return lootBoxes; }, get gearDrops() { return gearDrops; }, soundLog, get steps() { return [stepCount, stepKind]; }, get furniture() { return furniture; }, get roomForest() { return roomForest; }, get forestLife() { return forestLife; }, get town() { return town; }, get forestBreak() { return forestBreak; }, get scenery() { return scenery; }, roomFree, ascenders, get gearDrops() { return gearDrops; }, get SIGHTS() { return SIGHTS; }, get camClear() { return clearPts && { n: clearPts.idx.length, push: clearPush.toArray() }; }, dropSlot, slotTap, get inv() { return inv; }, skyDrop, skyFx, skyAct, startDrop, endDrop, THREE, hitFx, sense, fxStyle: { hit: HIT_STYLE, gun: GUN_STYLE }, scene, camera, renderer, flags, solids, gunTap, gunFx, orbit, effects, get grenades() { return grenades; }, get hero() { return hero; }, get ctl() { return ctl; }, gren, grenadeDown, grenadeUp, trajectory, vitals, hurt, blast, toggleHeal, hud, setPeek(v) { peek = v; }, setSight, swapSight, GLINT, get sight() { return sight; }, hitMark, get ads() { return ads; }, setMode, previewClip, touch, setPaused, get paused() { return paused; }, composer, step(dt, n = 1, draw = true) { for (let i = 0; i < n; i++) tick(dt, draw && i === n - 1); }, setLook(y, p) { if (y !== undefined) yaw = y; if (p !== undefined) pitch = p; }, lookBy(dx, dy) { look(dx, dy, 0.006); }, get freeLook() { return freeLook; }, get dpr() { return renderer.getPixelRatio(); }, settings, perf, GFX, respawn, get enemy() { return enemies[0]; }, enemies, setEnemyCount, teamState: () => ({ round: { n: round.n, ...round.score, t: Math.round(round.t), brk: roundBreak }, zone: royale.zone && { r: +royale.zone.r.toFixed(1), wait: Math.round(royale.zone.wait), place: royale.place }, over: teamOver, spec: spec?.name ?? null, me: { dead: ctl.dead, hp: Math.round(vitals.hp) }, feed: feedEl.innerText.split('\n').filter(Boolean), bots: enemies.map((e) => [e.name, e.team, e.dead ? 'X' : Math.round(e.hp), e.target?.name ?? '-', e.root.position.x.toFixed(0) + ',' + e.root.position.z.toFixed(0)]) }), newTeamMatch, DETAIL, replay, watchHighlight, get nav() { return nav; }, get navSeeds() { return navSeeds; }, startBench, get bench() { return bench; }, loadMarks, get online() { return online; }, remotes, startOnline, leaveOnline, melee: { down: meleeDown, target: meleeTarget, hitMe: meleeHitMe, get aim() { return meleeAim; }, reset() { meleeReady = 0; meleeCombo = 0; meleeQueued = 0; } }, shootFeel: { nearMiss, killMoment, hitView, get suppress() { return suppress; }, get killStop() { return killStop; }, get slowMo() { return slowMo; }, get stunT() { return stunT; }, coverFrom } };

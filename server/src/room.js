@@ -50,6 +50,7 @@ export class Room {
     this.random = random;
     this.map = map; // map.js MapCollision, or null
     this.forest = forest; // forest.js Forest (its trees, stumps, log and rocks: they break), or null
+    this.woods = { camp: 0, traps: new Map(), open: new Set() }; // the forest's life (world/forestLife.js): its campfire lit, the traps set (id -> trap), the chests opened
     this.tunnel = { fan: 0, brk: 0, wheel: -Infinity, tags: new Map() }; // the sofa tunnel: its drain fan, its lights out, the last early surge (ms), the tags on its walls (player id -> tag)
     this.props = new Map(); // the kit buildings' loose things where someone's game left them at rest (id -> [id, x, y, z, qx, qy, qz, qw, s])
     this.holes = []; // where grenades went off since the match started (the holes they blew in the furniture)
@@ -82,7 +83,7 @@ export class Room {
     if (!this.mode) this.mode = MODES[mode] ? mode : 'time';
     if (this.owner == null) this.owner = id;
     if (this.match) p.drop = this.now() + DROP_MS;
-    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills, q.look]), holes: this.holes, trees: this.forest?.state() ?? [], props: [...this.props.values()], tunnel: this.tunnelState() } };
+    return { player: p, welcome: { t: 'welcome', id, name: p.name, spawn: [x, z], owner: this.owner, match: this.matchInfo(), players: [...this.players.values()].map((q) => [q.id, q.name, q.body, q.kills, q.look]), holes: this.holes, trees: this.forest?.state() ?? [], props: [...this.props.values()], tunnel: this.tunnelState(), woods: this.woodsState() } };
   }
 
   // The match as the players are told it: { mode, in, left } (ms from now) and its start and end on the server's
@@ -108,7 +109,7 @@ export class Room {
     const now = this.now();
     this.match = { mode: this.mode, start: now, end: now + MODES[this.mode].ms };
     for (const q of this.players.values()) { q.kills = 0; q.drop = now + DROP_MS; }
-    this.map?.solids?.uncarve(); this.holes = []; this.props.clear(); this.tunnelReset(); // (the furniture whole again)
+    this.map?.solids?.uncarve(); this.holes = []; this.props.clear(); this.tunnelReset(); this.woodsReset(); // (the furniture whole again)
     this.forest?.reset(); // (and the forest)
     const go = { t: 'go', match: this.matchInfo() };
     out.all.push(go); out.reply.push(go);
@@ -117,7 +118,7 @@ export class Room {
   // A player gone: the messages for those left (a new owner; 'over' if one player is left in a match).
   leave(id) {
     this.players.delete(id);
-    if (!this.players.size) { this.match = null; this.mode = null; this.owner = null; this.forest?.reset(); this.props.clear(); this.tunnelReset(); return []; } // (the forest grows back)
+    if (!this.players.size) { this.match = null; this.mode = null; this.owner = null; this.forest?.reset(); this.props.clear(); this.tunnelReset(); this.woodsReset(); return []; } // (the forest grows back)
     const out = [];
     if (id === this.owner) { this.owner = this.players.keys().next().value; out.push({ t: 'owner', id: this.owner }); }
     if (this.match && this.players.size === 1) out.push(this._over('alone'));
@@ -156,6 +157,7 @@ export class Room {
       case 'smoke': this._smoke(p, msg, out); break;
       case 'props': this._props(p, msg, out); break;
       case 'tun': this._tun(p, msg, out); break;
+      case 'fl': this._fl(p, msg, out); break;
       case 'self': this._self(p, msg, out); break;
       case 'heal': this._heal(p, out); break;
       case 'respawn': this._respawn(p, out); break;
@@ -401,6 +403,30 @@ export class Room {
       T.tags.set(p.id, tag); out.all.push({ t: 'tun', k: 'tag', ...tag });
     }
   }
+  // The forest (world/forestLife.js): its campfire lit or put out, a trap set (six each, forty in all), sprung
+  // or taken up, a chest or a hiding place opened; passed on to everyone, and kept for anyone coming in later.
+  _fl(p, m, out) {
+    const W = this.woods;
+    if (m.k === 'camp') { const v = m.v ? 1 : 0; if (W.camp === v) return; W.camp = v; out.all.push({ t: 'fl', k: 'camp', v, id: p.id }); return; }
+    if (m.k === 'open') { const o = String(m.o ?? '').replace(/[^\w-]/g, '').slice(0, 16); if (!o || W.open.has(o) || W.open.size > 64) return; W.open.add(o); out.all.push({ t: 'fl', k: 'open', o, id: p.id }); return; }
+    if (m.k === 'set') {
+      if (!['wire', 'net'].includes(m.kind) || ![m.x, m.z, m.yaw].every((v) => Number.isFinite(v) && Math.abs(v) < 2000) || !Number.isInteger(m.n) || m.n < 0 || m.n > 999) return;
+      const mine = [...W.traps.values()].filter((q) => q.by === p.id);
+      if (mine.length >= 6 || W.traps.size >= 40) return;
+      const trap = { id: `${p.id}-${m.n}`, by: p.id, kind: m.kind, x: r2(m.x), z: r2(m.z), yaw: r2(m.yaw) };
+      if (W.traps.has(trap.id)) return;
+      W.traps.set(trap.id, trap); out.all.push({ t: 'fl', k: 'set', ...trap }); return;
+    }
+    if (m.k === 'spring' || m.k === 'take') {
+      const id = String(m.id ?? '').slice(0, 40);
+      if (W.traps.has(id)) W.traps.delete(id); // (a player's trap)
+      else if (/^w\d+$/.test(id) && !W.open.has('t' + id)) W.open.add('t' + id); // (one of the forest's own: w0, w1, ...)
+      else return;
+      out.all.push({ t: 'fl', k: m.k, id, by: p.id });
+    }
+  }
+  woodsState() { const W = this.woods; return { camp: W.camp, traps: [...W.traps.values()], open: [...W.open] }; }
+  woodsReset() { const W = this.woods; W.camp = 0; W.traps.clear(); W.open.clear(); }
   tunnelState() { const T = this.tunnel; return { fan: T.fan, brk: T.brk, tags: [...T.tags.values()] }; }
   tunnelReset() { const T = this.tunnel; T.fan = 0; T.brk = 0; T.tags.clear(); }
 
