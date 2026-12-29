@@ -201,7 +201,13 @@ export const VAULT = { low: 0.3, hopMax: 0.6, speed: { min: 3.4, max: 7.4 }, T: 
 // go through, main.js kitGlass.touch): Jump in front of it, a sill `sill` m up (from the feet) with at least `room` m of opening over it, and no more than `drop` m down
 // the other side: the body ducks through, bent double (the crouch-walk), over the sill at `pace` m/s (T s at the least
 // and the most), and on. Never by itself (the auto vault).
-export const WINDOW_THRU = { sill: [0.45, 1.35], room: 0.8, drop: 2.2, pace: 1.6, T: [0.7, 1.3] };
+export const WINDOW_THRU = { sill: [0.45, 1.35], room: 0.8, drop: 2.2, pace: 3.0, T: [0.6, 0.95] };
+// The two-handed tuck vault (style 'tuck', and through a window, 'window': Jump in front of something waist high, from
+// VAULT.hopMax up to `max` m, with a drop behind, or a window): the gun onto the back, both hands planted on the top,
+// the knees pulled up to the chest and the legs swung through between the arms, over, and down on the far side with
+// the arms coming off out wide, the gun back as it lands. The body's floor goes `sink` m under the top (the tucked
+// feet clear it: character.js _vaultPose lifts them over), at `pace` m/s (T s at the least and the most).
+export const TUCK = { max: 1.35, sink: 0.42, pace: 3.4, T: [0.55, 0.85] };
 // Up onto a ledge: under HOP_UP m above the feet a hop up onto it at the run's pace (_startVault, style 'hop'; the auto
 // vault too, on the sprint). Higher, up to the hands' reach: a jump catches the edge and climbs up it (HANG).
 export const HOP_UP = 0.7;
@@ -250,6 +256,11 @@ export const HANG = {
   sag: 0.022, sagMost: 0.11, sagT: 0.45, swing: 0.02, pullCurve: { at: 0.4, slow: 0.22 },
   hands: 0.23, pressHands: 0.18, hook: -0.015, pressIn: 0.09, plant: 0.26, stagger: 0.1, seat: 0.12,
 };
+// Climbing up at a run (a jump at the wall going at it, not hanging from it: _startHang, m.fast): the quick
+// clamber, no hang: the hands slap onto the top, the arms pull and press the body straight up over them, a knee
+// onto it and up, on into the run, about `total` s from the catch. Each part's time is HANG's times `k` (catch,
+// pull, press, knee, stand); no hold (the hang clip's swing isn't played), and out at `carry` m/s along the way.
+export const CLIMB_RUN = { catch: 0.5, pull: 0.32, press: 0.45, knee: 0.38, stand: 0.36, carry: 3.6 };
 // The sprint slide (_startSlide, _updateSlide): Crouch pressed while sprinting forwards drops the body into a knee
 // slide (Character's slide pose, as into cover) for `dur` s, the speed it went in with (at least `min` m/s) easing
 // down to `end` m/s (about 3 m in all); the stick steers it a little (`steer` rad/s). It ends early against a wall
@@ -742,10 +753,10 @@ export class PlayerController {
         // only, ducking through it (WINDOW_THRU). Over anything else waist high (a barricade, a low wall): a jump.
         const thru = room < VAULT.window;
         if (thru && (low || room < WINDOW_THRU.room || rise < WINDOW_THRU.sill[0] || rise > WINDOW_THRU.sill[1] || top - beyond > WINDOW_THRU.drop)) return null;
-        if (!thru && rise >= VAULT.hopMax) return null;
+        if (!thru && (low ? rise >= VAULT.hopMax : rise > TUCK.max)) return null; // (waist high: Jump only, the tuck vault)
         let bar = 0.04;
         while (bar < k && w.groundAt(p.x + f.x * (d + bar + 0.05), p.z + f.z * (d + bar + 0.05), top + 0.3) > top - VAULT.barDrop) bar += 0.05;
-        return { kind: 'vault', d, top, deep: k, bar: Math.min(bar, k), to: new THREE.Vector3(bx, beyond, bz), window: thru };
+        return { kind: 'vault', d, top, deep: k, bar: Math.min(bar, k), to: new THREE.Vector3(bx, beyond, bz), window: thru, tuck: !thru && rise >= VAULT.hopMax };
       }
       break;
     }
@@ -827,11 +838,17 @@ export class PlayerController {
     // (Caught high, arms already bent: hardly a hang, and a shorter pull.)
     const m = this.move, high = smooth01((m.hangY - (l.top - reach)) / 0.5);
     m.hold = HANG.hold * (1 - 0.75 * high);
+    // (at a run: the quick clamber, CLIMB_RUN; else the slow, weighted climb)
+    m.fast = !l.hang;
+    const R = m.fast ? CLIMB_RUN : null;
+    m.tm = { catch: HANG.catch * (R?.catch ?? 1), press: HANG.press * (R?.press ?? 1), knee: HANG.knee * (R?.knee ?? 1), stand: HANG.stand * (R?.stand ?? 1) };
+    if (R) for (const hd of m.hands) hd.tc = m.tm.catch * 0.6 + (hd.sd === m.knee ? 0 : HANG.stagger * 0.4);
     // With the hang clip (HANG_CLIP: hanging, the legs swinging back, the knees up and the feet onto the wall) the
     // hold runs on to where its feet find the wall, the pull up then starting off them (caught high: sooner).
-    m.clip = c.has(HANG_CLIP.name);
+    m.clip = !m.fast && c.has(HANG_CLIP.name);
     if (m.clip) m.hold = Math.max(m.hold, (HANG_CLIP.feet - HANG.catch) * (1 - 0.6 * high));
     m.pull = HANG.pull * Math.max(0.45, (l.top - 0.95 - m.hangY) / Math.max(0.3, reach - 0.95));
+    if (m.fast) { m.hold = 0.02; m.pull *= CLIMB_RUN.pull; m.sag *= 0.4; }
     // (the weight it came in with: the arms' give by how fast it was coming down, the legs' swing by how fast it came at the wall)
     m.sag = THREE.MathUtils.clamp(Math.max(0, -this.vy) * HANG.sag + 0.015, 0.015, HANG.sagMost);
     m.swing = THREE.MathUtils.clamp(Math.hypot(this.vel.x, this.vel.z) * HANG.swing + 0.02, 0.02, 0.12);
@@ -950,7 +967,8 @@ export class PlayerController {
   _updateHang(dt) {
     const m = this.move, c = this.c, p = c.root.position, H = HANG, inp = this.input;
     m.t += dt;
-    const t1 = H.catch, t2 = t1 + m.hold, t3 = t2 + m.pull, tp = t3 + H.press, t4 = tp + H.knee, t5 = t4 + H.stand;
+    const TM = m.tm ?? H; // (each part's time: the quick clamber's own, CLIMB_RUN)
+    const t1 = TM.catch, t2 = t1 + m.hold, t3 = t2 + m.pull, tp = t3 + TM.press, t4 = tp + TM.knee, t5 = t4 + TM.stand;
     const t = m.t;
     let grip = 1, lift = 0, over = 0, up = 0, press = 0, phase;
     if (t < t1) { // catching: in under the edge, the rise taken out (a little sag onto the arms at the end)
@@ -994,13 +1012,13 @@ export class PlayerController {
       const [d, y] = hermite(m.path, t);
       // (the hang clip's push with the feet stretched over the slower pull: its part from the feet on the wall to its end)
       const hc = m.clip && c.actions[HANG_CLIP.name];
-      if (hc && hc.timeScale > 0) hc.timeScale = Math.min(1, (hc.getClip().duration - HANG_CLIP.feet) / (m.pull + H.press));
+      if (hc && hc.timeScale > 0) hc.timeScale = Math.min(1, (hc.getClip().duration - HANG_CLIP.feet) / (m.pull + TM.press));
       p.x = m.at.x + m.dir.x * d; p.z = m.at.z + m.dir.z * d; p.y = y;
-      lift = smooth01((t - t2) / (t3 - t2 + F.lift * H.press));
-      press = smooth01((t - (t3 - F.press * m.pull)) / (tp - t3 + F.press * m.pull + F.pressOn * H.knee));
-      over = smooth01((t - (tp - F.over * H.press)) / (t4 - tp + F.over * H.press));
-      up = smooth01((t - (t4 - F.up * H.knee)) / (t5 - t4 + F.up * H.knee));
-      const u = Math.max(0, (t - t4) / H.stand); grip = 1 - smooth01(u / 0.75);
+      lift = smooth01((t - t2) / (t3 - t2 + F.lift * TM.press));
+      press = smooth01((t - (t3 - F.press * m.pull)) / (tp - t3 + F.press * m.pull + F.pressOn * TM.knee));
+      over = smooth01((t - (tp - F.over * TM.press)) / (t4 - tp + F.over * TM.press));
+      up = smooth01((t - (t4 - F.up * TM.knee)) / (t5 - t4 + F.up * TM.knee));
+      const u = Math.max(0, (t - t4) / TM.stand); grip = 1 - smooth01(u / 0.75);
       phase = t < t3 ? 'pull' : t < tp ? 'press' : t < t4 ? 'knee' : 'stand';
     }
     c.climbPose = { kind: 'hang', edge: m.edge, dir: m.dir, top: m.top, grip, lift, over, up, press, knee: m.knee, hands: m.hands, phase, t, roll: 0, swing: m.swing, shoot: m.ledge?.shoot ?? 0 };
@@ -1015,7 +1033,7 @@ export class PlayerController {
     // way it climbed, the run eased in over the stand (EXIT_BLEND).
     p.y = this.solids ? this.solids.groundAt(p.x, p.z, p.y + STEP_UP) : m.top;
     c.climbPose = null;
-    if (Math.hypot(this.input.moveX ?? 0, this.input.moveY ?? 0) > 0.3) { this.vel.x = m.dir.x * EXIT_BLEND.ledge; this.vel.z = m.dir.z * EXIT_BLEND.ledge; this._exitFade = EXIT_BLEND.fade; }
+    if (Math.hypot(this.input.moveX ?? 0, this.input.moveY ?? 0) > 0.3) { const v = m.fast ? CLIMB_RUN.carry : EXIT_BLEND.ledge; this.vel.x = m.dir.x * v; this.vel.z = m.dir.z * v; this._exitFade = EXIT_BLEND.fade; }
     this._jumped = false;
     this._endMove();
     return false;
@@ -1046,9 +1064,12 @@ export class PlayerController {
     const v0 = THREE.MathUtils.clamp(this._lastSpeed ?? 0, VAULT.speed.min, VAULT.speed.max);
     const D = Math.max(0.5, Math.hypot(l.to.x - p.x, l.to.z - p.z));
     // (at the run's own pace, slower over the top by `ease`, no quicker than VAULT.hop)
-    const T = l.window ? THREE.MathUtils.clamp(D / WINDOW_THRU.pace, WINDOW_THRU.T[0], WINDOW_THRU.T[1]) // (through a window: slower, ducked)
+    const tuck = !climb && (l.window || l.tuck); // (two hands on the top, the knees up through: TUCK)
+    const T = l.window ? THREE.MathUtils.clamp(D / WINDOW_THRU.pace, WINDOW_THRU.T[0], WINDOW_THRU.T[1]) // (through a window)
+      : tuck ? THREE.MathUtils.clamp(D / TUCK.pace, TUCK.T[0], TUCK.T[1])
       : THREE.MathUtils.clamp(Math.max(VAULT.hop, D * (1 + VAULT.ease) / v0), VAULT.T[0], VAULT.T[1]);
-    const over = l.top + VAULT.clear; // (the body's floor just over the top: the run's own legs step over)
+    // (the body's floor just over the top: the run's own legs step over; tucked, under it, the feet drawn up over it)
+    const over = l.top + VAULT.clear - (tuck ? Math.min(TUCK.sink, Math.max(0, l.top - p.y - 0.25)) : 0);
     // (the stretch the feet are over the top bar: from just before the near face to just past the far one)
     const bar = climb ? D : l.bar ?? l.deep ?? 0.3; // (up onto it: over the top to the end)
     const s1 = THREE.MathUtils.clamp((l.d - VAULT.front) / D, 0.05, 0.7), s2 = THREE.MathUtils.clamp((l.d + bar + VAULT.past) / D, s1 + 0.06, 0.92);
@@ -1058,8 +1079,9 @@ export class PlayerController {
     for (let i = 0; i <= 8; i++) { const u = s1 + (s2 - s1) * i / 8; K = Math.max(K, (over - y0 - (y1 - y0) * u) / (u * (1 - u))); }
     K = Math.max(K, VAULT.lift * 4); // (always a little lift off the floor: `lift` m at the top of the arc)
     const edge = new THREE.Vector3(p.x + dir.x * l.d, l.top, p.z + dir.z * l.d);
-    if (l.window && this.c.has?.('walk_crouching_forward')) this.c.play('walk_crouching_forward', { fade: 0.15 }); // (bent double through the opening)
-    this.move = { kind: 'vault', style: l.window ? 'window' : 'hop', t: 0, T, from: p.clone(), to: l.to.clone(), over, s1, s2, K, edge, dir, deep: l.deep ?? 0.3, bar, v: D / T, vIn: this._lastSpeed ?? v0 };
+    // Tucked: both hands for the top, the gun onto the back (and back once over).
+    if (tuck && this.c.armed && this.c.holster?.(true)) this._drawAfter = true;
+    this.move = { kind: 'vault', style: l.window ? 'window' : tuck ? 'tuck' : 'hop', t: 0, T, from: p.clone(), to: l.to.clone(), over, top: l.top, s1, s2, K, edge, dir, deep: l.deep ?? 0.3, bar, v: D / T, vIn: this._lastSpeed ?? v0 };
     this.busy = 'climb'; this.vy = 0;
     this.onClimb?.('vault');
   }
@@ -1092,12 +1114,13 @@ export class PlayerController {
     p.y = m.from.y + dy * s + m.K * s * (1 - s);
     if (s >= m.s2 && m.from.y - m.to.y > VAULT.fall) { // (a long drop behind, below where it set off: off the top, falling, still going)
       this.move = null; this.busy = null; this.grounded = false; this._peakY = p.y;
+      if (this._drawAfter) { this._drawAfter = false; this.c.holster(false); }
       this.vy = (dy + m.K * (1 - 2 * s)) / m.T; // (going down as fast as the arc was)
       const fv = Math.max(m.v, VAULT.keep * (m.vIn ?? m.v)); // (on off the top at the pace it kept)
       this._fling = { x: m.dir.x * fv, z: m.dir.z * fv, t: 0.5 };
       return false;
     }
-    this.c.climbPose = { kind: 'vault', style: m.style, edge: m.edge, dir: m.dir, s, s1: m.s1, s2: m.s2, T: m.T, deep: m.deep, bar: m.bar };
+    this.c.climbPose = { kind: 'vault', style: m.style, edge: m.edge, dir: m.dir, top: m.top, s, s1: m.s1, s2: m.s2, T: m.T, deep: m.deep, bar: m.bar };
     this.moveSpeed = m.v;
     if (s < 1) return true;
     p.y = w ? w.groundAt(p.x, p.z, p.y + STEP_UP) : p.y;

@@ -286,6 +286,12 @@ const HANG_HANDS = {
   pressFrom: -0.12, pressTo: 0.18, heel: 0.03, turnIn: 0.65, pressCurl: 0.12,
   plantFrom: 0.08, plantTo: 0.45, plantArc: 0.08, peel: 0.07, palmBack: 0.5,
 };
+// The tuck vault's pose (_vaultPose): reachEarly, the hands on the top this much (of the way) before the feet get to
+// it; letGo, offT: off again this much before the feet are past the far side, over this long; tuckEarly, untuckT: the
+// knees coming up and going down again; lean, lookUp (deg): the chest in over the hands, the head up; handIn, handOut,
+// wrist (m): the hands in past the edge, out from the middle, the wrist over the top; wide, wideDrop (m): the arms out
+// to the sides off it; tuck: the feet drawn up this share of the legs' length; feetFwd, legsIn, clear (m).
+const VAULT_POSE = { reachEarly: 0.1, letGo: 0.06, offT: 0.2, tuckEarly: 0.18, untuckT: 0.18, lean: 32, lookUp: 12, handIn: 0.12, handOut: 0.19, wrist: 0.05, wide: 0.55, wideDrop: 0.25, tuck: 0.5, feetFwd: 0.28, legsIn: 0.03, clear: 0.07 };
 const CLIMB_REACH = 0.999, CLIMB_FOLD = 8 * DEG; // climbing: the joint limits (only a straightening guard)
 // Looping gaits whose cycles line up (each starts on the same foot): blending from one to another keeps
 // the step's phase, so the legs don't pass through each other mid-blend.
@@ -3603,7 +3609,62 @@ export class Character {
     this._hangW = damp(this._hangW ?? 0, c?.kind === 'hang' ? 1 : 0, c?.kind === 'hang' ? 18 : 7, dt);
     if (c?.kind === 'hang') this._lastHang = c;
     if (this._hangW > 0.01 && this._lastHang) this._hangPose(this._lastHang, this._hangW);
-    // (a hop over or up onto something: the run's own legs, no pose of its own)
+    // (a hop over or up onto something: the run's own legs, no pose of its own; over something waist high or through
+    // a window, the two-handed tuck vault: _vaultPose)
+    const tk = c?.kind === 'vault' && (c.style === 'tuck' || c.style === 'window');
+    this._vaultW = damp(this._vaultW ?? 0, tk ? 1 : 0, tk ? 22 : 7, dt);
+    if (tk) this._lastVault = c;
+    if (this._vaultW > 0.01 && this._lastVault) this._vaultPose(tk ? c : { ...this._lastVault, s: 1 }, this._vaultW);
+  }
+
+  // The tuck vault (controller TUCK): both hands planted on the top as it takes off, the body leaning in over them,
+  // the knees drawn up to the chest and the feet lifted over the top between the arms; the hands come off out wide as
+  // the hips pass them, and the legs reach down for the landing. c: { edge, dir, top, s, s1, s2, bar }.
+  _vaultPose(c, W) {
+    const B = this.bones, up = _cl.up.set(0, 1, 0), P = VAULT_POSE, s = c.s;
+    const side = _cl.side.set(-c.dir.z, 0, c.dir.x);
+    const on = smooth(0, Math.max(0.08, c.s1 - P.reachEarly), s); // (the hands onto the top)
+    const off = smooth(c.s2 - P.letGo, c.s2 - P.letGo + P.offT, s); // (and off, out wide)
+    const tuck = smooth(c.s1 - P.tuckEarly, c.s1 + 0.04, s) * (1 - smooth(c.s2 - 0.04, c.s2 + P.untuckT, s));
+    const lean = P.lean * on * (1 - smooth(c.s2, 1, s)) * W * DEG;
+    if (lean > 1e-4) for (const [n, share] of SPINE_SHARE) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, -lean * share));
+    const nod = P.lookUp * on * (1 - off) * W * DEG;
+    if (nod > 1e-4) for (const [n, share] of [['Neck', 0.4], ['Head', 0.6]]) if (B[n]) rotateWorld(B[n], _q1.setFromAxisAngle(side, nod * share));
+    this.model.updateMatrixWorld(true);
+    const into = Math.min(P.handIn, (c.bar ?? 0.3) * 0.5);
+    for (const [sd, nm] of [[1, 'Right'], [-1, 'Left']]) {
+      const A = B[nm + 'Arm'], F = B[nm + 'ForeArm'], Hd = B[nm + 'Hand'];
+      if (!A || !F || !Hd) continue;
+      const t = _cl.t.copy(c.edge).addScaledVector(c.dir, into).addScaledVector(side, sd * P.handOut).setY(c.top + P.wrist);
+      if (off > 0) { // (off the top: out to the side and a little back, balancing for the landing)
+        const sh = A.getWorldPosition(_cl.sh);
+        const wide = _cl.a.copy(sh).addScaledVector(side, sd * P.wide).addScaledVector(c.dir, -0.05).addScaledVector(up, -P.wideDrop);
+        t.lerp(wide, off);
+      }
+      const pole = _cl.pole.copy(side).multiplyScalar(sd * 0.9).addScaledVector(c.dir, -0.4).addScaledVector(up, -0.15).normalize();
+      const w = on * (1 - smooth(0.82, 1, s)) * W;
+      if (w < 0.01) continue;
+      this._armIK(A, F, Hd, t, pole, w, CLIMB_REACH, CLIMB_FOLD);
+      this.model.updateMatrixWorld(true);
+      const pw = w * (1 - off);
+      if (pw > 0.01) { this._handTo(nm, _cl.f.copy(c.dir).addScaledVector(side, -sd * 0.35).normalize(), _cl.n.set(0, -1, 0), pw); this._curlHand(nm, 0.25, pw); }
+    }
+    // The legs: together, the knees up to the chest over the top, the feet never down through it.
+    const lw = Math.max(tuck, 0.0) * W;
+    if (lw < 0.01) return;
+    this.model.updateMatrixWorld(true);
+    for (const [sd, U, L, F] of [[1, B.RightUpLeg, B.RightLeg, B.RightFoot], [-1, B.LeftUpLeg, B.LeftLeg, B.LeftFoot]]) {
+      if (!U || !L || !F) continue;
+      const hip = U.getWorldPosition(_fl.hip), knee = L.getWorldPosition(_fl.knee), foot = F.getWorldPosition(_fl.foot);
+      const len = hip.distanceTo(knee) + knee.distanceTo(foot);
+      const t = _fl.t.copy(hip).addScaledVector(side, -sd * P.legsIn).addScaledVector(c.dir, P.feetFwd);
+      t.y -= len * P.tuck;
+      // (over the top: the feet just above it)
+      const a = (t.x - c.edge.x) * c.dir.x + (t.z - c.edge.z) * c.dir.z;
+      if (a > -0.15 && a < (c.bar ?? 0.3) + 0.15) t.y = Math.max(t.y, c.top + P.clear);
+      const pole = _fl.pole.copy(c.dir).addScaledVector(up, 0.6).normalize();
+      this._armIK(U, L, F, t, pole, lw, CLIMB_REACH, CLIMB_FOLD);
+    }
   }
 
   // Metres in the world for a cm of the clips' hips moves (the body's size: the cover clips' paths, coverAnim.js).
