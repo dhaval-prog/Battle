@@ -132,6 +132,7 @@ import { applyPalette } from './ui/palette.js';
 import { assistTarget, assistTurn } from './player/aimAssist.js';
 import { HitFx } from './fx/hits.js';
 import { startCrashLog } from './crashlog.js';
+import { SPREAD, MORE } from './world/spread.js';
 import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
 
 const canvas = document.getElementById('game');
@@ -866,9 +867,10 @@ const MAP = [];
 // away while anyone is in the sky (the drop comes in from above), and nobody flies up into it (roof).
 const CHARACTER_SIZE = 0.54 * 0.6; // a character's height against the map, from what it was (46% shorter, then 40% more)
 const ROOM_GROW = 1 / CHARACTER_SIZE; // the room that much bigger round them (as net/protocol.js ROOM_GROW, for the online spawns)
-const ROOM = { url: '/models/room.glb', bytes: 5.9e6, scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8, ext: 0.8, cut: 1.6 };
-// (ext: the room made longer at the front by that much (room metres; one more row of floor tiles), to fit the
-// town in the middle with the forest round its front: the shell's walls, skirting, ceiling and floor past `cut`
+const ROOM = { url: '/models/room.glb', bytes: 5.9e6, scale: (1.75 / 0.22) * ROOM_GROW, half: 2.4, ceiling: 2.8, ext: SPREAD.ext, cut: 1.6 };
+// (ext: the room made longer at the front by that much (room metres; a row of floor tiles each 0.8), to fit the
+// town in the middle with the forest round its front (2.4 since the town was spread out front to back and the
+// forest moved down: world/spread.js; it was 0.8): the shell's walls, skirting, ceiling and floor past `cut`
 // moved out that far, the side walls stretched; the furniture stays where it was. The room is then 117.8 m
 // across and 137.5 m from the back wall to the front: ROOM_BOX.)
 const ROOM_K = ROOM.scale / 5; // (the start, the soldiers' homes and the loot spread out with the room: set for 5x)
@@ -924,6 +926,7 @@ const FURNITURE = /^(sofa_back|sofa_left|tv_)/;
 // walls stretch and the front wall moves out; the floor's last row of tiles goes with it and a copy of the row
 // before fills the gap. The furniture, the play mat and the curtains aren't touched (the play mat is taken away:
 // the town's pad is over it, world/town.js).
+const TILE_ROW = 0.8; // (a row of floor tiles, room m)
 function lengthenRoom(m) {
   const { ext, cut } = ROOM, v = new THREE.Vector3();
   m.updateMatrixWorld(true);
@@ -942,10 +945,16 @@ function lengthenRoom(m) {
   m.traverse((o) => { if (o.isMesh && /^(front_wall|skirting_front)/.test(o.name)) shell.add(o); }); // (the fourth wall, added above)
   for (const o of shell) {
     warp(o);
-    const t = o.name.match(/^tile_(\d)_4$/); // (the row before the last: copied out into the gap)
+    const t = o.name.match(/^tile_(\d)_4$/); // (the row before the last: copied out into the gap, once a row)
     if (t) copies.push(o);
   }
-  for (const o of copies) { const c = o.clone(); c.name = o.name.replace(/_4$/, '_4b'); o.parent.add(c); c.updateMatrixWorld(true); warp(c, true); }
+  const rows = Math.round(ext / TILE_ROW);
+  for (let k = 1; k <= rows; k++) for (const o of copies) {
+    const c = o.clone(); c.name = o.name.replace(/_4$/, '_4b' + k); o.parent.add(c); c.updateMatrixWorld(true);
+    c.geometry = c.geometry.clone(); const p = c.geometry.attributes.position, toM = inv.clone().multiply(c.matrixWorld), back = toM.clone().invert();
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(toM); v.z += k * TILE_ROW; v.applyMatrix4(back); p.setXYZ(i, v.x, v.y, v.z); }
+    p.needsUpdate = true; c.geometry.computeBoundingBox(); c.geometry.computeBoundingSphere();
+  }
   m.getObjectByName('play_mat')?.removeFromParent();
   m.updateMatrixWorld(true);
 }
@@ -4574,7 +4583,7 @@ function placeSkyBtn() {
 // past its end).
 const BOX_SPOTS = [
   [-0.192, -2.232, undefined, 0], [0.309, -1.305], [2.07, -1.42, undefined, 0],
-  [-2.232, 3.017], [2.232, 3.017], // (the front corners: the room is 0.8 longer at the front, ROOM.ext)
+  [-2.232, 3.017 + MORE], [2.232, 3.017 + MORE], // (the front corners: the room is longer at the front, ROOM.ext)
   [-1.09, -1.6, 0.6, 0], [-1.893, 0.784, 0.6, Math.PI / 2],
   [2.149, -0.611, 0.75, Math.PI / 2], [2.308, 0.46, 0.75, Math.PI / 2],
   [2.03, -0.72, 0.2, 0], [2.33, -0.42, 0.45, Math.PI / 2], // (in the TV unit: a lower room, an upper room, in corners off the way through; tools/pack-room.mjs TVB)

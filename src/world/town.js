@@ -35,6 +35,7 @@ import { stoneFlight, stoneCopies, STONE_RISERS, hasStoneStairs } from './stoneS
 import { faceHoles } from './kit/faces.js';
 import { KIT_LAYOUTS } from './kit/layouts.js';
 import { assembleKit } from './kit/assemble.js';
+import { spreadZ } from './spread.js';
 
 // The pad's north-west corner in the room (game m): its west edge just clear of the left sofa, its north edge in
 // front of the back sofa; 79.1 x 67.6 m. A plan mm is 0.1 m.
@@ -66,8 +67,6 @@ export const TANK = { x: 758.7, z: 84.7, r: 1.75, h: 11.5 };
 // The bridge: from BLDG 4's south face to the wing's north face (plan mm), 4 m wide, its deck level with their
 // terraces.
 export const BRIDGE = { a: [157.1, 136.1], b: [85, 229.6], w: 4, y: TERRACE };
-// (it crosses the faces at a slant: as wide along them as w over the cosine; m)
-const BRIDGE_GAP = BRIDGE.w * Math.hypot(BRIDGE.b[0] - BRIDGE.a[0], BRIDGE.b[1] - BRIDGE.a[1]) / Math.abs(BRIDGE.b[1] - BRIDGE.a[1]) + 0.1;
 // The wing's deck off its east side at the terrace's height (plan mm, x0 z0 x1 z1), a flight down to the north along its east
 // end and one down to the south from its west end.
 export const DECK = { rect: [105, 304.9, 175, 347.3], y: TERRACE, flights: [{ rect: [175, 268, 196, 347.3], down: 'n' }, { rect: [106.4, 347.3, 129.3, 405], down: 's' }] };
@@ -91,6 +90,24 @@ export const OPEN_CONTAINERS = 6;
 export const STACKED = { n: 3, every: 3, shift: 0.45, turn: 0.07, colors: [0xb04030, 0x345c96, 0x8a8f92] };
 // The pad: concrete under the buildings, its south band and its east strip left to the forest (plan mm).
 export const PAD = [[0, 0], [791, 0], [791, 200], [696, 200], [696, 620], [0, 620]];
+// The town spread out front to back (world/spread.js): the numbers above are the plan as it was drawn; each
+// building's middle, the courtyard, the tank, the lamps and the containers move to where spreadZ puts them (their
+// sizes kept), the bridge's ends and the deck with its flights go with the building they're on, and the pad
+// stretches to the new south edge.
+{
+  const pz = (z) => (spreadZ(O.z + z / 10) - O.z) * 10;
+  const moved = new Map();
+  for (const b of BUILDINGS) { const z = pz(b.z); moved.set(b.name, z - b.z); b.z = z; }
+  const by = (name) => moved.get(name) ?? 0, wing = by('Middle-left wing');
+  BRIDGE.a[1] += by('BLDG 4'); BRIDGE.b[1] += wing;
+  for (const r of [DECK.rect, ...DECK.flights.map((f) => f.rect)]) { r[1] += wing; r[3] += wing; }
+  COURTYARD.z = pz(COURTYARD.z); TANK.z = pz(TANK.z);
+  for (const l of LAMPS) l[1] = pz(l[1]);
+  for (const c of CONTAINERS) c[1] = pz(c[1]);
+  for (const p of PAD) p[1] = pz(p[1]);
+}
+// (the bridge crosses the faces at a slant: as wide along them as w over the cosine; m)
+const BRIDGE_GAP = BRIDGE.w * Math.hypot(BRIDGE.b[0] - BRIDGE.a[0], BRIDGE.b[1] - BRIDGE.a[1]) / Math.abs(BRIDGE.b[1] - BRIDGE.a[1]) + 0.1;
 // FLIGHT_W: each flight's width (and so the hatch over it, m); LANDING: the floor at its foot and its top, to turn on.
 // STEP_TREAD: each step's depth at most (m; less where the building's too short for it): the flight (and its hatch)
 // as long as that makes it, a gentler climb (0.34 before: a shorter, steeper flight).
