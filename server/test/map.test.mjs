@@ -56,14 +56,14 @@ test('map: the real map file loads and matches its fingerprint; the room\'s furn
   // gas station, and from x 40, east of it.)
   near(M.shotRange([0, 1.4, -20], [0, 0, -1]).t, 28.4 - 20); // (the seat made deeper: DEEP in tools/pack-room.mjs)
   near(M.shotRange([40, 1.4, 0], [1, 0, 0]).t, 48.1 - 40);
-  near(M.shotRange([0, 1.4, 70], [0, 0, 1]).t, 78.2 - 70); // (the room made longer at the front: ROOM.ext in src/main.js)
-  assert.ok(M.shotRange([33.2, 1.4, 40], [0, 0, 1]).t < 25, 'a tree in the forest stops a shot');
-  near(M.shotRange([0, 1.5, -12], [0, -0.6, -0.8]).t, 2.40, 0.05); // (the town's pad, 0.06 m up)
+  near(M.shotRange([0, 1.4, 105], [0, 0, 1]).t, 117.45 - 105); // (the room made longer at the front: ROOM.ext in src/main.js, 39 m more since the town was spread out: src/world/spread.js)
+  assert.ok(M.shotRange([33.2, 1.4, 70], [0, 0, 1]).t < 25, 'a tree in the forest stops a shot');
+  near(M.shotRange([5, 1.5, -8], [0, -0.6, -0.8]).t, 2.40, 0.05); // (the town's pad, 0.06 m up)
   near(M.ground(3, -12, 1), 0.06, 0.05);
   assert.equal(M.shotRange([0, 1.4, -12], [0, 1, 0]).t, Infinity);
   assert.equal(M.clear([0, 1, -12], [0, 1, -13], 'body'), true);
-  // The town's buildings stop shots: from inside BLDG 2 (x 0, z -3), its east wall 8.8 m off.
-  assert.ok(M.shotRange([0, 1.4, -3], [1, 0, 0]).t < 10, 'a building stops a shot');
+  // The town's buildings stop shots: from inside BLDG 2 (x 0, z 13 since the town was spread out), its east wall 8.5 m off.
+  assert.ok(M.shotRange([0, 1.4, 13], [1, 0, 0]).t < 10, 'a building stops a shot');
   assert.equal(M.nearPath([-3.59, 8.89, 6.9]), false);
   // The low cover on the open floor (src/world/coverProps.js): a road barrier stops a shot at waist height, and
   // one over its top (0.9 to 1.15 m) goes on.

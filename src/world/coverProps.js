@@ -9,6 +9,7 @@
 //   buildCoverProps(scene, solids, { K, floorAt }) -> { root, boxes: [THREE.Box3, ...] (their footprints), pieces:
 //   [{ seen, solid, len, deep, high, file }] (each barrier: world/townBreak.js breaks them) }
 import * as THREE from 'three';
+import { spreadRoomZ } from './spread.js';
 
 // Where they stand: [kind, x, z, yaw] with x, z in the room's own metres (as FOREST_CONTAINERS: scaled with the
 // room, K, so they keep their places when it grows round smaller characters). The kind was the old piece's
@@ -24,7 +25,7 @@ export const COVER_PROPS = [
   ['bags', -0.546, 2.604, 0.6], ['crates', 0.187, 2.034, 0], ['bags', 1.65, 1.5, 0.3], ['crates', 0.513, 2.6, 1.1], ['stack', 0.513, 2.849, 0.8],
   // the strip beside the left sofa
   ['crates', -2.16, 0.2, 1.57],
-];
+].map(([k, x, z, yaw], i, all) => [k, x, i < all.length - 1 ? spreadRoomZ(z) : z, yaw]); // (the town's and the forest's moved as they were: world/spread.js; not the one by the sofa)
 
 // Each model in its own units (lying along x, y up): its length (x), depth (z), bottom and top (y); scaled
 // whole to `high` m tall.

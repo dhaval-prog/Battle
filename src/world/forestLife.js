@@ -31,6 +31,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { forestAmbience, setForestTone } from '../fx/audio.js';
+import { SPREAD, spreadZ } from './spread.js';
 
 // Where things are (game m, on the forest floor; picked clear of the trunks and rocks).
 export const WOODS = {
@@ -48,6 +49,13 @@ export const WOODS = {
   lunch: { x: -47, z: 70 },
   traps: [['wire', 16, 44.5, 0.3], ['net', -1, 39, 0], ['wire', 12, 33, 1.2], ['log', -6, 66, 0.2], ['net', 40, 44, 0.6], ['wire', -20, 57, 1.6]],
 };
+// (Placed on the map as it was; moved with the forest since the town was spread out: world/spread.js.)
+{
+  const W = WOODS, mv = (o) => { o.z = spreadZ(o.z); };
+  [W.cabin, W.camp, W.stand, W.pond, W.stump, W.cellar, W.lunch, ...W.decks].forEach(mv);
+  for (const a of [...W.tents, ...W.stream, W.zipTo, W.arrowTree]) a[1] = spreadZ(a[1]);
+  for (const t of W.traps) t[2] = spreadZ(t[2]);
+}
 const STORM = { period: 240, len: 95, ramp: 12 }; // (world/sofaInterior.js: the same storm)
 export const rainAt = (ms) => { const st = (ms / 1000 + 37) % STORM.period; return st < STORM.len ? Math.max(0, Math.min(1, st / STORM.ramp, (STORM.len - st) / STORM.ramp)) : 0; };
 const LIFE = {
@@ -316,7 +324,7 @@ export function buildForestLife({ scene, solids, forest, floor, K, sun = () => n
   { const W0 = WOODS.stream[0], fall = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.6, 1, 6), fallMat); fall.position.set(W0[0] + 0.1, gy(W0[0], W0[1]) + 0.85, W0[1] + 0.15); fall.rotation.y = 0.15; fall.userData.ghost = true; fall.userData.noToon = true; root.add(fall); }
   const inPond = (x, z) => { const dx = x - P.x, dz = z - P.z, d = Math.hypot(dx, dz); return d < pondR(Math.atan2(dz, dx)) ? 1 - d / P.r : -1; };
   const streamD = (x, z) => { let d = 1e9; for (const q of streamPts) d = Math.min(d, (q.x - x) ** 2 + (q.z - z) ** 2); return Math.sqrt(d); };
-  const inWater = (p) => { if (p.x < -4 || p.x > 34 || p.z < 58 || p.z > 80 || p.y > gy(p.x, p.z) + 0.6) return -1; const k = inPond(p.x, p.z); if (k >= 0) return k; return streamD(p.x, p.z) < 0.85 ? 0.2 : -1; };
+  const inWater = (p) => { if (p.x < -4 || p.x > 34 || p.z < 58 + SPREAD.city || p.z > 80 + SPREAD.city || p.y > gy(p.x, p.z) + 0.6) return -1; const k = inPond(p.x, p.z); if (k >= 0) return k; return streamD(p.x, p.z) < 0.85 ? 0.2 : -1; };
   // the floating crate (offline loot)
   const raft = new THREE.Group(); root.add(raft);
   raft.add(new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 0.55).translate(0, 0.12, 0), M.plank));
@@ -470,10 +478,10 @@ export function buildForestLife({ scene, solids, forest, floor, K, sun = () => n
     ...[[-0.15, 0.4], [0.15, 0.4], [-0.15, -0.4], [0.15, -0.4]].map(([x, z]) => new THREE.BoxGeometry(0.08, 0.8, 0.08).translate(x, 0.4, z)),
     new THREE.BoxGeometry(0.06, 0.18, 0.04).translate(-0.08, 1.78, 0.58), new THREE.BoxGeometry(0.06, 0.18, 0.04).translate(0.08, 1.78, 0.58),
   ].map((g) => g.toNonIndexed()));
-  const deer = [[-20, 40], [8, 60], [42, 68]].map(([x, z]) => { const m = new THREE.Mesh(deerGeo, deerMat); m.castShadow = !lite; m.position.set(x, gy(x, z), z); m.name = 'forest_deer'; root.add(m); const tail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.05).translate(0, 1.1, -0.57), deerBelly); m.add(tail); return { m, home: new THREE.Vector2(x, z), run: 0, way: new THREE.Vector2(), t: rnd() * 5, gaze: 0, yaw: rnd() * 6, ph: 0 }; });
+  const deer = [[-20, 40], [8, 60], [42, 68]].map(([x, z]) => [x, spreadZ(z)]).map(([x, z]) => { const m = new THREE.Mesh(deerGeo, deerMat); m.castShadow = !lite; m.position.set(x, gy(x, z), z); m.name = 'forest_deer'; root.add(m); const tail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.05).translate(0, 1.1, -0.57), deerBelly); m.add(tail); return { m, home: new THREE.Vector2(x, z), run: 0, way: new THREE.Vector2(), t: rnd() * 5, gaze: 0, yaw: rnd() * 6, ph: 0 }; });
   // squirrels: run to the nearest trunk and up it
   const sqGeo = mergeGeometries([new THREE.BoxGeometry(0.1, 0.1, 0.22).translate(0, 0.07, 0), new THREE.BoxGeometry(0.08, 0.2, 0.08).translate(0, 0.17, -0.14)].map((g) => g.toNonIndexed()));
-  const squirrels = [[-12, 48], [20, 58], [38, 40], [-30, 70], [5, 45]].map(([x, z]) => { const m = new THREE.Mesh(sqGeo, std(0xa0522d)); m.position.set(x, gy(x, z), z); root.add(m); return { m, home: new THREE.Vector3(x, gy(x, z), z), state: 'ground', t: 0, tree: null, up: 0 }; });
+  const squirrels = [[-12, 48], [20, 58], [38, 40], [-30, 70], [5, 45]].map(([x, z]) => [x, spreadZ(z)]).map(([x, z]) => { const m = new THREE.Mesh(sqGeo, std(0xa0522d)); m.position.set(x, gy(x, z), z); root.add(m); return { m, home: new THREE.Vector3(x, gy(x, z), z), state: 'ground', t: 0, tree: null, up: 0 }; });
   // points: smoke (and mist), glows (flames, embers, fireflies)
   const smoke = puffs(lite ? 90 : 180), glows = puffs(lite ? 140 : 300, { add: true, soft: 1.2 });
   root.add(smoke.pts, glows.pts);
@@ -503,7 +511,7 @@ export function buildForestLife({ scene, solids, forest, floor, K, sun = () => n
       void main() { float m = n(vW.xz * 0.08 + uT * 0.02) * 0.6 + n(vW.xz * 0.21 - uT * 0.03) * 0.4; float d = distance(vW, uCam); float a = uK * smoothstep(0.35, 0.8, m) * smoothstep(1.5, 8.0, d) * (1.0 - smoothstep(40.0, 70.0, d)); gl_FragColor = vec4(vec3(0.86, 0.9, 0.9), a * 0.5); }`,
   });
   const mist = [];
-  for (const y of lite ? [0.9] : [0.5, 1.3, 2.2]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(120, 90).rotateX(-Math.PI / 2), mistMat); m.position.set(0, y, 36); m.userData.ghost = true; m.userData.noToon = true; m.renderOrder = 7; m.visible = false; root.add(m); mist.push(m); }
+  for (const y of lite ? [0.9] : [0.5, 1.3, 2.2]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(120, 90 + SPREAD.city).rotateX(-Math.PI / 2), mistMat); m.position.set(0, y, 36 + SPREAD.city / 2); m.userData.ghost = true; m.userData.noToon = true; m.renderOrder = 7; m.visible = false; root.add(m); mist.push(m); }
 
   // ======== 9. the lens flare (a few soft rings along the line to the sun, when it's in view between the trunks) ========
   const flare = document.createElement('div');
@@ -512,7 +520,7 @@ export function buildForestLife({ scene, solids, forest, floor, K, sun = () => n
   (canvas?.parentNode ?? document.body).appendChild(flare);
 
   // ======== 8. fire ========
-  const FC = LIFE.fire.cell, GX0 = -60, GZ0 = -8, GW = Math.ceil(120 / FC), GH = Math.ceil(90 / FC);
+  const FC = LIFE.fire.cell, GX0 = -60, GZ0 = -8, GW = Math.ceil(120 / FC), GH = Math.ceil((90 + SPREAD.city) / FC);
   const burnable = new Uint8Array(GW * GH);
   for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) { const x = GX0 + (i + 0.5) * FC, z = GZ0 + (j + 0.5) * FC; _v.set(x, gy(x, z), z); burnable[j * GW + i] = forest.surfaceAt(_v) && inWater(_v) < 0 && Math.hypot(x - F.x, z - F.z) > 2 ? 1 : 0; }
   const burning = new Map(), scorched = new Set(); // (cell -> { t, rng })

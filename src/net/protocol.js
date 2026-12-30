@@ -49,6 +49,7 @@
 //   { t: 'hp', hp }                                your health now (after a med inject)
 //   { t: 'fix', p: [x, y, z] }                     your position wasn't accepted: you're put back here
 //   { t: 'pong', c }
+import { spreadZ } from '../world/spread.js'; // (plain JavaScript too)
 
 export const MAX_PLAYERS = 20;
 // The bodies a player can play as (the character screen); each player's goes with their join, so the others see it.
@@ -164,7 +165,7 @@ export const MOVE = { speed: 10.5, slack: 1.5 };
 export const ROOM_GROW = 1 / (0.54 * 0.6);
 export const SPAWNS = [
   [1.5, 6.4], [0, 14], [10, 12], [14, 2], [-6, -4], [6, -4], [0, -7.5], [-8.7, -6.4], [11, -8.5], [10.5, 15.5], [6.5, -3],
-].map(([x, z]) => [Math.round(x * ROOM_GROW * 100) / 100, Math.round(z * ROOM_GROW * 100) / 100]);
+].map(([x, z]) => [Math.round(x * ROOM_GROW * 100) / 100, Math.round(spreadZ(z * ROOM_GROW) * 100) / 100]); // (moved with the town: world/spread.js)
 
 const sq = (x) => x * x;
 
