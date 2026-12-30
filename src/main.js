@@ -308,7 +308,7 @@ const DPR_MAX = dprFor(LIVE).max;
 renderer.setPixelRatio(dprFor(LIVE).start);
 renderer.setSize(...viewSize(), false);
 freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the graphics card (memory.js)
-if (VLOW) capTextures(512); // Very Low: 512 at most, a quarter of the memory again
+if (VLOW) capTextures(isTouch ? 256 : 512); // Very Low: 512 at most, a quarter of the memory again; on a phone or tablet 256 (a quarter again: iPhone 11 and iPad Safari close the page when it runs out)
 else if (isTouch) capTextures(1024); // phones: no texture over 1024 pixels a side on the graphics card (memory.js)
 reloadOnContextLoss(canvas, () => { try { if (mode === 'play') localStorage.setItem(LOST_KEY, '1'); } catch { /* (lost while still loading) */ } toast('Graphics were reset by the phone: restarting…'); });
 // The crash report (crashlog.js): what the game was doing, noted every second; shown on the home screen if the phone
