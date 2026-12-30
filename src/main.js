@@ -131,6 +131,7 @@ import { createTelemetry } from './net/telemetry.js';
 import { applyPalette } from './ui/palette.js';
 import { assistTarget, assistTurn } from './player/aimAssist.js';
 import { HitFx } from './fx/hits.js';
+import { startCrashLog } from './crashlog.js';
 import { HIT_STYLE, GUN_STYLE } from './fx/style.js';
 
 const canvas = document.getElementById('game');
@@ -309,6 +310,24 @@ freeImagesAfterUpload(); // pictures: let the page's copy go once they're on the
 if (VLOW) capTextures(512); // Very Low: 512 at most, a quarter of the memory again
 else if (isTouch) capTextures(1024); // phones: no texture over 1024 pixels a side on the graphics card (memory.js)
 reloadOnContextLoss(canvas, () => { try { if (mode === 'play') localStorage.setItem(LOST_KEY, '1'); } catch { /* (lost while still loading) */ } toast('Graphics were reset by the phone: restarting…'); });
+// The crash report (crashlog.js): what the game was doing, noted every second; shown on the home screen if the phone
+// closed the page in the middle of it.
+const crashLog = startCrashLog(() => {
+  const sky = ctl?.sky?.phase, inf = renderer.info, lm = loadMarks;
+  const alt = hero && sky ? ` at ${Math.round(hero.root.position.y)} m` : '';
+  const what = mode === 'play' ? (sky ? { plane: 'in the plane', fall: 'falling', chute: 'under the parachute', roll: 'landing' }[sky] ?? sky : ctl?.dead ? 'dead' : 'playing on the ground') + alt
+    : gameP ? 'loading the game' : 'home screen';
+  const mem = performance.memory ? `${Math.round(performance.memory.usedJSHeapSize / 1e6)} MB page memory` : null;
+  return {
+    active: mode === 'play' || (!!gameP && !lm.world),
+    what, mem,
+    loaded: lm.world ? `all (in ${Math.round(lm.world)} s)` : lm.playable ? `playable, still loading the rest (${Math.round(lm.playable)} s)` : 'not yet',
+    gfx: `${settings.graphics} / ${profileNow}`,
+    px: `${renderer.domElement.width}x${renderer.domElement.height}`,
+    prog: inf.programs?.length, tex: inf.memory.textures, geo: inf.memory.geometries,
+    dev: `${navigator.platform} ${screen.width}x${screen.height}@${devicePixelRatio} touch ${navigator.maxTouchPoints}`,
+  };
+}, canvas);
 renderer.shadowMap.enabled = !VLOW; // (Very Low: no shadow pass, which draws the scene a second time)
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
